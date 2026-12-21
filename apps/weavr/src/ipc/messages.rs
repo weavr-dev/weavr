@@ -178,4 +178,7 @@ pub enum LinkState {
     },
     /// The relay no longer accepts this device; local use goes on.
     Removed,
+    /// Logged in, but the credential cannot be read from the secure store (for example after
+    /// a reboot on some systems): not the same as removed (B3 review).
+    CredentialMissing,
 }

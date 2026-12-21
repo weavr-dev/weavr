@@ -66,6 +66,8 @@ pub enum ErrorCode {
     DuplicateMismatch,
     AdapterUnsupported,
     Internal,
+    /// A newer link of the same device took over; this one is closed (B3 review).
+    Superseded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

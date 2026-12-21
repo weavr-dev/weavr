@@ -151,3 +151,82 @@ async fn logging_out_ends_the_link_and_keeps_local_sessions() {
     assert!(!home.path().join("account.json").exists());
     assert!(!home.path().join("credential.test").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_credential_is_not_called_removed_and_login_works_again() {
+    let Some(server) = relay().await else { return };
+    let home = TestHome::new();
+    login(&home, &server, "elif", "Unutkan");
+    std::fs::remove_file(home.path().join("credential.test")).unwrap();
+    assert!(weavr(&home, &["daemon", "stop", "--yes"]).status.success());
+    let status = text(&weavr(&home, &["status"]).stdout);
+    assert!(status.contains("secure store"), "{status}");
+    assert!(!status.contains("removed"), "{status}");
+    login(&home, &server, "elif", "Unutkan");
+}
+
+/// A relay that welcomes the device and then goes silent without closing.
+async fn silent_relay() -> String {
+    use futures_util::{SinkExt, StreamExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else {
+                    return;
+                };
+                let Some(Ok(hello)) = ws.next().await else {
+                    return;
+                };
+                let hello: serde_json::Value =
+                    serde_json::from_str(hello.to_text().unwrap_or("{}")).unwrap_or_default();
+                let welcome = serde_json::json!({"version": 1, "type": "welcome", "message_id": "w", "in_reply_to": hello["message_id"],
+                    "sender_account_id": "acc_relay", "sender_device_id": "relay", "sent_at": "x",
+                    "body": {"version": 1, "server_time": "x", "account_id": "acc_1", "device_id": "dev_1"}});
+                let _ = ws
+                    .send(tokio_tungstenite::tungstenite::Message::text(
+                        welcome.to_string(),
+                    ))
+                    .await;
+                // Never read again: pings go unanswered, nothing is sent.
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                drop(ws);
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_goes_silent_is_noticed_and_retried() {
+    let server = silent_relay().await;
+    let home = TestHome::new();
+    let account = serde_json::json!({"server": server, "account_id": "acc_1", "login": "elif", "device_id": "dev_1", "device_name": "pc"});
+    std::fs::write(home.path().join("account.json"), account.to_string()).unwrap();
+    std::fs::write(home.path().join("credential.test"), "wvd_test").unwrap();
+    let status = |home: &TestHome| {
+        let out = home
+            .command(&["status"])
+            .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
+            .env("WEAVR_LINK_IDLE_SECS", "1")
+            .output()
+            .unwrap();
+        text(&out.stdout)
+    };
+    assert!(
+        wait_until(Duration::from_secs(10), || status(&home)
+            .contains("Connected")),
+        "{}",
+        status(&home)
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || status(&home)
+            .contains("Not connected")),
+        "a silent link still counts as connected: {}",
+        status(&home)
+    );
+}

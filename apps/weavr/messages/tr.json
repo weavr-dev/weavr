@@ -115,5 +115,7 @@
   "error.login_failed": "Giriş tamamlanmadı ({reason}). weavr login komutunu yeniden çalıştır.",
   "error.device_not_found": "Bu hesapta \"{device}\" adlı ya da kimlikli bir bilgisayar yok. Bkz. weavr devices.",
   "error.device_ambiguous": "\"{device}\" adında birden fazla bilgisayar var. weavr devices --json çıktısındaki kimliği kullan.",
-  "error.confirm_device_remove": "\"{name}\" çıkarılması onay ister. Komutu --yes ile yeniden çalıştır."
+  "error.confirm_device_remove": "\"{name}\" çıkarılması onay ister. Komutu --yes ile yeniden çalıştır.",
+  "status.credential_missing": "Giriş yapılmış, ancak bu bilgisayarın kimlik bilgisi güvenli depodan okunamadı. Yeniden bağlanmak için weavr login çalıştır; yerel kullanım sürüyor.",
+  "error.credential_missing": "Bu bilgisayarın kimlik bilgisi güvenli depodan okunamadı. Yeniden bağlanmak için weavr login çalıştır."
 }

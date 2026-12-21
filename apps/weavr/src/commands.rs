@@ -676,7 +676,7 @@ fn logged_in(paths: &StatePaths, m: &Messages) -> Result<(Account, String), Fail
     };
     match account::credential(&account) {
         Some(credential) => Ok((account, credential)),
-        None => Err(failure(EXIT_REFUSED, m.get("error.device_removed"))),
+        None => Err(failure(EXIT_USAGE, m.get("error.credential_missing"))),
     }
 }
 
@@ -698,6 +698,27 @@ fn computer_name() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "computer".to_owned())
+}
+
+/// The address to open in a browser, if it is safe: `https://`, or `http://` on this computer.
+/// A relay could otherwise make the CLI start any protocol handler (B3 review).
+fn browser_url(url: &str) -> Option<&str> {
+    if url.chars().any(char::is_control) {
+        return None;
+    }
+    let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|prefix| {
+            url.strip_prefix(prefix).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with(':') || rest.starts_with('/')
+            })
+        });
+    (url.starts_with("https://") || local).then_some(url)
+}
+
+/// Text from the relay without control characters, so it cannot steer the terminal.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// Opens `url` in the default browser; nothing happens if that fails (the address is printed).
@@ -734,12 +755,16 @@ async fn login(
     dev: Option<String>,
 ) -> Outcome {
     if let Some(existing) = account::load(paths) {
-        let args = [
-            ("login", existing.login.as_str()),
-            ("server", existing.server.as_str()),
-        ];
-        println!("{}", m.fmt("login.already", &args));
-        return Ok(());
+        if account::credential(&existing).is_some() {
+            let args = [
+                ("login", existing.login.as_str()),
+                ("server", existing.server.as_str()),
+            ];
+            println!("{}", m.fmt("login.already", &args));
+            return Ok(());
+        }
+        // The credential is gone from the secure store: this login replaces the stale account.
+        account::forget(paths);
     }
     let server = server
         .or_else(|| std::env::var("WEAVR_SERVER").ok())
@@ -751,12 +776,20 @@ async fn login(
         .await
         .map_err(|e| remote_failure(m, &server, e))?;
     if dev.is_none() {
-        let args = [
-            ("url", start.verification_uri.as_str()),
-            ("code", start.user_code.as_str()),
-        ];
-        println!("{}", m.fmt("login.open", &args));
-        open_browser(&start.verification_uri);
+        let (url, code) = (
+            printable(&start.verification_uri),
+            printable(&start.user_code),
+        );
+        println!(
+            "{}",
+            m.fmt(
+                "login.open",
+                &[("url", url.as_str()), ("code", code.as_str())]
+            )
+        );
+        if let Some(safe) = browser_url(&start.verification_uri) {
+            open_browser(safe);
+        }
     }
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_secs(start.expires_in.max(1));
@@ -887,8 +920,8 @@ async fn devices_list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
         };
         println!(
             "{}\t{}\t{}\t{}",
-            text_field(d, "name"),
-            text_field(d, "os"),
+            printable(&text_field(d, "name")),
+            printable(&text_field(d, "os")),
             state,
             here
         );
@@ -1023,10 +1056,49 @@ async fn status(conn: &mut Connection, paths: &StatePaths, m: &Messages, json: b
             )
         }
         crate::ipc::LinkState::Removed => m.get("status.removed"),
+        crate::ipc::LinkState::CredentialMissing => m.get("status.credential_missing"),
         crate::ipc::LinkState::Connecting | crate::ipc::LinkState::Local => {
             m.fmt("status.connecting", &[("server", server)])
         }
     };
     println!("{line}");
     Ok(())
+}
+
+#[cfg(test)]
+mod safety_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn only_https_or_local_addresses_are_opened() {
+        assert_eq!(
+            browser_url("https://github.com/login/device"),
+            Some("https://github.com/login/device")
+        );
+        assert_eq!(
+            browser_url("http://127.0.0.1:8080/x"),
+            Some("http://127.0.0.1:8080/x")
+        );
+        assert_eq!(
+            browser_url("http://localhost/x"),
+            Some("http://localhost/x")
+        );
+        for bad in [
+            "http://evil.example/x",
+            "ms-msdt:/id x",
+            "search-ms:query=x",
+            r"\\server\share\run.exe",
+            "file:///C:/x",
+            "https://ok.example/\u{1b}[2J",
+        ] {
+            assert_eq!(browser_url(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn server_text_loses_control_characters_before_printing() {
+        assert_eq!(printable("AB\u{1b}[31mCD\u{7}\r\n"), "AB[31mCD");
+        assert_eq!(printable("çğü İ 1234-ABCD"), "çğü İ 1234-ABCD");
+    }
 }

@@ -17,6 +17,16 @@ use crate::paths::StatePaths;
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// How long the relay may take to answer `hello`.
 const WELCOME_WAIT: Duration = Duration::from_secs(10);
+/// A link silent this long (not even a pong) is taken for dead and reconnected (B3 review).
+/// `WEAVR_LINK_IDLE_SECS` changes it, for tests.
+const IDLE: Duration = Duration::from_secs(75);
+
+fn idle_limit() -> Duration {
+    std::env::var("WEAVR_LINK_IDLE_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map_or(IDLE, Duration::from_secs)
+}
 
 pub struct Link {
     paths: StatePaths,
@@ -66,7 +76,7 @@ impl Link {
             return;
         };
         let Some(credential) = account::credential(&account) else {
-            set(&self.state, LinkState::Removed);
+            set(&self.state, LinkState::CredentialMissing);
             return;
         };
         let state = Arc::clone(&self.state);
@@ -176,24 +186,49 @@ async fn connect_once(account: &Account, credential: &str, state: &Arc<Mutex<Lin
     }
     set(state, LinkState::Connected { since_ms: now_ms() });
     tracing::info!(server = %account.server, "linked to the relay");
-    while let Some(message) = ws.next().await {
-        match message {
-            Ok(Message::Text(text)) => {
-                if let Ok(e) = weavr_protocol::parse(text.as_str())
-                    && is_removal(&e)
-                {
-                    return Ended::Removed;
+    let idle = idle_limit();
+    let mut ping = tokio::time::interval(idle / 3);
+    ping.tick().await;
+    let mut last_heard = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            message = ws.next() => {
+                last_heard = tokio::time::Instant::now();
+                match message {
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(e) = weavr_protocol::parse(text.as_str()) {
+                            if is_removal(&e) {
+                                return Ended::Removed;
+                            }
+                            if is_from_relay(&e, "superseded") {
+                                return Ended::Failed("another link of this computer took over".into());
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Ended::Lost("the link was closed".into()),
+                    Some(Ok(_)) => {}
                 }
             }
-            Ok(Message::Close(_)) | Err(_) => break,
-            Ok(_) => {}
+            _ = ping.tick() => {
+                if last_heard.elapsed() > idle {
+                    return Ended::Lost("the relay stopped answering".into());
+                }
+                if ws.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    return Ended::Lost("the link was closed".into());
+                }
+            }
         }
     }
-    Ended::Lost("the link was closed".into())
+}
+
+/// An error envelope with `code` sent by the relay itself (not by a peer it routed).
+fn is_from_relay(envelope: &weavr_protocol::Envelope, code: &str) -> bool {
+    envelope.kind == weavr_protocol::Kind::Error
+        && envelope.sender_account_id.as_deref() == Some(weavr_protocol::RELAY_ACCOUNT)
+        && envelope.body.get("code").and_then(|c| c.as_str()) == Some(code)
 }
 
 /// The relay's word that this device's credential is no longer valid.
 fn is_removal(envelope: &weavr_protocol::Envelope) -> bool {
-    envelope.kind == weavr_protocol::Kind::Error
-        && envelope.body.get("code").and_then(|c| c.as_str()) == Some("unauthenticated")
+    is_from_relay(envelope, "unauthenticated")
 }
