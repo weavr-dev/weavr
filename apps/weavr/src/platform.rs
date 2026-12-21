@@ -62,6 +62,8 @@ mod session_job {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
@@ -73,9 +75,31 @@ mod session_job {
     #[allow(unsafe_code)]
     fn job() -> Option<HANDLE> {
         let raw = *JOB.get_or_init(|| {
-            // SAFETY: no security attributes and no name: an anonymous job with default
-            // limits (no kill-on-close: sessions outlive nothing here but are not killed by it).
+            // SAFETY: no security attributes and no name: an anonymous job.
             let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return 0;
+            }
+            // When the service ends, so does everything its sessions started, even what
+            // escaped its parent: a helper left behind could otherwise pass the gates of the
+            // next service (review I1).
+            // SAFETY: a zeroed structure is a valid "no limits" value; one flag is set on it.
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: the handle is the job just created; the pointer and size describe
+            // `limits`, which lives for the call.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    handle,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast(),
+                    u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                        .unwrap_or(0),
+                )
+            };
+            if ok == 0 {
+                return 0;
+            }
             handle as usize
         });
         (raw != 0).then_some(raw as HANDLE)
@@ -89,18 +113,16 @@ mod session_job {
     }
 
     #[allow(unsafe_code)]
-    pub fn mark(pid: u32) {
+    pub fn mark(pid: u32) -> bool {
         let (Some(job), Some(process)) = (job(), open(pid, PROCESS_SET_QUOTA | PROCESS_TERMINATE))
         else {
-            tracing::warn!(pid, "a session process could not be marked");
-            return;
+            return false;
         };
         // SAFETY: both handles are valid and owned here; the process handle is closed after.
         unsafe {
-            if AssignProcessToJobObject(job, process) == 0 {
-                tracing::warn!(pid, "a session process could not be put in the session job");
-            }
+            let ok = AssignProcessToJobObject(job, process) != 0;
             CloseHandle(process);
+            ok
         }
     }
 
@@ -117,12 +139,16 @@ mod session_job {
     }
 }
 
-/// Marks a session's process so that it and everything it starts count as "from a session".
-pub(crate) fn mark_session_process(pid: u32) {
+/// Marks a session's process so that it and everything it starts count as "from a session";
+/// `false` when it could not be marked (the caller then stops the session).
+pub(crate) fn mark_session_process(pid: u32) -> bool {
     #[cfg(windows)]
-    session_job::mark(pid);
+    return session_job::mark(pid);
     #[cfg(not(windows))]
-    let _ = pid;
+    {
+        let _ = pid;
+        true
+    }
 }
 
 /// Whether `pid` was started from one of this service's sessions, as far as the system knows;

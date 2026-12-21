@@ -369,3 +369,28 @@ async fn a_local_agent_asks_a_teammate_through_mcp_and_waits_for_the_owner() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_cannot_steer_the_askers_terminal() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup(&server);
+    let id = ask(&p, "Hangi alan?");
+    wait_status(&p.deniz, &id, "delivered", true);
+    ok(&p.deniz, &["inbox", "accept", &id]);
+    wait_status(&p.deniz, &id, "draft", true);
+    // Review I5: escape sequences (clipboard, title, links) in someone else's text.
+    let hostile = "expiresAt\u{1b}]52;c;ZXZpbA==\u{7}\u{1b}]0;title\u{7} zorunlu";
+    ok(
+        &p.deniz,
+        &["inbox", "release", &id, "--text", hostile, "--yes"],
+    );
+    wait_status(&p.elif, &id, "answered", false);
+    let shown = ok(&p.elif, &["conversation", "show", &id]);
+    assert!(
+        !shown.contains('\u{1b}') && !shown.contains('\u{7}'),
+        "{shown:?}"
+    );
+    assert!(shown.contains("expiresAt"), "{shown}");
+}

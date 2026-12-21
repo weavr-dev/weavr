@@ -508,12 +508,22 @@ impl Handler for DaemonHandler {
                 };
                 let spec = CommandSpec { program, args, cwd };
                 let started = self.registry.start(alias, spec, TermSize { cols, rows });
-                if let Ok(info) = &started
-                    && let Some(pid) = self.registry.process(&info.id).and_then(|p| p.pid())
-                {
+                if let Ok(info) = &started {
                     // Everything the session ever starts stays marked as coming from a session,
-                    // even if its parent exits (review I-1, OQ-19).
-                    crate::platform::mark_session_process(pid);
+                    // even if its parent exits (review I-1, OQ-19). A session that cannot be
+                    // marked does not run: unmarked, it could pass the gates (fails closed).
+                    let marked = self
+                        .registry
+                        .process(&info.id)
+                        .and_then(|p| p.pid())
+                        .is_some_and(crate::platform::mark_session_process);
+                    if !marked {
+                        tracing::warn!("a new session could not be marked; it is stopped");
+                        let _ = self.registry.terminate(&info.id);
+                        return Response::Error {
+                            code: "start_failed: the session could not be isolated".into(),
+                        };
+                    }
                 }
                 session_reply(started, "start_failed")
             }

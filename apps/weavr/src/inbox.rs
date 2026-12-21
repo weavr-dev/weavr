@@ -183,7 +183,8 @@ pub async fn ask_remote(
     if let Some(f) = ending(m, &current) {
         return Err(f);
     }
-    println!("{}", text_field(&current, "answer"));
+    // Someone else's text: no escape sequences reach this terminal (review I5, WR-SEC-06).
+    println!("{}", printable_text(&text_field(&current, "answer")));
     eprintln!("{}", source_label(m, &text_field(&current, "source")));
     Ok(())
 }
@@ -229,7 +230,7 @@ pub async fn conversation(
             );
             println!("? {}", printable_text(&text_field(&sent, "question")));
             if text_field(&sent, "status") == "answered" {
-                println!("{}", text_field(&sent, "answer"));
+                println!("{}", printable_text(&text_field(&sent, "answer")));
                 eprintln!("{}", source_label(m, &text_field(&sent, "source")));
             }
             Ok(())
@@ -257,7 +258,7 @@ pub async fn conversation(
 
 /// Text from another person, shown in this terminal without control characters but with its
 /// line breaks (WR-SEC-06).
-fn printable_text(text: &str) -> String {
+pub(crate) fn printable_text(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
         .collect()

@@ -21,8 +21,12 @@ pub fn person_check(caller: Caller, session_pids: &[u32]) -> Result<(), &'static
     };
     // The session job catches what the process tree cannot: a program whose parent already
     // exited (review I-1).
-    if crate::platform::started_from_session(pid) == Some(true) {
-        return Err("refused_from_session");
+    match crate::platform::started_from_session(pid) {
+        Some(true) => return Err("refused_from_session"),
+        Some(false) => {}
+        // Windows can always tell; not being able to means something is off (fails closed).
+        None if cfg!(windows) => return Err("caller_unverified"),
+        None => {}
     }
     let table = weavr_adapter::process_table().map_err(|_| "caller_unverified")?;
     if descends_from(&table, pid, session_pids) {

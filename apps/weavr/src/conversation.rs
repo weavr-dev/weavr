@@ -57,7 +57,15 @@ pub struct Incoming {
     pub detail: Option<String>,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// When the request ends unanswered (R-12); 0 in records from before it was kept.
+    #[serde(default)]
+    pub expires_ms: i64,
 }
+
+/// How long a question lives (R-12), as the relay keeps it.
+const REQUEST_TTL_MS: i64 = 24 * 3600 * 1000;
+/// A send not confirmed by the relay within this time is tried again (review minor).
+const RESEND_AFTER_MS: i64 = 30_000;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Store {
@@ -149,6 +157,15 @@ impl Conversations {
         paths.root.join("conversations.json")
     }
 
+    /// Reads without writing the file again (CLI and MCP poll often).
+    fn read<T>(&self, look: impl FnOnce(&Store) -> T) -> T {
+        let store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        look(&store)
+    }
+
     fn update<T>(&self, change: impl FnOnce(&mut Store) -> T) -> T {
         let mut store = self
             .store
@@ -162,7 +179,7 @@ impl Conversations {
     }
 
     fn incoming(&self, id: &str) -> Option<Incoming> {
-        self.update(|s| s.inbox.iter().find(|i| i.request_id == id).cloned())
+        self.read(|s| s.inbox.iter().find(|i| i.request_id == id).cloned())
     }
 
     fn set_incoming(&self, id: &str, status: &str, detail: Option<&str>) {
@@ -230,22 +247,21 @@ impl Conversations {
     }
 
     pub fn show_sent(&self, id: &str) -> Response {
-        match self.update(|s| s.sent.iter().find(|x| x.request_id == id).cloned()) {
+        match self.read(|s| s.sent.iter().find(|x| x.request_id == id).cloned()) {
             Some(x) => Response::Json { value: json!(x) },
             None => Response::NotFound,
         }
     }
 
     pub fn list_sent(&self) -> Response {
-        let mut list = self.update(|s| s.sent.clone());
+        let mut list = self.read(|s| s.sent.clone());
         list.reverse();
         Response::Json { value: json!(list) }
     }
 
     /// The asker takes back a request still open; a delivered answer stays (§3.2 rule 2).
     pub fn cancel(&self, id: &str) -> Response {
-        let Some(sent) = self.update(|s| s.sent.iter().find(|x| x.request_id == id).cloned())
-        else {
+        let Some(sent) = self.read(|s| s.sent.iter().find(|x| x.request_id == id).cloned()) else {
             return Response::NotFound;
         };
         if final_sent(&sent.status) {
@@ -261,7 +277,7 @@ impl Conversations {
     // ---- The owner's side -------------------------------------------------------------------
 
     pub fn list_inbox(&self) -> Response {
-        let mut list = self.update(|s| s.inbox.clone());
+        let mut list = self.read(|s| s.inbox.clone());
         list.reverse();
         Response::Json { value: json!(list) }
     }
@@ -280,6 +296,8 @@ impl Conversations {
 
     /// The intake gate: the owner lets the question reach the agent, which answers read-only
     /// into a draft. A busy agent's work is not interrupted (AC-4): the question waits for it.
+    /// A question whose request expired or whose grant is gone never reaches the agent, even
+    /// if the grant was taken back elsewhere (review I2, WR-SEC-05).
     pub fn accept(self: &Arc<Self>, id: &str) -> Response {
         let Some(item) = self.incoming(id) else {
             return Response::NotFound;
@@ -287,7 +305,41 @@ impl Conversations {
         if item.status != "delivered" {
             return error("not_waiting");
         }
-        self.set_incoming(id, "running", None);
+        if item.expires_ms != 0 && now_ms() >= item.expires_ms {
+            self.set_incoming(id, "expired", None);
+            self.decline_to_relay(id, "expired");
+            return error("expired");
+        }
+        if !grant_still_held(&self.paths, &item.grant_id, &item.session_id) {
+            self.set_incoming(id, "revoked", Some("grant_gone"));
+            self.decline_to_relay(id, "revoked");
+            return error("revoked");
+        }
+        match self
+            .runtime
+            .block_on(relay_holds(&self.paths, &item.grant_id))
+        {
+            Some(true) => {}
+            Some(false) => {
+                self.set_incoming(id, "revoked", Some("grant_gone"));
+                self.decline_to_relay(id, "revoked");
+                return error("revoked");
+            }
+            // Cannot tell: the question keeps waiting (WR-SEC-04).
+            None => return error("unverified"),
+        }
+        // Checked and set at once: two accepts cannot start two model calls.
+        let started = self.update(|s| match s.inbox.iter_mut().find(|i| i.request_id == id) {
+            Some(i) if i.status == "delivered" => {
+                i.status = "running".into();
+                i.updated_ms = now_ms();
+                true
+            }
+            _ => false,
+        });
+        if !started {
+            return error("not_waiting");
+        }
         let shown = self.show_incoming(id);
         let this = Arc::clone(self);
         let owned = id.to_owned();
@@ -421,13 +473,22 @@ impl Conversations {
                 let Ok(body) = serde_json::from_value::<AnswerBody>(e.body.clone()) else {
                     return;
                 };
-                self.set_sent(&request, |x| {
+                let known = self.set_sent(&request, |x| {
                     if !final_sent(&x.status) {
                         x.status = "answered".into();
                         x.answer = Some(body.text);
                         x.source = Some(body.source);
                     }
                 });
+                // Only the asker's word makes it "answered" for the owner (review I4); said
+                // again for a repeated answer, which is ignored above.
+                if known {
+                    self.link.send(&envelope(
+                        Kind::Receipt,
+                        &request,
+                        json!({"state": "answered"}),
+                    ));
+                }
             }
             Kind::Decline => {
                 let status = e
@@ -464,10 +525,14 @@ impl Conversations {
                         x.status = state.clone();
                     }
                 }) && let Some(i) = self.incoming(&request)
-                    && state == "answered"
                     && matches!(i.status.as_str(), "sending" | "ready")
                 {
-                    self.set_incoming(&request, "answered", None);
+                    match state.as_str() {
+                        "answered" => self.set_incoming(&request, "answered", None),
+                        // On its way to the asker, not yet confirmed: sent again until it is.
+                        "sent" => self.set_incoming(&request, "ready", None),
+                        _ => {}
+                    }
                 }
             }
             Kind::Error => {
@@ -485,15 +550,17 @@ impl Conversations {
                         };
                     }
                 });
-                if !was_sent && let Some(i) = self.incoming(&request) {
+                // Only an answer the owner already released moves on this (review I3): an
+                // error never turns a draft into something that is sent.
+                if !was_sent
+                    && let Some(i) = self.incoming(&request)
+                    && matches!(i.status.as_str(), "sending" | "ready")
+                {
                     match code.as_str() {
                         // R-9: the asker is offline; the answer waits here and is sent again.
                         "target_offline" => self.set_incoming(&request, "ready", None),
                         "expired" => self.set_incoming(&request, "expired", None),
-                        _ if matches!(i.status.as_str(), "sending" | "ready") => {
-                            self.set_incoming(&request, "revoked", Some(&code));
-                        }
-                        _ => {}
+                        _ => self.set_incoming(&request, "revoked", Some(&code)),
                     }
                 }
             }
@@ -541,6 +608,7 @@ impl Conversations {
             detail: reason.map(str::to_owned),
             created_ms: now_ms(),
             updated_ms: now_ms(),
+            expires_ms: now_ms() + REQUEST_TTL_MS,
         };
         self.update(|s| s.inbox.push(item));
         match reason {
@@ -558,10 +626,11 @@ impl Conversations {
 
     /// While linked: answers waiting for an offline asker are sent again (R-9).
     pub fn retry_ready(&self) {
-        let ready: Vec<Incoming> = self.update(|s| {
+        let stale = now_ms() - RESEND_AFTER_MS;
+        let ready: Vec<Incoming> = self.read(|s| {
             s.inbox
                 .iter()
-                .filter(|i| i.status == "ready")
+                .filter(|i| i.status == "ready" || (i.status == "sending" && i.updated_ms < stale))
                 .cloned()
                 .collect()
         });
@@ -574,6 +643,27 @@ impl Conversations {
             }
         }
     }
+}
+
+/// The relay's word on whether a grant it routed by still stands: `None` when it cannot be
+/// asked (not logged in, offline).
+async fn relay_holds(paths: &StatePaths, grant: &str) -> Option<bool> {
+    let account = crate::account::load(paths)?;
+    let credential = crate::account::credential(&account)?;
+    let grants = crate::remote::Remote::new(&account.server)
+        .api(
+            crate::remote::Method::GET,
+            "/api/grants",
+            &credential,
+            Value::Null,
+        )
+        .await
+        .ok()?;
+    Some(
+        grants["given"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|g| g["id"] == grant)),
+    )
 }
 
 /// The device's copy of a grant: present, for this session, with `ask`, and not past its end.
@@ -589,4 +679,93 @@ pub fn grant_still_held(paths: &StatePaths, grant: &str, session: &str) -> bool 
                 .as_str()
                 .is_some_and(|end| end > now.as_str())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        _runtime: tokio::runtime::Runtime,
+        c: Arc<Conversations>,
+    }
+
+    /// A device with no account: the link sends nothing, so only local state changes.
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        paths.ensure_root().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let link = Arc::new(Link::start(paths.clone(), runtime.handle().clone()));
+        let c = Arc::new(Conversations::new(paths, runtime.handle().clone(), link));
+        Fixture {
+            _dir: dir,
+            _runtime: runtime,
+            c,
+        }
+    }
+
+    fn item(status: &str, grant: &str) -> Incoming {
+        Incoming {
+            request_id: "req_1".into(),
+            conversation_id: None,
+            grant_id: grant.into(),
+            from: "elif".into(),
+            from_device: "pc".into(),
+            session_id: "ses_1".into(),
+            alias: "frontend".into(),
+            question: "q".into(),
+            status: status.into(),
+            draft: Some("draft text".into()),
+            source: Some("live_session".into()),
+            detail: None,
+            created_ms: now_ms(),
+            updated_ms: now_ms(),
+            expires_ms: now_ms() + 3_600_000,
+        }
+    }
+
+    fn status(c: &Conversations) -> String {
+        c.incoming("req_1").unwrap().status
+    }
+
+    fn relay_error(code: &str) -> Envelope {
+        envelope(Kind::Error, "req_1", json!({"code": code}))
+    }
+
+    #[test]
+    fn an_offline_notice_never_sends_a_draft_the_owner_has_not_released() {
+        let f = fixture();
+        f.c.update(|s| s.inbox.push(item("draft", "grt_1")));
+        // Review I3: a forged or misrouted "asker offline" must not queue the draft.
+        f.c.on_envelope(relay_error("target_offline"), &[]);
+        assert_eq!(status(&f.c), "draft");
+        f.c.on_envelope(relay_error("expired"), &[]);
+        assert_eq!(status(&f.c), "draft");
+    }
+
+    #[test]
+    fn a_question_whose_grant_is_gone_is_not_accepted() {
+        let f = fixture();
+        f.c.update(|s| s.inbox.push(item("delivered", "grt_gone")));
+        // Review I2: the agent never sees it.
+        let reply = f.c.accept("req_1");
+        assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
+        assert_eq!(status(&f.c), "revoked");
+    }
+
+    #[test]
+    fn an_expired_question_is_not_accepted() {
+        let f = fixture();
+        let mut old = item("delivered", "grt_1");
+        old.expires_ms = now_ms() - 1;
+        f.c.update(|s| s.inbox.push(old));
+        assert!(matches!(f.c.accept("req_1"), Response::Error { .. }));
+        assert_eq!(status(&f.c), "expired");
+    }
 }
