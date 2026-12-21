@@ -54,6 +54,10 @@ pub enum Effect {
     Copy {
         text: String,
     },
+    /// Read the system clipboard and type it into `session` (F-14).
+    Paste {
+        session: SessionId,
+    },
     Quit,
 }
 
@@ -458,6 +462,30 @@ impl App {
         }
     }
 
+    /// Clipboard `text` as `session` should receive it: line breaks as Enter, and wrapped as
+    /// a bracketed paste when the program asked for that, so it is not run line by line (F-14).
+    pub fn paste_bytes(&self, session: &SessionId, text: &str) -> Vec<u8> {
+        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+        let bracketed = self
+            .sessions
+            .get(session)
+            .is_some_and(|s| s.parser.screen().bracketed_paste());
+        if !bracketed {
+            return text.into_bytes();
+        }
+        // A pasted end marker must not end the paste early.
+        let text = text.replace("\x1b[201~", "[201~");
+        [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat()
+    }
+
+    /// Prepares a paste into `session`: back to the live screen, then the bytes to send.
+    pub fn paste(&mut self, session: &SessionId, text: &str) -> Vec<u8> {
+        if let Some(s) = self.sessions.get_mut(session) {
+            s.parser.screen_mut().set_scrollback(0);
+        }
+        self.paste_bytes(session, text)
+    }
+
     /// Whether typed bytes wait to be told apart from a mouse report (see `on_idle`).
     pub fn pending_input(&self) -> bool {
         self.keys.has_pending()
@@ -574,6 +602,15 @@ impl App {
         effects: &mut Vec<Effect>,
     ) {
         let (col, row) = (event.col, event.row);
+        // Right click copies a selection, like Windows Terminal does (F-14).
+        if button == MouseButton::Right
+            && let Some(text) = self.selected_text()
+        {
+            self.selection = None;
+            self.notice = Some(Notice::Copied(text.chars().count()));
+            effects.push(Effect::Copy { text });
+            return;
+        }
         if button == MouseButton::Left {
             self.selection = None;
             self.notice = None;
@@ -606,6 +643,11 @@ impl App {
         if self.wants_mouse(&session) {
             self.forward(&session, inner, event, effects);
             self.drag = Some(Drag::Program { session, inner });
+        } else if button == MouseButton::Right {
+            self.focus(pane);
+            if self.running(&session).is_some() {
+                effects.push(Effect::Paste { session });
+            }
         } else if button == MouseButton::Left
             && self.sessions.contains_key(&session)
             && hits::contains(inner, col, row)
@@ -1318,6 +1360,58 @@ mod tests {
             vec![Effect::Copy {
                 text: "kisa\niki".into()
             }]
+        );
+    }
+
+    fn right(col: u16, row: u16) -> MouseEvent {
+        ev(MouseKind::Press(MouseButton::Right), col, row)
+    }
+
+    #[test]
+    fn right_click_pastes_into_that_pane_and_focuses_it() {
+        let (mut app, left, _) = split_app();
+        assert_eq!(
+            app.on_mouse(right(30, 5), AREA),
+            vec![Effect::Paste { session: sid('a') }]
+        );
+        assert_eq!(app.focused_pane(), Some(left));
+    }
+
+    #[test]
+    fn right_click_with_a_selection_copies_it_instead() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["kopya metni"]);
+        app.on_mouse(press(23, 1), AREA);
+        app.on_mouse(drag(27, 1), AREA);
+        app.on_mouse(release(27, 1), AREA);
+        assert_eq!(
+            app.on_mouse(right(30, 5), AREA),
+            vec![Effect::Copy {
+                text: "kopya".into()
+            }]
+        );
+        assert!(
+            app.selection.is_none(),
+            "the selection is cleared after copying"
+        );
+    }
+
+    #[test]
+    fn pasted_text_uses_enter_for_line_breaks_and_bracketed_paste_when_asked() {
+        let (mut app, _, _) = split_app();
+        assert_eq!(
+            app.paste_bytes(&sid('a'), "bir\r\niki\nüç"),
+            "bir\riki\rüç".as_bytes().to_vec()
+        );
+        app.on_output(&sid('a'), b"\x1b[?2004h");
+        assert_eq!(
+            app.paste_bytes(&sid('a'), "a\nb"),
+            b"\x1b[200~a\rb\x1b[201~".to_vec()
+        );
+        assert_eq!(
+            app.paste_bytes(&sid('a'), "x\x1b[201~y"),
+            b"\x1b[200~x[201~y\x1b[201~".to_vec(),
+            "a pasted end marker cannot end the paste early"
         );
     }
 }

@@ -297,6 +297,17 @@ async fn apply(
                 .map_err(io)?;
             }
             Effect::SaveLayout => save(app, conn).await.map_err(io)?,
+            Effect::Paste { session } => {
+                let text = tokio::task::spawn_blocking(clipboard::paste).await;
+                if let Ok(Ok(text)) = text
+                    && !text.is_empty()
+                {
+                    let bytes = app.paste(&session, &text);
+                    if let Some(writer) = writers.get_mut(&session) {
+                        let _ = writer.send_input(&bytes).await;
+                    }
+                }
+            }
             Effect::Copy { text } => {
                 // A clipboard that cannot be written only costs the copy; the notice is withdrawn.
                 if tokio::task::spawn_blocking(move || clipboard::copy(&text))

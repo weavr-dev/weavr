@@ -269,3 +269,38 @@ fn dragging_across_panes_copies_only_the_pane_where_it_started() {
     assert!(copied, "{}", screen());
     assert_eq!(clipboard, "SOLPANEL-METNI");
 }
+
+/// Right click pastes the clipboard into the pane. Writes the real clipboard, so it runs
+/// only on request (`-- --ignored`); the previous text is put back.
+#[test]
+#[ignore = "changes the user's clipboard"]
+fn right_click_pastes_the_clipboard_into_the_pane() {
+    let home = TestHome::new();
+    let work = home.path().join("sagtik");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
+    std::thread::sleep(Duration::from_secs(1));
+
+    let before = read_clipboard();
+    let set = |text: &str| {
+        use std::io::Write;
+        let mut clip = std::process::Command::new("clip.exe")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        clip.stdin.take().unwrap().write_all(&units).unwrap();
+        clip.wait().unwrap();
+    };
+    set("echo SAGTIK-YAPISTIR\r\n");
+    view.write_input(b"\x1b[<2;60;15M\x1b[<2;60;15m").unwrap();
+    let pasted = wait_until(Duration::from_secs(15), || {
+        screen().matches("SAGTIK-YAPISTIR").count() >= 2
+    });
+    set(&before);
+    view.write_input(b"\x02d").unwrap();
+    let _ = view.wait_exit(Duration::from_secs(10));
+    assert!(pasted, "{}", screen());
+}

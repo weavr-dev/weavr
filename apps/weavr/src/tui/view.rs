@@ -13,7 +13,7 @@ use super::hits;
 use super::pane_widget::draw_screen;
 use crate::messages::Messages;
 
-const HELP_KEYS: [&str; 17] = [
+const HELP_KEYS: [&str; 18] = [
     "tui.help.detach",
     "tui.help.split_side",
     "tui.help.split_stacked",
@@ -28,6 +28,7 @@ const HELP_KEYS: [&str; 17] = [
     "tui.help.mouse_click",
     "tui.help.mouse_buttons",
     "tui.help.mouse_drag",
+    "tui.help.mouse_right",
     "tui.help.mouse_wheel",
     "",
     "tui.help.close_help",
@@ -539,6 +540,7 @@ mod tests {
         let text = screen_text(&app);
         assert!(text.contains("Drag a border"), "{text}");
         assert!(text.contains("Shift+drag"), "{text}");
+        assert!(text.contains("Right click pastes"), "{text}");
     }
 
     #[test]

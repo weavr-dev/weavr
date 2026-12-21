@@ -88,6 +88,42 @@ pub fn copy(text: &str) -> io::Result<()> {
     .or_else(|_| feed("clip.exe", &[], &utf16(text)))
 }
 
+/// The clipboard's text (F-14). PowerShell prints it in UTF-8 followed by one line break,
+/// which is not part of the text.
+#[cfg(windows)]
+pub fn paste() -> io::Result<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
+    if !out.status.success() {
+        return Err(io::Error::other("Get-Clipboard failed"));
+    }
+    let text = String::from_utf8(out.stdout).map_err(io::Error::other)?;
+    Ok(text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(&text)
+        .to_owned())
+}
+
+/// Terminals do not let programs read the clipboard; pasting uses the terminal's own key.
+#[cfg(not(windows))]
+pub fn paste() -> io::Result<String> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
 #[cfg(not(windows))]
 pub fn copy(text: &str) -> io::Result<()> {
     use std::io::Write;
@@ -158,6 +194,12 @@ mod tests {
             let _ = copy(restored);
         }
         let expected: Vec<(bool, String)> = texts.iter().map(|t| (true, (*t).to_owned())).collect();
+        copy("yapıştır\nçğ").unwrap();
+        let pasted = paste().unwrap();
+        if !restored.is_empty() {
+            let _ = copy(restored);
+        }
+        assert_eq!(pasted, "yapıştır\nçğ");
         assert_eq!(got, expected);
     }
 }
