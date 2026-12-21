@@ -169,3 +169,34 @@ fn snapshot_and_subscribe_split_output_without_gap_or_overlap() {
     assert!(!String::from_utf8_lossy(&live).contains("once-yazilan"));
     p.kill().unwrap();
 }
+
+#[test]
+fn a_screen_snapshot_has_no_history_and_the_full_one_has() {
+    let words = [
+        "for",
+        "/L",
+        "%i",
+        "in",
+        "(1,1,200)",
+        "do",
+        "@echo",
+        "satir-%i",
+    ];
+    let p = PtyProcess::spawn(&cmd_run(&words), size80x24()).unwrap();
+    assert!(p.wait_exit(secs(60)).is_some(), "still running");
+    assert!(wait_until(secs(5), || p
+        .screen_text()
+        .contains("satir-200")));
+    let full = String::from_utf8_lossy(&p.snapshot()).into_owned();
+    assert!(
+        full.contains("satir-1\x1b[m") || full.contains("satir-1\r"),
+        "history is in the full snapshot"
+    );
+    let (screen, _) = p.screen_snapshot_and_subscribe();
+    let screen = String::from_utf8_lossy(&screen).into_owned();
+    assert!(screen.contains("satir-200"));
+    assert!(
+        !screen.contains("satir-10\x1b") && !screen.contains("satir-100\r"),
+        "no history when catching up"
+    );
+}

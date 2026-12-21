@@ -211,6 +211,14 @@ impl PtyProcess {
         (crate::snapshot::snapshot(&mut parser), receiver)
     }
 
+    /// Like `snapshot_and_subscribe` but with the screen only, for a view catching up after
+    /// it fell behind: its history is already there.
+    pub fn screen_snapshot_and_subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
+        let parser = lock(&self.inner.parser);
+        let receiver = self.inner.output.subscribe();
+        (parser.screen().contents_formatted().into_bytes(), receiver)
+    }
+
     /// Live output from now on. Never blocks the process: a slow receiver lags.
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<[u8]>> {
         self.inner.output.subscribe()

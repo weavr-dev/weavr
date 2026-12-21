@@ -118,4 +118,9 @@ mod tests {
             io::ErrorKind::InvalidData
         );
     }
+
+    #[test]
+    fn a_session_snapshot_always_fits_one_frame() {
+        const { assert!(weavr_session::SNAPSHOT_MAX_BYTES < MAX_PAYLOAD) };
+    }
 }

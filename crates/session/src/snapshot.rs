@@ -3,6 +3,9 @@
 
 /// History lines a snapshot carries at most; the terminal interface keeps as many.
 pub const SNAPSHOT_HISTORY_LINES: usize = 1000;
+/// Bytes a whole snapshot (history and screen) may take: below the 1 MiB IPC frame, with room
+/// for the frame header. `weavr-cli` checks it against its frame limit in a test.
+pub const SNAPSHOT_MAX_BYTES: usize = 960 * 1024;
 /// Bytes of history a snapshot carries at most, well inside one IPC frame.
 pub const SNAPSHOT_HISTORY_BYTES: usize = 512 * 1024;
 
@@ -34,37 +37,45 @@ pub fn history<CB: vt100::Callbacks>(
     }
     screen.set_scrollback(0);
 
-    // Newest lines win when the bytes do not fit.
+    // Newest lines win when the bytes do not fit; the closing line feeds count too.
+    let closing = 3 + 2 * page_rows;
+    let budget = max_bytes.saturating_sub(closing);
     let mut size = 0;
     let keep = lines
         .iter()
         .rev()
         .take_while(|line| {
-            size += line.len() + 5;
-            size <= max_bytes
+            size += line.len() + LINE_END.len();
+            size <= budget
         })
         .count();
-    let mut out = Vec::with_capacity(size.min(max_bytes) + page_rows * 2 + 8);
-    for line in &lines[lines.len() - keep..] {
-        out.extend_from_slice(b"\x1b[m");
-        out.extend_from_slice(line.as_bytes());
-        out.extend_from_slice(b"\r\n");
-    }
     if keep == 0 {
         return Vec::new();
     }
+    let mut out = Vec::with_capacity(size.min(budget) + closing);
+    for line in &lines[lines.len() - keep..] {
+        out.extend_from_slice(line.as_bytes());
+        // Plain colours before the line feed: a terminal fills the new line with the current
+        // background.
+        out.extend_from_slice(LINE_END);
+    }
     // Scroll the last of them off the screen too, so the redraw that follows does not erase
-    // them, and leave the colours plain.
-    out.extend_from_slice(b"\x1b[m");
+    // them.
     // The cursor ends on the bottom row, so one line feed less scrolls them all off.
     out.extend(std::iter::repeat_n(b"\r\n".as_slice(), page_rows - 1).flatten());
     out
 }
 
-/// The full snapshot: history, then the escape sequences that redraw the screen.
+/// A history line's end: plain colours, then a line feed.
+const LINE_END: &[u8] = b"\x1b[m\r\n";
+
+/// The full snapshot: history, then the escape sequences that redraw the screen. The history
+/// gets what the screen leaves of `SNAPSHOT_MAX_BYTES`, so the whole fits one IPC frame.
 pub fn snapshot<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8> {
-    let mut out = history(parser, SNAPSHOT_HISTORY_LINES, SNAPSHOT_HISTORY_BYTES);
-    out.extend_from_slice(parser.screen().contents_formatted().as_bytes());
+    let screen = parser.screen().contents_formatted().into_bytes();
+    let budget = SNAPSHOT_HISTORY_BYTES.min(SNAPSHOT_MAX_BYTES.saturating_sub(screen.len()));
+    let mut out = history(parser, SNAPSHOT_HISTORY_LINES, budget);
+    out.extend_from_slice(&screen);
     out
 }
 
@@ -159,7 +170,7 @@ mod tests {
         assert_eq!(text.first(), Some(&"satir 36"));
         assert_eq!(text.len(), 10);
         let small = history(&mut session, 1000, 200);
-        assert!(small.len() <= 200 + 5 * 2 + 8, "{} bytes", small.len());
+        assert!(small.len() <= 200, "{} bytes", small.len());
         let (lines, _, _) = replay(&small);
         let text: Vec<&str> = lines
             .iter()
@@ -177,5 +188,60 @@ mod tests {
             snapshot(&mut session),
             session.screen().contents_formatted().into_bytes()
         );
+    }
+
+    #[test]
+    fn a_dense_colour_screen_and_its_history_still_fit_one_frame() {
+        let mut session = vt100::Parser::new(
+            std::num::NonZeroU16::new(70).unwrap(),
+            std::num::NonZeroU16::new(250).unwrap(),
+            10_000,
+        );
+        // Every cell with its own true-colour foreground and background, like an image.
+        for line in 0..400u32 {
+            let mut row = String::new();
+            for col in 0..250u32 {
+                let (r, g, b) = (
+                    (line * 7 + col) % 256,
+                    (col * 3) % 256,
+                    (line + col * 5) % 256,
+                );
+                row.push_str(&format!("\x1b[38;2;{r};{g};{b}m\x1b[48;2;{b};{r};{g}m#"));
+            }
+            row.push_str("\x1b[m\r\n");
+            session.process(row.as_bytes());
+        }
+        let screen = session.screen().contents_formatted().len();
+        assert!(
+            screen < SNAPSHOT_MAX_BYTES,
+            "the screen alone fits ({screen} bytes)"
+        );
+        let total = snapshot(&mut session).len();
+        assert!(
+            total <= SNAPSHOT_MAX_BYTES,
+            "{total} bytes > {SNAPSHOT_MAX_BYTES}"
+        );
+    }
+
+    #[test]
+    fn colours_are_reset_before_every_line_break_of_the_history() {
+        let mut session = vt100::Parser::new(
+            std::num::NonZeroU16::new(5).unwrap(),
+            std::num::NonZeroU16::new(20).unwrap(),
+            100,
+        );
+        for i in 0..20 {
+            session.process(format!("\x1b[44msatir {i}\x1b[K\r\n").as_bytes());
+        }
+        let out = history(&mut session, 1000, usize::MAX);
+        for (i, pair) in out.windows(2).enumerate() {
+            if pair == b"\r\n" {
+                let before = &out[..i];
+                assert!(
+                    before.ends_with(b"\x1b[m") || before.ends_with(b"\r\n"),
+                    "a line break while colours are set at byte {i}"
+                );
+            }
+        }
     }
 }

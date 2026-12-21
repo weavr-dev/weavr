@@ -9,6 +9,7 @@ mod layout;
 mod pty;
 mod registry;
 mod snapshot;
+pub use snapshot::SNAPSHOT_MAX_BYTES;
 mod store;
 
 pub use alias::{Alias, AliasError, Resolution, resolve};

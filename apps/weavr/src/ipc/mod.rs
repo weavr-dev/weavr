@@ -287,7 +287,8 @@ async fn stream_session<S>(
                     }
                 }
                 Err(RecvError::Lagged(_)) => {
-                    let (snapshot, fresh) = process.snapshot_and_subscribe();
+                    // The view has the history already; catching up needs the screen only.
+                    let (snapshot, fresh) = process.screen_snapshot_and_subscribe();
                     output = fresh;
                     if frame::write_frame(&mut write_half, frame::FrameKind::Snapshot, &snapshot).await.is_err() {
                         break;
