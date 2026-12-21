@@ -1,0 +1,227 @@
+//! Envelopes carried between devices and the relay (`protocol-1`). The relay writes the
+//! sender fields itself; whatever a client puts there is ignored (WR-CODE-14).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The contract version this build speaks.
+pub const VERSION: u32 = 1;
+/// Every version this build accepts.
+pub const SUPPORTED: &[u32] = &[1];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Hello,
+    Welcome,
+    Receipt,
+    Error,
+    Question,
+    Answer,
+    Decline,
+    Cancel,
+    StatusQuery,
+    Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Envelope {
+    pub version: u32,
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    pub message_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_session_id: Option<String>,
+    pub sent_at: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub body: Value,
+}
+
+/// Error codes (§3.4). Stable; the text beside them may change (WR-CODE-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    UnsupportedVersion,
+    InvalidEnvelope,
+    Unauthenticated,
+    NotAvailable,
+    CapabilityUnavailable,
+    LimitExceeded,
+    TargetOffline,
+    Expired,
+    DuplicateMismatch,
+    AdapterUnsupported,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloBody {
+    pub client_version: String,
+    pub versions: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WelcomeBody {
+    pub version: u32,
+    pub server_time: String,
+    pub account_id: String,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReceiptBody {
+    pub message_id: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub code: ErrorCode,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+}
+
+/// The highest version both sides support (§3.5).
+pub fn negotiate(client: &[u32]) -> Option<u32> {
+    client
+        .iter()
+        .copied()
+        .filter(|v| SUPPORTED.contains(v))
+        .max()
+}
+
+/// Reads one envelope, refusing it before anything acts on it (WR-CODE-13).
+pub fn parse(text: &str) -> Result<Envelope, ErrorCode> {
+    let value: Value = serde_json::from_str(text).map_err(|_| ErrorCode::InvalidEnvelope)?;
+    // The version is checked first: a newer peer may use types this build does not know.
+    match value.get("version").and_then(Value::as_u64) {
+        Some(v) if SUPPORTED.iter().any(|s| u64::from(*s) == v) => {}
+        Some(_) => return Err(ErrorCode::UnsupportedVersion),
+        None => return Err(ErrorCode::InvalidEnvelope),
+    }
+    let envelope: Envelope =
+        serde_json::from_value(value).map_err(|_| ErrorCode::InvalidEnvelope)?;
+    if envelope.message_id.trim().is_empty() || envelope.sent_at.trim().is_empty() {
+        return Err(ErrorCode::InvalidEnvelope);
+    }
+    Ok(envelope)
+}
+
+/// What the relay does to every envelope it accepts: the sender is who the link says.
+pub fn stamp_sender(envelope: &mut Envelope, account_id: &str, device_id: &str) {
+    envelope.sender_account_id = Some(account_id.to_owned());
+    envelope.sender_device_id = Some(device_id.to_owned());
+}
+
+/// An envelope from the relay to a device.
+pub fn from_relay(kind: Kind, message_id: String, sent_at: String, body: Value) -> Envelope {
+    Envelope {
+        version: VERSION,
+        kind,
+        message_id,
+        conversation_id: None,
+        request_id: None,
+        grant_id: None,
+        in_reply_to: None,
+        team_id: None,
+        sender_device_id: Some(RELAY.to_owned()),
+        sender_account_id: Some(RELAY_ACCOUNT.to_owned()),
+        target_session_id: None,
+        sent_at,
+        body,
+    }
+}
+
+/// Sender ids the relay uses for its own envelopes.
+pub const RELAY: &str = "relay";
+pub const RELAY_ACCOUNT: &str = "acc_relay";
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn contract(name: &str) -> String {
+        std::fs::read_to_string(format!(
+            "{}/contract/v1/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn version_1_contract_examples_parse_and_round_trip() {
+        for name in ["hello", "welcome", "error", "receipt"] {
+            let text = contract(name);
+            let envelope = parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let again: serde_json::Value = serde_json::to_value(&envelope).unwrap();
+            let original: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(again, original, "{name}");
+        }
+        let hello: HelloBody =
+            serde_json::from_value(parse(&contract("hello")).unwrap().body).unwrap();
+        assert_eq!(hello.versions, [1]);
+        let error: ErrorBody =
+            serde_json::from_value(parse(&contract("error")).unwrap().body).unwrap();
+        assert_eq!(error.code, ErrorCode::TargetOffline);
+    }
+
+    #[test]
+    fn version_is_negotiated() {
+        assert_eq!(negotiate(&[1]), Some(1));
+        assert_eq!(negotiate(&[1, 2, 7]), Some(1));
+        assert_eq!(negotiate(&[2]), None);
+        assert_eq!(negotiate(&[]), None);
+    }
+
+    #[test]
+    fn bad_envelopes_are_refused_before_anything_acts() {
+        assert_eq!(parse("not json"), Err(ErrorCode::InvalidEnvelope));
+        assert_eq!(
+            parse(r#"{"version":1,"type":"hello","sent_at":"x"}"#),
+            Err(ErrorCode::InvalidEnvelope),
+            "no message_id"
+        );
+        assert_eq!(
+            parse(r#"{"version":1,"type":"hello","message_id":"","sent_at":"x"}"#),
+            Err(ErrorCode::InvalidEnvelope)
+        );
+        assert_eq!(
+            parse(r#"{"version":1,"type":"teleport","message_id":"m","sent_at":"x"}"#),
+            Err(ErrorCode::InvalidEnvelope)
+        );
+        assert_eq!(
+            parse(r#"{"version":9,"type":"hello","message_id":"m","sent_at":"x"}"#),
+            Err(ErrorCode::UnsupportedVersion)
+        );
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let text = r#"{"version":1,"type":"receipt","message_id":"m","sent_at":"x","future_field":true,"body":{"message_id":"a","state":"delivered"}}"#;
+        assert!(parse(text).is_ok());
+    }
+
+    #[test]
+    fn server_overwrites_sender_fields() {
+        let mut envelope = parse(r#"{"version":1,"type":"receipt","message_id":"m","sent_at":"x","sender_account_id":"acc_mallory","sender_device_id":"dev_fake"}"#).unwrap();
+        stamp_sender(&mut envelope, "acc_elif", "dev_a");
+        assert_eq!(envelope.sender_account_id.as_deref(), Some("acc_elif"));
+        assert_eq!(envelope.sender_device_id.as_deref(), Some("dev_a"));
+    }
+}

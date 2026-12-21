@@ -2103,6 +2103,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavr-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "weavr-session"
 version = "0.1.0"
 dependencies = [

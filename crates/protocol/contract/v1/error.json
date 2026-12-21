@@ -1,0 +1,1 @@
+{"version":1,"type":"error","message_id":"msg_3","sender_account_id":"acc_relay","sender_device_id":"relay","sent_at":"2027-01-15T10:00:02Z","body":{"code":"target_offline","detail":"the target device is not connected","message_id":"msg_9"}}

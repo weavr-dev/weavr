@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/session", "crates/adapter", "apps/weavr"]
+members = ["crates/session", "crates/adapter", "crates/protocol", "apps/weavr"]
 resolver = "3"
 
 [workspace.package]
