@@ -111,7 +111,8 @@ impl Selection {
 /// What a held mouse button is doing.
 #[derive(Debug, Clone)]
 enum Drag {
-    Border(SplitHandle),
+    /// A split's border, grabbed this many cells past the first pane's edge (0 or 1).
+    Border(SplitHandle, u16),
     Select,
     /// A word or line chosen by a double or triple click; the release copies it as it is.
     Fixed,
@@ -682,6 +683,14 @@ impl App {
             .map(|(_, t)| t)
     }
 
+    fn shown_in_active_tab(&self, id: &SessionId) -> bool {
+        let mut shown = Vec::new();
+        if let Some(tab) = self.layout.active() {
+            collect_sessions(&tab.root, &mut shown);
+        }
+        shown.contains(&id)
+    }
+
     fn running(&self, id: &SessionId) -> Option<&PaneSession> {
         self.sessions.get(id).filter(|s| s.ended.is_none())
     }
@@ -736,6 +745,10 @@ impl App {
         let (col, row) = (event.col, event.row);
         // Right click copies a selection, like Windows Terminal does (F-14).
         if button == MouseButton::Right
+            && self
+                .selection
+                .as_ref()
+                .is_some_and(|s| self.shown_in_active_tab(&s.session))
             && let Some(text) = self.selected_text()
         {
             self.selection = None;
@@ -754,7 +767,12 @@ impl App {
             if let Some(tab) = self.layout.active() {
                 let panes = panes_area(area, !self.lost.is_empty());
                 if let Some(handle) = split_border_at(tab, model_rect(panes), col, row) {
-                    self.drag = Some(Drag::Border(handle));
+                    let at = match handle.dir() {
+                        SplitDir::SideBySide => col,
+                        SplitDir::Stacked => row,
+                    };
+                    let offset = at.saturating_sub(handle.first_end()).min(1);
+                    self.drag = Some(Drag::Border(handle, offset));
                     return;
                 }
             }
@@ -847,8 +865,12 @@ impl App {
 
     fn on_drag(&mut self, button: MouseButton, event: MouseEvent, effects: &mut Vec<Effect>) {
         match self.drag.clone() {
-            Some(Drag::Border(handle)) if button == MouseButton::Left => {
-                self.layout.drag_split(&handle, event.col, event.row);
+            Some(Drag::Border(handle, offset)) if button == MouseButton::Left => {
+                self.layout.drag_split(
+                    &handle,
+                    event.col.saturating_sub(offset),
+                    event.row.saturating_sub(offset),
+                );
             }
             Some(Drag::Select) if button == MouseButton::Left => {
                 if let Some(selection) = &mut self.selection {
@@ -863,7 +885,7 @@ impl App {
 
     fn on_release(&mut self, button: MouseButton, event: MouseEvent, effects: &mut Vec<Effect>) {
         match self.drag.take() {
-            Some(Drag::Border(_)) => effects.push(Effect::SaveLayout),
+            Some(Drag::Border(..)) => effects.push(Effect::SaveLayout),
             Some(Drag::Select) => {
                 if let Some(selection) = &mut self.selection {
                     let (col, row) = clamp_into(selection.inner, event.col, event.row);
@@ -918,7 +940,15 @@ impl App {
         let (rows, cols) = screen.size();
         let (last_row, last_col) = (rows.get() - 1, cols.get() - 1);
         let (r1, r2) = (r1.min(last_row), r2.min(last_row));
-        let (c1, c2) = (c1.min(last_col), c2.min(last_col));
+        let (mut c1, c2) = (c1.min(last_col), c2.min(last_col));
+        // Starting on the right half of a wide character still copies that character.
+        if c1 > 0
+            && screen
+                .cell(r1, c1)
+                .is_some_and(vt100::Cell::is_wide_continuation)
+        {
+            c1 -= 1;
+        }
         let text = screen.contents_between(r1, c1, r2, c2 + 1);
         // Like terminals do, spaces at line ends are not copied (programs often paint them).
         let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches(' ')).collect();
@@ -991,7 +1021,7 @@ impl App {
     /// Fits each visible session to its pane (inside the border); returns the resizes to send.
     pub fn fit_sessions(&mut self, area: Rect) -> Vec<Effect> {
         // While a border is dragged, sessions are fitted once on release, not on every step.
-        if matches!(self.drag, Some(Drag::Border(_))) {
+        if matches!(self.drag, Some(Drag::Border(..))) {
             return Vec::new();
         }
         let Some(tab) = self.layout.active() else {
@@ -1770,5 +1800,57 @@ mod tests {
         );
         app.on_idle(AREA);
         assert!(app.escape_due().is_none());
+    }
+
+    #[test]
+    fn a_border_grabbed_on_either_side_follows_the_mouse_exactly() {
+        for grab in [60, 61] {
+            let (mut app, _, _) = split_app();
+            app.on_mouse(press(grab, 10), AREA);
+            app.on_mouse(drag(grab + 10, 10), AREA);
+            app.on_mouse(release(grab + 10, 10), AREA);
+            let rects = pane_rects(
+                app.layout.active().unwrap(),
+                model_rect(panes_area(AREA, false)),
+            );
+            assert_eq!(
+                rects[1].1.x, 71,
+                "grabbed at {grab}: the border moved 10 cells"
+            );
+        }
+    }
+
+    #[test]
+    fn a_selection_starting_on_the_right_half_of_a_wide_character_keeps_it() {
+        let (mut app, _, _) = split_app();
+        app.on_output(&sid('a'), "ab\u{4e2d}\u{6587}cd".as_bytes());
+        // Columns: a=0 b=1, the first wide character takes 2-3, the second 4-5, c=6.
+        app.on_mouse(press(23 + 3, 1), AREA);
+        app.on_mouse(drag(23 + 6, 1), AREA);
+        assert_eq!(
+            app.on_mouse(release(23 + 6, 1), AREA),
+            vec![Effect::Copy {
+                text: "\u{4e2d}\u{6587}c".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn right_click_does_not_copy_a_selection_that_is_no_longer_shown() {
+        let (mut app, left, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["gizli metin"]);
+        app.on_mouse(press(23, 1), AREA);
+        app.on_mouse(drag(27, 1), AREA);
+        app.on_mouse(release(27, 1), AREA);
+        app.layout.tabs[0].focus = left;
+        app.on_mouse(press(23, 1), AREA);
+        app.on_mouse(drag(27, 1), AREA);
+        app.on_mouse(release(27, 1), AREA);
+        app.command(TuiCommand::ClosePane, AREA, &mut Vec::new());
+        let effects = app.on_mouse(right(80, 10), AREA);
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::Copy { .. })),
+            "{effects:?}"
+        );
     }
 }

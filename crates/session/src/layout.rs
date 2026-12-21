@@ -410,11 +410,19 @@ pub struct SplitHandle {
     path: Vec<bool>,
     dir: SplitDir,
     area: Rect,
+    /// The first child's last column (side by side) or row (stacked) when it was found.
+    first_end: u16,
 }
 
 impl SplitHandle {
     pub fn dir(&self) -> SplitDir {
         self.dir
+    }
+
+    /// The first child's last column or row when the border was found; a grab one cell
+    /// further (the second child's edge) is offset by one so the border follows the mouse.
+    pub fn first_end(&self) -> u16 {
+        self.first_end
     }
 }
 
@@ -476,10 +484,15 @@ fn find_border(
         SplitDir::SideBySide => col + 1 == b.x || col == b.x,
         SplitDir::Stacked => row + 1 == b.y || row == b.y,
     };
+    let first_end = match dir {
+        SplitDir::SideBySide => b.x.saturating_sub(1),
+        SplitDir::Stacked => b.y.saturating_sub(1),
+    };
     (inside && on_border).then(|| SplitHandle {
         path: path.clone(),
         dir: *dir,
         area,
+        first_end,
     })
 }
 
