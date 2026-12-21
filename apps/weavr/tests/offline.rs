@@ -1,5 +1,7 @@
-//! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. These tests keep
-//! network crates and socket types out of the product.
+//! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. Since B3 the `weavr` tool can log
+//! in and link to a relay, but only from its account modules and only when logged in (the
+//! behaviour is tested in `account.rs`). These tests keep network crates out of the local core
+//! crates, network code inside those modules, and socket types out of the sources.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
@@ -25,31 +27,54 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Crates of local use; none of them may reach the network.
+const LOCAL_CRATES: &[&str] = &["weavr-session", "weavr-adapter", "weavr-protocol"];
+
 #[test]
-fn ac2_no_network_crates_in_dependency_tree() {
-    let out = std::process::Command::new(env!("CARGO"))
-        .current_dir(workspace_root())
-        .args([
-            "tree",
-            "-p",
-            "weavr-cli",
-            "-e",
-            "normal",
-            "--prefix",
-            "none",
-            "--format",
-            "{p}",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let tree = String::from_utf8(out.stdout).unwrap();
-    for name in tree.lines().filter_map(|l| l.split_whitespace().next()) {
-        assert!(!FORBIDDEN.contains(&name), "network crate found: {name}");
+fn ac2_local_core_crates_have_no_network_dependencies() {
+    for package in LOCAL_CRATES {
+        let out = std::process::Command::new(env!("CARGO"))
+            .current_dir(workspace_root())
+            .args([
+                "tree", "-p", package, "-e", "normal", "--prefix", "none", "--format", "{p}",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let tree = String::from_utf8(out.stdout).unwrap();
+        for name in tree.lines().filter_map(|l| l.split_whitespace().next()) {
+            assert!(
+                !FORBIDDEN.contains(&name),
+                "network crate {name} in {package}"
+            );
+        }
+    }
+}
+
+/// The only modules of the `weavr` tool that may use network crates (account and relay link).
+const NETWORK_MODULES: &[&str] = &["remote.rs", "link.rs"];
+
+#[test]
+fn network_code_lives_only_in_the_account_modules() {
+    let mut files = Vec::new();
+    rust_files(&workspace_root().join("apps/weavr/src"), &mut files);
+    for file in files {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        if NETWORK_MODULES.contains(&name.as_str()) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for krate in ["reqwest", "tokio_tungstenite", "tungstenite", "hyper"] {
+            assert!(
+                !text.contains(&format!("{krate}::")),
+                "{krate} used in {}",
+                file.display()
+            );
+        }
     }
 }
 

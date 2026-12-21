@@ -81,9 +81,11 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             ipc::bind(paths, &instance).context("opening the local endpoint")?;
         tracing::info!(pid = daemon.pid, version = %daemon.daemon_version, "local service started");
         let shutdown = Arc::new(Notify::new());
+        let link = crate::link::Link::start(paths.clone(), tokio::runtime::Handle::current());
         let handler = Arc::new(DaemonHandler {
             registry,
             shutdown: Arc::clone(&shutdown),
+            link,
         });
         ipc::serve(listener, daemon, handler, shutdown)
             .await
@@ -131,6 +133,8 @@ fn another_service_published(paths: &StatePaths) -> bool {
 struct DaemonHandler {
     registry: SessionRegistry,
     shutdown: Arc<Notify>,
+    /// The relay link; only active while this computer is logged in (WR-ARC-03).
+    link: crate::link::Link,
 }
 
 /// How long a starting service waits for a client that is checking the lock.
@@ -216,6 +220,15 @@ impl Handler for DaemonHandler {
 
     fn handle(&self, request: Request) -> Response {
         match request {
+            Request::LinkStatus => Response::Link {
+                state: self.link.state(),
+            },
+            Request::ReloadAccount => {
+                self.link.reload();
+                Response::Link {
+                    state: self.link.state(),
+                }
+            }
             Request::Shutdown { .. } => Response::Error {
                 code: "not_first_message".into(),
             },

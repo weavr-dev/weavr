@@ -5,13 +5,17 @@ use std::process::ExitCode;
 
 use weavr_session::SessionState;
 
+use crate::account::{self, Account};
 use crate::agents::{self, AgentJson, AnswerJson, CoreError};
 use crate::client;
 use crate::ipc::{self, ConnectError, Connection, Request, Response, SessionView};
 use crate::messages::Messages;
 use crate::output::{SessionJson, iso8601_utc, sessions_table};
 use crate::paths::StatePaths;
-use crate::{AgentsAction, Cli, Command, DaemonAction, SessionAction, WorkspaceAction};
+use crate::remote::{Remote, RemoteError};
+use crate::{
+    AgentsAction, Cli, Command, DaemonAction, DevicesAction, SessionAction, WorkspaceAction,
+};
 
 /// Exit codes (`30` CLI rule 4).
 const EXIT_UNEXPECTED: u8 = 1;
@@ -178,6 +182,21 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
             timeout,
         } => ask_agent(&mut conn, m, &target, &question, json, timeout).await,
         Command::Mcp => crate::mcp::serve(conn, m).await,
+        Command::Login { server, name, dev } => {
+            login(&mut conn, &paths, m, server, name, dev).await
+        }
+        Command::Logout => logout(&mut conn, &paths, m).await,
+        Command::Whoami => whoami(&paths, m).await,
+        Command::Devices { action: None, json } => devices_list(&paths, m, json).await,
+        Command::Devices {
+            action: Some(DevicesAction::Rename { device, name }),
+            ..
+        } => devices_rename(&paths, m, &device, &name).await,
+        Command::Devices {
+            action: Some(DevicesAction::Remove { device, yes }),
+            ..
+        } => devices_remove(&mut conn, &paths, m, &device, yes).await,
+        Command::Status { json } => status(&mut conn, &paths, m, json).await,
         Command::Daemon { .. } => Ok(()),
     }
 }
@@ -644,5 +663,370 @@ async fn workspace_list(conn: &mut Connection, m: &Messages, json: bool) -> Outc
             iso8601_utc(w.updated_at_ms)
         );
     }
+    Ok(())
+}
+
+// --- account and relay (identity-1, relay-1) ---
+
+/// The logged-in account and its credential; a usage error that names `weavr login` otherwise
+/// (`identity-1` §3.3).
+fn logged_in(paths: &StatePaths, m: &Messages) -> Result<(Account, String), Failure> {
+    let Some(account) = account::load(paths) else {
+        return Err(failure(EXIT_USAGE, m.get("error.login_needed")));
+    };
+    match account::credential(&account) {
+        Some(credential) => Ok((account, credential)),
+        None => Err(failure(EXIT_REFUSED, m.get("error.device_removed"))),
+    }
+}
+
+fn remote_failure(m: &Messages, server: &str, e: RemoteError) -> Failure {
+    match e {
+        RemoteError::Unauthorized => failure(EXIT_REFUSED, m.get("error.device_removed")),
+        RemoteError::Unreachable(detail) => failure(
+            EXIT_UNREACHABLE,
+            m.fmt(
+                "error.server_unreachable",
+                &[("server", server), ("detail", &detail)],
+            ),
+        ),
+        RemoteError::Failed(status, code) => unexpected(m, format!("{status} {code}")),
+    }
+}
+
+fn computer_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "computer".to_owned())
+}
+
+/// Opens `url` in the default browser; nothing happens if that fails (the address is printed).
+fn open_browser(url: &str) {
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(program)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+fn text_field(value: &serde_json::Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+async fn login(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    server: Option<String>,
+    name: Option<String>,
+    dev: Option<String>,
+) -> Outcome {
+    if let Some(existing) = account::load(paths) {
+        let args = [
+            ("login", existing.login.as_str()),
+            ("server", existing.server.as_str()),
+        ];
+        println!("{}", m.fmt("login.already", &args));
+        return Ok(());
+    }
+    let server = server
+        .or_else(|| std::env::var("WEAVR_SERVER").ok())
+        .ok_or_else(|| failure(EXIT_USAGE, m.get("error.server_needed")))?;
+    let name = name.unwrap_or_else(computer_name);
+    let remote = Remote::new(&server);
+    let start = remote
+        .login_start(&name, std::env::consts::OS, dev.as_deref())
+        .await
+        .map_err(|e| remote_failure(m, &server, e))?;
+    if dev.is_none() {
+        let args = [
+            ("url", start.verification_uri.as_str()),
+            ("code", start.user_code.as_str()),
+        ];
+        println!("{}", m.fmt("login.open", &args));
+        open_browser(&start.verification_uri);
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(start.expires_in.max(1));
+    let mut interval = std::time::Duration::from_secs(start.interval);
+    let done = loop {
+        if std::time::Instant::now() > deadline {
+            return Err(failure(EXIT_TIMED_OUT, m.get("error.login_expired")));
+        }
+        let reply = remote
+            .login_poll(&start.login_id)
+            .await
+            .map_err(|e| remote_failure(m, &server, e))?;
+        match reply.get("status").and_then(|s| s.as_str()) {
+            Some("done") => break reply,
+            Some("pending") => {}
+            Some("slow_down") => interval += std::time::Duration::from_secs(5),
+            _ => {
+                let reason = text_field(&reply, "reason");
+                return Err(failure(
+                    EXIT_REFUSED,
+                    m.fmt("error.login_failed", &[("reason", &reason)]),
+                ));
+            }
+        }
+        tokio::time::sleep(interval.max(std::time::Duration::from_millis(200))).await;
+    };
+    let new = Account {
+        server,
+        account_id: text_field(&done, "account_id"),
+        login: text_field(&done, "login"),
+        device_id: text_field(&done, "device_id"),
+        device_name: name,
+    };
+    account::store_credential(&new, &text_field(&done, "credential"))
+        .map_err(|e| unexpected(m, e))?;
+    account::save(paths, &new).map_err(|e| unexpected(m, e))?;
+    call(conn, m, Request::ReloadAccount).await?;
+    let args = [
+        ("login", new.login.as_str()),
+        ("name", new.device_name.as_str()),
+    ];
+    println!("{}", m.fmt("login.done", &args));
+    Ok(())
+}
+
+/// Forgets the account here and tells the service to drop its link.
+async fn forget_here(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    current: &Account,
+) -> Outcome {
+    account::delete_credential(current);
+    account::forget(paths);
+    call(conn, m, Request::ReloadAccount).await.map(|_| ())
+}
+
+async fn logout(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Outcome {
+    let Some(current) = account::load(paths) else {
+        println!("{}", m.get("whoami.local"));
+        return Ok(());
+    };
+    if let Some(credential) = account::credential(&current) {
+        match Remote::new(&current.server).logout(&credential).await {
+            Ok(()) | Err(RemoteError::Unauthorized) => {}
+            Err(e) => eprintln!("{}", remote_failure(m, &current.server, e).message),
+        }
+    }
+    forget_here(conn, paths, m, &current).await?;
+    println!("{}", m.get("login.logged_out"));
+    Ok(())
+}
+
+async fn whoami(paths: &StatePaths, m: &Messages) -> Outcome {
+    if account::load(paths).is_none() {
+        println!("{}", m.get("whoami.local"));
+        return Ok(());
+    }
+    let (current, credential) = logged_in(paths, m)?;
+    Remote::new(&current.server)
+        .me(&credential)
+        .await
+        .map_err(|e| remote_failure(m, &current.server, e))?;
+    let args = [
+        ("login", current.login.as_str()),
+        ("name", current.device_name.as_str()),
+        ("server", current.server.as_str()),
+    ];
+    println!("{}", m.fmt("whoami.account", &args));
+    Ok(())
+}
+
+async fn device_list(
+    paths: &StatePaths,
+    m: &Messages,
+) -> Result<(Account, String, Vec<serde_json::Value>), Failure> {
+    let (current, credential) = logged_in(paths, m)?;
+    let list = Remote::new(&current.server)
+        .devices(&credential)
+        .await
+        .map_err(|e| remote_failure(m, &current.server, e))?;
+    Ok((current, credential, list))
+}
+
+async fn devices_list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
+    let (_, _, list) = device_list(paths, m).await?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list).map_err(|e| unexpected(m, e))?
+        );
+        return Ok(());
+    }
+    println!("{}", m.get("devices.header"));
+    for d in &list {
+        let state = if d.get("connected").and_then(serde_json::Value::as_bool) == Some(true) {
+            m.get("devices.connected")
+        } else {
+            m.fmt(
+                "devices.last_seen",
+                &[("time", &text_field(d, "last_seen_at"))],
+            )
+        };
+        let here = if d.get("current").and_then(serde_json::Value::as_bool) == Some(true) {
+            m.get("devices.this")
+        } else {
+            String::new()
+        };
+        println!(
+            "{}\t{}\t{}\t{}",
+            text_field(d, "name"),
+            text_field(d, "os"),
+            state,
+            here
+        );
+    }
+    Ok(())
+}
+
+/// The device named or identified by `wanted` (case-insensitive name, or id).
+fn find_device<'a>(
+    list: &'a [serde_json::Value],
+    m: &Messages,
+    wanted: &str,
+) -> Result<&'a serde_json::Value, Failure> {
+    let matches: Vec<&serde_json::Value> = list
+        .iter()
+        .filter(|d| {
+            text_field(d, "id") == wanted
+                || text_field(d, "name").to_lowercase() == wanted.to_lowercase()
+        })
+        .collect();
+    match matches.as_slice() {
+        [one] => Ok(one),
+        [] => Err(failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.device_not_found", &[("device", wanted)]),
+        )),
+        _ => Err(failure(
+            EXIT_USAGE,
+            m.fmt("error.device_ambiguous", &[("device", wanted)]),
+        )),
+    }
+}
+
+async fn devices_rename(paths: &StatePaths, m: &Messages, wanted: &str, name: &str) -> Outcome {
+    let (current, credential, list) = device_list(paths, m).await?;
+    let id = text_field(find_device(&list, m, wanted)?, "id");
+    Remote::new(&current.server)
+        .rename(&credential, &id, name)
+        .await
+        .map_err(|e| remote_failure(m, &current.server, e))?;
+    if id == current.device_id {
+        let renamed = Account {
+            device_name: name.to_owned(),
+            ..current.clone()
+        };
+        account::save(paths, &renamed).map_err(|e| unexpected(m, e))?;
+    }
+    println!("{}", m.fmt("devices.renamed", &[("name", name)]));
+    Ok(())
+}
+
+async fn devices_remove(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    wanted: &str,
+    yes: bool,
+) -> Outcome {
+    let (current, credential, list) = device_list(paths, m).await?;
+    let device = find_device(&list, m, wanted)?;
+    let (id, name) = (text_field(device, "id"), text_field(device, "name"));
+    if !yes {
+        if !interactive() {
+            return Err(failure(
+                EXIT_USAGE,
+                m.fmt("error.confirm_device_remove", &[("name", &name)]),
+            ));
+        }
+        if !confirmed(&m.fmt("prompt.device_remove", &[("name", &name)])) {
+            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
+        }
+    }
+    Remote::new(&current.server)
+        .remove(&credential, &id)
+        .await
+        .map_err(|e| remote_failure(m, &current.server, e))?;
+    if id == current.device_id {
+        forget_here(conn, paths, m, &current).await?;
+    }
+    println!("{}", m.fmt("devices.removed", &[("name", &name)]));
+    Ok(())
+}
+
+async fn status(conn: &mut Connection, paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
+    let current = account::load(paths);
+    let state = match call(conn, m, Request::LinkStatus).await? {
+        Response::Link { state } => state,
+        other => return Err(unexpected(m, format!("{other:?}"))),
+    };
+    if json {
+        let out = serde_json::json!({
+            "logged_in": current.is_some(),
+            "login": current.as_ref().map(|a| a.login.clone()),
+            "server": current.as_ref().map(|a| a.server.clone()),
+            "link": state,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).map_err(|e| unexpected(m, e))?
+        );
+        return Ok(());
+    }
+    let Some(current) = current else {
+        println!("{}", m.get("status.local"));
+        return Ok(());
+    };
+    let server = current.server.as_str();
+    let line = match state {
+        crate::ipc::LinkState::Connected { since_ms } => {
+            let since = iso8601_utc(since_ms);
+            m.fmt(
+                "status.connected",
+                &[
+                    ("login", current.login.as_str()),
+                    ("server", server),
+                    ("since", &since),
+                ],
+            )
+        }
+        crate::ipc::LinkState::Disconnected {
+            retry_in_secs,
+            detail,
+        } => {
+            let seconds = retry_in_secs.to_string();
+            m.fmt(
+                "status.disconnected",
+                &[
+                    ("server", server),
+                    ("seconds", &seconds),
+                    ("detail", &detail),
+                ],
+            )
+        }
+        crate::ipc::LinkState::Removed => m.get("status.removed"),
+        crate::ipc::LinkState::Connecting | crate::ipc::LinkState::Local => {
+            m.fmt("status.connecting", &[("server", server)])
+        }
+    };
+    println!("{line}");
     Ok(())
 }

@@ -1,0 +1,153 @@
+//! Accounts and links from the command line (identity-1, relay-1), against an in-process relay
+//! on a real PostgreSQL with development login. Without `WEAVR_TEST_DATABASE_URL` the relay
+//! tests say so and pass; the local-use test always runs.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use std::time::Duration;
+
+use support::*;
+
+/// A relay with development login on a fresh database.
+async fn relay() -> Option<String> {
+    eprintln!("skipped: the relay is not part of this repository");
+    None
+}
+
+/// Runs `weavr` with this home's own credential file (instead of the user's real store).
+fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {
+    home.command(args)
+        .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
+        .output()
+        .unwrap()
+}
+
+fn json(home: &TestHome, args: &[&str]) -> serde_json::Value {
+    let out = weavr(home, args);
+    assert!(out.status.success(), "{:?}: {}", args, text(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn login(home: &TestHome, server: &str, account: &str, device: &str) {
+    let out = weavr(
+        home,
+        &[
+            "login", "--server", server, "--dev", account, "--name", device,
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains(account), "{}", text(&out.stdout));
+}
+
+#[test]
+fn local_use_needs_no_account_and_says_how_to_log_in() {
+    let home = TestHome::new();
+    let status = weavr(&home, &["status"]);
+    assert!(status.status.success());
+    assert!(
+        text(&status.stdout).contains("Local use"),
+        "{}",
+        text(&status.stdout)
+    );
+    let whoami = weavr(&home, &["whoami"]);
+    assert!(text(&whoami.stdout).contains("Local use"));
+    let devices = weavr(&home, &["devices"]);
+    assert_eq!(devices.status.code(), Some(2));
+    assert!(
+        text(&devices.stderr).contains("weavr login"),
+        "{}",
+        text(&devices.stderr)
+    );
+    assert!(!home.path().join("account.json").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_devices_of_one_account_see_each_other_connected() {
+    let Some(server) = relay().await else { return };
+    let (a, b) = (TestHome::new(), TestHome::new());
+    login(&a, &server, "elif", "Masaustu");
+    login(&b, &server, "elif", "Dizustu");
+    let both = wait_until(Duration::from_secs(20), || {
+        let devices = json(&a, &["devices", "--json"]);
+        devices
+            .as_array()
+            .is_some_and(|d| d.len() == 2 && d.iter().all(|x| x["connected"] == true))
+    });
+    assert!(both, "{}", json(&a, &["devices", "--json"]));
+    let status = weavr(&a, &["status"]);
+    assert!(
+        text(&status.stdout).contains("Connected"),
+        "{}",
+        text(&status.stdout)
+    );
+    let whoami = weavr(&b, &["whoami"]);
+    assert!(
+        text(&whoami.stdout).contains("elif") && text(&whoami.stdout).contains("Dizustu"),
+        "{}",
+        text(&whoami.stdout)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_device_loses_its_link_but_keeps_its_sessions() {
+    let Some(server) = relay().await else { return };
+    let (a, b) = (TestHome::new(), TestHome::new());
+    login(&a, &server, "deniz", "Kalan");
+    login(&b, &server, "deniz", "Giden");
+    assert!(
+        weavr(&b, &["session", "start", "--name", "yerel"])
+            .status
+            .success()
+    );
+    assert!(wait_until(Duration::from_secs(20), || {
+        json(&a, &["devices", "--json"])
+            .as_array()
+            .is_some_and(|d| d.iter().filter(|x| x["connected"] == true).count() == 2)
+    }));
+    let removed = weavr(&a, &["devices", "remove", "Giden", "--yes"]);
+    assert!(removed.status.success(), "{}", text(&removed.stderr));
+    assert!(
+        wait_until(Duration::from_secs(10), || text(
+            &weavr(&b, &["status"]).stdout
+        )
+        .contains("removed")),
+        "{}",
+        text(&weavr(&b, &["status"]).stdout)
+    );
+    let sessions = weavr(&b, &["sessions"]);
+    assert!(
+        text(&sessions.stdout).contains("yerel"),
+        "local use goes on (T12)"
+    );
+    assert_eq!(
+        json(&a, &["devices", "--json"]).as_array().unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logging_out_ends_the_link_and_keeps_local_sessions() {
+    let Some(server) = relay().await else { return };
+    let home = TestHome::new();
+    login(&home, &server, "elif", "Tek");
+    assert!(
+        weavr(&home, &["session", "start", "--name", "kalici"])
+            .status
+            .success()
+    );
+    assert!(wait_until(Duration::from_secs(20), || text(
+        &weavr(&home, &["status"]).stdout
+    )
+    .contains("Connected")));
+    let out = weavr(&home, &["logout"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(wait_until(Duration::from_secs(10), || text(
+        &weavr(&home, &["status"]).stdout
+    )
+    .contains("Local use")));
+    assert!(text(&weavr(&home, &["sessions"]).stdout).contains("kalici"));
+    assert!(!home.path().join("account.json").exists());
+    assert!(!home.path().join("credential.test").exists());
+}

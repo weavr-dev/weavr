@@ -23,6 +23,10 @@ pub struct DaemonFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Request {
+    /// The state of the link to the relay.
+    LinkStatus,
+    /// Re-read the account after `weavr login` or `weavr logout`.
+    ReloadAccount,
     /// Stops the service. Accepted as the first message whatever the protocol version, so
     /// any later `weavr` can stop this one (Review Focus 1). Keep this variant forever.
     Shutdown {
@@ -109,6 +113,9 @@ impl From<&SessionInfo> for SessionView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Response {
+    Link {
+        state: LinkState,
+    },
     Welcome {
         daemon_version: String,
         lost: Vec<SessionView>,
@@ -153,4 +160,22 @@ pub struct WorkspaceView {
     pub tabs: usize,
     pub sessions_running: usize,
     pub updated_at_ms: i64,
+}
+
+/// The local service's link to the relay (`relay-1` §4, `weavr status`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum LinkState {
+    /// Not logged in: no link, by design.
+    Local,
+    Connecting,
+    Connected {
+        since_ms: i64,
+    },
+    Disconnected {
+        retry_in_secs: u64,
+        detail: String,
+    },
+    /// The relay no longer accepts this device; local use goes on.
+    Removed,
 }

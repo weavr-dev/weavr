@@ -30,6 +30,12 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 weavr-session.workspace = true
 weavr-adapter.workspace = true
+weavr-protocol = { path = "../../crates/protocol" }
+getrandom.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "native-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+keyring = { version = "3.6", features = ["windows-native", "apple-native", "linux-native"] }
 
 [target.'cfg(windows)'.dependencies]
 crossterm_winapi.workspace = true
@@ -37,6 +43,7 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio-postgres = "0.7"
 
 [lints]
 workspace = true

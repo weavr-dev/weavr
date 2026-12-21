@@ -1,16 +1,19 @@
 //! Weavr command line, terminal interface and local service.
 
+pub mod account;
 pub mod agents;
 pub mod attach;
 pub mod client;
 pub mod commands;
 pub mod daemon;
 pub mod ipc;
+mod link;
 mod mcp;
 pub mod messages;
 pub mod output;
 pub mod paths;
 mod platform;
+mod remote;
 pub mod tui;
 
 use std::path::PathBuf;
@@ -61,6 +64,34 @@ pub enum Command {
     },
     /// Serve Weavr's tools to a local AI agent over MCP (standard input and output).
     Mcp,
+    /// Log this computer in to a Weavr relay (optional; local use needs no account).
+    Login {
+        /// The relay's address, for example https://weavr.example.org.
+        #[arg(long)]
+        server: Option<String>,
+        /// This computer's name in the account; the computer name by default.
+        #[arg(long)]
+        name: Option<String>,
+        /// Development relays only: log in as this name without GitHub.
+        #[arg(long, hide = true)]
+        dev: Option<String>,
+    },
+    /// Log out: remove this computer from the account. Local sessions stay.
+    Logout,
+    /// Which account and computer this is; "local use" without an account.
+    Whoami,
+    /// This account's computers.
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesAction>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Login and relay link state.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage the local service.
     Daemon {
         #[command(subcommand)]
@@ -91,6 +122,18 @@ pub enum SessionAction {
     Attach { target: String },
     /// Give a session a new name; its id stays the same.
     Rename { target: String, alias: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DevicesAction {
+    /// Give a computer a new name.
+    Rename { device: String, name: String },
+    /// Remove a computer from the account; its link closes at once.
+    Remove {
+        device: String,
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
