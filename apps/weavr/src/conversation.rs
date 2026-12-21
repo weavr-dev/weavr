@@ -1,0 +1,592 @@
+//! Questions between teammates at the device (`conversation-1`): the owner's inbox with its two
+//! gates, and the asker's sent requests. A question never reaches a terminal as keystrokes and
+//! never reaches an agent before the owner accepts it (WR-SEC-06, D-1); a draft never leaves
+//! before the owner releases it (WR-SEC-08). Kept in `conversations.json`, readable only by
+//! its user.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
+use weavr_session::{IdSource, RandomIds};
+
+use crate::ipc::{Request, Response, SessionView};
+use crate::link::Link;
+use crate::paths::StatePaths;
+
+/// How long the owner's agent may take for a draft.
+const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// A question this device sent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Sent {
+    pub request_id: String,
+    pub conversation_id: String,
+    pub owner: String,
+    pub alias: String,
+    pub session_id: String,
+    pub question: String,
+    /// sending, delivered, pending_approval, answered, declined, cancelled, expired, revoked,
+    /// failed, offline, not_available, limit_exceeded, capability_unavailable.
+    pub status: String,
+    pub answer: Option<String>,
+    pub source: Option<String>,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+}
+
+/// A question that came to one of this device's sessions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Incoming {
+    pub request_id: String,
+    pub conversation_id: Option<String>,
+    pub grant_id: String,
+    pub from: String,
+    pub from_device: String,
+    pub session_id: String,
+    pub alias: String,
+    pub question: String,
+    /// delivered (intake gate), running, draft (release gate), sending, ready, answered,
+    /// declined, discarded, cancelled, revoked, expired, failed.
+    pub status: String,
+    pub draft: Option<String>,
+    pub source: Option<String>,
+    /// For the owner only: why it ended where it did.
+    pub detail: Option<String>,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Store {
+    sent: Vec<Sent>,
+    inbox: Vec<Incoming>,
+}
+
+pub struct Conversations {
+    paths: StatePaths,
+    runtime: tokio::runtime::Handle,
+    link: Arc<Link>,
+    store: Mutex<Store>,
+}
+
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn new_id(prefix: &str) -> String {
+    let hex = RandomIds
+        .hex128()
+        .unwrap_or_else(|_| format!("{:x}", now_ms()));
+    format!("{prefix}_{}", &hex[..hex.len().min(24)])
+}
+
+fn envelope(kind: Kind, request: &str, body: Value) -> Envelope {
+    Envelope {
+        version: weavr_protocol::VERSION,
+        kind,
+        message_id: new_id("msg"),
+        conversation_id: None,
+        request_id: Some(request.to_owned()),
+        grant_id: None,
+        in_reply_to: None,
+        team_id: None,
+        sender_device_id: None,
+        sender_account_id: None,
+        target_session_id: None,
+        sent_at: crate::output::iso8601_utc(now_ms()),
+        body,
+    }
+}
+
+fn final_incoming(status: &str) -> bool {
+    matches!(
+        status,
+        "answered" | "declined" | "discarded" | "cancelled" | "revoked" | "expired"
+    )
+}
+
+fn final_sent(status: &str) -> bool {
+    !matches!(status, "sending" | "delivered" | "pending_approval")
+}
+
+fn error(code: &str) -> Response {
+    Response::Error { code: code.into() }
+}
+
+impl Conversations {
+    pub fn new(
+        paths: StatePaths,
+        runtime: tokio::runtime::Handle,
+        link: Arc<Link>,
+    ) -> Conversations {
+        let store = std::fs::read(Self::file_of(&paths))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Store>(&b).ok())
+            .unwrap_or_default();
+        let conversations = Conversations {
+            paths,
+            runtime,
+            link,
+            store: Mutex::new(store),
+        };
+        // A draft being made when the service stopped has no result to wait for (AC-7): it
+        // failed, and no second model call is started for it.
+        conversations.update(|s| {
+            for i in s.inbox.iter_mut().filter(|i| i.status == "running") {
+                i.status = "failed".into();
+                i.detail = Some("interrupted".into());
+            }
+        });
+        conversations
+    }
+
+    fn file_of(paths: &StatePaths) -> PathBuf {
+        paths.root.join("conversations.json")
+    }
+
+    fn update<T>(&self, change: impl FnOnce(&mut Store) -> T) -> T {
+        let mut store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = change(&mut store);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&*store) {
+            let _ = crate::ipc::transport::write_private_file(&Self::file_of(&self.paths), &bytes);
+        }
+        out
+    }
+
+    fn incoming(&self, id: &str) -> Option<Incoming> {
+        self.update(|s| s.inbox.iter().find(|i| i.request_id == id).cloned())
+    }
+
+    fn set_incoming(&self, id: &str, status: &str, detail: Option<&str>) {
+        self.update(|s| {
+            if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
+                i.status = status.into();
+                if let Some(d) = detail {
+                    i.detail = Some(d.into());
+                }
+                i.updated_ms = now_ms();
+            }
+        });
+    }
+
+    fn set_sent(&self, id: &str, change: impl FnOnce(&mut Sent)) -> bool {
+        self.update(|s| match s.sent.iter_mut().find(|x| x.request_id == id) {
+            Some(x) => {
+                change(x);
+                x.updated_ms = now_ms();
+                true
+            }
+            None => false,
+        })
+    }
+
+    // ---- The asker's side -------------------------------------------------------------------
+
+    /// Sends a question to a teammate's session (`Conversations.ask`).
+    pub fn ask(&self, owner: &str, alias: &str, session_id: &str, text: &str) -> Response {
+        if text.trim().is_empty() {
+            return error("empty_question");
+        }
+        let request = new_id("req");
+        let conversation = new_id("cnv");
+        let mut e = envelope(
+            Kind::Question,
+            &request,
+            serde_json::to_value(QuestionBody {
+                text: text.into(),
+                from: None,
+            })
+            .unwrap_or_default(),
+        );
+        e.conversation_id = Some(conversation.clone());
+        e.target_session_id = Some(session_id.into());
+        let sent = Sent {
+            request_id: request.clone(),
+            conversation_id: conversation,
+            owner: owner.into(),
+            alias: alias.into(),
+            session_id: session_id.into(),
+            question: text.into(),
+            status: "sending".into(),
+            answer: None,
+            source: None,
+            created_ms: now_ms(),
+            updated_ms: now_ms(),
+        };
+        self.update(|s| s.sent.push(sent.clone()));
+        if !self.link.send(&e) {
+            self.set_sent(&request, |x| x.status = "offline".into());
+            return error("not_linked");
+        }
+        Response::Json { value: json!(sent) }
+    }
+
+    pub fn show_sent(&self, id: &str) -> Response {
+        match self.update(|s| s.sent.iter().find(|x| x.request_id == id).cloned()) {
+            Some(x) => Response::Json { value: json!(x) },
+            None => Response::NotFound,
+        }
+    }
+
+    pub fn list_sent(&self) -> Response {
+        let mut list = self.update(|s| s.sent.clone());
+        list.reverse();
+        Response::Json { value: json!(list) }
+    }
+
+    /// The asker takes back a request still open; a delivered answer stays (§3.2 rule 2).
+    pub fn cancel(&self, id: &str) -> Response {
+        let Some(sent) = self.update(|s| s.sent.iter().find(|x| x.request_id == id).cloned())
+        else {
+            return Response::NotFound;
+        };
+        if final_sent(&sent.status) {
+            return Response::Json { value: json!(sent) };
+        }
+        if !self.link.send(&envelope(Kind::Cancel, id, Value::Null)) {
+            return error("not_linked");
+        }
+        self.set_sent(id, |x| x.status = "cancelled".into());
+        self.show_sent(id)
+    }
+
+    // ---- The owner's side -------------------------------------------------------------------
+
+    pub fn list_inbox(&self) -> Response {
+        let mut list = self.update(|s| s.inbox.clone());
+        list.reverse();
+        Response::Json { value: json!(list) }
+    }
+
+    pub fn show_incoming(&self, id: &str) -> Response {
+        match self.incoming(id) {
+            Some(i) => Response::Json { value: json!(i) },
+            None => Response::NotFound,
+        }
+    }
+
+    fn decline_to_relay(&self, id: &str, reason: &str) -> bool {
+        self.link
+            .send(&envelope(Kind::Decline, id, json!({"reason": reason})))
+    }
+
+    /// The intake gate: the owner lets the question reach the agent, which answers read-only
+    /// into a draft. A busy agent's work is not interrupted (AC-4): the question waits for it.
+    pub fn accept(self: &Arc<Self>, id: &str) -> Response {
+        let Some(item) = self.incoming(id) else {
+            return Response::NotFound;
+        };
+        if item.status != "delivered" {
+            return error("not_waiting");
+        }
+        self.set_incoming(id, "running", None);
+        let shown = self.show_incoming(id);
+        let this = Arc::clone(self);
+        let owned = id.to_owned();
+        self.runtime
+            .spawn(async move { this.make_draft(&owned, item).await });
+        shown
+    }
+
+    async fn make_draft(&self, id: &str, item: Incoming) {
+        let result = async {
+            let mut conn = crate::ipc::connect(&self.paths)
+                .await
+                .map_err(|e| e.to_string())?;
+            let session = match conn
+                .call(Request::Resolve {
+                    target: item.session_id.clone(),
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                Response::Session { session } => session,
+                _ => return Err("session_changed".to_owned()),
+            };
+            let from = format!("@{} (a teammate, through Weavr)", item.from);
+            crate::agents::ask(&mut conn, &session, &item.question, &from, ANSWER_TIMEOUT)
+                .await
+                .map(|(_, answer)| answer)
+                .map_err(|e| match e {
+                    crate::agents::CoreError::Refused { code, .. } => code.to_owned(),
+                    other => format!("{other:?}").chars().take(80).collect(),
+                })
+        }
+        .await;
+        match result {
+            Ok(answer) => {
+                let source = serde_json::to_value(answer.source)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "live_session".into());
+                self.update(|s| {
+                    if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
+                        // Cancelled or revoked while the agent worked: the draft is not kept.
+                        if i.status == "running" {
+                            i.status = "draft".into();
+                            i.draft = Some(answer.text);
+                            i.source = Some(source);
+                            i.updated_ms = now_ms();
+                        }
+                    }
+                });
+            }
+            Err(code) => {
+                // No second model call without the owner (AC-7, WR-SEC-15).
+                tracing::info!(request = id, code = %code, "draft failed");
+                self.set_incoming(id, "failed", Some(&code));
+                self.decline_to_relay(id, "failed");
+            }
+        }
+    }
+
+    pub fn decline(&self, id: &str, discard: bool) -> Response {
+        let Some(item) = self.incoming(id) else {
+            return Response::NotFound;
+        };
+        if final_incoming(&item.status) {
+            return error("already_ended");
+        }
+        if !self.decline_to_relay(id, "declined") {
+            return error("not_linked");
+        }
+        self.set_incoming(id, if discard { "discarded" } else { "declined" }, None);
+        self.show_incoming(id)
+    }
+
+    /// The release gate: the owner sends the draft, as it is or as they edited it. The relay
+    /// checks the grant once more right before it leaves (K9).
+    pub fn release(&self, id: &str, text: Option<String>) -> Response {
+        let Some(item) = self.incoming(id) else {
+            return Response::NotFound;
+        };
+        if item.status != "draft" && item.status != "ready" {
+            return error("no_draft");
+        }
+        if let Some(edited) = text {
+            self.update(|s| {
+                if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
+                    i.draft = Some(edited);
+                }
+            });
+        }
+        let Some(item) = self.incoming(id) else {
+            return Response::NotFound;
+        };
+        // The device's own copy first (K9 at the device): a grant gone here never sends.
+        if !grant_still_held(&self.paths, &item.grant_id, &item.session_id) {
+            self.set_incoming(id, "revoked", Some("grant_gone"));
+            self.decline_to_relay(id, "revoked");
+            return self.show_incoming(id);
+        }
+        if !self.send_answer(&item) {
+            return error("not_linked");
+        }
+        self.set_incoming(id, "sending", None);
+        self.show_incoming(id)
+    }
+
+    fn send_answer(&self, item: &Incoming) -> bool {
+        let body = AnswerBody {
+            text: item.draft.clone().unwrap_or_default(),
+            source: item.source.clone().unwrap_or_else(|| "live_session".into()),
+        };
+        let mut e = envelope(
+            Kind::Answer,
+            &item.request_id,
+            serde_json::to_value(body).unwrap_or_default(),
+        );
+        e.conversation_id = item.conversation_id.clone();
+        self.link.send(&e)
+    }
+
+    // ---- From the relay ---------------------------------------------------------------------
+
+    /// A routed envelope for this device.
+    pub fn on_envelope(self: &Arc<Self>, e: Envelope, sessions: &[SessionView]) {
+        let Some(request) = e.request_id.clone() else {
+            return;
+        };
+        match e.kind {
+            Kind::Question => self.on_question(e, &request, sessions),
+            Kind::Answer => {
+                let Ok(body) = serde_json::from_value::<AnswerBody>(e.body.clone()) else {
+                    return;
+                };
+                self.set_sent(&request, |x| {
+                    if !final_sent(&x.status) {
+                        x.status = "answered".into();
+                        x.answer = Some(body.text);
+                        x.source = Some(body.source);
+                    }
+                });
+            }
+            Kind::Decline => {
+                let status = e
+                    .body
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("declined")
+                    .to_owned();
+                self.set_sent(&request, |x| {
+                    if !final_sent(&x.status) {
+                        x.status = status;
+                    }
+                });
+            }
+            Kind::Cancel => {
+                if let Some(i) = self.incoming(&request)
+                    && !final_incoming(&i.status)
+                {
+                    self.set_incoming(&request, "cancelled", None);
+                }
+            }
+            Kind::Receipt => {
+                let state = e
+                    .body
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                // The asker's request moved on; or the owner's answer was taken.
+                if !self.set_sent(&request, |x| {
+                    if matches!(state.as_str(), "delivered" | "pending_approval")
+                        && !final_sent(&x.status)
+                    {
+                        x.status = state.clone();
+                    }
+                }) && let Some(i) = self.incoming(&request)
+                    && state == "answered"
+                    && matches!(i.status.as_str(), "sending" | "ready")
+                {
+                    self.set_incoming(&request, "answered", None);
+                }
+            }
+            Kind::Error => {
+                let code = e
+                    .body
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or("failed")
+                    .to_owned();
+                let was_sent = self.set_sent(&request, |x| {
+                    if !final_sent(&x.status) {
+                        x.status = match code.as_str() {
+                            "target_offline" => "offline".into(),
+                            other => other.into(),
+                        };
+                    }
+                });
+                if !was_sent && let Some(i) = self.incoming(&request) {
+                    match code.as_str() {
+                        // R-9: the asker is offline; the answer waits here and is sent again.
+                        "target_offline" => self.set_incoming(&request, "ready", None),
+                        "expired" => self.set_incoming(&request, "expired", None),
+                        _ if matches!(i.status.as_str(), "sending" | "ready") => {
+                            self.set_incoming(&request, "revoked", Some(&code));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// K6: the session is still the same process and the device's own copy of the grant still
+    /// holds; only then does the question wait in the inbox.
+    fn on_question(self: &Arc<Self>, e: Envelope, request: &str, sessions: &[SessionView]) {
+        if self.incoming(request).is_some() {
+            return; // Delivered once already (T07).
+        }
+        let grant = e.grant_id.clone().unwrap_or_default();
+        let session_id = e.target_session_id.clone().unwrap_or_default();
+        let Ok(body) = serde_json::from_value::<QuestionBody>(e.body.clone()) else {
+            return;
+        };
+        let from = body.from.clone().unwrap_or(weavr_protocol::From {
+            login: "?".into(),
+            device: "?".into(),
+        });
+        let session = sessions.iter().find(|s| s.id == session_id);
+        let reason = match session {
+            None => Some("session_changed"),
+            Some(_) if !grant_still_held(&self.paths, &grant, &session_id) => Some("unverified"),
+            Some(_) => None,
+        };
+        let item = Incoming {
+            request_id: request.into(),
+            conversation_id: e.conversation_id.clone(),
+            grant_id: grant,
+            from: from.login,
+            from_device: from.device,
+            session_id: session_id.clone(),
+            alias: session.map_or_else(|| session_id.clone(), |s| s.alias.clone()),
+            question: body.text,
+            status: if reason.is_some() {
+                "revoked".into()
+            } else {
+                "delivered".into()
+            },
+            draft: None,
+            source: None,
+            detail: reason.map(str::to_owned),
+            created_ms: now_ms(),
+            updated_ms: now_ms(),
+        };
+        self.update(|s| s.inbox.push(item));
+        match reason {
+            Some(r) => {
+                self.decline_to_relay(request, r);
+            }
+            None => {
+                let mut note =
+                    envelope(Kind::Receipt, request, json!({"state": "pending_approval"}));
+                note.in_reply_to = Some(e.message_id);
+                self.link.send(&note);
+            }
+        }
+    }
+
+    /// While linked: answers waiting for an offline asker are sent again (R-9).
+    pub fn retry_ready(&self) {
+        let ready: Vec<Incoming> = self.update(|s| {
+            s.inbox
+                .iter()
+                .filter(|i| i.status == "ready")
+                .cloned()
+                .collect()
+        });
+        for item in ready {
+            if grant_still_held(&self.paths, &item.grant_id, &item.session_id) {
+                self.send_answer(&item);
+            } else {
+                self.set_incoming(&item.request_id, "revoked", Some("grant_gone"));
+                self.decline_to_relay(&item.request_id, "revoked");
+            }
+        }
+    }
+}
+
+/// The device's copy of a grant: present, for this session, with `ask`, and not past its end.
+pub fn grant_still_held(paths: &StatePaths, grant: &str, session: &str) -> bool {
+    let now = crate::output::iso8601_utc(now_ms());
+    crate::grants::local_copy(paths).iter().any(|g| {
+        g["id"] == grant
+            && g["session_id"] == session
+            && g["capabilities"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|x| x == "ask"))
+            && g["expires_at"]
+                .as_str()
+                .is_some_and(|end| end > now.as_str())
+    })
+}

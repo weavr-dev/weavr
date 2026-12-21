@@ -9,7 +9,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::agents::{self, AgentJson, AnswerJson};
 use crate::commands::{Outcome, core_failure, unexpected};
-use crate::ipc::Connection;
+use crate::ipc::{Connection, Request, Response};
 use crate::messages::Messages;
 
 /// The MCP revision this server speaks when the client does not say.
@@ -21,7 +21,7 @@ const ASKED_FROM_MCP: &str = "another AI agent on this computer, through Weavr's
 
 /// Tool descriptions are read by agents, not people, so they are not in the catalog.
 fn tools() -> Value {
-    let target = json!({"type": "string", "description": "The session's alias or id."});
+    let target = json!({"type": "string", "description": "A session here by alias or id, or a teammate's shared session as @login/alias."});
     json!([
         {
             "name": "list_agents",
@@ -35,12 +35,21 @@ fn tools() -> Value {
         },
         {
             "name": "ask_agent",
-            "description": "Ask the agent in another Weavr session a question. It answers read-only: it changes no file and runs no command.",
+            "description": "Ask the agent in another Weavr session a question. It answers read-only: it changes no file and runs no command. For a teammate's session (@login/alias) the owner approves the question and the answer, so this returns a request id and state; read the answer later with get_conversation.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"target": target, "question": {"type": "string"}},
+                "properties": {
+                    "target": target,
+                    "question": {"type": "string"},
+                    "wait_seconds": {"type": "integer", "description": "Teammates only: how long to wait for the answer before returning the state (0 by default)."}
+                },
                 "required": ["target", "question"]
             }
+        },
+        {
+            "name": "get_conversation",
+            "description": "The state of a question sent to a teammate's session, and its answer once the owner sent it.",
+            "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}
         }
     ])
 }
@@ -68,12 +77,99 @@ fn refusal(m: &Messages, target: &str, e: agents::CoreError) -> Value {
     tool_result(json!({"error": code, "message": message}), true)
 }
 
-async fn call_tool(conn: &mut Connection, m: &Messages, name: &str, args: &Value) -> Option<Value> {
+/// A question to a teammate's session: the same path as `weavr ask @login/alias`.
+async fn ask_teammate(
+    conn: &mut Connection,
+    paths: &crate::paths::StatePaths,
+    m: &Messages,
+    target: &str,
+    question: &str,
+    wait: u64,
+) -> Value {
+    let session = match crate::inbox::shared_session(paths, m, target).await {
+        Ok(s) => s,
+        Err(f) => return tool_result(json!({"error": f.message}), true),
+    };
+    let field = |k: &str| session[k].as_str().unwrap_or_default().to_owned();
+    let request = Request::AskRemote {
+        owner: field("owner"),
+        alias: field("alias"),
+        session_id: field("session_id"),
+        text: question.to_owned(),
+    };
+    let mut current = match conn.call(request).await {
+        Ok(Response::Json { value }) => value,
+        Ok(Response::Error { code }) => return tool_result(json!({"error": code}), true),
+        Ok(other) => return tool_result(json!({"error": format!("{other:?}")}), true),
+        Err(e) => return tool_result(json!({"error": e.to_string()}), true),
+    };
+    let id = current["request_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(wait.min(600));
+    while matches!(
+        current["status"].as_str(),
+        Some("sending" | "delivered" | "pending_approval")
+    ) && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Ok(Response::Json { value }) = conn
+            .call(Request::Conversation {
+                request_id: id.clone(),
+            })
+            .await
+        {
+            current = value;
+        }
+    }
+    tool_result(conversation_json(&current), false)
+}
+
+/// What an agent may read of a sent question: no more than the person who asked sees.
+fn conversation_json(sent: &Value) -> Value {
+    json!({
+        "request_id": sent["request_id"], "target": format!("@{}/{}", sent["owner"].as_str().unwrap_or_default(), sent["alias"].as_str().unwrap_or_default()),
+        "status": sent["status"], "answer": sent["answer"], "source": sent["source"],
+    })
+}
+
+async fn call_tool(
+    conn: &mut Connection,
+    paths: &crate::paths::StatePaths,
+    m: &Messages,
+    name: &str,
+    args: &Value,
+) -> Option<Value> {
     let target = args
         .get("target")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    if name == "ask_agent" && target.starts_with('@') {
+        let question = args
+            .get("question")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let wait = args
+            .get("wait_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        return Some(ask_teammate(conn, paths, m, &target, question, wait).await);
+    }
+    if name == "get_conversation" {
+        let id = args
+            .get("request_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        return Some(
+            match conn.call(Request::Conversation { request_id: id }).await {
+                Ok(Response::Json { value }) => tool_result(conversation_json(&value), false),
+                _ => tool_result(json!({"error": "not_found"}), true),
+            },
+        );
+    }
     Some(match name {
         "list_agents" => match agents::list(conn).await {
             Ok(found) => {
@@ -122,7 +218,12 @@ async fn call_tool(conn: &mut Connection, m: &Messages, name: &str, args: &Value
     })
 }
 
-async fn handle(conn: &mut Connection, m: &Messages, message: &Value) -> Option<Value> {
+async fn handle(
+    conn: &mut Connection,
+    paths: &crate::paths::StatePaths,
+    m: &Messages,
+    message: &Value,
+) -> Option<Value> {
     let id = message.get("id")?.clone();
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     let method = message
@@ -152,7 +253,7 @@ async fn handle(conn: &mut Connection, m: &Messages, message: &Value) -> Option<
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call_tool(conn, m, name, &args).await {
+            match call_tool(conn, paths, m, name, &args).await {
                 Some(result) => reply(&id, result),
                 None => error(&id, -32602, &format!("unknown tool: {name}")),
             }
@@ -162,7 +263,11 @@ async fn handle(conn: &mut Connection, m: &Messages, message: &Value) -> Option<
 }
 
 /// Serves MCP on standard input and output until the client closes it.
-pub(crate) async fn serve(mut conn: Connection, m: &Messages) -> Outcome {
+pub(crate) async fn serve(
+    mut conn: Connection,
+    paths: &crate::paths::StatePaths,
+    m: &Messages,
+) -> Outcome {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();
     while let Some(line) = lines.next_line().await.map_err(|e| unexpected(m, e))? {
@@ -171,7 +276,7 @@ pub(crate) async fn serve(mut conn: Connection, m: &Messages) -> Outcome {
         }
         let answer = match serde_json::from_str::<Value>(&line) {
             // Notifications (no id) get no reply.
-            Ok(message) => handle(&mut conn, m, &message).await,
+            Ok(message) => handle(&mut conn, paths, m, &message).await,
             Err(_) => Some(error(&Value::Null, -32700, "parse error")),
         };
         if let Some(answer) = answer {

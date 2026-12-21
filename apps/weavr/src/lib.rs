@@ -6,8 +6,10 @@ pub mod agents;
 pub mod attach;
 pub mod client;
 pub mod commands;
+mod conversation;
 pub mod daemon;
 mod grants;
+mod inbox;
 pub mod ipc;
 mod link;
 mod mcp;
@@ -55,7 +57,8 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Ask the agent running in a session a question; it answers read-only.
+    /// Ask an agent a question; it answers read-only. A session here by name or id, or a
+    /// teammate's shared session as @login/session (their approval comes first).
     Ask {
         target: String,
         question: String,
@@ -129,6 +132,18 @@ pub enum Command {
         #[arg(long)]
         all: bool,
     },
+    /// Questions teammates sent to your sessions: accept, then approve the answer.
+    Inbox {
+        #[command(subcommand)]
+        action: Option<InboxAction>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// A question you sent to a teammate: its state and answer, or cancel it.
+    Conversation {
+        #[command(subcommand)]
+        action: ConversationAction,
+    },
     /// Your teams; the active one is marked (needs an account).
     Teams {
         #[arg(long)]
@@ -188,6 +203,43 @@ pub enum DevicesAction {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum InboxAction {
+    /// The question, who asks, and the draft if there is one.
+    Show {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Let the agent answer it, read-only; the answer waits as a draft for your approval.
+    Accept { id: String },
+    /// Turn the question down; the asker is not told why.
+    Decline { id: String },
+    /// Send the draft, as it is or with --text; it cannot be taken back.
+    Release {
+        id: String,
+        /// The answer to send instead of the draft (your edited version).
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Throw the draft away; the asker sees the question declined.
+    Discard { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConversationAction {
+    /// The question's state and, when it came, the answer.
+    Show {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cancel a question still waiting; an answer already delivered stays.
+    Cancel { id: String },
+}
+
 /// Team commands act on the active team unless `--team` names another.
 #[derive(Debug, Subcommand)]
 pub enum TeamAction {
@@ -199,6 +251,11 @@ pub enum TeamAction {
     },
     /// Make a team the one commands act on.
     Use { team: String },
+    /// Teammates' sessions shared with you, with their state when you may see it.
+    Sessions {
+        #[arg(long)]
+        json: bool,
+    },
     /// The team's members and their roles.
     Members {
         #[arg(long)]

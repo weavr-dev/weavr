@@ -101,6 +101,41 @@ pub enum Request {
     /// Whether the caller is a person and not a program started from a session (OQ-19): asked
     /// before team changes, which go to the relay directly.
     PersonCheck,
+    /// Asks a teammate's session (`conversation-1`); the answer arrives later.
+    AskRemote {
+        owner: String,
+        alias: String,
+        session_id: String,
+        text: String,
+    },
+    /// One request this computer sent.
+    Conversation {
+        request_id: String,
+    },
+    Conversations,
+    CancelRequest {
+        request_id: String,
+    },
+    /// Questions that came to this computer's sessions.
+    Inbox,
+    InboxShow {
+        request_id: String,
+    },
+    /// The gates (a person only, OQ-19): accept or decline a question; release or discard a
+    /// draft, as it is or edited.
+    InboxAccept {
+        request_id: String,
+    },
+    InboxDecline {
+        request_id: String,
+    },
+    InboxRelease {
+        request_id: String,
+        text: Option<String>,
+    },
+    InboxDiscard {
+        request_id: String,
+    },
 }
 
 /// A session as shown to users and scripts. Field names are a contract (`--json`).

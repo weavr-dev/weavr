@@ -81,14 +81,24 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             ipc::bind(paths, &instance).context("opening the local endpoint")?;
         tracing::info!(pid = daemon.pid, version = %daemon.daemon_version, "local service started");
         let shutdown = Arc::new(Notify::new());
-        let link = crate::link::Link::start(paths.clone(), tokio::runtime::Handle::current());
+        let runtime = tokio::runtime::Handle::current();
+        let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
+        let conversations = Arc::new(crate::conversation::Conversations::new(
+            paths.clone(),
+            runtime.clone(),
+            Arc::clone(&link),
+        ));
         let handler = Arc::new(DaemonHandler {
             registry,
             shutdown: Arc::clone(&shutdown),
-            link,
+            link: Arc::clone(&link),
+            conversations,
             paths: paths.clone(),
-            runtime: tokio::runtime::Handle::current(),
+            runtime,
         });
+        link.begin(Arc::new(Hooks {
+            handler: Arc::downgrade(&handler),
+        }));
         ipc::serve(listener, daemon, handler, shutdown)
             .await
             .context("serving the local endpoint")
@@ -136,7 +146,8 @@ struct DaemonHandler {
     registry: SessionRegistry,
     shutdown: Arc<Notify>,
     /// The relay link; only active while this computer is logged in (WR-ARC-03).
-    link: crate::link::Link,
+    link: Arc<crate::link::Link>,
+    conversations: Arc<crate::conversation::Conversations>,
     paths: StatePaths,
     /// For relay calls made from request handlers (they run on blocking threads).
     runtime: tokio::runtime::Handle,
@@ -206,7 +217,107 @@ impl DaemonHandler {
     }
 }
 
+/// What the relay link hands the service.
+struct Hooks {
+    handler: std::sync::Weak<DaemonHandler>,
+}
+
+impl crate::link::LinkHooks for Hooks {
+    fn envelope(&self, envelope: weavr_protocol::Envelope) {
+        if let Some(h) = self.handler.upgrade() {
+            let running = h.running_views();
+            h.conversations.on_envelope(envelope, &running);
+        }
+    }
+
+    fn linked(&self) {
+        let Some(h) = self.handler.upgrade() else {
+            return;
+        };
+        h.conversations.retry_ready();
+        let paths = h.paths.clone();
+        let link = Arc::clone(&h.link);
+        let running = h.running_views();
+        h.runtime
+            .spawn(async move { publish_directory(&paths, &link, running).await });
+    }
+}
+
+/// R-7: the shared sessions this device runs (those with a grant it made), with their agent's
+/// provider and state; and the shared ones that ended, whose grants are then void.
+async fn publish_directory(
+    paths: &StatePaths,
+    link: &crate::link::Link,
+    running: Vec<SessionView>,
+) {
+    let copy = crate::grants::local_copy(paths);
+    let shared: Vec<String> = copy
+        .iter()
+        .filter_map(|g| g["session_id"].as_str().map(str::to_owned))
+        .collect();
+    let agents = match ipc::connect(paths).await {
+        Ok(mut conn) => crate::agents::list(&mut conn).await.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let sessions: Vec<weavr_protocol::PublishedSession> = running
+        .iter()
+        .filter(|s| shared.contains(&s.id))
+        .map(|s| {
+            let agent = agents.iter().find(|a| a.session.id == s.id);
+            weavr_protocol::PublishedSession {
+                session_id: s.id.clone(),
+                alias: s.alias.clone(),
+                provider: agent.and_then(|a| {
+                    serde_json::to_value(a.provider)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                }),
+                state: agent
+                    .and_then(|a| {
+                        serde_json::to_value(a.state)
+                            .ok()
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                    })
+                    .unwrap_or_else(|| "unknown".into()),
+            }
+        })
+        .collect();
+    let mut ended: Vec<String> = shared
+        .into_iter()
+        .filter(|id| !running.iter().any(|s| s.id == *id))
+        .collect();
+    ended.sort();
+    ended.dedup();
+    let body = weavr_protocol::SessionsBody { sessions, ended };
+    let envelope = weavr_protocol::Envelope {
+        version: weavr_protocol::VERSION,
+        kind: weavr_protocol::Kind::Sessions,
+        message_id: format!("msg_dir_{}", std::process::id()),
+        conversation_id: None,
+        request_id: None,
+        grant_id: None,
+        in_reply_to: None,
+        team_id: None,
+        sender_device_id: None,
+        sender_account_id: None,
+        target_session_id: None,
+        sent_at: crate::output::iso8601_utc(crate::conversation::now_ms()),
+        body: serde_json::to_value(body).unwrap_or_default(),
+    };
+    link.send(&envelope);
+}
+
 impl DaemonHandler {
+    /// Running sessions as surfaces see them.
+    fn running_views(&self) -> Vec<SessionView> {
+        self.registry
+            .list()
+            .iter()
+            .filter(|s| s.state == SessionState::Running)
+            .map(SessionView::from)
+            .collect()
+    }
+
     /// Process ids of the sessions this service runs.
     fn session_pids(&self) -> Vec<u32> {
         self.registry
@@ -264,6 +375,12 @@ impl DaemonHandler {
             Request::PersonCheck => Response::Json {
                 value: serde_json::Value::Null,
             },
+            Request::InboxAccept { request_id } => self.conversations.accept(&request_id),
+            Request::InboxDecline { request_id } => self.conversations.decline(&request_id, false),
+            Request::InboxDiscard { request_id } => self.conversations.decline(&request_id, true),
+            Request::InboxRelease { request_id, text } => {
+                self.conversations.release(&request_id, text)
+            }
             other => self.handle(other),
         }
     }
@@ -275,7 +392,11 @@ impl Handler for DaemonHandler {
             Request::Grant { .. }
             | Request::Revoke { .. }
             | Request::RevokeSession { .. }
-            | Request::PersonCheck => {
+            | Request::PersonCheck
+            | Request::InboxAccept { .. }
+            | Request::InboxDecline { .. }
+            | Request::InboxRelease { .. }
+            | Request::InboxDiscard { .. } => {
                 if let Err(code) = crate::grants::person_check(caller, &self.session_pids()) {
                     tracing::warn!(code, "grant change refused: not from a person");
                     return Response::Error { code: code.into() };
@@ -320,9 +441,24 @@ impl Handler for DaemonHandler {
             Request::Grant { .. }
             | Request::Revoke { .. }
             | Request::RevokeSession { .. }
-            | Request::PersonCheck => Response::Error {
+            | Request::PersonCheck
+            | Request::InboxAccept { .. }
+            | Request::InboxDecline { .. }
+            | Request::InboxRelease { .. }
+            | Request::InboxDiscard { .. } => Response::Error {
                 code: "caller_unverified".into(),
             },
+            Request::AskRemote {
+                owner,
+                alias,
+                session_id,
+                text,
+            } => self.conversations.ask(&owner, &alias, &session_id, &text),
+            Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
+            Request::Conversations => self.conversations.list_sent(),
+            Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
+            Request::Inbox => self.conversations.list_inbox(),
+            Request::InboxShow { request_id } => self.conversations.show_incoming(&request_id),
             Request::Hello { .. } => Response::Error {
                 code: "already_connected".into(),
             },

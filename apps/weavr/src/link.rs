@@ -28,11 +28,21 @@ fn idle_limit() -> Duration {
         .map_or(IDLE, Duration::from_secs)
 }
 
+/// What the local service does with the link: envelopes routed to this device, and a regular
+/// tick while linked (directory and pending answers, R-7 and R-9). Set once at start.
+pub trait LinkHooks: Send + Sync + 'static {
+    fn envelope(&self, envelope: weavr_protocol::Envelope);
+    fn linked(&self);
+}
+
 pub struct Link {
     paths: StatePaths,
     runtime: tokio::runtime::Handle,
     state: Arc<Mutex<LinkState>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The open connection's queue of outgoing envelopes; `None` while not linked.
+    outbox: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>>,
+    hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
 }
 
 fn set(state: &Arc<Mutex<LinkState>>, value: LinkState) {
@@ -50,14 +60,32 @@ fn now_ms() -> i64 {
 impl Link {
     /// Starts linking if this computer is logged in.
     pub fn start(paths: StatePaths, runtime: tokio::runtime::Handle) -> Link {
-        let link = Link {
+        Link {
             paths,
             runtime,
             state: Arc::new(Mutex::new(LinkState::Local)),
             task: Mutex::new(None),
+            outbox: Arc::new(Mutex::new(None)),
+            hooks: Arc::new(std::sync::OnceLock::new()),
+        }
+    }
+
+    /// Sets what handles routed envelopes, then links if logged in.
+    pub fn begin(&self, hooks: Arc<dyn LinkHooks>) {
+        let _ = self.hooks.set(hooks);
+        self.reload();
+    }
+
+    /// Sends an envelope if linked; `false` otherwise (the caller keeps its state).
+    pub fn send(&self, envelope: &weavr_protocol::Envelope) -> bool {
+        let Ok(text) = serde_json::to_string(envelope) else {
+            return false;
         };
-        link.reload();
-        link
+        self.outbox
+            .lock()
+            .ok()
+            .and_then(|o| o.as_ref().map(|tx| tx.send(text).is_ok()))
+            .unwrap_or(false)
     }
 
     pub fn state(&self) -> LinkState {
@@ -79,8 +107,12 @@ impl Link {
             set(&self.state, LinkState::CredentialMissing);
             return;
         };
-        let state = Arc::clone(&self.state);
-        let handle = self.runtime.spawn(run(account, credential, state));
+        let wiring = Wiring {
+            state: Arc::clone(&self.state),
+            outbox: Arc::clone(&self.outbox),
+            hooks: Arc::clone(&self.hooks),
+        };
+        let handle = self.runtime.spawn(run(account, credential, wiring));
         if let Ok(mut task) = self.task.lock() {
             *task = Some(handle);
         }
@@ -103,14 +135,26 @@ fn jitter(base: Duration) -> Duration {
     base + base.mul_f64(f64::from(byte[0]) / 512.0)
 }
 
-async fn run(account: Account, credential: String, state: Arc<Mutex<LinkState>>) {
+/// What a connection shares with the service.
+struct Wiring {
+    state: Arc<Mutex<LinkState>>,
+    outbox: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>>,
+    hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
+}
+
+async fn run(account: Account, credential: String, wiring: Wiring) {
+    let state = &wiring.state;
     let mut backoff = Duration::from_secs(1);
     loop {
-        set(&state, LinkState::Connecting);
-        let detail = match connect_once(&account, &credential, &state).await {
+        set(state, LinkState::Connecting);
+        let ended = connect_once(&account, &credential, &wiring).await;
+        if let Ok(mut outbox) = wiring.outbox.lock() {
+            *outbox = None;
+        }
+        let detail = match ended {
             Ended::Removed => {
                 tracing::info!("the relay no longer accepts this device");
-                set(&state, LinkState::Removed);
+                set(state, LinkState::Removed);
                 return;
             }
             Ended::Lost(detail) => {
@@ -122,7 +166,7 @@ async fn run(account: Account, credential: String, state: Arc<Mutex<LinkState>>)
         let wait = jitter(backoff);
         tracing::info!(%detail, wait_s = wait.as_secs(), "link down; retrying");
         set(
-            &state,
+            state,
             LinkState::Disconnected {
                 retry_in_secs: wait.as_secs(),
                 detail,
@@ -142,7 +186,8 @@ fn link_url(server: &str) -> String {
     format!("{}/link", ws.unwrap_or_else(|| base.to_owned()))
 }
 
-async fn connect_once(account: &Account, credential: &str, state: &Arc<Mutex<LinkState>>) -> Ended {
+async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> Ended {
+    let state = &wiring.state;
     let Ok(mut request) = link_url(&account.server).into_client_request() else {
         return Ended::Failed("invalid server address".into());
     };
@@ -186,6 +231,14 @@ async fn connect_once(account: &Account, credential: &str, state: &Arc<Mutex<Lin
     }
     set(state, LinkState::Connected { since_ms: now_ms() });
     tracing::info!(server = %account.server, "linked to the relay");
+    let (tx, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
+    if let Ok(mut outbox) = wiring.outbox.lock() {
+        *outbox = Some(tx);
+    }
+    let hooks = wiring.hooks.get().cloned();
+    if let Some(h) = &hooks {
+        h.linked();
+    }
     let idle = idle_limit();
     let mut ping = tokio::time::interval(idle / 3);
     ping.tick().await;
@@ -203,13 +256,24 @@ async fn connect_once(account: &Account, credential: &str, state: &Arc<Mutex<Lin
                             if is_from_relay(&e, "superseded") {
                                 return Ended::Failed("another link of this computer took over".into());
                             }
+                            if let Some(h) = &hooks {
+                                h.envelope(e);
+                            }
                         }
                     }
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return Ended::Lost("the link was closed".into()),
                     Some(Ok(_)) => {}
                 }
             }
+            Some(text) = outgoing.recv() => {
+                if ws.send(Message::text(text)).await.is_err() {
+                    return Ended::Lost("the link was closed".into());
+                }
+            }
             _ = ping.tick() => {
+                if let Some(h) = &hooks {
+                    h.linked();
+                }
                 if last_heard.elapsed() > idle {
                     return Ended::Lost("the relay stopped answering".into());
                 }

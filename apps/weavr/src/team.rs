@@ -224,7 +224,10 @@ async fn person(paths: &StatePaths, m: &Messages, program: &std::path::Path) -> 
 fn changes_the_team(action: &TeamAction) -> bool {
     !matches!(
         action,
-        TeamAction::Members { .. } | TeamAction::Invites { .. } | TeamAction::Use { .. }
+        TeamAction::Members { .. }
+            | TeamAction::Invites { .. }
+            | TeamAction::Use { .. }
+            | TeamAction::Sessions { .. }
     )
 }
 
@@ -250,6 +253,45 @@ pub async fn run(
             }
             let name = printable(&text_field(&team, "name"));
             println!("{}", m.fmt("team.created", &[("team", &name)]));
+            Ok(())
+        }
+        TeamAction::Sessions { json } => {
+            let list = match api
+                .remote
+                .api(Method::GET, "/api/sessions", &api.credential, Value::Null)
+                .await
+            {
+                Ok(v) => v,
+                Err(RemoteError::Failed(404, _)) => {
+                    return Err(failure(
+                        EXIT_USAGE,
+                        m.fmt(
+                            "error.server_unsupported",
+                            &[("server", &api.account.server)],
+                        ),
+                    ));
+                }
+                Err(e) => return Err(team_failure(m, &api.account.server, e)),
+            };
+            if json {
+                return print_json(&list, m);
+            }
+            let sessions = list.as_array().cloned().unwrap_or_default();
+            if sessions.is_empty() {
+                println!("{}", m.get("team.sessions_none"));
+                return Ok(());
+            }
+            println!("{}", m.get("team.sessions_header"));
+            for s in &sessions {
+                println!(
+                    "@{}/{}	{}	{}	{}",
+                    printable(&text_field(s, "owner")),
+                    printable(&text_field(s, "alias")),
+                    printable(&text_field(s, "device")),
+                    m.get(&format!("session_state.{}", text_field(s, "state"))),
+                    printable(&text_field(s, "provider"))
+                );
+            }
             Ok(())
         }
         TeamAction::Use { team } => {

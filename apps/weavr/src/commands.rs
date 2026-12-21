@@ -190,8 +190,18 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
             question,
             json,
             timeout,
+        } if target.starts_with('@') => {
+            crate::inbox::ask_remote(&mut conn, &paths, m, &target, &question, json, timeout).await
+        }
+        Command::Ask {
+            target,
+            question,
+            json,
+            timeout,
         } => ask_agent(&mut conn, m, &target, &question, json, timeout).await,
-        Command::Mcp => crate::mcp::serve(conn, m).await,
+        Command::Inbox { action, json } => crate::inbox::inbox(&mut conn, m, action, json).await,
+        Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
+        Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => {
             login(&mut conn, &paths, m, server, name, dev).await
         }

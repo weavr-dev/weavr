@@ -252,7 +252,15 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["list_agents", "get_agent_status", "ask_agent"]);
+    assert_eq!(
+        names,
+        [
+            "list_agents",
+            "get_agent_status",
+            "ask_agent",
+            "get_conversation"
+        ]
+    );
 
     let listed = mcp.tool("list_agents", serde_json::json!({}));
     assert_eq!(listed["isError"], false, "{listed}");
