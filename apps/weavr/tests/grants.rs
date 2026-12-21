@@ -1,0 +1,175 @@
+//! Grants from the command line (`policy-1` §8): preview, saving, taking back, and the rule that
+//! a grant comes from a person, never from inside a Weavr session (OQ-19). Against an
+//! in-process relay; without `WEAVR_TEST_DATABASE_URL` the tests say so and pass.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use std::time::Duration;
+
+use support::*;
+
+/// Deniz owns a team with Elif in it and runs a session named `frontend`.
+fn setup(server: &str) -> (TestHome, TestHome) {
+    let (deniz, elif) = (TestHome::new(), TestHome::new());
+    login(&deniz, server, "deniz");
+    login(&elif, server, "elif");
+    ok(&deniz, &["team", "create", "Ödeme"]);
+    let invite = json(&deniz, &["team", "invite", "@elif", "--json"]);
+    ok(&elif, &["team", "join", invite["code"].as_str().unwrap()]);
+    deniz.start_shell("frontend", None);
+    (deniz, elif)
+}
+
+fn received(elif: &TestHome) -> Vec<serde_json::Value> {
+    json(elif, &["grants", "--json"])["received"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_is_previewed_saved_and_taken_back() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+
+    // Without --yes and without a terminal: the preview is shown and nothing is saved (AC-10).
+    let out = weavr(
+        &deniz,
+        &["grant", "@elif", "frontend", "--ask", "--duration", "2h"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let preview = text(&out.stdout);
+    for line in [
+        "Ask its agent questions",
+        "will not be able to",
+        "Watch the terminal",
+        "Type into the terminal",
+        "2h",
+    ] {
+        assert!(preview.contains(line), "{line}: {preview}");
+    }
+    assert!(received(&elif).is_empty());
+
+    ok(
+        &deniz,
+        &[
+            "grant",
+            "@elif",
+            "frontend",
+            "--ask",
+            "--duration",
+            "2h",
+            "--yes",
+        ],
+    );
+    let got = received(&elif);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0]["owner"], "deniz");
+    assert_eq!(got[0]["session_alias"], "frontend");
+    assert_eq!(
+        got[0]["capabilities"],
+        serde_json::json!(["discover", "status", "ask"])
+    );
+    assert!(ok(&elif, &["grants"]).contains("@deniz/frontend"));
+
+    // Closed capabilities and unknown names never reach the relay.
+    let out = weavr(
+        &deniz,
+        &[
+            "grant",
+            "@elif",
+            "frontend",
+            "--capability",
+            "control",
+            "--yes",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let out = weavr(
+        &deniz,
+        &[
+            "grant",
+            "@elif",
+            "frontend",
+            "--capability",
+            "teleport",
+            "--yes",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2));
+
+    ok(
+        &deniz,
+        &["revoke", "@elif", "frontend", "--capability", "ask"],
+    );
+    assert_eq!(
+        received(&elif)[0]["capabilities"],
+        serde_json::json!(["discover", "status"])
+    );
+    ok(&deniz, &["revoke", "--all", "frontend"]);
+    assert!(received(&elif).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_from_inside_a_session_is_refused() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+    // What an agent in a pane would do: run weavr grant itself.
+    let exe = env!("CARGO_BIN_EXE_weavr");
+    let out = ok(
+        &deniz,
+        &[
+            "session", "start", "--json", "--name", "agent", "--", exe, "grant", "@elif",
+            "frontend", "--ask", "--yes",
+        ],
+    );
+    let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ended = wait_until(Duration::from_secs(60), || {
+        deniz
+            .sessions_json()
+            .iter()
+            .any(|s| s["id"] == id.as_str() && s["state"] != "running")
+    });
+    assert!(ended, "the inner weavr never finished");
+    let session = deniz
+        .sessions_json()
+        .into_iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(session["exit_code"], 3, "{session}");
+    assert!(received(&elif).is_empty(), "no grant was made");
+    // The same command from outside every session works.
+    ok(&deniz, &["grant", "@elif", "frontend", "--ask", "--yes"]);
+    assert_eq!(received(&elif).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn granting_needs_a_teammate() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, _elif) = setup(&server);
+    let mert = TestHome::new();
+    login(&mert, &server, "mert");
+    let out = weavr(&deniz, &["grant", "@mert", "frontend", "--ask", "--yes"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("not in a team with you"),
+        "{}",
+        text(&out.stderr)
+    );
+    let out = weavr(
+        &deniz,
+        &["grant", "@elif", "nosuchsession", "--ask", "--yes"],
+    );
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+}

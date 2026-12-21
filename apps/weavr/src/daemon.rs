@@ -12,7 +12,7 @@ use weavr_session::{
 };
 use weavr_session::{Layout, PaneNode, SessionId};
 
-use crate::ipc::{self, Handler, Request, Response, SessionView, WorkspaceView};
+use crate::ipc::{self, Caller, Handler, Request, Response, SessionView, WorkspaceView};
 use crate::paths::StatePaths;
 
 /// Runs the service until `weavr daemon stop`. Returns at once if another instance holds the lock (K-2).
@@ -86,6 +86,8 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             registry,
             shutdown: Arc::clone(&shutdown),
             link,
+            paths: paths.clone(),
+            runtime: tokio::runtime::Handle::current(),
         });
         ipc::serve(listener, daemon, handler, shutdown)
             .await
@@ -135,6 +137,9 @@ struct DaemonHandler {
     shutdown: Arc<Notify>,
     /// The relay link; only active while this computer is logged in (WR-ARC-03).
     link: crate::link::Link,
+    paths: StatePaths,
+    /// For relay calls made from request handlers (they run on blocking threads).
+    runtime: tokio::runtime::Handle,
 }
 
 /// How long a starting service waits for a client that is checking the lock.
@@ -201,7 +206,80 @@ impl DaemonHandler {
     }
 }
 
+impl DaemonHandler {
+    /// Process ids of the sessions this service runs.
+    fn session_pids(&self) -> Vec<u32> {
+        self.registry
+            .list()
+            .iter()
+            .filter(|s| s.state == SessionState::Running)
+            .filter_map(|s| self.registry.process(&s.id).and_then(|p| p.pid()))
+            .collect()
+    }
+
+    /// Requests only a person may make (OQ-19): grants now, gates later.
+    fn person_request(&self, request: Request) -> Response {
+        match request {
+            Request::Grant {
+                grantee,
+                target,
+                capabilities,
+                duration_secs,
+                team,
+            } => {
+                let info = match self.target(&target) {
+                    Ok(info) if info.state == SessionState::Running => info,
+                    Ok(_) => return Response::NotFound,
+                    Err(reply) => return reply,
+                };
+                let (id, alias) = (info.id.to_string(), info.alias.to_string());
+                crate::grants::create(
+                    &self.paths,
+                    &self.runtime,
+                    &crate::grants::NewGrant {
+                        grantee: &grantee,
+                        session_id: &id,
+                        session_alias: &alias,
+                        capabilities: &capabilities,
+                        duration_secs,
+                        team: team.as_deref(),
+                    },
+                )
+            }
+            Request::Revoke {
+                grant_id,
+                capability,
+            } => {
+                crate::grants::revoke(&self.paths, &self.runtime, &grant_id, capability.as_deref())
+            }
+            Request::RevokeSession { target } => {
+                // A session that already ended can still have its grants taken back by id.
+                let id = match self.target(&target) {
+                    Ok(info) => info.id.to_string(),
+                    Err(_) if target.starts_with("ses_") => target,
+                    Err(reply) => return reply,
+                };
+                crate::grants::revoke_session(&self.paths, &self.runtime, &id)
+            }
+            other => self.handle(other),
+        }
+    }
+}
+
 impl Handler for DaemonHandler {
+    fn handle_from(&self, request: Request, caller: Caller) -> Response {
+        match request {
+            Request::Grant { .. } | Request::Revoke { .. } | Request::RevokeSession { .. } => {
+                if let Err(code) = crate::grants::person_check(caller, &self.session_pids()) {
+                    tracing::warn!(code, "grant change refused: not from a person");
+                    return Response::Error { code: code.into() };
+                }
+                self.person_request(request)
+            }
+            other => self.handle(other),
+        }
+    }
+
     fn lost_sessions(&self) -> Vec<SessionView> {
         self.registry
             .take_unreported_lost()
@@ -232,6 +310,12 @@ impl Handler for DaemonHandler {
             Request::Shutdown { .. } => Response::Error {
                 code: "not_first_message".into(),
             },
+            // Only reached through `handle_from`, which checks the caller first.
+            Request::Grant { .. } | Request::Revoke { .. } | Request::RevokeSession { .. } => {
+                Response::Error {
+                    code: "caller_unverified".into(),
+                }
+            }
             Request::Hello { .. } => Response::Error {
                 code: "already_connected".into(),
             },

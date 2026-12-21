@@ -19,11 +19,21 @@ pub use messages::{
 };
 pub use transport::ClientStream;
 
+/// Who is at the other end of a connection, as the operating system tells it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Caller {
+    pub pid: Option<u32>,
+}
+
 /// What the service answers. Calls may block (they run on a blocking thread).
 pub trait Handler: Send + Sync + 'static {
     /// Sessions lost in an earlier crash, not yet reported (sent once in `Welcome`).
     fn lost_sessions(&self) -> Vec<SessionView>;
     fn handle(&self, request: Request) -> Response;
+    /// A request with its caller, for the commands that must come from a person (OQ-19).
+    fn handle_from(&self, request: Request, _caller: Caller) -> Response {
+        self.handle(request)
+    }
     /// The session a view asks to attach to, or the reply that refuses it.
     fn attach_target(&self, target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response>;
 }
@@ -94,7 +104,8 @@ pub(crate) async fn serve_with<A: AcceptConnection>(
         tokio::select! {
             accepted = acceptor.accept() => match accepted {
                 Ok(stream) => {
-                    tokio::spawn(handle_connection(stream, Arc::clone(&daemon), Arc::clone(&handler)));
+                    let caller = Caller { pid: transport::client_pid(&stream) };
+                    tokio::spawn(handle_connection(stream, caller, Arc::clone(&daemon), Arc::clone(&handler)));
                 }
                 // One bad connection must never end the service and its sessions (I3).
                 Err(e) => {
@@ -124,8 +135,12 @@ async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
     tokio::task::spawn_blocking(f).await.ok()
 }
 
-async fn handle_connection<S>(mut stream: S, daemon: Arc<DaemonFile>, handler: Arc<dyn Handler>)
-where
+async fn handle_connection<S>(
+    mut stream: S,
+    caller: Caller,
+    daemon: Arc<DaemonFile>,
+    handler: Arc<dyn Handler>,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     // Until the cookie is proven, nothing at all is sent back (AC-6).
@@ -220,7 +235,7 @@ where
             Err(_) => return,
         };
         let request_handler = Arc::clone(&handler);
-        let response = run_blocking(move || request_handler.handle(request))
+        let response = run_blocking(move || request_handler.handle_from(request, caller))
             .await
             .unwrap_or(Response::Error {
                 code: "internal".into(),

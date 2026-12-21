@@ -80,6 +80,24 @@ pub enum Request {
         path: PathBuf,
         layout: Layout,
     },
+    /// Gives a teammate capabilities on one of this computer's sessions (`policy-1`). Refused
+    /// when it comes from inside a session (OQ-19).
+    Grant {
+        grantee: String,
+        target: String,
+        capabilities: Vec<String>,
+        duration_secs: i64,
+        team: Option<String>,
+    },
+    /// Takes a grant back, or one capability of it.
+    Revoke {
+        grant_id: String,
+        capability: Option<String>,
+    },
+    /// Takes every grant of a session back.
+    RevokeSession {
+        target: String,
+    },
 }
 
 /// A session as shown to users and scripts. Field names are a contract (`--json`).
@@ -150,6 +168,10 @@ pub enum Response {
     },
     Error {
         code: String,
+    },
+    /// A relay answer passed on as it came.
+    Json {
+        value: serde_json::Value,
     },
 }
 

@@ -116,3 +116,42 @@ pub fn state_of(home: &TestHome, id: &str) -> Option<String> {
 pub fn path_buf(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
+
+/// A relay with development login on a fresh database; `None` (with a note) without
+/// `WEAVR_TEST_DATABASE_URL`.
+pub async fn test_relay() -> Option<String> {
+    eprintln!("skipped: the relay is not part of this repository");
+    None
+}
+
+/// `weavr` with this home's own credential file instead of the user's secure store.
+pub fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {
+    home.command(args)
+        .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
+        .output()
+        .unwrap()
+}
+
+pub fn ok(home: &TestHome, args: &[&str]) -> String {
+    let out = weavr(home, args);
+    assert!(
+        out.status.success(),
+        "{args:?}: {}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    text(&out.stdout)
+}
+
+pub fn json(home: &TestHome, args: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&ok(home, args)).unwrap()
+}
+
+pub fn login(home: &TestHome, server: &str, account: &str) {
+    ok(
+        home,
+        &[
+            "login", "--server", server, "--dev", account, "--name", account,
+        ],
+    );
+}

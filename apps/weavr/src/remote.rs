@@ -1,6 +1,9 @@
 //! Calls to the relay's HTTP API (`identity-1`, `relay-1`). Used only after `weavr login`.
 
 use serde::Deserialize;
+
+/// HTTP methods for [`Remote::api`]; callers need no network crate of their own.
+pub use reqwest::Method;
 use serde_json::{Value, json};
 
 #[derive(Debug)]

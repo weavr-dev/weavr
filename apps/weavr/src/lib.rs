@@ -1,11 +1,13 @@
 //! Weavr command line, terminal interface and local service.
 
+mod access;
 pub mod account;
 pub mod agents;
 pub mod attach;
 pub mod client;
 pub mod commands;
 pub mod daemon;
+mod grants;
 pub mod ipc;
 mod link;
 mod mcp;
@@ -87,6 +89,45 @@ pub enum Command {
         action: Option<DevicesAction>,
         #[arg(long)]
         json: bool,
+    },
+    /// Let a teammate see one of your sessions and ask its agent (needs an account).
+    Grant {
+        /// Who: @login.
+        grantee: String,
+        /// Which session: its name or id.
+        session: String,
+        /// See it in the team list, see its state, and ask its agent; every question and
+        /// every answer passes your approval.
+        #[arg(long)]
+        ask: bool,
+        /// One capability at a time instead of the bundle: discover, status or ask.
+        #[arg(long = "capability", value_name = "NAME")]
+        capabilities: Vec<String>,
+        /// How long, for example 30m or 4h; 1h by default.
+        #[arg(long)]
+        duration: Option<String>,
+        #[arg(long)]
+        team: Option<String>,
+        /// Save without asking.
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Grants you gave and grants you got.
+    Grants {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take a grant back: `@login session`, one capability of it, or `--all session`.
+    Revoke {
+        #[arg(num_args = 1..=2, value_name = "@LOGIN SESSION")]
+        targets: Vec<String>,
+        #[arg(long)]
+        capability: Option<String>,
+        /// Every grant of the session.
+        #[arg(long)]
+        all: bool,
     },
     /// Your teams; the active one is marked (needs an account).
     Teams {

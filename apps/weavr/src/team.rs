@@ -1,7 +1,6 @@
 //! `weavr teams` and `weavr team …` (`team-1` §4): a surface over the relay's team routes. The
 //! rules (roles, invites, last owner) are the relay's; this only says them (WR-ARC-02).
 
-use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::TeamAction;
@@ -12,7 +11,7 @@ use crate::commands::{
 };
 use crate::messages::Messages;
 use crate::paths::StatePaths;
-use crate::remote::{Remote, RemoteError};
+use crate::remote::{Method, Remote, RemoteError};
 
 /// The logged-in account and a way to call its relay.
 struct Api {
@@ -150,7 +149,7 @@ fn pick(m: &Messages, teams: &[Value], wanted: &str) -> Result<Value, Failure> {
 }
 
 /// `24h`, `7d`, `30m`, `90s` → seconds.
-fn duration_secs(text: &str) -> Option<i64> {
+pub(crate) fn duration_secs(text: &str) -> Option<i64> {
     let text = text.trim();
     let (number, unit) = text.split_at(text.len().checked_sub(1)?);
     let n: i64 = number.parse().ok().filter(|n| *n > 0)?;

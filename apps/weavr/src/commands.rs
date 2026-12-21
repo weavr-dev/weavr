@@ -118,7 +118,11 @@ fn connect_failure(m: &Messages, paths: &StatePaths, e: ConnectError) -> Failure
     }
 }
 
-async fn call(conn: &mut Connection, m: &Messages, request: Request) -> Result<Response, Failure> {
+pub(crate) async fn call(
+    conn: &mut Connection,
+    m: &Messages,
+    request: Request,
+) -> Result<Response, Failure> {
     conn.call(request).await.map_err(|e| unexpected(m, e))
 }
 
@@ -203,6 +207,34 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
             ..
         } => devices_remove(&mut conn, &paths, m, &device, yes).await,
         Command::Status { json } => status(&mut conn, &paths, m, json).await,
+        Command::Grant {
+            grantee,
+            session,
+            ask,
+            capabilities,
+            duration,
+            team,
+            yes,
+            json,
+        } => {
+            let wanted = crate::access::Wanted {
+                grantee,
+                session,
+                ask,
+                capabilities,
+                duration,
+                team,
+                yes,
+                json,
+            };
+            crate::access::grant(&mut conn, &paths, m, wanted).await
+        }
+        Command::Grants { json } => crate::access::list(&paths, m, json).await,
+        Command::Revoke {
+            targets,
+            capability,
+            all,
+        } => crate::access::revoke(&mut conn, &paths, m, &targets, capability, all).await,
         Command::Daemon { .. } | Command::Teams { .. } | Command::Team { .. } => Ok(()),
     }
 }

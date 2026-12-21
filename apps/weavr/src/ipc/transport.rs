@@ -62,6 +62,12 @@ mod windows {
         }
     }
 
+    /// The process id of the client at the other end (OQ-19).
+    pub fn client_pid(stream: &ServerStream) -> Option<u32> {
+        use std::os::windows::io::AsRawHandle;
+        crate::platform::pipe_client_pid(stream.as_raw_handle())
+    }
+
     pub async fn connect_raw(endpoint: &str) -> io::Result<ClientStream> {
         let mut attempts = 0;
         loop {
@@ -119,6 +125,12 @@ mod unix {
                 }
             }
         }
+    }
+
+    /// The process id of the client at the other end (OQ-19).
+    pub fn client_pid(stream: &ServerStream) -> Option<u32> {
+        let pid = stream.peer_cred().ok()?.pid()?;
+        u32::try_from(pid).ok()
     }
 
     pub async fn connect_raw(endpoint: &str) -> io::Result<ClientStream> {

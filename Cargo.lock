@@ -3361,9 +3361,18 @@ dependencies = [
  "tracing-subscriber",
  "vt100",
  "weavr-adapter",
+ "weavr-policy",
  "weavr-protocol",
  "weavr-session",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "weavr-policy"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

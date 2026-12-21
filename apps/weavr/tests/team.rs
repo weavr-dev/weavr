@@ -6,45 +6,7 @@
 
 mod support;
 
-use std::time::Duration;
-
 use support::*;
-
-async fn relay() -> Option<String> {
-    eprintln!("skipped: the relay is not part of this repository");
-    None
-}
-
-fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {
-    home.command(args)
-        .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
-        .output()
-        .unwrap()
-}
-
-fn ok(home: &TestHome, args: &[&str]) -> String {
-    let out = weavr(home, args);
-    assert!(
-        out.status.success(),
-        "{args:?}: {}{}",
-        text(&out.stdout),
-        text(&out.stderr)
-    );
-    text(&out.stdout)
-}
-
-fn json(home: &TestHome, args: &[&str]) -> serde_json::Value {
-    serde_json::from_str(&ok(home, args)).unwrap()
-}
-
-fn login(home: &TestHome, server: &str, account: &str) {
-    ok(
-        home,
-        &[
-            "login", "--server", server, "--dev", account, "--name", account,
-        ],
-    );
-}
 
 #[test]
 fn team_commands_need_an_account_and_no_local_service() {
@@ -70,7 +32,9 @@ fn team_commands_need_an_account_and_no_local_service() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_is_created_joined_and_managed_from_the_command_line() {
-    let Some(server) = relay().await else { return };
+    let Some(server) = test_relay().await else {
+        return;
+    };
     let (elif, deniz) = (TestHome::new(), TestHome::new());
     login(&elif, &server, "elif");
     login(&deniz, &server, "deniz");
@@ -143,7 +107,9 @@ async fn a_team_is_created_joined_and_managed_from_the_command_line() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn with_two_teams_commands_ask_which_one() {
-    let Some(server) = relay().await else { return };
+    let Some(server) = test_relay().await else {
+        return;
+    };
     let elif = TestHome::new();
     login(&elif, &server, "elif");
     ok(&elif, &["team", "create", "A"]);
