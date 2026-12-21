@@ -85,12 +85,14 @@ impl KeyParser {
         !self.escape.is_empty()
     }
 
-    /// The bytes of a waiting escape sequence, for the session.
+    /// The bytes of a waiting `ESC` or `ESC [`, for the session. A started mouse report
+    /// (`ESC [ <`, which no key produces) whose end never came is dropped, not typed.
     pub fn flush_pending(&mut self) -> Vec<KeyInput> {
-        if self.escape.is_empty() {
+        let escape = std::mem::take(&mut self.escape);
+        if escape.is_empty() || escape.len() > 2 {
             Vec::new()
         } else {
-            vec![KeyInput::Forward(std::mem::take(&mut self.escape))]
+            vec![KeyInput::Forward(escape)]
         }
     }
 
@@ -206,7 +208,8 @@ fn parse_sgr_mouse(sequence: &[u8]) -> Option<MouseEvent> {
     let text = std::str::from_utf8(body).ok()?;
     let mut fields = text.split(';').map(|f| f.parse::<u16>().ok());
     let (code, x, y) = (fields.next()??, fields.next()??, fields.next()??);
-    if fields.next().is_some() || !(last == b'M' || last == b'm') {
+    // Codes from 128 are the extra buttons (back, forward): not clicks this interface knows.
+    if fields.next().is_some() || !(last == b'M' || last == b'm') || code >= 128 {
         return None;
     }
     let button = match code & 0b11 {
@@ -471,5 +474,24 @@ mod tests {
             vec![mouse(MouseKind::Press(MouseButton::Left), 0, 0)]
         );
         assert!(!p.has_pending());
+    }
+
+    #[test]
+    fn a_partial_mouse_report_is_dropped_not_typed_when_flushed() {
+        let mut p = KeyParser::default();
+        assert_eq!(feed(&mut p, b"\x1b[<0;1"), vec![]);
+        assert_eq!(p.flush_pending(), vec![]);
+        assert!(!p.has_pending());
+        assert_eq!(feed(&mut p, b"\x1b["), vec![]);
+        assert_eq!(
+            p.flush_pending(),
+            vec![KeyInput::Forward(b"\x1b[".to_vec())]
+        );
+    }
+
+    #[test]
+    fn side_buttons_are_not_left_clicks() {
+        let mut p = KeyParser::default();
+        assert_eq!(feed(&mut p, b"\x1b[<128;5;5M\x1b[<129;5;5M"), vec![]);
     }
 }

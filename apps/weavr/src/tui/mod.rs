@@ -27,8 +27,6 @@ use app::{App, Effect};
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
-/// How long a lone Esc waits to be told apart from the start of a split mouse report.
-const ESCAPE_WAIT: Duration = Duration::from_millis(30);
 /// Mouse reports for presses, releases and drags, in the SGR encoding (session-3 F-1).
 const MOUSE_ON: &[u8] = b"\x1b[?1002h\x1b[?1006h";
 const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1002l";
@@ -201,12 +199,14 @@ async fn event_loop(
 ) -> std::io::Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     terminal.clear()?;
-    let (keys_tx, mut keys) = mpsc::channel::<Vec<u8>>(256);
+    // Input is timed when it is read, so clicks keep their spacing even if handling lags.
+    let (keys_tx, mut keys) = mpsc::channel::<(std::time::Instant, Vec<u8>)>(256);
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin();
         let mut buf = [0u8; 1024];
         while let Ok(n) = stdin.read(&mut buf) {
-            if n == 0 || keys_tx.blocking_send(buf[..n].to_vec()).is_err() {
+            let read = (std::time::Instant::now(), buf[..n].to_vec());
+            if n == 0 || keys_tx.blocking_send(read).is_err() {
                 return;
             }
         }
@@ -228,13 +228,13 @@ async fn event_loop(
                 None => return Ok(()),
             },
             pressed = keys.recv() => {
-                let Some(bytes) = pressed else { return Ok(()) };
-                let effects = app.on_keys(&bytes, area);
+                let Some((at, bytes)) = pressed else { return Ok(()) };
+                let effects = app.on_keys_at(&bytes, area, at);
                 if apply(app, conn, paths, effects, &events_tx, writers).await? {
                     return Ok(());
                 }
             }
-            () = tokio::time::sleep(ESCAPE_WAIT), if app.pending_input() => {
+            () = escape_due(app), if app.escape_due().is_some() => {
                 let effects = app.on_idle(area);
                 if apply(app, conn, paths, effects, &events_tx, writers).await? {
                     return Ok(());
@@ -242,6 +242,13 @@ async fn event_loop(
             }
             _ = tick.tick() => {}
         }
+    }
+}
+
+/// Resolves when the waiting escape sequence is due (see `App::escape_due`).
+async fn escape_due(app: &App) {
+    if let Some(due) = app.escape_due() {
+        tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
     }
 }
 
@@ -309,13 +316,9 @@ async fn apply(
                 }
             }
             Effect::Copy { text } => {
-                // A clipboard that cannot be written only costs the copy; the notice is withdrawn.
-                if tokio::task::spawn_blocking(move || clipboard::copy(&text))
-                    .await
-                    .map_or(true, |r| r.is_err())
-                {
-                    app.notice = None;
-                }
+                // Not awaited: starting the copier takes a moment, and the interface keeps
+                // drawing and reading clicks meanwhile. A failed copy only loses that copy.
+                drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
             }
             Effect::Quit => return Ok(true),
         }

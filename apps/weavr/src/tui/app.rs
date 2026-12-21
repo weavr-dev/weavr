@@ -19,6 +19,8 @@ use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCo
 pub const SIDEBAR_WIDTH: u16 = 22;
 /// Cells a pane's resize key moves the split by, in per mille.
 pub const GROW_STEP: i16 = 50;
+/// How long a lone Esc waits to be told apart from the start of a split mouse report.
+pub const ESCAPE_WAIT: std::time::Duration = std::time::Duration::from_millis(30);
 /// Lines one wheel step scrolls a pane's history (F-8).
 pub const WHEEL_LINES: usize = 3;
 /// Clicks on the same cell within this time count as a double or triple click (F-16);
@@ -138,6 +140,8 @@ pub struct App {
     clicks: Option<(std::time::Instant, (u16, u16), u8)>,
     /// When the mouse report being handled arrived.
     event_time: std::time::Instant,
+    /// When the escape sequence waiting in the key parser started waiting.
+    escape_since: Option<std::time::Instant>,
 }
 
 pub(crate) fn nonzero(n: u16) -> NonZeroU16 {
@@ -320,6 +324,7 @@ impl App {
             drag: None,
             clicks: None,
             event_time: std::time::Instant::now(),
+            escape_since: None,
         }
     }
 
@@ -395,7 +400,18 @@ impl App {
 
     /// Handles keyboard bytes; `area` is the whole terminal.
     pub fn on_keys(&mut self, bytes: &[u8], area: Rect) -> Vec<Effect> {
+        self.on_keys_at(bytes, area, std::time::Instant::now())
+    }
+
+    /// `on_keys` for bytes read at `now`: mouse reports in them are timed by their arrival, so
+    /// a slow effect does not turn a double click into two single clicks (F-16).
+    pub fn on_keys_at(&mut self, bytes: &[u8], area: Rect, now: std::time::Instant) -> Vec<Effect> {
         let inputs = self.keys.feed(bytes);
+        self.escape_since = if self.keys.has_pending() {
+            self.escape_since.or(Some(now))
+        } else {
+            None
+        };
         let mut effects = Vec::new();
         let mut typed = Vec::new();
         for input in inputs {
@@ -404,7 +420,7 @@ impl App {
                     if !typed.is_empty() {
                         effects.extend(self.on_typed(&std::mem::take(&mut typed), area));
                     }
-                    effects.extend(self.on_mouse(event, area));
+                    effects.extend(self.on_mouse_at(event, area, now));
                 }
                 other => typed.push(other),
             }
@@ -413,6 +429,12 @@ impl App {
             effects.extend(self.on_typed(&typed, area));
         }
         effects
+    }
+
+    /// When a waiting escape sequence must be sent on as a key (see `on_idle`). Fixed when it
+    /// starts waiting, so other activity cannot postpone a lone Esc.
+    pub fn escape_due(&self) -> Option<std::time::Instant> {
+        self.escape_since.map(|since| since + ESCAPE_WAIT)
     }
 
     /// Keyboard input (bytes and prefix commands), already split from mouse reports.
@@ -551,6 +573,7 @@ impl App {
 
     /// Called when no input followed a waiting escape sequence: it was a key, send it on.
     pub fn on_idle(&mut self, area: Rect) -> Vec<Effect> {
+        self.escape_since = None;
         let inputs = self.keys.flush_pending();
         if inputs.is_empty() {
             Vec::new()
@@ -859,12 +882,14 @@ impl App {
                     _ => self.selection = None,
                 }
             }
-            Some(Drag::Fixed) => {
-                if let Some(text) = self.selection_text() {
+            Some(Drag::Fixed) => match self.selection_text() {
+                // A double click on blank space must not empty the clipboard.
+                Some(text) if !text.is_empty() => {
                     self.notice = Some(Notice::Copied(text.chars().count()));
                     effects.push(Effect::Copy { text });
                 }
-            }
+                _ => self.selection = None,
+            },
             Some(Drag::Program { session, inner }) => {
                 self.forward(&session, inner, event, effects);
             }
@@ -888,7 +913,13 @@ impl App {
         let selection = self.selection.as_ref()?;
         let session = self.sessions.get(&selection.session)?;
         let ((r1, c1), (r2, c2)) = selection.ordered();
-        let text = session.parser.screen().contents_between(r1, c1, r2, c2 + 1);
+        let screen = session.parser.screen();
+        // The selection may be older than the screen's size: never read outside it.
+        let (rows, cols) = screen.size();
+        let (last_row, last_col) = (rows.get() - 1, cols.get() - 1);
+        let (r1, r2) = (r1.min(last_row), r2.min(last_row));
+        let (c1, c2) = (c1.min(last_col), c2.min(last_col));
+        let text = screen.contents_between(r1, c1, r2, c2 + 1);
         // Like terminals do, spaces at line ends are not copied (programs often paint them).
         let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches(' ')).collect();
         Some(lines.join("\n").trim_end_matches('\n').to_owned())
@@ -980,6 +1011,9 @@ impl App {
                 continue;
             }
             self.sizes.insert(id.clone(), size);
+            if self.selection.as_ref().is_some_and(|s| s.session == id) {
+                self.selection = None;
+            }
             if let Some(session) = self.sessions.get_mut(&id) {
                 session.parser.set_size(nonzero(size.1), nonzero(size.0));
             }
@@ -1646,5 +1680,95 @@ mod tests {
             click_at_time(&mut app, 24, 1, t0 + std::time::Duration::from_millis(900)).is_empty()
         );
         assert!(app.selection.is_none());
+    }
+
+    // --- review fixes (session-3) ---
+
+    #[test]
+    fn a_selection_does_not_survive_its_pane_shrinking() {
+        let (mut app, _, _) = split_app();
+        write_lines(
+            &mut app,
+            &sid('a'),
+            &["uzun bir satir burada", "ikinci", "ucuncu"],
+        );
+        app.on_mouse(press(50, 1), AREA);
+        app.on_mouse(drag(55, 3), AREA);
+        app.on_mouse(release(55, 3), AREA);
+        assert!(app.selection.is_some());
+        let narrow = Rect { width: 60, ..AREA };
+        app.fit_sessions(narrow);
+        assert!(
+            app.selection.is_none(),
+            "a resize drops the selection of that session"
+        );
+        let effects = app.on_mouse(right(30, 5), narrow);
+        assert!(matches!(effects.as_slice(), [Effect::Paste { .. }]));
+    }
+
+    #[test]
+    fn selection_text_never_reads_outside_the_screen() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["metin"]);
+        app.selection = Some(Selection {
+            session: sid('a'),
+            inner: Rect::new(23, 1, 80, 40),
+            anchor: (0, 60),
+            head: (35, 70),
+        });
+        let _ = app.selection_text();
+    }
+
+    #[test]
+    fn a_double_click_on_blank_space_leaves_the_clipboard_alone() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["a"]);
+        let t0 = std::time::Instant::now();
+        let ms = |n| t0 + std::time::Duration::from_millis(n);
+        click_at_time(&mut app, 40, 10, ms(0));
+        assert!(click_at_time(&mut app, 40, 10, ms(100)).is_empty());
+        assert!(
+            click_at_time(&mut app, 40, 10, ms(200)).is_empty(),
+            "triple click on an empty line"
+        );
+        assert!(app.notice.is_none());
+    }
+
+    #[test]
+    fn clicks_are_timed_when_they_arrive_not_when_handled() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["kelime"]);
+        let t0 = std::time::Instant::now();
+        app.on_keys_at(b"\x1b[<0;25;2M\x1b[<0;25;2m", AREA, t0);
+        let effects = app.on_keys_at(
+            b"\x1b[<0;25;2M\x1b[<0;25;2m",
+            AREA,
+            t0 + std::time::Duration::from_millis(150),
+        );
+        assert_eq!(
+            effects,
+            vec![Effect::Copy {
+                text: "kelime".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_waiting_escape_has_a_fixed_deadline() {
+        let (mut app, _, _) = split_app();
+        let t0 = std::time::Instant::now();
+        assert!(app.escape_due().is_none());
+        app.on_keys_at(b"\x1b", AREA, t0);
+        let due = app.escape_due().unwrap();
+        assert_eq!(due, t0 + ESCAPE_WAIT);
+        app.on_output(&sid('a'), b"busy output");
+        app.on_keys_at(b"", AREA, t0 + std::time::Duration::from_millis(10));
+        assert_eq!(
+            app.escape_due(),
+            Some(due),
+            "other activity does not move the deadline"
+        );
+        app.on_idle(AREA);
+        assert!(app.escape_due().is_none());
     }
 }
