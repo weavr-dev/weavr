@@ -273,7 +273,9 @@ fn encode_mouse(
     encoding: MouseProtocolEncoding,
 ) -> Option<Vec<u8>> {
     let wanted = match event.kind {
-        MouseKind::Press(_) | MouseKind::WheelUp | MouseKind::WheelDown => true,
+        MouseKind::Press(_) => true,
+        // X10 mode (`?9`) knows only button presses.
+        MouseKind::WheelUp | MouseKind::WheelDown => mode != MouseProtocolMode::Press,
         MouseKind::Release(_) => mode != MouseProtocolMode::Press,
         MouseKind::Drag(_) => matches!(
             mode,
@@ -302,10 +304,26 @@ fn encode_mouse(
         let end = if release { 'm' } else { 'M' };
         return Some(format!("\x1b[<{};{x};{y}{end}", code + mods).into_bytes());
     }
-    // The original encoding: one byte each, release as button 3, coordinates up to 223.
+    // The original encoding: release as button 3, no modifiers in X10 mode, each value + 32
+    // as one byte (up to 223) or, in the UTF-8 encoding (`?1005`), as one UTF-8 character.
+    let mods = if mode == MouseProtocolMode::Press {
+        0
+    } else {
+        mods
+    };
     let code = if release { 3 } else { code } + mods;
-    let byte = |v: u16| u8::try_from(v + 32).ok();
-    Some(vec![0x1b, b'[', b'M', byte(code)?, byte(x)?, byte(y)?])
+    let mut out = b"\x1b[M".to_vec();
+    for value in [code, x, y] {
+        let value = u32::from(value) + 32;
+        if encoding == MouseProtocolEncoding::Utf8 {
+            let c = char::from_u32(value).filter(|_| value < 2048)?;
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        } else {
+            out.push(u8::try_from(value).ok()?);
+        }
+    }
+    Some(out)
 }
 
 impl App {
@@ -1851,6 +1869,64 @@ mod tests {
         assert!(
             !effects.iter().any(|e| matches!(e, Effect::Copy { .. })),
             "{effects:?}"
+        );
+    }
+
+    #[test]
+    fn utf8_mouse_encoding_sends_large_coordinates_as_utf8() {
+        let (mut app, _, _) = split_app();
+        app.on_output(&sid('a'), b"\x1b[?1000h\x1b[?1005h");
+        let narrow = MouseEvent {
+            kind: MouseKind::Press(MouseButton::Left),
+            col: 30,
+            row: 5,
+            mods: 0,
+        };
+        let bytes = encode_mouse(
+            narrow,
+            120,
+            5,
+            MouseProtocolMode::PressRelease,
+            MouseProtocolEncoding::Utf8,
+        )
+        .unwrap();
+        let text = String::from_utf8(bytes).expect("valid UTF-8");
+        assert_eq!(
+            text,
+            format!(
+                "\x1b[M{}{}{}",
+                char::from(32),
+                char::from_u32(32 + 121).unwrap(),
+                char::from(32 + 6)
+            )
+        );
+    }
+
+    #[test]
+    fn x10_mode_gets_plain_presses_only() {
+        let press = |kind, mods| MouseEvent {
+            kind,
+            col: 1,
+            row: 1,
+            mods,
+        };
+        let enc = |e| {
+            encode_mouse(
+                e,
+                1,
+                1,
+                MouseProtocolMode::Press,
+                MouseProtocolEncoding::Default,
+            )
+        };
+        assert!(
+            enc(press(MouseKind::WheelUp, 0)).is_none(),
+            "X10 has no wheel"
+        );
+        assert_eq!(
+            enc(press(MouseKind::Press(MouseButton::Left), 4)),
+            Some(vec![0x1b, b'[', b'M', 32, 34, 34]),
+            "X10 reports no modifiers"
         );
     }
 }
