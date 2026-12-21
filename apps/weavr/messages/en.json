@@ -24,5 +24,7 @@
   "session.detached": "Detached from {alias}. It keeps running; reattach with `weavr session attach {alias}`.",
   "session.ended": "{alias} ended (exit code {code}).",
   "session.connection_lost": "The connection to the local service was lost. {alias} may still be running.",
-  "error.attach_needs_terminal": "Attaching needs a terminal: run `weavr session attach` in an interactive terminal window."
+  "error.attach_needs_terminal": "Attaching needs a terminal: run `weavr session attach` in an interactive terminal window.",
+  "workspaces.empty": "No workspaces yet. Open one with `weavr workspace open .`.",
+  "workspaces.header": "PATH\tTABS\tRUNNING\tUPDATED"
 }

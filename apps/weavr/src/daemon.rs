@@ -10,8 +10,9 @@ use weavr_session::{
     Alias, CommandSpec, IdSource, RandomIds, Resolution, SessionError, SessionInfo,
     SessionRegistry, SessionState, Store, SystemClock, TermSize, resolve,
 };
+use weavr_session::{Layout, PaneNode, SessionId};
 
-use crate::ipc::{self, Handler, Request, Response, SessionView};
+use crate::ipc::{self, Handler, Request, Response, SessionView, WorkspaceView};
 use crate::paths::StatePaths;
 
 /// Runs the service until `weavr daemon stop`. Returns at once if another instance holds the lock (K-2).
@@ -93,6 +94,16 @@ fn init_logging(paths: &StatePaths) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn collect_sessions(node: &PaneNode, out: &mut Vec<SessionId>) {
+    match node {
+        PaneNode::Leaf { session, .. } => out.extend(session.iter().cloned()),
+        PaneNode::Split { first, second, .. } => {
+            collect_sessions(first, out);
+            collect_sessions(second, out);
+        }
+    }
+}
+
 struct DaemonHandler {
     registry: SessionRegistry,
     shutdown: Arc<Notify>,
@@ -121,6 +132,20 @@ fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Re
 }
 
 impl DaemonHandler {
+    /// Running sessions shown in `layout`'s panes.
+    fn sessions_in(&self, layout: &Layout) -> Vec<SessionView> {
+        let mut ids = Vec::new();
+        for tab in &layout.tabs {
+            collect_sessions(&tab.root, &mut ids);
+        }
+        self.registry
+            .list()
+            .iter()
+            .filter(|s| s.state == SessionState::Running && ids.contains(&s.id))
+            .map(SessionView::from)
+            .collect()
+    }
+
     fn target(&self, target: &str) -> Result<SessionInfo, Response> {
         let sessions = self.registry.list();
         match resolve(&sessions, target) {
@@ -207,6 +232,50 @@ impl Handler for DaemonHandler {
                     Err(reply) => reply,
                 }
             }
+            Request::OpenWorkspace { path, cols, rows } => {
+                match self.registry.open_workspace(&path, TermSize { cols, rows }) {
+                    Ok((path, layout)) => {
+                        let sessions = self.sessions_in(&layout);
+                        Response::Workspace {
+                            path,
+                            layout,
+                            sessions,
+                        }
+                    }
+                    Err(e) => Response::Error {
+                        code: format!("open_workspace_failed: {e}"),
+                    },
+                }
+            }
+            Request::ListWorkspaces => match self.registry.workspaces() {
+                Ok(list) => Response::Workspaces {
+                    workspaces: list
+                        .into_iter()
+                        .map(|(path, updated_at_ms)| {
+                            let layout = self.registry.layout_of(&path).ok().flatten();
+                            let tabs = layout.as_ref().map_or(0, |l| l.tabs.len());
+                            let sessions_running =
+                                layout.as_ref().map_or(0, |l| self.sessions_in(l).len());
+                            WorkspaceView {
+                                path,
+                                tabs,
+                                sessions_running,
+                                updated_at_ms,
+                            }
+                        })
+                        .collect(),
+                },
+                Err(e) => Response::Error {
+                    code: format!("list_workspaces_failed: {e}"),
+                },
+            },
+            Request::SaveLayout { path, layout } => match self.registry.save_layout(&path, &layout)
+            {
+                Ok(()) => Response::Saved,
+                Err(e) => Response::Error {
+                    code: format!("save_layout_failed: {e}"),
+                },
+            },
             Request::StopDaemon => {
                 for session in self
                     .registry

@@ -1,15 +1,16 @@
 //! The running service's sessions: start, find, rename, terminate, and their events (G-3).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
 use tokio::sync::broadcast;
 
+use crate::workspace_key;
 use crate::{
-    Alias, Clock, CommandSpec, IdError, IdSource, ProcessStatus, PtyError, PtyProcess, SessionId,
-    SessionInfo, SessionState, Store, StoreError, TermSize,
+    Alias, Clock, CommandSpec, IdError, IdSource, Layout, ProcessStatus, PtyError, PtyProcess,
+    SessionId, SessionInfo, SessionState, Store, StoreError, TermSize,
 };
 
 /// `session.started` and `session.ended` (spec §1.3).
@@ -234,5 +235,59 @@ impl SessionRegistry {
     /// Lost sessions not yet reported to the user; each is returned once.
     pub fn take_unreported_lost(&self) -> Result<Vec<SessionInfo>, SessionError> {
         Ok(self.inner.store.take_unreported_lost()?)
+    }
+
+    /// Opens the workspace of `path` (`Workspaces.open`): the stored layout with panes of
+    /// sessions that no longer run emptied (D-5), or a new layout with the default shell.
+    pub fn open_workspace(
+        &self,
+        path: &Path,
+        size: TermSize,
+    ) -> Result<(PathBuf, Layout), SessionError> {
+        let key = workspace_key(path);
+        let store = &self.inner.store;
+        if let Some((stored_path, mut layout)) = store.load_layout(&key)? {
+            let running: Vec<SessionId> = self
+                .list()
+                .into_iter()
+                .filter(|s| s.state == SessionState::Running)
+                .map(|s| s.id)
+                .collect();
+            layout.clear_sessions_not_in(&running);
+            store.save_layout(&key, &stored_path, &layout, self.inner.clock.now_ms())?;
+            return Ok((stored_path, layout));
+        }
+        let spec = CommandSpec {
+            program: None,
+            args: Vec::new(),
+            cwd: path.to_path_buf(),
+        };
+        let shell = self.start(None, spec, size)?;
+        let layout = Layout::new(Some(shell.id));
+        store.save_layout(&key, path, &layout, self.inner.clock.now_ms())?;
+        Ok((path.to_path_buf(), layout))
+    }
+
+    /// Stores the layout of the workspace of `path`.
+    pub fn save_layout(&self, path: &Path, layout: &Layout) -> Result<(), SessionError> {
+        let now = self.inner.clock.now_ms();
+        Ok(self
+            .inner
+            .store
+            .save_layout(&workspace_key(path), path, layout, now)?)
+    }
+
+    /// Stored workspaces and when each last changed, most recent first.
+    pub fn workspaces(&self) -> Result<Vec<(PathBuf, i64)>, SessionError> {
+        Ok(self.inner.store.list_workspaces()?)
+    }
+
+    /// The stored layout of the workspace of `path`, unchanged.
+    pub fn layout_of(&self, path: &Path) -> Result<Option<Layout>, SessionError> {
+        Ok(self
+            .inner
+            .store
+            .load_layout(&workspace_key(path))?
+            .map(|(_, layout)| layout))
     }
 }

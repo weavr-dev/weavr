@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use weavr_session::{SessionInfo, SessionState};
+use weavr_session::{Layout, SessionInfo, SessionState};
 
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
@@ -60,6 +60,17 @@ pub enum Request {
         rows: u16,
     },
     StopDaemon,
+    /// Opens a folder as a workspace (`Workspaces.open`).
+    OpenWorkspace {
+        path: PathBuf,
+        cols: u16,
+        rows: u16,
+    },
+    ListWorkspaces,
+    SaveLayout {
+        path: PathBuf,
+        layout: Layout,
+    },
 }
 
 /// A session as shown to users and scripts. Field names are a contract (`--json`).
@@ -108,6 +119,15 @@ pub enum Response {
     },
     NotFound,
     Stopped,
+    Workspace {
+        path: PathBuf,
+        layout: Layout,
+        sessions: Vec<SessionView>,
+    },
+    Workspaces {
+        workspaces: Vec<WorkspaceView>,
+    },
+    Saved,
     /// During an attach: the session\'s process ended.
     Ended {
         exit_code: Option<i32>,
@@ -115,4 +135,13 @@ pub enum Response {
     Error {
         code: String,
     },
+}
+
+/// A stored workspace as listed to users and scripts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceView {
+    pub path: PathBuf,
+    pub tabs: usize,
+    pub sessions_running: usize,
+    pub updated_at_ms: i64,
 }

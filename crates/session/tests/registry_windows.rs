@@ -124,3 +124,85 @@ fn sessions_of_a_crashed_instance_are_reported_lost_once() {
     assert!(fresh.list().is_empty());
     crashed.terminate(&info.id).unwrap();
 }
+
+fn leaf_sessions(layout: &weavr_session::Layout) -> Vec<Option<weavr_session::SessionId>> {
+    fn walk(node: &weavr_session::PaneNode, out: &mut Vec<Option<weavr_session::SessionId>>) {
+        match node {
+            weavr_session::PaneNode::Leaf { session, .. } => out.push(session.clone()),
+            weavr_session::PaneNode::Split { first, second, .. } => {
+                walk(first, out);
+                walk(second, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for tab in &layout.tabs {
+        walk(&tab.root, &mut out);
+    }
+    out
+}
+
+#[test]
+fn opening_a_new_folder_starts_a_shell_and_stores_the_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("ön-yüz");
+    std::fs::create_dir_all(&work).unwrap();
+    let reg = registry(&dir, "i");
+    let (path, layout) = reg.open_workspace(&work, size80x24()).unwrap();
+    assert_eq!(path, work);
+    let sessions = leaf_sessions(&layout);
+    assert_eq!(sessions.len(), 1);
+    let id = sessions[0].clone().unwrap();
+    let info = reg.find(&id).unwrap();
+    assert_eq!(
+        (info.state, info.workspace.clone()),
+        (SessionState::Running, work.clone())
+    );
+    assert_eq!(reg.workspaces().unwrap().len(), 1);
+    reg.terminate(&id).unwrap();
+}
+
+#[test]
+fn reopening_returns_the_stored_layout_without_new_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let (_, first) = reg.open_workspace(dir.path(), size80x24()).unwrap();
+    let upper = std::path::PathBuf::from(dir.path().to_string_lossy().to_uppercase());
+    let (_, second) = reg.open_workspace(&upper, size80x24()).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(reg.list().len(), 1);
+    reg.terminate(&reg.list()[0].id).unwrap();
+}
+
+#[test]
+fn ac8_restart_keeps_layout_and_empties_panes() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = registry(&dir, "before");
+    let (path, mut layout) = before.open_workspace(dir.path(), size80x24()).unwrap();
+    let focus = layout.active().unwrap().focus;
+    let second = layout
+        .split(focus, weavr_session::SplitDir::SideBySide)
+        .unwrap();
+    let other = before
+        .start(
+            Some(Alias::new("ikinci").unwrap()),
+            cmd_shell(),
+            size80x24(),
+        )
+        .unwrap();
+    layout.assign(second, other.id.clone());
+    before.save_layout(&path, &layout).unwrap();
+
+    let after = registry(&dir, "after");
+    assert_eq!(after.mark_lost_from_previous_instances().unwrap().len(), 2);
+    let (_, restored) = after.open_workspace(dir.path(), size80x24()).unwrap();
+    assert_eq!(restored.tabs.len(), 1);
+    assert_eq!(leaf_sessions(&restored), vec![None, None]);
+    assert!(
+        after.list().is_empty(),
+        "restoring must not start processes (D-5)"
+    );
+    for s in before.list() {
+        before.terminate(&s.id).unwrap();
+    }
+}

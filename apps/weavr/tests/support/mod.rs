@@ -66,7 +66,14 @@ impl TestHome {
 
 impl Drop for TestHome {
     fn drop(&mut self) {
-        let _ = self.weavr(&["daemon", "stop", "--yes"]);
+        let out = self.weavr(&["daemon", "stop", "--yes"]);
+        if !out.status.success() {
+            eprintln!(
+                "cleanup: `weavr daemon stop` failed ({:?}): {}",
+                out.status.code(),
+                text(&out.stderr)
+            );
+        }
     }
 }
 

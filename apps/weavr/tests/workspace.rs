@@ -1,0 +1,159 @@
+//! Workspaces over local IPC and `weavr workspace list` (AC-8; Windows).
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use std::time::Duration;
+
+use support::*;
+use weavr_cli::ipc::{Connection, Request, Response};
+use weavr_cli::paths::StatePaths;
+use weavr_session::{Layout, PaneNode, SplitDir};
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+async fn connect(home: &TestHome) -> Connection {
+    weavr_cli::client::connect_or_start(
+        &StatePaths::at(home.path()),
+        std::path::Path::new(env!("CARGO_BIN_EXE_weavr")),
+    )
+    .await
+    .unwrap()
+}
+
+async fn open(conn: &mut Connection, path: &std::path::Path) -> (Layout, Vec<String>) {
+    match conn
+        .call(Request::OpenWorkspace {
+            path: path.to_path_buf(),
+            cols: 80,
+            rows: 24,
+        })
+        .await
+        .unwrap()
+    {
+        Response::Workspace {
+            layout, sessions, ..
+        } => (layout, sessions.into_iter().map(|s| s.id).collect()),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn pane_sessions(layout: &Layout) -> Vec<Option<String>> {
+    fn walk(node: &PaneNode, out: &mut Vec<Option<String>>) {
+        match node {
+            PaneNode::Leaf { session, .. } => out.push(session.as_ref().map(|s| s.to_string())),
+            PaneNode::Split { first, second, .. } => {
+                walk(first, out);
+                walk(second, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    layout.tabs.iter().for_each(|t| walk(&t.root, &mut out));
+    out
+}
+
+#[test]
+fn ac8_layout_restored_after_daemon_restart_with_empty_panes() {
+    let home = TestHome::new();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let rt = runtime();
+    rt.block_on(async {
+        let mut conn = connect(&home).await;
+        let (mut layout, sessions) = open(&mut conn, &work).await;
+        assert_eq!(sessions.len(), 1);
+        let focus = layout.active().unwrap().focus;
+        let second = layout.split(focus, SplitDir::Stacked).unwrap();
+        let other = match conn
+            .call(Request::StartSession {
+                alias: Some("ikinci".into()),
+                program: None,
+                args: Vec::new(),
+                cwd: work.clone(),
+                cols: 80,
+                rows: 24,
+            })
+            .await
+            .unwrap()
+        {
+            Response::Session { session } => session.id,
+            other => panic!("{other:?}"),
+        };
+        layout.assign(second, weavr_session::SessionId::parse(&other).unwrap());
+        assert_eq!(
+            conn.call(Request::SaveLayout {
+                path: work.clone(),
+                layout
+            })
+            .await
+            .unwrap(),
+            Response::Saved
+        );
+    });
+
+    let pid = home.daemon_pid();
+    assert!(
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(wait_until(Duration::from_secs(10), || !process_alive(pid)));
+
+    rt.block_on(async {
+        let mut conn = connect(&home).await;
+        assert_eq!(conn.lost.len(), 2);
+        let (restored, sessions) = open(&mut conn, &work).await;
+        assert_eq!(pane_sessions(&restored), vec![None, None]);
+        assert!(sessions.is_empty());
+    });
+    assert!(
+        home.sessions_json().is_empty(),
+        "restoring must not start processes (D-5)"
+    );
+}
+
+#[test]
+fn open_twice_returns_same_workspace() {
+    let home = TestHome::new();
+    runtime().block_on(async {
+        let mut conn = connect(&home).await;
+        let first = open(&mut conn, home.path()).await;
+        let second = open(&mut conn, home.path()).await;
+        assert_eq!(first, second);
+    });
+    assert_eq!(home.sessions_json().len(), 1);
+}
+
+#[test]
+fn workspace_list_shows_opened_folder() {
+    let home = TestHome::new();
+    let work = home.path().join("ön-yüz");
+    std::fs::create_dir_all(&work).unwrap();
+    runtime().block_on(async {
+        let mut conn = connect(&home).await;
+        open(&mut conn, &work).await;
+    });
+    let out = home.weavr(&["workspace", "list", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let list: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["path"].as_str().unwrap(), work.to_string_lossy());
+    assert_eq!(
+        (
+            list[0]["tabs"].as_u64(),
+            list[0]["sessions_running"].as_u64()
+        ),
+        (Some(1), Some(1))
+    );
+    assert!(list[0]["updated_at"].as_str().unwrap().ends_with('Z'));
+}

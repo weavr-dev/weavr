@@ -34,6 +34,11 @@ pub enum Command {
         #[command(subcommand)]
         action: SessionAction,
     },
+    /// Open or list workspaces.
+    Workspace {
+        #[command(subcommand)]
+        action: WorkspaceAction,
+    },
     /// Manage the local service.
     Daemon {
         #[command(subcommand)]
@@ -64,6 +69,15 @@ pub enum SessionAction {
     Attach { target: String },
     /// Give a session a new name; its id stays the same.
     Rename { target: String, alias: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorkspaceAction {
+    /// List stored workspaces, most recently used first.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

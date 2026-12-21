@@ -24,5 +24,7 @@
   "session.detached": "{alias} oturumundan ayrıldınız. Çalışmaya devam ediyor; yeniden bağlanmak için `weavr session attach {alias}`.",
   "session.ended": "{alias} sona erdi (çıkış kodu {code}).",
   "session.connection_lost": "Yerel servisle bağlantı koptu. {alias} hâlâ çalışıyor olabilir.",
-  "error.attach_needs_terminal": "Bağlanmak için bir terminal gerekir: `weavr session attach` komutunu etkileşimli bir terminal penceresinde çalıştırın."
+  "error.attach_needs_terminal": "Bağlanmak için bir terminal gerekir: `weavr session attach` komutunu etkileşimli bir terminal penceresinde çalıştırın.",
+  "workspaces.empty": "Henüz çalışma alanı yok. `weavr workspace open .` ile açın.",
+  "workspaces.header": "YOL\tSEKME\tÇALIŞAN\tGÜNCELLENME"
 }

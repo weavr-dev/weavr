@@ -44,6 +44,36 @@ fn autostart_through_a_pipe_does_not_keep_the_pipe_open() {
 }
 
 #[test]
+fn a_started_service_never_starts_another() {
+    // A process started as the service carries a marker; if it ever ran client code that
+    // tried to start a service for the same state directory, the attempt stops there.
+    let home = TestHome::new();
+    let out = home
+        .command(&["sessions"])
+        .env("WEAVR_SPAWNED_DAEMON", home.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    assert!(
+        !home.path().join("daemon.json").exists(),
+        "a service was started"
+    );
+}
+
+#[test]
+fn a_session_may_start_a_service_for_another_state_directory() {
+    let home = TestHome::new();
+    let other = TestHome::new();
+    let out = home
+        .command(&["sessions"])
+        .env("WEAVR_SPAWNED_DAEMON", other.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(home.path().join("daemon.json").exists());
+}
+
+#[test]
 fn daemon_autostarts_on_first_command() {
     let home = TestHome::new();
     assert!(!home.path().join("daemon.json").exists());

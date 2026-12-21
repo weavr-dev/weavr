@@ -8,9 +8,9 @@ use weavr_session::SessionState;
 use crate::client;
 use crate::ipc::{self, ConnectError, Connection, Request, Response, SessionView};
 use crate::messages::Messages;
-use crate::output::{SessionJson, sessions_table};
+use crate::output::{SessionJson, iso8601_utc, sessions_table};
 use crate::paths::StatePaths;
-use crate::{Cli, Command, DaemonAction, SessionAction};
+use crate::{Cli, Command, DaemonAction, SessionAction, WorkspaceAction};
 
 /// Exit codes (`30` CLI rule 4).
 const EXIT_UNEXPECTED: u8 = 1;
@@ -128,7 +128,8 @@ async fn execute(command: Command, m: &Messages) -> Outcome {
     {
         return daemon_stop(&paths, m, yes).await;
     }
-    let mut conn = client::connect_or_start(&paths)
+    let program = std::env::current_exe().map_err(|e| unexpected(m, e))?;
+    let mut conn = client::connect_or_start(&paths, &program)
         .await
         .map_err(|e| connect_failure(m, &paths, e))?;
     print_lost_notice(&conn, m);
@@ -152,6 +153,9 @@ async fn execute(command: Command, m: &Messages) -> Outcome {
         Command::Session {
             action: SessionAction::Rename { target, alias },
         } => rename(&mut conn, m, &target, &alias).await,
+        Command::Workspace {
+            action: WorkspaceAction::List { json },
+        } => workspace_list(&mut conn, m, json).await,
         Command::Daemon { .. } => Ok(()),
     }
 }
@@ -390,4 +394,39 @@ async fn daemon_stop(paths: &StatePaths, m: &Messages, yes: bool) -> Outcome {
         Ok(other) => Err(unexpected(m, format!("{other:?}"))),
         Err(e) => Err(unexpected(m, e)),
     }
+}
+
+async fn workspace_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome {
+    let Response::Workspaces { workspaces } = call(conn, m, Request::ListWorkspaces).await? else {
+        return Err(unexpected(m, "unexpected reply"));
+    };
+    if json {
+        let rows: Vec<serde_json::Value> = workspaces
+            .iter()
+            .map(|w| {
+                serde_json::json!({
+                    "path": w.path.to_string_lossy(),
+                    "tabs": w.tabs,
+                    "sessions_running": w.sessions_running,
+                    "updated_at": iso8601_utc(w.updated_at_ms),
+                })
+            })
+            .collect();
+        return print_json(&rows, m);
+    }
+    if workspaces.is_empty() {
+        println!("{}", m.get("workspaces.empty"));
+        return Ok(());
+    }
+    println!("{}", m.get("workspaces.header"));
+    for w in &workspaces {
+        println!(
+            "{}\t{}\t{}\t{}",
+            w.path.display(),
+            w.tabs,
+            w.sessions_running,
+            iso8601_utc(w.updated_at_ms)
+        );
+    }
+    Ok(())
 }

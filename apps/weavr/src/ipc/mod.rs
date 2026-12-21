@@ -14,7 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use weavr_session::{IdSource, ProcessStatus, PtyProcess, RandomIds, TermSize};
 
 use crate::paths::StatePaths;
-pub use messages::{DaemonFile, PROTOCOL, Request, Response, SessionView};
+pub use messages::{DaemonFile, PROTOCOL, Request, Response, SessionView, WorkspaceView};
 pub use transport::ClientStream;
 
 /// What the service answers. Calls may block (they run on a blocking thread).
