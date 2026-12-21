@@ -157,3 +157,20 @@ fn workspace_list_shows_opened_folder() {
     );
     assert!(list[0]["updated_at"].as_str().unwrap().ends_with('Z'));
 }
+
+#[test]
+fn open_without_tty_prints_layout_summary() {
+    let home = TestHome::new();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let out = home.weavr(&["workspace", "open", &work.to_string_lossy()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains(&*work.to_string_lossy())
+            && stdout.contains("1 tab")
+            && stdout.contains("1 running"),
+        "{stdout}"
+    );
+    assert_eq!(home.sessions_json().len(), 1);
+}

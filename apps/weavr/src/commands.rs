@@ -154,6 +154,9 @@ async fn execute(command: Command, m: &Messages) -> Outcome {
             action: SessionAction::Rename { target, alias },
         } => rename(&mut conn, m, &target, &alias).await,
         Command::Workspace {
+            action: WorkspaceAction::Open { path },
+        } => crate::tui::run(conn, &paths, m, path).await,
+        Command::Workspace {
             action: WorkspaceAction::List { json },
         } => workspace_list(&mut conn, m, json).await,
         Command::Daemon { .. } => Ok(()),

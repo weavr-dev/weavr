@@ -44,5 +44,7 @@
   "tui.help.close": "Ctrl+B x   paneli kapat; oturumu çalışmaya devam eder",
   "tui.help.terminate": "Ctrl+B X   panelin oturumunu sonlandır",
   "tui.help.prefix": "Ctrl+B Ctrl+B   oturuma Ctrl+B gönder",
-  "tui.help.close_help": "herhangi bir tuş bu listeyi kapatır"
+  "tui.help.close_help": "herhangi bir tuş bu listeyi kapatır",
+  "workspace.summary": "{path}: {tabs} sekme, {panes} panel, {running} çalışan oturum.",
+  "tui.left": "{path} çalışma alanından çıkıldı. Oturumları çalışmaya devam ediyor; yeniden açmak için `weavr workspace open`."
 }

@@ -44,5 +44,7 @@
   "tui.help.close": "Ctrl+B x   close the pane; its session keeps running",
   "tui.help.terminate": "Ctrl+B X   terminate the pane's session",
   "tui.help.prefix": "Ctrl+B Ctrl+B   send Ctrl+B to the session",
-  "tui.help.close_help": "any key closes this list"
+  "tui.help.close_help": "any key closes this list",
+  "workspace.summary": "{path}: {tabs} tab(s), {panes} pane(s), {running} running session(s).",
+  "tui.left": "Left the workspace {path}. Its sessions keep running; reopen it with `weavr workspace open`."
 }

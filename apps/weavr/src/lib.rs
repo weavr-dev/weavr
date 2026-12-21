@@ -74,6 +74,8 @@ pub enum SessionAction {
 
 #[derive(Debug, Subcommand)]
 pub enum WorkspaceAction {
+    /// Open a folder as a workspace in the terminal interface; the current folder by default.
+    Open { path: Option<PathBuf> },
     /// List stored workspaces, most recently used first.
     List {
         #[arg(long)]
