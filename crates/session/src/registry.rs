@@ -52,7 +52,8 @@ struct Inner {
 
 struct Entry {
     info: SessionInfo,
-    process: Arc<PtyProcess>,
+    /// Released when the process ends: its pseudo terminal and screen are no longer needed.
+    process: Option<Arc<PtyProcess>>,
 }
 
 const EVENT_CHANNEL: usize = 256;
@@ -98,6 +99,7 @@ impl Inner {
         entry.info.state = SessionState::Exited;
         entry.info.exit_code = code;
         entry.info.ended_at_ms = Some(now);
+        entry.process = None;
         // The in-memory record is the truth for this instance; a failed write only means a
         // later instance may report the session as lost instead of exited.
         let _ = self.store.mark_exited(id, code, now);
@@ -156,7 +158,7 @@ impl SessionRegistry {
         }
         lock(&inner.sessions).push(Entry {
             info: info.clone(),
-            process: Arc::clone(&process),
+            process: Some(Arc::clone(&process)),
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
 
@@ -220,7 +222,7 @@ impl SessionRegistry {
         lock(&self.inner.sessions)
             .iter()
             .find(|e| &e.info.id == id)
-            .map(|e| Arc::clone(&e.process))
+            .and_then(|e| e.process.clone())
     }
 
     pub fn events(&self) -> broadcast::Receiver<SessionEvent> {

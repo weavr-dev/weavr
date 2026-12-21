@@ -12,6 +12,10 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+/// Set by the CLI on the local service it starts (see `weavr-cli`'s client). Sessions never
+/// inherit it, so a `weavr` command typed in a session behaves like one typed anywhere else.
+pub const SERVICE_MARKER_ENV: &str = "WEAVR_SPAWNED_DAEMON";
+
 /// Lines of history kept per session (K-8).
 pub const SCROLLBACK_LINES: usize = 10_000;
 
@@ -103,6 +107,7 @@ impl PtyProcess {
             None => CommandBuilder::new_default_prog(),
         };
         command.cwd(&spec.cwd);
+        command.env_remove(SERVICE_MARKER_ENV);
         let mut child = pair
             .slave
             .spawn_command(command)

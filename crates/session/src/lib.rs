@@ -18,6 +18,9 @@ pub use layout::{
     Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, Tab, pane_rects,
     workspace_key,
 };
-pub use pty::{CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES, TermSize};
+pub use pty::{
+    CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES, SERVICE_MARKER_ENV,
+    TermSize,
+};
 pub use registry::{SessionError, SessionEvent, SessionRegistry};
 pub use store::{Store, StoreError};

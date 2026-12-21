@@ -103,7 +103,8 @@ fn terminate_ends_the_process_and_keeps_the_record() {
     let ended = reg.terminate(&info.id).unwrap();
     assert_eq!(ended.state, SessionState::Exited);
     assert_eq!(reg.list(), vec![ended]);
-    assert!(reg.process(&info.id).is_some());
+    // The record stays; the process, its pseudo terminal and its screen are released.
+    assert!(reg.process(&info.id).is_none());
 }
 
 #[test]
