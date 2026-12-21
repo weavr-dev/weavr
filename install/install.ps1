@@ -1,0 +1,133 @@
+# Installs the weavr command on Windows:
+#
+#   powershell -c "irm https://weavr.dev/install.ps1 | iex"
+#
+# Into %LOCALAPPDATA%\Programs\weavr, added to your PATH. No administrator rights, no change
+# to the execution policy. The download is checked against the SHA-256 in the release
+# manifest before anything changes. Running it again updates weavr; a running local service
+# (your sessions) keeps going on the old version until it restarts.
+#
+# "irm | iex" passes no arguments, so options come from the environment:
+#   WEAVR_VERSION         a release (default: latest)
+#   WEAVR_INSTALL_DIR     where weavr.exe goes
+#   WEAVR_NO_MODIFY_PATH  1 leaves the user's PATH alone
+#   WEAVR_RELEASES_URL    where releases come from (tests)
+#   WEAVR_TEST_ENV_KEY    a registry key under HKCU used instead of Environment (tests)
+#
+# This file is ASCII on purpose: without a charset from the server, Windows PowerShell would
+# misread other bytes. Turkish messages are written with \u escapes and decoded when shown.
+
+# Its own scope: under "irm | iex" it would otherwise set the caller's variables.
+& {
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$turkish = (Get-Culture).Name -like "tr*"
+function Text($en, $tr) { if ($turkish) { [regex]::Unescape($tr) } else { $en } }
+function Say($en, $tr) { Write-Host ("weavr: " + (Text $en $tr)) }
+# throw, not exit: under "irm | iex", exit would close the person's window.
+function Fail($en, $tr) { throw ("weavr: " + (Text $en $tr)) }
+
+$releases = if ($env:WEAVR_RELEASES_URL) { $env:WEAVR_RELEASES_URL.TrimEnd("/") } else { "https://weavr.dev/releases" }
+if (-not ($releases -match "^https://" -or $releases -match "^http://(127\.0\.0\.1|localhost)(:\d+)?(/|$)")) {
+    Fail "downloads must use HTTPS: $releases" "indirme HTTPS ile yap\u0131lmal\u0131: $releases"
+}
+$version = if ($env:WEAVR_VERSION) { $env:WEAVR_VERSION } else { "latest" }
+if ($version -notmatch "^(latest|\d+\.\d+\.\d+([.+-][0-9A-Za-z.-]+)?)$") {
+    Fail "unknown version: $version" "bilinmeyen s\u00fcr\u00fcm: $version"
+}
+$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+# Windows on ARM runs the x64 build.
+if ($arch -ne "AMD64" -and $arch -ne "ARM64") {
+    Fail "no build for $arch Windows yet" "$arch Windows i\u00e7in hen\u00fcz derleme yok"
+}
+$target = "windows-x86_64"
+$dir = if ($env:WEAVR_INSTALL_DIR) { $env:WEAVR_INSTALL_DIR.TrimEnd("\") } else { Join-Path $env:LOCALAPPDATA "Programs\weavr" }
+$exe = Join-Path $dir "weavr.exe"
+
+function Get-Url($url, $file) {
+    # Windows' own curl.exe when there is one (Windows 10 1803 or newer); PowerShell otherwise.
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (Test-Path $curl) {
+        & $curl -fsSL $url -o $file
+        if ($LASTEXITCODE) { Fail "cannot download $url" "$url indirilemedi" }
+    } else {
+        try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file }
+        catch { Fail "cannot download $url" "$url indirilemedi" }
+    }
+}
+
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("weavr-install-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force $tmp | Out-Null
+try {
+    Get-Url "$releases/$version.json" "$tmp\manifest.json"
+    $m = Get-Content -Raw "$tmp\manifest.json" | ConvertFrom-Json
+    $t = $m.targets.$target
+    if (-not $t -or -not $t.url -or -not $t.sha256) {
+        Fail "no build for $target in release $version" "$version s\u00fcr\u00fcm\u00fcnde $target i\u00e7in derleme yok"
+    }
+    if (-not ($t.url -match "^https://" -or $t.url.StartsWith("$releases/", [StringComparison]::Ordinal))) {
+        Fail "the manifest points outside HTTPS: $($t.url)" "manifest HTTPS d\u0131\u015f\u0131n\u0131 g\u00f6steriyor: $($t.url)"
+    }
+
+    Say "installing weavr $($m.version) ($target)..." "weavr $($m.version) kuruluyor ($target)..."
+    Get-Url $t.url "$tmp\weavr.zip"
+    # .NET, not Get-FileHash or Expand-Archive: those fail when PowerShell 7 starts 5.1.
+    $stream = [IO.File]::OpenRead("$tmp\weavr.zip")
+    try { $got = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) } finally { $stream.Close() }
+    if ($got -ne $t.sha256.ToLowerInvariant()) {
+        Fail "the download is damaged or was changed (checksum mismatch); nothing was installed" "indirilen dosya bozuk ya da de\u011fi\u015ftirilmi\u015f (sa\u011flama toplam\u0131 tutmuyor); hi\u00e7bir \u015fey kurulmad\u0131"
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory("$tmp\weavr.zip", "$tmp\unpacked")
+    if (-not (Test-Path "$tmp\unpacked\weavr.exe")) {
+        Fail "the download holds no weavr.exe" "indirilen dosyada weavr.exe yok"
+    }
+
+    # A running weavr (the local service keeps your sessions) cannot be replaced but can be
+    # renamed: the update never stops sessions. Old copies go once nothing runs them.
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Get-ChildItem -Path $dir -Filter "weavr.old-*.exe" -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $exe) { Rename-Item -LiteralPath $exe -NewName ("weavr.old-" + [DateTime]::UtcNow.ToString("yyyyMMddHHmmssfff") + ".exe") }
+    Move-Item -LiteralPath "$tmp\unpacked\weavr.exe" -Destination $exe
+} finally {
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+
+if ($env:WEAVR_NO_MODIFY_PATH -ne "1") {
+    # The raw user PATH, so %VARIABLES% in it stay unexpanded and keep their type.
+    $testKey = $env:WEAVR_TEST_ENV_KEY
+    $keyName = if ($testKey) { $testKey } else { "Environment" }
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($keyName, $true)
+    try {
+        $raw = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $listed = $raw -split ";" | Where-Object { $_.Trim().TrimEnd("\") -ieq $dir }
+        if (-not $listed) {
+            $kind = if ($key.GetValueNames() -contains "Path") { $key.GetValueKind("Path") } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+            $key.SetValue("Path", $(if ($raw) { "$($raw.TrimEnd(';'));$dir" } else { $dir }), $kind)
+            # Setting any user variable tells running programs the environment changed.
+            if (-not $testKey) {
+                [Environment]::SetEnvironmentVariable("WEAVR_INSTALLING", "1", "User")
+                [Environment]::SetEnvironmentVariable("WEAVR_INSTALLING", $null, "User")
+            }
+        }
+    } finally {
+        $key.Close()
+    }
+    if (($env:Path -split ";") -notcontains $dir) { $env:Path += ";$dir" }
+}
+
+$installed = (& $exe --version) -join " "
+Say "installed $installed" "$installed kuruldu"
+# Another weavr earlier on PATH (one built with cargo, say) is left alone (CLI rule 1).
+$first = Get-Command weavr -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($first -and $first.Source -ne $exe) {
+    Say "note: another weavr comes first on your PATH and was not changed: $($first.Source)" "not: PATH'te \u00f6nce ba\u015fka bir weavr var ve de\u011fi\u015ftirilmedi: $($first.Source)"
+}
+if (Get-ChildItem -Path $dir -Filter "weavr.old-*.exe" -ErrorAction SilentlyContinue) {
+    Say "your running sessions keep the previous version until the local service restarts." "\u00e7al\u0131\u015fan oturumlar\u0131n yerel servis yeniden ba\u015flayana kadar \u00f6nceki s\u00fcr\u00fcmle s\u00fcr\u00fcyor."
+}
+Say "done. Open a new terminal and run: weavr workspace open ." "tamam. Yeni bir terminal a\u00e7 ve \u00e7al\u0131\u015ft\u0131r: weavr workspace open ."
+}
