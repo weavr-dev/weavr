@@ -19,11 +19,40 @@ pub enum TuiCommand {
     Help,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    /// Movement with no button held.
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseKind {
+    Press(MouseButton),
+    Release(MouseButton),
+    Drag(MouseButton),
+    WheelUp,
+    WheelDown,
+}
+
+/// A mouse report from the user's terminal (SGR encoding, F-1); `col` and `row` count from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MouseEvent {
+    pub kind: MouseKind,
+    pub col: u16,
+    pub row: u16,
+    /// Shift (4), Alt (8) and Ctrl (16) as the terminal reported them.
+    pub mods: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyInput {
     /// Bytes for the focused pane's session.
     Forward(Vec<u8>),
     Command(TuiCommand),
+    Mouse(MouseEvent),
 }
 
 /// Splits raw keyboard bytes into session bytes and prefix commands. A command key after
@@ -32,6 +61,36 @@ pub enum KeyInput {
 pub struct KeyParser {
     armed: bool,
     pending: Vec<u8>,
+    /// An escape sequence that may be a mouse report (`ESC [ <`), outside the prefix.
+    escape: Vec<u8>,
+}
+
+/// What a byte does to an escape sequence that may be a mouse report.
+enum Escape {
+    More,
+    Mouse(Option<MouseEvent>),
+    NotMouse,
+}
+
+impl KeyParser {
+    fn escape_step(&mut self, byte: u8) -> Escape {
+        let fits = match self.escape.len() {
+            1 => byte == b'[',
+            2 => byte == b'<',
+            n => {
+                n < MAX_MOUSE_SEQUENCE
+                    && (byte.is_ascii_digit() || byte == b';' || byte == b'M' || byte == b'm')
+            }
+        };
+        if !fits {
+            return Escape::NotMouse;
+        }
+        self.escape.push(byte);
+        if self.escape.len() > 3 && (byte == b'M' || byte == b'm') {
+            return Escape::Mouse(parse_sgr_mouse(&std::mem::take(&mut self.escape)));
+        }
+        Escape::More
+    }
 }
 
 impl KeyParser {
@@ -47,6 +106,26 @@ impl KeyParser {
             }
         };
         for &byte in bytes {
+            if !self.armed && !self.escape.is_empty() {
+                match self.escape_step(byte) {
+                    Escape::More => continue,
+                    Escape::Mouse(event) => {
+                        if let Some(event) = event {
+                            if !forward.is_empty() {
+                                out.push(KeyInput::Forward(std::mem::take(&mut forward)));
+                            }
+                            out.push(KeyInput::Mouse(event));
+                        }
+                        continue;
+                    }
+                    // Not a mouse report: its bytes go to the session; this byte is read below.
+                    Escape::NotMouse => forward.append(&mut self.escape),
+                }
+            }
+            if !self.armed && byte == ESC {
+                self.escape.push(byte);
+                continue;
+            }
             if !self.armed {
                 if byte == PREFIX {
                     self.armed = true;
@@ -76,9 +155,21 @@ impl KeyParser {
                 let sequence = std::mem::take(&mut self.pending);
                 self.armed = false;
                 if complete {
-                    command(&mut out, &mut forward, command_for_sequence(&sequence));
+                    if let Some(event) = parse_sgr_mouse(&sequence) {
+                        if !forward.is_empty() {
+                            out.push(KeyInput::Forward(std::mem::take(&mut forward)));
+                        }
+                        out.push(KeyInput::Mouse(event));
+                    } else {
+                        command(&mut out, &mut forward, command_for_sequence(&sequence));
+                    }
                 }
             }
+        }
+        // A lone Esc (or Esc [) must reach the session now, not with the next key (F-2).
+        // Only a started mouse report (`ESC [ <`, which no key produces) waits for more bytes.
+        if self.escape.len() <= 2 {
+            forward.append(&mut self.escape);
         }
         if !forward.is_empty() {
             out.push(KeyInput::Forward(forward));
@@ -89,6 +180,45 @@ impl KeyParser {
 
 const ESC: u8 = 0x1b;
 const MAX_SEQUENCE: usize = 16;
+/// `ESC [ < 999 ; 9999 ; 9999 M` with room to spare.
+const MAX_MOUSE_SEQUENCE: usize = 24;
+
+/// Parses `ESC [ < b ; x ; y M|m` (SGR mouse). Horizontal wheel and unknown codes give `None`.
+fn parse_sgr_mouse(sequence: &[u8]) -> Option<MouseEvent> {
+    let (&last, body) = sequence.split_last()?;
+    let body = body.strip_prefix(&[ESC, b'[', b'<'])?;
+    let text = std::str::from_utf8(body).ok()?;
+    let mut fields = text.split(';').map(|f| f.parse::<u16>().ok());
+    let (code, x, y) = (fields.next()??, fields.next()??, fields.next()??);
+    if fields.next().is_some() || !(last == b'M' || last == b'm') {
+        return None;
+    }
+    let button = match code & 0b11 {
+        0 => MouseButton::Left,
+        1 => MouseButton::Middle,
+        2 => MouseButton::Right,
+        _ => MouseButton::None,
+    };
+    let kind = if code & 64 != 0 {
+        match code & 0b11 {
+            0 => MouseKind::WheelUp,
+            1 => MouseKind::WheelDown,
+            _ => return None,
+        }
+    } else if code & 32 != 0 {
+        MouseKind::Drag(button)
+    } else if last == b'm' {
+        MouseKind::Release(button)
+    } else {
+        MouseKind::Press(button)
+    };
+    Some(MouseEvent {
+        kind,
+        col: x.saturating_sub(1),
+        row: y.saturating_sub(1),
+        mods: u8::try_from(code & 0b1_1100).unwrap_or(0),
+    })
+}
 
 fn command_for_key(key: u8) -> Option<TuiCommand> {
     Some(match key {
@@ -213,6 +343,95 @@ mod tests {
         assert_eq!(
             feed(&mut p, b"\x02zq"),
             vec![KeyInput::Forward(b"q".to_vec())]
+        );
+    }
+
+    fn mouse(kind: MouseKind, col: u16, row: u16) -> KeyInput {
+        KeyInput::Mouse(MouseEvent {
+            kind,
+            col,
+            row,
+            mods: 0,
+        })
+    }
+
+    #[test]
+    fn sgr_mouse_press_is_parsed_and_not_forwarded() {
+        let mut p = KeyParser::default();
+        assert_eq!(
+            feed(&mut p, b"ab\x1b[<0;10;5Mcd"),
+            vec![
+                KeyInput::Forward(b"ab".to_vec()),
+                mouse(MouseKind::Press(MouseButton::Left), 9, 4),
+                KeyInput::Forward(b"cd".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn sgr_release_drag_wheel_and_modifiers() {
+        let mut p = KeyParser::default();
+        assert_eq!(
+            feed(
+                &mut p,
+                b"\x1b[<0;1;1m\x1b[<32;2;3M\x1b[<64;5;5M\x1b[<65;5;5M\x1b[<2;7;8M"
+            ),
+            vec![
+                mouse(MouseKind::Release(MouseButton::Left), 0, 0),
+                mouse(MouseKind::Drag(MouseButton::Left), 1, 2),
+                mouse(MouseKind::WheelUp, 4, 4),
+                mouse(MouseKind::WheelDown, 4, 4),
+                mouse(MouseKind::Press(MouseButton::Right), 6, 7),
+            ]
+        );
+        assert_eq!(
+            feed(&mut p, b"\x1b[<4;1;1M"),
+            vec![KeyInput::Mouse(MouseEvent {
+                kind: MouseKind::Press(MouseButton::Left),
+                col: 0,
+                row: 0,
+                mods: 4,
+            })]
+        );
+    }
+
+    #[test]
+    fn mouse_sequence_split_across_reads() {
+        let mut p = KeyParser::default();
+        assert_eq!(
+            feed(&mut p, b"x\x1b[<0;1"),
+            vec![KeyInput::Forward(b"x".to_vec())]
+        );
+        assert_eq!(
+            feed(&mut p, b"0;5M"),
+            vec![mouse(MouseKind::Press(MouseButton::Left), 9, 4)]
+        );
+    }
+
+    #[test]
+    fn lone_escape_and_other_sequences_are_forwarded_at_once() {
+        let mut p = KeyParser::default();
+        assert_eq!(feed(&mut p, b"\x1b"), vec![KeyInput::Forward(vec![ESC])]);
+        assert_eq!(
+            feed(&mut p, b"\x1b[A"),
+            vec![KeyInput::Forward(b"\x1b[A".to_vec())]
+        );
+        assert_eq!(
+            feed(&mut p, b"\x1b[200~hi\x1b[201~"),
+            vec![KeyInput::Forward(b"\x1b[200~hi\x1b[201~".to_vec())]
+        );
+        assert_eq!(
+            feed(&mut p, b"\x1ba"),
+            vec![KeyInput::Forward(b"\x1ba".to_vec())]
+        );
+    }
+
+    #[test]
+    fn mouse_after_prefix_is_still_a_mouse_event() {
+        let mut p = KeyParser::default();
+        assert_eq!(
+            feed(&mut p, b"\x02\x1b[<0;3;3M"),
+            vec![mouse(MouseKind::Press(MouseButton::Left), 2, 2)]
         );
     }
 }

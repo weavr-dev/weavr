@@ -232,6 +232,8 @@ impl App {
                     }
                 }
                 KeyInput::Command(command) => self.command(command, area, &mut effects),
+                // Handled in the next task (session-3 task 3).
+                KeyInput::Mouse(_) => {}
             }
         }
         effects
