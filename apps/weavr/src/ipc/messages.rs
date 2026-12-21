@@ -1,0 +1,98 @@
+//! Control messages between surfaces and the local service (K-4).
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use weavr_session::{SessionInfo, SessionState};
+
+/// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
+pub const PROTOCOL: u32 = 1;
+
+/// Written by the running service to `daemon.json`; readable only by its user (K-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonFile {
+    /// Named pipe name on Windows, socket path on Unix.
+    pub endpoint: String,
+    pub cookie: String,
+    pub pid: u32,
+    pub daemon_version: String,
+    pub protocol: u32,
+    pub instance: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Request {
+    Hello {
+        protocol: u32,
+        client_version: String,
+        cookie: String,
+    },
+    ListSessions,
+    StartSession {
+        alias: Option<String>,
+        program: Option<String>,
+        args: Vec<String>,
+        cwd: PathBuf,
+        cols: u16,
+        rows: u16,
+    },
+    Terminate {
+        target: String,
+    },
+    Rename {
+        target: String,
+        alias: String,
+    },
+    StopDaemon,
+}
+
+/// A session as shown to users and scripts. Field names are a contract (`--json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionView {
+    pub id: String,
+    pub alias: String,
+    pub workspace: PathBuf,
+    pub state: SessionState,
+    pub started_at_ms: i64,
+    pub exit_code: Option<i32>,
+}
+
+impl From<&SessionInfo> for SessionView {
+    fn from(info: &SessionInfo) -> SessionView {
+        SessionView {
+            id: info.id.to_string(),
+            alias: info.alias.to_string(),
+            workspace: info.workspace.clone(),
+            state: info.state,
+            started_at_ms: info.started_at_ms,
+            exit_code: info.exit_code,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Response {
+    Welcome {
+        daemon_version: String,
+        lost: Vec<SessionView>,
+    },
+    Rejected {
+        reason: String,
+        daemon_version: String,
+    },
+    Sessions {
+        sessions: Vec<SessionView>,
+    },
+    Session {
+        session: SessionView,
+    },
+    Ambiguous {
+        candidates: Vec<SessionView>,
+    },
+    NotFound,
+    Error {
+        code: String,
+    },
+}
