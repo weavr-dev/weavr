@@ -44,9 +44,21 @@
   "tui.help.close": "Ctrl+B x   paneli kapat; oturumu çalışmaya devam eder",
   "tui.help.terminate": "Ctrl+B X   panelin oturumunu sonlandır",
   "tui.help.prefix": "Ctrl+B Ctrl+B   oturuma Ctrl+B gönder",
-  "tui.help.close_help": "herhangi bir tuş bu listeyi kapatır",
+  "tui.help.close_help": "herhangi bir tuş ya da tıklama bu listeyi kapatır",
   "workspace.summary": "{path}: {tabs} sekme, {panes} panel, {running} çalışan oturum.",
   "tui.left": "{path} çalışma alanından çıkıldı. Oturumları çalışmaya devam ediyor; yeniden açmak için `weavr workspace open`.",
   "prompt.daemon_stop_other_version": "Başka sürümde bir yerel servis çalışıyor; oturumları sonlandırılacak. Durdurulsun mu? [e/H] ",
-  "error.confirm_daemon_stop_other_version": "Başka sürümde bir yerel servis çalışıyor. Durdurup oturumlarını sonlandırmak için komutu --yes ile yeniden çalıştırın."
+  "error.confirm_daemon_stop_other_version": "Başka sürümde bir yerel servis çalışıyor. Durdurup oturumlarını sonlandırmak için komutu --yes ile yeniden çalıştırın.",
+  "tui.button.new_tab": "[+ Yeni sekme]",
+  "tui.button.help": "[? Kısayollar]",
+  "tui.button.quit": "[Çık]",
+  "tui.button.split_side": "[|]",
+  "tui.button.split_stacked": "[-]",
+  "tui.button.close": "[x]",
+  "tui.copied": "{count} karakter kopyalandı.",
+  "tui.scrolled": "geçmiş: {lines} satır yukarıda",
+  "tui.help.mouse_click": "Fare: yazmak için panele, açmak için soldaki sekmeye tıkla",
+  "tui.help.mouse_buttons": "[|] yan yana böl   [-] alt alta böl   [x] paneli kapat",
+  "tui.help.mouse_drag": "Boyutlandırmak için kenarlığı, seçip kopyalamak için panel içini sürükle",
+  "tui.help.mouse_wheel": "Tekerlek panelin geçmişini kaydırır; Shift+sürükle terminalin kendi seçimidir"
 }

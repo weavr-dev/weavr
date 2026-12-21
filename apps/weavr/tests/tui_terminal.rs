@@ -97,3 +97,87 @@ fn tui_in_a_real_terminal_types_splits_detaches_and_reopens() {
     again.write_input(b"\x02d").unwrap();
     assert!(again.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+/// SGR mouse report for a left click at 0-based (`col`, `row`), as Windows Terminal sends it.
+fn click_at(col: u16, row: u16) -> Vec<u8> {
+    format!("\x1b[<0;{c};{r}M\x1b[<0;{c};{r}m", c = col + 1, r = row + 1).into_bytes()
+}
+
+#[test]
+fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
+    use ratatui::layout::Rect;
+    use weavr_cli::messages::Messages;
+    use weavr_cli::tui::hits::{
+        Labels, Target, pane_buttons, sidebar_targets, status_button_rects,
+    };
+
+    let home = TestHome::new();
+    let work = home.path().join("fare");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    assert!(
+        wait_until(Duration::from_secs(20), || screen().contains("1 running")),
+        "screen:\n{}",
+        screen()
+    );
+    assert!(screen().contains("[Leave]"), "screen:\n{}", screen());
+    std::thread::sleep(Duration::from_secs(1));
+
+    // The terminal is 120x32; the only pane fills the area right of the 22-column sidebar.
+    let labels = Labels::from_messages(&Messages::for_language("en"));
+    let whole = Rect::new(0, 0, 120, 32);
+    let pane = Rect::new(22, 0, 98, 31);
+    let split = pane_buttons(pane, weavr_session::PaneId(0), &labels)
+        .into_iter()
+        .find(|(_, t)| matches!(t, Target::SplitSide(_)))
+        .unwrap()
+        .0;
+    view.write_input(&click_at(split.x + 1, split.y)).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(20), || screen().contains("2 running")),
+        "clicking [|] splits the pane:\n{}",
+        screen()
+    );
+
+    let new_tab = sidebar_targets(Rect::new(0, 0, 22, 31), 1)
+        .into_iter()
+        .find(|(_, t)| *t == Target::NewTab)
+        .unwrap()
+        .0;
+    view.write_input(&click_at(new_tab.x + 2, new_tab.y))
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(20), || screen().contains("3 running")),
+        "clicking the new-tab button opens a tab:\n{}",
+        screen()
+    );
+
+    // Mouse reports never reach the shell as typed text.
+    view.write_input("echo fareden-sonra\r".as_bytes()).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(15), || screen()
+            .matches("fareden-sonra")
+            .count()
+            >= 2),
+        "screen:\n{}",
+        screen()
+    );
+    assert!(!screen().contains("[<0;"), "screen:\n{}", screen());
+
+    let leave = status_button_rects(whole, &labels)
+        .into_iter()
+        .find(|(_, t)| *t == Target::Quit)
+        .unwrap()
+        .0;
+    view.write_input(&click_at(leave.x + 1, leave.y)).unwrap();
+    assert!(
+        matches!(
+            view.wait_exit(Duration::from_secs(10)),
+            Some(ProcessStatus::Exited { code: Some(0) })
+        ),
+        "clicking [Leave] leaves the interface:\n{}",
+        screen()
+    );
+    assert_eq!(home.sessions_json().len(), 3, "the sessions keep running");
+}

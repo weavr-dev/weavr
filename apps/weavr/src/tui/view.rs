@@ -8,11 +8,12 @@ use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use weavr_session::pane_rects;
 
-use super::app::{App, SIDEBAR_WIDTH, model_rect, panes_area, view_rect};
+use super::app::{App, Notice, SIDEBAR_WIDTH, model_rect, panes_area, view_rect};
+use super::hits;
 use super::pane_widget::draw_screen;
 use crate::messages::Messages;
 
-const HELP_KEYS: [&str; 12] = [
+const HELP_KEYS: [&str; 17] = [
     "tui.help.detach",
     "tui.help.split_side",
     "tui.help.split_stacked",
@@ -23,6 +24,11 @@ const HELP_KEYS: [&str; 12] = [
     "tui.help.close",
     "tui.help.terminate",
     "tui.help.prefix",
+    "",
+    "tui.help.mouse_click",
+    "tui.help.mouse_buttons",
+    "tui.help.mouse_drag",
+    "tui.help.mouse_wheel",
     "",
     "tui.help.close_help",
 ];
@@ -77,20 +83,21 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
         || app.workspace.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let lines: Vec<Line<'_>> = app
-        .layout
-        .tabs
-        .iter()
-        .enumerate()
-        .map(|(i, tab)| {
+    let mut lines: Vec<Line<'_>> = (0..app.layout.tabs.len())
+        .map(|i| {
             let style = if i == app.layout.active_tab {
                 Style::default().add_modifier(Modifier::REVERSED)
             } else {
                 Style::default()
             };
-            Line::styled(format!(" {} {}", i + 1, tab.name), style)
+            Line::styled(format!(" {}", app.tab_label(i)), style)
         })
         .collect();
+    // The new-tab button sits right under the tabs (F-4); hits::sidebar_targets finds it there.
+    lines.push(Line::styled(
+        app.labels.new_tab.clone(),
+        Style::default().fg(Color::Cyan),
+    ));
     frame.render_widget(
         Paragraph::new(Text::from(lines)).block(Block::bordered().title(name)),
         area,
@@ -119,7 +126,14 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
                         messages.fmt("tui.pane_exited", &[("code", &code)])
                     )
                 }
-                None => format!(" {} ", s.alias),
+                None => match s.parser.screen().scrollback() {
+                    0 => format!(" {} ", s.alias),
+                    lines => format!(
+                        " {} — {} ",
+                        s.alias,
+                        messages.fmt("tui.scrolled", &[("lines", &lines.to_string())])
+                    ),
+                },
             },
             None => " — ".to_owned(),
         };
@@ -131,9 +145,24 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         let block = Block::bordered().title(title).border_style(border);
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
+        for (button, target) in hits::pane_buttons(rect, pane, &app.labels) {
+            let label = match target {
+                hits::Target::SplitSide(_) => &app.labels.split_side,
+                hits::Target::SplitStacked(_) => &app.labels.split_stacked,
+                _ => &app.labels.close,
+            };
+            frame.render_widget(Paragraph::new(label.as_str()).style(border), button);
+        }
         match session {
             Some(s) => {
                 draw_screen(s.parser.screen(), inner, frame.buffer_mut());
+                if let Some(selection) = app
+                    .selection
+                    .as_ref()
+                    .filter(|sel| app.session_in(pane) == Some(&sel.session))
+                {
+                    highlight(selection, inner, frame);
+                }
                 if focused && s.ended.is_none() {
                     let (row, col) = s.parser.screen().cursor_position();
                     if row < inner.height && col < inner.width {
@@ -150,13 +179,17 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
 }
 
 fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
-    let text = match app
-        .confirm_terminate
-        .as_ref()
-        .and_then(|id| app.sessions.get(id))
-    {
-        Some(s) => messages.fmt("tui.confirm_terminate", &[("alias", &s.alias)]),
-        None => messages.fmt(
+    let text = match (
+        app.confirm_terminate
+            .as_ref()
+            .and_then(|id| app.sessions.get(id)),
+        &app.notice,
+    ) {
+        (Some(s), _) => messages.fmt("tui.confirm_terminate", &[("alias", &s.alias)]),
+        (None, Some(Notice::Copied(count))) => {
+            messages.fmt("tui.copied", &[("count", &count.to_string())])
+        }
+        (None, None) => messages.fmt(
             "tui.status",
             &[
                 ("workspace", &app.workspace.display().to_string()),
@@ -164,10 +197,45 @@ fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messag
             ],
         ),
     };
-    frame.render_widget(
-        Paragraph::new(text).style(Style::default().add_modifier(Modifier::REVERSED)),
-        area,
-    );
+    let style = Style::default().add_modifier(Modifier::REVERSED);
+    frame.render_widget(Paragraph::new(text).style(style), area);
+    // Buttons are placed against the whole terminal, whose last row this bar is.
+    let whole = Rect {
+        y: area.y + area.height - 1,
+        height: 1,
+        ..area
+    };
+    for (button, target) in hits::status_button_rects(whole, &app.labels) {
+        let label = if target == hits::Target::Help {
+            &app.labels.help
+        } else {
+            &app.labels.quit
+        };
+        frame.render_widget(
+            Paragraph::new(label.as_str()).style(style.add_modifier(Modifier::BOLD)),
+            button,
+        );
+    }
+}
+
+/// Shows the selected cells of a pane reversed (F-7).
+fn highlight(selection: &super::app::Selection, inner: Rect, frame: &mut Frame<'_>) {
+    let buf = frame.buffer_mut();
+    for row in 0..inner.height {
+        for col in 0..inner.width {
+            if !selection.contains(row, col) {
+                continue;
+            }
+            if let Some(cell) = buf.cell_mut((inner.x + col, inner.y + row)) {
+                let style = cell.style();
+                cell.set_style(if style.add_modifier.contains(Modifier::REVERSED) {
+                    style.remove_modifier(Modifier::REVERSED)
+                } else {
+                    style.add_modifier(Modifier::REVERSED)
+                });
+            }
+        }
+    }
 }
 
 fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
@@ -343,5 +411,132 @@ mod tests {
                 .unwrap()
                 .contains("Terminate api?")
         );
+    }
+
+    // --- mouse (session-3) ---
+
+    use super::super::app::Notice;
+    use super::super::hits::{Labels, pane_buttons, status_button_rects};
+    use super::super::keys::{MouseButton, MouseEvent, MouseKind};
+
+    const WHOLE: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 24,
+    };
+
+    fn buffer(app: &App) -> ratatui::buffer::Buffer {
+        let messages = Messages::for_language("en");
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| render(app, f, &messages)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    fn text_at(buf: &ratatui::buffer::Buffer, r: Rect) -> String {
+        (r.x..r.x + r.width)
+            .map(|x| buf[(x, r.y)].symbol())
+            .collect()
+    }
+
+    fn labeled_app() -> App {
+        let mut app = one_session_app();
+        app.labels = Labels::from_messages(&Messages::for_language("en"));
+        app
+    }
+
+    #[test]
+    fn buttons_are_drawn_where_clicks_find_them() {
+        let app = labeled_app();
+        let buf = buffer(&app);
+        let pane = app.focused_pane().unwrap();
+        let rect = view_rect(
+            pane_rects(
+                app.layout.active().unwrap(),
+                model_rect(panes_area(WHOLE, false)),
+            )[0]
+            .1,
+        );
+        let buttons = pane_buttons(rect, pane, &app.labels);
+        let drawn: Vec<String> = buttons.iter().map(|(r, _)| text_at(&buf, *r)).collect();
+        assert_eq!(drawn, vec!["[|]", "[-]", "[x]"]);
+        let status: Vec<String> = status_button_rects(WHOLE, &app.labels)
+            .iter()
+            .map(|(r, _)| text_at(&buf, *r))
+            .collect();
+        assert_eq!(status, vec!["[? Shortcuts]", "[Leave]"]);
+    }
+
+    #[test]
+    fn tab_list_shows_numbers_with_session_names_and_a_new_tab_button() {
+        let text = screen_text(&labeled_app());
+        let sidebar: Vec<&str> = text.lines().map(|l| l.get(..20).unwrap_or(l)).collect();
+        assert!(sidebar[1].contains("1 api"), "{text}");
+        assert!(sidebar[2].contains("[+ New tab]"), "{text}");
+    }
+
+    #[test]
+    fn selection_is_highlighted_inside_its_pane_only() {
+        let mut app = labeled_app();
+        app.fit_sessions(WHOLE);
+        app.on_output(&sid('a'), b"secilecek metin");
+        let at = |kind, col, row| MouseEvent {
+            kind,
+            col,
+            row,
+            mods: 0,
+        };
+        app.on_mouse(at(MouseKind::Press(MouseButton::Left), 23, 1), WHOLE);
+        app.on_mouse(at(MouseKind::Release(MouseButton::Left), 30, 1), WHOLE);
+        let buf = buffer(&app);
+        let reversed = |x: u16, y: u16| buf[(x, y)].modifier.contains(Modifier::REVERSED);
+        assert!(
+            (23..=30).all(|x| reversed(x, 1)),
+            "the selected cells are highlighted"
+        );
+        assert!(
+            !reversed(31, 1) && !reversed(10, 1),
+            "nothing outside the selection is"
+        );
+        assert!(matches!(app.notice, Some(Notice::Copied(8))));
+        assert!(
+            screen_text(&app)
+                .lines()
+                .last()
+                .unwrap()
+                .contains("Copied 8 characters.")
+        );
+    }
+
+    #[test]
+    fn a_scrolled_pane_says_it_shows_history() {
+        let mut app = labeled_app();
+        app.fit_sessions(WHOLE);
+        let lines: String = (0..60).map(|i| format!("satir {i}\r\n")).collect();
+        app.on_output(&sid('a'), lines.as_bytes());
+        app.on_mouse(
+            MouseEvent {
+                kind: MouseKind::WheelUp,
+                col: 40,
+                row: 10,
+                mods: 0,
+            },
+            WHOLE,
+        );
+        let text = screen_text(&app);
+        assert!(text.contains("history: 3 lines up"), "{text}");
+        assert!(
+            text.contains("satir 37"),
+            "the pane shows older lines:\n{text}"
+        );
+    }
+
+    #[test]
+    fn help_lists_the_mouse_too() {
+        let mut app = labeled_app();
+        app.help = true;
+        let text = screen_text(&app);
+        assert!(text.contains("Drag a border"), "{text}");
+        assert!(text.contains("Shift+drag"), "{text}");
     }
 }

@@ -1,6 +1,8 @@
 //! The terminal interface of a workspace (§4, K-9): tabs, panes and a status bar.
 
 pub mod app;
+pub mod clipboard;
+pub mod hits;
 pub mod keys;
 pub mod pane_widget;
 pub mod view;
@@ -25,6 +27,9 @@ use app::{App, Effect};
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
+/// Mouse reports for presses, releases and drags, in the SGR encoding (session-3 F-1).
+const MOUSE_ON: &[u8] = b"\x1b[?1002h\x1b[?1006h";
+const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1002l";
 
 type Events = mpsc::Sender<(SessionId, Option<AttachEvent>)>;
 
@@ -72,6 +77,7 @@ pub(crate) async fn run(
     }
 
     let mut app = App::new(path.clone(), layout, lost);
+    app.labels = hits::Labels::from_messages(m);
     let (events_tx, events) = mpsc::channel(1024);
     let mut writers = HashMap::new();
     for session in &sessions {
@@ -88,6 +94,7 @@ pub(crate) async fn run(
     let result = {
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
+        mouse(MOUSE_ON);
         let result = event_loop(
             &mut app,
             &mut conn,
@@ -98,6 +105,7 @@ pub(crate) async fn run(
             &mut writers,
         )
         .await;
+        mouse(MOUSE_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
     };
@@ -113,6 +121,14 @@ pub(crate) async fn run(
         m.fmt("tui.left", &[("path", &path.display().to_string())])
     );
     Ok(())
+}
+
+/// Switches mouse reporting in the user's terminal on or off.
+fn mouse(sequence: &[u8]) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(sequence);
+    let _ = out.flush();
 }
 
 fn count_panes(node: &PaneNode) -> usize {
@@ -273,6 +289,15 @@ async fn apply(
                 .map_err(io)?;
             }
             Effect::SaveLayout => save(app, conn).await.map_err(io)?,
+            Effect::Copy { text } => {
+                // A clipboard that cannot be written only costs the copy; the notice is withdrawn.
+                if tokio::task::spawn_blocking(move || clipboard::copy(&text))
+                    .await
+                    .map_or(true, |r| r.is_err())
+                {
+                    app.notice = None;
+                }
+            }
             Effect::Quit => return Ok(true),
         }
     }

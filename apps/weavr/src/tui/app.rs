@@ -6,14 +6,21 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 
 use ratatui::layout::Rect;
-use weavr_session::{Direction, Layout, PaneId, PaneNode, SessionId, SplitDir, pane_rects};
+use vt100::{MouseProtocolEncoding, MouseProtocolMode};
+use weavr_session::{
+    Direction, Layout, PaneId, PaneNode, SessionId, SplitDir, SplitHandle, pane_rects,
+    split_border_at,
+};
 
-use super::keys::{KeyInput, KeyParser, TuiCommand};
+use super::hits::{self, Labels, Target};
+use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
 
 /// Width of the left column with the workspace and its tabs.
 pub const SIDEBAR_WIDTH: u16 = 22;
 /// Cells a pane's resize key moves the split by, in per mille.
 pub const GROW_STEP: i16 = 50;
+/// Lines one wheel step scrolls a pane's history (F-8).
+pub const WHEEL_LINES: usize = 3;
 
 /// A session shown in a pane.
 pub struct PaneSession {
@@ -43,7 +50,62 @@ pub enum Effect {
         rows: u16,
     },
     SaveLayout,
+    /// Put `text` on the system clipboard (F-7).
+    Copy {
+        text: String,
+    },
     Quit,
+}
+
+/// A short message in the status bar until the next key or click.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// Characters copied to the clipboard.
+    Copied(usize),
+}
+
+/// Text selected with the mouse inside one pane (F-7). Positions are (row, col) on the
+/// pane's visible screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub session: SessionId,
+    /// The pane's inner area on the whole terminal.
+    pub inner: Rect,
+    pub anchor: (u16, u16),
+    pub head: (u16, u16),
+}
+
+impl Selection {
+    /// First and last selected cell, in reading order.
+    pub fn ordered(&self) -> ((u16, u16), (u16, u16)) {
+        if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
+    }
+
+    /// One past the rightmost selected column, on the pane's screen.
+    pub fn cols_end(&self) -> u16 {
+        self.anchor.1.max(self.head.1) + 1
+    }
+
+    pub fn contains(&self, row: u16, col: u16) -> bool {
+        let (start, end) = self.ordered();
+        (row, col) >= start && (row, col) <= end
+    }
+}
+
+/// What a held mouse button is doing.
+#[derive(Debug, Clone)]
+enum Drag {
+    Border(SplitHandle),
+    Select,
+    /// Events go to the program in the pane at `inner`, which asked for the mouse (F-9).
+    Program {
+        session: SessionId,
+        inner: Rect,
+    },
 }
 
 pub struct App {
@@ -54,8 +116,12 @@ pub struct App {
     pub lost: Vec<String>,
     pub help: bool,
     pub confirm_terminate: Option<SessionId>,
+    pub labels: Labels,
+    pub selection: Option<Selection>,
+    pub notice: Option<Notice>,
     keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
+    drag: Option<Drag>,
 }
 
 pub(crate) fn nonzero(n: u16) -> NonZeroU16 {
@@ -116,6 +182,67 @@ fn collect_sessions<'a>(node: &'a PaneNode, out: &mut Vec<&'a SessionId>) {
     }
 }
 
+/// The area inside a pane's border.
+fn inner(r: Rect) -> Rect {
+    Rect {
+        x: r.x + 1,
+        y: r.y + 1,
+        width: r.width.saturating_sub(2),
+        height: r.height.saturating_sub(2),
+    }
+}
+
+/// (`col`, `row`) moved into `area`, relative to it, as (col, row).
+fn clamp_into(area: Rect, col: u16, row: u16) -> (u16, u16) {
+    let col = col.clamp(area.x, (area.x + area.width).saturating_sub(1).max(area.x));
+    let row = row.clamp(area.y, (area.y + area.height).saturating_sub(1).max(area.y));
+    (col - area.x, row - area.y)
+}
+
+/// Encodes a mouse report for a program, or `None` when its mode does not want this event.
+fn encode_mouse(
+    event: MouseEvent,
+    col: u16,
+    row: u16,
+    mode: MouseProtocolMode,
+    encoding: MouseProtocolEncoding,
+) -> Option<Vec<u8>> {
+    let wanted = match event.kind {
+        MouseKind::Press(_) | MouseKind::WheelUp | MouseKind::WheelDown => true,
+        MouseKind::Release(_) => mode != MouseProtocolMode::Press,
+        MouseKind::Drag(_) => matches!(
+            mode,
+            MouseProtocolMode::ButtonMotion | MouseProtocolMode::AnyMotion
+        ),
+    };
+    if !wanted || mode == MouseProtocolMode::None {
+        return None;
+    }
+    let base = |b: MouseButton| match b {
+        MouseButton::Left => 0u16,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+        MouseButton::None => 3,
+    };
+    let mods = u16::from(event.mods);
+    let (code, release) = match event.kind {
+        MouseKind::Press(b) => (base(b), false),
+        MouseKind::Release(b) => (base(b), true),
+        MouseKind::Drag(b) => (base(b) + 32, false),
+        MouseKind::WheelUp => (64, false),
+        MouseKind::WheelDown => (65, false),
+    };
+    let (x, y) = (col + 1, row + 1);
+    if encoding == MouseProtocolEncoding::Sgr {
+        let end = if release { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{};{x};{y}{end}", code + mods).into_bytes());
+    }
+    // The original encoding: one byte each, release as button 3, coordinates up to 223.
+    let code = if release { 3 } else { code } + mods;
+    let byte = |v: u16| u8::try_from(v + 32).ok();
+    Some(vec![0x1b, b'[', b'M', byte(code)?, byte(x)?, byte(y)?])
+}
+
 impl App {
     pub fn new(workspace: PathBuf, layout: Layout, lost: Vec<String>) -> App {
         App {
@@ -125,8 +252,12 @@ impl App {
             lost,
             help: false,
             confirm_terminate: None,
+            labels: Labels::default(),
+            selection: None,
+            notice: None,
             keys: KeyParser::default(),
             sizes: HashMap::new(),
+            drag: None,
         }
     }
 
@@ -202,12 +333,39 @@ impl App {
 
     /// Handles keyboard bytes; `area` is the whole terminal.
     pub fn on_keys(&mut self, bytes: &[u8], area: Rect) -> Vec<Effect> {
+        let inputs = self.keys.feed(bytes);
+        let mut effects = Vec::new();
+        let mut typed = Vec::new();
+        for input in inputs {
+            match input {
+                KeyInput::Mouse(event) => {
+                    if !typed.is_empty() {
+                        effects.extend(self.on_typed(&std::mem::take(&mut typed), area));
+                    }
+                    effects.extend(self.on_mouse(event, area));
+                }
+                other => typed.push(other),
+            }
+        }
+        if !typed.is_empty() {
+            effects.extend(self.on_typed(&typed, area));
+        }
+        effects
+    }
+
+    /// Keyboard input (bytes and prefix commands), already split from mouse reports.
+    fn on_typed(&mut self, inputs: &[KeyInput], area: Rect) -> Vec<Effect> {
+        self.selection = None;
+        self.notice = None;
         if self.help {
             self.help = false;
             return Vec::new();
         }
         if let Some(id) = self.confirm_terminate.take() {
-            let yes = matches!(bytes.first(), Some(b'y' | b'Y' | b'e' | b'E'));
+            let yes = matches!(
+                inputs.first(),
+                Some(KeyInput::Forward(bytes)) if matches!(bytes.first(), Some(b'y' | b'Y' | b'e' | b'E'))
+            );
             return if yes {
                 vec![Effect::Terminate { session: id }]
             } else {
@@ -215,7 +373,7 @@ impl App {
             };
         }
         let mut effects = Vec::new();
-        for input in self.keys.feed(bytes) {
+        for input in inputs.iter().cloned() {
             match input {
                 KeyInput::Forward(bytes) => {
                     let Some(pane) = self.focused_pane() else {
@@ -226,13 +384,16 @@ impl App {
                         None => {}
                         Some(_) => {
                             if let Some(session) = self.running_session_in_focus() {
+                                // Typing returns a scrolled pane to its live screen (F-8).
+                                if let Some(s) = self.sessions.get_mut(&session) {
+                                    s.parser.screen_mut().set_scrollback(0);
+                                }
                                 effects.push(Effect::Input { session, bytes });
                             }
                         }
                     }
                 }
                 KeyInput::Command(command) => self.command(command, area, &mut effects),
-                // Handled in the next task (session-3 task 3).
                 KeyInput::Mouse(_) => {}
             }
         }
@@ -294,6 +455,284 @@ impl App {
             }
             TuiCommand::TerminatePane => self.confirm_terminate = self.running_session_in_focus(),
             TuiCommand::Help => self.help = true,
+        }
+    }
+
+    /// The sidebar text of tab `index`: its number and the session it shows (F-10).
+    pub fn tab_label(&self, index: usize) -> String {
+        let Some(tab) = self.layout.tabs.get(index) else {
+            return String::new();
+        };
+        let mut shown = Vec::new();
+        collect_sessions(&tab.root, &mut shown);
+        let focused = leaf_session(&tab.root, tab.focus).flatten();
+        let alias = focused
+            .or_else(|| shown.first().copied())
+            .and_then(|id| self.sessions.get(id))
+            .map(|s| s.alias.clone());
+        format!(
+            "{} {}",
+            index + 1,
+            alias.unwrap_or_else(|| tab.name.clone())
+        )
+    }
+
+    /// Where the sidebar is, if the terminal is wide enough to show it.
+    pub fn sidebar_area(&self, area: Rect) -> Option<Rect> {
+        let panes = panes_area(area, !self.lost.is_empty());
+        (panes.x > area.x).then(|| Rect {
+            width: SIDEBAR_WIDTH,
+            height: area.height.saturating_sub(1),
+            ..area
+        })
+    }
+
+    /// The pane under (`col`, `row`) and its inner area, in the active tab.
+    fn pane_at(&self, area: Rect, col: u16, row: u16) -> Option<(PaneId, Rect, Rect)> {
+        let tab = self.layout.active()?;
+        let panes = panes_area(area, !self.lost.is_empty());
+        pane_rects(tab, model_rect(panes))
+            .into_iter()
+            .map(|(pane, r)| (pane, view_rect(r)))
+            .find(|(_, r)| hits::contains(*r, col, row))
+            .map(|(pane, r)| (pane, r, inner(r)))
+    }
+
+    /// The button, tab or status-bar target under (`col`, `row`).
+    fn target_at(&self, area: Rect, col: u16, row: u16) -> Option<Target> {
+        let mut targets = hits::status_button_rects(area, &self.labels);
+        if let Some(sidebar) = self.sidebar_area(area) {
+            targets.extend(hits::sidebar_targets(sidebar, self.layout.tabs.len()));
+        }
+        if let Some((pane, rect, _)) = self.pane_at(area, col, row) {
+            targets.extend(hits::pane_buttons(rect, pane, &self.labels));
+        }
+        targets
+            .into_iter()
+            .find(|(r, _)| hits::contains(*r, col, row))
+            .map(|(_, t)| t)
+    }
+
+    fn running(&self, id: &SessionId) -> Option<&PaneSession> {
+        self.sessions.get(id).filter(|s| s.ended.is_none())
+    }
+
+    fn wants_mouse(&self, id: &SessionId) -> bool {
+        self.running(id)
+            .is_some_and(|s| s.parser.screen().mouse_protocol_mode() != MouseProtocolMode::None)
+    }
+
+    fn focus(&mut self, pane: PaneId) {
+        if let Some(tab) = self.layout.tabs.get_mut(self.layout.active_tab) {
+            tab.focus = pane;
+        }
+    }
+
+    /// Handles one mouse report; `area` is the whole terminal (session-3 F-3–F-9).
+    pub fn on_mouse(&mut self, event: MouseEvent, area: Rect) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let press = matches!(event.kind, MouseKind::Press(_));
+        if press && (self.help || self.confirm_terminate.is_some()) {
+            self.help = false;
+            self.confirm_terminate = None;
+            return effects;
+        }
+        match event.kind {
+            MouseKind::Press(button) => self.on_press(button, event, area, &mut effects),
+            MouseKind::Drag(button) => self.on_drag(button, event, &mut effects),
+            MouseKind::Release(button) => self.on_release(button, event, &mut effects),
+            MouseKind::WheelUp | MouseKind::WheelDown => self.on_wheel(event, area, &mut effects),
+        }
+        effects
+    }
+
+    fn on_press(
+        &mut self,
+        button: MouseButton,
+        event: MouseEvent,
+        area: Rect,
+        effects: &mut Vec<Effect>,
+    ) {
+        let (col, row) = (event.col, event.row);
+        if button == MouseButton::Left {
+            self.selection = None;
+            self.notice = None;
+            self.drag = None;
+            if let Some(target) = self.target_at(area, col, row) {
+                self.on_target(target, area, effects);
+                return;
+            }
+            if let Some(tab) = self.layout.active() {
+                let panes = panes_area(area, !self.lost.is_empty());
+                if let Some(handle) = split_border_at(tab, model_rect(panes), col, row) {
+                    self.drag = Some(Drag::Border(handle));
+                    return;
+                }
+            }
+        }
+        let Some((pane, _, inner)) = self.pane_at(area, col, row) else {
+            return;
+        };
+        if button == MouseButton::Left {
+            self.focus(pane);
+        }
+        let Some(session) = self.session_in(pane).cloned() else {
+            return;
+        };
+        if self.wants_mouse(&session) {
+            self.forward(&session, inner, event, effects);
+            self.drag = Some(Drag::Program { session, inner });
+        } else if button == MouseButton::Left
+            && self.running(&session).is_some()
+            && hits::contains(inner, col, row)
+        {
+            let at = (row - inner.y, col - inner.x);
+            self.selection = Some(Selection {
+                session,
+                inner,
+                anchor: at,
+                head: at,
+            });
+            self.drag = Some(Drag::Select);
+        }
+    }
+
+    fn on_target(&mut self, target: Target, area: Rect, effects: &mut Vec<Effect>) {
+        let pane_command = |pane, command| (Some(pane), command);
+        let (pane, command) = match target {
+            Target::Tab(index) => {
+                if index != self.layout.active_tab {
+                    self.layout.active_tab = index;
+                    effects.push(Effect::SaveLayout);
+                }
+                return;
+            }
+            Target::NewTab => (None, TuiCommand::NewTab),
+            Target::Help => (None, TuiCommand::Help),
+            Target::Quit => (None, TuiCommand::Detach),
+            Target::SplitSide(pane) => pane_command(pane, TuiCommand::SplitSideBySide),
+            Target::SplitStacked(pane) => pane_command(pane, TuiCommand::SplitStacked),
+            Target::ClosePane(pane) => pane_command(pane, TuiCommand::ClosePane),
+        };
+        if let Some(pane) = pane {
+            self.focus(pane);
+        }
+        self.command(command, area, effects);
+    }
+
+    fn on_drag(&mut self, button: MouseButton, event: MouseEvent, effects: &mut Vec<Effect>) {
+        match self.drag.clone() {
+            Some(Drag::Border(handle)) if button == MouseButton::Left => {
+                self.layout.drag_split(&handle, event.col, event.row);
+            }
+            Some(Drag::Select) if button == MouseButton::Left => {
+                if let Some(selection) = &mut self.selection {
+                    let (col, row) = clamp_into(selection.inner, event.col, event.row);
+                    selection.head = (row, col);
+                }
+            }
+            Some(Drag::Program { session, inner }) => self.forward(&session, inner, event, effects),
+            _ => {}
+        }
+    }
+
+    fn on_release(&mut self, button: MouseButton, event: MouseEvent, effects: &mut Vec<Effect>) {
+        match self.drag.take() {
+            Some(Drag::Border(_)) => effects.push(Effect::SaveLayout),
+            Some(Drag::Select) => {
+                if let Some(selection) = &mut self.selection {
+                    let (col, row) = clamp_into(selection.inner, event.col, event.row);
+                    selection.head = (row, col);
+                }
+                let text = self.selected_text();
+                match text {
+                    Some(text) if !text.is_empty() => {
+                        self.notice = Some(Notice::Copied(text.chars().count()));
+                        effects.push(Effect::Copy { text });
+                    }
+                    _ => self.selection = None,
+                }
+            }
+            Some(Drag::Program { session, inner }) => {
+                self.forward(&session, inner, event, effects);
+            }
+            None => {
+                let _ = button;
+            }
+        }
+    }
+
+    /// The text of the current selection; `None` when it is a single click.
+    fn selected_text(&self) -> Option<String> {
+        let selection = self.selection.as_ref()?;
+        if selection.anchor == selection.head {
+            return None;
+        }
+        let session = self.sessions.get(&selection.session)?;
+        let ((r1, c1), (r2, c2)) = selection.ordered();
+        Some(session.parser.screen().contents_between(r1, c1, r2, c2 + 1))
+    }
+
+    fn on_wheel(&mut self, event: MouseEvent, area: Rect, effects: &mut Vec<Effect>) {
+        let Some((pane, _, inner)) = self.pane_at(area, event.col, event.row) else {
+            return;
+        };
+        let Some(id) = self.session_in(pane).cloned() else {
+            return;
+        };
+        if self.wants_mouse(&id) {
+            self.forward(&id, inner, event, effects);
+            return;
+        }
+        let up = event.kind == MouseKind::WheelUp;
+        let Some(session) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        let screen = session.parser.screen();
+        if screen.alternate_screen() {
+            if session.ended.is_none() {
+                let key: &[u8] = match (screen.application_cursor(), up) {
+                    (true, true) => b"\x1bOA",
+                    (true, false) => b"\x1bOB",
+                    (false, true) => b"\x1b[A",
+                    (false, false) => b"\x1b[B",
+                };
+                effects.push(Effect::Input {
+                    session: id,
+                    bytes: key.repeat(WHEEL_LINES),
+                });
+            }
+            return;
+        }
+        let now = screen.scrollback();
+        let next = if up {
+            now + WHEEL_LINES
+        } else {
+            now.saturating_sub(WHEEL_LINES)
+        };
+        session.parser.screen_mut().set_scrollback(next);
+        self.selection = None;
+    }
+
+    /// Sends `event` to the program in a pane, in the pane's coordinates and the encoding and
+    /// mode the program asked for (F-9).
+    fn forward(&self, id: &SessionId, inner: Rect, event: MouseEvent, effects: &mut Vec<Effect>) {
+        let Some(session) = self.running(id) else {
+            return;
+        };
+        let screen = session.parser.screen();
+        let (col, row) = clamp_into(inner, event.col, event.row);
+        if let Some(bytes) = encode_mouse(
+            event,
+            col,
+            row,
+            screen.mouse_protocol_mode(),
+            screen.mouse_protocol_encoding(),
+        ) {
+            effects.push(Effect::Input {
+                session: id.clone(),
+                bytes,
+            });
         }
     }
 
@@ -461,5 +900,304 @@ mod tests {
         app.on_snapshot(&sid('a'), b"\x1b[H\x1b[Jyeni");
         let text = app.sessions[&sid('a')].parser.screen().contents();
         assert!(text.contains("yeni") && !text.contains("eski"), "{text}");
+    }
+
+    // --- mouse (session-3) ---
+
+    use super::super::hits::{Labels, Target, pane_buttons, status_button_rects};
+    use super::super::keys::{MouseButton, MouseEvent, MouseKind};
+    use crate::messages::Messages;
+
+    fn ev(kind: MouseKind, col: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            col,
+            row,
+            mods: 0,
+        }
+    }
+    fn press(col: u16, row: u16) -> MouseEvent {
+        ev(MouseKind::Press(MouseButton::Left), col, row)
+    }
+    fn drag(col: u16, row: u16) -> MouseEvent {
+        ev(MouseKind::Drag(MouseButton::Left), col, row)
+    }
+    fn release(col: u16, row: u16) -> MouseEvent {
+        ev(MouseKind::Release(MouseButton::Left), col, row)
+    }
+
+    /// One session in a pane split side by side with an empty pane: left (22,0,39,29), right (61,0,39,29).
+    fn split_app() -> (App, PaneId, PaneId) {
+        let mut app = app_with_one_session();
+        app.labels = Labels::from_messages(&Messages::for_language("en"));
+        let left = app.focused_pane().unwrap();
+        let right = app.layout.split(left, SplitDir::SideBySide).unwrap();
+        app.fit_sessions(AREA);
+        (app, left, right)
+    }
+
+    fn click(app: &mut App, col: u16, row: u16) -> Vec<Effect> {
+        let mut effects = app.on_mouse(press(col, row), AREA);
+        effects.extend(app.on_mouse(release(col, row), AREA));
+        effects
+    }
+
+    fn center(r: Rect) -> (u16, u16) {
+        (r.x + r.width / 2, r.y + r.height / 2)
+    }
+
+    #[test]
+    fn click_on_a_pane_moves_the_focus() {
+        let (mut app, left, right) = split_app();
+        assert_eq!(app.focused_pane(), Some(right));
+        click(&mut app, 30, 10);
+        assert_eq!(app.focused_pane(), Some(left));
+        click(&mut app, 80, 10);
+        assert_eq!(app.focused_pane(), Some(right));
+    }
+
+    #[test]
+    fn click_on_a_tab_switches_and_the_new_tab_button_opens_one() {
+        let (mut app, _, _) = split_app();
+        let effects = click(&mut app, 5, 2);
+        assert_eq!(
+            app.layout.tabs.len(),
+            2,
+            "row 2 of the sidebar is the new-tab button"
+        );
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::StartShell { .. }))
+        );
+        assert_eq!(app.layout.active_tab, 1);
+        click(&mut app, 5, 1);
+        assert_eq!(app.layout.active_tab, 0);
+    }
+
+    #[test]
+    fn pane_buttons_split_and_close_that_pane() {
+        let (mut app, left, _) = split_app();
+        let rect = |app: &App, i: usize| {
+            view_rect(
+                pane_rects(
+                    app.layout.active().unwrap(),
+                    model_rect(panes_area(AREA, false)),
+                )[i]
+                    .1,
+            )
+        };
+        let buttons = pane_buttons(rect(&app, 0), left, &app.labels);
+        assert_eq!(
+            buttons.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            vec![
+                Target::SplitSide(left),
+                Target::SplitStacked(left),
+                Target::ClosePane(left)
+            ]
+        );
+        let (col, row) = center(buttons[1].0);
+        let effects = click(&mut app, col, row);
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::StartShell { .. })),
+            "split stacked starts a shell"
+        );
+        assert_eq!(count(&app), 3);
+        // The left pane is now the top half; its close button closes it, its session lives on.
+        let close = pane_buttons(rect(&app, 0), left, &app.labels)[2].0;
+        let (col, row) = center(close);
+        click(&mut app, col, row);
+        assert_eq!(count(&app), 2);
+        assert!(
+            app.sessions.contains_key(&sid('a')),
+            "closing a pane keeps its session"
+        );
+    }
+
+    fn count(app: &App) -> usize {
+        pane_rects(
+            app.layout.active().unwrap(),
+            model_rect(panes_area(AREA, false)),
+        )
+        .len()
+    }
+
+    #[test]
+    fn status_buttons_open_help_and_leave() {
+        let (mut app, _, _) = split_app();
+        let buttons = status_button_rects(AREA, &app.labels);
+        let help = buttons.iter().find(|(_, t)| *t == Target::Help).unwrap().0;
+        let quit = buttons.iter().find(|(_, t)| *t == Target::Quit).unwrap().0;
+        click(&mut app, help.x, help.y);
+        assert!(app.help);
+        click(&mut app, 50, 10);
+        assert!(!app.help, "any click closes the shortcut list");
+        assert_eq!(click(&mut app, quit.x, quit.y), vec![Effect::Quit]);
+    }
+
+    #[test]
+    fn dragging_a_border_resizes_and_saves_on_release() {
+        let (mut app, _, _) = split_app();
+        assert!(app.on_mouse(press(60, 10), AREA).is_empty());
+        app.on_mouse(drag(75, 10), AREA);
+        let rects = pane_rects(
+            app.layout.active().unwrap(),
+            model_rect(panes_area(AREA, false)),
+        );
+        assert_eq!(
+            rects[0].1.x + rects[0].1.width - 1,
+            75,
+            "the left pane now ends at the mouse"
+        );
+        assert_eq!(
+            app.on_mouse(release(75, 10), AREA),
+            vec![Effect::SaveLayout]
+        );
+    }
+
+    fn write_lines(app: &mut App, id: &SessionId, lines: &[&str]) {
+        let text = lines.join("\r\n");
+        app.on_output(id, text.as_bytes());
+    }
+
+    #[test]
+    fn drag_selects_only_inside_the_pane_and_copies_its_text() {
+        let (mut app, left, _) = split_app();
+        write_lines(
+            &mut app,
+            &sid('a'),
+            &["birinci satir", "ikinci satir", "ucuncu"],
+        );
+        // Inner area of the left pane starts at (23, 1). Drag from "birinci" past the right pane.
+        app.on_mouse(press(23, 1), AREA);
+        app.on_mouse(drag(95, 2), AREA);
+        let effects = app.on_mouse(release(95, 2), AREA);
+        assert_eq!(
+            effects,
+            vec![Effect::Copy {
+                text: "birinci satir\nikinci satir".into()
+            }]
+        );
+        assert_eq!(app.focused_pane(), Some(left));
+        let selection = app.selection.as_ref().unwrap();
+        assert!(
+            selection.cols_end() <= 37,
+            "selection stays inside the pane"
+        );
+        assert!(matches!(app.notice, Some(Notice::Copied(26))));
+        app.on_keys(b"x", AREA);
+        assert!(
+            app.selection.is_none() && app.notice.is_none(),
+            "typing clears the selection"
+        );
+    }
+
+    #[test]
+    fn click_without_drag_does_not_copy() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["metin"]);
+        let effects = click(&mut app, 24, 1);
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(app.selection.is_none());
+    }
+
+    #[test]
+    fn wheel_scrolls_history_and_typing_returns_to_live() {
+        let (mut app, left, _) = split_app();
+        let lines: Vec<String> = (0..100).map(|i| format!("satir {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        write_lines(&mut app, &sid('a'), &refs);
+        app.on_mouse(ev(MouseKind::WheelUp, 30, 10), AREA);
+        app.on_mouse(ev(MouseKind::WheelUp, 30, 10), AREA);
+        assert_eq!(app.sessions[&sid('a')].parser.screen().scrollback(), 6);
+        app.on_mouse(ev(MouseKind::WheelDown, 30, 10), AREA);
+        assert_eq!(app.sessions[&sid('a')].parser.screen().scrollback(), 3);
+        app.layout.tabs[0].focus = left;
+        let effects = app.on_keys(b"l", AREA);
+        assert_eq!(app.sessions[&sid('a')].parser.screen().scrollback(), 0);
+        assert_eq!(
+            effects,
+            vec![Effect::Input {
+                session: sid('a'),
+                bytes: b"l".to_vec()
+            }]
+        );
+    }
+
+    #[test]
+    fn wheel_in_a_full_screen_program_sends_arrow_keys() {
+        let (mut app, _, _) = split_app();
+        app.on_output(&sid('a'), b"\x1b[?1049h");
+        let effects = app.on_mouse(ev(MouseKind::WheelDown, 30, 10), AREA);
+        assert_eq!(
+            effects,
+            vec![Effect::Input {
+                session: sid('a'),
+                bytes: b"\x1b[B\x1b[B\x1b[B".to_vec()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_program_that_wants_the_mouse_gets_it_in_pane_coordinates() {
+        let (mut app, _, _) = split_app();
+        app.on_output(&sid('a'), b"\x1b[?1002h\x1b[?1006h");
+        // Inner area starts at (23, 1): screen (30, 5) is pane cell (7, 4), reported 1-based.
+        let effects = app.on_mouse(press(30, 5), AREA);
+        assert_eq!(
+            effects,
+            vec![Effect::Input {
+                session: sid('a'),
+                bytes: b"\x1b[<0;8;5M".to_vec()
+            }]
+        );
+        let effects = app.on_mouse(drag(31, 5), AREA);
+        assert_eq!(
+            effects,
+            vec![Effect::Input {
+                session: sid('a'),
+                bytes: b"\x1b[<32;9;5M".to_vec()
+            }]
+        );
+        let effects = app.on_mouse(release(31, 5), AREA);
+        assert_eq!(
+            effects,
+            vec![Effect::Input {
+                session: sid('a'),
+                bytes: b"\x1b[<0;9;5m".to_vec()
+            }]
+        );
+        assert!(
+            app.selection.is_none(),
+            "no selection in a pane whose program owns the mouse"
+        );
+    }
+
+    #[test]
+    fn default_mouse_encoding_and_press_only_mode() {
+        let (mut app, _, _) = split_app();
+        app.on_output(&sid('a'), b"\x1b[?9h");
+        assert_eq!(
+            app.on_mouse(press(30, 5), AREA),
+            vec![Effect::Input {
+                session: sid('a'),
+                bytes: vec![0x1b, b'[', b'M', 32, 32 + 8, 32 + 5]
+            }]
+        );
+        assert!(
+            app.on_mouse(release(30, 5), AREA).is_empty(),
+            "press-only mode drops releases"
+        );
+    }
+
+    #[test]
+    fn tab_label_is_its_number_and_the_focused_session() {
+        let (app, _, _) = split_app();
+        assert_eq!(app.tab_label(0), "1 api");
+        let (mut app, left, _) = split_app();
+        app.layout.tabs[0].focus = left;
+        assert_eq!(app.tab_label(0), "1 api");
     }
 }

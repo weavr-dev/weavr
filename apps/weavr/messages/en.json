@@ -44,9 +44,21 @@
   "tui.help.close": "Ctrl+B x   close the pane; its session keeps running",
   "tui.help.terminate": "Ctrl+B X   terminate the pane's session",
   "tui.help.prefix": "Ctrl+B Ctrl+B   send Ctrl+B to the session",
-  "tui.help.close_help": "any key closes this list",
+  "tui.help.close_help": "any key or click closes this list",
   "workspace.summary": "{path}: {tabs} tab(s), {panes} pane(s), {running} running session(s).",
   "tui.left": "Left the workspace {path}. Its sessions keep running; reopen it with `weavr workspace open`.",
   "prompt.daemon_stop_other_version": "A local service of another version is running; its sessions will be terminated. Stop it? [y/N] ",
-  "error.confirm_daemon_stop_other_version": "A local service of another version is running. Run the command again with --yes to stop it and terminate its sessions."
+  "error.confirm_daemon_stop_other_version": "A local service of another version is running. Run the command again with --yes to stop it and terminate its sessions.",
+  "tui.button.new_tab": "[+ New tab]",
+  "tui.button.help": "[? Shortcuts]",
+  "tui.button.quit": "[Leave]",
+  "tui.button.split_side": "[|]",
+  "tui.button.split_stacked": "[-]",
+  "tui.button.close": "[x]",
+  "tui.copied": "Copied {count} characters.",
+  "tui.scrolled": "history: {lines} lines up",
+  "tui.help.mouse_click": "Mouse: click a pane to type in it; click a tab on the left to open it",
+  "tui.help.mouse_buttons": "[|] split side by side   [-] split stacked   [x] close the pane",
+  "tui.help.mouse_drag": "Drag a border to resize; drag inside a pane to select and copy",
+  "tui.help.mouse_wheel": "Wheel scrolls a pane's history; Shift+drag uses the terminal's own selection"
 }
