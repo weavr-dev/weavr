@@ -15,8 +15,8 @@ pub use clock::{Clock, SystemClock};
 pub use id::{IdError, IdSource, RandomIds, SessionId};
 pub use info::{SessionInfo, SessionState};
 pub use layout::{
-    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, Tab, pane_rects,
-    workspace_key,
+    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab,
+    pane_rects, split_border_at, workspace_key,
 };
 pub use pty::{
     CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES, SERVICE_MARKER_ENV,

@@ -207,30 +207,7 @@ fn collect_rects(node: &PaneNode, area: Rect, out: &mut Vec<(PaneId, Rect)>) {
             first,
             second,
         } => {
-            let (a, b) = match dir {
-                SplitDir::SideBySide => {
-                    let w = share(area.width, *ratio_permille);
-                    (
-                        Rect { width: w, ..area },
-                        Rect {
-                            x: area.x + w,
-                            width: area.width - w,
-                            ..area
-                        },
-                    )
-                }
-                SplitDir::Stacked => {
-                    let h = share(area.height, *ratio_permille);
-                    (
-                        Rect { height: h, ..area },
-                        Rect {
-                            y: area.y + h,
-                            height: area.height - h,
-                            ..area
-                        },
-                    )
-                }
-            };
+            let (a, b) = child_areas(*dir, *ratio_permille, area);
             collect_rects(first, a, out);
             collect_rects(second, b, out);
         }
@@ -314,6 +291,40 @@ impl Layout {
         }
     }
 
+    /// Moves the split of `handle` (in the active tab) so its first child ends at `col` (side by
+    /// side) or `row` (stacked), within 10–90 % (session-3 F-6).
+    pub fn drag_split(&mut self, handle: &SplitHandle, col: u16, row: u16) {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            return;
+        };
+        let mut node = &mut tab.root;
+        for &second in &handle.path {
+            let PaneNode::Split {
+                first,
+                second: other,
+                ..
+            } = node
+            else {
+                return;
+            };
+            node = if second { other } else { first };
+        }
+        let PaneNode::Split { ratio_permille, .. } = node else {
+            return;
+        };
+        let (start, at, total) = match handle.dir {
+            SplitDir::SideBySide => (handle.area.x, col, handle.area.width),
+            SplitDir::Stacked => (handle.area.y, row, handle.area.height),
+        };
+        if total == 0 {
+            return;
+        }
+        let wanted = u32::from(at.saturating_sub(start)) + 1;
+        let total = u32::from(total);
+        *ratio_permille =
+            clamp_ratio(i32::try_from((wanted * 1000).div_ceil(total)).unwrap_or(i32::MAX));
+    }
+
     /// Opens a new tab with one empty pane and makes it active.
     pub fn new_tab(&mut self, name: &str) -> PaneId {
         let pane = self.fresh_pane();
@@ -390,6 +401,91 @@ impl Layout {
             tab.focus = id;
         }
     }
+}
+
+/// A split found under the mouse: its place in the tab's tree and the area it divides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitHandle {
+    /// `false` = first child, `true` = second child, from the root down to the split.
+    path: Vec<bool>,
+    dir: SplitDir,
+    area: Rect,
+}
+
+impl SplitHandle {
+    pub fn dir(&self) -> SplitDir {
+        self.dir
+    }
+}
+
+fn child_areas(dir: SplitDir, ratio_permille: u16, area: Rect) -> (Rect, Rect) {
+    match dir {
+        SplitDir::SideBySide => {
+            let w = share(area.width, ratio_permille);
+            (
+                Rect { width: w, ..area },
+                Rect {
+                    x: area.x + w,
+                    width: area.width - w,
+                    ..area
+                },
+            )
+        }
+        SplitDir::Stacked => {
+            let h = share(area.height, ratio_permille);
+            (
+                Rect { height: h, ..area },
+                Rect {
+                    y: area.y + h,
+                    height: area.height - h,
+                    ..area
+                },
+            )
+        }
+    }
+}
+
+fn find_border(
+    node: &PaneNode,
+    area: Rect,
+    col: u16,
+    row: u16,
+    path: &mut Vec<bool>,
+) -> Option<SplitHandle> {
+    let PaneNode::Split {
+        dir,
+        ratio_permille,
+        first,
+        second,
+    } = node
+    else {
+        return None;
+    };
+    let (a, b) = child_areas(*dir, *ratio_permille, area);
+    for (child, child_area, side) in [(first, a, false), (second, b, true)] {
+        path.push(side);
+        if let Some(found) = find_border(child, child_area, col, row, path) {
+            return Some(found);
+        }
+        path.pop();
+    }
+    let inside =
+        col >= area.x && col < area.x + area.width && row >= area.y && row < area.y + area.height;
+    // Each pane draws its own border, so the line between two panes is two cells wide.
+    let on_border = match dir {
+        SplitDir::SideBySide => col + 1 == b.x || col == b.x,
+        SplitDir::Stacked => row + 1 == b.y || row == b.y,
+    };
+    (inside && on_border).then(|| SplitHandle {
+        path: path.clone(),
+        dir: *dir,
+        area,
+    })
+}
+
+/// The split whose border lies under (`col`, `row`) when `tab` fills `area`; the deepest wins.
+pub fn split_border_at(tab: &Tab, area: Rect, col: u16, row: u16) -> Option<SplitHandle> {
+    find_border(&tab.root, area, col, row, &mut Vec::new())
 }
 
 /// Where each pane of `tab` sits inside `area`, in tree order.
@@ -612,5 +708,66 @@ mod tests {
     fn workspace_key_has_no_trailing_separator() {
         let key = workspace_key(Path::new("/tmp/proje/"));
         assert!(!key.ends_with('/'), "{key}");
+    }
+
+    #[test]
+    fn split_border_is_found_at_its_column() {
+        let mut layout = Layout::new(None);
+        let first = layout.active().unwrap().focus;
+        let right = layout.split(first, SplitDir::SideBySide).unwrap();
+        layout.split(right, SplitDir::Stacked).unwrap();
+        let tab = layout.active().unwrap();
+        // The side-by-side border: the left pane's right edge (49) and the right pane's left edge (50).
+        for col in [49, 50] {
+            let handle = split_border_at(tab, AREA, col, 10).unwrap();
+            assert_eq!(handle.dir(), SplitDir::SideBySide, "col {col}");
+        }
+        // The stacked border inside the right half: rows 19 and 20.
+        assert_eq!(
+            split_border_at(tab, AREA, 70, 20).unwrap().dir(),
+            SplitDir::Stacked
+        );
+        assert!(split_border_at(tab, AREA, 20, 10).is_none());
+        assert!(
+            split_border_at(tab, AREA, 20, 20).is_none(),
+            "the left pane has no stacked border"
+        );
+    }
+
+    #[test]
+    fn dragging_a_border_moves_the_split_within_limits() {
+        let mut layout = Layout::new(None);
+        let first = layout.active().unwrap().focus;
+        let right = layout.split(first, SplitDir::SideBySide).unwrap();
+        let handle = split_border_at(layout.active().unwrap(), AREA, 49, 5).unwrap();
+        layout.drag_split(&handle, 69, 5);
+        let rects = pane_rects(layout.active().unwrap(), AREA);
+        assert_eq!(
+            rects[0].1.width, 70,
+            "the left pane now ends at the dragged column"
+        );
+        assert_eq!(
+            rects[1],
+            (
+                right,
+                Rect {
+                    x: 70,
+                    y: 0,
+                    width: 30,
+                    height: 40
+                }
+            )
+        );
+        layout.drag_split(&handle, 0, 5);
+        assert_eq!(ratio(&layout), MIN_RATIO);
+        layout.drag_split(&handle, 99, 5);
+        assert_eq!(ratio(&layout), MAX_RATIO);
+    }
+
+    fn ratio(layout: &Layout) -> u16 {
+        match &layout.active().unwrap().root {
+            PaneNode::Split { ratio_permille, .. } => *ratio_permille,
+            PaneNode::Leaf { .. } => panic!("no split"),
+        }
     }
 }
