@@ -1,11 +1,76 @@
 //! Weavr command line, terminal interface and local service.
 
+pub mod client;
+pub mod commands;
+pub mod daemon;
 pub mod ipc;
+pub mod messages;
+pub mod output;
 pub mod paths;
+mod platform;
 
-use clap::Parser;
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
 
 /// Top-level command line of `weavr`.
 #[derive(Debug, Parser)]
-#[command(name = "weavr", version, about)]
-pub struct Cli {}
+#[command(name = "weavr", version, about, arg_required_else_help = true)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// List sessions.
+    Sessions {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start, terminate or rename a session.
+    Session {
+        #[command(subcommand)]
+        action: SessionAction,
+    },
+    /// Manage the local service.
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SessionAction {
+    /// Start a program in a new session; without a program, the default shell.
+    Start {
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Stop a session's process.
+    Terminate {
+        target: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Give a session a new name; its id stays the same.
+    Rename { target: String, alias: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DaemonAction {
+    /// Stop the local service and every session it runs.
+    Stop {
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Run the local service in this process (started automatically).
+    #[command(hide = true)]
+    Run,
+}

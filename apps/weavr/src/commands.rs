@@ -1,0 +1,390 @@
+//! Command dispatch, prompts and exit codes (`30` CLI rules 4–6).
+
+use std::io::{BufRead, IsTerminal, Write};
+use std::process::ExitCode;
+
+use weavr_session::SessionState;
+
+use crate::client;
+use crate::ipc::{self, ConnectError, Connection, Request, Response, SessionView};
+use crate::messages::Messages;
+use crate::output::{SessionJson, sessions_table};
+use crate::paths::StatePaths;
+use crate::{Cli, Command, DaemonAction, SessionAction};
+
+/// Exit codes (`30` CLI rule 4).
+const EXIT_UNEXPECTED: u8 = 1;
+const EXIT_USAGE: u8 = 2;
+const EXIT_UNREACHABLE: u8 = 4;
+
+/// Size given to sessions started from the command line, until a view attaches.
+const DEFAULT_SIZE: (u16, u16) = (120, 30);
+
+struct Failure {
+    code: u8,
+    message: String,
+}
+
+fn failure(code: u8, message: String) -> Failure {
+    Failure { code, message }
+}
+
+type Outcome = Result<(), Failure>;
+
+pub fn run(cli: Cli) -> ExitCode {
+    let messages = Messages::load();
+    if let Command::Daemon {
+        action: DaemonAction::Run,
+    } = cli.command
+    {
+        return match StatePaths::resolve()
+            .map_err(anyhow::Error::from)
+            .and_then(|paths| crate::daemon::run(&paths))
+        {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(EXIT_UNEXPECTED),
+        };
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!(
+                "{}",
+                messages.fmt("error.unexpected", &[("detail", &e.to_string())])
+            );
+            return ExitCode::from(EXIT_UNEXPECTED);
+        }
+    };
+    match runtime.block_on(execute(cli.command, &messages)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(f) => {
+            eprintln!("{}", f.message);
+            ExitCode::from(f.code)
+        }
+    }
+}
+
+fn interactive() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+fn ask(prompt: &str) -> Option<String> {
+    eprint!("{prompt}");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).ok()?;
+    Some(line.trim().to_owned())
+}
+
+fn confirmed(prompt: &str) -> bool {
+    ask(prompt).is_some_and(|a| matches!(a.to_lowercase().as_str(), "y" | "yes" | "e" | "evet"))
+}
+
+fn unexpected(m: &Messages, detail: impl std::fmt::Display) -> Failure {
+    failure(
+        EXIT_UNEXPECTED,
+        m.fmt("error.unexpected", &[("detail", &detail.to_string())]),
+    )
+}
+
+fn connect_failure(m: &Messages, paths: &StatePaths, e: ConnectError) -> Failure {
+    match e {
+        ConnectError::Incompatible { daemon_version } => failure(
+            EXIT_UNEXPECTED,
+            m.fmt("error.incompatible", &[("version", &daemon_version)]),
+        ),
+        _ => failure(
+            EXIT_UNREACHABLE,
+            m.fmt(
+                "error.daemon_unreachable",
+                &[("log", &paths.log.display().to_string())],
+            ),
+        ),
+    }
+}
+
+async fn call(conn: &mut Connection, m: &Messages, request: Request) -> Result<Response, Failure> {
+    conn.call(request).await.map_err(|e| unexpected(m, e))
+}
+
+fn print_lost_notice(conn: &Connection, m: &Messages) {
+    if !conn.lost.is_empty() {
+        let aliases: Vec<&str> = conn.lost.iter().map(|s| s.alias.as_str()).collect();
+        eprintln!(
+            "{}",
+            m.fmt("notice.lost", &[("aliases", &aliases.join(", "))])
+        );
+    }
+}
+
+async fn execute(command: Command, m: &Messages) -> Outcome {
+    let paths = StatePaths::resolve().map_err(|e| unexpected(m, e))?;
+    if let Command::Daemon {
+        action: DaemonAction::Stop { yes },
+    } = command
+    {
+        return daemon_stop(&paths, m, yes).await;
+    }
+    let mut conn = client::connect_or_start(&paths)
+        .await
+        .map_err(|e| connect_failure(m, &paths, e))?;
+    print_lost_notice(&conn, m);
+    match command {
+        Command::Sessions { json } => list(&mut conn, m, json).await,
+        Command::Session {
+            action:
+                SessionAction::Start {
+                    name,
+                    cwd,
+                    json,
+                    command,
+                },
+        } => start(&mut conn, m, name, cwd, json, command).await,
+        Command::Session {
+            action: SessionAction::Terminate { target, yes },
+        } => terminate(&mut conn, m, &target, yes).await,
+        Command::Session {
+            action: SessionAction::Rename { target, alias },
+        } => rename(&mut conn, m, &target, &alias).await,
+        Command::Daemon { .. } => Ok(()),
+    }
+}
+
+fn print_json(value: &impl serde::Serialize, m: &Messages) -> Outcome {
+    let text = serde_json::to_string_pretty(value).map_err(|e| unexpected(m, e))?;
+    println!("{text}");
+    Ok(())
+}
+
+async fn list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome {
+    let Response::Sessions { sessions } = call(conn, m, Request::ListSessions).await? else {
+        return Err(unexpected(m, "unexpected reply"));
+    };
+    if json {
+        return print_json(
+            &sessions.iter().map(SessionJson::from).collect::<Vec<_>>(),
+            m,
+        );
+    }
+    println!("{}", sessions_table(&sessions, m));
+    Ok(())
+}
+
+async fn start(
+    conn: &mut Connection,
+    m: &Messages,
+    name: Option<String>,
+    cwd: Option<std::path::PathBuf>,
+    json: bool,
+    command: Vec<String>,
+) -> Outcome {
+    let cwd = match cwd {
+        Some(dir) => std::path::absolute(dir),
+        None => std::env::current_dir(),
+    }
+    .map_err(|e| unexpected(m, e))?;
+    let mut words = command.into_iter();
+    let program = words.next();
+    let request = Request::StartSession {
+        alias: name.clone(),
+        program,
+        args: words.collect(),
+        cwd,
+        cols: DEFAULT_SIZE.0,
+        rows: DEFAULT_SIZE.1,
+    };
+    match call(conn, m, request).await? {
+        Response::Session { session } if json => print_json(&SessionJson::from(&session), m),
+        Response::Session { session } => {
+            println!(
+                "{}",
+                m.fmt(
+                    "session.started",
+                    &[("alias", &session.alias), ("id", &session.id)]
+                )
+            );
+            Ok(())
+        }
+        Response::Error { code } if code == "invalid_alias" => Err(failure(
+            EXIT_USAGE,
+            m.fmt(
+                "error.invalid_alias",
+                &[("alias", name.as_deref().unwrap_or_default())],
+            ),
+        )),
+        Response::Error { code } => Err(failure(
+            EXIT_UNEXPECTED,
+            m.fmt("error.start_failed", &[("detail", &code)]),
+        )),
+        other => Err(unexpected(m, format!("{other:?}"))),
+    }
+}
+
+/// Finds one running session; asks which one when several match (K-7).
+async fn resolve_target(
+    conn: &mut Connection,
+    m: &Messages,
+    target: &str,
+) -> Result<SessionView, Failure> {
+    match call(
+        conn,
+        m,
+        Request::Resolve {
+            target: target.to_owned(),
+        },
+    )
+    .await?
+    {
+        Response::Session { session } => Ok(session),
+        Response::NotFound => Err(failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.not_found", &[("target", target)]),
+        )),
+        Response::Ambiguous { candidates } => {
+            let lines: Vec<String> = candidates
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    format!(
+                        "  {}. {}  {}  {}",
+                        i + 1,
+                        s.alias,
+                        s.id,
+                        s.workspace.display()
+                    )
+                })
+                .collect();
+            if !interactive() {
+                let message = m.fmt("error.ambiguous", &[("target", target)]);
+                return Err(failure(
+                    EXIT_USAGE,
+                    format!("{message}\n{}", lines.join("\n")),
+                ));
+            }
+            eprintln!("{}", lines.join("\n"));
+            let count = candidates.len().to_string();
+            let answer = ask(&m.fmt("prompt.choose", &[("target", target), ("count", &count)]));
+            answer
+                .and_then(|a| a.parse::<usize>().ok())
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| candidates.get(i).cloned())
+                .ok_or_else(|| failure(EXIT_USAGE, m.get("error.cancelled")))
+        }
+        other => Err(unexpected(m, format!("{other:?}"))),
+    }
+}
+
+async fn terminate(conn: &mut Connection, m: &Messages, target: &str, yes: bool) -> Outcome {
+    let session = resolve_target(conn, m, target).await?;
+    if session.state == SessionState::Running && !yes {
+        let args = [("alias", session.alias.as_str())];
+        if !interactive() {
+            return Err(failure(EXIT_USAGE, m.fmt("error.confirm_terminate", &args)));
+        }
+        if !confirmed(&m.fmt("prompt.terminate", &args)) {
+            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
+        }
+    }
+    match call(
+        conn,
+        m,
+        Request::Terminate {
+            target: session.id.clone(),
+        },
+    )
+    .await?
+    {
+        Response::Session { session } => {
+            println!(
+                "{}",
+                m.fmt(
+                    "session.terminated",
+                    &[("alias", &session.alias), ("id", &session.id)]
+                )
+            );
+            Ok(())
+        }
+        Response::NotFound => Err(failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.not_found", &[("target", target)]),
+        )),
+        _ => Err(failure(EXIT_UNEXPECTED, m.get("error.terminate_failed"))),
+    }
+}
+
+async fn rename(conn: &mut Connection, m: &Messages, target: &str, alias: &str) -> Outcome {
+    let session = resolve_target(conn, m, target).await?;
+    match call(
+        conn,
+        m,
+        Request::Rename {
+            target: session.id.clone(),
+            alias: alias.to_owned(),
+        },
+    )
+    .await?
+    {
+        Response::Session { session } => {
+            println!(
+                "{}",
+                m.fmt(
+                    "session.renamed",
+                    &[("id", &session.id), ("alias", &session.alias)]
+                )
+            );
+            Ok(())
+        }
+        Response::Error { code } if code == "invalid_alias" => Err(failure(
+            EXIT_USAGE,
+            m.fmt("error.invalid_alias", &[("alias", alias)]),
+        )),
+        Response::NotFound => Err(failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.not_found", &[("target", target)]),
+        )),
+        other => Err(unexpected(m, format!("{other:?}"))),
+    }
+}
+
+/// K-12: stops the service; never starts one just to stop it.
+async fn daemon_stop(paths: &StatePaths, m: &Messages, yes: bool) -> Outcome {
+    let mut conn = match ipc::connect(paths).await {
+        Ok(conn) => conn,
+        Err(ConnectError::NotRunning) => {
+            println!("{}", m.get("daemon.not_running"));
+            return Ok(());
+        }
+        Err(e) => return Err(connect_failure(m, paths, e)),
+    };
+    let Response::Sessions { sessions } = call(&mut conn, m, Request::ListSessions).await? else {
+        return Err(unexpected(m, "unexpected reply"));
+    };
+    let running = sessions
+        .iter()
+        .filter(|s| s.state == SessionState::Running)
+        .count();
+    if running > 0 && !yes {
+        let count = running.to_string();
+        if !interactive() {
+            return Err(failure(
+                EXIT_USAGE,
+                m.fmt("error.confirm_daemon_stop", &[("count", &count)]),
+            ));
+        }
+        if !confirmed(&m.fmt("prompt.daemon_stop", &[("count", &count)])) {
+            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
+        }
+    }
+    match conn.call(Request::StopDaemon).await {
+        // The service may close the connection right after replying.
+        Ok(Response::Stopped) | Err(ConnectError::Io(_)) => {
+            println!("{}", m.get("daemon.stopped"));
+            Ok(())
+        }
+        Ok(other) => Err(unexpected(m, format!("{other:?}"))),
+        Err(e) => Err(unexpected(m, e)),
+    }
+}

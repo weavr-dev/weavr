@@ -29,6 +29,10 @@ pub enum Request {
         cookie: String,
     },
     ListSessions,
+    /// Finds a running session by id or alias without changing it.
+    Resolve {
+        target: String,
+    },
     StartSession {
         alias: Option<String>,
         program: Option<String>,
@@ -92,6 +96,7 @@ pub enum Response {
         candidates: Vec<SessionView>,
     },
     NotFound,
+    Stopped,
     Error {
         code: String,
     },

@@ -10,6 +10,7 @@ license = "Apache-2.0"
 repository = "https://github.com/weavr-dev/weavr"
 
 [workspace.dependencies]
+anyhow = "1"
 weavr-session = { path = "crates/session" }
 directories = "6"
 clap = { version = "4.6", features = ["derive"] }
@@ -21,11 +22,14 @@ serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 tokio = "1.55"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 vt100 = "0.18"
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [workspace.lints.rust]
-# "deny", not "forbid": ADR-0007 allows one call in crates/session/src/console.rs.
+# "deny", not "forbid": ADR-0007 and ADR-0008 allow one call each, in crates/session/src/console.rs
+# and apps/weavr/src/platform.rs.
 # apps/weavr/tests/standards.rs fails if unsafe code appears anywhere else.
 unsafe_code = "deny"
 

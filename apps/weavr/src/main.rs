@@ -1,6 +1,8 @@
+use std::process::ExitCode;
+
 use clap::Parser;
 use weavr_cli::Cli;
 
-fn main() {
-    let _cli = Cli::parse();
+fn main() -> ExitCode {
+    weavr_cli::commands::run(Cli::parse())
 }

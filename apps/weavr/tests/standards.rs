@@ -3,8 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-/// WR-RS-08 / ADR-0007: the only file allowed to contain unsafe code.
-const UNSAFE_ALLOWED_IN: &str = "crates/session/src/console.rs";
+/// WR-RS-08: the only files allowed to contain unsafe code (ADR-0007, ADR-0008).
+const UNSAFE_ALLOWED_IN: &[&str] = &[
+    "crates/session/src/console.rs",
+    "apps/weavr/src/platform.rs",
+];
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -31,7 +34,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn wr_rs_08_unsafe_code_only_in_the_console_module() {
+fn wr_rs_08_unsafe_code_only_in_the_allowed_modules() {
     let root = workspace_root();
     let keyword = concat!("un", "safe");
     let mut files = Vec::new();
@@ -44,7 +47,9 @@ fn wr_rs_08_unsafe_code_only_in_the_console_module() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if relative == UNSAFE_ALLOWED_IN || relative.ends_with("tests/standards.rs") {
+        if UNSAFE_ALLOWED_IN.contains(&relative.as_str())
+            || relative.ends_with("tests/standards.rs")
+        {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
@@ -55,7 +60,7 @@ fn wr_rs_08_unsafe_code_only_in_the_console_module() {
         });
         assert!(
             !used,
-            "{keyword} used outside {UNSAFE_ALLOWED_IN}: {relative}"
+            "{keyword} used outside {UNSAFE_ALLOWED_IN:?}: {relative}"
         );
     }
 }

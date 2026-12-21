@@ -1,0 +1,215 @@
+//! The local service: owns the sessions and answers surfaces over local IPC (D-1, §3.1).
+
+use std::fs::{File, OpenOptions, TryLockError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Context;
+use tokio::sync::Notify;
+use weavr_session::{
+    Alias, CommandSpec, IdSource, RandomIds, Resolution, SessionError, SessionInfo,
+    SessionRegistry, SessionState, Store, SystemClock, TermSize, resolve,
+};
+
+use crate::ipc::{self, Handler, Request, Response, SessionView};
+use crate::paths::StatePaths;
+
+/// Runs the service until `weavr daemon stop`. Returns at once if another instance holds the lock (K-2).
+pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
+    paths
+        .ensure_root()
+        .context("creating the state directory")?;
+    init_logging(paths)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&paths.lock)
+        .context("opening the lock file")?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            tracing::info!("another instance holds the lock; exiting");
+            return Ok(());
+        }
+        Err(TryLockError::Error(e)) => return Err(e).context("locking the state directory"),
+    }
+    let result = serve_locked(paths);
+    if let Err(e) = &result {
+        tracing::error!(error = %e, "local service failed");
+    }
+    drop(lock);
+    result
+}
+
+fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
+    let instance = RandomIds.hex128().context("creating an instance id")?;
+    let store = Store::open(&paths.db).context("opening the session database")?;
+    let registry = SessionRegistry::new(
+        store,
+        Arc::new(RandomIds),
+        Arc::new(SystemClock),
+        instance.clone(),
+    );
+    let lost = registry.mark_lost_from_previous_instances()?;
+    tracing::info!(
+        count = lost.len(),
+        "sessions of earlier instances marked lost"
+    );
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let (listener, daemon) =
+            ipc::bind(paths, &instance).context("opening the local endpoint")?;
+        tracing::info!(pid = daemon.pid, version = %daemon.daemon_version, "local service started");
+        let shutdown = Arc::new(Notify::new());
+        let handler = Arc::new(DaemonHandler {
+            registry,
+            shutdown: Arc::clone(&shutdown),
+        });
+        ipc::serve(listener, daemon, handler, shutdown)
+            .await
+            .context("serving the local endpoint")
+    })?;
+    let _ = std::fs::remove_file(&paths.daemon_file);
+    tracing::info!("local service stopped");
+    Ok(())
+}
+
+fn init_logging(paths: &StatePaths) -> anyhow::Result<()> {
+    let file: File = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&paths.log)
+        .context("opening the log")?;
+    // Content (input, output, paths of user files) is never logged (WR-RS-13).
+    let _ = tracing_subscriber::fmt()
+        .with_writer(Mutex::new(file))
+        .with_ansi(false)
+        .with_target(false)
+        .try_init();
+    Ok(())
+}
+
+struct DaemonHandler {
+    registry: SessionRegistry,
+    shutdown: Arc<Notify>,
+}
+
+/// Lets the reply to `StopDaemon` reach the client before the endpoint closes.
+const STOP_GRACE: Duration = Duration::from_millis(200);
+
+fn views(sessions: &[SessionInfo]) -> Vec<SessionView> {
+    sessions.iter().map(SessionView::from).collect()
+}
+
+fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Response {
+    match result {
+        Ok(info) => Response::Session {
+            session: SessionView::from(&info),
+        },
+        Err(SessionError::NotFound) => Response::NotFound,
+        Err(e) => {
+            tracing::warn!(code = failure, error = %e, "session operation failed");
+            Response::Error {
+                code: format!("{failure}: {e}"),
+            }
+        }
+    }
+}
+
+impl DaemonHandler {
+    fn target(&self, target: &str) -> Result<SessionInfo, Response> {
+        let sessions = self.registry.list();
+        match resolve(&sessions, target) {
+            Resolution::Found(info) => Ok(info.clone()),
+            Resolution::Ambiguous(found) => Err(Response::Ambiguous {
+                candidates: found.into_iter().map(SessionView::from).collect(),
+            }),
+            Resolution::NotFound => Err(Response::NotFound),
+        }
+    }
+}
+
+impl Handler for DaemonHandler {
+    fn lost_sessions(&self) -> Vec<SessionView> {
+        self.registry
+            .take_unreported_lost()
+            .map(|lost| views(&lost))
+            .unwrap_or_default()
+    }
+
+    fn handle(&self, request: Request) -> Response {
+        match request {
+            Request::Hello { .. } => Response::Error {
+                code: "already_connected".into(),
+            },
+            Request::ListSessions => Response::Sessions {
+                sessions: views(&self.registry.list()),
+            },
+            Request::Resolve { target } => match self.target(&target) {
+                Ok(info) => Response::Session {
+                    session: SessionView::from(&info),
+                },
+                Err(reply) => reply,
+            },
+            Request::StartSession {
+                alias,
+                program,
+                args,
+                cwd,
+                cols,
+                rows,
+            } => {
+                let alias = match alias.as_deref().map(Alias::new).transpose() {
+                    Ok(alias) => alias,
+                    Err(_) => {
+                        return Response::Error {
+                            code: "invalid_alias".into(),
+                        };
+                    }
+                };
+                let spec = CommandSpec { program, args, cwd };
+                session_reply(
+                    self.registry.start(alias, spec, TermSize { cols, rows }),
+                    "start_failed",
+                )
+            }
+            Request::Terminate { target } => match self.target(&target) {
+                Ok(info) => session_reply(self.registry.terminate(&info.id), "terminate_failed"),
+                Err(reply) => reply,
+            },
+            Request::Rename { target, alias } => {
+                let Ok(alias) = Alias::new(&alias) else {
+                    return Response::Error {
+                        code: "invalid_alias".into(),
+                    };
+                };
+                match self.target(&target) {
+                    Ok(info) => {
+                        session_reply(self.registry.rename(&info.id, alias), "rename_failed")
+                    }
+                    Err(reply) => reply,
+                }
+            }
+            Request::StopDaemon => {
+                for session in self
+                    .registry
+                    .list()
+                    .into_iter()
+                    .filter(|s| s.state == SessionState::Running)
+                {
+                    let _ = self.registry.terminate(&session.id);
+                }
+                let shutdown = Arc::clone(&self.shutdown);
+                std::thread::spawn(move || {
+                    std::thread::sleep(STOP_GRACE);
+                    shutdown.notify_one();
+                });
+                Response::Stopped
+            }
+        }
+    }
+}

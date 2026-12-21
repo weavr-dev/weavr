@@ -1,0 +1,105 @@
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// A private `WEAVR_HOME`; stops its local service when dropped.
+pub struct TestHome {
+    pub dir: tempfile::TempDir,
+}
+
+impl TestHome {
+    pub fn new() -> TestHome {
+        TestHome {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_weavr"));
+        cmd.args(args)
+            .env("WEAVR_HOME", self.path())
+            .env("WEAVR_LANG", "en")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    }
+
+    /// Runs `weavr` without a terminal on stdin.
+    pub fn weavr(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    pub fn daemon_pid(&self) -> u32 {
+        let text = std::fs::read_to_string(self.path().join("daemon.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        u32::try_from(json["pid"].as_u64().unwrap()).unwrap()
+    }
+
+    pub fn sessions_json(&self) -> Vec<serde_json::Value> {
+        let out = self.weavr(&["sessions", "--json"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    /// Starts a long-running shell session and returns its id.
+    pub fn start_shell(&self, name: &str, cwd: Option<&Path>) -> String {
+        let mut args = vec!["session", "start", "--json", "--name", name];
+        let cwd_text;
+        if let Some(cwd) = cwd {
+            cwd_text = cwd.to_string_lossy().into_owned();
+            args.extend(["--cwd", cwd_text.as_str()]);
+        }
+        args.extend(["--", "cmd.exe", "/d", "/q", "/k"]);
+        let out = self.weavr(&args);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        json["id"].as_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for TestHome {
+    fn drop(&mut self) {
+        let _ = self.weavr(&["daemon", "stop", "--yes"]);
+    }
+}
+
+pub fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+pub fn process_alive(pid: u32) -> bool {
+    let out = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .unwrap();
+    text(&out.stdout).contains(&pid.to_string())
+}
+
+pub fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if cond() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cond()
+}
+
+pub fn state_of(home: &TestHome, id: &str) -> Option<String> {
+    home.sessions_json()
+        .into_iter()
+        .find(|s| s["id"] == id)
+        .map(|s| s["state"].as_str().unwrap().to_owned())
+}
+
+pub fn path_buf(p: &Path) -> PathBuf {
+    p.to_path_buf()
+}
