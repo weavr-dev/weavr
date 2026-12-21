@@ -7,6 +7,7 @@
 
 /// Keeps this process's standard input, output and error out of processes it starts later.
 /// A no-op outside Windows, where Rust already marks them close-on-exec for other processes.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn stop_std_handle_inheritance() {
     clear_inherit_flags();
 }
@@ -36,6 +37,7 @@ fn clear_inherit_flags() {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 fn clear_inherit_flags() {}
 
 /// ADR-0010 · OQ-19: the process at the other end of the local service's pipe, so the service
