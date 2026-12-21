@@ -9,6 +9,7 @@ pub mod messages;
 pub mod output;
 pub mod paths;
 mod platform;
+pub mod tui;
 
 use std::path::PathBuf;
 
