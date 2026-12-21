@@ -386,3 +386,42 @@ fn sessions_started_elsewhere_in_the_folder_are_listed_as_background() {
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+#[test]
+fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
+    let home = TestHome::new();
+    let work = home.path().join("gecmis");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"for /L %i in (1,1,80) do @echo satir-%i\r")
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(20), || screen().contains("satir-80")),
+        "{}",
+        screen()
+    );
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+
+    let again = open_in_terminal(&home, &work);
+    let screen = || again.screen_text();
+    assert!(
+        wait_until(Duration::from_secs(20), || screen().contains("satir-80")),
+        "{}",
+        screen()
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    for _ in 0..25 {
+        again.write_input(b"\x1b[<64;60;15M").unwrap();
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || screen().contains("satir-2 ")),
+        "the oldest lines are in the reopened pane's history:\n{}",
+        screen()
+    );
+    again.write_input(b"\x02d").unwrap();
+    assert!(again.wait_exit(Duration::from_secs(10)).is_some());
+}

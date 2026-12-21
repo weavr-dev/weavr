@@ -195,12 +195,10 @@ impl PtyProcess {
         lock(&self.inner.parser).screen().scrollback_len()
     }
 
-    /// Escape sequences that redraw the current screen on an empty terminal.
+    /// Escape sequences that put the recent history in an empty terminal's scrollback and
+    /// redraw the current screen.
     pub fn snapshot(&self) -> Vec<u8> {
-        lock(&self.inner.parser)
-            .screen()
-            .contents_formatted()
-            .into_bytes()
+        crate::snapshot::snapshot(&mut lock(&self.inner.parser))
     }
 
     /// The current screen and live output from exactly that point on: nothing in between is
@@ -208,9 +206,9 @@ impl PtyProcess {
     pub fn snapshot_and_subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
         // The reader processes and publishes each chunk under the parser lock, so holding it
         // here puts every chunk either in the snapshot or in the new receiver, never both.
-        let parser = lock(&self.inner.parser);
+        let mut parser = lock(&self.inner.parser);
         let receiver = self.inner.output.subscribe();
-        (parser.screen().contents_formatted().into_bytes(), receiver)
+        (crate::snapshot::snapshot(&mut parser), receiver)
     }
 
     /// Live output from now on. Never blocks the process: a slow receiver lags.

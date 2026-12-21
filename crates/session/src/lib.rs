@@ -8,6 +8,7 @@ mod info;
 mod layout;
 mod pty;
 mod registry;
+mod snapshot;
 mod store;
 
 pub use alias::{Alias, AliasError, Resolution, resolve};
