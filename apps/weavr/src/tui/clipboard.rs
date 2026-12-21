@@ -3,9 +3,10 @@
 
 use std::io;
 
-/// UTF-16LE with a byte-order mark: the form `clip.exe` reads as Unicode.
-pub fn utf16_with_bom(text: &str) -> Vec<u8> {
-    let mut out = vec![0xff, 0xfe];
+/// UTF-16LE without a byte-order mark: `clip.exe` recognises it as Unicode, and would keep a
+/// byte-order mark as an invisible first character of the copied text.
+pub fn utf16(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() * 2);
     for unit in text.encode_utf16() {
         out.extend_from_slice(&unit.to_le_bytes());
     }
@@ -56,7 +57,7 @@ pub fn copy(text: &str) -> io::Result<()> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(&utf16_with_bom(text))?;
+        stdin.write_all(&utf16(text))?;
     }
     let status = child.wait()?;
     if status.success() {
@@ -80,8 +81,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clip_exe_gets_utf16_with_a_byte_order_mark() {
-        assert_eq!(utf16_with_bom("aş"), vec![0xff, 0xfe, b'a', 0, 0x5f, 0x01]);
+    fn clip_exe_gets_utf16_without_a_byte_order_mark() {
+        assert_eq!(utf16("aş"), vec![b'a', 0, 0x5f, 0x01]);
     }
 
     #[test]
@@ -90,5 +91,44 @@ mod tests {
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64("çğ".as_bytes()), "w6fEnw==");
+    }
+
+    /// Writes the real clipboard, so it runs only on request:
+    /// `cargo test -p weavr-cli --lib clipboard -- --ignored`. The previous text is put back.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "changes the user's clipboard"]
+    fn copy_puts_unicode_text_on_the_windows_clipboard() {
+        use std::os::windows::process::CommandExt;
+        let read = || {
+            let out = std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw",
+                ])
+                .creation_flags(0x0800_0000)
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let before = read();
+        let texts = ["çğüşöı İ\nikinci satır", "x", "ab", "İ"];
+        let mut got = Vec::new();
+        for text in texts {
+            let copied = copy(text);
+            got.push((
+                copied.is_ok(),
+                read().trim_end_matches(['\r', '\n']).replace("\r\n", "\n"),
+            ));
+        }
+        let restored = before
+            .trim_start_matches('\u{feff}')
+            .trim_end_matches(['\r', '\n']);
+        if !restored.is_empty() {
+            let _ = copy(restored);
+        }
+        let expected: Vec<(bool, String)> = texts.iter().map(|t| (true, (*t).to_owned())).collect();
+        assert_eq!(got, expected);
     }
 }
