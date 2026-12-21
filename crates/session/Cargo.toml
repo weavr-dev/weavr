@@ -10,8 +10,14 @@ publish = false
 
 [dependencies]
 getrandom.workspace = true
+portable-pty.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+vt100.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [lints]
 workspace = true

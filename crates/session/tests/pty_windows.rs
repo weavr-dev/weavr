@@ -1,0 +1,146 @@
+//! §3.4 and AC-7 on Windows (ConPTY): Turkish text, resize, long output, Ctrl+C.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use weavr_session::{ProcessStatus, PtyProcess, SCROLLBACK_LINES, TermSize};
+
+#[test]
+fn ac7_turkish_text_round_trips_through_pty() {
+    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
+    p.write_input("echo çğıöşü ÇĞİÖŞÜ\r".as_bytes()).unwrap();
+    let ok = wait_until(secs(10), || {
+        p.screen_text().matches("çğıöşü ÇĞİÖŞÜ").count() >= 2
+    });
+    assert!(ok, "screen:\n{}", p.screen_text());
+    p.kill().unwrap();
+}
+
+#[test]
+fn ac7_resize_keeps_process_alive_and_reports_new_width() {
+    let script = "while($true){[Console]::WindowWidth; Start-Sleep -Milliseconds 300}";
+    let p = PtyProcess::spawn(&powershell(script), size80x24()).unwrap();
+    assert!(
+        wait_until(secs(20), || last_number(&p.screen_text()) == Some(80)),
+        "screen:\n{}",
+        p.screen_text()
+    );
+    p.resize(TermSize {
+        cols: 100,
+        rows: 30,
+    })
+    .unwrap();
+    assert!(
+        wait_until(secs(10), || last_number(&p.screen_text()) == Some(100)),
+        "screen:\n{}",
+        p.screen_text()
+    );
+    assert_eq!(p.status(), ProcessStatus::Running);
+    p.kill().unwrap();
+}
+
+#[test]
+fn ac7_long_output_reaches_screen_in_order() {
+    let words = [
+        "for",
+        "/L",
+        "%i",
+        "in",
+        "(1,1,5000)",
+        "do",
+        "@echo",
+        "satir-%i",
+    ];
+    let p = PtyProcess::spawn(&cmd_run(&words), size80x24()).unwrap();
+    assert!(p.wait_exit(secs(60)).is_some(), "still running");
+    let expected: Vec<String> = (4978..=5000).map(|i| format!("satir-{i}")).collect();
+    let ok = wait_until(secs(5), || {
+        let screen = p.screen_text();
+        let lines: Vec<&str> = screen
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        lines.len() >= expected.len() && lines[lines.len() - expected.len()..] == expected[..]
+    });
+    assert!(ok, "screen:\n{}", p.screen_text());
+    assert!(p.scrollback_len() > 0);
+}
+
+#[test]
+fn ac7_ctrl_c_reaches_process() {
+    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
+    p.write_input(b"ping -n 60 127.0.0.1\r").unwrap();
+    assert!(
+        wait_until(secs(15), || p.screen_text().matches("127.0.0.1").count()
+            >= 3),
+        "screen:\n{}",
+        p.screen_text()
+    );
+    p.write_input(&[0x03]).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    p.write_input(b"echo ctrl-c-sonrasi\r").unwrap();
+    let ok = wait_until(secs(10), || {
+        p.screen_text().matches("ctrl-c-sonrasi").count() >= 2
+    });
+    assert!(ok, "screen:\n{}", p.screen_text());
+    p.kill().unwrap();
+}
+
+#[test]
+fn exited_process_reports_exit_code() {
+    let p = PtyProcess::spawn(&cmd_run(&["exit", "7"]), size80x24()).unwrap();
+    assert_eq!(
+        p.wait_exit(secs(10)),
+        Some(ProcessStatus::Exited { code: Some(7) })
+    );
+    assert_eq!(p.status(), ProcessStatus::Exited { code: Some(7) });
+}
+
+#[test]
+fn output_flood_without_subscriber_keeps_scrollback_bounded() {
+    let words = [
+        "for",
+        "/L",
+        "%i",
+        "in",
+        "(1,1,20000)",
+        "do",
+        "@echo",
+        "flood-%i",
+    ];
+    let p = PtyProcess::spawn(&cmd_run(&words), size80x24()).unwrap();
+    assert!(p.wait_exit(secs(60)).is_some(), "still running");
+    assert!(p.scrollback_len() <= SCROLLBACK_LINES);
+}
+
+#[test]
+fn subscriber_receives_live_output() {
+    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
+    let mut rx = p.subscribe();
+    p.write_input(b"echo canli-cikti\r").unwrap();
+    let mut seen = Vec::new();
+    let ok = wait_until(secs(10), || {
+        while let Ok(chunk) = rx.try_recv() {
+            seen.extend_from_slice(&chunk);
+        }
+        String::from_utf8_lossy(&seen).contains("canli-cikti")
+    });
+    assert!(ok);
+    p.kill().unwrap();
+}
+
+#[test]
+fn kill_ends_process() {
+    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
+    assert_eq!(p.status(), ProcessStatus::Running);
+    p.kill().unwrap();
+    assert!(matches!(
+        p.wait_exit(secs(10)),
+        Some(ProcessStatus::Exited { .. })
+    ));
+}

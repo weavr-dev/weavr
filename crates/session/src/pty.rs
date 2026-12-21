@@ -1,0 +1,330 @@
+//! A process running in a pseudo terminal, with its screen kept in memory (§3.4, K-8).
+
+use std::io::{Read, Write};
+use std::num::NonZeroU16;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+
+/// Lines of history kept per session (K-8).
+pub const SCROLLBACK_LINES: usize = 10_000;
+
+/// Terminal size in character cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermSize {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// What to run. `program: None` starts the operating system's default shell (K-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandSpec {
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+/// Whether the process still runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessStatus {
+    Running,
+    Exited { code: Option<i32> },
+}
+
+/// The pseudo terminal could not be used.
+#[derive(Debug, thiserror::Error)]
+pub enum PtyError {
+    #[error("could not open a pseudo terminal: {0}")]
+    Open(String),
+    #[error("could not start the program: {0}")]
+    Spawn(String),
+    #[error("pseudo terminal input/output failed: {0}")]
+    Io(String),
+}
+
+/// One process in one pseudo terminal.
+///
+/// A reader thread feeds every output byte to the in-memory screen first and to live
+/// subscribers second, so a slow or absent subscriber never slows the process down.
+pub struct PtyProcess {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    parser: Mutex<vt100::Parser<TerminalReplies>>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    status: Mutex<ProcessStatus>,
+    exited: Condvar,
+    output: broadcast::Sender<Arc<[u8]>>,
+}
+
+/// Live output chunks buffered per subscriber before it starts lagging.
+const OUTPUT_CHANNEL: usize = 1024;
+/// How long the exit path waits for the last output after the process ends.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn nonzero(n: u16) -> NonZeroU16 {
+    NonZeroU16::new(n).unwrap_or(NonZeroU16::MIN)
+}
+
+fn pty_size(size: TermSize) -> PtySize {
+    PtySize {
+        rows: size.rows.max(1),
+        cols: size.cols.max(1),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+impl PtyProcess {
+    pub fn spawn(spec: &CommandSpec, size: TermSize) -> Result<PtyProcess, PtyError> {
+        crate::console::enable_ctrl_c_for_children();
+        let pair = native_pty_system()
+            .openpty(pty_size(size))
+            .map_err(|e| PtyError::Open(e.to_string()))?;
+        let mut command = match &spec.program {
+            Some(program) => {
+                let mut command = CommandBuilder::new(program);
+                command.args(&spec.args);
+                command
+            }
+            None => CommandBuilder::new_default_prog(),
+        };
+        command.cwd(&spec.cwd);
+        let mut child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|e| PtyError::Spawn(e.to_string()))?;
+        drop(pair.slave);
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| PtyError::Open(e.to_string()))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| PtyError::Open(e.to_string()))?;
+        let (output, _) = broadcast::channel(OUTPUT_CHANNEL);
+        let inner = Arc::new(Inner {
+            parser: Mutex::new(vt100::Parser::new_with_callbacks(
+                nonzero(size.rows),
+                nonzero(size.cols),
+                SCROLLBACK_LINES,
+                TerminalReplies::default(),
+            )),
+            writer: Mutex::new(writer),
+            master: Mutex::new(Some(pair.master)),
+            killer: Mutex::new(child.clone_killer()),
+            status: Mutex::new(ProcessStatus::Running),
+            exited: Condvar::new(),
+            output,
+        });
+
+        let (drained_tx, drained_rx) = mpsc::channel::<()>();
+        let reading = Arc::clone(&inner);
+        thread::Builder::new()
+            .name("weavr-pty-reader".into())
+            .spawn(move || {
+                read_output(&reading, reader);
+                let _ = drained_tx.send(());
+            })
+            .map_err(|e| PtyError::Spawn(e.to_string()))?;
+
+        let waiting = Arc::clone(&inner);
+        thread::Builder::new()
+            .name("weavr-pty-waiter".into())
+            .spawn(move || {
+                let code = child
+                    .wait()
+                    .ok()
+                    .map(|s| i32::from_ne_bytes(s.exit_code().to_ne_bytes()));
+                // Closing the pseudo terminal lets the reader see the end of the output
+                // (on Windows the output pipe stays open until the console is closed).
+                drop(lock(&waiting.master).take());
+                let _ = drained_rx.recv_timeout(DRAIN_TIMEOUT);
+                *lock(&waiting.status) = ProcessStatus::Exited { code };
+                waiting.exited.notify_all();
+            })
+            .map_err(|e| PtyError::Spawn(e.to_string()))?;
+
+        Ok(PtyProcess { inner })
+    }
+
+    pub fn write_input(&self, bytes: &[u8]) -> Result<(), PtyError> {
+        let mut writer = lock(&self.inner.writer);
+        writer
+            .write_all(bytes)
+            .and_then(|()| writer.flush())
+            .map_err(|e| PtyError::Io(e.to_string()))
+    }
+
+    pub fn resize(&self, size: TermSize) -> Result<(), PtyError> {
+        if let Some(master) = lock(&self.inner.master).as_ref() {
+            master
+                .resize(pty_size(size))
+                .map_err(|e| PtyError::Io(e.to_string()))?;
+        }
+        lock(&self.inner.parser).set_size(nonzero(size.rows), nonzero(size.cols));
+        Ok(())
+    }
+
+    /// Visible screen text, rows separated by newlines.
+    pub fn screen_text(&self) -> String {
+        lock(&self.inner.parser).screen().contents()
+    }
+
+    /// Number of lines that scrolled off the visible screen and are still kept.
+    pub fn scrollback_len(&self) -> usize {
+        lock(&self.inner.parser).screen().scrollback_len()
+    }
+
+    /// Escape sequences that redraw the current screen on an empty terminal.
+    pub fn snapshot(&self) -> Vec<u8> {
+        lock(&self.inner.parser)
+            .screen()
+            .contents_formatted()
+            .into_bytes()
+    }
+
+    /// Live output from now on. Never blocks the process: a slow receiver lags.
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<[u8]>> {
+        self.inner.output.subscribe()
+    }
+
+    pub fn status(&self) -> ProcessStatus {
+        *lock(&self.inner.status)
+    }
+
+    /// Waits until the process exits; `None` if it still runs after `timeout`.
+    pub fn wait_exit(&self, timeout: Duration) -> Option<ProcessStatus> {
+        let guard = lock(&self.inner.status);
+        let (status, _) = self
+            .inner
+            .exited
+            .wait_timeout_while(guard, timeout, |s| *s == ProcessStatus::Running)
+            .unwrap_or_else(PoisonError::into_inner);
+        match *status {
+            ProcessStatus::Running => None,
+            exited => Some(exited),
+        }
+    }
+
+    pub fn kill(&self) -> Result<(), PtyError> {
+        if self.status() != ProcessStatus::Running {
+            return Ok(());
+        }
+        let result = lock(&self.inner.killer).kill();
+        // portable-pty 0.9 on Windows reports success as an error (inverted TerminateProcess
+        // check), so the result says nothing there; the waiter thread reports the real exit.
+        if cfg!(windows) {
+            return Ok(());
+        }
+        result.map_err(|e| PtyError::Io(e.to_string()))
+    }
+}
+
+fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => {
+                let chunk: Arc<[u8]> = Arc::from(&buf[..n]);
+                let replies = {
+                    let mut parser = lock(&inner.parser);
+                    parser.process(&chunk);
+                    parser.callbacks_mut().take()
+                };
+                if !replies.is_empty() {
+                    let mut writer = lock(&inner.writer);
+                    // A failed reply means the process is gone; the waiter reports that.
+                    let _ = writer.write_all(&replies).and_then(|()| writer.flush());
+                }
+                // No subscriber is not an error: the screen above already has the output.
+                let _ = inner.output.send(chunk);
+            }
+        }
+    }
+}
+
+/// Answers the status queries a real terminal would answer. Without this the Windows
+/// pseudo console waits forever for the cursor position it asks for at start-up.
+#[derive(Debug, Default)]
+struct TerminalReplies {
+    pending: Vec<u8>,
+}
+
+impl TerminalReplies {
+    fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pending)
+    }
+}
+
+impl vt100::Callbacks for TerminalReplies {
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        i1: Option<u8>,
+        i2: Option<u8>,
+        params: &[&[u16]],
+        c: char,
+    ) {
+        if i1.is_some() || i2.is_some() || c != 'n' {
+            return;
+        }
+        match params.first().and_then(|p| p.first()) {
+            Some(6) => {
+                let (row, col) = screen.cursor_position();
+                let reply = format!("\x1b[{};{}R", u32::from(row) + 1, u32::from(col) + 1);
+                self.pending.extend_from_slice(reply.as_bytes());
+            }
+            Some(5) => self.pending.extend_from_slice(b"\x1b[0n"),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn parser() -> vt100::Parser<TerminalReplies> {
+        vt100::Parser::new_with_callbacks(nonzero(24), nonzero(80), 0, TerminalReplies::default())
+    }
+
+    #[test]
+    fn cursor_position_query_is_answered_one_based() {
+        let mut p = parser();
+        p.process(b"ab\x1b[6n");
+        assert_eq!(p.callbacks_mut().take(), b"\x1b[1;3R".to_vec());
+        p.process(b"\r\nxyz\x1b[6n");
+        assert_eq!(p.callbacks_mut().take(), b"\x1b[2;4R".to_vec());
+    }
+
+    #[test]
+    fn device_status_query_is_answered_ok() {
+        let mut p = parser();
+        p.process(b"\x1b[5n");
+        assert_eq!(p.callbacks_mut().take(), b"\x1b[0n".to_vec());
+    }
+
+    #[test]
+    fn other_sequences_produce_no_reply() {
+        let mut p = parser();
+        p.process(b"\x1b[?9001h\x1b[2J hello");
+        assert!(p.callbacks_mut().take().is_empty());
+    }
+}
