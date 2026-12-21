@@ -38,15 +38,14 @@ impl KeyParser {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<KeyInput> {
         let mut out = Vec::new();
         let mut forward = Vec::new();
-        let command =
-            |out: &mut Vec<KeyInput>, forward: &mut Vec<u8>, cmd: Option<TuiCommand>| {
-                if let Some(cmd) = cmd {
-                    if !forward.is_empty() {
-                        out.push(KeyInput::Forward(std::mem::take(forward)));
-                    }
-                    out.push(KeyInput::Command(cmd));
+        let command = |out: &mut Vec<KeyInput>, forward: &mut Vec<u8>, cmd: Option<TuiCommand>| {
+            if let Some(cmd) = cmd {
+                if !forward.is_empty() {
+                    out.push(KeyInput::Forward(std::mem::take(forward)));
                 }
-            };
+                out.push(KeyInput::Command(cmd));
+            }
+        };
         for &byte in bytes {
             if !self.armed {
                 if byte == PREFIX {
