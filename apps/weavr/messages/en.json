@@ -259,5 +259,6 @@
   "session_state.idle": "idle",
   "session_state.unknown": "state unknown",
   "session_state.hidden": "state not shared",
-  "session_state.offline": "offline"
+  "session_state.offline": "offline",
+  "tui.status_inbox": "{workspace} · {running} running · {waiting} questions wait for you: weavr inbox · Ctrl+B ? shortcuts"
 }

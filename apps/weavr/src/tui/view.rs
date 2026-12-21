@@ -209,10 +209,15 @@ fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messag
             messages.fmt("tui.copied", &[("count", &count.to_string())])
         }
         (None, None) => messages.fmt(
-            "tui.status",
+            if app.inbox_waiting > 0 {
+                "tui.status_inbox"
+            } else {
+                "tui.status"
+            },
             &[
                 ("workspace", &app.workspace.display().to_string()),
                 ("running", &app.running_count().to_string()),
+                ("waiting", &app.inbox_waiting.to_string()),
             ],
         ),
     };
@@ -386,6 +391,21 @@ mod tests {
                 && status.contains("Ctrl+B ?"),
             "{status}"
         );
+    }
+
+    #[test]
+    fn status_bar_says_when_teammates_questions_wait() {
+        let mut app = one_session_app();
+        app.inbox_waiting = 2;
+        let text = screen_text(&app);
+        let status = text.lines().last().unwrap();
+        assert!(
+            status.contains("2 questions wait") && status.contains("weavr inbox"),
+            "{status}"
+        );
+        app.inbox_waiting = 0;
+        let text = screen_text(&app);
+        assert!(!text.lines().last().unwrap().contains("weavr inbox"));
     }
 
     #[test]

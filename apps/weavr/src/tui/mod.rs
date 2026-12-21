@@ -137,6 +137,19 @@ pub(crate) async fn run(
 /// How often the interface asks the service which sessions run in its folder.
 const BACKGROUND_REFRESH: Duration = Duration::from_secs(2);
 
+/// Teammates' questions and drafts waiting for the owner.
+async fn inbox_waiting(conn: &mut Connection) -> usize {
+    match conn.call(Request::Inbox).await {
+        Ok(Response::Json { value }) => value.as_array().map_or(0, |items| {
+            items
+                .iter()
+                .filter(|i| matches!(i["status"].as_str(), Some("delivered" | "draft")))
+                .count()
+        }),
+        _ => 0,
+    }
+}
+
 /// Running sessions of the workspace at `path`, by id and name; `None` if the service did
 /// not answer.
 async fn running_here(conn: &mut Connection, path: &Path) -> Option<Vec<(SessionId, String)>> {
@@ -282,6 +295,7 @@ async fn event_loop(
                 if let Some(running) = running_here(conn, &path).await {
                     app.sync_unattached(running);
                 }
+                app.inbox_waiting = inbox_waiting(conn).await;
             }
             _ = tick.tick() => {}
         }

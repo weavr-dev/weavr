@@ -139,6 +139,8 @@ pub struct App {
     pub labels: Labels,
     pub selection: Option<Selection>,
     pub notice: Option<Notice>,
+    /// Teammates' questions waiting for the owner (inbox, `conversation-1`).
+    pub inbox_waiting: usize,
     keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
     drag: Option<Drag>,
@@ -346,6 +348,7 @@ impl App {
             labels: Labels::default(),
             selection: None,
             notice: None,
+            inbox_waiting: 0,
             keys: KeyParser::default(),
             sizes: HashMap::new(),
             drag: None,
