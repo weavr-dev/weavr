@@ -17,6 +17,9 @@ pub struct Account {
     pub login: String,
     pub device_id: String,
     pub device_name: String,
+    /// The team commands act on when none is named (`weavr team use`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
 }
 
 /// Name of the secure store's service for Weavr device credentials.

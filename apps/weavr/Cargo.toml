@@ -44,6 +44,7 @@ windows-sys.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio-postgres = "0.7"
+axum = "0.8"
 
 [lints]
 workspace = true

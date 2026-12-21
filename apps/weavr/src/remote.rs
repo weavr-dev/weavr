@@ -120,6 +120,24 @@ impl Remote {
         .map(|_| ())
     }
 
+    /// Any API call with this device's credential; `body` is sent as JSON unless null.
+    pub async fn api(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        credential: &str,
+        body: Value,
+    ) -> Result<Value, RemoteError> {
+        let mut request = self
+            .http
+            .request(method, self.url(path))
+            .bearer_auth(credential);
+        if !body.is_null() {
+            request = request.json(&body);
+        }
+        self.send(request).await
+    }
+
     pub async fn logout(&self, credential: &str) -> Result<(), RemoteError> {
         self.send(
             self.http

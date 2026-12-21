@@ -18,10 +18,10 @@ use crate::{
 };
 
 /// Exit codes (`30` CLI rule 4).
-const EXIT_UNEXPECTED: u8 = 1;
+pub(crate) const EXIT_UNEXPECTED: u8 = 1;
 pub(crate) const EXIT_USAGE: u8 = 2;
-const EXIT_REFUSED: u8 = 3;
-const EXIT_UNREACHABLE: u8 = 4;
+pub(crate) const EXIT_REFUSED: u8 = 3;
+pub(crate) const EXIT_UNREACHABLE: u8 = 4;
 const EXIT_TIMED_OUT: u8 = 5;
 
 /// How long `daemon stop` waits for the service process to end.
@@ -83,7 +83,7 @@ pub(crate) fn interactive() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
-fn ask(prompt: &str) -> Option<String> {
+pub(crate) fn ask(prompt: &str) -> Option<String> {
     eprint!("{prompt}");
     let _ = std::io::stderr().flush();
     let mut line = String::new();
@@ -91,7 +91,7 @@ fn ask(prompt: &str) -> Option<String> {
     Some(line.trim().to_owned())
 }
 
-fn confirmed(prompt: &str) -> bool {
+pub(crate) fn confirmed(prompt: &str) -> bool {
     ask(prompt).is_some_and(|a| matches!(a.to_lowercase().as_str(), "y" | "yes" | "e" | "evet"))
 }
 
@@ -140,6 +140,12 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
     {
         return daemon_stop(&paths, m, yes).await;
     }
+    // Team commands talk to the relay only; they need no local service.
+    let command = match command {
+        Command::Teams { json } => return crate::team::list(&paths, m, json).await,
+        Command::Team { action } => return crate::team::run(&paths, m, action).await,
+        other => other,
+    };
     let mut conn = client::connect_or_start(&paths, program)
         .await
         .map_err(|e| connect_failure(m, &paths, e))?;
@@ -197,7 +203,7 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
             ..
         } => devices_remove(&mut conn, &paths, m, &device, yes).await,
         Command::Status { json } => status(&mut conn, &paths, m, json).await,
-        Command::Daemon { .. } => Ok(()),
+        Command::Daemon { .. } | Command::Teams { .. } | Command::Team { .. } => Ok(()),
     }
 }
 
@@ -386,7 +392,7 @@ async fn ask_agent(
     Ok(())
 }
 
-fn print_json(value: &impl serde::Serialize, m: &Messages) -> Outcome {
+pub(crate) fn print_json(value: &impl serde::Serialize, m: &Messages) -> Outcome {
     let text = serde_json::to_string_pretty(value).map_err(|e| unexpected(m, e))?;
     println!("{text}");
     Ok(())
@@ -670,7 +676,7 @@ async fn workspace_list(conn: &mut Connection, m: &Messages, json: bool) -> Outc
 
 /// The logged-in account and its credential; a usage error that names `weavr login` otherwise
 /// (`identity-1` §3.3).
-fn logged_in(paths: &StatePaths, m: &Messages) -> Result<(Account, String), Failure> {
+pub(crate) fn logged_in(paths: &StatePaths, m: &Messages) -> Result<(Account, String), Failure> {
     let Some(account) = account::load(paths) else {
         return Err(failure(EXIT_USAGE, m.get("error.login_needed")));
     };
@@ -680,7 +686,7 @@ fn logged_in(paths: &StatePaths, m: &Messages) -> Result<(Account, String), Fail
     }
 }
 
-fn remote_failure(m: &Messages, server: &str, e: RemoteError) -> Failure {
+pub(crate) fn remote_failure(m: &Messages, server: &str, e: RemoteError) -> Failure {
     match e {
         RemoteError::Unauthorized => failure(EXIT_REFUSED, m.get("error.device_removed")),
         RemoteError::Unreachable(detail) => failure(
@@ -717,7 +723,7 @@ fn browser_url(url: &str) -> Option<&str> {
 }
 
 /// Text from the relay without control characters, so it cannot steer the terminal.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
@@ -738,7 +744,7 @@ fn open_browser(url: &str) {
         .spawn();
 }
 
-fn text_field(value: &serde_json::Value, key: &str) -> String {
+pub(crate) fn text_field(value: &serde_json::Value, key: &str) -> String {
     value
         .get(key)
         .and_then(|v| v.as_str())
@@ -822,6 +828,7 @@ async fn login(
         login: text_field(&done, "login"),
         device_id: text_field(&done, "device_id"),
         device_name: name,
+        team: None,
     };
     account::store_credential(&new, &text_field(&done, "credential"))
         .map_err(|e| unexpected(m, e))?;

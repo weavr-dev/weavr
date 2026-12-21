@@ -14,6 +14,7 @@ pub mod output;
 pub mod paths;
 mod platform;
 mod remote;
+mod team;
 pub mod tui;
 
 use std::path::PathBuf;
@@ -87,6 +88,16 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Your teams; the active one is marked (needs an account).
+    Teams {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a team, invite people and manage members (needs an account).
+    Team {
+        #[command(subcommand)]
+        action: TeamAction,
+    },
     /// Login and relay link state.
     Status {
         #[arg(long)]
@@ -133,6 +144,98 @@ pub enum DevicesAction {
         device: String,
         #[arg(long)]
         yes: bool,
+    },
+}
+
+/// Team commands act on the active team unless `--team` names another.
+#[derive(Debug, Subcommand)]
+pub enum TeamAction {
+    /// Create a team; you become its owner.
+    Create {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Make a team the one commands act on.
+    Use { team: String },
+    /// The team's members and their roles.
+    Members {
+        #[arg(long)]
+        team: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Invite someone (@login) or, with --open, whoever has the code first.
+    Invite {
+        login: Option<String>,
+        #[arg(long)]
+        open: bool,
+        /// How long the invite is valid, for example 24h or 7d.
+        #[arg(long)]
+        expires: Option<String>,
+        #[arg(long)]
+        team: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Invites not used yet.
+    Invites {
+        #[arg(long)]
+        team: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cancel an invite that was not used yet.
+    Uninvite {
+        invite: String,
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Join a team with an invite code or link.
+    Join { code: String },
+    /// Change a member's role: admin or member.
+    Role {
+        login: String,
+        role: String,
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Remove a member from the team.
+    Remove {
+        login: String,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Leave the team.
+    Leave {
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Hand ownership to another member; you stay on as admin.
+    Transfer {
+        login: String,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Give the team a new name.
+    Rename {
+        name: String,
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Delete the team for everyone; asks you to type its name.
+    Delete {
+        /// The team's name, to confirm without a prompt.
+        #[arg(long)]
+        confirm: Option<String>,
+        #[arg(long)]
+        team: Option<String>,
     },
 }
 
