@@ -186,6 +186,7 @@ fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messag
         &app.notice,
     ) {
         (Some(s), _) => messages.fmt("tui.confirm_terminate", &[("alias", &s.alias)]),
+        (None, _) if app.prefix_armed() => messages.get("tui.prefix_armed"),
         (None, Some(Notice::Copied(count))) => {
             messages.fmt("tui.copied", &[("count", &count.to_string())])
         }
@@ -347,7 +348,7 @@ mod tests {
     fn restored_empty_pane_says_session_not_running() {
         let app = App::new(PathBuf::from("C:/proje"), Layout::new(None), Vec::new());
         assert!(
-            screen_text(&app).contains("Press Enter to start a shell"),
+            screen_text(&app).contains("Press Enter or click to start a shell"),
             "{}",
             screen_text(&app)
         );
@@ -538,5 +539,19 @@ mod tests {
         let text = screen_text(&app);
         assert!(text.contains("Drag a border"), "{text}");
         assert!(text.contains("Shift+drag"), "{text}");
+    }
+
+    #[test]
+    fn status_bar_says_when_ctrl_b_waits_for_a_command() {
+        let mut app = labeled_app();
+        app.on_keys(b"\x02", WHOLE);
+        let text = screen_text(&app);
+        assert!(
+            text.lines()
+                .last()
+                .unwrap()
+                .contains("Ctrl+B: press a command key"),
+            "{text}"
+        );
     }
 }

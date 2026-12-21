@@ -73,6 +73,11 @@ enum Escape {
 }
 
 impl KeyParser {
+    /// Whether the prefix key was pressed and a command key is awaited.
+    pub fn armed(&self) -> bool {
+        self.armed
+    }
+
     fn escape_step(&mut self, byte: u8) -> Escape {
         let fits = match self.escape.len() {
             1 => byte == b'[',

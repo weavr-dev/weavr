@@ -29,7 +29,7 @@
   "workspaces.header": "YOL\tSEKME\tÇALIŞAN\tGÜNCELLENME",
   "tui.empty_workspace": "Bu çalışma alanında sekme yok. Açmak için Ctrl+B c.",
   "tui.pane_exited": "sona erdi (çıkış kodu {code})",
-  "tui.pane_empty": "Oturum çalışmıyor. Kabuk başlatmak için Enter.",
+  "tui.pane_empty": "Oturum çalışmıyor. Kabuk başlatmak için Enter'a bas ya da tıkla.",
   "tui.status": "{workspace} · {running} çalışıyor · Ctrl+B ? kısayollar",
   "tui.banner_lost": "Yerel servis yeniden başladı. Kaybolan oturumlar: {aliases}",
   "tui.confirm_terminate": "{alias} sonlandırılsın mı? Süreci duracak. [e/H]",
@@ -60,5 +60,6 @@
   "tui.help.mouse_click": "Fare: yazmak için panele, açmak için soldaki sekmeye tıkla",
   "tui.help.mouse_buttons": "[|] yan yana böl   [-] alt alta böl   [x] paneli kapat",
   "tui.help.mouse_drag": "Boyutlandırmak için kenarlığı, seçip kopyalamak için panel içini sürükle",
-  "tui.help.mouse_wheel": "Tekerlek panelin geçmişini kaydırır; Shift+sürükle terminalin kendi seçimidir"
+  "tui.help.mouse_wheel": "Tekerlek panelin geçmişini kaydırır; Shift+sürükle terminalin kendi seçimidir",
+  "tui.prefix_armed": "Ctrl+B: bir komut tuşuna bas (? listeler, yeniden Ctrl+B oturuma gönderir)"
 }

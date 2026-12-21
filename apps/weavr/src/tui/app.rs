@@ -458,6 +458,11 @@ impl App {
         }
     }
 
+    /// Whether `Ctrl+B` was pressed and the next key is read as a command.
+    pub fn prefix_armed(&self) -> bool {
+        self.keys.armed()
+    }
+
     /// The sidebar text of tab `index`: its number and the session it shows (F-10).
     pub fn tab_label(&self, index: usize) -> String {
         let Some(tab) = self.layout.tabs.get(index) else {
@@ -577,6 +582,10 @@ impl App {
             self.focus(pane);
         }
         let Some(session) = self.session_in(pane).cloned() else {
+            // An empty pane (for example after a restart) starts its shell on a click.
+            if button == MouseButton::Left {
+                effects.push(Effect::StartShell { pane });
+            }
             return;
         };
         if self.wants_mouse(&session) {
@@ -1199,5 +1208,22 @@ mod tests {
         let (mut app, left, _) = split_app();
         app.layout.tabs[0].focus = left;
         assert_eq!(app.tab_label(0), "1 api");
+    }
+
+    #[test]
+    fn click_in_an_empty_pane_starts_a_shell_there() {
+        let (mut app, _, right) = split_app();
+        let effects = click(&mut app, 80, 10);
+        assert_eq!(effects, vec![Effect::StartShell { pane: right }]);
+    }
+
+    #[test]
+    fn prefix_key_is_shown_as_waiting_for_a_command() {
+        let (mut app, _, _) = split_app();
+        assert!(!app.prefix_armed());
+        app.on_keys(b"\x02", AREA);
+        assert!(app.prefix_armed());
+        app.on_keys(b"?", AREA);
+        assert!(!app.prefix_armed() && app.help);
     }
 }
