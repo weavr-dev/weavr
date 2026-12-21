@@ -57,11 +57,12 @@
   "tui.button.close": "[x]",
   "tui.copied": "Copied {count} characters.",
   "tui.scrolled": "history: {lines} lines up",
-  "tui.help.mouse_click": "Mouse: click a pane to type in it; click a tab on the left to open it",
-  "tui.help.mouse_buttons": "[|] split side by side   [-] split stacked   [x] close the pane",
-  "tui.help.mouse_drag": "Drag a border to resize; drag in a pane to select and copy (double click: word, triple: line)",
-  "tui.help.mouse_wheel": "Wheel scrolls a pane's history; Shift+drag uses the terminal's own selection",
+  "tui.help.mouse_click": "Click a pane to type in it; click a tab to open it",
+  "tui.help.mouse_buttons": "[|] side by side   [-] stacked   [x] close the pane",
+  "tui.help.mouse_drag": "Drag a border to resize; drag in a pane to copy",
+  "tui.help.mouse_wheel": "Wheel scrolls history; Shift+drag: terminal's selection",
   "tui.prefix_armed": "Ctrl+B: press a command key (? lists them, Ctrl+B again sends Ctrl+B)",
-  "tui.help.mouse_right": "Right click pastes into the pane; with a selection it copies",
-  "tui.background": "Background:"
+  "tui.help.mouse_right": "Right click pastes; with a selection it copies",
+  "tui.background": "Background:",
+  "tui.help.mouse_double": "Double click copies a word, triple click a line"
 }

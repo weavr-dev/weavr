@@ -13,7 +13,10 @@ use super::hits;
 use super::pane_widget::draw_screen;
 use crate::messages::Messages;
 
-const HELP_KEYS: [&str; 18] = [
+/// Widest the shortcut list gets, border included.
+const HELP_WIDTH: u16 = 64;
+
+const HELP_KEYS: [&str; 19] = [
     "tui.help.detach",
     "tui.help.split_side",
     "tui.help.split_stacked",
@@ -28,6 +31,7 @@ const HELP_KEYS: [&str; 18] = [
     "tui.help.mouse_click",
     "tui.help.mouse_buttons",
     "tui.help.mouse_drag",
+    "tui.help.mouse_double",
     "tui.help.mouse_right",
     "tui.help.mouse_wheel",
     "",
@@ -264,7 +268,7 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
             })
         })
         .collect();
-    let width = area.width.saturating_sub(4).min(64);
+    let width = area.width.saturating_sub(4).min(HELP_WIDTH);
     let height = area
         .height
         .saturating_sub(2)
@@ -551,9 +555,14 @@ mod tests {
         let mut app = labeled_app();
         app.help = true;
         let text = screen_text(&app);
-        assert!(text.contains("Drag a border"), "{text}");
-        assert!(text.contains("Shift+drag"), "{text}");
-        assert!(text.contains("Right click pastes"), "{text}");
+        for line in [
+            "Drag a border",
+            "Double click",
+            "Right click pastes",
+            "Shift+drag",
+        ] {
+            assert!(text.contains(line), "missing {line}:\n{text}");
+        }
     }
 
     #[test]
@@ -582,5 +591,20 @@ mod tests {
         let sidebar: Vec<String> = text.lines().map(|l| l.chars().take(21).collect()).collect();
         assert!(sidebar[3].contains("Background"), "{text}");
         assert!(sidebar[4].contains("api"), "{text}");
+    }
+
+    #[test]
+    fn every_help_line_fits_the_shortcut_box_in_both_languages() {
+        for lang in ["en", "tr"] {
+            let messages = Messages::for_language(lang);
+            for key in HELP_KEYS.iter().filter(|k| !k.is_empty()) {
+                let text = messages.get(key);
+                let width = Line::from(text.as_str()).width();
+                assert!(
+                    width <= usize::from(HELP_WIDTH - 2),
+                    "{lang} {key} is {width} wide: {text}"
+                );
+            }
+        }
     }
 }

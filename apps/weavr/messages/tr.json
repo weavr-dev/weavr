@@ -57,11 +57,12 @@
   "tui.button.close": "[x]",
   "tui.copied": "{count} karakter kopyalandı.",
   "tui.scrolled": "geçmiş: {lines} satır yukarıda",
-  "tui.help.mouse_click": "Fare: yazmak için panele, açmak için soldaki sekmeye tıkla",
+  "tui.help.mouse_click": "Yazmak için panele, açmak için sekmeye tıkla",
   "tui.help.mouse_buttons": "[|] yan yana böl   [-] alt alta böl   [x] paneli kapat",
-  "tui.help.mouse_drag": "Boyut için kenarlığı, kopyalamak için panel içini sürükle (çift tık: sözcük, üçlü: satır)",
-  "tui.help.mouse_wheel": "Tekerlek panelin geçmişini kaydırır; Shift+sürükle terminalin kendi seçimidir",
+  "tui.help.mouse_drag": "Kenarlığı sürükle: boyut; panelde sürükle: kopyala",
+  "tui.help.mouse_wheel": "Tekerlek geçmişi kaydırır; Shift+sürükle: terminal seçimi",
   "tui.prefix_armed": "Ctrl+B: bir komut tuşuna bas (? listeler, yeniden Ctrl+B oturuma gönderir)",
-  "tui.help.mouse_right": "Sağ tık panele yapıştırır; seçim varsa kopyalar",
-  "tui.background": "Arka planda:"
+  "tui.help.mouse_right": "Sağ tık yapıştırır; seçim varsa kopyalar",
+  "tui.background": "Arka planda:",
+  "tui.help.mouse_double": "Çift tık sözcüğü, üçlü tık satırı kopyalar"
 }
