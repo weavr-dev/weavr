@@ -383,6 +383,14 @@ fn sessions_started_elsewhere_in_the_folder_are_listed_as_background() {
         "only this folder's sessions:\n{}",
         screen()
     );
+    // Sidebar rows: tab (1), new tab (2), heading (3), the background session (4).
+    view.write_input(&click_at(4, 4)).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(15), || screen().contains("2 running")
+            && screen().contains(" cli-oturumu ")),
+        "the session opens in a pane:\n{}",
+        screen()
+    );
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
@@ -421,6 +429,41 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
         wait_until(Duration::from_secs(10), || screen().contains("satir-2 ")),
         "the oldest lines are in the reopened pane's history:\n{}",
         screen()
+    );
+    // Scrolled back so that history and screen meet inside the pane: the numbered lines
+    // must follow each other with no blank row between them.
+    for _ in 0..25 {
+        again.write_input(b"\x1b[<65;60;15M").unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    again
+        .write_input(b"\x1b[<64;60;15M\x1b[<64;60;15M\x1b[<64;60;15M")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let chars: Vec<char> = screen().chars().filter(|c| *c != '\n').collect();
+    let pane: Vec<String> = chars
+        .chunks(120)
+        .map(|row| {
+            row.iter()
+                .skip(23)
+                .take(90)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .collect();
+    let numbered: Vec<usize> = pane
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("satir-"))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(numbered.len() > 3, "{pane:#?}");
+    let (first, last) = (numbered[0], *numbered.last().unwrap());
+    assert_eq!(
+        last - first + 1,
+        numbered.len(),
+        "a gap between history and screen:\n{pane:#?}"
     );
     again.write_input(b"\x02d").unwrap();
     assert!(again.wait_exit(Duration::from_secs(10)).is_some());

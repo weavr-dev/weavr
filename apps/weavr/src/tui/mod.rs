@@ -20,7 +20,7 @@ use weavr_session::{PaneNode, SessionId, SessionState};
 
 use crate::attach::terminal::{self, RawTerminal};
 use crate::commands::{Outcome, interactive, unexpected};
-use crate::ipc::{self, AttachEvent, AttachWriter, Connection, Request, Response, SessionView};
+use crate::ipc::{self, AttachEvent, AttachWriter, Connection, Request, Response};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
 use app::{App, Effect};
@@ -80,12 +80,18 @@ pub(crate) async fn run(
     app.labels = hits::Labels::from_messages(m);
     let (events_tx, events) = mpsc::channel(1024);
     let mut writers = HashMap::new();
+    // Each view attaches at its pane's size, so the snapshot it gets replays without gaps.
+    let whole = Rect::new(0, 0, cols, rows);
     for session in &sessions {
+        let size = SessionId::parse(&session.id)
+            .ok()
+            .and_then(|id| app.view_size(&id, whole))
+            .unwrap_or((cols, rows));
         open_view(
             &mut app,
             paths,
-            session,
-            (cols, rows),
+            (&session.id, &session.alias),
+            size,
             &events_tx,
             &mut writers,
         )
@@ -100,15 +106,9 @@ pub(crate) async fn run(
                 && weavr_session::workspace_key(&s.workspace) == here
                 && !sessions.iter().any(|shown| shown.id == s.id)
         }) {
-            open_view(
-                &mut app,
-                paths,
-                session,
-                (cols, rows),
-                &events_tx,
-                &mut writers,
-            )
-            .await;
+            if let Ok(id) = SessionId::parse(&session.id) {
+                app.add_unattached(id, session.alias.clone());
+            }
         }
     }
     let result = {
@@ -162,21 +162,22 @@ fn count_panes(node: &PaneNode) -> usize {
 async fn open_view(
     app: &mut App,
     paths: &StatePaths,
-    session: &SessionView,
+    session: (&str, &str),
     (cols, rows): (u16, u16),
     events: &Events,
     writers: &mut HashMap<SessionId, AttachWriter>,
 ) {
-    let Ok(id) = SessionId::parse(&session.id) else {
+    let (session_id, alias) = session;
+    let Ok(id) = SessionId::parse(session_id) else {
         return;
     };
     if !app.sessions.contains_key(&id) {
-        app.add_session(id.clone(), session.alias.clone(), cols, rows);
+        app.add_session(id.clone(), alias.to_owned(), cols, rows);
     }
     let Ok(conn) = ipc::connect(paths).await else {
         return;
     };
-    let Ok(attached) = conn.attach(&session.id, cols, rows).await else {
+    let Ok(attached) = conn.attach(session_id, cols, rows).await else {
         return;
     };
     let (_, mut reader, writer) = attached.into_split();
@@ -312,7 +313,15 @@ async fn apply(
                     && let Ok(id) = SessionId::parse(&session.id)
                 {
                     app.assign(pane, id, session.alias.clone(), cols, rows);
-                    open_view(app, paths, &session, (cols, rows), events, writers).await;
+                    open_view(
+                        app,
+                        paths,
+                        (&session.id, &session.alias),
+                        (cols, rows),
+                        events,
+                        writers,
+                    )
+                    .await;
                     save(app, conn).await.map_err(io)?;
                 }
             }
@@ -324,6 +333,14 @@ async fn apply(
                 .map_err(io)?;
             }
             Effect::SaveLayout => save(app, conn).await.map_err(io)?,
+            Effect::Attach { session, alias } => {
+                let (cols, rows) = terminal::size();
+                let size = app
+                    .view_size(&session, Rect::new(0, 0, cols, rows))
+                    .unwrap_or((cols, rows));
+                let id = session.to_string();
+                open_view(app, paths, (&id, &alias), size, events, writers).await;
+            }
             Effect::Paste { session } => {
                 let text = tokio::task::spawn_blocking(clipboard::paste).await;
                 if let Ok(Ok(text)) = text

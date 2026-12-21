@@ -66,6 +66,11 @@ pub enum Effect {
     Paste {
         session: SessionId,
     },
+    /// Open a view on a session that was listed but not attached, now shown in a pane.
+    Attach {
+        session: SessionId,
+        alias: String,
+    },
     Quit,
 }
 
@@ -143,6 +148,9 @@ pub struct App {
     event_time: std::time::Instant,
     /// When the escape sequence waiting in the key parser started waiting.
     escape_since: Option<std::time::Instant>,
+    /// Running sessions of this folder started elsewhere: listed, but attached (and so
+    /// resized) only when brought into a pane.
+    unattached: Vec<(SessionId, String)>,
 }
 
 pub(crate) fn nonzero(n: u16) -> NonZeroU16 {
@@ -344,6 +352,7 @@ impl App {
             clicks: None,
             event_time: std::time::Instant::now(),
             escape_since: None,
+            unattached: Vec::new(),
         }
     }
 
@@ -636,6 +645,12 @@ impl App {
             .iter()
             .filter(|(id, s)| s.ended.is_none() && !shown.contains(id))
             .map(|(id, s)| (&s.alias, id))
+            .chain(
+                self.unattached
+                    .iter()
+                    .filter(|(id, _)| !shown.contains(&id))
+                    .map(|(id, alias)| (alias, id)),
+            )
             .collect();
         hidden.sort_by(|a, b| {
             a.0.cmp(b.0)
@@ -656,9 +671,49 @@ impl App {
                 self.layout.new_tab(&name)
             }
         };
-        self.layout.assign(pane, id);
+        self.layout.assign(pane, id.clone());
         self.focus(pane);
         effects.push(Effect::SaveLayout);
+        if let Some(at) = self.unattached.iter().position(|(other, _)| *other == id) {
+            let (session, alias) = self.unattached.remove(at);
+            effects.push(Effect::Attach { session, alias });
+        }
+    }
+
+    /// The name of a session this view knows, attached or only listed.
+    pub fn alias_of(&self, id: &SessionId) -> Option<&str> {
+        self.sessions.get(id).map(|s| s.alias.as_str()).or_else(|| {
+            self.unattached
+                .iter()
+                .find(|(other, _)| other == id)
+                .map(|(_, alias)| alias.as_str())
+        })
+    }
+
+    /// Lists a running session of this folder that no pane shows, without attaching to it.
+    pub fn add_unattached(&mut self, id: SessionId, alias: String) {
+        if !self.sessions.contains_key(&id) && !self.unattached.iter().any(|(o, _)| *o == id) {
+            self.unattached.push((id, alias));
+        }
+    }
+
+    /// The size the pane showing `id` (in any tab) gives it, remembered as already fitted:
+    /// a view attached at this size replays the session's snapshot exactly.
+    pub fn view_size(&mut self, id: &SessionId, area: Rect) -> Option<(u16, u16)> {
+        let panes = panes_area(area, !self.lost.is_empty());
+        let size = self.layout.tabs.iter().find_map(|tab| {
+            pane_rects(tab, model_rect(panes))
+                .into_iter()
+                .find(|(pane, _)| leaf_session(&tab.root, *pane) == Some(Some(id)))
+                .map(|(_, r)| {
+                    (
+                        r.width.saturating_sub(2).max(1),
+                        r.height.saturating_sub(2).max(1),
+                    )
+                })
+        })?;
+        self.sizes.insert(id.clone(), size);
+        Some(size)
     }
 
     /// Where the sidebar is, if the terminal is wide enough to show it.
@@ -1928,5 +1983,57 @@ mod tests {
             Some(vec![0x1b, b'[', b'M', 32, 34, 34]),
             "X10 reports no modifiers"
         );
+    }
+
+    #[test]
+    fn a_session_is_attached_at_the_size_of_its_pane_in_any_tab() {
+        let (mut app, _, _) = split_app();
+        // The left pane (22,0,39,29) shows 37x27 inside its border.
+        assert_eq!(app.view_size(&sid('a'), AREA), Some((37, 27)));
+        let tab = app.layout.new_tab("2");
+        app.layout.assign(tab, sid('b'));
+        app.layout.active_tab = 0;
+        assert_eq!(
+            app.view_size(&sid('b'), AREA),
+            Some((76, 27)),
+            "a pane in another tab"
+        );
+        assert!(
+            app.fit_sessions(AREA)
+                .iter()
+                .all(|e| !matches!(e, Effect::Resize { session, .. } if *session == sid('a'))),
+            "no second resize for a session attached at its pane size"
+        );
+    }
+
+    #[test]
+    fn sessions_from_elsewhere_are_listed_but_attached_only_when_brought_back() {
+        let (mut app, _, _) = split_app();
+        app.add_unattached(sid('c'), "disari".into());
+        assert_eq!(app.hidden_sessions(), vec![sid('c')]);
+        assert!(
+            !app.sessions.contains_key(&sid('c')),
+            "not attached, so not resized"
+        );
+        assert_eq!(
+            app.alias_of(&sid('c')),
+            Some("disari"),
+            "its name is known for the list"
+        );
+        let sidebar = app.sidebar_area(AREA).unwrap();
+        let (rect, _) = super::super::hits::sidebar_targets(sidebar, 1, 1)
+            .into_iter()
+            .last()
+            .unwrap();
+        let effects = click(&mut app, rect.x + 1, rect.y);
+        assert!(
+            effects.contains(&Effect::Attach {
+                session: sid('c'),
+                alias: "disari".into()
+            }),
+            "{effects:?}"
+        );
+        assert!(app.hidden_sessions().is_empty());
+        assert_eq!(app.session_in(app.focused_pane().unwrap()), Some(&sid('c')));
     }
 }

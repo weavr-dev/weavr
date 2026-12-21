@@ -111,8 +111,8 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
             Style::default().fg(Color::DarkGray),
         ));
         for id in hidden {
-            if let Some(s) = app.sessions.get(&id) {
-                lines.push(Line::from(format!(" · {}", s.alias)));
+            if let Some(alias) = app.alias_of(&id) {
+                lines.push(Line::from(format!(" · {alias}")));
             }
         }
     }
