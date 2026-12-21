@@ -78,6 +78,22 @@ impl KeyParser {
         self.armed
     }
 
+    /// Whether an escape sequence outside the prefix waits for more bytes. A read can end
+    /// anywhere in a mouse report, so `ESC` and `ESC [` wait too; the caller flushes them
+    /// when nothing follows within a moment (a lone Esc key).
+    pub fn has_pending(&self) -> bool {
+        !self.escape.is_empty()
+    }
+
+    /// The bytes of a waiting escape sequence, for the session.
+    pub fn flush_pending(&mut self) -> Vec<KeyInput> {
+        if self.escape.is_empty() {
+            Vec::new()
+        } else {
+            vec![KeyInput::Forward(std::mem::take(&mut self.escape))]
+        }
+    }
+
     fn escape_step(&mut self, byte: u8) -> Escape {
         let fits = match self.escape.len() {
             1 => byte == b'[',
@@ -170,11 +186,6 @@ impl KeyParser {
                     }
                 }
             }
-        }
-        // A lone Esc (or Esc [) must reach the session now, not with the next key (F-2).
-        // Only a started mouse report (`ESC [ <`, which no key produces) waits for more bytes.
-        if self.escape.len() <= 2 {
-            forward.append(&mut self.escape);
         }
         if !forward.is_empty() {
             out.push(KeyInput::Forward(forward));
@@ -414,9 +425,12 @@ mod tests {
     }
 
     #[test]
-    fn lone_escape_and_other_sequences_are_forwarded_at_once() {
+    fn lone_escape_waits_until_flushed_and_other_sequences_go_at_once() {
         let mut p = KeyParser::default();
-        assert_eq!(feed(&mut p, b"\x1b"), vec![KeyInput::Forward(vec![ESC])]);
+        assert_eq!(feed(&mut p, b"\x1b"), vec![]);
+        assert!(p.has_pending());
+        assert_eq!(p.flush_pending(), vec![KeyInput::Forward(vec![ESC])]);
+        assert!(!p.has_pending());
         assert_eq!(
             feed(&mut p, b"\x1b[A"),
             vec![KeyInput::Forward(b"\x1b[A".to_vec())]
@@ -438,5 +452,24 @@ mod tests {
             feed(&mut p, b"\x02\x1b[<0;3;3M"),
             vec![mouse(MouseKind::Press(MouseButton::Left), 2, 2)]
         );
+    }
+
+    #[test]
+    fn mouse_report_split_right_after_escape_or_bracket_stays_a_mouse_event() {
+        let mut p = KeyParser::default();
+        assert_eq!(
+            feed(&mut p, b"a\x1b"),
+            vec![KeyInput::Forward(b"a".to_vec())]
+        );
+        assert_eq!(
+            feed(&mut p, b"[<35;40;12M"),
+            vec![mouse(MouseKind::Drag(MouseButton::None), 39, 11)]
+        );
+        assert_eq!(feed(&mut p, b"\x1b["), vec![]);
+        assert_eq!(
+            feed(&mut p, b"<0;1;1M"),
+            vec![mouse(MouseKind::Press(MouseButton::Left), 0, 0)]
+        );
+        assert!(!p.has_pending());
     }
 }

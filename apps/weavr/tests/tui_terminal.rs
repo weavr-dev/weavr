@@ -181,3 +181,91 @@ fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
     );
     assert_eq!(home.sessions_json().len(), 3, "the sessions keep running");
 }
+
+fn read_clipboard() -> String {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw",
+        ])
+        .creation_flags(0x0800_0000)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .trim_end_matches(['\r', '\n'])
+        .to_owned()
+}
+
+/// The founder's report: selecting in one pane also selected the next one. Writes the real
+/// clipboard, so it runs only on request (`-- --ignored`); the previous text is put back.
+#[test]
+#[ignore = "changes the user's clipboard"]
+fn dragging_across_panes_copies_only_the_pane_where_it_started() {
+    let home = TestHome::new();
+    let work = home.path().join("secim");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"\x02%").unwrap();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("2 running")));
+    std::thread::sleep(Duration::from_secs(1));
+    // Left pane (22,0,49,31): click inside it, then type there.
+    view.write_input(&click_at(40, 15)).unwrap();
+    view.write_input(b"echo SOLPANEL-METNI\r").unwrap();
+    // Every row of the interface is full, so the screen text has no line breaks: cut it
+    // into rows of the terminal's 120 columns.
+    let row_of_output = || {
+        let chars: Vec<char> = screen().chars().filter(|c| *c != '\n').collect();
+        chars.chunks(120).position(|row| {
+            row.iter()
+                .skip(23)
+                .collect::<String>()
+                .starts_with("SOLPANEL-METNI ")
+        })
+    };
+    assert!(
+        wait_until(Duration::from_secs(15), || row_of_output().is_some()),
+        "{}",
+        screen()
+    );
+    view.write_input(b"\x02%").unwrap(); // something different in the right pane's neighbourhood
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("3 running")));
+    std::thread::sleep(Duration::from_secs(1));
+    let row = u16::try_from(row_of_output().unwrap()).unwrap();
+
+    let before = read_clipboard();
+    let drag = format!(
+        "\x1b[<0;24;{r}M\x1b[<32;60;{r}M\x1b[<32;110;{r}M\x1b[<0;110;{r}m",
+        r = row + 1
+    );
+    view.write_input(drag.as_bytes()).unwrap();
+    let copied = wait_until(Duration::from_secs(10), || {
+        screen().contains("Copied 14 characters.")
+    });
+    if !copied {
+        let chars: Vec<char> = screen().chars().filter(|c| *c != '\n').collect();
+        for (i, r) in chars.chunks(120).enumerate() {
+            eprintln!("DBG {i:02} {}", r.iter().collect::<String>());
+        }
+        eprintln!("DBG row={row} clipboard={:?}", read_clipboard());
+    }
+    let clipboard = read_clipboard();
+    use std::io::Write;
+    let mut restore = std::process::Command::new("clip.exe")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let units: Vec<u8> = before.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    restore.stdin.take().unwrap().write_all(&units).unwrap();
+    restore.wait().unwrap();
+    view.write_input(b"\x02d").unwrap();
+    let _ = view.wait_exit(Duration::from_secs(10));
+
+    assert!(copied, "{}", screen());
+    assert_eq!(clipboard, "SOLPANEL-METNI");
+}

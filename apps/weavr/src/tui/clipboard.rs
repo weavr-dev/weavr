@@ -42,29 +42,50 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// Reads UTF-8 text from standard input and puts it on the clipboard exactly as given.
 #[cfg(windows)]
-pub fn copy(text: &str) -> io::Result<()> {
+const SET_CLIPBOARD: &str = "[Console]::InputEncoding=[Text.Encoding]::UTF8; \
+     Set-Clipboard -Value ([Console]::In.ReadToEnd())";
+
+/// Runs `program` with `args`, writes `input` to it and waits for it to succeed.
+#[cfg(windows)]
+fn feed(program: &str, args: &[&str], input: &[u8]) -> io::Result<()> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    /// No console window flashes up for `clip.exe`.
+    /// No console window flashes up.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut child = Command::new("clip.exe")
+    let mut child = Command::new(program)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(&utf16(text))?;
+        stdin.write_all(input)?;
     }
     let status = child.wait()?;
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!("clip.exe exited with {status}")))
+        Err(io::Error::other(format!("{program} exited with {status}")))
     }
+}
+
+/// PowerShell's `Set-Clipboard` with UTF-8 input keeps every text exactly. `clip.exe` guesses
+/// the encoding of text without a byte-order mark (Chinese-only text comes out garbled) and
+/// keeps a byte-order mark as a character, so it is only the fallback where PowerShell is
+/// not available.
+#[cfg(windows)]
+pub fn copy(text: &str) -> io::Result<()> {
+    feed(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Command", SET_CLIPBOARD],
+        text.as_bytes(),
+    )
+    .or_else(|_| feed("clip.exe", &[], &utf16(text)))
 }
 
 #[cfg(not(windows))]
@@ -113,7 +134,15 @@ mod tests {
             String::from_utf8(out.stdout).unwrap()
         };
         let before = read();
-        let texts = ["çğüşöı İ\nikinci satır", "x", "ab", "İ"];
+        let texts = [
+            "çğüşöı İ\nikinci satır",
+            "x",
+            "ab",
+            "İ",
+            "┌──┐\n└──┘",
+            "中文测试",
+            "🙂 tamam ✅",
+        ];
         let mut got = Vec::new();
         for text in texts {
             let copied = copy(text);

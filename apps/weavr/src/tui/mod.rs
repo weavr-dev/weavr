@@ -27,6 +27,8 @@ use app::{App, Effect};
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
+/// How long a lone Esc waits to be told apart from the start of a split mouse report.
+const ESCAPE_WAIT: Duration = Duration::from_millis(30);
 /// Mouse reports for presses, releases and drags, in the SGR encoding (session-3 F-1).
 const MOUSE_ON: &[u8] = b"\x1b[?1002h\x1b[?1006h";
 const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1002l";
@@ -228,6 +230,12 @@ async fn event_loop(
             pressed = keys.recv() => {
                 let Some(bytes) = pressed else { return Ok(()) };
                 let effects = app.on_keys(&bytes, area);
+                if apply(app, conn, paths, effects, &events_tx, writers).await? {
+                    return Ok(());
+                }
+            }
+            () = tokio::time::sleep(ESCAPE_WAIT), if app.pending_input() => {
+                let effects = app.on_idle(area);
                 if apply(app, conn, paths, effects, &events_tx, writers).await? {
                     return Ok(());
                 }

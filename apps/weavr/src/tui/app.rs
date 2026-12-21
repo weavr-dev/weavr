@@ -458,6 +458,21 @@ impl App {
         }
     }
 
+    /// Whether typed bytes wait to be told apart from a mouse report (see `on_idle`).
+    pub fn pending_input(&self) -> bool {
+        self.keys.has_pending()
+    }
+
+    /// Called when no input followed a waiting escape sequence: it was a key, send it on.
+    pub fn on_idle(&mut self, area: Rect) -> Vec<Effect> {
+        let inputs = self.keys.flush_pending();
+        if inputs.is_empty() {
+            Vec::new()
+        } else {
+            self.on_typed(&inputs, area)
+        }
+    }
+
     /// Whether `Ctrl+B` was pressed and the next key is read as a command.
     pub fn prefix_armed(&self) -> bool {
         self.keys.armed()
@@ -592,7 +607,7 @@ impl App {
             self.forward(&session, inner, event, effects);
             self.drag = Some(Drag::Program { session, inner });
         } else if button == MouseButton::Left
-            && self.running(&session).is_some()
+            && self.sessions.contains_key(&session)
             && hits::contains(inner, col, row)
         {
             let at = (row - inner.y, col - inner.x);
@@ -679,7 +694,10 @@ impl App {
         }
         let session = self.sessions.get(&selection.session)?;
         let ((r1, c1), (r2, c2)) = selection.ordered();
-        Some(session.parser.screen().contents_between(r1, c1, r2, c2 + 1))
+        let text = session.parser.screen().contents_between(r1, c1, r2, c2 + 1);
+        // Like terminals do, spaces at line ends are not copied (programs often paint them).
+        let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches(' ')).collect();
+        Some(lines.join("\n").trim_end_matches('\n').to_owned())
     }
 
     fn on_wheel(&mut self, event: MouseEvent, area: Rect, effects: &mut Vec<Effect>) {
@@ -747,6 +765,10 @@ impl App {
 
     /// Fits each visible session to its pane (inside the border); returns the resizes to send.
     pub fn fit_sessions(&mut self, area: Rect) -> Vec<Effect> {
+        // While a border is dragged, sessions are fitted once on release, not on every step.
+        if matches!(self.drag, Some(Drag::Border(_))) {
+            return Vec::new();
+        }
         let Some(tab) = self.layout.active() else {
             return Vec::new();
         };
@@ -1225,5 +1247,77 @@ mod tests {
         assert!(app.prefix_armed());
         app.on_keys(b"?", AREA);
         assert!(!app.prefix_armed() && app.help);
+    }
+
+    #[test]
+    fn a_lone_escape_reaches_the_session_when_flushed() {
+        let (mut app, left, _) = split_app();
+        app.layout.tabs[0].focus = left;
+        assert!(app.on_keys(b"\x1b", AREA).is_empty());
+        assert!(app.pending_input());
+        assert_eq!(
+            app.on_idle(AREA),
+            vec![Effect::Input {
+                session: sid('a'),
+                bytes: vec![0x1b]
+            }]
+        );
+        assert!(!app.pending_input());
+    }
+
+    #[test]
+    fn sessions_are_fitted_once_after_a_border_drag() {
+        let (mut app, _, _) = split_app();
+        app.on_mouse(press(60, 10), AREA);
+        app.on_mouse(drag(75, 10), AREA);
+        assert!(
+            app.fit_sessions(AREA).is_empty(),
+            "no resize while dragging"
+        );
+        app.on_mouse(release(75, 10), AREA);
+        assert!(
+            app.fit_sessions(AREA).iter().any(
+                |e| matches!(e, Effect::Resize { session, cols: 52, .. } if *session == sid('a'))
+            ),
+            "the session gets its new width on release"
+        );
+    }
+
+    #[test]
+    fn the_output_of_an_ended_session_can_be_selected_and_copied() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["hata: dosya yok"]);
+        app.on_ended(&sid('a'), Some(1));
+        app.on_mouse(press(23, 1), AREA);
+        app.on_mouse(drag(27, 1), AREA);
+        assert_eq!(
+            app.on_mouse(release(27, 1), AREA),
+            vec![Effect::Copy {
+                text: "hata:".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn copied_lines_have_no_trailing_spaces() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["kisa", "iki  ", "son"]);
+        app.on_mouse(press(23, 1), AREA);
+        app.on_mouse(drag(50, 1), AREA);
+        assert_eq!(
+            app.on_mouse(release(50, 1), AREA),
+            vec![Effect::Copy {
+                text: "kisa".into()
+            }],
+            "one row selected past its end"
+        );
+        app.on_mouse(press(23, 1), AREA);
+        app.on_mouse(drag(50, 2), AREA);
+        assert_eq!(
+            app.on_mouse(release(50, 2), AREA),
+            vec![Effect::Copy {
+                text: "kisa\niki".into()
+            }]
+        );
     }
 }
