@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{Alias, SessionId, SessionInfo, SessionState};
+use crate::{Alias, Layout, SessionId, SessionInfo, SessionState};
 
 /// The session database could not be used.
 #[derive(Debug, thiserror::Error)]
@@ -21,7 +21,7 @@ pub struct Store {
     conn: Mutex<Connection>,
 }
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const COLUMNS: &str = "id, alias, workspace, state, started_at_ms, ended_at_ms, exit_code";
 
 fn state_text(state: SessionState) -> &'static str {
@@ -82,8 +82,11 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Store, StoreError> {
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        match version {
-            0 => conn.execute_batch(
+        if version > SCHEMA_VERSION {
+            return Err(StoreError::Corrupt(format!("schema version {version}")));
+        }
+        if version < 1 {
+            conn.execute_batch(
                 "BEGIN;
                  CREATE TABLE sessions(
                      id TEXT PRIMARY KEY,
@@ -98,9 +101,19 @@ impl Store {
                      lost_reported INTEGER NOT NULL DEFAULT 0);
                  PRAGMA user_version = 1;
                  COMMIT;",
-            )?,
-            SCHEMA_VERSION => {}
-            newer => return Err(StoreError::Corrupt(format!("schema version {newer}"))),
+            )?;
+        }
+        if version < 2 {
+            conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE workspaces(
+                     key TEXT PRIMARY KEY,
+                     path TEXT NOT NULL,
+                     layout_json TEXT NOT NULL,
+                     updated_at_ms INTEGER NOT NULL);
+                 PRAGMA user_version = 2;
+                 COMMIT;",
+            )?;
         }
         Ok(Store {
             conn: Mutex::new(conn),
@@ -204,6 +217,53 @@ impl Store {
         Ok(lost)
     }
 
+    /// Stores the layout of the workspace whose key is `key` (`workspace_key`).
+    pub fn save_layout(
+        &self,
+        key: &str,
+        path: &Path,
+        layout: &Layout,
+        at_ms: i64,
+    ) -> Result<(), StoreError> {
+        let json = serde_json::to_string(layout).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+        self.conn().execute(
+            "INSERT INTO workspaces(key, path, layout_json, updated_at_ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(key) DO UPDATE SET path = excluded.path, layout_json = excluded.layout_json,
+                 updated_at_ms = excluded.updated_at_ms",
+            params![key, path.to_string_lossy(), json, at_ms],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_layout(&self, key: &str) -> Result<Option<(PathBuf, Layout)>, StoreError> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT path, layout_json FROM workspaces WHERE key = ?1",
+                params![key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        row.map(|(path, json)| {
+            let layout =
+                serde_json::from_str(&json).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+            Ok((PathBuf::from(path), layout))
+        })
+        .transpose()
+    }
+
+    /// Stored workspaces with the time they last changed, most recent first.
+    pub fn list_workspaces(&self) -> Result<Vec<(PathBuf, i64)>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT path, updated_at_ms FROM workspaces ORDER BY updated_at_ms DESC, key",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((PathBuf::from(r.get::<_, String>(0)?), r.get::<_, i64>(1)?))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Sessions recorded by one service instance, oldest first.
     pub fn load_instance(&self, instance: &str) -> Result<Vec<SessionInfo>, StoreError> {
         query_infos(
@@ -222,6 +282,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::SplitDir;
 
     fn info(hex: char, alias: &str, workspace: &str) -> SessionInfo {
         SessionInfo {
@@ -233,14 +294,6 @@ mod tests {
             ended_at_ms: None,
             exit_code: None,
         }
-    }
-
-    #[test]
-    fn schema_version_is_one() {
-        assert_eq!(
-            Store::open_in_memory().unwrap().schema_version().unwrap(),
-            1
-        );
     }
 
     #[test]
@@ -304,6 +357,84 @@ mod tests {
         assert_eq!(
             (loaded.id.clone(), loaded.alias.as_str()),
             (s.id, "backend")
+        );
+    }
+
+    #[test]
+    fn schema_version_is_two() {
+        assert_eq!(
+            Store::open_in_memory().unwrap().schema_version().unwrap(),
+            2
+        );
+    }
+
+    #[test]
+    fn version_1_database_is_upgraded_without_losing_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("weavr.db");
+        let s = info('a', "api", "C:/w");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE sessions(id TEXT PRIMARY KEY, alias TEXT NOT NULL, workspace TEXT NOT NULL,
+                     command TEXT NOT NULL, state TEXT NOT NULL, started_at_ms INTEGER NOT NULL,
+                     ended_at_ms INTEGER, exit_code INTEGER, daemon_instance TEXT NOT NULL,
+                     lost_reported INTEGER NOT NULL DEFAULT 0);
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sessions(id, alias, workspace, command, state, started_at_ms, daemon_instance)
+                 VALUES (?1, 'api', 'C:/w', 'cmd.exe', 'running', 1000, 'i')",
+                [s.id.as_str()],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 2);
+        assert_eq!(store.load_instance("i").unwrap(), vec![s]);
+        assert!(store.list_workspaces().unwrap().is_empty());
+    }
+
+    #[test]
+    fn layout_is_saved_and_loaded_by_key() {
+        let store = Store::open_in_memory().unwrap();
+        let mut layout = Layout::new(None);
+        let first = layout.active().unwrap().focus;
+        layout.split(first, SplitDir::SideBySide).unwrap();
+        let path = PathBuf::from(r"C:\Projeler\Ön-Yüz");
+        store
+            .save_layout("c:/projeler/ön-yüz", &path, &layout, 5)
+            .unwrap();
+        assert_eq!(
+            store.load_layout("c:/projeler/ön-yüz").unwrap(),
+            Some((path.clone(), layout.clone()))
+        );
+        assert_eq!(store.load_layout("c:/yok").unwrap(), None);
+        let mut changed = layout.clone();
+        changed.new_tab("2");
+        store
+            .save_layout("c:/projeler/ön-yüz", &path, &changed, 6)
+            .unwrap();
+        assert_eq!(
+            store.load_layout("c:/projeler/ön-yüz").unwrap(),
+            Some((path, changed))
+        );
+    }
+
+    #[test]
+    fn workspaces_are_listed_newest_first() {
+        let store = Store::open_in_memory().unwrap();
+        let layout = Layout::new(None);
+        store
+            .save_layout("a", Path::new("C:/a"), &layout, 10)
+            .unwrap();
+        store
+            .save_layout("b", Path::new("C:/b"), &layout, 20)
+            .unwrap();
+        assert_eq!(
+            store.list_workspaces().unwrap(),
+            vec![(PathBuf::from("C:/b"), 20), (PathBuf::from("C:/a"), 10)]
         );
     }
 }

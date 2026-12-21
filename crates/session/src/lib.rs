@@ -5,6 +5,7 @@ mod clock;
 mod console;
 mod id;
 mod info;
+mod layout;
 mod pty;
 mod registry;
 mod store;
@@ -13,6 +14,10 @@ pub use alias::{Alias, AliasError, Resolution, resolve};
 pub use clock::{Clock, SystemClock};
 pub use id::{IdError, IdSource, RandomIds, SessionId};
 pub use info::{SessionInfo, SessionState};
+pub use layout::{
+    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, Tab, pane_rects,
+    workspace_key,
+};
 pub use pty::{CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES, TermSize};
 pub use registry::{SessionError, SessionEvent, SessionRegistry};
 pub use store::{Store, StoreError};

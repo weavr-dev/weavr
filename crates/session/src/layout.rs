@@ -1,0 +1,616 @@
+//! Tabs and panes of a workspace (§3.3). Pure data: no terminal, no process.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::SessionId;
+
+/// Identity of a pane within one workspace layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PaneId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SplitDir {
+    /// First pane left, second right.
+    SideBySide,
+    /// First pane on top, second below.
+    Stacked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PaneNode {
+    /// `session: None` is an empty pane (for example after a restart, D-5).
+    Leaf {
+        pane: PaneId,
+        session: Option<SessionId>,
+    },
+    /// `ratio_permille` is the first child's share, kept within 100–900.
+    Split {
+        dir: SplitDir,
+        ratio_permille: u16,
+        first: Box<PaneNode>,
+        second: Box<PaneNode>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    pub name: String,
+    pub root: PaneNode,
+    pub focus: PaneId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Layout {
+    pub tabs: Vec<Tab>,
+    pub active_tab: usize,
+    next_pane: u32,
+}
+
+/// A rectangle in character cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+pub const MIN_RATIO: u16 = 100;
+pub const MAX_RATIO: u16 = 900;
+
+fn first_leaf(node: &PaneNode) -> PaneId {
+    match node {
+        PaneNode::Leaf { pane, .. } => *pane,
+        PaneNode::Split { first, .. } => first_leaf(first),
+    }
+}
+
+fn contains(node: &PaneNode, target: PaneId) -> bool {
+    match node {
+        PaneNode::Leaf { pane, .. } => *pane == target,
+        PaneNode::Split { first, second, .. } => {
+            contains(first, target) || contains(second, target)
+        }
+    }
+}
+
+fn for_each_leaf(node: &mut PaneNode, f: &mut impl FnMut(PaneId, &mut Option<SessionId>)) {
+    match node {
+        PaneNode::Leaf { pane, session } => f(*pane, session),
+        PaneNode::Split { first, second, .. } => {
+            for_each_leaf(first, f);
+            for_each_leaf(second, f);
+        }
+    }
+}
+
+/// Replaces the leaf `target` by `make(leaf)`; returns whether it was found.
+fn replace_leaf(
+    node: &mut PaneNode,
+    target: PaneId,
+    make: &mut impl FnMut(PaneNode) -> PaneNode,
+) -> bool {
+    match node {
+        PaneNode::Leaf { pane, .. } if *pane == target => {
+            let leaf = std::mem::replace(
+                node,
+                PaneNode::Leaf {
+                    pane: target,
+                    session: None,
+                },
+            );
+            *node = make(leaf);
+            true
+        }
+        PaneNode::Leaf { .. } => false,
+        PaneNode::Split { first, second, .. } => {
+            replace_leaf(first, target, make) || replace_leaf(second, target, make)
+        }
+    }
+}
+
+/// Removes the leaf `target` from below a split; the sibling takes the split's place.
+fn remove_leaf(node: &mut PaneNode, target: PaneId) -> bool {
+    let PaneNode::Split { first, second, .. } = node else {
+        return false;
+    };
+    let survivor = if matches!(**first, PaneNode::Leaf { pane, .. } if pane == target) {
+        Some(std::mem::replace(
+            &mut **second,
+            PaneNode::Leaf {
+                pane: target,
+                session: None,
+            },
+        ))
+    } else if matches!(**second, PaneNode::Leaf { pane, .. } if pane == target) {
+        Some(std::mem::replace(
+            &mut **first,
+            PaneNode::Leaf {
+                pane: target,
+                session: None,
+            },
+        ))
+    } else {
+        None
+    };
+    match survivor {
+        Some(survivor) => {
+            *node = survivor;
+            true
+        }
+        None => remove_leaf(first, target) || remove_leaf(second, target),
+    }
+}
+
+enum Resized {
+    NotFound,
+    FoundLeaf,
+    Applied,
+}
+
+fn clamp_ratio(value: i32) -> u16 {
+    u16::try_from(value.clamp(i32::from(MIN_RATIO), i32::from(MAX_RATIO))).unwrap_or(MIN_RATIO)
+}
+
+fn resize_in(node: &mut PaneNode, target: PaneId, delta: i32) -> Resized {
+    match node {
+        PaneNode::Leaf { pane, .. } => {
+            if *pane == target {
+                Resized::FoundLeaf
+            } else {
+                Resized::NotFound
+            }
+        }
+        PaneNode::Split {
+            ratio_permille,
+            first,
+            second,
+            ..
+        } => match resize_in(first, target, delta) {
+            Resized::Applied => Resized::Applied,
+            Resized::FoundLeaf => {
+                *ratio_permille = clamp_ratio(i32::from(*ratio_permille) + delta);
+                Resized::Applied
+            }
+            Resized::NotFound => match resize_in(second, target, delta) {
+                Resized::Applied => Resized::Applied,
+                Resized::FoundLeaf => {
+                    *ratio_permille = clamp_ratio(i32::from(*ratio_permille) - delta);
+                    Resized::Applied
+                }
+                Resized::NotFound => Resized::NotFound,
+            },
+        },
+    }
+}
+
+fn share(total: u16, ratio_permille: u16) -> u16 {
+    u16::try_from(u32::from(total) * u32::from(ratio_permille) / 1000).unwrap_or(total)
+}
+
+fn collect_rects(node: &PaneNode, area: Rect, out: &mut Vec<(PaneId, Rect)>) {
+    match node {
+        PaneNode::Leaf { pane, .. } => out.push((*pane, area)),
+        PaneNode::Split {
+            dir,
+            ratio_permille,
+            first,
+            second,
+        } => {
+            let (a, b) = match dir {
+                SplitDir::SideBySide => {
+                    let w = share(area.width, *ratio_permille);
+                    (
+                        Rect { width: w, ..area },
+                        Rect {
+                            x: area.x + w,
+                            width: area.width - w,
+                            ..area
+                        },
+                    )
+                }
+                SplitDir::Stacked => {
+                    let h = share(area.height, *ratio_permille);
+                    (
+                        Rect { height: h, ..area },
+                        Rect {
+                            y: area.y + h,
+                            height: area.height - h,
+                            ..area
+                        },
+                    )
+                }
+            };
+            collect_rects(first, a, out);
+            collect_rects(second, b, out);
+        }
+    }
+}
+
+fn overlap(a_start: u16, a_len: u16, b_start: u16, b_len: u16) -> u16 {
+    let start = a_start.max(b_start);
+    let end = (a_start + a_len).min(b_start + b_len);
+    end.saturating_sub(start)
+}
+
+impl Layout {
+    /// One tab with one pane.
+    pub fn new(session: Option<SessionId>) -> Layout {
+        let pane = PaneId(0);
+        Layout {
+            tabs: vec![Tab {
+                name: "1".to_owned(),
+                root: PaneNode::Leaf { pane, session },
+                focus: pane,
+            }],
+            active_tab: 0,
+            next_pane: 1,
+        }
+    }
+
+    pub fn active(&self) -> Option<&Tab> {
+        self.tabs.get(self.active_tab)
+    }
+
+    fn fresh_pane(&mut self) -> PaneId {
+        let pane = PaneId(self.next_pane);
+        self.next_pane += 1;
+        pane
+    }
+
+    /// Splits `pane`; the new pane is empty, takes half the space and gets the focus.
+    pub fn split(&mut self, pane: PaneId, dir: SplitDir) -> Option<PaneId> {
+        let index = self.tabs.iter().position(|t| contains(&t.root, pane))?;
+        let fresh = self.fresh_pane();
+        let tab = &mut self.tabs[index];
+        replace_leaf(&mut tab.root, pane, &mut |leaf| PaneNode::Split {
+            dir,
+            ratio_permille: 500,
+            first: Box::new(leaf),
+            second: Box::new(PaneNode::Leaf {
+                pane: fresh,
+                session: None,
+            }),
+        });
+        tab.focus = fresh;
+        Some(fresh)
+    }
+
+    /// Removes `pane`; its sibling takes the space. A tab without panes is removed.
+    pub fn close(&mut self, pane: PaneId) {
+        let Some(index) = self.tabs.iter().position(|t| contains(&t.root, pane)) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        if matches!(tab.root, PaneNode::Leaf { .. }) {
+            self.tabs.remove(index);
+            if index < self.active_tab || self.active_tab >= self.tabs.len() {
+                self.active_tab = self.active_tab.saturating_sub(1);
+            }
+            return;
+        }
+        remove_leaf(&mut tab.root, pane);
+        if tab.focus == pane {
+            tab.focus = first_leaf(&tab.root);
+        }
+    }
+
+    /// Grows `pane` by `delta_permille` of its split (negative shrinks), within 10–90 %.
+    pub fn resize(&mut self, pane: PaneId, delta_permille: i16) {
+        for tab in &mut self.tabs {
+            if let Resized::Applied = resize_in(&mut tab.root, pane, i32::from(delta_permille)) {
+                return;
+            }
+        }
+    }
+
+    /// Opens a new tab with one empty pane and makes it active.
+    pub fn new_tab(&mut self, name: &str) -> PaneId {
+        let pane = self.fresh_pane();
+        self.tabs.push(Tab {
+            name: name.to_owned(),
+            root: PaneNode::Leaf {
+                pane,
+                session: None,
+            },
+            focus: pane,
+        });
+        self.active_tab = self.tabs.len() - 1;
+        pane
+    }
+
+    pub fn assign(&mut self, pane: PaneId, session: SessionId) {
+        let mut session = Some(session);
+        for tab in &mut self.tabs {
+            for_each_leaf(&mut tab.root, &mut |id, slot| {
+                if id == pane {
+                    *slot = session.take();
+                }
+            });
+        }
+    }
+
+    /// Empties every pane whose session is not in `alive` (D-5).
+    pub fn clear_sessions_not_in(&mut self, alive: &[SessionId]) {
+        for tab in &mut self.tabs {
+            for_each_leaf(&mut tab.root, &mut |_, slot| {
+                if slot.as_ref().is_some_and(|s| !alive.contains(s)) {
+                    *slot = None;
+                }
+            });
+        }
+    }
+
+    /// Moves the active tab's focus to the nearest pane in `direction`, if any.
+    pub fn move_focus(&mut self, direction: Direction, area: Rect) {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            return;
+        };
+        let rects = pane_rects(tab, area);
+        let Some(&(_, cur)) = rects.iter().find(|(id, _)| *id == tab.focus) else {
+            return;
+        };
+        let best = rects
+            .iter()
+            .filter(|(id, _)| *id != tab.focus)
+            .filter_map(|(id, r)| {
+                let (distance, shared) = match direction {
+                    Direction::Right if r.x >= cur.x + cur.width => (
+                        r.x - (cur.x + cur.width),
+                        overlap(cur.y, cur.height, r.y, r.height),
+                    ),
+                    Direction::Left if r.x + r.width <= cur.x => (
+                        cur.x - (r.x + r.width),
+                        overlap(cur.y, cur.height, r.y, r.height),
+                    ),
+                    Direction::Down if r.y >= cur.y + cur.height => (
+                        r.y - (cur.y + cur.height),
+                        overlap(cur.x, cur.width, r.x, r.width),
+                    ),
+                    Direction::Up if r.y + r.height <= cur.y => (
+                        cur.y - (r.y + r.height),
+                        overlap(cur.x, cur.width, r.x, r.width),
+                    ),
+                    _ => return None,
+                };
+                (shared > 0).then_some((distance, std::cmp::Reverse(shared), *id))
+            })
+            .min_by_key(|(distance, shared, _)| (*distance, *shared));
+        if let Some((_, _, id)) = best {
+            tab.focus = id;
+        }
+    }
+}
+
+/// Where each pane of `tab` sits inside `area`, in tree order.
+pub fn pane_rects(tab: &Tab, area: Rect) -> Vec<(PaneId, Rect)> {
+    let mut out = Vec::new();
+    collect_rects(&tab.root, area, &mut out);
+    out
+}
+
+/// The key a workspace is stored under: absolute, `/`-separated, no trailing separator,
+/// lowercase on Windows where paths are case-insensitive (Review Focus 3).
+pub fn workspace_key(path: &Path) -> String {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = absolute.to_string_lossy().replace('\\', "/");
+    let trimmed = text.trim_end_matches('/');
+    let key = if trimmed.is_empty() { "/" } else { trimmed };
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    const AREA: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+    };
+
+    fn sid(c: char) -> SessionId {
+        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
+    }
+
+    fn leaves(node: &PaneNode) -> Vec<(PaneId, Option<SessionId>)> {
+        match node {
+            PaneNode::Leaf { pane, session } => vec![(*pane, session.clone())],
+            PaneNode::Split { first, second, .. } => [leaves(first), leaves(second)].concat(),
+        }
+    }
+
+    #[test]
+    fn split_creates_pane_with_half_ratio() {
+        let mut layout = Layout::new(Some(sid('a')));
+        let first = layout.active().unwrap().focus;
+        let new = layout.split(first, SplitDir::SideBySide).unwrap();
+        let tab = layout.active().unwrap();
+        assert_eq!(tab.focus, new);
+        match &tab.root {
+            PaneNode::Split {
+                dir,
+                ratio_permille,
+                ..
+            } => assert_eq!((*dir, *ratio_permille), (SplitDir::SideBySide, 500)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            leaves(&tab.root),
+            vec![(first, Some(sid('a'))), (new, None)]
+        );
+    }
+
+    #[test]
+    fn resize_is_clamped_between_10_and_90_percent() {
+        let mut layout = Layout::new(None);
+        let first = layout.active().unwrap().focus;
+        let second = layout.split(first, SplitDir::Stacked).unwrap();
+        layout.resize(first, 1000);
+        let ratio = |l: &Layout| match &l.active().unwrap().root {
+            PaneNode::Split { ratio_permille, .. } => *ratio_permille,
+            _ => 0,
+        };
+        assert_eq!(ratio(&layout), MAX_RATIO);
+        layout.resize(second, 50);
+        assert_eq!(ratio(&layout), MAX_RATIO - 50);
+        layout.resize(first, -2000);
+        assert_eq!(ratio(&layout), MIN_RATIO);
+    }
+
+    #[test]
+    fn closing_a_pane_gives_its_space_to_the_sibling() {
+        let mut layout = Layout::new(Some(sid('a')));
+        let first = layout.active().unwrap().focus;
+        let second = layout.split(first, SplitDir::SideBySide).unwrap();
+        layout.close(second);
+        let tab = layout.active().unwrap();
+        assert_eq!(
+            tab.root,
+            PaneNode::Leaf {
+                pane: first,
+                session: Some(sid('a'))
+            }
+        );
+        assert_eq!(tab.focus, first);
+    }
+
+    #[test]
+    fn close_last_pane_in_tab_removes_tab() {
+        let mut layout = Layout::new(None);
+        let only = layout.active().unwrap().focus;
+        let second_tab_pane = layout.new_tab("2");
+        assert_eq!((layout.tabs.len(), layout.active_tab), (2, 1));
+        layout.close(second_tab_pane);
+        assert_eq!((layout.tabs.len(), layout.active_tab), (1, 0));
+        assert_eq!(layout.active().unwrap().focus, only);
+    }
+
+    #[test]
+    fn clear_sessions_not_in_keeps_panes_empty() {
+        let mut layout = Layout::new(Some(sid('a')));
+        let first = layout.active().unwrap().focus;
+        let second = layout.split(first, SplitDir::Stacked).unwrap();
+        layout.assign(second, sid('b'));
+        layout.clear_sessions_not_in(&[sid('b')]);
+        assert_eq!(
+            leaves(&layout.active().unwrap().root),
+            vec![(first, None), (second, Some(sid('b')))]
+        );
+    }
+
+    #[test]
+    fn layout_json_round_trips() {
+        let mut layout = Layout::new(Some(sid('a')));
+        let first = layout.active().unwrap().focus;
+        layout.split(first, SplitDir::Stacked).unwrap();
+        layout.new_tab("ikinci sekme");
+        let json = serde_json::to_string(&layout).unwrap();
+        let back: Layout = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, layout);
+        // Ids stay unique after a round trip.
+        let mut back = back;
+        let p = back.active().unwrap().focus;
+        let fresh = back.split(p, SplitDir::SideBySide).unwrap();
+        assert!(
+            back.tabs
+                .iter()
+                .flat_map(|t| leaves(&t.root))
+                .filter(|(id, _)| *id == fresh)
+                .count()
+                == 1
+        );
+    }
+
+    #[test]
+    fn pane_rects_cover_the_area_without_overlap() {
+        let mut layout = Layout::new(None);
+        let first = layout.active().unwrap().focus;
+        let right = layout.split(first, SplitDir::SideBySide).unwrap();
+        let bottom_right = layout.split(right, SplitDir::Stacked).unwrap();
+        let rects = pane_rects(layout.active().unwrap(), AREA);
+        assert_eq!(
+            rects,
+            vec![
+                (
+                    first,
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: 50,
+                        height: 40
+                    }
+                ),
+                (
+                    right,
+                    Rect {
+                        x: 50,
+                        y: 0,
+                        width: 50,
+                        height: 20
+                    }
+                ),
+                (
+                    bottom_right,
+                    Rect {
+                        x: 50,
+                        y: 20,
+                        width: 50,
+                        height: 20
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn focus_moves_to_the_nearest_pane_in_the_direction() {
+        let mut layout = Layout::new(None);
+        let left = layout.active().unwrap().focus;
+        let right = layout.split(left, SplitDir::SideBySide).unwrap();
+        let bottom_right = layout.split(right, SplitDir::Stacked).unwrap();
+        layout.move_focus(Direction::Up, AREA);
+        assert_eq!(layout.active().unwrap().focus, right);
+        layout.move_focus(Direction::Left, AREA);
+        assert_eq!(layout.active().unwrap().focus, left);
+        layout.move_focus(Direction::Left, AREA);
+        assert_eq!(layout.active().unwrap().focus, left);
+        layout.move_focus(Direction::Right, AREA);
+        assert!([right, bottom_right].contains(&layout.active().unwrap().focus));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wr_ac8_turkish_and_differently_cased_paths_map_to_same_workspace() {
+        assert_eq!(
+            workspace_key(Path::new(r"C:\Projeler\Ön-Yüz")),
+            workspace_key(Path::new(r"c:\projeler\ön-yüz\"))
+        );
+        assert_eq!(
+            workspace_key(Path::new(r"C:\Projeler\Ön-Yüz")),
+            "c:/projeler/ön-yüz"
+        );
+    }
+
+    #[test]
+    fn workspace_key_has_no_trailing_separator() {
+        let key = workspace_key(Path::new("/tmp/proje/"));
+        assert!(!key.ends_with('/'), "{key}");
+    }
+}
