@@ -343,3 +343,46 @@ fn a_closed_pane_can_be_brought_back_from_the_sidebar() {
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+#[test]
+fn sessions_started_elsewhere_in_the_folder_are_listed_as_background() {
+    let home = TestHome::new();
+    let work = home.path().join("disari");
+    std::fs::create_dir_all(&work).unwrap();
+    let other = home.path().join("baska");
+    std::fs::create_dir_all(&other).unwrap();
+    let start = |name: &str, cwd: &std::path::Path| {
+        let out = home.weavr(&[
+            "session",
+            "start",
+            "--name",
+            name,
+            "--cwd",
+            &cwd.display().to_string(),
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    start("cli-oturumu", &work);
+    start("baska-klasor", &other);
+
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
+    assert!(
+        wait_until(Duration::from_secs(10), || screen().contains("Background:")
+            && screen().contains("cli-oturumu")),
+        "{}",
+        screen()
+    );
+    assert!(
+        !screen().contains("baska-klasor"),
+        "only this folder's sessions:\n{}",
+        screen()
+    );
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}

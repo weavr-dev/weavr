@@ -16,7 +16,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
-use weavr_session::{PaneNode, SessionId};
+use weavr_session::{PaneNode, SessionId, SessionState};
 
 use crate::attach::terminal::{self, RawTerminal};
 use crate::commands::{Outcome, interactive, unexpected};
@@ -90,6 +90,26 @@ pub(crate) async fn run(
             &mut writers,
         )
         .await;
+    }
+    // Sessions started in this folder from another terminal are shown under "Background"
+    // (session-3 F-15), so nothing running here is out of sight.
+    if let Ok(Response::Sessions { sessions: all }) = conn.call(Request::ListSessions).await {
+        let here = weavr_session::workspace_key(&path);
+        for session in all.iter().filter(|s| {
+            s.state == SessionState::Running
+                && weavr_session::workspace_key(&s.workspace) == here
+                && !sessions.iter().any(|shown| shown.id == s.id)
+        }) {
+            open_view(
+                &mut app,
+                paths,
+                session,
+                (cols, rows),
+                &events_tx,
+                &mut writers,
+            )
+            .await;
+        }
     }
     let result = {
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
