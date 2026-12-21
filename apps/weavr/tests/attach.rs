@@ -209,3 +209,50 @@ fn attach_without_terminal_is_a_usage_error() {
         text(&out.stderr)
     );
 }
+
+#[test]
+fn heavy_output_does_not_block_input() {
+    // The view does not read output while it sends a lot of input; the service must keep
+    // taking input anyway (otherwise attach and the TUI deadlock).
+    let home = TestHome::new();
+    home.start_shell("sel", None);
+    runtime().block_on(async {
+        let mut attached = attach(&home, "sel", 80, 24).await;
+        attached
+            .send_input(b"for /L %i in (1,0,2) do @echo flood-line\r")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let chunk = vec![b'a'; 64 * 1024];
+        let sent = tokio::time::timeout(Duration::from_secs(20), async {
+            for _ in 0..32 {
+                attached.send_input(&chunk).await.unwrap();
+            }
+        })
+        .await;
+        assert!(sent.is_ok(), "input stalled behind unread output");
+    });
+    let _ = home.weavr(&["session", "terminate", "sel", "--yes"]);
+}
+
+#[test]
+fn ctrl_c_reaches_a_session_of_the_real_service() {
+    // ADR-0007 in the detached service, end to end (AC-7).
+    let home = TestHome::new();
+    home.start_shell("ping", None);
+    runtime().block_on(async {
+        let mut attached = attach(&home, "ping", 80, 24).await;
+        attached
+            .send_input(b"ping -n 60 127.0.0.1\r")
+            .await
+            .unwrap();
+        read_until(&mut attached, 20, |t| t.matches("127.0.0.1").count() >= 3).await;
+        attached.send_input(&[0x03]).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        attached.send_input(b"echo ctrl-c-sonrasi\r").await.unwrap();
+        read_until(&mut attached, 15, |t| {
+            t.matches("ctrl-c-sonrasi").count() >= 2
+        })
+        .await;
+    });
+}

@@ -46,5 +46,7 @@
   "tui.help.prefix": "Ctrl+B Ctrl+B   oturuma Ctrl+B gönder",
   "tui.help.close_help": "herhangi bir tuş bu listeyi kapatır",
   "workspace.summary": "{path}: {tabs} sekme, {panes} panel, {running} çalışan oturum.",
-  "tui.left": "{path} çalışma alanından çıkıldı. Oturumları çalışmaya devam ediyor; yeniden açmak için `weavr workspace open`."
+  "tui.left": "{path} çalışma alanından çıkıldı. Oturumları çalışmaya devam ediyor; yeniden açmak için `weavr workspace open`.",
+  "prompt.daemon_stop_other_version": "Başka sürümde bir yerel servis çalışıyor; oturumları sonlandırılacak. Durdurulsun mu? [e/H] ",
+  "error.confirm_daemon_stop_other_version": "Başka sürümde bir yerel servis çalışıyor. Durdurup oturumlarını sonlandırmak için komutu --yes ile yeniden çalıştırın."
 }

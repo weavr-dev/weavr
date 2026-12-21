@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::os::windows::process::CommandExt;
+
 use std::time::Duration;
 
 use support::*;
@@ -45,12 +47,13 @@ fn autostart_through_a_pipe_does_not_keep_the_pipe_open() {
 
 #[test]
 fn a_started_service_never_starts_another() {
-    // A process started as the service carries a marker; if it ever ran client code that
-    // tried to start a service for the same state directory, the attempt stops there.
+    // A process started as the service carries a marker; client code running in such a
+    // process never starts a service, whatever directory it asks for (no chains).
     let home = TestHome::new();
+    let elsewhere = TestHome::new();
     let out = home
         .command(&["sessions"])
-        .env("WEAVR_SPAWNED_DAEMON", home.path())
+        .env("WEAVR_SPAWNED_DAEMON", elsewhere.path())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
@@ -61,16 +64,126 @@ fn a_started_service_never_starts_another() {
 }
 
 #[test]
-fn a_session_may_start_a_service_for_another_state_directory() {
+fn sessions_do_not_inherit_the_service_marker() {
     let home = TestHome::new();
-    let other = TestHome::new();
+    let out = home.weavr(&[
+        "session",
+        "start",
+        "--name",
+        "env",
+        "--cwd",
+        &home.path().to_string_lossy(),
+        "--",
+        "cmd.exe",
+        "/d",
+        "/c",
+        "set",
+        "WEAVR",
+        ">",
+        "env.txt",
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let file = home.path().join("env.txt");
+    assert!(wait_until(Duration::from_secs(10), || {
+        std::fs::read_to_string(&file).is_ok_and(|t| t.contains("WEAVR_HOME"))
+    }));
+    let env = std::fs::read_to_string(&file).unwrap();
+    assert!(!env.contains("WEAVR_SPAWNED_DAEMON"), "{env}");
+}
+
+#[test]
+fn stale_daemon_file_is_not_trusted() {
+    // After a crash `daemon.json` still names the old pipe. Another local user could create
+    // a pipe with that name; the client must notice no service holds the lock.
+    let home = TestHome::new();
+    let pipe = format!(r"\\.\pipe\weavr-stale-{}", std::process::id());
+    let stale = serde_json::json!({
+        "endpoint": pipe, "cookie": "0".repeat(32), "pid": 1, "daemon_version": "0.1.0", "protocol": 1, "instance": "old"
+    });
+    std::fs::write(home.path().join("daemon.json"), stale.to_string()).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let fake = rt.block_on(async {
+        tokio::net::windows::named_pipe::ServerOptions::new()
+            .create(&pipe)
+            .unwrap()
+    });
+    let connected = rt.spawn(async move { fake.connect().await.is_ok() });
+    let out = home.weavr(&["sessions"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !connected.is_finished(),
+        "the client connected to a pipe named by a stale daemon.json"
+    );
+    connected.abort();
+}
+
+#[test]
+fn daemon_stop_waits_until_the_service_is_gone() {
+    let home = TestHome::new();
+    home.start_shell("api", None);
+    let pid = home.daemon_pid();
+    assert!(home.weavr(&["daemon", "stop", "--yes"]).status.success());
+    assert!(
+        !process_alive(pid),
+        "`daemon stop` returned while the service still ran"
+    );
+    assert!(home.weavr(&["sessions"]).status.success());
+}
+
+#[test]
+fn daemon_stop_works_across_protocol_versions() {
+    // A future CLI must be able to stop this service: `Shutdown` with the cookie is accepted
+    // as the first message, before any protocol check.
+    let home = TestHome::new();
+    home.start_shell("api", None);
+    let pid = home.daemon_pid();
+    let file: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(home.path().join("daemon.json")).unwrap())
+            .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let reply = rt.block_on(async {
+        let mut raw = weavr_cli::ipc::transport::connect_raw(file["endpoint"].as_str().unwrap())
+            .await
+            .unwrap();
+        let shutdown = serde_json::json!({ "type": "Shutdown", "cookie": file["cookie"] });
+        weavr_cli::ipc::frame::write_frame(
+            &mut raw,
+            weavr_cli::ipc::frame::FrameKind::Control,
+            shutdown.to_string().as_bytes(),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            weavr_cli::ipc::frame::read_frame(&mut raw),
+        )
+        .await
+        .unwrap()
+    });
+    let (_, payload) = reply.expect("no reply to Shutdown");
+    assert!(String::from_utf8_lossy(&payload).contains("Stopped"));
+    assert!(wait_until(Duration::from_secs(10), || !process_alive(pid)));
+}
+
+#[test]
+fn service_does_not_hold_the_callers_folder() {
+    let home = TestHome::new();
+    let caller = home.path().join("cagiran");
+    std::fs::create_dir_all(&caller).unwrap();
     let out = home
         .command(&["sessions"])
-        .env("WEAVR_SPAWNED_DAEMON", other.path())
+        .current_dir(&caller)
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(home.path().join("daemon.json").exists());
+    std::fs::remove_dir(&caller).expect("the service keeps the folder it was started from in use");
 }
 
 #[test]
@@ -94,6 +207,28 @@ fn concurrent_first_commands_start_one_daemon() {
     let log = std::fs::read_to_string(home.path().join("daemon.log")).unwrap();
     assert_eq!(log.matches("local service started").count(), 1, "{log}");
     assert!(process_alive(home.daemon_pid()));
+}
+
+#[test]
+fn losing_services_do_not_take_over_after_a_stop() {
+    let home = TestHome::new();
+    let children: Vec<_> = (0..5)
+        .map(|_| home.command(&["sessions"]).spawn().unwrap())
+        .collect();
+    for child in children {
+        assert!(child.wait_with_output().unwrap().status.success());
+    }
+    assert!(home.weavr(&["daemon", "stop", "--yes"]).status.success());
+    std::thread::sleep(Duration::from_secs(3));
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(home.path().join("daemon.lock"))
+        .unwrap();
+    assert!(
+        lock.try_lock().is_ok(),
+        "a service that lost the start race took over after the stop"
+    );
+    lock.unlock().unwrap();
 }
 
 #[test]
@@ -207,6 +342,7 @@ fn daemon_crash_reports_lost_sessions_once() {
     home.start_shell("kayip", None);
     let pid = home.daemon_pid();
     let killed = std::process::Command::new("taskkill")
+        .creation_flags(0x0800_0000)
         .args(["/F", "/PID", &pid.to_string()])
         .output()
         .unwrap();

@@ -11,10 +11,10 @@ use crate::paths::StatePaths;
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_EVERY: Duration = Duration::from_millis(50);
 
-/// Set on every service process this module starts, to the state directory it serves.
-/// A process carrying it for the same directory never starts another service, so a mistake
-/// that makes a started process run client code again cannot grow into a chain of processes.
-pub const SPAWNED_MARKER: &str = "WEAVR_SPAWNED_DAEMON";
+/// Set on every service process this module starts. A process carrying it never starts a
+/// service itself, so a mistake that makes a started process run client code again cannot
+/// grow into a chain of processes. Sessions do not inherit it (`weavr-session` strips it).
+pub use weavr_session::SERVICE_MARKER_ENV as SPAWNED_MARKER;
 
 /// Connects; if no service runs, starts `program daemon run` in the background and connects.
 /// `program` must be the `weavr` executable (the CLI passes its own path).
@@ -26,9 +26,10 @@ pub async fn connect_or_start(
         Err(ConnectError::NotRunning) => {}
         other => return other,
     }
-    if std::env::var_os(SPAWNED_MARKER).is_some_and(|root| Path::new(&root) == paths.root) {
+    if std::env::var_os(SPAWNED_MARKER).is_some() {
         return Err(ConnectError::NotRunning);
     }
+    paths.ensure_root().map_err(ConnectError::Io)?;
     spawn_daemon(program, paths).map_err(ConnectError::Io)?;
     let started = Instant::now();
     loop {
@@ -45,6 +46,8 @@ fn daemon_command(program: &Path, paths: &StatePaths) -> Command {
     let mut command = Command::new(program);
     command
         .args(["daemon", "run"])
+        // Not the caller's folder: the service must not keep it in use.
+        .current_dir(&paths.root)
         // The service must serve exactly the directory this client connects to.
         .env("WEAVR_HOME", &paths.root)
         .env(SPAWNED_MARKER, &paths.root)

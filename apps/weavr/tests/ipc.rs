@@ -36,6 +36,8 @@ impl Handler for Stub {
 }
 
 struct Server {
+    /// Held like a real service holds it; clients only trust `daemon.json` while it is held.
+    _lock: std::fs::File,
     _dir: tempfile::TempDir,
     paths: StatePaths,
     daemon: DaemonFile,
@@ -52,6 +54,8 @@ async fn start_server() -> Server {
     let dir = tempfile::tempdir().unwrap();
     let paths = StatePaths::at(dir.path());
     paths.ensure_root().unwrap();
+    let lock = std::fs::File::create(&paths.lock).unwrap();
+    lock.try_lock().unwrap();
     let (listener, daemon) = ipc::bind(&paths, "test-instance").unwrap();
     let shutdown = Arc::new(Notify::new());
     tokio::spawn(ipc::serve(
@@ -61,6 +65,7 @@ async fn start_server() -> Server {
         Arc::clone(&shutdown),
     ));
     Server {
+        _lock: lock,
         _dir: dir,
         paths,
         daemon,

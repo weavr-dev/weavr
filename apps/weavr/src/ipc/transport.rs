@@ -48,7 +48,13 @@ mod windows {
 
     impl Listener {
         pub async fn accept(&mut self) -> io::Result<ServerStream> {
-            self.next.connect().await?;
+            if let Err(e) = self.next.connect().await {
+                // The instance may be unusable now; offer a fresh one next time.
+                self.next = ServerOptions::new()
+                    .reject_remote_clients(true)
+                    .create(&self.name)?;
+                return Err(e);
+            }
             let fresh = ServerOptions::new()
                 .reject_remote_clients(true)
                 .create(&self.name)?;

@@ -17,6 +17,9 @@ const EXIT_UNEXPECTED: u8 = 1;
 pub(crate) const EXIT_USAGE: u8 = 2;
 const EXIT_UNREACHABLE: u8 = 4;
 
+/// How long `daemon stop` waits for the service process to end.
+const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Size given to sessions started from the command line, until a view attaches.
 const DEFAULT_SIZE: (u16, u16) = (120, 30);
 
@@ -31,7 +34,9 @@ pub(crate) fn failure(code: u8, message: String) -> Failure {
 
 pub(crate) type Outcome = Result<(), Failure>;
 
-pub fn run(cli: Cli) -> ExitCode {
+/// Runs one command. `program` is the `weavr` executable started as the local service when
+/// none runs; callers other than `main` must pass the real binary, never a test runner.
+pub fn run(cli: Cli, program: &std::path::Path) -> ExitCode {
     let messages = Messages::load();
     if let Command::Daemon {
         action: DaemonAction::Run,
@@ -58,7 +63,7 @@ pub fn run(cli: Cli) -> ExitCode {
             return ExitCode::from(EXIT_UNEXPECTED);
         }
     };
-    match runtime.block_on(execute(cli.command, &messages)) {
+    match runtime.block_on(execute(cli.command, &messages, program)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             eprintln!("{}", f.message);
@@ -120,7 +125,7 @@ fn print_lost_notice(conn: &Connection, m: &Messages) {
     }
 }
 
-async fn execute(command: Command, m: &Messages) -> Outcome {
+async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> Outcome {
     let paths = StatePaths::resolve().map_err(|e| unexpected(m, e))?;
     if let Command::Daemon {
         action: DaemonAction::Stop { yes },
@@ -128,8 +133,7 @@ async fn execute(command: Command, m: &Messages) -> Outcome {
     {
         return daemon_stop(&paths, m, yes).await;
     }
-    let program = std::env::current_exe().map_err(|e| unexpected(m, e))?;
-    let mut conn = client::connect_or_start(&paths, &program)
+    let mut conn = client::connect_or_start(&paths, program)
         .await
         .map_err(|e| connect_failure(m, &paths, e))?;
     print_lost_notice(&conn, m);
@@ -361,42 +365,51 @@ async fn rename(conn: &mut Connection, m: &Messages, target: &str, alias: &str) 
 
 /// K-12: stops the service; never starts one just to stop it.
 async fn daemon_stop(paths: &StatePaths, m: &Messages, yes: bool) -> Outcome {
-    let mut conn = match ipc::connect(paths).await {
-        Ok(conn) => conn,
+    let running = match ipc::connect(paths).await {
+        Ok(mut conn) => match call(&mut conn, m, Request::ListSessions).await? {
+            Response::Sessions { sessions } => Some(
+                sessions
+                    .iter()
+                    .filter(|s| s.state == SessionState::Running)
+                    .count(),
+            ),
+            other => return Err(unexpected(m, format!("{other:?}"))),
+        },
         Err(ConnectError::NotRunning) => {
             println!("{}", m.get("daemon.not_running"));
             return Ok(());
         }
+        // Another version cannot list its sessions to us, but it can still be stopped.
+        Err(ConnectError::Incompatible { .. }) => None,
         Err(e) => return Err(connect_failure(m, paths, e)),
     };
-    let Response::Sessions { sessions } = call(&mut conn, m, Request::ListSessions).await? else {
-        return Err(unexpected(m, "unexpected reply"));
-    };
-    let running = sessions
-        .iter()
-        .filter(|s| s.state == SessionState::Running)
-        .count();
-    if running > 0 && !yes {
-        let count = running.to_string();
+    if running != Some(0) && !yes {
+        let (prompt, refusal, count) = match running {
+            Some(count) => (
+                "prompt.daemon_stop",
+                "error.confirm_daemon_stop",
+                count.to_string(),
+            ),
+            None => (
+                "prompt.daemon_stop_other_version",
+                "error.confirm_daemon_stop_other_version",
+                String::new(),
+            ),
+        };
+        let args = [("count", count.as_str())];
         if !interactive() {
-            return Err(failure(
-                EXIT_USAGE,
-                m.fmt("error.confirm_daemon_stop", &[("count", &count)]),
-            ));
+            return Err(failure(EXIT_USAGE, m.fmt(refusal, &args)));
         }
-        if !confirmed(&m.fmt("prompt.daemon_stop", &[("count", &count)])) {
+        if !confirmed(&m.fmt(prompt, &args)) {
             return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
         }
     }
-    match conn.call(Request::StopDaemon).await {
-        // The service may close the connection right after replying.
-        Ok(Response::Stopped) | Err(ConnectError::Io(_)) => {
-            println!("{}", m.get("daemon.stopped"));
-            Ok(())
-        }
-        Ok(other) => Err(unexpected(m, format!("{other:?}"))),
-        Err(e) => Err(unexpected(m, e)),
+    ipc::shutdown(paths).await.map_err(|e| unexpected(m, e))?;
+    if !paths.wait_until_stopped(STOP_TIMEOUT) {
+        return Err(unexpected(m, "the local service did not stop"));
     }
+    println!("{}", m.get("daemon.stopped"));
+    Ok(())
 }
 
 async fn workspace_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome {

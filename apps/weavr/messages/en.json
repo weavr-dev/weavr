@@ -46,5 +46,7 @@
   "tui.help.prefix": "Ctrl+B Ctrl+B   send Ctrl+B to the session",
   "tui.help.close_help": "any key closes this list",
   "workspace.summary": "{path}: {tabs} tab(s), {panes} pane(s), {running} running session(s).",
-  "tui.left": "Left the workspace {path}. Its sessions keep running; reopen it with `weavr workspace open`."
+  "tui.left": "Left the workspace {path}. Its sessions keep running; reopen it with `weavr workspace open`.",
+  "prompt.daemon_stop_other_version": "A local service of another version is running; its sessions will be terminated. Stop it? [y/N] ",
+  "error.confirm_daemon_stop_other_version": "A local service of another version is running. Run the command again with --yes to stop it and terminate its sessions."
 }

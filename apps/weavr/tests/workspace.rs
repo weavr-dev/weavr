@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::os::windows::process::CommandExt;
+
 use std::time::Duration;
 
 use support::*;
@@ -101,6 +103,7 @@ fn ac8_layout_restored_after_daemon_restart_with_empty_panes() {
     let pid = home.daemon_pid();
     assert!(
         std::process::Command::new("taskkill")
+            .creation_flags(0x0800_0000)
             .args(["/F", "/PID", &pid.to_string()])
             .output()
             .unwrap()

@@ -27,19 +27,34 @@ pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
         .write(true)
         .open(&paths.lock)
         .context("opening the lock file")?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
-            tracing::info!("another instance holds the lock; exiting");
-            return Ok(());
+    // A client may hold the lock for a moment to check whether a service runs (K-2).
+    let started = std::time::Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            // Another service already won the start (its file names another process): leave.
+            Err(TryLockError::WouldBlock) if another_service_published(paths) => {
+                tracing::info!("another instance holds the lock; exiting");
+                return Ok(());
+            }
+            Err(TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(TryLockError::WouldBlock) => {
+                tracing::info!("another instance holds the lock; exiting");
+                return Ok(());
+            }
+            Err(TryLockError::Error(e)) => return Err(e).context("locking the state directory"),
         }
-        Err(TryLockError::Error(e)) => return Err(e).context("locking the state directory"),
     }
+    // A file left by a crashed instance names a pipe nobody owns any more.
+    let _ = std::fs::remove_file(&paths.daemon_file);
     let result = serve_locked(paths);
     if let Err(e) = &result {
         tracing::error!(error = %e, "local service failed");
     }
-    drop(lock);
+    // The lock is released when the process exits, so "lock free" means "service gone" (I6).
+    std::mem::forget(lock);
     result
 }
 
@@ -104,10 +119,22 @@ fn collect_sessions(node: &PaneNode, out: &mut Vec<SessionId>) {
     }
 }
 
+/// Whether `daemon.json` names a live-looking service other than this process. A client
+/// checking the lock never writes that file, so waiting continues only in that case.
+fn another_service_published(paths: &StatePaths) -> bool {
+    std::fs::read(&paths.daemon_file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ipc::DaemonFile>(&bytes).ok())
+        .is_some_and(|file| file.pid != std::process::id())
+}
+
 struct DaemonHandler {
     registry: SessionRegistry,
     shutdown: Arc<Notify>,
 }
+
+/// How long a starting service waits for a client that is checking the lock.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Lets the reply to `StopDaemon` reach the client before the endpoint closes.
 const STOP_GRACE: Duration = Duration::from_millis(200);
@@ -177,6 +204,9 @@ impl Handler for DaemonHandler {
 
     fn handle(&self, request: Request) -> Response {
         match request {
+            Request::Shutdown { .. } => Response::Error {
+                code: "not_first_message".into(),
+            },
             Request::Hello { .. } => Response::Error {
                 code: "already_connected".into(),
             },

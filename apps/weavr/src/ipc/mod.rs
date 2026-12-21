@@ -60,14 +60,46 @@ pub async fn serve(
     handler: Arc<dyn Handler>,
     shutdown: Arc<Notify>,
 ) -> io::Result<()> {
-    let mut listener = listener.inner;
+    serve_with(listener.inner, daemon, handler, shutdown).await
+}
+
+/// Where connections come from; a seam so tests can make accepting fail.
+pub(crate) trait AcceptConnection: Send {
+    fn accept(
+        &mut self,
+    ) -> impl std::future::Future<Output = io::Result<transport::ServerStream>> + Send;
+}
+
+impl AcceptConnection for transport::Listener {
+    fn accept(
+        &mut self,
+    ) -> impl std::future::Future<Output = io::Result<transport::ServerStream>> + Send {
+        transport::Listener::accept(self)
+    }
+}
+
+/// Pause after a failed accept before trying again.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+pub(crate) async fn serve_with<A: AcceptConnection>(
+    mut acceptor: A,
+    daemon: DaemonFile,
+    handler: Arc<dyn Handler>,
+    shutdown: Arc<Notify>,
+) -> io::Result<()> {
     let daemon = Arc::new(daemon);
     loop {
         tokio::select! {
-            accepted = listener.accept() => {
-                let stream = accepted?;
-                tokio::spawn(handle_connection(stream, Arc::clone(&daemon), Arc::clone(&handler)));
-            }
+            accepted = acceptor.accept() => match accepted {
+                Ok(stream) => {
+                    tokio::spawn(handle_connection(stream, Arc::clone(&daemon), Arc::clone(&handler)));
+                }
+                // One bad connection must never end the service and its sessions (I3).
+                Err(e) => {
+                    tracing::warn!(error = %e, "accepting a connection failed");
+                    tokio::time::sleep(ACCEPT_RETRY).await;
+                }
+            },
             () = shutdown.notified() => return Ok(()),
         }
     }
@@ -100,6 +132,20 @@ where
     else {
         return;
     };
+    if let Request::Shutdown { cookie } = &hello {
+        if cookie_matches(cookie, &daemon.cookie) {
+            let stopper = Arc::clone(&handler);
+            let reply = run_blocking(move || stopper.handle(Request::StopDaemon)).await;
+            let _ = send_control(
+                &mut stream,
+                &reply.unwrap_or(Response::Error {
+                    code: "internal".into(),
+                }),
+            )
+            .await;
+        }
+        return;
+    }
     let Request::Hello {
         protocol, cookie, ..
     } = hello
@@ -299,6 +345,9 @@ pub struct Connection {
 }
 
 pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
+    if !paths.daemon_file.exists() || !paths.service_alive() {
+        return Err(ConnectError::NotRunning);
+    }
     let text = std::fs::read(&paths.daemon_file).map_err(|_| ConnectError::NotRunning)?;
     let daemon: DaemonFile = serde_json::from_slice(&text).map_err(|_| ConnectError::NotRunning)?;
     let mut stream = transport::connect_raw(&daemon.endpoint)
@@ -417,6 +466,30 @@ impl AttachWriter {
     }
 }
 
+/// Stops the running service with the version-independent `Shutdown` message.
+pub async fn shutdown(paths: &StatePaths) -> Result<(), ConnectError> {
+    if !paths.daemon_file.exists() || !paths.service_alive() {
+        return Ok(());
+    }
+    let text = std::fs::read(&paths.daemon_file).map_err(|_| ConnectError::NotRunning)?;
+    let daemon: DaemonFile = serde_json::from_slice(&text).map_err(|_| ConnectError::NotRunning)?;
+    let mut stream = transport::connect_raw(&daemon.endpoint).await?;
+    send_control(
+        &mut stream,
+        &Request::Shutdown {
+            cookie: daemon.cookie,
+        },
+    )
+    .await?;
+    // The service may close the connection right after replying.
+    match read_control::<_, Response>(&mut stream).await {
+        Ok(Response::Stopped) | Err(_) => Ok(()),
+        Ok(other) => Err(ConnectError::Io(io::Error::other(format!(
+            "unexpected {other:?}"
+        )))),
+    }
+}
+
 impl Connection {
     /// Turns this connection into a view of `target`; size of the view in cells.
     pub async fn attach(
@@ -474,5 +547,81 @@ pub async fn read_control<S: tokio::io::AsyncRead + Unpin, T: serde::de::Deseria
             io::ErrorKind::InvalidData,
             "expected a control frame",
         )),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    struct Stub;
+
+    impl Handler for Stub {
+        fn lost_sessions(&self) -> Vec<SessionView> {
+            Vec::new()
+        }
+        fn handle(&self, _request: Request) -> Response {
+            Response::Sessions {
+                sessions: Vec::new(),
+            }
+        }
+        fn attach_target(&self, _target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response> {
+            Err(Response::NotFound)
+        }
+    }
+
+    /// Fails its first accept, then accepts normally.
+    struct FailsOnce {
+        failed: bool,
+        inner: transport::Listener,
+    }
+
+    impl AcceptConnection for FailsOnce {
+        fn accept(
+            &mut self,
+        ) -> impl std::future::Future<Output = io::Result<transport::ServerStream>> + Send {
+            let fail = !self.failed;
+            self.failed = true;
+            let inner = &mut self.inner;
+            async move {
+                if fail {
+                    Err(io::Error::other("injected"))
+                } else {
+                    inner.accept().await
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn serve_survives_an_accept_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        paths.ensure_root().unwrap();
+        let lock = std::fs::File::create(&paths.lock).unwrap();
+        lock.try_lock().unwrap();
+        let (listener, daemon) = bind(&paths, "test").unwrap();
+        let shutdown = Arc::new(Notify::new());
+        let acceptor = FailsOnce {
+            failed: false,
+            inner: listener.inner,
+        };
+        tokio::spawn(serve_with(
+            acceptor,
+            daemon,
+            Arc::new(Stub),
+            Arc::clone(&shutdown),
+        ));
+        let answered = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut conn = connect(&paths).await.unwrap();
+            conn.call(Request::ListSessions).await.unwrap()
+        })
+        .await;
+        assert!(
+            answered.is_ok(),
+            "the service stopped serving after one failed accept"
+        );
+        shutdown.notify_one();
     }
 }

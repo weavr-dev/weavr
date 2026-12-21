@@ -23,6 +23,11 @@ pub struct DaemonFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Request {
+    /// Stops the service. Accepted as the first message whatever the protocol version, so
+    /// any later `weavr` can stop this one (Review Focus 1). Keep this variant forever.
+    Shutdown {
+        cookie: String,
+    },
     Hello {
         protocol: u32,
         client_version: String,

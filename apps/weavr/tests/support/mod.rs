@@ -1,8 +1,13 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(windows)]
 
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
+
+/// Console programs started by tests open no window, even when the test runner has no console.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A private `WEAVR_HOME`; stops its local service when dropped.
 pub struct TestHome {
@@ -22,7 +27,8 @@ impl TestHome {
 
     pub fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_weavr"));
-        cmd.args(args)
+        cmd.creation_flags(CREATE_NO_WINDOW)
+            .args(args)
             .env("WEAVR_HOME", self.path())
             .env("WEAVR_LANG", "en")
             .stdin(Stdio::null())
@@ -95,7 +101,7 @@ pub fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
         if cond() {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(200));
     }
     cond()
 }
