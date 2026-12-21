@@ -468,3 +468,33 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
     again.write_input(b"\x02d").unwrap();
     assert!(again.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+#[test]
+fn a_session_started_while_the_interface_is_open_appears_in_the_background_list() {
+    let home = TestHome::new();
+    let work = home.path().join("canli");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
+    let out = home.weavr(&[
+        "session",
+        "start",
+        "--name",
+        "sonradan",
+        "--cwd",
+        &work.display().to_string(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || screen().contains("sonradan")),
+        "{}",
+        screen()
+    );
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}

@@ -99,17 +99,8 @@ pub(crate) async fn run(
     }
     // Sessions started in this folder from another terminal are shown under "Background"
     // (session-3 F-15), so nothing running here is out of sight.
-    if let Ok(Response::Sessions { sessions: all }) = conn.call(Request::ListSessions).await {
-        let here = weavr_session::workspace_key(&path);
-        for session in all.iter().filter(|s| {
-            s.state == SessionState::Running
-                && weavr_session::workspace_key(&s.workspace) == here
-                && !sessions.iter().any(|shown| shown.id == s.id)
-        }) {
-            if let Ok(id) = SessionId::parse(&session.id) {
-                app.add_unattached(id, session.alias.clone());
-            }
-        }
+    if let Some(running) = running_here(&mut conn, &path).await {
+        app.sync_unattached(running);
     }
     let result = {
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
@@ -141,6 +132,28 @@ pub(crate) async fn run(
         m.fmt("tui.left", &[("path", &path.display().to_string())])
     );
     Ok(())
+}
+
+/// How often the interface asks the service which sessions run in its folder.
+const BACKGROUND_REFRESH: Duration = Duration::from_secs(2);
+
+/// Running sessions of the workspace at `path`, by id and name; `None` if the service did
+/// not answer.
+async fn running_here(conn: &mut Connection, path: &Path) -> Option<Vec<(SessionId, String)>> {
+    let Ok(Response::Sessions { sessions }) = conn.call(Request::ListSessions).await else {
+        return None;
+    };
+    let here = weavr_session::workspace_key(path);
+    Some(
+        sessions
+            .into_iter()
+            .filter(|s| {
+                s.state == SessionState::Running
+                    && weavr_session::workspace_key(&s.workspace) == here
+            })
+            .filter_map(|s| SessionId::parse(&s.id).ok().map(|id| (id, s.alias)))
+            .collect(),
+    )
 }
 
 /// Switches mouse reporting in the user's terminal on or off.
@@ -233,6 +246,8 @@ async fn event_loop(
         }
     });
     let mut tick = tokio::time::interval(TICK);
+    let mut refresh = tokio::time::interval(BACKGROUND_REFRESH);
+    refresh.tick().await;
     loop {
         let area = whole(&terminal);
         let fitted = app.fit_sessions(area);
@@ -259,6 +274,13 @@ async fn event_loop(
                 let effects = app.on_idle(area);
                 if apply(app, conn, paths, effects, &events_tx, writers).await? {
                     return Ok(());
+                }
+            }
+            _ = refresh.tick() => {
+                // Sessions started or ended elsewhere show up in the background list.
+                let path = app.workspace.clone();
+                if let Some(running) = running_here(conn, &path).await {
+                    app.sync_unattached(running);
                 }
             }
             _ = tick.tick() => {}

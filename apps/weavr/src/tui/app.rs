@@ -690,6 +690,15 @@ impl App {
         })
     }
 
+    /// Replaces the listed-but-unattached sessions with the service's current running ones
+    /// (attached sessions are left out): new ones appear, ended ones leave.
+    pub fn sync_unattached(&mut self, running: Vec<(SessionId, String)>) {
+        self.unattached = running
+            .into_iter()
+            .filter(|(id, _)| !self.sessions.contains_key(id))
+            .collect();
+    }
+
     /// Lists a running session of this folder that no pane shows, without attaching to it.
     pub fn add_unattached(&mut self, id: SessionId, alias: String) {
         if !self.sessions.contains_key(&id) && !self.unattached.iter().any(|(o, _)| *o == id) {
@@ -2035,5 +2044,22 @@ mod tests {
         );
         assert!(app.hidden_sessions().is_empty());
         assert_eq!(app.session_in(app.focused_pane().unwrap()), Some(&sid('c')));
+    }
+
+    #[test]
+    fn the_background_list_follows_the_service() {
+        let (mut app, _, _) = split_app();
+        app.sync_unattached(vec![(sid('c'), "yeni".into()), (sid('a'), "api".into())]);
+        assert_eq!(
+            app.hidden_sessions(),
+            vec![sid('c')],
+            "attached sessions are not listed twice"
+        );
+        app.sync_unattached(vec![(sid('d'), "diger".into())]);
+        assert_eq!(
+            app.hidden_sessions(),
+            vec![sid('d')],
+            "ended ones leave the list"
+        );
     }
 }
