@@ -14,6 +14,8 @@ anyhow = "1"
 weavr-session = { path = "crates/session" }
 directories = "6"
 clap = { version = "4.6", features = ["derive"] }
+crossterm = "0.29"
+crossterm_winapi = "0.9"
 getrandom = "0.4"
 portable-pty = "0.9"
 rusqlite = { version = "0.44", features = ["bundled"] }

@@ -1,0 +1,211 @@
+//! Attaching to and detaching from sessions over local IPC (AC-1, AC-3, AC-7; Windows).
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use std::time::Duration;
+
+use support::*;
+use weavr_cli::ipc::{self, AttachError, AttachEvent, Attached, Connection, Response};
+use weavr_cli::paths::StatePaths;
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+async fn connect(home: &TestHome) -> Connection {
+    ipc::connect(&StatePaths::at(home.path())).await.unwrap()
+}
+
+async fn attach(home: &TestHome, target: &str, cols: u16, rows: u16) -> Attached {
+    connect(home)
+        .await
+        .attach(target, cols, rows)
+        .await
+        .unwrap()
+}
+
+/// Reads events until the text seen so far satisfies `done`; returns all bytes seen.
+async fn read_until(attached: &mut Attached, secs: u64, done: impl Fn(&str) -> bool) -> Vec<u8> {
+    let mut seen = Vec::new();
+    let result = tokio::time::timeout(Duration::from_secs(secs), async {
+        loop {
+            match attached.next_event().await.unwrap() {
+                AttachEvent::Snapshot(bytes) | AttachEvent::Output(bytes) => {
+                    seen.extend_from_slice(&bytes)
+                }
+                AttachEvent::Ended { .. } => return,
+            }
+            if done(&String::from_utf8_lossy(&seen)) {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        result.is_ok(),
+        "timed out; seen:\n{}",
+        String::from_utf8_lossy(&seen)
+    );
+    seen
+}
+
+async fn first_event(attached: &mut Attached) -> AttachEvent {
+    tokio::time::timeout(Duration::from_secs(10), attached.next_event())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn ac1_reattach_keeps_id_and_shows_last_screen() {
+    let home = TestHome::new();
+    let id = home.start_shell("api", None);
+    runtime().block_on(async {
+        let mut first = attach(&home, "api", 80, 24).await;
+        assert_eq!(first.session.id, id);
+        first.send_input(b"echo ilk-baglanti\r").await.unwrap();
+        let seen = read_until(&mut first, 10, |t| t.matches("ilk-baglanti").count() >= 2).await;
+        for removed in [&b"\x1b[6n"[..], b"\x1b[?9001h"] {
+            assert!(
+                !seen.windows(removed.len()).any(|w| w == removed),
+                "terminal query forwarded"
+            );
+        }
+        drop(first);
+
+        let mut second = attach(&home, &id, 80, 24).await;
+        assert_eq!(second.session.id, id);
+        let AttachEvent::Snapshot(snapshot) = first_event(&mut second).await else {
+            panic!("no snapshot first")
+        };
+        assert!(String::from_utf8_lossy(&snapshot).contains("ilk-baglanti"));
+    });
+    assert_eq!(state_of(&home, &id).as_deref(), Some("running"));
+}
+
+#[test]
+fn ac3_detach_leaves_process_running() {
+    let home = TestHome::new();
+    let id = home.start_shell("api", None);
+    runtime().block_on(async {
+        let mut attached = attach(&home, "api", 80, 24).await;
+        let _ = first_event(&mut attached).await;
+        drop(attached);
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(state_of(&home, &id).as_deref(), Some("running"));
+}
+
+#[test]
+fn ac7_reattach_redraws_last_screen() {
+    let home = TestHome::new();
+    home.start_shell("uzun", None);
+    runtime().block_on(async {
+        let mut attached = attach(&home, "uzun", 80, 24).await;
+        attached
+            .send_input(b"for /L %i in (1,1,5000) do @echo satir-%i\r")
+            .await
+            .unwrap();
+        read_until(&mut attached, 60, |t| t.contains("satir-5000")).await;
+        drop(attached);
+        let mut again = attach(&home, "uzun", 80, 24).await;
+        let AttachEvent::Snapshot(snapshot) = first_event(&mut again).await else {
+            panic!("no snapshot first")
+        };
+        let text = String::from_utf8_lossy(&snapshot);
+        assert!(
+            text.contains("satir-5000") && text.contains("satir-4990"),
+            "{text}"
+        );
+    });
+}
+
+#[test]
+fn two_clients_see_same_output() {
+    let home = TestHome::new();
+    home.start_shell("ortak", None);
+    runtime().block_on(async {
+        let mut a = attach(&home, "ortak", 80, 24).await;
+        let mut b = attach(&home, "ortak", 80, 24).await;
+        a.send_input(b"echo iki-istemci\r").await.unwrap();
+        read_until(&mut a, 10, |t| t.matches("iki-istemci").count() >= 2).await;
+        read_until(&mut b, 10, |t| t.matches("iki-istemci").count() >= 2).await;
+    });
+}
+
+#[test]
+fn resize_from_client_reaches_process() {
+    let home = TestHome::new();
+    let script = "while($true){[Console]::WindowWidth; Start-Sleep -Milliseconds 300}";
+    let out = home.weavr(&[
+        "session",
+        "start",
+        "--json",
+        "--name",
+        "genislik",
+        "--",
+        "powershell.exe",
+        "-NoProfile",
+        "-Command",
+        script,
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    runtime().block_on(async {
+        let mut attached = attach(&home, "genislik", 90, 24).await;
+        read_until(&mut attached, 20, |t| t.contains("90")).await;
+        attached.resize(110, 30).await.unwrap();
+        read_until(&mut attached, 10, |t| t.contains("110")).await;
+    });
+}
+
+#[test]
+fn attached_client_learns_when_the_process_exits() {
+    let home = TestHome::new();
+    home.start_shell("bitecek", None);
+    runtime().block_on(async {
+        let mut attached = attach(&home, "bitecek", 80, 24).await;
+        attached.send_input(b"exit 5\r").await.unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if let AttachEvent::Ended { exit_code } = attached.next_event().await.unwrap() {
+                    return exit_code;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(ended, Some(5));
+    });
+}
+
+#[test]
+fn attach_to_unknown_target_is_refused() {
+    let home = TestHome::new();
+    home.start_shell("var", None);
+    runtime().block_on(async {
+        let result = connect(&home).await.attach("yok", 80, 24).await;
+        assert!(
+            matches!(result, Err(AttachError::Refused(Response::NotFound))),
+            "{:?}",
+            result.err()
+        );
+    });
+}
+
+#[test]
+fn attach_without_terminal_is_a_usage_error() {
+    let home = TestHome::new();
+    home.start_shell("api", None);
+    let out = home.weavr(&["session", "attach", "api"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("terminal"),
+        "{}",
+        text(&out.stderr)
+    );
+}

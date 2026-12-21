@@ -1,0 +1,44 @@
+//! Output passed to a real terminal must not carry what only the service may answer or
+//! what would change how that terminal encodes keys.
+
+/// Removes cursor-position and status queries (the service already answered them) and
+/// requests to switch win32-input-mode (the prefix key would stop arriving as Ctrl+B).
+pub fn strip_for_terminal(bytes: &[u8]) -> Vec<u8> {
+    const REMOVED: [&[u8]; 4] = [b"\x1b[6n", b"\x1b[5n", b"\x1b[?9001h", b"\x1b[?9001l"];
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(seq) = REMOVED.iter().find(|seq| bytes[i..].starts_with(seq)) {
+            i += seq.len();
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn device_queries_are_removed() {
+        assert_eq!(strip_for_terminal(b"a\x1b[6nb\x1b[5nc"), b"abc".to_vec());
+    }
+
+    #[test]
+    fn win32_input_mode_requests_are_removed() {
+        assert_eq!(
+            strip_for_terminal(b"\x1b[?9001hx\x1b[?9001l"),
+            b"x".to_vec()
+        );
+    }
+
+    #[test]
+    fn other_sequences_are_kept() {
+        let text = "\x1b[?1049h\x1b[31mkırmızı\x1b[0m\x1b[2J\x1b[6;1H".as_bytes();
+        assert_eq!(strip_for_terminal(text), text.to_vec());
+    }
+}

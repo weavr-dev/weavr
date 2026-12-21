@@ -20,5 +20,9 @@
   "error.start_failed": "Program başlatılamadı: {detail}",
   "error.terminate_failed": "Süreç durmadı.",
   "error.cancelled": "Vazgeçildi.",
-  "error.unexpected": "Beklenmeyen hata: {detail}"
+  "error.unexpected": "Beklenmeyen hata: {detail}",
+  "session.detached": "{alias} oturumundan ayrıldınız. Çalışmaya devam ediyor; yeniden bağlanmak için `weavr session attach {alias}`.",
+  "session.ended": "{alias} sona erdi (çıkış kodu {code}).",
+  "session.connection_lost": "Yerel servisle bağlantı koptu. {alias} hâlâ çalışıyor olabilir.",
+  "error.attach_needs_terminal": "Bağlanmak için bir terminal gerekir: `weavr session attach` komutunu etkileşimli bir terminal penceresinde çalıştırın."
 }

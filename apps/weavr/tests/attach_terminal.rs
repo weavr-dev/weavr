@@ -1,0 +1,72 @@
+//! `weavr session attach` inside a real pseudo terminal: typing, Turkish text, Ctrl+B d (Windows).
+//! Stands in for the manual check of PR-3; written after the command, not test-first.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use std::time::Duration;
+
+use support::*;
+use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
+
+#[test]
+fn cli_attach_in_a_real_terminal_types_and_detaches() {
+    let home = TestHome::new();
+    home.start_shell("api", None);
+    let words = [
+        "/d".to_owned(),
+        "/c".to_owned(),
+        "set".to_owned(),
+        "WEAVR_LANG=en&&".to_owned(),
+        "set".to_owned(),
+        format!("WEAVR_HOME={}&&", home.path().display()),
+        env!("CARGO_BIN_EXE_weavr").to_owned(),
+        "session".to_owned(),
+        "attach".to_owned(),
+        "api".to_owned(),
+    ];
+    let spec = CommandSpec {
+        program: Some("cmd.exe".into()),
+        args: words.to_vec(),
+        cwd: home.path().to_path_buf(),
+    };
+    let view = PtyProcess::spawn(
+        &spec,
+        TermSize {
+            cols: 100,
+            rows: 30,
+        },
+    )
+    .unwrap();
+    let screen = || view.screen_text();
+
+    std::thread::sleep(Duration::from_secs(2));
+    view.write_input("echo ekrandan-gelen çğış\r".as_bytes())
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(15), || screen()
+            .matches("ekrandan-gelen çğış")
+            .count()
+            >= 2),
+        "screen:\n{}",
+        screen()
+    );
+
+    view.write_input(&[0x02, b'd']).unwrap();
+    assert!(
+        matches!(
+            view.wait_exit(Duration::from_secs(10)),
+            Some(ProcessStatus::Exited { code: Some(0) })
+        ),
+        "screen:\n{}",
+        screen()
+    );
+    assert!(
+        wait_until(Duration::from_secs(5), || screen()
+            .contains("Detached from api")),
+        "screen:\n{}",
+        screen()
+    );
+    assert_eq!(home.sessions_json()[0]["state"], "running");
+}

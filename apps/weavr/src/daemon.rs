@@ -141,10 +141,23 @@ impl Handler for DaemonHandler {
             .unwrap_or_default()
     }
 
+    fn attach_target(
+        &self,
+        target: &str,
+    ) -> Result<(SessionView, Arc<weavr_session::PtyProcess>), Response> {
+        let info = self.target(target)?;
+        let process = self.registry.process(&info.id).ok_or(Response::NotFound)?;
+        Ok((SessionView::from(&info), process))
+    }
+
     fn handle(&self, request: Request) -> Response {
         match request {
             Request::Hello { .. } => Response::Error {
                 code: "already_connected".into(),
+            },
+            // The IPC layer turns an attach into a stream; a resize only means something there.
+            Request::Attach { .. } | Request::Resize { .. } => Response::Error {
+                code: "not_attached".into(),
             },
             Request::ListSessions => Response::Sessions {
                 sessions: views(&self.registry.list()),

@@ -198,6 +198,16 @@ impl PtyProcess {
             .into_bytes()
     }
 
+    /// The current screen and live output from exactly that point on: nothing in between is
+    /// lost and nothing shown in the snapshot arrives again.
+    pub fn snapshot_and_subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
+        // The reader processes and publishes each chunk under the parser lock, so holding it
+        // here puts every chunk either in the snapshot or in the new receiver, never both.
+        let parser = lock(&self.inner.parser);
+        let receiver = self.inner.output.subscribe();
+        (parser.screen().contents_formatted().into_bytes(), receiver)
+    }
+
     /// Live output from now on. Never blocks the process: a slow receiver lags.
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<[u8]>> {
         self.inner.output.subscribe()
@@ -245,6 +255,9 @@ fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
                 let replies = {
                     let mut parser = lock(&inner.parser);
                     parser.process(&chunk);
+                    // Published under the parser lock (see `snapshot_and_subscribe`). No
+                    // subscriber is not an error: the screen above already has the output.
+                    let _ = inner.output.send(chunk);
                     parser.callbacks_mut().take()
                 };
                 if !replies.is_empty() {
@@ -252,8 +265,6 @@ fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
                     // A failed reply means the process is gone; the waiter reports that.
                     let _ = writer.write_all(&replies).and_then(|()| writer.flush());
                 }
-                // No subscriber is not an error: the screen above already has the output.
-                let _ = inner.output.send(chunk);
             }
         }
     }

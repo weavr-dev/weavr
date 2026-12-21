@@ -14,22 +14,22 @@ use crate::{Cli, Command, DaemonAction, SessionAction};
 
 /// Exit codes (`30` CLI rule 4).
 const EXIT_UNEXPECTED: u8 = 1;
-const EXIT_USAGE: u8 = 2;
+pub(crate) const EXIT_USAGE: u8 = 2;
 const EXIT_UNREACHABLE: u8 = 4;
 
 /// Size given to sessions started from the command line, until a view attaches.
 const DEFAULT_SIZE: (u16, u16) = (120, 30);
 
-struct Failure {
-    code: u8,
-    message: String,
+pub(crate) struct Failure {
+    pub(crate) code: u8,
+    pub(crate) message: String,
 }
 
-fn failure(code: u8, message: String) -> Failure {
+pub(crate) fn failure(code: u8, message: String) -> Failure {
     Failure { code, message }
 }
 
-type Outcome = Result<(), Failure>;
+pub(crate) type Outcome = Result<(), Failure>;
 
 pub fn run(cli: Cli) -> ExitCode {
     let messages = Messages::load();
@@ -67,7 +67,7 @@ pub fn run(cli: Cli) -> ExitCode {
     }
 }
 
-fn interactive() -> bool {
+pub(crate) fn interactive() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
@@ -83,7 +83,7 @@ fn confirmed(prompt: &str) -> bool {
     ask(prompt).is_some_and(|a| matches!(a.to_lowercase().as_str(), "y" | "yes" | "e" | "evet"))
 }
 
-fn unexpected(m: &Messages, detail: impl std::fmt::Display) -> Failure {
+pub(crate) fn unexpected(m: &Messages, detail: impl std::fmt::Display) -> Failure {
     failure(
         EXIT_UNEXPECTED,
         m.fmt("error.unexpected", &[("detail", &detail.to_string())]),
@@ -146,6 +146,9 @@ async fn execute(command: Command, m: &Messages) -> Outcome {
         Command::Session {
             action: SessionAction::Terminate { target, yes },
         } => terminate(&mut conn, m, &target, yes).await,
+        Command::Session {
+            action: SessionAction::Attach { target },
+        } => crate::attach::run(conn, m, &target).await,
         Command::Session {
             action: SessionAction::Rename { target, alias },
         } => rename(&mut conn, m, &target, &alias).await,
@@ -224,7 +227,7 @@ async fn start(
 }
 
 /// Finds one running session; asks which one when several match (K-7).
-async fn resolve_target(
+pub(crate) async fn resolve_target(
     conn: &mut Connection,
     m: &Messages,
     target: &str,

@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
-use weavr_session::{IdSource, RandomIds};
+use tokio::sync::broadcast::error::RecvError;
+use weavr_session::{IdSource, ProcessStatus, PtyProcess, RandomIds, TermSize};
 
 use crate::paths::StatePaths;
 pub use messages::{DaemonFile, PROTOCOL, Request, Response, SessionView};
@@ -21,6 +22,8 @@ pub trait Handler: Send + Sync + 'static {
     /// Sessions lost in an earlier crash, not yet reported (sent once in `Welcome`).
     fn lost_sessions(&self) -> Vec<SessionView>;
     fn handle(&self, request: Request) -> Response;
+    /// The session a view asks to attach to, or the reply that refuses it.
+    fn attach_target(&self, target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response>;
 }
 
 /// A bound endpoint whose `daemon.json` is written.
@@ -141,6 +144,20 @@ where
                 .await;
                 continue;
             }
+            Ok(Request::Attach { target, cols, rows }) => {
+                let lookup = Arc::clone(&handler);
+                match run_blocking(move || lookup.attach_target(&target)).await {
+                    Some(Ok((session, process))) => {
+                        stream_session(stream, session, process, cols, rows).await;
+                        return;
+                    }
+                    Some(Err(reply)) => {
+                        let _ = send_control(&mut stream, &reply).await;
+                        continue;
+                    }
+                    None => return,
+                }
+            }
             Ok(request) => request,
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 let _ = send_control(
@@ -164,6 +181,100 @@ where
             return;
         }
     }
+}
+
+/// How often an attached view checks whether the process ended.
+const EXIT_CHECK: Duration = Duration::from_millis(200);
+
+async fn write_output<W: AsyncWrite + Unpin>(w: &mut W, chunk: &[u8]) -> io::Result<()> {
+    frame::write_frame(
+        w,
+        frame::FrameKind::Output,
+        &crate::attach::filter::strip_for_terminal(chunk),
+    )
+    .await
+}
+
+/// Streams one session to an attached view until it detaches or the process ends (K-10).
+async fn stream_session<S>(
+    stream: S,
+    session: SessionView,
+    process: Arc<PtyProcess>,
+    cols: u16,
+    rows: u16,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut read_half, mut write_half) = tokio::io::split(stream);
+    if send_control(&mut write_half, &Response::Session { session })
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if cols > 0 && rows > 0 {
+        let _ = process.resize(TermSize { cols, rows });
+    }
+    let (snapshot, mut output) = process.snapshot_and_subscribe();
+    if frame::write_frame(&mut write_half, frame::FrameKind::Snapshot, &snapshot)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    // Reading frames is not cancel-safe, so it gets its own task.
+    let (frames_tx, mut frames) = tokio::sync::mpsc::channel(64);
+    let reader = tokio::spawn(async move {
+        while let Ok(frame) = frame::read_frame(&mut read_half).await {
+            if frames_tx.send(frame).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut tick = tokio::time::interval(EXIT_CHECK);
+    loop {
+        tokio::select! {
+            received = output.recv() => match received {
+                Ok(chunk) => {
+                    if write_output(&mut write_half, &chunk).await.is_err() {
+                        break;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {
+                    let (snapshot, fresh) = process.snapshot_and_subscribe();
+                    output = fresh;
+                    if frame::write_frame(&mut write_half, frame::FrameKind::Snapshot, &snapshot).await.is_err() {
+                        break;
+                    }
+                }
+                Err(RecvError::Closed) => break,
+            },
+            frame = frames.recv() => match frame {
+                Some((frame::FrameKind::Input, bytes)) => {
+                    let target = Arc::clone(&process);
+                    let _ = run_blocking(move || target.write_input(&bytes)).await;
+                }
+                Some((frame::FrameKind::Control, payload)) => {
+                    if let Ok(Request::Resize { cols, rows }) = serde_json::from_slice(&payload) {
+                        let _ = process.resize(TermSize { cols, rows });
+                    }
+                }
+                Some(_) => {}
+                // The view detached.
+                None => break,
+            },
+            _ = tick.tick() => {
+                if let ProcessStatus::Exited { code } = process.status() {
+                    while let Ok(chunk) = output.try_recv() {
+                        let _ = write_output(&mut write_half, &chunk).await;
+                    }
+                    let _ = send_control(&mut write_half, &Response::Ended { exit_code: code }).await;
+                    break;
+                }
+            }
+        }
+    }
+    reader.abort();
 }
 
 /// Why no connection to the service could be made.
@@ -222,7 +333,120 @@ pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
     }
 }
 
+/// What an attached view receives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachEvent {
+    /// Redraws the whole screen; comes first, and again after the view fell behind.
+    Snapshot(Vec<u8>),
+    Output(Vec<u8>),
+    Ended {
+        exit_code: Option<i32>,
+    },
+}
+
+/// The service did not attach the view.
+#[derive(Debug, thiserror::Error)]
+pub enum AttachError {
+    #[error("the service refused to attach: {0:?}")]
+    Refused(Response),
+    #[error("attach failed: {0}")]
+    Io(#[from] io::Error),
+}
+
+/// A view attached to one session.
+pub struct Attached {
+    pub session: SessionView,
+    reader: AttachReader,
+    writer: AttachWriter,
+}
+
+pub struct AttachReader {
+    inner: tokio::io::ReadHalf<ClientStream>,
+}
+
+pub struct AttachWriter {
+    inner: tokio::io::WriteHalf<ClientStream>,
+}
+
+impl Attached {
+    pub fn into_split(self) -> (SessionView, AttachReader, AttachWriter) {
+        (self.session, self.reader, self.writer)
+    }
+
+    pub async fn next_event(&mut self) -> io::Result<AttachEvent> {
+        self.reader.next_event().await
+    }
+
+    pub async fn send_input(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.writer.send_input(bytes).await
+    }
+
+    pub async fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.writer.resize(cols, rows).await
+    }
+}
+
+impl AttachReader {
+    /// Not cancel-safe: run it in its own task rather than in a `select!` branch.
+    pub async fn next_event(&mut self) -> io::Result<AttachEvent> {
+        loop {
+            match frame::read_frame(&mut self.inner).await? {
+                (frame::FrameKind::Snapshot, bytes) => return Ok(AttachEvent::Snapshot(bytes)),
+                (frame::FrameKind::Output, bytes) => return Ok(AttachEvent::Output(bytes)),
+                (frame::FrameKind::Control, payload) => {
+                    if let Ok(Response::Ended { exit_code }) = serde_json::from_slice(&payload) {
+                        return Ok(AttachEvent::Ended { exit_code });
+                    }
+                }
+                (frame::FrameKind::Input, _) => {}
+            }
+        }
+    }
+}
+
+impl AttachWriter {
+    pub async fn send_input(&mut self, bytes: &[u8]) -> io::Result<()> {
+        for piece in bytes.chunks(frame::MAX_PAYLOAD) {
+            frame::write_frame(&mut self.inner, frame::FrameKind::Input, piece).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        send_control(&mut self.inner, &Request::Resize { cols, rows }).await
+    }
+}
+
 impl Connection {
+    /// Turns this connection into a view of `target`; size of the view in cells.
+    pub async fn attach(
+        mut self,
+        target: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Attached, AttachError> {
+        send_control(
+            &mut self.stream,
+            &Request::Attach {
+                target: target.to_owned(),
+                cols,
+                rows,
+            },
+        )
+        .await?;
+        match read_control::<_, Response>(&mut self.stream).await? {
+            Response::Session { session } => {
+                let (reader, writer) = tokio::io::split(self.stream);
+                Ok(Attached {
+                    session,
+                    reader: AttachReader { inner: reader },
+                    writer: AttachWriter { inner: writer },
+                })
+            }
+            other => Err(AttachError::Refused(other)),
+        }
+    }
+
     pub async fn call(&mut self, request: Request) -> Result<Response, ConnectError> {
         send_control(&mut self.stream, &request).await?;
         Ok(read_control(&mut self.stream).await?)

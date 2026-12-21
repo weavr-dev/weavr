@@ -20,5 +20,9 @@
   "error.start_failed": "The program could not be started: {detail}",
   "error.terminate_failed": "The process did not stop.",
   "error.cancelled": "Cancelled.",
-  "error.unexpected": "Unexpected error: {detail}"
+  "error.unexpected": "Unexpected error: {detail}",
+  "session.detached": "Detached from {alias}. It keeps running; reattach with `weavr session attach {alias}`.",
+  "session.ended": "{alias} ended (exit code {code}).",
+  "session.connection_lost": "The connection to the local service was lost. {alias} may still be running.",
+  "error.attach_needs_terminal": "Attaching needs a terminal: run `weavr session attach` in an interactive terminal window."
 }

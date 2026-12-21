@@ -144,3 +144,28 @@ fn kill_ends_process() {
         Some(ProcessStatus::Exited { .. })
     ));
 }
+
+#[test]
+fn snapshot_and_subscribe_split_output_without_gap_or_overlap() {
+    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
+    p.write_input(b"echo once-yazilan\r").unwrap();
+    assert!(wait_until(secs(10), || p
+        .screen_text()
+        .matches("once-yazilan")
+        .count()
+        >= 2));
+    let (snapshot, mut rx) = p.snapshot_and_subscribe();
+    let snapshot = String::from_utf8_lossy(&snapshot).into_owned();
+    assert!(snapshot.contains("once-yazilan"), "{snapshot}");
+    assert!(!snapshot.contains("sonra-yazilan"));
+    p.write_input(b"echo sonra-yazilan\r").unwrap();
+    let mut live = Vec::new();
+    assert!(wait_until(secs(10), || {
+        while let Ok(chunk) = rx.try_recv() {
+            live.extend_from_slice(&chunk);
+        }
+        String::from_utf8_lossy(&live).contains("sonra-yazilan")
+    }));
+    assert!(!String::from_utf8_lossy(&live).contains("once-yazilan"));
+    p.kill().unwrap();
+}

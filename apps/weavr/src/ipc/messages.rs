@@ -48,6 +48,17 @@ pub enum Request {
         target: String,
         alias: String,
     },
+    /// Turns the connection into a view of one session (PR-3).
+    Attach {
+        target: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// During an attach: the view changed size.
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     StopDaemon,
 }
 
@@ -97,6 +108,10 @@ pub enum Response {
     },
     NotFound,
     Stopped,
+    /// During an attach: the session\'s process ended.
+    Ended {
+        exit_code: Option<i32>,
+    },
     Error {
         code: String,
     },

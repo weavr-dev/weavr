@@ -1,5 +1,6 @@
 //! Weavr command line, terminal interface and local service.
 
+pub mod attach;
 pub mod client;
 pub mod commands;
 pub mod daemon;
@@ -59,6 +60,8 @@ pub enum SessionAction {
         #[arg(long)]
         yes: bool,
     },
+    /// Show a session in this terminal; Ctrl+B then d detaches and leaves it running.
+    Attach { target: String },
     /// Give a session a new name; its id stays the same.
     Rename { target: String, alias: String },
 }

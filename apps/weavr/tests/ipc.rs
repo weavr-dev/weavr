@@ -27,6 +27,12 @@ impl Handler for Stub {
             },
         }
     }
+    fn attach_target(
+        &self,
+        _target: &str,
+    ) -> Result<(SessionView, Arc<weavr_session::PtyProcess>), Response> {
+        Err(Response::NotFound)
+    }
 }
 
 struct Server {
