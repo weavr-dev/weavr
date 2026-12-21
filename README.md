@@ -2,16 +2,25 @@
 
 [weavr.dev](https://weavr.dev)
 
-Weavr is an open-source project for managing local terminal sessions and collaborating with teammates.
+Weavr runs your terminal sessions and the coding agents in them, and lets teammates ask those agents questions — only with your permission, and only with your approval.
 
-## How it will work
+## Install (Windows)
 
-- **Local workspaces.** Organize sessions into tabs and panes without an account. Closing a view leaves its processes running.
-- **Team access.** Sign in to share a session. Grant permission to ask a question, delegate a task, watch a terminal, or control it. Each permission expires and can be revoked independently.
+```powershell
+powershell -c "irm https://weavr.dev/install.ps1 | iex"
+```
 
-## Status
+No administrator rights. The download is checked against its SHA-256 before anything changes. Linux and macOS installers come later.
 
-Weavr is in design. There is no installable CLI yet. The first milestone is a local terminal workspace with persistent sessions.
+## What works today
+
+- **Local workspaces, no account.** Sessions in tabs and panes, mouse or keyboard (`weavr workspace open .`). Closing the view leaves the processes running; reattach any time.
+- **Agents.** `weavr agents` finds Claude Code, Codex, OpenCode and Antigravity in your sessions and tells whether each is working, waiting for you or idle. `weavr ask <session> "…"` asks one read-only; `weavr mcp` gives your own agent the same tools.
+- **Account (optional).** `weavr login` with GitHub; your computers in one account.
+- **Teams.** `weavr team create`, invite by name, roles that manage the team and never open anyone's session.
+- **Permissioned questions.** `weavr grant @teammate <session> --ask --duration 2h` shows what will and will not be possible before it saves. Their question lands in your `weavr inbox`; your agent answers read-only into a draft; nothing leaves until you release it. Grants expire, can be taken back at once, and cannot be given or approved from inside a Weavr session.
+
+Not yet: giving agents work, watching or controlling a terminal, desktop and mobile apps.
 
 ## License
 
