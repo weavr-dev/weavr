@@ -51,3 +51,88 @@ pub(crate) fn pipe_client_pid(pipe: std::os::windows::io::RawHandle) -> Option<u
     let ok = unsafe { GetNamedPipeClientProcessId(pipe, &raw mut pid) };
     (ok != 0 && pid != 0).then_some(pid)
 }
+
+/// ADR-0010 · review I-1: every session process goes into one job of this service. Windows keeps
+/// a process's children in its job whatever happens to their parents, so a program started from
+/// a session stays recognisable even after the shell between them exits.
+#[cfg(windows)]
+mod session_job {
+    use std::sync::OnceLock;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    };
+
+    /// The job's handle as an integer, so it can live in a static; 0 when it could not be made.
+    static JOB: OnceLock<usize> = OnceLock::new();
+
+    #[allow(unsafe_code)]
+    fn job() -> Option<HANDLE> {
+        let raw = *JOB.get_or_init(|| {
+            // SAFETY: no security attributes and no name: an anonymous job with default
+            // limits (no kill-on-close: sessions outlive nothing here but are not killed by it).
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            handle as usize
+        });
+        (raw != 0).then_some(raw as HANDLE)
+    }
+
+    #[allow(unsafe_code)]
+    fn open(pid: u32, access: u32) -> Option<HANDLE> {
+        // SAFETY: opening a process by id has no preconditions; a null handle means failure.
+        let handle = unsafe { OpenProcess(access, 0, pid) };
+        (!handle.is_null()).then_some(handle)
+    }
+
+    #[allow(unsafe_code)]
+    pub fn mark(pid: u32) {
+        let (Some(job), Some(process)) = (job(), open(pid, PROCESS_SET_QUOTA | PROCESS_TERMINATE))
+        else {
+            tracing::warn!(pid, "a session process could not be marked");
+            return;
+        };
+        // SAFETY: both handles are valid and owned here; the process handle is closed after.
+        unsafe {
+            if AssignProcessToJobObject(job, process) == 0 {
+                tracing::warn!(pid, "a session process could not be put in the session job");
+            }
+            CloseHandle(process);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    pub fn contains(pid: u32) -> Option<bool> {
+        let job = job()?;
+        let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+        let mut inside = 0;
+        // SAFETY: valid handles owned here; `inside` is written by the call.
+        let ok = unsafe { IsProcessInJob(process, job, &raw mut inside) };
+        // SAFETY: the process handle was opened above and is not used after this.
+        unsafe { CloseHandle(process) };
+        (ok != 0).then_some(inside != 0)
+    }
+}
+
+/// Marks a session's process so that it and everything it starts count as "from a session".
+pub(crate) fn mark_session_process(pid: u32) {
+    #[cfg(windows)]
+    session_job::mark(pid);
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
+/// Whether `pid` was started from one of this service's sessions, as far as the system knows;
+/// `None` when it cannot tell (outside Windows the process tree is all there is).
+pub(crate) fn started_from_session(pid: u32) -> Option<bool> {
+    #[cfg(windows)]
+    return session_job::contains(pid);
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}

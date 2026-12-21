@@ -98,6 +98,9 @@ pub enum Request {
     RevokeSession {
         target: String,
     },
+    /// Whether the caller is a person and not a program started from a session (OQ-19): asked
+    /// before team changes, which go to the relay directly.
+    PersonCheck,
 }
 
 /// A session as shown to users and scripts. Field names are a contract (`--json`).

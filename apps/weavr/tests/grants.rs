@@ -173,3 +173,34 @@ async fn granting_needs_a_teammate() {
     );
     assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_orphaned_grant_from_inside_a_session_is_refused_too() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+    // The shell in the pane starts weavr and exits at once, so weavr's parent is gone by the
+    // time the service looks (review I-1).
+    let exe = env!("CARGO_BIN_EXE_weavr");
+    let script = format!(
+        "Start-Process -NoNewWindow -FilePath '{exe}' -ArgumentList 'grant','@elif','frontend','--ask','--yes'"
+    );
+    ok(
+        &deniz,
+        &[
+            "session",
+            "start",
+            "--name",
+            "orphan",
+            "--",
+            "powershell.exe",
+            "-NoProfile",
+            "-Command",
+            &script,
+        ],
+    );
+    // Long enough for the orphan to have asked and been answered either way.
+    let granted = wait_until(Duration::from_secs(20), || !received(&elif).is_empty());
+    assert!(!granted, "an orphaned process from a session made a grant");
+}

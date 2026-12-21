@@ -151,13 +151,14 @@ fn pick(m: &Messages, teams: &[Value], wanted: &str) -> Result<Value, Failure> {
 /// `24h`, `7d`, `30m`, `90s` → seconds.
 pub(crate) fn duration_secs(text: &str) -> Option<i64> {
     let text = text.trim();
-    let (number, unit) = text.split_at(text.len().checked_sub(1)?);
-    let n: i64 = number.parse().ok().filter(|n| *n > 0)?;
+    // Split before the last character, whatever its width (review: "5ö" must not panic).
+    let (at, unit) = text.char_indices().last()?;
+    let n: i64 = text[..at].parse().ok().filter(|n| *n > 0)?;
     let scale = match unit {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86_400,
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86_400,
         _ => return None,
     };
     n.checked_mul(scale)
@@ -205,8 +206,38 @@ pub async fn list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
     Ok(())
 }
 
-pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction) -> Outcome {
+/// Team changes are a person's decision (OQ-19, R-3): the local service confirms the caller
+/// is not a program started from one of its sessions before anything goes to the relay.
+async fn person(paths: &StatePaths, m: &Messages, program: &std::path::Path) -> Outcome {
+    let mut conn = crate::client::connect_or_start(paths, program)
+        .await
+        .map_err(|e| unexpected(m, e))?;
+    match crate::commands::call(&mut conn, m, crate::ipc::Request::PersonCheck).await? {
+        crate::ipc::Response::Json { .. } => Ok(()),
+        crate::ipc::Response::Error { code } if code == "refused_from_session" => {
+            Err(failure(EXIT_REFUSED, m.get("error.refused_from_session")))
+        }
+        _ => Err(failure(EXIT_REFUSED, m.get("error.caller_unverified"))),
+    }
+}
+
+fn changes_the_team(action: &TeamAction) -> bool {
+    !matches!(
+        action,
+        TeamAction::Members { .. } | TeamAction::Invites { .. } | TeamAction::Use { .. }
+    )
+}
+
+pub async fn run(
+    paths: &StatePaths,
+    m: &Messages,
+    action: TeamAction,
+    program: &std::path::Path,
+) -> Outcome {
     let api = Api::new(paths, m)?;
+    if changes_the_team(&action) {
+        person(paths, m, program).await?;
+    }
     match action {
         TeamAction::Create { name, json } => {
             api.teams(m).await?;
@@ -550,6 +581,8 @@ mod tests {
         assert_eq!(duration_secs("0h"), None);
         assert_eq!(duration_secs("h"), None);
         assert_eq!(duration_secs("5w"), None);
+        assert_eq!(duration_secs("5ö"), None);
+        assert_eq!(duration_secs(""), None);
         assert_eq!(
             invite_code("https://app.weavr.dev/join/wvi_ab12/"),
             "wvi_ab12"

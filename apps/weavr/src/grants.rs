@@ -19,6 +19,11 @@ pub fn person_check(caller: Caller, session_pids: &[u32]) -> Result<(), &'static
     let Some(pid) = caller.pid else {
         return Err("caller_unverified");
     };
+    // The session job catches what the process tree cannot: a program whose parent already
+    // exited (review I-1).
+    if crate::platform::started_from_session(pid) == Some(true) {
+        return Err("refused_from_session");
+    }
     let table = weavr_adapter::process_table().map_err(|_| "caller_unverified")?;
     if descends_from(&table, pid, session_pids) {
         Err("refused_from_session")
@@ -115,6 +120,13 @@ pub fn revoke(
     grant_id: &str,
     capability: Option<&str>,
 ) -> Response {
+    // It goes into a URL: only a grant id's own characters (review).
+    let well_formed = grant_id.strip_prefix("grt_").is_some_and(|rest| {
+        !rest.is_empty() && rest.len() <= 48 && rest.chars().all(|c| c.is_ascii_hexdigit())
+    });
+    if !well_formed {
+        return Response::NotFound;
+    }
     let (remote, credential) = match relay(paths) {
         Ok(r) => r,
         Err(reply) => return reply,

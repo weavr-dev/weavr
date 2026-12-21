@@ -147,7 +147,7 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
     // Team commands talk to the relay only; they need no local service.
     let command = match command {
         Command::Teams { json } => return crate::team::list(&paths, m, json).await,
-        Command::Team { action } => return crate::team::run(&paths, m, action).await,
+        Command::Team { action } => return crate::team::run(&paths, m, action, program).await,
         other => other,
     };
     let mut conn = client::connect_or_start(&paths, program)

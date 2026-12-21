@@ -261,6 +261,9 @@ impl DaemonHandler {
                 };
                 crate::grants::revoke_session(&self.paths, &self.runtime, &id)
             }
+            Request::PersonCheck => Response::Json {
+                value: serde_json::Value::Null,
+            },
             other => self.handle(other),
         }
     }
@@ -269,7 +272,10 @@ impl DaemonHandler {
 impl Handler for DaemonHandler {
     fn handle_from(&self, request: Request, caller: Caller) -> Response {
         match request {
-            Request::Grant { .. } | Request::Revoke { .. } | Request::RevokeSession { .. } => {
+            Request::Grant { .. }
+            | Request::Revoke { .. }
+            | Request::RevokeSession { .. }
+            | Request::PersonCheck => {
                 if let Err(code) = crate::grants::person_check(caller, &self.session_pids()) {
                     tracing::warn!(code, "grant change refused: not from a person");
                     return Response::Error { code: code.into() };
@@ -311,11 +317,12 @@ impl Handler for DaemonHandler {
                 code: "not_first_message".into(),
             },
             // Only reached through `handle_from`, which checks the caller first.
-            Request::Grant { .. } | Request::Revoke { .. } | Request::RevokeSession { .. } => {
-                Response::Error {
-                    code: "caller_unverified".into(),
-                }
-            }
+            Request::Grant { .. }
+            | Request::Revoke { .. }
+            | Request::RevokeSession { .. }
+            | Request::PersonCheck => Response::Error {
+                code: "caller_unverified".into(),
+            },
             Request::Hello { .. } => Response::Error {
                 code: "already_connected".into(),
             },
@@ -349,10 +356,15 @@ impl Handler for DaemonHandler {
                     }
                 };
                 let spec = CommandSpec { program, args, cwd };
-                session_reply(
-                    self.registry.start(alias, spec, TermSize { cols, rows }),
-                    "start_failed",
-                )
+                let started = self.registry.start(alias, spec, TermSize { cols, rows });
+                if let Ok(info) = &started
+                    && let Some(pid) = self.registry.process(&info.id).and_then(|p| p.pid())
+                {
+                    // Everything the session ever starts stays marked as coming from a session,
+                    // even if its parent exits (review I-1, OQ-19).
+                    crate::platform::mark_session_process(pid);
+                }
+                session_reply(started, "start_failed")
             }
             Request::Terminate { target } => match self.target(&target) {
                 Ok(info) => session_reply(self.registry.terminate(&info.id), "terminate_failed"),

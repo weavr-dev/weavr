@@ -6,6 +6,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use support::*;
 
 #[test]
@@ -184,4 +186,40 @@ async fn an_older_server_is_named_not_a_raw_error() {
         );
     }
     assert!(ok(&home, &["whoami"]).contains("elif"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn team_changes_from_inside_a_session_are_refused() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let elif = TestHome::new();
+    login(&elif, &server, "elif");
+    let exe = env!("CARGO_BIN_EXE_weavr");
+    // What an agent in a pane could try: create a team, or open it to anyone (review I-2).
+    let out = ok(
+        &elif,
+        &[
+            "session", "start", "--json", "--name", "agent", "--", exe, "team", "create", "Sızma",
+        ],
+    );
+    let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(wait_until(Duration::from_secs(60), || {
+        elif.sessions_json()
+            .iter()
+            .any(|s| s["id"] == id.as_str() && s["state"] != "running")
+    }));
+    let session = elif
+        .sessions_json()
+        .into_iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(session["exit_code"], 3, "{session}");
+    assert_eq!(json(&elif, &["teams", "--json"]), serde_json::json!([]));
+    // Reading stays open: listing members needs no person check.
+    ok(&elif, &["team", "create", "Gerçek"]);
+    assert!(ok(&elif, &["team", "members"]).contains("@elif"));
 }
