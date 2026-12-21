@@ -160,3 +160,156 @@ fn a_session_without_an_agent_is_said_so() {
         text(&out.stderr)
     );
 }
+
+/// Talks to `weavr mcp` over stdio, one JSON-RPC message per line.
+struct Mcp {
+    child: std::process::Child,
+    out: std::io::BufReader<std::process::ChildStdout>,
+    next: u64,
+}
+
+impl Mcp {
+    fn start(home: &TestHome, envs: &[(&str, &Path)]) -> Mcp {
+        let mut command = home.command(&["mcp"]);
+        for (k, v) in envs {
+            command.env(k, v);
+        }
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        Mcp {
+            child,
+            out,
+            next: 1,
+        }
+    }
+
+    fn send(&mut self, value: serde_json::Value) {
+        use std::io::Write;
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{value}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    fn call(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        use std::io::BufRead;
+        let id = self.next;
+        self.next += 1;
+        self.send(
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        );
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        let reply: serde_json::Value =
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+        assert_eq!(reply["id"], id, "{reply}");
+        reply
+    }
+
+    fn tool(&mut self, name: &str, arguments: serde_json::Value) -> serde_json::Value {
+        self.call(
+            "tools/call",
+            serde_json::json!({"name": name, "arguments": arguments}),
+        )["result"]
+            .clone()
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
+    let home = TestHome::new();
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    let opencode = provider_named(bin.path(), "opencode.exe");
+    start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
+    start_agent(&home, "oc", &opencode, &[]);
+    let mut mcp = Mcp::start(
+        &home,
+        &[
+            ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
+            ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ],
+    );
+
+    let init = mcp.call("initialize", serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}));
+    assert_eq!(init["result"]["serverInfo"]["name"], "weavr", "{init}");
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    mcp.send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let tools = mcp.call("tools/list", serde_json::json!({}));
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["list_agents", "get_agent_status", "ask_agent"]);
+
+    let listed = mcp.tool("list_agents", serde_json::json!({}));
+    assert_eq!(listed["isError"], false, "{listed}");
+    let agents = listed["structuredContent"]["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 2);
+
+    let status = mcp.tool("get_agent_status", serde_json::json!({"target": "ajan"}));
+    assert_eq!(
+        status["structuredContent"]["provider"], "claude-code",
+        "{status}"
+    );
+
+    let answered = mcp.tool(
+        "ask_agent",
+        serde_json::json!({"target": "ajan", "question": "Ayni soru"}),
+    );
+    assert_eq!(answered["isError"], false, "{answered}");
+    let cli = home
+        .command(&["ask", "ajan", "Ayni soru", "--json"])
+        .env("WEAVR_PROVIDER_CLAUDE_CODE", &claude)
+        .output()
+        .unwrap();
+    let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(answered["structuredContent"]["answer"], cli["answer"]);
+    assert_eq!(answered["structuredContent"]["source"], cli["source"]);
+
+    let refused = mcp.tool(
+        "ask_agent",
+        serde_json::json!({"target": "oc", "question": "Soru?"}),
+    );
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(
+        refused["structuredContent"]["error"],
+        "read_only_unverified"
+    );
+    let cli = home
+        .command(&["ask", "oc", "Soru?"])
+        .env("WEAVR_PROVIDER_OPENCODE", &opencode)
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(3));
+    assert_eq!(
+        refused["structuredContent"]["message"],
+        text(&cli.stderr).trim()
+    );
+
+    let missing = mcp.tool(
+        "ask_agent",
+        serde_json::json!({"target": "yok", "question": "?"}),
+    );
+    assert_eq!(
+        missing["structuredContent"]["error"], "not_found",
+        "{missing}"
+    );
+    let unknown = mcp.call(
+        "tools/call",
+        serde_json::json!({"name": "rm_rf", "arguments": {}}),
+    );
+    assert!(unknown["error"].is_object(), "{unknown}");
+}

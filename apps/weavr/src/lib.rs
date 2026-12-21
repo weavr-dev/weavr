@@ -6,6 +6,7 @@ pub mod client;
 pub mod commands;
 pub mod daemon;
 pub mod ipc;
+mod mcp;
 pub mod messages;
 pub mod output;
 pub mod paths;
@@ -58,6 +59,8 @@ pub enum Command {
         #[arg(long, default_value_t = 300)]
         timeout: u64,
     },
+    /// Serve Weavr's tools to a local AI agent over MCP (standard input and output).
+    Mcp,
     /// Manage the local service.
     Daemon {
         #[command(subcommand)]

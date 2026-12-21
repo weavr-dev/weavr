@@ -177,12 +177,13 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
             json,
             timeout,
         } => ask_agent(&mut conn, m, &target, &question, json, timeout).await,
+        Command::Mcp => crate::mcp::serve(conn, m).await,
         Command::Daemon { .. } => Ok(()),
     }
 }
 
 /// A core command's refusal or failure as this surface says it (AC-6: same reason codes).
-fn core_failure(m: &Messages, target: &str, e: CoreError) -> Failure {
+pub(crate) fn core_failure(m: &Messages, target: &str, e: CoreError) -> Failure {
     match e {
         CoreError::NotFound => failure(
             EXIT_UNREACHABLE,
