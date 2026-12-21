@@ -5,17 +5,20 @@ use std::process::ExitCode;
 
 use weavr_session::SessionState;
 
+use crate::agents::{self, AgentJson, AnswerJson, CoreError};
 use crate::client;
 use crate::ipc::{self, ConnectError, Connection, Request, Response, SessionView};
 use crate::messages::Messages;
 use crate::output::{SessionJson, iso8601_utc, sessions_table};
 use crate::paths::StatePaths;
-use crate::{Cli, Command, DaemonAction, SessionAction, WorkspaceAction};
+use crate::{AgentsAction, Cli, Command, DaemonAction, SessionAction, WorkspaceAction};
 
 /// Exit codes (`30` CLI rule 4).
 const EXIT_UNEXPECTED: u8 = 1;
 pub(crate) const EXIT_USAGE: u8 = 2;
+const EXIT_REFUSED: u8 = 3;
 const EXIT_UNREACHABLE: u8 = 4;
+const EXIT_TIMED_OUT: u8 = 5;
 
 /// How long `daemon stop` waits for the service process to end.
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -163,8 +166,204 @@ async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> O
         Command::Workspace {
             action: WorkspaceAction::List { json },
         } => workspace_list(&mut conn, m, json).await,
+        Command::Agents { action: None, json } => agents_list(&mut conn, m, json).await,
+        Command::Agents {
+            action: Some(AgentsAction::Features { target, json }),
+            ..
+        } => agents_features(&mut conn, m, &target, json).await,
+        Command::Ask {
+            target,
+            question,
+            json,
+            timeout,
+        } => ask_agent(&mut conn, m, &target, &question, json, timeout).await,
         Command::Daemon { .. } => Ok(()),
     }
+}
+
+/// A core command's refusal or failure as this surface says it (AC-6: same reason codes).
+fn core_failure(m: &Messages, target: &str, e: CoreError) -> Failure {
+    match e {
+        CoreError::NotFound => failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.not_found", &[("target", target)]),
+        ),
+        CoreError::Ambiguous(_) => {
+            failure(EXIT_USAGE, m.fmt("error.ambiguous", &[("target", target)]))
+        }
+        CoreError::NoAgent(session) => failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.no_agent", &[("alias", &session.alias)]),
+        ),
+        CoreError::Refused { code, agent } => failure(
+            EXIT_REFUSED,
+            m.fmt(
+                &format!("error.{code}"),
+                &[
+                    ("provider", agent.provider.name()),
+                    ("alias", &agent.session.alias),
+                    ("workspace", &agent.session.workspace.display().to_string()),
+                ],
+            ),
+        ),
+        CoreError::Failed {
+            code,
+            detail,
+            agent,
+        } => {
+            let exit = match code {
+                "timed_out" => EXIT_TIMED_OUT,
+                "not_installed" => EXIT_UNREACHABLE,
+                _ => EXIT_UNEXPECTED,
+            };
+            let seconds = detail.trim_end_matches('s').to_owned();
+            failure(
+                exit,
+                m.fmt(
+                    &format!("error.{code}"),
+                    &[
+                        ("provider", agent.provider.name()),
+                        ("program", agent.provider.program()),
+                        ("seconds", &seconds),
+                        ("detail", &detail),
+                    ],
+                ),
+            )
+        }
+        CoreError::Unexpected(detail) => unexpected(m, detail),
+    }
+}
+
+async fn agents_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome {
+    let found = agents::list(conn)
+        .await
+        .map_err(|e| core_failure(m, "", e))?;
+    if json {
+        let items: Vec<AgentJson> = found.iter().map(AgentJson::from).collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items).map_err(|e| unexpected(m, e))?
+        );
+        return Ok(());
+    }
+    if found.is_empty() {
+        println!("{}", m.get("agents.none"));
+        return Ok(());
+    }
+    println!("{}", m.get("agents.header"));
+    for a in &found {
+        let state = match a.state {
+            agents::AgentState::Busy => "busy",
+            agents::AgentState::Idle => "idle",
+            agents::AgentState::Unknown => "unknown",
+        };
+        println!(
+            "{}\t{}\t{}\t{}\t{}",
+            a.session.alias,
+            a.provider.name(),
+            m.get(&format!("agents.state.{state}")),
+            a.conversation.as_deref().unwrap_or("-"),
+            a.session.workspace.display()
+        );
+    }
+    Ok(())
+}
+
+async fn agents_features(conn: &mut Connection, m: &Messages, target: &str, json: bool) -> Outcome {
+    let session = resolve_target(conn, m, target).await?;
+    let agent = agents::agent_in(conn, &session)
+        .await
+        .map_err(|e| core_failure(m, target, e))?;
+    let table = agents::features(agent.provider);
+    if json {
+        let mut object = serde_json::Map::new();
+        object.insert("provider".into(), serde_json::json!(agent.provider));
+        for (feature, support) in &table {
+            object.insert(
+                serde_json::to_value(feature)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+                serde_json::json!(support),
+            );
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&object).map_err(|e| unexpected(m, e))?
+        );
+        return Ok(());
+    }
+    println!(
+        "{}",
+        m.fmt(
+            "agents.features_title",
+            &[
+                ("provider", agent.provider.name()),
+                ("alias", &agent.session.alias)
+            ]
+        )
+    );
+    for (feature, support) in table {
+        let feature = serde_json::to_value(feature)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let support = serde_json::to_value(support)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        println!(
+            "  {}: {}",
+            m.get(&format!("feature.{feature}")),
+            m.get(&format!("support.{support}"))
+        );
+    }
+    Ok(())
+}
+
+/// What the provider is told about who asks (for its context, not shown to people).
+const ASKED_FROM_CLI: &str = "the owner of this computer, from the command line";
+
+async fn ask_agent(
+    conn: &mut Connection,
+    m: &Messages,
+    target: &str,
+    question: &str,
+    json: bool,
+    timeout: u64,
+) -> Outcome {
+    let session = resolve_target(conn, m, target).await?;
+    let (agent, answer) = agents::ask(
+        conn,
+        &session,
+        question,
+        ASKED_FROM_CLI,
+        std::time::Duration::from_secs(timeout),
+    )
+    .await
+    .map_err(|e| core_failure(m, target, e))?;
+    if json {
+        let out = AnswerJson {
+            session_id: agent.session.id.clone(),
+            alias: agent.session.alias.clone(),
+            provider: agent.provider,
+            answer: answer.text,
+            source: answer.source,
+            conversation: answer.conversation,
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).map_err(|e| unexpected(m, e))?
+        );
+        return Ok(());
+    }
+    println!("{}", answer.text);
+    let source = match answer.source {
+        weavr_adapter::AnswerSource::LiveSession => "ask.source.live_session",
+        weavr_adapter::AnswerSource::SeparateCall => "ask.source.separate_call",
+    };
+    eprintln!("{}", m.get(source));
+    Ok(())
 }
 
 fn print_json(value: &impl serde::Serialize, m: &Messages) -> Outcome {

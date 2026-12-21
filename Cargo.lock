@@ -2097,6 +2097,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vt100",
+ "weavr-adapter",
  "weavr-session",
  "windows-sys 0.61.2",
 ]

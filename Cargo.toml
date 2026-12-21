@@ -12,6 +12,7 @@ repository = "https://github.com/weavr-dev/weavr"
 [workspace.dependencies]
 anyhow = "1"
 weavr-session = { path = "crates/session" }
+weavr-adapter = { path = "crates/adapter" }
 directories = "6"
 clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"

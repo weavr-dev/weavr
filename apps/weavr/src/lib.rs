@@ -1,5 +1,6 @@
 //! Weavr command line, terminal interface and local service.
 
+pub mod agents;
 pub mod attach;
 pub mod client;
 pub mod commands;
@@ -40,6 +41,23 @@ pub enum Command {
         #[command(subcommand)]
         action: WorkspaceAction,
     },
+    /// List the AI agents running in sessions on this computer.
+    Agents {
+        #[command(subcommand)]
+        action: Option<AgentsAction>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask the agent running in a session a question; it answers read-only.
+    Ask {
+        target: String,
+        question: String,
+        #[arg(long)]
+        json: bool,
+        /// Seconds to wait for the answer.
+        #[arg(long, default_value_t = 300)]
+        timeout: u64,
+    },
     /// Manage the local service.
     Daemon {
         #[command(subcommand)]
@@ -70,6 +88,16 @@ pub enum SessionAction {
     Attach { target: String },
     /// Give a session a new name; its id stays the same.
     Rename { target: String, alias: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AgentsAction {
+    /// What the adapter of a session's agent can do.
+    Features {
+        target: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

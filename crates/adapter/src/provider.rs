@@ -29,6 +29,16 @@ impl Provider {
         }
     }
 
+    /// The product's own name, for people.
+    pub fn name(self) -> &'static str {
+        match self {
+            Provider::ClaudeCode => "Claude Code",
+            Provider::Antigravity => "Antigravity",
+            Provider::OpenCode => "OpenCode",
+            Provider::Codex => "Codex",
+        }
+    }
+
     /// The program the provider runs as.
     pub fn program(self) -> &'static str {
         match self {

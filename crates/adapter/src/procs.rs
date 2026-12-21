@@ -14,6 +14,14 @@ pub struct ProcInfo {
 
 /// The provider program running under `root` (the session's own process), nearest first.
 pub fn find_agent(table: &[ProcInfo], root: u32) -> Option<(Provider, ProcInfo)> {
+    // `weavr session start -- claude` makes the agent the session's own process.
+    if let Some(found) = table
+        .iter()
+        .find(|p| p.pid == root)
+        .and_then(|p| Provider::from_program(&p.name).map(|provider| (provider, p.clone())))
+    {
+        return Some(found);
+    }
     let mut seen = vec![root];
     let mut level = vec![root];
     while !level.is_empty() {
@@ -118,6 +126,12 @@ mod tests {
             "a grandchild of the root counts"
         );
         assert!(find_agent(&[p(5, 0, "cmd.exe")], 5).is_none());
+    }
+
+    #[test]
+    fn the_session_process_itself_may_be_the_agent() {
+        let table = vec![p(30, 1, "claude.exe"), p(31, 30, "node.exe")];
+        assert_eq!(find_agent(&table, 30).unwrap().1.pid, 30);
     }
 
     #[test]

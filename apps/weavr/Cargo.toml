@@ -29,6 +29,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-
 tracing.workspace = true
 tracing-subscriber.workspace = true
 weavr-session.workspace = true
+weavr-adapter.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 crossterm_winapi.workspace = true
