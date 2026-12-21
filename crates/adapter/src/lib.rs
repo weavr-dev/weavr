@@ -1,0 +1,14 @@
+//! Agent adapters (`adapter-1`): which AI tool runs in a session, what its adapter can do, and
+//! read-only questions to it. The adapter never imitates what a provider cannot do (D-1).
+
+mod ask;
+mod conversation;
+mod features;
+mod procs;
+mod provider;
+
+pub use ask::{Answer, AnswerSource, AskError, Question, ask, command_for, parse_output};
+pub use conversation::{claude_conversation, claude_project_dir, conversation_from_args};
+pub use features::{Feature, Refusal, Support, can_answer, support};
+pub use procs::{ProcInfo, find_agent, process_table};
+pub use provider::Provider;
