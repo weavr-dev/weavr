@@ -21,6 +21,12 @@ pub const SIDEBAR_WIDTH: u16 = 22;
 pub const GROW_STEP: i16 = 50;
 /// Lines one wheel step scrolls a pane's history (F-8).
 pub const WHEEL_LINES: usize = 3;
+/// Clicks on the same cell within this time count as a double or triple click (F-16);
+/// Windows' default double-click time.
+pub const MULTI_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+/// Characters that end a word for a double click besides spaces; `\ / : . - _` stay inside
+/// words so paths and `file:line` are selected whole.
+const WORD_DELIMITERS: &str = "()[]{}<>'\"`,;|│";
 
 /// A session shown in a pane.
 pub struct PaneSession {
@@ -105,6 +111,8 @@ impl Selection {
 enum Drag {
     Border(SplitHandle),
     Select,
+    /// A word or line chosen by a double or triple click; the release copies it as it is.
+    Fixed,
     /// Events go to the program in the pane at `inner`, which asked for the mouse (F-9).
     Program {
         session: SessionId,
@@ -126,6 +134,10 @@ pub struct App {
     keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
     drag: Option<Drag>,
+    /// The last left click in a pane: when, where and how many in a row.
+    clicks: Option<(std::time::Instant, (u16, u16), u8)>,
+    /// When the mouse report being handled arrived.
+    event_time: std::time::Instant,
 }
 
 pub(crate) fn nonzero(n: u16) -> NonZeroU16 {
@@ -203,6 +215,50 @@ fn clamp_into(area: Rect, col: u16, row: u16) -> (u16, u16) {
     (col - area.x, row - area.y)
 }
 
+/// Whether the cell at (`row`, `col`) ends a word for a double click.
+fn is_word_break(screen: &vt100::Screen, row: u16, col: u16) -> bool {
+    match screen.cell(row, col) {
+        None => true,
+        Some(cell) if cell.is_wide_continuation() => false,
+        Some(cell) => {
+            let text = cell.contents();
+            text.is_empty()
+                || text.chars().all(char::is_whitespace)
+                || text.chars().all(|c| WORD_DELIMITERS.contains(c))
+        }
+    }
+}
+
+/// The word around `at` (row, col) on a screen `width` columns wide (F-16).
+fn word_bounds(screen: &vt100::Screen, at: (u16, u16), width: u16) -> ((u16, u16), (u16, u16)) {
+    let (row, col) = at;
+    if is_word_break(screen, row, col) {
+        return (at, at);
+    }
+    let mut start = col;
+    while start > 0 && !is_word_break(screen, row, start - 1) {
+        start -= 1;
+    }
+    let mut end = col;
+    while end + 1 < width && !is_word_break(screen, row, end + 1) {
+        end += 1;
+    }
+    ((row, start), (row, end))
+}
+
+/// The whole of `row`, up to its last character (F-16).
+fn line_bounds(screen: &vt100::Screen, row: u16, width: u16) -> ((u16, u16), (u16, u16)) {
+    let last = (0..width)
+        .rev()
+        .find(|&col| {
+            screen
+                .cell(row, col)
+                .is_some_and(|c| !c.contents().trim().is_empty())
+        })
+        .unwrap_or(0);
+    ((row, 0), (row, last))
+}
+
 /// Encodes a mouse report for a program, or `None` when its mode does not want this event.
 fn encode_mouse(
     event: MouseEvent,
@@ -262,6 +318,8 @@ impl App {
             keys: KeyParser::default(),
             sizes: HashMap::new(),
             drag: None,
+            clicks: None,
+            event_time: std::time::Instant::now(),
         }
     }
 
@@ -618,6 +676,17 @@ impl App {
 
     /// Handles one mouse report; `area` is the whole terminal (session-3 F-3–F-9).
     pub fn on_mouse(&mut self, event: MouseEvent, area: Rect) -> Vec<Effect> {
+        self.on_mouse_at(event, area, std::time::Instant::now())
+    }
+
+    /// `on_mouse` for a report that arrived at `now` (double clicks are told by time).
+    pub fn on_mouse_at(
+        &mut self,
+        event: MouseEvent,
+        area: Rect,
+        now: std::time::Instant,
+    ) -> Vec<Effect> {
+        self.event_time = now;
         let mut effects = Vec::new();
         let press = matches!(event.kind, MouseKind::Press(_));
         if press && (self.help || self.confirm_terminate.is_some()) {
@@ -693,13 +762,34 @@ impl App {
             && hits::contains(inner, col, row)
         {
             let at = (row - inner.y, col - inner.x);
+            let now = self.event_time;
+            let count = match self.clicks {
+                Some((when, cell, n))
+                    if cell == (col, row)
+                        && n < 3
+                        && now.saturating_duration_since(when) <= MULTI_CLICK =>
+                {
+                    n + 1
+                }
+                _ => 1,
+            };
+            self.clicks = Some((now, (col, row), count));
+            let (anchor, head) = match (count, self.sessions.get(&session)) {
+                (2, Some(s)) => word_bounds(s.parser.screen(), at, inner.width),
+                (3, Some(s)) => line_bounds(s.parser.screen(), at.0, inner.width),
+                _ => (at, at),
+            };
             self.selection = Some(Selection {
                 session,
                 inner,
-                anchor: at,
-                head: at,
+                anchor,
+                head,
             });
-            self.drag = Some(Drag::Select);
+            self.drag = Some(if count == 1 {
+                Drag::Select
+            } else {
+                Drag::Fixed
+            });
         }
     }
 
@@ -757,12 +847,22 @@ impl App {
                     selection.head = (row, col);
                 }
                 let text = self.selected_text();
+                if text.is_some() {
+                    // A drag is not the first click of a double click.
+                    self.clicks = None;
+                }
                 match text {
                     Some(text) if !text.is_empty() => {
                         self.notice = Some(Notice::Copied(text.chars().count()));
                         effects.push(Effect::Copy { text });
                     }
                     _ => self.selection = None,
+                }
+            }
+            Some(Drag::Fixed) => {
+                if let Some(text) = self.selection_text() {
+                    self.notice = Some(Notice::Copied(text.chars().count()));
+                    effects.push(Effect::Copy { text });
                 }
             }
             Some(Drag::Program { session, inner }) => {
@@ -780,6 +880,12 @@ impl App {
         if selection.anchor == selection.head {
             return None;
         }
+        self.selection_text()
+    }
+
+    /// The text of the current selection, also when it is one cell (a one-letter word).
+    fn selection_text(&self) -> Option<String> {
+        let selection = self.selection.as_ref()?;
         let session = self.sessions.get(&selection.session)?;
         let ((r1, c1), (r2, c2)) = selection.ordered();
         let text = session.parser.screen().contents_between(r1, c1, r2, c2 + 1);
@@ -1488,5 +1594,57 @@ mod tests {
         app.on_keys(b"\x02x", AREA);
         app.on_ended(&sid('a'), Some(0));
         assert!(app.hidden_sessions().is_empty());
+    }
+
+    fn click_at_time(app: &mut App, col: u16, row: u16, at: std::time::Instant) -> Vec<Effect> {
+        let mut effects = app.on_mouse_at(press(col, row), AREA, at);
+        effects.extend(app.on_mouse_at(release(col, row), AREA, at));
+        effects
+    }
+
+    #[test]
+    fn double_click_copies_a_word_and_triple_click_the_line() {
+        let (mut app, _, _) = split_app();
+        write_lines(
+            &mut app,
+            &sid('a'),
+            &["cd C:\\proje\\ön-yüz && ls", "(src/main.rs:12) tamam"],
+        );
+        let t0 = std::time::Instant::now();
+        let ms = |n| t0 + std::time::Duration::from_millis(n);
+        // Inner area starts at (23, 1); column 23 + 6 is inside "C:\proje\ön-yüz".
+        assert!(click_at_time(&mut app, 29, 1, ms(0)).is_empty());
+        assert_eq!(
+            click_at_time(&mut app, 29, 1, ms(200)),
+            vec![Effect::Copy {
+                text: "C:\\proje\\ön-yüz".into()
+            }]
+        );
+        assert_eq!(
+            click_at_time(&mut app, 29, 1, ms(350)),
+            vec![Effect::Copy {
+                text: "cd C:\\proje\\ön-yüz && ls".into()
+            }]
+        );
+        // Inside the parentheses the word stops at them.
+        assert!(click_at_time(&mut app, 26, 2, ms(2000)).is_empty());
+        assert_eq!(
+            click_at_time(&mut app, 26, 2, ms(2100)),
+            vec![Effect::Copy {
+                text: "src/main.rs:12".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_slow_second_click_is_a_new_single_click() {
+        let (mut app, _, _) = split_app();
+        write_lines(&mut app, &sid('a'), &["kelime"]);
+        let t0 = std::time::Instant::now();
+        assert!(click_at_time(&mut app, 24, 1, t0).is_empty());
+        assert!(
+            click_at_time(&mut app, 24, 1, t0 + std::time::Duration::from_millis(900)).is_empty()
+        );
+        assert!(app.selection.is_none());
     }
 }
