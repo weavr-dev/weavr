@@ -22,6 +22,8 @@ pub enum Kind {
     Cancel,
     StatusQuery,
     Status,
+    /// A device's directory of its shared sessions (R-7): alias, provider, state; no content.
+    Sessions,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,6 +98,47 @@ pub struct ErrorBody {
     pub detail: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+}
+
+/// A question's body. `from` is written by the relay, never taken from the sender.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionBody {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<From>,
+}
+
+/// Who sent a routed request, as the relay knows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct From {
+    pub login: String,
+    pub device: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerBody {
+    pub text: String,
+    /// `live_session` or `separate_call` (conversation-1 §3.4).
+    pub source: String,
+}
+
+/// A shared session in a device's directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishedSession {
+    pub session_id: String,
+    pub alias: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// `busy`, `idle` or `unknown`.
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionsBody {
+    pub sessions: Vec<PublishedSession>,
+    /// Sessions that had grants and are gone: their grants are void (WR-SEC-02).
+    #[serde(default)]
+    pub ended: Vec<String>,
 }
 
 /// The highest version both sides support (§3.5).
