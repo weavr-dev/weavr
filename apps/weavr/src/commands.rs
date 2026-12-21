@@ -322,6 +322,7 @@ async fn agents_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome
     for a in &found {
         let state = match a.state {
             agents::AgentState::Busy => "busy",
+            agents::AgentState::Blocked => "blocked",
             agents::AgentState::Idle => "idle",
             agents::AgentState::Unknown => "unknown",
         };

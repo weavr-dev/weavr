@@ -260,5 +260,7 @@
   "session_state.unknown": "durum bilinmiyor",
   "session_state.hidden": "durum paylaşılmıyor",
   "session_state.offline": "çevrimdışı",
-  "tui.status_inbox": "{workspace} · {running} çalışıyor · {waiting} soru seni bekliyor: weavr inbox · Ctrl+B ? kısayollar"
+  "tui.status_inbox": "{workspace} · {running} çalışıyor · {waiting} soru seni bekliyor: weavr inbox · Ctrl+B ? kısayollar",
+  "agents.state.blocked": "seni bekliyor",
+  "session_state.blocked": "sahibini bekliyor"
 }

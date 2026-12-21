@@ -21,6 +21,18 @@ fn main() {
         .unwrap_or_default();
     let asks = args.iter().any(|a| a == "-p" || a == "run" || a == "exec");
     if !asks {
+        // `--fake-screen <text>` draws an agent's screen (lines split at `|`) for state tests.
+        if let Some(screen) = args
+            .iter()
+            .position(|a| a == "--fake-screen")
+            .and_then(|i| args.get(i + 1))
+        {
+            let mut out = std::io::stdout();
+            for line in screen.split('|') {
+                let _ = writeln!(out, "{line}");
+            }
+            let _ = out.flush();
+        }
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }

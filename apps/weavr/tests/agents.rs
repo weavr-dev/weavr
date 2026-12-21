@@ -74,6 +74,51 @@ fn agents_lists_the_provider_running_in_a_session() {
 }
 
 #[test]
+fn an_agent_asking_its_owner_shows_as_waiting() {
+    let home = TestHome::new();
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    start_agent(
+        &home,
+        "soran",
+        &claude,
+        &[
+            "--resume",
+            "conv-7",
+            "--fake-screen",
+            "Bash command|  cargo test|Do you want to proceed?|> 1. Yes|  2. No",
+        ],
+    );
+    start_agent(
+        &home,
+        "calisan",
+        &claude,
+        &[
+            "--resume",
+            "conv-8",
+            "--fake-screen",
+            "* Pondering... (12s - esc to interrupt)",
+        ],
+    );
+    // Until the screen is drawn the file-time guess answers; then the screen does.
+    let reaches = |alias: &str, wanted: &str| {
+        let mut found = String::new();
+        let ok = wait_until(Duration::from_secs(15), || {
+            found = agents_json(&home)
+                .iter()
+                .find(|a| a["alias"] == alias)
+                .map(|a| a["state"].as_str().unwrap().to_owned())
+                .unwrap_or_default();
+            found == wanted
+        });
+        assert!(ok, "{alias}: {found}, wanted {wanted}");
+    };
+    reaches("soran", "blocked");
+    reaches("calisan", "busy");
+    assert!(text(&home.weavr(&["agents"]).stdout).contains("waiting for you"));
+}
+
+#[test]
 fn ask_answers_through_the_provider_read_only() {
     let home = TestHome::new();
     let bin = tempfile::tempdir().unwrap();

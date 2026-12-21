@@ -17,6 +17,8 @@ const BUSY_WINDOW: Duration = Duration::from_secs(10);
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     Busy,
+    /// Waiting for its owner: a permission or confirmation prompt on its screen.
+    Blocked,
     Idle,
     Unknown,
 }
@@ -181,7 +183,28 @@ pub async fn list(conn: &mut Connection) -> Result<Vec<Agent>, CoreError> {
                 state,
             }
         })
-        .collect();
+        .collect::<Vec<Agent>>();
+    // The screen says more than a file's time: working, waiting for the owner, or idle.
+    let mut agents = agents;
+    for agent in &mut agents {
+        let reply = call(
+            conn,
+            Request::ScreenTail {
+                target: agent.session.id.clone(),
+            },
+        )
+        .await;
+        if let Ok(Response::Json { value }) = reply
+            && let Some(text) = value["text"].as_str()
+            && let Some(seen) = weavr_adapter::screen_state(agent.provider, text)
+        {
+            agent.state = match seen {
+                weavr_adapter::ScreenState::Working => AgentState::Busy,
+                weavr_adapter::ScreenState::Blocked => AgentState::Blocked,
+                weavr_adapter::ScreenState::Idle => AgentState::Idle,
+            };
+        }
+    }
     Ok(agents)
 }
 

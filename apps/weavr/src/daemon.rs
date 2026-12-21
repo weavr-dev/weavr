@@ -455,6 +455,21 @@ impl Handler for DaemonHandler {
                 text,
             } => self.conversations.ask(&owner, &alias, &session_id, &text),
             Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
+            Request::ScreenTail { target } => match self.target(&target) {
+                Ok(info) => {
+                    let text = self
+                        .registry
+                        .process(&info.id)
+                        .map(|p| p.screen_text())
+                        .unwrap_or_default();
+                    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+                    let tail = lines[lines.len().saturating_sub(15)..].join("\n");
+                    Response::Json {
+                        value: serde_json::json!({ "text": tail }),
+                    }
+                }
+                Err(reply) => reply,
+            },
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
             Request::Inbox => self.conversations.list_inbox(),

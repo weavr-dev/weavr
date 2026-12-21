@@ -101,6 +101,10 @@ pub enum Request {
     /// Whether the caller is a person and not a program started from a session (OQ-19): asked
     /// before team changes, which go to the relay directly.
     PersonCheck,
+    /// The last lines of a session's screen, to read its agent's state (busy, waiting, idle).
+    ScreenTail {
+        target: String,
+    },
     /// Asks a teammate's session (`conversation-1`); the answer arrives later.
     AskRemote {
         owner: String,
