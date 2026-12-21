@@ -140,7 +140,7 @@ fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
         screen()
     );
 
-    let new_tab = sidebar_targets(Rect::new(0, 0, 22, 31), 1)
+    let new_tab = sidebar_targets(Rect::new(0, 0, 22, 31), 1, 0)
         .into_iter()
         .find(|(_, t)| *t == Target::NewTab)
         .unwrap()
@@ -303,4 +303,43 @@ fn right_click_pastes_the_clipboard_into_the_pane() {
     view.write_input(b"\x02d").unwrap();
     let _ = view.wait_exit(Duration::from_secs(10));
     assert!(pasted, "{}", screen());
+}
+
+#[test]
+fn a_closed_pane_can_be_brought_back_from_the_sidebar() {
+    let home = TestHome::new();
+    let work = home.path().join("geri");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"\x02%").unwrap();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("2 running")));
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input("echo arka-plan-oturumu\r".as_bytes())
+        .unwrap();
+    assert!(wait_until(Duration::from_secs(15), || screen()
+        .matches("arka-plan-oturumu")
+        .count()
+        >= 2));
+    view.write_input(b"\x02x").unwrap();
+    assert!(
+        wait_until(Duration::from_secs(10), || screen().contains("Background:")
+            && screen().contains("1 running")),
+        "{}",
+        screen()
+    );
+    assert_eq!(screen().matches("arka-plan-oturumu").count(), 0);
+    // Sidebar rows: tab (1), new tab (2), heading (3), the background session (4).
+    view.write_input(&click_at(4, 4)).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(10), || screen().contains("2 running")
+            && screen().matches("arka-plan-oturumu").count() >= 2),
+        "the session comes back with its screen:\n{}",
+        screen()
+    );
+    assert_eq!(home.sessions_json().len(), 2, "no new session was started");
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }

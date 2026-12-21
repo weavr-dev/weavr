@@ -525,6 +525,42 @@ impl App {
         )
     }
 
+    /// Running sessions of this view that no pane shows (for example after `[x]`), by name.
+    pub fn hidden_sessions(&self) -> Vec<SessionId> {
+        let mut shown = Vec::new();
+        for tab in &self.layout.tabs {
+            collect_sessions(&tab.root, &mut shown);
+        }
+        let mut hidden: Vec<(&String, &SessionId)> = self
+            .sessions
+            .iter()
+            .filter(|(id, s)| s.ended.is_none() && !shown.contains(id))
+            .map(|(id, s)| (&s.alias, id))
+            .collect();
+        hidden.sort_by(|a, b| {
+            a.0.cmp(b.0)
+                .then_with(|| a.1.to_string().cmp(&b.1.to_string()))
+        });
+        hidden.into_iter().map(|(_, id)| id.clone()).collect()
+    }
+
+    /// Shows a background session next to the focused pane (or in a new tab) and focuses it.
+    fn bring_back(&mut self, id: SessionId, effects: &mut Vec<Effect>) {
+        let pane = match self
+            .focused_pane()
+            .and_then(|focus| self.layout.split(focus, SplitDir::SideBySide))
+        {
+            Some(pane) => pane,
+            None => {
+                let name = (self.layout.tabs.len() + 1).to_string();
+                self.layout.new_tab(&name)
+            }
+        };
+        self.layout.assign(pane, id);
+        self.focus(pane);
+        effects.push(Effect::SaveLayout);
+    }
+
     /// Where the sidebar is, if the terminal is wide enough to show it.
     pub fn sidebar_area(&self, area: Rect) -> Option<Rect> {
         let panes = panes_area(area, !self.lost.is_empty());
@@ -550,7 +586,11 @@ impl App {
     fn target_at(&self, area: Rect, col: u16, row: u16) -> Option<Target> {
         let mut targets = hits::status_button_rects(area, &self.labels);
         if let Some(sidebar) = self.sidebar_area(area) {
-            targets.extend(hits::sidebar_targets(sidebar, self.layout.tabs.len()));
+            targets.extend(hits::sidebar_targets(
+                sidebar,
+                self.layout.tabs.len(),
+                self.hidden_sessions().len(),
+            ));
         }
         if let Some((pane, rect, _)) = self.pane_at(area, col, row) {
             targets.extend(hits::pane_buttons(rect, pane, &self.labels));
@@ -670,6 +710,12 @@ impl App {
                 if index != self.layout.active_tab {
                     self.layout.active_tab = index;
                     effects.push(Effect::SaveLayout);
+                }
+                return;
+            }
+            Target::Hidden(index) => {
+                if let Some(id) = self.hidden_sessions().into_iter().nth(index) {
+                    self.bring_back(id, effects);
                 }
                 return;
             }
@@ -1413,5 +1459,34 @@ mod tests {
             b"\x1b[200~x[201~y\x1b[201~".to_vec(),
             "a pasted end marker cannot end the paste early"
         );
+    }
+
+    #[test]
+    fn a_closed_panes_session_is_listed_and_a_click_brings_it_back() {
+        let (mut app, left, right) = split_app();
+        app.layout.tabs[0].focus = left;
+        app.on_keys(b"\x02x", AREA);
+        assert_eq!(app.hidden_sessions(), vec![sid('a')]);
+        let sidebar = app.sidebar_area(AREA).unwrap();
+        let (rect, target) = super::super::hits::sidebar_targets(sidebar, 1, 1)
+            .into_iter()
+            .last()
+            .unwrap();
+        assert_eq!(target, Target::Hidden(0));
+        let effects = click(&mut app, rect.x + 1, rect.y);
+        assert!(effects.contains(&Effect::SaveLayout));
+        assert!(app.hidden_sessions().is_empty());
+        let shown = app.focused_pane().unwrap();
+        assert_ne!(shown, right);
+        assert_eq!(app.session_in(shown), Some(&sid('a')));
+    }
+
+    #[test]
+    fn ended_sessions_are_not_listed_as_background() {
+        let (mut app, left, _) = split_app();
+        app.layout.tabs[0].focus = left;
+        app.on_keys(b"\x02x", AREA);
+        app.on_ended(&sid('a'), Some(0));
+        assert!(app.hidden_sessions().is_empty());
     }
 }

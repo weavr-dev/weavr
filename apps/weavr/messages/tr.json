@@ -62,5 +62,6 @@
   "tui.help.mouse_drag": "Boyutlandırmak için kenarlığı, seçip kopyalamak için panel içini sürükle",
   "tui.help.mouse_wheel": "Tekerlek panelin geçmişini kaydırır; Shift+sürükle terminalin kendi seçimidir",
   "tui.prefix_armed": "Ctrl+B: bir komut tuşuna bas (? listeler, yeniden Ctrl+B oturuma gönderir)",
-  "tui.help.mouse_right": "Sağ tık panele yapıştırır; seçim varsa kopyalar"
+  "tui.help.mouse_right": "Sağ tık panele yapıştırır; seçim varsa kopyalar",
+  "tui.background": "Arka planda:"
 }

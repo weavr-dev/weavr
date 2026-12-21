@@ -16,6 +16,7 @@ pub struct Labels {
     pub split_side: String,
     pub split_stacked: String,
     pub close: String,
+    pub background: String,
 }
 
 impl Labels {
@@ -27,6 +28,7 @@ impl Labels {
             split_side: m.get("tui.button.split_side"),
             split_stacked: m.get("tui.button.split_stacked"),
             close: m.get("tui.button.close"),
+            background: m.get("tui.background"),
         }
     }
 }
@@ -41,6 +43,8 @@ pub enum Target {
     SplitSide(PaneId),
     SplitStacked(PaneId),
     ClosePane(PaneId),
+    /// A running session shown in no pane, by its place in the sidebar's background list.
+    Hidden(usize),
 }
 
 fn width(text: &str) -> u16 {
@@ -89,23 +93,28 @@ pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Tar
         .collect()
 }
 
-/// Rows of the sidebar at `sidebar`: one per tab, then the new-tab button.
-pub fn sidebar_targets(sidebar: Rect, tabs: usize) -> Vec<(Rect, Target)> {
+/// Rows of the sidebar at `sidebar`: one per tab, the new-tab button, then (after a heading
+/// row) one per background session.
+pub fn sidebar_targets(sidebar: Rect, tabs: usize, hidden: usize) -> Vec<(Rect, Target)> {
     let inner_width = sidebar.width.saturating_sub(2);
     let bottom = sidebar.y + sidebar.height.saturating_sub(1);
-    (0..=tabs)
-        .map_while(|i| {
-            let y = sidebar.y + 1 + u16::try_from(i).ok()?;
-            (y < bottom).then(|| {
-                let target = if i < tabs {
+    let rows = (0..=tabs)
+        .map(|i| {
+            (
+                i,
+                if i < tabs {
                     Target::Tab(i)
                 } else {
                     Target::NewTab
-                };
-                (Rect::new(sidebar.x + 1, y, inner_width, 1), target)
-            })
+                },
+            )
         })
-        .collect()
+        .chain((0..hidden).map(|i| (tabs + 2 + i, Target::Hidden(i))));
+    rows.map_while(|(offset, target)| {
+        let y = sidebar.y + 1 + u16::try_from(offset).ok()?;
+        (y < bottom).then(|| (Rect::new(sidebar.x + 1, y, inner_width, 1), target))
+    })
+    .collect()
 }
 
 pub fn contains(r: Rect, col: u16, row: u16) -> bool {

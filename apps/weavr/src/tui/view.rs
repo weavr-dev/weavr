@@ -99,6 +99,19 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
         app.labels.new_tab.clone(),
         Style::default().fg(Color::Cyan),
     ));
+    // Running sessions no pane shows; a click brings one back (hits::sidebar_targets).
+    let hidden = app.hidden_sessions();
+    if !hidden.is_empty() {
+        lines.push(Line::styled(
+            app.labels.background.clone(),
+            Style::default().fg(Color::DarkGray),
+        ));
+        for id in hidden {
+            if let Some(s) = app.sessions.get(&id) {
+                lines.push(Line::from(format!(" · {}", s.alias)));
+            }
+        }
+    }
     frame.render_widget(
         Paragraph::new(Text::from(lines)).block(Block::bordered().title(name)),
         area,
@@ -555,5 +568,19 @@ mod tests {
                 .contains("Ctrl+B: press a command key"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn background_sessions_are_listed_in_the_sidebar() {
+        let mut app = labeled_app();
+        let pane = app.focused_pane().unwrap();
+        let other = app.layout.split(pane, SplitDir::SideBySide).unwrap();
+        app.layout.tabs[0].focus = pane;
+        app.on_keys(b"\x02x", WHOLE);
+        assert_eq!(app.focused_pane(), Some(other));
+        let text = screen_text(&app);
+        let sidebar: Vec<String> = text.lines().map(|l| l.chars().take(21).collect()).collect();
+        assert!(sidebar[3].contains("Background"), "{text}");
+        assert!(sidebar[4].contains("api"), "{text}");
     }
 }
