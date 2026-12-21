@@ -158,6 +158,16 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
         team: w.team.clone(),
     };
     match call(conn, m, request).await? {
+        // Making a grant never answers "not found" on a relay that has grants: an older one.
+        Response::Error { code } if code == "server:not_found" => {
+            let server = crate::account::load(paths)
+                .map(|a| a.server)
+                .unwrap_or_default();
+            Err(failure(
+                EXIT_USAGE,
+                m.fmt("error.server_unsupported", &[("server", &server)]),
+            ))
+        }
         Response::Json { value } => {
             if w.json {
                 return print_json(&value, m);

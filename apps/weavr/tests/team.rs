@@ -186,6 +186,27 @@ async fn an_older_server_is_named_not_a_raw_error() {
         );
     }
     assert!(ok(&home, &["whoami"]).contains("elif"));
+    // Granting and listing grants say the same, not "no such grant".
+    home.start_shell("frontend", None);
+    for args in [
+        &["grant", "@deniz", "frontend", "--ask", "--yes"][..],
+        &["grants"],
+        &["team", "sessions"],
+        &["ask", "@deniz/frontend", "merhaba"],
+    ] {
+        let out = weavr(&home, args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stderr).contains("does not support teams yet"),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
