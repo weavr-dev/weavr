@@ -64,6 +64,23 @@ pub fn local_copy(paths: &StatePaths) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Drops the copies of grants for sessions that ended, once the relay was told: their grants
+/// are void there and never come back (WR-SEC-02).
+pub fn forget_sessions(paths: &StatePaths, ended: &[String]) {
+    if ended.is_empty() {
+        return;
+    }
+    let kept: Vec<Value> = local_copy(paths)
+        .into_iter()
+        .filter(|g| {
+            !g["session_id"]
+                .as_str()
+                .is_some_and(|s| ended.iter().any(|e| e == s))
+        })
+        .collect();
+    save_copy(paths, &kept);
+}
+
 fn save_copy(paths: &StatePaths, grants: &[Value]) {
     if let Ok(bytes) = serde_json::to_vec_pretty(grants) {
         let _ = crate::ipc::transport::write_private_file(&copy_file(paths), &bytes);
@@ -176,6 +193,7 @@ pub fn revoke_session(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn p(pid: u32, parent: u32) -> weavr_adapter::ProcInfo {
@@ -205,6 +223,24 @@ mod tests {
         assert!(!descends_from(&table, 99, &[10]));
         let looped = [p(5, 6), p(6, 5)];
         assert!(!descends_from(&looped, 5, &[10]));
+    }
+
+    #[test]
+    fn ended_sessions_leave_the_local_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        paths.ensure_root().unwrap();
+        save_copy(
+            &paths,
+            &[
+                json!({"id": "grt_1", "session_id": "ses_a"}),
+                json!({"id": "grt_2", "session_id": "ses_b"}),
+            ],
+        );
+        forget_sessions(&paths, &["ses_a".to_owned()]);
+        let left: Vec<Value> = local_copy(&paths);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["id"], "grt_2");
     }
 
     #[test]

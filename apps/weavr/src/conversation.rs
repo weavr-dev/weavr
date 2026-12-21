@@ -529,6 +529,12 @@ impl Conversations {
                 {
                     match state.as_str() {
                         "answered" => self.set_incoming(&request, "answered", None),
+                        // R-9: the asker is back; send it now instead of at the next tick.
+                        "peer_online" if i.status == "ready" => {
+                            if grant_still_held(&self.paths, &i.grant_id, &i.session_id) {
+                                self.send_answer(&i);
+                            }
+                        }
                         // On its way to the asker, not yet confirmed: sent again until it is.
                         "sent" => self.set_incoming(&request, "ready", None),
                         _ => {}

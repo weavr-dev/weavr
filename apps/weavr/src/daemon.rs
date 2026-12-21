@@ -288,7 +288,10 @@ async fn publish_directory(
         .collect();
     ended.sort();
     ended.dedup();
-    let body = weavr_protocol::SessionsBody { sessions, ended };
+    let body = weavr_protocol::SessionsBody {
+        sessions,
+        ended: ended.clone(),
+    };
     let envelope = weavr_protocol::Envelope {
         version: weavr_protocol::VERSION,
         kind: weavr_protocol::Kind::Sessions,
@@ -304,7 +307,9 @@ async fn publish_directory(
         sent_at: crate::output::iso8601_utc(crate::conversation::now_ms()),
         body: serde_json::to_value(body).unwrap_or_default(),
     };
-    link.send(&envelope);
+    if link.send(&envelope) {
+        crate::grants::forget_sessions(paths, &ended);
+    }
 }
 
 impl DaemonHandler {
