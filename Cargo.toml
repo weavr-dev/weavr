@@ -10,8 +10,10 @@ license = "Apache-2.0"
 repository = "https://github.com/weavr-dev/weavr"
 
 [workspace.dependencies]
-weavr-session = { path = "crates/session" }
 clap = { version = "4.6", features = ["derive"] }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
