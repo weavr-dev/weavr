@@ -68,6 +68,8 @@ struct Inner {
     status: Mutex<ProcessStatus>,
     exited: Condvar,
     output: broadcast::Sender<Arc<[u8]>>,
+    /// The operating system's id of the process, for finding what runs inside it.
+    pid: Option<u32>,
 }
 
 /// Live output chunks buffered per subscriber before it starts lagging.
@@ -113,6 +115,7 @@ impl PtyProcess {
             .spawn_command(command)
             .map_err(|e| PtyError::Spawn(e.to_string()))?;
         drop(pair.slave);
+        let pid = child.process_id();
         let reader = pair
             .master
             .try_clone_reader()
@@ -132,6 +135,7 @@ impl PtyProcess {
             writer: Mutex::new(writer),
             master: Mutex::new(Some(pair.master)),
             killer: Mutex::new(child.clone_killer()),
+            pid,
             status: Mutex::new(ProcessStatus::Running),
             exited: Condvar::new(),
             output,
@@ -183,6 +187,11 @@ impl PtyProcess {
         }
         lock(&self.inner.parser).set_size(nonzero(size.rows), nonzero(size.cols));
         Ok(())
+    }
+
+    /// The operating system's process id, if the platform reports one.
+    pub fn pid(&self) -> Option<u32> {
+        self.inner.pid
     }
 
     /// Visible screen text, rows separated by newlines.

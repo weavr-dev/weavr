@@ -143,6 +143,18 @@ fn views(sessions: &[SessionInfo]) -> Vec<SessionView> {
     sessions.iter().map(SessionView::from).collect()
 }
 
+/// Views of running sessions with their process ids.
+fn views_with_pids(registry: &SessionRegistry, sessions: &[SessionInfo]) -> Vec<SessionView> {
+    sessions
+        .iter()
+        .map(|info| {
+            let mut view = SessionView::from(info);
+            view.pid = registry.process(&info.id).and_then(|p| p.pid());
+            view
+        })
+        .collect()
+}
+
 fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Response {
     match result {
         Ok(info) => Response::Session {
@@ -215,7 +227,7 @@ impl Handler for DaemonHandler {
                 code: "not_attached".into(),
             },
             Request::ListSessions => Response::Sessions {
-                sessions: views(&self.registry.list()),
+                sessions: views_with_pids(&self.registry, &self.registry.list()),
             },
             Request::Resolve { target } => match self.target(&target) {
                 Ok(info) => Response::Session {

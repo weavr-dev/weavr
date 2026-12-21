@@ -374,3 +374,13 @@ fn daemon_stop_needs_confirmation_when_sessions_run() {
     assert!(home.weavr(&["daemon", "stop", "--yes"]).status.success());
     assert!(wait_until(Duration::from_secs(10), || !process_alive(pid)));
 }
+
+#[test]
+fn running_sessions_report_their_process_id() {
+    let home = TestHome::new();
+    let out = home.weavr(&["session", "start", "--name", "pidli"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let sessions = home.sessions_json();
+    let pid = sessions[0]["pid"].as_u64().expect("pid in --json");
+    assert!(pid > 0);
+}

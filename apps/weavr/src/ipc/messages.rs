@@ -87,6 +87,9 @@ pub struct SessionView {
     pub state: SessionState,
     pub started_at_ms: i64,
     pub exit_code: Option<i32>,
+    /// The session's process id while it runs; lets `weavr agents` find what runs inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
 }
 
 impl From<&SessionInfo> for SessionView {
@@ -98,6 +101,7 @@ impl From<&SessionInfo> for SessionView {
             state: info.state,
             started_at_ms: info.started_at_ms,
             exit_code: info.exit_code,
+            pid: None,
         }
     }
 }

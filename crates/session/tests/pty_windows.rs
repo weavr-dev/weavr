@@ -200,3 +200,10 @@ fn a_screen_snapshot_has_no_history_and_the_full_one_has() {
         "no history when catching up"
     );
 }
+
+#[test]
+fn a_spawned_process_has_its_id() {
+    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
+    assert!(p.pid().is_some_and(|pid| pid > 0));
+    let _ = p.kill();
+}

@@ -15,6 +15,9 @@ pub struct SessionJson<'a> {
     pub state: SessionState,
     pub started_at: String,
     pub exit_code: Option<i32>,
+    /// The running process's id; absent once the session ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
 }
 
 impl<'a> From<&'a SessionView> for SessionJson<'a> {
@@ -26,6 +29,7 @@ impl<'a> From<&'a SessionView> for SessionJson<'a> {
             state: s.state,
             started_at: iso8601_utc(s.started_at_ms),
             exit_code: s.exit_code,
+            pid: s.pid,
         }
     }
 }
