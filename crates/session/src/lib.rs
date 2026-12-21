@@ -6,9 +6,13 @@ mod console;
 mod id;
 mod info;
 mod pty;
+mod registry;
+mod store;
 
 pub use alias::{Alias, AliasError, Resolution, resolve};
 pub use clock::{Clock, SystemClock};
 pub use id::{IdError, IdSource, RandomIds, SessionId};
 pub use info::{SessionInfo, SessionState};
 pub use pty::{CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES, TermSize};
+pub use registry::{SessionError, SessionEvent, SessionRegistry};
+pub use store::{Store, StoreError};

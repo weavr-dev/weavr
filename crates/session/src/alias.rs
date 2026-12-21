@@ -44,6 +44,11 @@ impl Alias {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// `shell`: used when no other name can be derived. A valid alias by construction.
+    pub(crate) fn fallback() -> Alias {
+        Alias("shell".to_owned())
+    }
 }
 
 impl fmt::Display for Alias {
