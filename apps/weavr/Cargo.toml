@@ -1,0 +1,22 @@
+[package]
+name = "weavr-cli"
+description = "Weavr command line, terminal interface and local service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "weavr_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "weavr"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+
+[lints]
+workspace = true

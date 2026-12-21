@@ -1,0 +1,22 @@
+[workspace]
+members = ["crates/session", "apps/weavr"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+repository = "https://github.com/weavr-dev/weavr"
+
+[workspace.dependencies]
+weavr-session = { path = "crates/session" }
+clap = { version = "4.6", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
