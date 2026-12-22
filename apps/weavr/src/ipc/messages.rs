@@ -61,6 +61,11 @@ pub enum Request {
         target: String,
         alias: String,
     },
+    /// Says what a session is for (`session-5`); an empty text takes it back. Only from a person.
+    Describe {
+        target: String,
+        description: String,
+    },
     /// Turns the connection into a view of one session (PR-3).
     Attach {
         target: String,
@@ -194,6 +199,9 @@ pub struct SessionView {
     /// The session's process id while it runs; lets `weavr agents` find what runs inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// What it is for, in its owner's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl From<&SessionInfo> for SessionView {
@@ -206,6 +214,7 @@ impl From<&SessionInfo> for SessionView {
             started_at_ms: info.started_at_ms,
             exit_code: info.exit_code,
             pid: None,
+            description: info.description.clone().map(String::from),
         }
     }
 }
@@ -228,7 +237,7 @@ pub enum Response {
         sessions: Vec<SessionView>,
     },
     Session {
-        session: SessionView,
+        session: Box<SessionView>,
     },
     Ambiguous {
         candidates: Vec<SessionView>,

@@ -11,6 +11,8 @@ use crate::messages::Messages;
 pub struct SessionJson<'a> {
     pub id: &'a str,
     pub alias: &'a str,
+    /// What it is for, in its owner's words (`session-5`).
+    pub description: Option<&'a str>,
     pub workspace: String,
     pub state: SessionState,
     pub started_at: String,
@@ -25,6 +27,7 @@ impl<'a> From<&'a SessionView> for SessionJson<'a> {
         SessionJson {
             id: &s.id,
             alias: &s.alias,
+            description: s.description.as_deref(),
             workspace: s.workspace.to_string_lossy().into_owned(),
             state: s.state,
             started_at: iso8601_utc(s.started_at_ms),

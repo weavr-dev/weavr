@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use common::*;
 use weavr_session::{
-    Alias, RandomIds, SessionEvent, SessionRegistry, SessionState, Store, SystemClock,
+    Alias, Description, RandomIds, SessionEvent, SessionRegistry, SessionState, Store, SystemClock,
 };
 
 fn registry(dir: &tempfile::TempDir, instance: &str) -> SessionRegistry {
@@ -112,6 +112,46 @@ fn rename_keeps_id() {
     );
     assert_eq!(reg.find(&info.id).unwrap().alias.as_str(), "backend");
     reg.terminate(&info.id).unwrap();
+}
+
+/// `session-5` K-5: a named terminal opened again where it was still says what it is for.
+#[test]
+fn a_description_follows_the_name_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let start = |name: Option<&str>, folder: Option<&std::path::Path>| {
+        let mut spec = cmd_shell();
+        if let Some(folder) = folder {
+            spec.cwd = folder.to_path_buf();
+        }
+        let alias = name.map(|n| Alias::new(n).unwrap());
+        let s = reg.start(alias, spec, size80x24()).unwrap();
+        reg.terminate(&s.id).unwrap();
+        (s.id, s.description.map(String::from))
+    };
+    let about = Description::new("Ödeme servisine bakar").unwrap();
+    let (first, none) = start(Some("api"), None);
+    assert_eq!(none, None);
+    let told = reg.describe(&first, Some(about.clone())).unwrap();
+    assert_eq!(told.description, Some(about.clone()));
+    assert_eq!(reg.find(&first).unwrap().description, Some(about.clone()));
+    let stored = Store::open(&dir.path().join("weavr.db")).unwrap();
+    let stored = stored.load_instance("i").unwrap();
+    assert_eq!(stored[0].description, Some(about));
+
+    let (second, kept) = start(Some("api"), None);
+    assert_eq!(kept.as_deref(), Some("Ödeme servisine bakar"));
+    assert_eq!(start(Some("api"), Some(elsewhere.path())).1, None);
+    assert_eq!(start(Some("web"), None).1, None);
+    // A name nobody chose means nothing: the next plain terminal can be about anything.
+    let (plain, _) = start(None, None);
+    let other = Description::new("Bir seferlik").unwrap();
+    reg.describe(&plain, Some(other)).unwrap();
+    assert_eq!(start(None, None).1, None);
+
+    reg.describe(&second, None).unwrap();
+    assert_eq!(start(Some("api"), None).1, None, "taken back");
 }
 
 #[test]

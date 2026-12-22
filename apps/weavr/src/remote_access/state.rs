@@ -143,6 +143,7 @@ mod tests {
             started_at_ms: 1_798_795_800_000,
             ended_at_ms: None,
             exit_code: None,
+            description: None,
         }
     }
 

@@ -3,6 +3,7 @@
 mod alias;
 mod clock;
 mod console;
+mod description;
 mod id;
 mod info;
 mod layout;
@@ -15,6 +16,7 @@ mod store;
 
 pub use alias::{Alias, AliasError, Resolution, is_shown, resolve};
 pub use clock::{Clock, SystemClock};
+pub use description::{DESCRIPTION_MAX_CHARS, Description, DescriptionError};
 pub use id::{IdError, IdSource, RandomIds, SessionId};
 pub use info::{SessionInfo, SessionState};
 pub use layout::{

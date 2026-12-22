@@ -258,7 +258,7 @@ fn views_with_pids(registry: &SessionRegistry, sessions: &[SessionInfo]) -> Vec<
 fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Response {
     match result {
         Ok(info) => Response::Session {
-            session: SessionView::from(&info),
+            session: Box::new(SessionView::from(&info)),
         },
         Err(SessionError::NotFound) => Response::NotFound,
         Err(e) => {
@@ -447,6 +447,7 @@ fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) 
             weavr_protocol::PublishedSession {
                 session_id: s.id.clone(),
                 alias: s.alias.clone(),
+                description: s.description.clone(),
                 provider: agent.map(|a| a.agent.clone()),
                 state: agent
                     .and_then(|a| serde_json::to_value(a.state()).ok())
@@ -628,6 +629,27 @@ impl DaemonHandler {
         Ok(renamed)
     }
 
+    fn describe_session(&self, target: &str, text: &str) -> Response {
+        let description = match weavr_session::Description::new(text) {
+            Ok(description) => Some(description),
+            Err(weavr_session::DescriptionError::Empty) => None,
+            Err(_) => {
+                return Response::Error {
+                    code: "invalid_description".into(),
+                };
+            }
+        };
+        let info = match self.target(target) {
+            Ok(info) => info,
+            Err(reply) => return reply,
+        };
+        let described = self.registry.describe(&info.id, description);
+        if described.is_ok() && self.sharing() {
+            self.publish();
+        }
+        session_reply(described, "describe_failed")
+    }
+
     fn telling(&self) -> std::sync::MutexGuard<'_, Telling> {
         self.telling
             .lock()
@@ -773,6 +795,10 @@ impl DaemonHandler {
             Request::RemoteStatus { .. } => self.remote_status(),
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemotePair => self.remote_pair(),
+            Request::Describe {
+                target,
+                description,
+            } => self.describe_session(&target, &description),
             other => self.handle(other),
         }
     }
@@ -785,6 +811,7 @@ impl Handler for DaemonHandler {
             | Request::Revoke { .. }
             | Request::RevokeSession { .. }
             | Request::PersonCheck
+            | Request::Describe { .. }
             | Request::InboxAccept { .. }
             | Request::InboxDecline { .. }
             | Request::InboxRelease { .. }
@@ -853,6 +880,7 @@ impl Handler for DaemonHandler {
             | Request::Revoke { .. }
             | Request::RevokeSession { .. }
             | Request::PersonCheck
+            | Request::Describe { .. }
             | Request::InboxAccept { .. }
             | Request::InboxDecline { .. }
             | Request::InboxRelease { .. }
@@ -898,7 +926,7 @@ impl Handler for DaemonHandler {
             },
             Request::Resolve { target } => match self.target(&target) {
                 Ok(info) => Response::Session {
-                    session: SessionView::from(&info),
+                    session: Box::new(SessionView::from(&info)),
                 },
                 Err(reply) => reply,
             },

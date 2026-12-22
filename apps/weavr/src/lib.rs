@@ -233,6 +233,16 @@ pub enum SessionAction {
     Attach { target: String },
     /// Give a session a new name; its id stays the same.
     Rename { target: String, alias: String },
+    /// Say in one line what a session looks after, so that agents and teammates who see its name
+    /// know whom to ask.
+    Describe {
+        target: String,
+        #[arg(required_unless_present = "clear")]
+        text: Option<String>,
+        /// Take the description back.
+        #[arg(long, conflicts_with = "text")]
+        clear: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

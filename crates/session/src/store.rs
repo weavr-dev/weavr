@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{Alias, Layout, SessionId, SessionInfo, SessionState};
+use crate::{Alias, Description, Layout, SessionId, SessionInfo, SessionState, workspace_key};
 
 /// The session database could not be used.
 #[derive(Debug, thiserror::Error)]
@@ -21,8 +21,9 @@ pub struct Store {
     conn: Mutex<Connection>,
 }
 
-const SCHEMA_VERSION: i64 = 2;
-const COLUMNS: &str = "id, alias, workspace, state, started_at_ms, ended_at_ms, exit_code";
+const SCHEMA_VERSION: i64 = 3;
+const COLUMNS: &str =
+    "id, alias, workspace, state, started_at_ms, ended_at_ms, exit_code, description";
 
 fn state_text(state: SessionState) -> &'static str {
     match state {
@@ -37,6 +38,7 @@ fn row_to_info(row: &Row<'_>) -> rusqlite::Result<Result<SessionInfo, StoreError
     let alias: String = row.get(1)?;
     let workspace: String = row.get(2)?;
     let state: String = row.get(3)?;
+    let description: Option<String> = row.get(7)?;
     let info = (|| {
         let state = match state.as_str() {
             "running" => SessionState::Running,
@@ -52,6 +54,7 @@ fn row_to_info(row: &Row<'_>) -> rusqlite::Result<Result<SessionInfo, StoreError
             started_at_ms: row.get(4)?,
             ended_at_ms: row.get(5)?,
             exit_code: row.get(6)?,
+            description: description.and_then(|d| Description::new(&d).ok()),
         })
     })();
     Ok(info)
@@ -115,6 +118,14 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if version < 3 {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE sessions ADD COLUMN description TEXT;
+                 PRAGMA user_version = 3;
+                 COMMIT;",
+            )?;
+        }
         Ok(Store {
             conn: Mutex::new(conn),
         })
@@ -138,8 +149,8 @@ impl Store {
         instance: &str,
     ) -> Result<(), StoreError> {
         self.conn().execute(
-            "INSERT INTO sessions(id, alias, workspace, command, state, started_at_ms, ended_at_ms, exit_code, daemon_instance)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO sessions(id, alias, workspace, command, state, started_at_ms, ended_at_ms, exit_code, daemon_instance, description)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 info.id.as_str(),
                 info.alias.as_str(),
@@ -149,7 +160,8 @@ impl Store {
                 info.started_at_ms,
                 info.ended_at_ms,
                 info.exit_code,
-                instance
+                instance,
+                info.description.as_ref().map(Description::as_str)
             ],
         )?;
         Ok(())
@@ -161,6 +173,40 @@ impl Store {
             params![id.as_str(), alias.as_str()],
         )?;
         Ok(())
+    }
+
+    pub fn set_description(
+        &self,
+        id: &SessionId,
+        description: Option<&Description>,
+    ) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE sessions SET description = ?2 WHERE id = ?1",
+            params![id.as_str(), description.map(Description::as_str)],
+        )?;
+        Ok(())
+    }
+
+    /// What the last session of this name in this folder was said to be for.
+    pub fn last_description(
+        &self,
+        alias: &Alias,
+        workspace: &Path,
+    ) -> Result<Option<Description>, StoreError> {
+        let key = workspace_key(workspace);
+        let conn = self.conn();
+        let mut query = conn.prepare(
+            "SELECT workspace, description FROM sessions WHERE alias = ?1 ORDER BY rowid DESC",
+        )?;
+        let mut rows = query.query([alias.as_str()])?;
+        while let Some(row) = rows.next()? {
+            let folder: String = row.get(0)?;
+            if workspace_key(Path::new(&folder)) == key {
+                let last: Option<String> = row.get(1)?;
+                return Ok(last.and_then(|d| Description::new(&d).ok()));
+            }
+        }
+        Ok(None)
     }
 
     pub fn mark_exited(
@@ -300,6 +346,7 @@ mod tests {
             started_at_ms: 1_000,
             ended_at_ms: None,
             exit_code: None,
+            description: None,
         }
     }
 
@@ -385,10 +432,10 @@ mod tests {
     }
 
     #[test]
-    fn schema_version_is_two() {
+    fn schema_version_is_three() {
         assert_eq!(
             Store::open_in_memory().unwrap().schema_version().unwrap(),
-            2
+            3
         );
     }
 
@@ -415,9 +462,30 @@ mod tests {
             .unwrap();
         }
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 2);
+        assert_eq!(store.schema_version().unwrap(), 3);
         assert_eq!(store.load_instance("i").unwrap(), vec![s]);
         assert!(store.list_workspaces().unwrap().is_empty());
+    }
+
+    #[test]
+    fn version_2_database_is_upgraded_without_losing_sessions_or_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("weavr.db");
+        let s = info('a', "api", "C:/w");
+        {
+            let store = Store::open(&path).unwrap();
+            store.insert(&s, "cmd.exe", "i").unwrap();
+            store
+                .save_layout("c:/w", Path::new("C:/w"), &Layout::new(None), 5)
+                .unwrap();
+            let conn = store.conn();
+            let _ = conn.execute("ALTER TABLE sessions DROP COLUMN description", []);
+            conn.execute_batch("PRAGMA user_version = 2").unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.load_instance("i").unwrap(), vec![s]);
+        assert_eq!(store.list_workspaces().unwrap().len(), 1);
     }
 
     #[test]

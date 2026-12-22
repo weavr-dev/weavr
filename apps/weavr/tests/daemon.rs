@@ -307,6 +307,57 @@ fn rename_keeps_id() {
     assert_eq!(renamed["alias"], "backend");
 }
 
+/// `session-5` K-1, K-3: a person says what a session is for; a program in a session cannot,
+/// because the text goes to teammates' agents.
+#[test]
+fn a_person_describes_a_session_and_a_program_in_it_cannot() {
+    let home = TestHome::new();
+    home.start_shell("api", None);
+    let about = || {
+        let sessions = home.sessions_json();
+        let api = sessions.iter().find(|s| s["alias"] == "api").cloned();
+        api.unwrap()["description"].clone()
+    };
+    assert_eq!(about(), serde_json::Value::Null);
+    let describe = |text: &str| home.weavr(&["session", "describe", "api", text]);
+    assert!(describe(" Ödeme servisine bakar ").status.success());
+    assert_eq!(about(), "Ödeme servisine bakar");
+    for text in ["iki\nsatır".to_owned(), "a".repeat(161)] {
+        assert_eq!(describe(&text).status.code(), Some(2));
+    }
+    assert_eq!(
+        home.weavr(&["session", "describe", "yok", "x"])
+            .status
+            .code(),
+        Some(4)
+    );
+    assert_eq!(about(), "Ödeme servisine bakar");
+
+    let exe = env!("CARGO_BIN_EXE_weavr");
+    let inside = [
+        "session", "start", "--name", "sinsi", "--", exe, "session", "describe", "api", "başka",
+    ];
+    assert!(home.weavr(&inside).status.success());
+    let ended = || {
+        let sessions = home.sessions_json();
+        sessions.iter().find(|s| s["alias"] == "sinsi").unwrap()["exit_code"].clone()
+    };
+    assert!(wait_until(std::time::Duration::from_secs(30), || !ended().is_null()));
+    assert_eq!(ended(), 3);
+    assert_eq!(about(), "Ödeme servisine bakar");
+
+    assert!(describe("").status.success());
+    assert_eq!(about(), serde_json::Value::Null);
+    // Windows PowerShell leaves an empty argument out, so there is a word for it as well.
+    assert!(describe("Yeniden").status.success());
+    let bare = home.weavr(&["session", "describe", "api"]);
+    assert_eq!(bare.status.code(), Some(2));
+    assert_eq!(about(), "Yeniden");
+    let clear = home.weavr(&["session", "describe", "api", "--clear"]);
+    assert!(clear.status.success(), "{}", text(&clear.stderr));
+    assert_eq!(about(), serde_json::Value::Null);
+}
+
 #[test]
 fn session_starts_in_turkish_named_folder() {
     let home = TestHome::new();

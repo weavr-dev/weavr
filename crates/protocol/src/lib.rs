@@ -137,6 +137,9 @@ pub struct AnswerBody {
 pub struct PublishedSession {
     pub session_id: String,
     pub alias: String,
+    /// What it looks after, in its owner's words: one line, at most 160 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     /// `busy`, `idle` or `unknown`.

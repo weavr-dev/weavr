@@ -9,8 +9,8 @@ use tokio::sync::broadcast;
 
 use crate::workspace_key;
 use crate::{
-    Alias, Clock, CommandSpec, IdError, IdSource, Layout, ProcessStatus, PtyError, PtyProcess,
-    SessionId, SessionInfo, SessionState, Store, StoreError, TermSize,
+    Alias, Clock, CommandSpec, Description, IdError, IdSource, Layout, ProcessStatus, PtyError,
+    PtyProcess, SessionId, SessionInfo, SessionState, Store, StoreError, TermSize,
 };
 
 /// `session.started` and `session.ended` (spec §1.3).
@@ -143,6 +143,12 @@ impl SessionRegistry {
     ) -> Result<SessionInfo, SessionError> {
         let inner = &self.inner;
         let id = inner.ids.session_id()?;
+        // What was said about this name in this folder still holds; only a name someone chose
+        // says that it is the same terminal again.
+        let description = match &alias {
+            Some(alias) => inner.store.last_description(alias, &spec.cwd)?,
+            None => None,
+        };
         let alias = alias.unwrap_or_else(|| {
             let running = self.list();
             let running = running.iter().filter(|s| s.state == SessionState::Running);
@@ -158,6 +164,7 @@ impl SessionRegistry {
             started_at_ms: inner.clock.now_ms(),
             ended_at_ms: None,
             exit_code: None,
+            description,
         };
         if let Err(e) = inner
             .store
@@ -212,6 +219,22 @@ impl SessionRegistry {
             .ok_or(SessionError::NotFound)?;
         self.inner.store.set_alias(id, &alias)?;
         entry.info.alias = alias;
+        Ok(entry.info.clone())
+    }
+
+    /// Says what a session looks after; `None` takes that back.
+    pub fn describe(
+        &self,
+        id: &SessionId,
+        description: Option<Description>,
+    ) -> Result<SessionInfo, SessionError> {
+        let mut sessions = lock(&self.inner.sessions);
+        let entry = sessions
+            .iter_mut()
+            .find(|e| &e.info.id == id)
+            .ok_or(SessionError::NotFound)?;
+        self.inner.store.set_description(id, description.as_ref())?;
+        entry.info.description = description;
         Ok(entry.info.clone())
     }
 

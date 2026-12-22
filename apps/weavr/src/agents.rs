@@ -53,6 +53,8 @@ pub struct Agent {
 pub struct AgentJson {
     pub session_id: String,
     pub alias: String,
+    /// What the session is for, in its owner's words (`session-5`).
+    pub description: Option<String>,
     pub workspace: String,
     pub provider: Provider,
     pub conversation: Option<String>,
@@ -66,6 +68,7 @@ impl From<&Agent> for AgentJson {
         AgentJson {
             session_id: a.session.id.clone(),
             alias: a.session.alias.clone(),
+            description: a.session.description.clone(),
             workspace: a.session.workspace.to_string_lossy().into_owned(),
             provider: a.provider,
             conversation: a.conversation.clone(),
@@ -92,7 +95,7 @@ pub struct AnswerJson {
 pub enum CoreError {
     NotFound,
     Ambiguous(Vec<SessionView>),
-    NoAgent(SessionView),
+    NoAgent(Box<SessionView>),
     /// The caller answers a question itself now.
     Answering,
     Refused {
@@ -255,7 +258,7 @@ pub async fn resolve(conn: &mut Connection, target: &str) -> Result<SessionView,
     )
     .await?
     {
-        Response::Session { session } => Ok(session),
+        Response::Session { session } => Ok(*session),
         Response::NotFound => Err(CoreError::NotFound),
         Response::Ambiguous { candidates } => Err(CoreError::Ambiguous(candidates)),
         other => Err(CoreError::Unexpected(format!("{other:?}"))),
@@ -268,7 +271,7 @@ pub async fn agent_in(conn: &mut Connection, session: &SessionView) -> Result<Ag
         .await?
         .into_iter()
         .find(|a| a.session.id == session.id)
-        .ok_or_else(|| CoreError::NoAgent(session.clone()))
+        .ok_or_else(|| CoreError::NoAgent(Box::new(session.clone())))
 }
 
 /// The feature table of the agent in `session` (`weavr agents features`).

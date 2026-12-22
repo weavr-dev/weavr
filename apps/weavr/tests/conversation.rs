@@ -953,6 +953,17 @@ async fn a_question_reaches_the_named_one_of_two_agents_in_a_shared_workspace() 
             Duration::from_secs(15),
             || state("arka")["state"] == "idle"
         ));
+        // So does what Deniz says it is for (`session-5` K-6).
+        assert!(state("arka")["description"].is_null());
+        ok(
+            &p.deniz,
+            &["session", "describe", id, "Ödeme servisine bakar"],
+        );
+        assert!(wait_until(Duration::from_secs(5), || {
+            state("arka")["description"] == "Ödeme servisine bakar"
+        }));
+        assert!(state("claude")["description"].is_null());
+        assert!(ok(&p.elif, &["team", "sessions"]).contains("Ödeme servisine bakar"));
         let out = weavr(
             &p.elif,
             &["ask", "@deniz/arka", "Port kaç?", "--timeout", "1"],

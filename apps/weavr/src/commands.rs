@@ -280,6 +280,9 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         Command::Session {
             action: SessionAction::Rename { target, alias },
         } => rename(&mut conn, m, &target, &alias).await,
+        Command::Session {
+            action: SessionAction::Describe { target, text, .. },
+        } => describe(&mut conn, m, &target, &text.unwrap_or_default()).await,
         Command::Workspace {
             action: WorkspaceAction::Open { path },
         } => crate::tui::run(conn, &paths, m, path).await,
@@ -626,7 +629,7 @@ async fn start(
         rows: DEFAULT_SIZE.1,
     };
     match call(conn, m, request).await? {
-        Response::Session { session } if json => print_json(&SessionJson::from(&session), m),
+        Response::Session { session } if json => print_json(&SessionJson::from(&*session), m),
         Response::Session { session } => {
             println!(
                 "{}",
@@ -667,7 +670,7 @@ pub(crate) async fn resolve_target(
     )
     .await?
     {
-        Response::Session { session } => Ok(session),
+        Response::Session { session } => Ok(*session),
         Response::NotFound => Err(failure(
             EXIT_UNREACHABLE,
             m.fmt("error.not_found", &[("target", target)]),
@@ -1098,6 +1101,39 @@ fn find_device<'a>(
             EXIT_USAGE,
             m.fmt("error.device_ambiguous", &[("device", wanted)]),
         )),
+    }
+}
+
+async fn describe(conn: &mut Connection, m: &Messages, target: &str, text: &str) -> Outcome {
+    let session = resolve_target(conn, m, target).await?;
+    let request = Request::Describe {
+        target: session.id,
+        description: text.to_owned(),
+    };
+    let refused = |key: &str| Err(failure(EXIT_REFUSED, m.get(key)));
+    match call(conn, m, request).await? {
+        Response::Session { session } => {
+            let said = match &session.description {
+                Some(description) => m.fmt(
+                    "session.described",
+                    &[("alias", &session.alias), ("description", description)],
+                ),
+                None => m.fmt("session.undescribed", &[("alias", &session.alias)]),
+            };
+            println!("{said}");
+            Ok(())
+        }
+        Response::NotFound => Err(failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.not_found", &[("target", target)]),
+        )),
+        Response::Error { code } => match code.as_str() {
+            "invalid_description" => Err(failure(EXIT_USAGE, m.get("error.invalid_description"))),
+            "refused_from_session" => refused("error.describe_from_session"),
+            "caller_unverified" => refused("error.caller_unverified"),
+            _ => Err(unexpected(m, code)),
+        },
+        other => Err(unexpected(m, format!("{other:?}"))),
     }
 }
 

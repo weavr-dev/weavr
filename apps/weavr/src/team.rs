@@ -291,12 +291,13 @@ pub async fn run(
             println!("{}", m.get("team.sessions_header"));
             for s in &sessions {
                 println!(
-                    "@{}/{}	{}	{}	{}",
+                    "@{}/{}	{}	{}	{}	{}",
                     printable(&text_field(s, "owner")),
                     printable(&text_field(s, "alias")),
                     printable(&text_field(s, "device")),
                     m.get(&format!("session_state.{}", shown_state(s))),
-                    printable(&text_field(s, "provider"))
+                    printable(&text_field(s, "provider")),
+                    printable(&text_field(s, "description"))
                 );
             }
             Ok(())

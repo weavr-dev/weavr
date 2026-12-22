@@ -25,7 +25,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "list_agents",
-            "description": "List the AI agents running in Weavr sessions on this computer.",
+            "description": "List the AI agents running in Weavr sessions on this computer. `description`, when there is one, says what a session looks after.",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {

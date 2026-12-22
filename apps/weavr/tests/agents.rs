@@ -355,6 +355,8 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
     let opencode = provider_named(bin.path(), "opencode.exe");
     start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
     start_agent(&home, "oc", &opencode, &[]);
+    let describe = ["session", "describe", "ajan", "Ödeme servisi"];
+    assert!(home.weavr(&describe).status.success());
     let mut mcp = Mcp::start(
         &home,
         &[
@@ -388,8 +390,17 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
     assert_eq!(listed["isError"], false, "{listed}");
     let agents = listed["structuredContent"]["agents"].as_array().unwrap();
     assert_eq!(agents.len(), 2);
+    // What a session is for is the same everywhere (`session-5` K-4).
+    let about = |list: &[serde_json::Value], alias: &str| {
+        list.iter().find(|a| a["alias"] == alias).unwrap()["description"].clone()
+    };
+    for list in [agents.clone(), agents_json(&home)] {
+        assert_eq!(about(&list, "ajan"), "Ödeme servisi");
+        assert!(about(&list, "oc").is_null());
+    }
 
     let status = mcp.tool("get_agent_status", serde_json::json!({"target": "ajan"}));
+    assert_eq!(status["structuredContent"]["description"], "Ödeme servisi");
     assert_eq!(
         status["structuredContent"]["provider"], "claude-code",
         "{status}"

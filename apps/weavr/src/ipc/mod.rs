@@ -290,9 +290,14 @@ async fn stream_session<S>(
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut read_half, mut write_half) = tokio::io::split(stream);
-    if send_control(&mut write_half, &Response::Session { session })
-        .await
-        .is_err()
+    if send_control(
+        &mut write_half,
+        &Response::Session {
+            session: Box::new(session),
+        },
+    )
+    .await
+    .is_err()
     {
         return;
     }
@@ -605,7 +610,7 @@ impl Connection {
             Response::Session { session } => {
                 let (reader, writer) = tokio::io::split(self.stream);
                 Ok(Attached {
-                    session,
+                    session: *session,
                     reader: AttachReader { inner: reader },
                     writer: AttachWriter { inner: writer },
                 })

@@ -164,6 +164,8 @@ pub enum Action {
     /// Goes to the agent's pane, in whichever workspace it is.
     ShowAgent(String),
     RenameSession(SessionId),
+    /// Says what the session is for (`session-5`).
+    DescribeSession(SessionId),
     /// Asks first (W-6).
     AskTerminate(SessionId),
     Terminate(SessionId),
@@ -177,6 +179,7 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Purpose {
     SessionName(SessionId),
+    SessionDescription(SessionId),
     TabName(usize),
     WorkspaceName(PathBuf),
     Folder,

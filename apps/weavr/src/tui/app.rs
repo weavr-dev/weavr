@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use ratatui::layout::Rect;
 use vt100::{MouseProtocolEncoding, MouseProtocolMode};
 use weavr_session::{
-    Alias, Direction, Layout, PaneId, PaneNode, SessionId, SplitDir, SplitHandle, pane_rects,
-    split_border_at, workspace_key,
+    Alias, Description, Direction, Layout, PaneId, PaneNode, SessionId, SplitDir, SplitHandle,
+    pane_rects, split_border_at, workspace_key,
 };
 
 use super::browsers::Browsers;
@@ -90,6 +90,11 @@ pub enum Effect {
     RenameSession {
         session: SessionId,
         alias: String,
+    },
+    /// An empty `description` takes it back.
+    DescribeSession {
+        session: SessionId,
+        description: String,
     },
     /// Leave this workspace, its sessions running, and show the one at `path`.
     OpenWorkspace {
@@ -265,6 +270,8 @@ pub struct App {
     pub share: Option<ShareForm>,
     /// What teammates share with this person, by owner and name.
     pub team_shares: Vec<TeamShare>,
+    /// What the running sessions of this folder are for.
+    pub descriptions: HashMap<SessionId, String>,
     keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
     /// Sessions whose size a browser has; their screens have that size, not their panes'.
@@ -502,6 +509,7 @@ impl App {
             browsers: Browsers::default(),
             share: None,
             team_shares: Vec::new(),
+            descriptions: HashMap::new(),
             keys: KeyParser::default(),
             sizes: HashMap::new(),
             sized: HashMap::new(),
@@ -906,6 +914,7 @@ impl App {
         items.push(self.item("tui.menu.split_stacked", Action::SplitStacked(pane)));
         if let Some(id) = &session {
             items.push(self.item("tui.menu.rename_session", Action::RenameSession(id.clone())));
+            items.push(self.item("tui.menu.describe", Action::DescribeSession(id.clone())));
         }
         items.push(self.item("tui.menu.close_pane", Action::ClosePane(pane)));
         if let Some(id) = &session {
@@ -1056,6 +1065,7 @@ impl App {
         let mut items = vec![
             self.item("tui.menu.show_session", Action::ShowSession(id.clone())),
             self.item("tui.menu.rename_session", Action::RenameSession(id.clone())),
+            self.item("tui.menu.describe", Action::DescribeSession(id.clone())),
         ];
         items.push(self.share_item(Some(&id), &self.workspace));
         items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
@@ -1151,6 +1161,10 @@ impl App {
             Action::RenameSession(id) => {
                 let alias = self.alias_of(&id).unwrap_or_default().to_owned();
                 self.ask_text("session", Purpose::SessionName(id), &alias);
+            }
+            Action::DescribeSession(id) => {
+                let now = self.descriptions.get(&id).cloned().unwrap_or_default();
+                self.ask_text("description", Purpose::SessionDescription(id), &now);
             }
             Action::AskTerminate(id) => {
                 let alias = self.alias_of(&id).unwrap_or_default().to_owned();
@@ -1294,6 +1308,16 @@ impl App {
                 effects.push(Effect::RenameSession {
                     session,
                     alias: text,
+                });
+            }
+            Purpose::SessionDescription(session) => {
+                if !text.is_empty() && Description::new(&text).is_err() {
+                    self.input_error(self.texts.get("error.invalid_description"));
+                    return;
+                }
+                effects.push(Effect::DescribeSession {
+                    session,
+                    description: text,
                 });
             }
             Purpose::TabName(index) => {
@@ -2893,6 +2917,43 @@ mod tests {
             }]
         );
         assert!(app.overlay.is_none());
+    }
+
+    /// `session-5` K-2: the field opens with what is there; an empty one takes it back.
+    #[test]
+    fn a_session_is_described_from_its_menu() {
+        let (mut app, left, _) = split_app();
+        app.layout.tabs[0].focus = left;
+        app.descriptions.insert(sid('a'), "Ödeme".into());
+        app.overlay = Some(app.pane_menu(left, (5, 5)));
+        assert!(choose(&mut app, &Action::DescribeSession(sid('a'))).is_empty());
+        let said = |description: &str| {
+            vec![Effect::DescribeSession {
+                session: sid('a'),
+                description: description.into(),
+            }]
+        };
+        assert_eq!(
+            app.on_keys(" servisi\r".as_bytes(), AREA),
+            said("Ödeme servisi")
+        );
+        assert!(app.overlay.is_none());
+
+        let open = |app: &mut App| {
+            app.act(Action::DescribeSession(sid('a')), AREA, &mut Vec::new());
+        };
+        open(&mut app);
+        assert!(
+            app.on_keys(format!("{}\r", "x".repeat(160)).as_bytes(), AREA)
+                .is_empty()
+        );
+        let Some(Overlay::Input(input)) = &app.overlay else {
+            panic!("closed")
+        };
+        assert!(input.error.is_some());
+        app.overlay = None;
+        open(&mut app);
+        assert_eq!(app.on_keys(b"\x7f\x7f\x7f\x7f\x7f\r", AREA), said(""));
     }
 
     fn with_workspaces(app: &mut App, paths: &[&str]) {

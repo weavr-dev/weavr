@@ -927,6 +927,7 @@ impl Service<'_> {
         if let Ok(Response::Sessions { sessions }) = self.conn.call(Request::ListSessions).await {
             let here = weavr_session::workspace_key(&app.workspace);
             let mut running = Vec::new();
+            app.descriptions.clear();
             for session in sessions {
                 if session.state != SessionState::Running {
                     continue;
@@ -935,6 +936,9 @@ impl Service<'_> {
                 if key == here
                     && let Ok(id) = SessionId::parse(&session.id)
                 {
+                    if let Some(description) = session.description {
+                        app.descriptions.insert(id.clone(), description);
+                    }
                     running.push((id, session.alias));
                 }
                 *counts.entry(key.clone()).or_default() += 1;
@@ -1021,6 +1025,19 @@ impl Service<'_> {
                 Effect::RenameSession { session, alias } => {
                     let target = session.to_string();
                     let request = Request::Rename { target, alias };
+                    if self.ask(app, request).await?.is_some() {
+                        self.refresh(app).await;
+                    }
+                }
+                Effect::DescribeSession {
+                    session,
+                    description,
+                } => {
+                    let target = session.to_string();
+                    let request = Request::Describe {
+                        target,
+                        description,
+                    };
                     if self.ask(app, request).await?.is_some() {
                         self.refresh(app).await;
                     }
