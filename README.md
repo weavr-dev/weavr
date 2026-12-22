@@ -1,54 +1,97 @@
-<img src="assets/brand/weavr-512.svg" width="120" alt="Weavr logo">
+<img src="assets/brand/weavr-512.svg" width="96" alt="Weavr logo">
 
 # Weavr
 
-[weavr.dev](https://weavr.dev)
+**Your terminals and coding agents in one place, and your teammates' agents one question away.**
 
-Weavr runs your terminal sessions and the coding agents in them, and lets teammates ask those agents questions — only with your permission, and only the questions you accept.
+[weavr.dev](https://weavr.dev) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/workspace-dark.svg">
+  <img src="assets/screens/workspace-light.svg" alt="Weavr with one project: its terminals and agents on the left, three terminals on the right, one of them waiting for an answer">
+</picture>
+
+Coding agents work for minutes at a time, in several projects at once. Weavr keeps their terminals running in the background, shows which one works and which one waits for you, and lets a teammate's agent ask yours a question: only if you allow it, and only for as long as you allow it.
+
+- **Nothing is lost when a window closes.** Terminals belong to a local service. Close the view and open it again tomorrow.
+- **You see who needs you.** Weavr knows Claude Code, Codex, OpenCode and Antigravity, and shows whether each is working, idle or waiting for you.
+- **Teams, with permission.** Share one terminal, a workspace or everything, for two hours or without an end. Take it back at any moment.
+- **Your terminals from your own browser.** Encrypted between the browser and your computer. Off until you turn it on.
+- **No account needed** for anything on your own computer.
+
+Weavr is at version 0.1: it is early, and parts of it still change.
 
 ## Install
 
-On Windows, in PowerShell or a Command Prompt:
+Windows, in PowerShell or the Command Prompt:
 
 ```powershell
 powershell -c "irm https://weavr.dev/install.ps1 | iex"
 ```
 
-No administrator rights. It adds `weavr` to your PATH and checks the download against its SHA-256 before anything changes; open a new terminal afterwards. `weavr.exe` is not signed yet, so Microsoft Defender may block download-and-run commands: [install by hand](https://weavr.dev/kurulum.html#windows) then.
-
-On Linux or macOS (x86_64 and ARM64, preview):
+Linux (x86_64 and ARM64, preview):
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-### Build from source on macOS (Apple silicon)
+No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. Running the same line again updates Weavr without ending a terminal. `weavr.exe` is not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
 
-Install Rust with [rustup](https://rustup.rs) and the Xcode Command Line Tools (`xcode-select --install`); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. Then, in the repository root:
+### Build from source
+
+For macOS on Apple silicon, or to try a change. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
 
 ```sh
 cargo build --release --locked -p weavr-cli
 target/release/weavr --version
 ```
 
-To package it as `target/weavr-<version>-macos-aarch64.tar.gz`, the name releases use (the [release workflow](.github/workflows/publish.yml) packages it the same way):
+To package it on macOS as `target/weavr-<version>-macos-aarch64.tar.gz`, the name releases use (the [release workflow](.github/workflows/publish.yml) packages it the same way):
 
 ```sh
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 tar -czf "target/weavr-$version-macos-aarch64.tar.gz" -C target/release weavr
 ```
 
-The binary is only ad-hoc signed, not notarized, so Gatekeeper may warn about a copy downloaded from elsewhere.
+The macOS binary is only ad-hoc signed, not notarized, so Gatekeeper may warn about a copy downloaded from elsewhere.
 
-## What works today
+## The first five minutes
 
-- **Local workspaces, no account.** Sessions in tabs and panes, mouse or keyboard (just run `weavr` in a project folder). Workspaces are on the left, their tabs on top, a menu under the right button. Closing the view leaves the processes running; reattach any time.
-- **Agents.** `weavr agents` finds Claude Code, Codex, OpenCode and Antigravity in your sessions and tells whether each is working, waiting for you or idle. `weavr ask <session> "…"` asks one read-only; `weavr mcp` gives your own agent the same tools.
-- **Account (optional).** `weavr login` with GitHub, or "Connect a team" inside the interface; your computers in one account.
-- **Teams.** `weavr team create`, invite by name, roles that manage the team and never open anyone's session.
-- **Permissioned questions.** `weavr grant @teammate <session> --ask --duration 2h` shows what will and will not be possible before it saves. Their question lands in your `weavr inbox`; once you accept it, it goes to the agent open in that terminal and the answer goes back by itself. With `--auto-accept`, questions are answered in a separate read-only run instead, and every answer waits for your release. Grants expire, can be taken back at once, and cannot be given or approved from inside a Weavr session.
+```sh
+cd my-project
+weavr                 # opens the project with a terminal in it
+```
 
-Not yet: giving agents work, watching or controlling a terminal, desktop and mobile apps.
+Everything works with the mouse. `F1` opens a list in which you find every command, terminal and setting by typing a word of it; `Ctrl+B`, then `?`, shows the keys. Start your agent in the terminal as you always do.
+
+| I want to… | Command |
+| --- | --- |
+| see what runs | `weavr sessions`, `weavr agents` |
+| ask an agent without disturbing its work | `weavr ask api "Where are the migrations?"` |
+| teach my agents to use Weavr themselves | `weavr skill install` |
+| work with my team | `weavr login`, `weavr team create "Web"`, `weavr team invite @sam` |
+| let Sam ask one of my agents for two hours | `weavr grant @sam api --ask --duration 2h` |
+| read and answer what Sam asked | `weavr inbox` |
+| reach my terminals from my browser | `weavr remote on`, `weavr remote pair` |
+
+Every command has `--help`.
+
+## What a teammate can and cannot do
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/question-dark.svg">
+  <img src="assets/screens/question-light.svg" alt="A question from a teammate on top of the screen, with the buttons Yes, No and Later">
+</picture>
+
+A grant names a person or your team, what is shared, and until when. It lets them see the name and state of a terminal and ask its agent. It does not let them type, watch the screen or read your files themselves.
+
+You accept each question unless you chose otherwise. An accepted question goes to the agent open in that terminal, with the rights that agent has there, and its answer goes back by itself. With `--auto-accept` questions are answered in a separate read-only run instead, and every answer waits for you.
+
+A program running inside a Weavr terminal is not meant to give permission in your name: commands that change your account, your team or a grant are refused there. The rules and their limits are in [the security document](docs/kb/60-security.md).
+
+## Not there yet
+
+Handing work to a teammate's agent, watching or driving a teammate's terminal, a desktop app and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
 
 ## License
 
