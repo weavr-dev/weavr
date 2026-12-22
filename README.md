@@ -8,13 +8,13 @@ Weavr runs your terminal sessions and the coding agents in them, and lets teamma
 
 ## Install
 
-On Windows, [download the zip](https://weavr.dev/kurulum.html#windows), put `weavr.exe` in a folder on your PATH, and check the SHA-256 shown there. Or, in a PowerShell window:
+On Windows, in PowerShell or a Command Prompt:
 
 ```powershell
-irm https://weavr.dev/install.ps1 | iex
+powershell -c "irm https://weavr.dev/install.ps1 | iex"
 ```
 
-No administrator rights. The script checks the download against its SHA-256 before anything changes. Microsoft Defender may block download-and-run commands; if it does, leave it on and use the zip.
+No administrator rights. It adds `weavr` to your PATH and checks the download against its SHA-256 before anything changes; open a new terminal afterwards. `weavr.exe` is not signed yet, so Microsoft Defender may block download-and-run commands: [install by hand](https://weavr.dev/kurulum.html#windows) then.
 
 On Linux or macOS (x86_64 and ARM64, preview):
 
