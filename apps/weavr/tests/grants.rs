@@ -258,6 +258,22 @@ async fn a_wide_grant_says_what_it_means_and_the_narrower_one_said_last_holds() 
     ok(&deniz, &["revoke", "@elif", "--everything"]);
     assert!(received(&elif).is_empty());
 
+    // A lost local copy does not make an endless grant impossible to end.
+    grant(&["--duration", "unlimited"]);
+    let work = deniz.sessions_json()[0]["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        &deniz,
+        &["grant", "everyone", "--workspace", &work, "--ask", "--yes"],
+    );
+    assert_eq!(received(&elif).len(), 2);
+    std::fs::remove_file(deniz.path().join("grants.json")).unwrap();
+    ok(&deniz, &["revoke", "@elif", "--everything"]);
+    ok(&deniz, &["revoke", "--all", "--workspace", &work]);
+    assert!(received(&elif).is_empty());
+
     // What is named must be one thing, and known here.
     let out = weavr(&deniz, &["grant", "@elif", "--ask", "--yes"]);
     assert_eq!(out.status.code(), Some(2));

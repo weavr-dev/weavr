@@ -524,6 +524,15 @@ mod tests {
         }
     }
 
+    /// A service and a `weavr` from different versions: neither takes the other's grant for
+    /// something else; the request is refused before anything happens.
+    #[test]
+    fn a_grant_request_of_the_earlier_shape_is_not_understood() {
+        let earlier = json!({"type": "Grant", "grantee": "elif", "target": "api",
+            "capabilities": ["ask"], "duration_secs": 60, "team": null});
+        assert!(serde_json::from_value::<crate::ipc::Request>(earlier).is_err());
+    }
+
     /// AC-9: a relay cannot widen a grant with its reply.
     #[test]
     fn the_copy_is_what_the_owner_confirmed() {
@@ -542,8 +551,11 @@ mod tests {
 
     #[test]
     fn a_copy_reaches_by_scope_and_old_ones_still_read() {
-        let old: Held = serde_json::from_value(json!({"id": "grt_0", "session_id": "ses_1",
-            "grantee": "elif", "capabilities": ["ask"], "expires_at": "2026-12-22T15:00:00Z"}))
+        // Every field as the versions before wrote it: the relay's reply.
+        let old: Held = serde_json::from_value(json!({"id": "grt_0", "team_id": "team_1",
+            "owner": "deniz", "owner_device": "EV", "grantee": "elif", "session_id": "ses_1",
+            "session_alias": "api", "capabilities": ["discover", "status", "ask"],
+            "expires_at": "2026-12-22T15:00:00Z", "state": "active"}))
         .unwrap();
         assert!(old.reaches("ses_1", "x") && !old.reaches("ses_2", "x"));
         assert!(old.holds("2026-12-22T14:59:59Z") && !old.holds("2026-12-22T15:00:00Z"));

@@ -243,6 +243,17 @@ pub enum ShareWhat {
     Device,
 }
 
+impl ShareWhat {
+    /// As the relay names the scope.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ShareWhat::Session(_) => "session",
+            ShareWhat::Workspace(_) => "workspace",
+            ShareWhat::Device => "device",
+        }
+    }
+}
+
 /// A stored workspace as listed to users and scripts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceView {

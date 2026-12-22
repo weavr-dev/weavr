@@ -184,6 +184,9 @@ struct DaemonHandler {
 /// How long a starting service waits for a client that is checking the lock.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long one look at the shared sessions may take.
+const TELLING_WAIT: Duration = Duration::from_secs(30);
+
 /// Lets the reply to `StopDaemon` reach the client before the endpoint closes.
 const STOP_GRACE: Duration = Duration::from_millis(200);
 
@@ -412,8 +415,19 @@ impl DaemonHandler {
         let me = self.me.clone();
         self.runtime.spawn(async move {
             while let Some(h) = me.upgrade() {
+                let (paths, link) = (h.paths.clone(), Arc::clone(&h.link));
                 let running = h.running_views();
-                publish_directory(&h.paths, &h.link, running).await;
+                // On its own and for a limited time: one that hangs or panics must not end
+                // all later ones.
+                let mut round =
+                    tokio::spawn(async move { publish_directory(&paths, &link, running).await });
+                if tokio::time::timeout(TELLING_WAIT, &mut round)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("listing the shared sessions took too long");
+                    round.abort();
+                }
                 if !h.telling().again() {
                     break;
                 }

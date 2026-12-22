@@ -8,10 +8,10 @@ use serde_json::Value;
 use weavr_policy::{ApprovalMode, Capability, Scope};
 
 use crate::commands::{
-    EXIT_REFUSED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, call, confirmed, failure,
-    interactive, logged_in, print_json, printable, remote_failure, text_field, unexpected,
+    EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, call, confirmed,
+    failure, interactive, logged_in, print_json, printable, remote_failure, text_field, unexpected,
 };
-use crate::grants::{Held, local_copy};
+use crate::grants::local_copy;
 use crate::ipc::{Connection, Request, Response, ShareWhat};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
@@ -65,6 +65,7 @@ fn service_failure(m: &Messages, target: &str, reply: Response) -> Failure {
     let (exit, key) = match code.as_str() {
         "refused_from_session" => (EXIT_REFUSED, "error.refused_from_session"),
         "caller_unverified" => (EXIT_REFUSED, "error.caller_unverified"),
+        "invalid_request" => (EXIT_UNEXPECTED, "error.older_service"),
         "not_logged_in" => (EXIT_USAGE, "error.login_needed"),
         "server:not_teammate" => (EXIT_REFUSED, "error.grant_not_teammate"),
         "server:team_required" => (EXIT_USAGE, "error.grant_team_required"),
@@ -365,17 +366,26 @@ pub(crate) struct Taken {
     pub all: bool,
 }
 
-/// This device's grants for exactly that workspace, or for the whole computer.
-fn wide_grants(paths: &StatePaths, what: &ShareWhat) -> Vec<Held> {
-    let mut copy = local_copy(paths);
-    copy.retain(|g| match (what, g.scope()) {
-        (ShareWhat::Device, Some(Scope::Device)) => true,
-        (ShareWhat::Workspace(folder), Some(Scope::Workspace(_))) => {
-            g.workspace.as_deref() == Some(weavr_session::workspace_key(folder).as_str())
+/// This device's grants for exactly that workspace, or for the whole computer, among those
+/// the relay lists. The local copy only tells which folder a workspace's id stands for; when it
+/// is lost, the name the workspace was shared under finds the grant, so it can always be ended.
+fn wide_grants(paths: &StatePaths, given: &[Value], what: &ShareWhat) -> Vec<Value> {
+    let device = crate::account::load(paths).map(|a| a.device_name);
+    let copy = local_copy(paths);
+    let known = |g: &Value| copy.iter().find(|h| g["id"] == h.id.as_str());
+    let here = |g: &&Value| {
+        g["scope"]["kind"] == what.kind() && device.as_deref() == g["owner_device"].as_str()
+    };
+    let same = |g: &&Value| match (what, known(g)) {
+        (ShareWhat::Workspace(folder), Some(held)) => {
+            held.workspace.as_deref() == Some(weavr_session::workspace_key(folder).as_str())
         }
-        _ => false,
-    });
-    copy
+        (ShareWhat::Workspace(folder), None) => folder
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy() == text_field(g, "session_alias")),
+        _ => true,
+    };
+    given.iter().filter(here).filter(same).cloned().collect()
 }
 
 /// Whom a grant is for, as `weavr revoke` names them.
@@ -437,16 +447,13 @@ pub async fn revoke(
             }
             (true, [], Some(wide)) | (false, [_], Some(wide)) => {
                 let who = targets.first().map(String::as_str);
-                let mut held = wide_grants(paths, wide);
-                held.retain(|g| who.is_none_or(|w| is_for(g.grantee.as_deref(), w)));
-                let name = match (wide, held.first()) {
-                    (ShareWhat::Device, _) => m.get("grant.device"),
-                    (_, Some(g)) => {
-                        m.fmt("grant.workspace", &[("name", &printable(&g.session_alias))])
-                    }
-                    _ => String::new(),
-                };
-                (who, name, held.into_iter().map(|g| g.id).collect())
+                let grants = fetch(paths, m).await?;
+                let given = grants["given"].as_array().cloned().unwrap_or_default();
+                let mut found = wide_grants(paths, &given, wide);
+                found.retain(|g| who.is_none_or(|w| is_for(g["grantee"].as_str(), w)));
+                let name = found.first().map(|g| place(m, g)).unwrap_or_default();
+                let ids = found.iter().map(|g| text_field(g, "id")).collect();
+                (who, name, ids)
             }
             _ => return Err(failure(EXIT_USAGE, m.get("error.revoke_usage"))),
         };
