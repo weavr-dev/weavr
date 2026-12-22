@@ -475,7 +475,7 @@ async fn agents_features(conn: &mut Connection, m: &Messages, target: &str, json
         .map_err(|e| core_failure(m, target, e))?;
     if json {
         let mut object = serde_json::Map::new();
-        object.insert("provider".into(), serde_json::json!(agent.provider));
+        object.insert("provider".into(), serde_json::json!(agent.provider.id()));
         for FeatureView { feature, support } in &table {
             object.insert(
                 serde_json::to_value(feature)

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum Provider {
     ClaudeCode,
     Antigravity,
+    /// Written as `open-code` between a service and its views, of whatever version.
+    #[serde(alias = "opencode")]
     OpenCode,
     Codex,
 }
@@ -85,5 +87,18 @@ mod tests {
         assert_eq!(ids, ["claude-code", "antigravity", "opencode", "codex"]);
         let programs: Vec<_> = Provider::ALL.iter().map(|p| p.program()).collect();
         assert_eq!(programs, ["claude", "agy", "opencode", "codex"]);
+    }
+
+    /// Services and views of different versions talk to each other: the written form stays, and
+    /// the name people see is understood too.
+    #[test]
+    fn both_written_forms_are_read() {
+        let read = |text: &str| serde_json::from_str::<Provider>(text).ok();
+        for provider in Provider::ALL {
+            assert_eq!(read(&format!("\"{}\"", provider.id())), Some(provider));
+        }
+        assert_eq!(read("\"open-code\""), Some(Provider::OpenCode));
+        let written = serde_json::to_string(&Provider::OpenCode).unwrap();
+        assert_eq!(written, "\"open-code\"");
     }
 }

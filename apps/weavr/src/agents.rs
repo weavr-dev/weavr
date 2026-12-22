@@ -2,7 +2,7 @@
 //! service for them. The service finds and asks them; nothing is decided here (WR-ARC-02).
 
 use serde::Serialize;
-use weavr_types::{AgentState, AnswerSource, Provider};
+use weavr_types::{AgentState, AnswerSource};
 
 pub use crate::ipc::AgentView as Agent;
 use crate::ipc::{AgentAnswer, Asker, Connection, FeatureView, Request, Response, SessionView};
@@ -15,7 +15,8 @@ pub struct AgentJson {
     /// What the session is for, in its owner's words (`session-5`).
     pub description: Option<String>,
     pub workspace: String,
-    pub provider: Provider,
+    /// As commands take it (`Provider::id`).
+    pub provider: &'static str,
     pub conversation: Option<String>,
     pub state: AgentState,
     /// The session this list was asked for from (`adapter-3` K-7).
@@ -29,7 +30,7 @@ impl From<&Agent> for AgentJson {
             alias: a.session.alias.clone(),
             description: a.session.description.clone(),
             workspace: a.session.workspace.to_string_lossy().into_owned(),
-            provider: a.provider,
+            provider: a.provider.id(),
             conversation: a.conversation.clone(),
             state: a.state,
             current: a.current,
@@ -42,7 +43,8 @@ impl From<&Agent> for AgentJson {
 pub struct AnswerJson {
     pub session_id: String,
     pub alias: String,
-    pub provider: Provider,
+    /// As in [`AgentJson`].
+    pub provider: &'static str,
     pub answer: String,
     pub source: AnswerSource,
     pub conversation: Option<String>,
@@ -53,7 +55,7 @@ impl From<AgentAnswer> for AnswerJson {
         AnswerJson {
             session_id: a.agent.session.id,
             alias: a.agent.session.alias,
-            provider: a.agent.provider,
+            provider: a.agent.provider.id(),
             answer: a.text,
             source: a.source,
             conversation: a.conversation,

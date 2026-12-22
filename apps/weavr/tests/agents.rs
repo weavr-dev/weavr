@@ -188,6 +188,11 @@ fn an_unverified_provider_is_refused_with_its_reason() {
     let features = home.weavr(&["agents", "features", "oc", "--json"]);
     let features: serde_json::Value = serde_json::from_slice(&features.stdout).unwrap();
     assert_eq!(features["read_only"], "unverified");
+    // The name commands take, so that a script can hand it on (issue 44).
+    assert_eq!(features["provider"], "opencode");
+    let agents = home.weavr(&["agents", "--json"]);
+    let agents: serde_json::Value = serde_json::from_slice(&agents.stdout).unwrap();
+    assert_eq!(agents[0]["provider"], "opencode");
 }
 
 #[test]
