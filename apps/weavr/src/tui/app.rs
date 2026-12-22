@@ -915,6 +915,49 @@ impl App {
         running.cloned().collect()
     }
 
+    /// Teammates know a terminal by its own name, so a tab's new name goes to the terminal in
+    /// it as well; of several, to those whose name nobody chose.
+    fn names_after_tab(&self, index: usize, title: &str) -> Vec<Effect> {
+        let (Some(name), Some(tab)) = (Alias::from_text(title), self.layout.tabs.get(index)) else {
+            return Vec::new();
+        };
+        let mut sessions = self.running_in_tab(index);
+        if sessions.len() > 1 {
+            let shell = weavr_session::default_name();
+            let before = tab.title.as_deref().and_then(Alias::from_text);
+            sessions.retain(|id| {
+                let alias = self.alias_of(id).and_then(|a| Alias::new(a).ok());
+                alias.is_some_and(|a| {
+                    a.is_numbered(&shell) || before.as_ref().is_some_and(|b| a.is_numbered(b))
+                })
+            });
+        }
+        let there = self.running_in_tab(index);
+        let others = there.iter().filter(|id| !sessions.contains(id));
+        let others = others.filter_map(|id| self.alias_of(id));
+        let mut given: Vec<String> = others.map(str::to_owned).collect();
+        let kept = given.len();
+        for _ in &sessions {
+            let next = name.free(|n| given.iter().any(|g| g == n));
+            given.push(next.to_string());
+        }
+        let renames = sessions.into_iter().zip(given.split_off(kept));
+        renames
+            .filter(|(id, alias)| self.alias_of(id) != Some(alias))
+            .map(|(session, alias)| Effect::RenameSession { session, alias })
+            .collect()
+    }
+
+    /// The name for a terminal started in `pane`: its tab's, when that has one.
+    pub fn name_for(&self, pane: PaneId) -> Option<String> {
+        let mut tabs = self.layout.tabs.iter();
+        let at = tabs.position(|t| leaf_session(&t.root, pane).is_some())?;
+        let name = Alias::from_text(self.layout.tabs[at].title.as_deref()?)?;
+        let there = self.running_in_tab(at);
+        let taken = |n: &str| there.iter().any(|id| self.alias_of(id) == Some(n));
+        Some(name.free(taken).to_string())
+    }
+
     fn workspace_menu(&self, index: usize, at: (u16, u16)) -> Option<Overlay> {
         let path = self.workspaces.get(index)?.path.clone();
         let open = self.is_open(&path);
@@ -1177,9 +1220,11 @@ impl App {
                 });
             }
             Purpose::TabName(index) => {
+                let names = self.names_after_tab(index, &text);
                 if let Some(tab) = self.layout.tabs.get_mut(index) {
                     tab.title = (!text.is_empty()).then_some(text);
                     effects.push(Effect::SaveLayout);
+                    effects.extend(names);
                 }
             }
             Purpose::WorkspaceName(path) => {
@@ -2646,7 +2691,7 @@ mod tests {
         choose(&mut app, &Action::RenameTab(0));
         assert_eq!(
             app.on_keys("ön yüz\r".as_bytes(), AREA),
-            vec![Effect::SaveLayout]
+            vec![Effect::SaveLayout, renamed('a', "ön-yüz")]
         );
         assert_eq!(app.tab_label(0), "1 ön yüz");
         open(&mut app);
@@ -2656,6 +2701,72 @@ mod tests {
         );
         assert!(app.layout.tabs.is_empty());
         assert_eq!(app.hidden_sessions(), vec![sid('a')], "its session runs on");
+    }
+
+    fn rename_tab(app: &mut App, name: &str) -> Vec<Effect> {
+        app.act(Action::RenameTab(0), AREA, &mut Vec::new());
+        app.on_keys(format!("{name}\r").as_bytes(), AREA)
+    }
+
+    fn renamed(session: char, alias: &str) -> Effect {
+        Effect::RenameSession {
+            session: sid(session),
+            alias: alias.into(),
+        }
+    }
+
+    /// Teammates see the terminal's name, never the tab's: naming the tab names both.
+    #[test]
+    fn a_tab_with_one_terminal_names_that_terminal_too() {
+        let mut app = app_with_one_session();
+        assert_eq!(
+            rename_tab(&mut app, "ön yüz @web/1"),
+            vec![Effect::SaveLayout, renamed('a', "ön-yüz-web-1")]
+        );
+        assert_eq!(app.tab_label(0), "1 ön yüz @web/1");
+        // Nothing of it can be a name: the tab has it, the terminal keeps its own.
+        app.layout.tabs[0].title = None;
+        assert_eq!(rename_tab(&mut app, "@ /"), vec![Effect::SaveLayout]);
+    }
+
+    /// With several terminals only those nobody named follow the tab, each with its own name.
+    #[test]
+    fn a_tab_with_several_terminals_names_those_nobody_named() {
+        let (mut app, _, right) = split_app();
+        let shell = weavr_session::default_name().to_string();
+        app.assign(right, sid('b'), format!("{shell}-2"), 40, 20);
+        let more = app.layout.split(right, SplitDir::Stacked).unwrap();
+        app.assign(more, sid('c'), shell, 40, 20);
+        assert_eq!(
+            rename_tab(&mut app, "Arka"),
+            vec![
+                Effect::SaveLayout,
+                renamed('b', "Arka"),
+                renamed('c', "Arka-2")
+            ],
+            "`api` was named by its owner"
+        );
+        app.assign(right, sid('b'), "Arka".into(), 40, 20);
+        app.assign(more, sid('c'), "Arka-2".into(), 40, 20);
+        assert_eq!(
+            rename_tab(&mut app, "\x7f\x7f\x7f\x7fOrta"),
+            vec![
+                Effect::SaveLayout,
+                renamed('b', "Orta"),
+                renamed('c', "Orta-2")
+            ],
+            "names that came from the tab follow it"
+        );
+    }
+
+    #[test]
+    fn a_new_terminal_in_a_named_tab_is_named_after_it() {
+        let (mut app, left, right) = split_app();
+        assert_eq!(app.name_for(right), None);
+        app.layout.tabs[0].title = Some("Arka uç".into());
+        assert_eq!(app.name_for(right).as_deref(), Some("Arka-uç"));
+        app.assign(left, sid('a'), "Arka-uç".into(), 40, 20);
+        assert_eq!(app.name_for(right).as_deref(), Some("Arka-uç-2"));
     }
 
     #[test]

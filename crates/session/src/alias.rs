@@ -41,6 +41,37 @@ impl Alias {
         Ok(Alias(text.to_owned()))
     }
 
+    /// A name made from free text such as a tab's: what an alias cannot contain becomes `-`.
+    /// `None` if nothing usable is left.
+    pub fn from_text(text: &str) -> Option<Alias> {
+        let fits = |c: char| !(c.is_whitespace() || c.is_control() || c == '@' || c == '/');
+        let words: Vec<&str> = text.split(|c| !fits(c)).filter(|w| !w.is_empty()).collect();
+        let name: String = words.join("-").chars().take(MAX_CHARS).collect();
+        Alias::new(&name).ok()
+    }
+
+    /// This name, or with the first number from 2 on that `taken` does not refuse.
+    pub fn free(&self, taken: impl Fn(&str) -> bool) -> Alias {
+        if !taken(&self.0) {
+            return self.clone();
+        }
+        let numbered = (2u32..).map(|n| {
+            let end = format!("-{n}");
+            let kept = self.0.chars().take(MAX_CHARS - end.len());
+            kept.collect::<String>() + &end
+        });
+        let mut free = numbered.filter(|name| !taken(name));
+        free.next().map_or_else(|| self.clone(), Alias)
+    }
+
+    /// Whether this is `base`, or `base` with a number as [`Alias::free`] adds it.
+    pub fn is_numbered(&self, base: &Alias) -> bool {
+        self.0.strip_prefix(base.as_str()).is_some_and(|rest| {
+            let number = rest.strip_prefix('-').and_then(|n| n.parse::<u32>().ok());
+            rest.is_empty() || number.is_some_and(|n| n > 1)
+        })
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

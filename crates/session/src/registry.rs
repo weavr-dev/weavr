@@ -64,9 +64,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The name a terminal with the default shell gets when nobody names it.
+pub fn default_name() -> Alias {
+    default_alias(None)
+}
+
 /// K-5: without `--name` the alias is the program's file name (`cmd`, `bash`).
-fn default_alias(spec: &CommandSpec) -> Alias {
-    let program = spec.program.clone().or_else(|| {
+fn default_alias(program: Option<&str>) -> Alias {
+    let program = program.map(str::to_owned).or_else(|| {
         let var = if cfg!(windows) { "COMSPEC" } else { "SHELL" };
         std::env::var(var).ok()
     });
@@ -138,7 +143,12 @@ impl SessionRegistry {
     ) -> Result<SessionInfo, SessionError> {
         let inner = &self.inner;
         let id = inner.ids.session_id()?;
-        let alias = alias.unwrap_or_else(|| default_alias(&spec));
+        let alias = alias.unwrap_or_else(|| {
+            let running = self.list();
+            let running = running.iter().filter(|s| s.state == SessionState::Running);
+            let taken = |name: &str| running.clone().any(|s| s.alias.as_str() == name);
+            default_alias(spec.program.as_deref()).free(taken)
+        });
         let process = Arc::new(PtyProcess::spawn(&spec, size)?);
         let info = SessionInfo {
             id: id.clone(),

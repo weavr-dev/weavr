@@ -75,6 +75,27 @@ fn default_alias_is_program_name() {
     reg.terminate(&info.id).unwrap();
 }
 
+/// Two terminals nobody named can be told apart, here and in a teammate's list.
+#[test]
+fn unnamed_sessions_get_names_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let start = || reg.start(None, cmd_shell(), size80x24()).unwrap();
+    let (first, second, third) = (start(), start(), start());
+    let names = [&first, &second, &third].map(|s| s.alias.to_string());
+    assert_eq!(names, ["cmd", "cmd-2", "cmd-3"]);
+    reg.terminate(&second.id).unwrap();
+    let next = start();
+    assert_eq!(
+        next.alias.as_str(),
+        "cmd-2",
+        "an ended session's name is free"
+    );
+    for s in [&first, &third, &next] {
+        reg.terminate(&s.id).unwrap();
+    }
+}
+
 #[test]
 fn rename_keeps_id() {
     let dir = tempfile::tempdir().unwrap();

@@ -814,7 +814,7 @@ impl Service<'_> {
                 Effect::StartShell { pane } => {
                     let (cols, rows) = terminal::size();
                     let request = Request::StartSession {
-                        alias: None,
+                        alias: app.name_for(pane),
                         program: None,
                         args: Vec::new(),
                         cwd: app.workspace.clone(),

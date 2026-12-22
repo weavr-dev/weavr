@@ -150,6 +150,44 @@ fn print_lost_notice(conn: &Connection, m: &Messages) {
     }
 }
 
+/// Before the interface opens: a service of another build is restarted, so that an update
+/// takes effect. That ends its running sessions, so with any the person decides.
+async fn with_this_build(
+    mut conn: Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    program: &Path,
+) -> Result<Connection, Failure> {
+    if !ipc::other_build(ipc::BUILD, &conn.daemon_version) || !interactive() {
+        return Ok(conn);
+    }
+    let Response::Sessions { sessions } = call(&mut conn, m, Request::ListSessions).await? else {
+        return Ok(conn);
+    };
+    let running = sessions.iter().filter(|s| s.state == SessionState::Running);
+    let names: Vec<&str> = running.map(|s| s.alias.as_str()).collect();
+    if !names.is_empty() {
+        let count = names.len().to_string();
+        let args = [("count", count.as_str()), ("names", &names.join(", "))];
+        if !confirmed(&m.fmt("prompt.other_build", &args)) {
+            return Ok(conn);
+        }
+    }
+    drop(conn);
+    stop_service(paths, m).await?;
+    client::connect_or_start(paths, program)
+        .await
+        .map_err(|e| connect_failure(m, paths, e))
+}
+
+async fn stop_service(paths: &StatePaths, m: &Messages) -> Outcome {
+    ipc::shutdown(paths).await.map_err(|e| unexpected(m, e))?;
+    if !paths.wait_until_stopped(STOP_TIMEOUT) {
+        return Err(unexpected(m, "the local service did not stop"));
+    }
+    Ok(())
+}
+
 /// The folder a plain `weavr` opens: the current one, unless that is the home folder, where a
 /// new terminal starts; there it is the workspace used last (W-1).
 fn start_folder(current: PathBuf, home: Option<&Path>, last: Option<PathBuf>) -> PathBuf {
@@ -165,9 +203,10 @@ async fn open_interface(paths: &StatePaths, m: &Messages, program: &Path) -> Out
     if std::env::var_os(weavr_session::SESSION_MARKER_ENV).is_some_and(|v| !v.is_empty()) {
         return Err(failure(EXIT_USAGE, m.get("error.nested")));
     }
-    let mut conn = client::connect_or_start(paths, program)
+    let conn = client::connect_or_start(paths, program)
         .await
         .map_err(|e| connect_failure(m, paths, e))?;
+    let mut conn = with_this_build(conn, paths, m, program).await?;
     let current = std::env::current_dir().map_err(|e| unexpected(m, e))?;
     let last = match call(&mut conn, m, Request::ListWorkspaces).await? {
         // Most recent first; a folder deleted since is passed over.
@@ -201,6 +240,17 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         .await
         .map_err(|e| connect_failure(m, &paths, e))?;
     print_lost_notice(&conn, m);
+    let opens = matches!(
+        &command,
+        Command::Workspace {
+            action: WorkspaceAction::Open { .. }
+        }
+    );
+    if opens {
+        conn = with_this_build(conn, &paths, m, program).await?;
+    } else if interactive() && ipc::other_build(ipc::BUILD, &conn.daemon_version) {
+        eprintln!("{}", m.get("notice.other_build"));
+    }
     match command {
         Command::Sessions { json } => list(&mut conn, m, json).await,
         Command::Session {
@@ -738,10 +788,7 @@ async fn daemon_stop(paths: &StatePaths, m: &Messages, yes: bool) -> Outcome {
             return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
         }
     }
-    ipc::shutdown(paths).await.map_err(|e| unexpected(m, e))?;
-    if !paths.wait_until_stopped(STOP_TIMEOUT) {
-        return Err(unexpected(m, "the local service did not stop"));
-    }
+    stop_service(paths, m).await?;
     println!("{}", m.get("daemon.stopped"));
     Ok(())
 }

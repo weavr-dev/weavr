@@ -802,3 +802,88 @@ async fn a_shared_workspace_reaches_later_sessions_and_accepts_by_itself() {
     });
     steps.await.unwrap();
 }
+
+/// Two terminals of one shared workspace, an agent open in both: each question reaches the one
+/// it names, and a teammate can tell them apart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_reaches_the_named_one_of_two_agents_in_a_shared_workspace() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    tokio::task::spawn_blocking(move || {
+        let p = setup(&server);
+        let folder = p.deniz.path().join("proje");
+        std::fs::create_dir(&folder).unwrap();
+        let cwd = folder.display().to_string();
+        let agent = p._bin.path().join("claude.exe").display().to_string();
+        let start = || {
+            json(
+                &p.deniz,
+                &["session", "start", "--cwd", &cwd, "--json", "--", &agent],
+            )
+        };
+        let (first, second) = (start(), start());
+        assert_eq!(
+            (&first["alias"], &second["alias"]),
+            (&"claude".into(), &"claude-2".into())
+        );
+        ok(
+            &p.deniz,
+            &["grant", "@elif", "--workspace", &cwd, "--ask", "--yes"],
+        );
+        let state = |alias: &str| {
+            let list = json(&p.elif, &["team", "sessions", "--json"]);
+            let list = list.as_array().cloned().unwrap_or_default();
+            list.into_iter()
+                .find(|s| s["alias"] == alias)
+                .unwrap_or_default()
+        };
+        let ready = || {
+            ["claude", "claude-2"]
+                .iter()
+                .all(|a| state(a)["state"] == "idle")
+        };
+        assert!(
+            wait_until(Duration::from_secs(30), ready),
+            "{}",
+            state("claude")
+        );
+        assert_eq!(state("claude-2")["provider"], "claude-code");
+
+        let id = second["id"].as_str().unwrap();
+        ok(&p.deniz, &["session", "rename", id, "arka"]);
+        assert!(wait_until(
+            Duration::from_secs(15),
+            || state("arka")["state"] == "idle"
+        ));
+        let out = weavr(
+            &p.elif,
+            &["ask", "@deniz/arka", "Port kaç?", "--timeout", "1"],
+        );
+        let err = text(&out.stderr);
+        let at = err.find("req_").unwrap_or_else(|| panic!("{err}"));
+        let asked: String = err[at..]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        wait_status(&p.deniz, &asked, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", &asked]);
+        wait_status(&p.elif, &asked, "answered", false);
+        assert_eq!(separate_runs(&p.deniz), 0);
+        let screen = |s: &Value| {
+            let id = s["id"].as_str().unwrap().to_owned();
+            let view = run_in_terminal(&p.deniz, p.deniz.path(), &["session", "attach", &id], &[]);
+            wait_until(Duration::from_secs(20), || {
+                view.screen_text().contains("Try")
+            });
+            view.screen_text()
+        };
+        assert!(screen(&second).contains(&asked), "{}", screen(&second));
+        assert!(
+            !screen(&first).contains(&asked),
+            "the other terminal was left alone"
+        );
+    })
+    .await
+    .unwrap();
+}

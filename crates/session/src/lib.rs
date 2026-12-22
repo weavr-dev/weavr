@@ -24,5 +24,5 @@ pub use pty::{
     CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES, SERVICE_MARKER_ENV,
     SESSION_MARKER_ENV, TermSize,
 };
-pub use registry::{SessionError, SessionEvent, SessionRegistry};
+pub use registry::{SessionError, SessionEvent, SessionRegistry, default_name};
 pub use store::{Store, StoreError};

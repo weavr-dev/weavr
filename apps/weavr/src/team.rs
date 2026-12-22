@@ -295,7 +295,7 @@ pub async fn run(
                     printable(&text_field(s, "owner")),
                     printable(&text_field(s, "alias")),
                     printable(&text_field(s, "device")),
-                    m.get(&format!("session_state.{}", text_field(s, "state"))),
+                    m.get(&format!("session_state.{}", shown_state(s))),
                     printable(&text_field(s, "provider"))
                 );
             }
@@ -640,6 +640,18 @@ pub(crate) async fn overview(paths: &StatePaths, m: &Messages) -> Result<Overvie
     })
 }
 
+/// A shared session's state as in `session_state.…`. A terminal without an agent has no state
+/// to know, and says so.
+fn shown_state(session: &Value) -> &'static str {
+    let state = text_field(session, "state");
+    let known = ["busy", "idle", "blocked", "offline", "hidden"];
+    match known.into_iter().find(|k| *k == state) {
+        Some(state) => state,
+        None if text_field(session, "provider").is_empty() => "no_agent",
+        None => "unknown",
+    }
+}
+
 /// A session a teammate shares with this person, ready to print.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamShare {
@@ -657,15 +669,13 @@ pub(crate) async fn shared_with_me(
     let list = Api::new(paths, m)?
         .call(m, Method::GET, "/api/sessions", Value::Null)
         .await?;
-    let known = ["busy", "idle", "blocked", "offline", "hidden"];
     let share = |s: &Value| {
         let field = |key: &str| printable(&text_field(s, key));
-        let state = known.into_iter().find(|k| *k == field("state"));
         TeamShare {
             owner: field("owner"),
             alias: field("alias"),
             device: field("device"),
-            state: state.unwrap_or("unknown").to_owned(),
+            state: shown_state(s).to_owned(),
         }
     };
     Ok(list.as_array().into_iter().flatten().map(share).collect())

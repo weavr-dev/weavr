@@ -56,7 +56,7 @@ pub fn bind(paths: &StatePaths, instance: &str) -> io::Result<(Listener, DaemonF
         endpoint,
         cookie: random("cookie")?,
         pid: std::process::id(),
-        daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+        daemon_version: BUILD.to_owned(),
         protocol: PROTOCOL,
         instance: instance.to_owned(),
     };
@@ -341,6 +341,16 @@ async fn stream_session<S>(
     reader.abort();
 }
 
+/// This build: the version, and in a release also the commit it was made from.
+pub const BUILD: &str = env!("WEAVR_BUILD");
+
+/// Whether the service runs another build than the release `ours`: an update replaces the
+/// program and leaves the running service, and its sessions, alone. A build made by hand does
+/// not know its commit and never says so.
+pub fn other_build(ours: &str, service: &str) -> bool {
+    ours.contains('+') && ours != service
+}
+
 /// Why no connection to the service could be made.
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
@@ -373,7 +383,7 @@ pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
         .map_err(|_| ConnectError::NotRunning)?;
     let hello = Request::Hello {
         protocol: PROTOCOL,
-        client_version: env!("CARGO_PKG_VERSION").to_owned(),
+        client_version: BUILD.to_owned(),
         cookie: daemon.cookie.clone(),
     };
     send_control(&mut stream, &hello)
@@ -641,5 +651,19 @@ mod tests {
             "the service stopped serving after one failed accept"
         );
         shutdown.notify_one();
+    }
+
+    #[test]
+    fn a_release_notices_a_service_of_another_build() {
+        assert!(super::other_build("0.1.0+7c1b31b", "0.1.0+9c7c432"));
+        assert!(
+            other_build("0.1.0+7c1b31b", "0.1.0"),
+            "from before builds were noted"
+        );
+        assert!(!super::other_build("0.1.0+7c1b31b", "0.1.0+7c1b31b"));
+        assert!(
+            !other_build("0.1.0", "0.1.0+7c1b31b"),
+            "a build made by hand"
+        );
     }
 }
