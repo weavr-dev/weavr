@@ -5,7 +5,7 @@
 //! The card never takes the keyboard (C-2): what is typed keeps going to the session, so a
 //! question that appears while its owner is typing cannot be accepted by accident.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use ratatui::layout::Rect;
@@ -87,6 +87,8 @@ pub struct Questions {
     later: HashSet<(String, std::mem::Discriminant<State>)>,
     /// Decisions on their way to the service.
     deciding: HashSet<String>,
+    /// When the service last changed a decided question; an older look at it says nothing new.
+    changed: HashMap<String, i64>,
     /// The question whose window is open.
     pub reading: Option<String>,
     /// What the card shows, and since when.
@@ -128,6 +130,11 @@ fn parse(value: &Value) -> Option<Question> {
     })
 }
 
+/// When the service last changed this question, in its own clock.
+fn updated(value: &Value) -> i64 {
+    value["updated_ms"].as_i64().unwrap_or_default()
+}
+
 /// Text from someone else as rows of at most `limit` columns, without control characters.
 fn rows_of(text: &str, limit: u16) -> Vec<String> {
     let text = printable_text(text).replace('\t', "    ");
@@ -166,8 +173,17 @@ impl Questions {
     pub fn update(&mut self, value: &Value, now: Instant) -> bool {
         let mut news = false;
         let mut list: Vec<Question> = Vec::new();
-        for mut new in value.as_array().into_iter().flatten().filter_map(parse) {
+        for item in value.as_array().into_iter().flatten() {
+            let Some(mut new) = parse(item) else { continue };
             let old = self.get(&new.id);
+            if self
+                .changed
+                .get(&new.id)
+                .is_some_and(|at| updated(item) < *at)
+            {
+                list.extend(old.cloned());
+                continue;
+            }
             match (&new.state, old.map(|q| &q.state)) {
                 // Ended before this interface knew it, or already told.
                 (State::Ended(..), None) => continue,
@@ -251,12 +267,21 @@ impl Questions {
         }
     }
 
-    /// The service took the decision, or said why not.
-    pub fn decided(&mut self, id: &str, error: Option<String>) {
+    /// The service took the decision and says how the question is now, or why not.
+    pub fn decided(&mut self, id: &str, result: Result<&Value, String>, now: Instant) {
         self.deciding.remove(id);
-        if let Some(q) = self.list.iter_mut().find(|q| q.id == id) {
-            q.error = error;
+        let place = self.list.iter().position(|q| q.id == id);
+        match (result, place) {
+            (Ok(item), _) => {
+                self.changed.insert(id.to_owned(), updated(item));
+                if let Some(i) = place {
+                    self.list.splice(i..=i, parse(item));
+                }
+            }
+            (Err(reason), Some(i)) => self.list[i].error = Some(reason),
+            (Err(_), None) => {}
         }
+        self.place(now);
     }
 
     /// Hides the card until something new happens; an ended question is gone.
@@ -495,6 +520,38 @@ mod tests {
         )
     }
 
+    /// The card changes with the decision, not with the next list; and a list that was read
+    /// before the decision does not bring "Read and send" back for an answer already sent.
+    #[test]
+    fn a_sent_answer_leaves_the_card_at_once_and_for_good() {
+        let (mut app, now) = (app(), Instant::now());
+        let at = |status: &str, ms: i64| {
+            let mut q = question("r1", status);
+            q["updated_ms"] = json!(ms);
+            q
+        };
+        give(&mut app, &[at("draft", 10)], now);
+        app.questions.decide("r1");
+        app.questions.decided("r1", Ok(&at("sending", 20)), now);
+        assert!(app.card(AREA).is_none());
+        assert!(!give(&mut app, &[at("draft", 10)], now));
+        assert!(app.card(AREA).is_none());
+        // What happens to it later is told as ever.
+        give(&mut app, &[at("draft", 30)], now);
+        assert!(app.card(AREA).is_some());
+    }
+
+    #[test]
+    fn an_accepted_question_is_shown_as_being_answered_at_once() {
+        let (mut app, now) = (app(), Instant::now());
+        give(&mut app, &[question("r1", "delivered")], now);
+        app.questions.decide("r1");
+        app.questions
+            .decided("r1", Ok(&question("r1", "running")), now);
+        let state = app.questions.get("r1").map(|q| q.state.clone());
+        assert_eq!(state, Some(State::Answering(None)));
+    }
+
     fn decision(id: &str, decision: Decision) -> Vec<Effect> {
         vec![Effect::Decide {
             id: id.into(),
@@ -656,7 +713,8 @@ mod tests {
         let later = start + Duration::from_secs(2);
         click(&mut app, CardButton::Yes, later);
         assert!(app.card(AREA).unwrap().buttons.is_empty());
-        app.questions.decided("r1", Some("Bağlantı yok.".into()));
+        app.questions
+            .decided("r1", Err("Bağlantı yok.".into()), Instant::now());
         give(&mut app, &[question("r1", "delivered")], start);
         let card = app.card(AREA).unwrap();
         assert!(card.rows.iter().any(|(_, t)| t.contains("Bağlantı yok.")));

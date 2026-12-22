@@ -386,6 +386,20 @@ enum Report {
     Changed(Result<(Option<String>, Option<String>), String>),
 }
 
+/// What the owner is told about a question they decided. The name comes with the reply: an
+/// answer that arrived at once has already left the list of open questions.
+fn decision_said(texts: &Messages, item: &Value) -> Option<String> {
+    match item["status"].as_str()? {
+        "sending" | "ready" | "answered" => {
+            let from = printable(item["from"].as_str().unwrap_or_default());
+            Some(texts.fmt("tui.question.sent", &[("login", &from)]))
+        }
+        "declined" | "discarded" => Some(texts.get("tui.question.declined")),
+        "revoked" => Some(texts.get("inbox.release_revoked")),
+        _ => None,
+    }
+}
+
 impl Service<'_> {
     /// Runs `work` beside the interface and reports its result; the relay gets `RELAY_WAIT`.
     fn beside<T: Send + 'static>(
@@ -533,23 +547,13 @@ impl Service<'_> {
                 }
             }
             Report::Decided { id, result } => {
-                let from = app.questions.get(&id).map(|q| q.from.clone());
-                let from = from.unwrap_or_default();
-                let (error, said) = match result {
-                    Err(reason) => (Some(reason), None),
-                    Ok(item) => match item["status"].as_str() {
-                        Some("sending" | "ready" | "answered") => {
-                            let sent = app.texts.fmt("tui.question.sent", &[("login", &from)]);
-                            (None, Some(sent))
-                        }
-                        Some("declined" | "discarded") => {
-                            (None, Some(app.texts.get("tui.question.declined")))
-                        }
-                        Some("revoked") => (None, Some(app.texts.get("inbox.release_revoked"))),
-                        _ => (None, None),
-                    },
-                };
-                app.questions.decided(&id, error);
+                let said = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|item| decision_said(&app.texts, item));
+                let now = std::time::Instant::now();
+                app.questions
+                    .decided(&id, result.as_ref().map_err(String::clone), now);
                 if let Some(text) = said {
                     app.notice = Some(Notice::Text(text));
                 }
@@ -988,6 +992,14 @@ impl Service<'_> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn the_asker_is_named_by_the_reply_not_by_the_list() {
+        let texts = crate::messages::Messages::for_language("en");
+        let item = serde_json::json!({"from": "elif", "status": "answered"});
+        let said = super::decision_said(&texts, &item);
+        assert_eq!(said.as_deref(), Some("Sent to @elif."));
+    }
 
     #[test]
     fn a_service_too_old_for_a_request_is_named_as_the_reason() {
