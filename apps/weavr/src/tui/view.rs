@@ -457,7 +457,7 @@ mod tests {
 
     fn one_session_app() -> App {
         let mut app = App::new(
-            PathBuf::from(r"C:\proje\ön-yüz"),
+            PathBuf::from("C:/proje/ön-yüz"),
             Layout::new(Some(sid('a'))),
             Vec::new(),
         );
@@ -660,7 +660,7 @@ mod tests {
     fn workspaces_are_on_the_left_and_tabs_above_the_panes() {
         let mut app = one_session_app();
         app.set_workspaces(vec![super::super::app::Workspace {
-            path: r"C:\proje\sunucu".into(),
+            path: "C:/proje/sunucu".into(),
             title: None,
             running: 3,
         }]);
