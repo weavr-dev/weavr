@@ -1,6 +1,6 @@
 //! Teammates' questions on the owner's own screen (`conversation-2`): a card over the panes
-//! that asks "may your agent answer?", shows how the answer is coming along, and offers the
-//! finished answer for reading and sending.
+//! that asks "may your agent answer?", shows how the answer is coming along and that it was sent,
+//! and offers an answer that needs its owner's approval for reading and sending.
 //!
 //! The card never takes the keyboard (C-2): what is typed keeps going to the session, so a
 //! question that appears while its owner is typing cannot be accepted by accident.
@@ -23,6 +23,8 @@ use crate::messages::Messages;
 const CARD_WIDTH: u16 = 60;
 /// Rows of the question itself; a longer one is read in its window before it is accepted.
 const TEXT_ROWS: usize = 4;
+/// How long the card says that an answer was sent.
+const SENT_SHOWN: Duration = Duration::from_secs(20);
 /// Clicks on a card that has just appeared under the mouse do nothing for this long.
 const SETTLE: Duration = Duration::from_millis(500);
 
@@ -37,7 +39,7 @@ pub enum CardButton {
 /// What the owner decided about a question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// Let the agent answer, read-only.
+    /// Let the agent answer.
     Accept,
     Decline,
     /// Send the draft, or the owner's own words instead.
@@ -53,6 +55,8 @@ pub enum State {
     Answering(Option<Stage>),
     /// The answer waits to be read and sent.
     Draft(String),
+    /// The open agent's answer went out by itself; what it said.
+    Sent(String),
     /// It ended without an answer being sent: the status and why.
     Ended(String, Option<String>),
 }
@@ -65,6 +69,10 @@ pub struct Question {
     pub alias: String,
     pub text: String,
     pub state: State,
+    /// How its session's agent can be asked: "live", "copy" or "none".
+    way: String,
+    /// Accepted, but the agent is busy or its owner is typing.
+    queued: bool,
     /// Why the owner's last decision could not be carried out.
     pub error: Option<String>,
 }
@@ -93,6 +101,8 @@ pub struct Questions {
     pub reading: Option<String>,
     /// What the card shows, and since when.
     on_card: Option<((String, std::mem::Discriminant<State>), Instant)>,
+    /// Since when an answer is shown as sent.
+    sent: HashMap<String, Instant>,
     /// The first list is how things already were.
     started: bool,
 }
@@ -113,6 +123,7 @@ fn parse(value: &Value) -> Option<Question> {
         "delivered" => State::Asked,
         "running" => State::Answering(serde_json::from_value(value["stage"].clone()).ok()),
         "draft" => State::Draft(text("draft")),
+        "sending" | "ready" | "answered" if value["live"] == true => State::Sent(text("draft")),
         ended @ ("failed" | "cancelled" | "revoked" | "expired") => State::Ended(
             ended.to_owned(),
             value["detail"].as_str().map(str::to_owned),
@@ -126,6 +137,8 @@ fn parse(value: &Value) -> Option<Question> {
         alias: printable(&text("alias")),
         text: text("question"),
         state,
+        way: text("way"),
+        queued: value["queued"] == true,
         error: None,
     })
 }
@@ -149,9 +162,16 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
     if let Some(error) = &q.error {
         return error.clone();
     }
+    let login = [("login", q.from.as_str())];
     match &q.state {
-        State::Asked => texts.get("tui.question.ask"),
+        State::Asked => match q.way.as_str() {
+            "copy" => texts.get("tui.question.ask_copy"),
+            "none" => texts.get("tui.question.ask_none"),
+            _ => texts.fmt("tui.question.ask", &login),
+        },
         State::Draft(_) => texts.get("tui.question.ready"),
+        State::Sent(_) => texts.fmt("tui.question.answer_sent", &login),
+        State::Answering(_) if q.queued => texts.get("tui.question.queued"),
         State::Answering(None | Some(Stage::Waiting | Stage::Idle)) => {
             texts.get("tui.question.answering")
         }
@@ -161,7 +181,11 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
         State::Ended(status, detail) => {
             let status = texts.get(&format!("inbox_state.{status}"));
             match detail {
-                Some(detail) => format!("{status} ({})", printable(detail)),
+                Some(detail) => {
+                    let key = format!("tui.question.why.{detail}");
+                    let why = Some(texts.get(&key)).filter(|t| *t != key);
+                    format!("{status} ({})", why.unwrap_or_else(|| printable(detail)))
+                }
                 None => status,
             }
         }
@@ -186,7 +210,7 @@ impl Questions {
             }
             match (&new.state, old.map(|q| &q.state)) {
                 // Ended before this interface knew it, or already told.
-                (State::Ended(..), None) => continue,
+                (State::Ended(..) | State::Sent(_), None) => continue,
                 (State::Ended(..), Some(State::Ended(..))) => {}
                 (_, Some(before))
                     if std::mem::discriminant(before) == std::mem::discriminant(&new.state) => {}
@@ -197,13 +221,24 @@ impl Questions {
             list.push(new);
         }
         // An ending stays until its owner closes it.
-        let ended = |q: &&Question| matches!(q.state, State::Ended(..));
+        let ended = |q: &&Question| matches!(q.state, State::Ended(..) | State::Sent(_));
         let told = self.list.iter().filter(ended);
         let told: Vec<Question> = told
             .filter(|q| !list.iter().any(|new| new.id == q.id))
             .cloned()
             .collect();
         list.extend(told);
+        for q in list.iter().filter(|q| matches!(q.state, State::Sent(_))) {
+            self.sent.entry(q.id.clone()).or_insert(now);
+        }
+        // An answer that went out needs nobody, so it does not stay on the card.
+        let over = |at: &Instant| now.saturating_duration_since(*at) >= SENT_SHOWN;
+        let reading = self.reading.as_deref();
+        list.retain(|q| {
+            !matches!(q.state, State::Sent(_))
+                || reading == Some(q.id.as_str())
+                || !(self.sent.get(&q.id).is_some_and(over) || self.later.contains(&q.news_key()))
+        });
         list.retain(|q| {
             !matches!(q.state, State::Ended(..)) || !self.later.contains(&q.news_key())
         });
@@ -238,7 +273,7 @@ impl Questions {
         };
         shown()
             .find(|q| q.needs_owner())
-            .or_else(|| shown().find(|q| matches!(q.state, State::Ended(..))))
+            .or_else(|| shown().find(|q| matches!(q.state, State::Ended(..) | State::Sent(_))))
             .or_else(|| shown().next())
     }
 
@@ -290,7 +325,7 @@ impl Questions {
             self.later.insert(key);
         }
         self.list
-            .retain(|q| q.id != id || !matches!(q.state, State::Ended(..)));
+            .retain(|q| q.id != id || !matches!(q.state, State::Ended(..) | State::Sent(_)));
         self.place(now);
     }
 }
@@ -336,6 +371,7 @@ impl App {
                 ("read_send", CardButton::Read),
                 ("later", CardButton::Later),
             ],
+            State::Sent(_) => &[("read", CardButton::Read), ("close", CardButton::Later)],
             State::Answering(_) | State::Ended(..) => &[("close", CardButton::Later)],
         };
         let height = u16::try_from(text.len() + 3).unwrap_or(u16::MAX);
@@ -426,6 +462,12 @@ impl App {
             lines.push(String::new());
             lines.extend(shown(answer));
         }
+        if let State::Sent(answer) = &q.state {
+            lines.push(texts.get("tui.question.card_answer"));
+            lines.push(String::new());
+            lines.extend(shown(answer));
+            lines.push(String::new());
+        }
         if !matches!(q.state, State::Draft(_)) || deciding || q.error.is_some() {
             lines.push(state_text(q, deciding, texts));
         }
@@ -443,7 +485,7 @@ impl App {
                 self.item("tui.question.menu.own", Action::OwnAnswer(q.id.clone())),
                 decide("tui.question.menu.discard", Decision::Discard),
             ]),
-            State::Answering(_) | State::Ended(..) => {}
+            State::Answering(_) | State::Sent(_) | State::Ended(..) => {}
         }
         (title, lines, items)
     }
@@ -550,6 +592,66 @@ mod tests {
             .decided("r1", Ok(&question("r1", "running")), now);
         let state = app.questions.get("r1").map(|q| q.state.clone());
         assert_eq!(state, Some(State::Answering(None)));
+    }
+
+    /// ADR-0013: the open agent's answer goes out by itself; its owner hears that and can read it.
+    #[test]
+    fn an_answer_that_went_out_by_itself_is_told_and_leaves_the_card_after_a_while() {
+        let (mut app, start) = (app(), Instant::now());
+        let live = |status: &str| {
+            let mut q = question("r1", status);
+            q["live"] = true.into();
+            q
+        };
+        let said = |app: &App, what: &str| {
+            let card = app.card(AREA).expect("no card");
+            let text: Vec<String> = card.rows.into_iter().map(|(_, t)| t).collect();
+            assert!(text.join(" ").contains(what), "{what}: {text:?}");
+        };
+        give(&mut app, &[live("answered")], start);
+        assert!(app.card(AREA).is_none(), "old news");
+        let mut app = self::app();
+        let mut queued = live("running");
+        queued["queued"] = true.into();
+        give(&mut app, &[queued], start);
+        said(&app, "to be free");
+        assert!(!give(&mut app, &[live("running")], start));
+        said(&app, "is answering");
+        assert!(give(&mut app, &[live("answered")], start), "a bell");
+        said(&app, "went to @elif");
+        assert!(!give(&mut app, &[live("answered")], start), "once");
+        click(&mut app, CardButton::Read, start + Duration::from_secs(2));
+        assert!(window(&app).lines.iter().any(|l| l == "Son satır."));
+        app.on_keys(b"\r", AREA);
+        assert!(app.card(AREA).is_none(), "read and closed");
+        assert_eq!(app.questions.waiting(), 0);
+
+        let mut app = self::app();
+        give(&mut app, &[live("running")], start);
+        give(&mut app, &[live("answered")], start);
+        give(
+            &mut app,
+            &[live("answered")],
+            start + Duration::from_secs(30),
+        );
+        assert!(app.card(AREA).is_none(), "gone by itself");
+    }
+
+    #[test]
+    fn the_card_says_where_the_question_would_go() {
+        for (way, what) in [
+            ("live", "goes to @elif by itself"),
+            ("copy", "You read the answer before"),
+            ("none", "No agent is open"),
+        ] {
+            let mut app = app();
+            let mut q = question("r1", "delivered");
+            q["way"] = way.into();
+            give(&mut app, &[q], Instant::now());
+            let rows = app.card(AREA).unwrap().rows;
+            let text: Vec<String> = rows.into_iter().map(|(_, t)| t).collect();
+            assert!(text.join(" ").contains(what), "{way}: {text:?}");
+        }
     }
 
     fn decision(id: &str, decision: Decision) -> Vec<Effect> {

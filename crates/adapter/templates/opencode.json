@@ -3,6 +3,8 @@
   "name": "OpenCode",
   "programs": ["opencode"],
   "rows": 40,
+  "input": { "prompt": "┃", "hint": "#808080" },
+  "answer": { "skip": ["tok/s"], "skip_starts": ["┃", "→ "], "edge": "╹" },
   "rules": [
     { "stage": "waiting", "all": ["allow once", "reject"] },
     { "stage": "waiting", "all": ["permission required"] },

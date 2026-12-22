@@ -51,12 +51,41 @@ pub struct Template {
     pub name: String,
     /// Program names without `.exe`.
     pub programs: Vec<String>,
+    /// How the row a person types into looks. Without it nothing is ever typed into the tool.
+    #[serde(default)]
+    input: Option<InputRow>,
+    /// How its answer is told from the rest of the screen.
+    #[serde(default)]
+    answer: AnswerRows,
     /// How many of the last non-empty rows are read.
     #[serde(default = "default_rows")]
     rows: usize,
     /// The first match wins. Without rules the general ones below are used.
     #[serde(default)]
     rules: Vec<Rule>,
+}
+
+/// The row a person types into: what stands before the cursor when nothing is typed, and how
+/// the hint shown in an empty row is written ("dim", or a colour: "8", "#808080").
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputRow {
+    prompt: String,
+    #[serde(default)]
+    hint: String,
+}
+
+/// Rows between the question and the input row that are not the answer.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerRows {
+    #[serde(default)]
+    skip: Vec<String>,
+    #[serde(default)]
+    skip_starts: Vec<String>,
+    /// The row starting with this ends where the conversation's column does.
+    #[serde(default)]
+    edge: Option<String>,
 }
 
 fn default_rows() -> usize {
@@ -119,6 +148,94 @@ impl Template {
             template.rules = general_rules();
         }
         Some(template)
+    }
+
+    /// Whether a question can be put to the tool where it is open.
+    pub fn takes_questions(&self) -> bool {
+        self.input.is_some()
+    }
+
+    /// Whether the input row is there and empty: `before` is its text left of the cursor and
+    /// `after` the characters right of it with their style. A row that is not recognised counts
+    /// as not empty, so nothing is typed into a prompt or into what its owner is writing.
+    pub fn input_empty<'a>(
+        &self,
+        before: &str,
+        after: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> bool {
+        let Some(input) = &self.input else {
+            return false;
+        };
+        if before.trim() != input.prompt {
+            return false;
+        }
+        // Other columns of the screen stand apart from the row by a gap.
+        let mut gap = 0;
+        for (text, style) in after {
+            if text.trim().is_empty() {
+                gap += 1;
+                if gap > 2 {
+                    break;
+                }
+                continue;
+            }
+            gap = 0;
+            if input.hint.is_empty() || style != input.hint {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The answer on the screen to the question `id`; `cursor` is the input row's place in
+    /// `rows`. The second part is `false` when that may not be the answer and nothing else: the
+    /// question has scrolled away, or something was typed in after it.
+    pub fn answer(&self, rows: &[String], cursor: usize, id: &str) -> (String, bool) {
+        let above = &rows[..cursor.min(rows.len())];
+        let prompt = self.input.as_ref().map_or("", |i| i.prompt.as_str());
+        let typed = |row: &str| -> Option<String> {
+            let rest = row.trim_start().strip_prefix(prompt)?;
+            Some(rest.trim().to_owned())
+        };
+        let ends = |row: &String| {
+            let inside = typed(row).unwrap_or_else(|| row.trim().to_owned());
+            inside.starts_with(crate::live::END)
+        };
+        let mark = format!("id=\"{id}\"");
+        let asked = above.iter().rposition(|r| r.contains(&mark));
+        let start = asked.and_then(|a| above[a..].iter().position(ends).map(|e| a + e));
+        let edge = self.answer.edge.as_deref();
+        let edge = edge.and_then(|e| rows.iter().rev().find(|r| r.trim_start().starts_with(e)));
+        let width = edge.map_or(usize::MAX, |r| r.trim_end().chars().count());
+        let body: Vec<String> = above[start.map_or(0, |i| i + 1)..]
+            .iter()
+            .map(|r| r.chars().take(width).collect::<String>())
+            .map(|r| r.trim_end().to_owned())
+            .collect();
+        let typed_since = body.iter().filter_map(|r| typed(r)).any(|t| !t.is_empty());
+        let kept = |row: &&String| {
+            let text = row.trim_start();
+            let rule = !text.is_empty() && text.chars().all(|c| "─━═▀".contains(c));
+            let starts = |s: &String| text.starts_with(s.trim_end());
+            !(rule
+                || self.answer.skip.iter().any(|s| text.contains(s.as_str()))
+                || self.answer.skip_starts.iter().any(starts))
+        };
+        // The dot some tools put before an answer is not part of it.
+        let lines = body
+            .iter()
+            .filter(kept)
+            .map(|l| match l.strip_prefix("● ") {
+                Some(rest) => format!("  {rest}"),
+                None => l.clone(),
+            });
+        let lines: Vec<String> = lines.collect();
+        let indent = |l: &String| l.chars().take_while(|c| *c == ' ').count();
+        let written = lines.iter().filter(|l| !l.is_empty());
+        let margin = written.map(indent).min().unwrap_or(0);
+        let lines = lines.iter().map(|l| l.chars().skip(margin).collect());
+        let text = lines.collect::<Vec<String>>().join("\n");
+        (text.trim().to_owned(), start.is_some() && !typed_since)
     }
 
     /// The stage `screen` shows, one row per line; `None` when it is empty.
@@ -240,6 +357,104 @@ mod tests {
     fn a_question_inside_an_answer_is_not_a_prompt() {
         let prose = "● The script prints \"Do you want to continue?\" before it deletes.\n────\n❯\n────\n  ? for shortcuts";
         assert_eq!(stage("claude", prose), Some(Stage::Idle));
+    }
+
+    fn empty(program: &str, before: &str, after: &str, style: &str) -> bool {
+        let templates = Templates::load(None);
+        let cells: Vec<String> = after.chars().map(String::from).collect();
+        let cells = cells.iter().map(|c| (c.as_str(), style));
+        templates
+            .of_program(program)
+            .unwrap()
+            .input_empty(before, cells)
+    }
+
+    // The rows below are those of the real tools (Claude Code 2.1.355, Antigravity 1.6.2,
+    // OpenCode 2.0.32).
+    #[test]
+    fn only_an_empty_input_row_can_be_typed_into() {
+        assert!(empty("claude", "❯\u{a0}", "   ", ""));
+        assert!(empty(
+            "claude",
+            "❯\u{a0}",
+            "Try \"how does <filepath> work?\"",
+            "dim"
+        ));
+        assert!(
+            !empty("claude", "❯\u{a0}yarım metin", "", ""),
+            "half a sentence"
+        );
+        assert!(
+            !empty("claude", "❯\u{a0}", "yarım metin", ""),
+            "with the cursor at its start"
+        );
+        assert!(!empty("claude", "!\u{a0}", "", ""), "its shell mode");
+        assert!(!empty("claude", " ❯ 1. Yes", "", ""), "a menu");
+        assert!(!empty("claude", "C:\\proje>", "", ""), "a shell");
+        assert!(empty("agy", "> ", "Auto mode: edits & safe commands", "8"));
+        assert!(!empty("agy", "> ", "yarım", ""));
+        assert!(empty(
+            "opencode",
+            "             ┃  ",
+            "Ask anything…      Context 13K",
+            "#808080"
+        ));
+        assert!(
+            !empty("codex", "› ", "", ""),
+            "a tool whose row is not known"
+        );
+    }
+
+    #[test]
+    fn another_column_does_not_make_the_row_look_full() {
+        let templates = Templates::load(None);
+        let opencode = templates.of_program("opencode").unwrap();
+        let cells = [
+            ("A", "#808080"),
+            (" ", ""),
+            (" ", ""),
+            (" ", ""),
+            ("C", "#eeeeee"),
+        ];
+        assert!(opencode.input_empty("  ┃  ", cells));
+    }
+
+    fn answer(program: &str, screen: &str) -> (String, bool) {
+        let rows: Vec<String> = screen.lines().map(str::to_owned).collect();
+        let cursor = rows.iter().rposition(|r| r.contains("[here]")).unwrap();
+        let templates = Templates::load(None);
+        templates
+            .of_program(program)
+            .unwrap()
+            .answer(&rows, cursor, "r")
+    }
+
+    #[test]
+    fn the_answer_is_read_from_the_screen() {
+        let agy = "> A question from @elif\n  <WR id=\"r\"><Q>Port?</Q>\n  </WR>\n● Explored 1 file (ayar.toml) (ctrl+o to expand)\n\n▸ Thought for 3s, 430 tokens\n\n  The port is 8080.\n    - see ayar.toml\n\n────────\n> [here]\n────────";
+        let wanted = "The port is 8080.\n  - see ayar.toml";
+        assert_eq!(answer("agy", agy), (wanted.to_owned(), true));
+        let claude = "❯ A question\n  <WR id=\"r\">\n  </WR>\n  Searched for 1 pattern, read 1 file (ctrl+o to expand)\n● It is 8080.\n  Really.\n✻ Crunched for 4s · done 16:31\n────\n❯ [here]";
+        assert_eq!(answer("claude", claude).0, "It is 8080.\nReally.");
+        let opencode = "  ┃  <WR id=\"r\">                 Context\n  ┃  </WR>                        13K tokens\n  ┃\n     → Explored: 1 read           $0.07\n     It is 8080.                  LSP\n     Build · Opus · 47.2 tok/s\n  ┃\n  ┃  [here]\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
+        assert_eq!(answer("opencode", opencode).0, "It is 8080.");
+    }
+
+    #[test]
+    fn an_answer_whose_question_scrolled_away_is_not_whole() {
+        let (text, whole) = answer("agy", "  son satırlar\n────\n> [here]");
+        assert_eq!((text.as_str(), whole), ("son satırlar", false));
+    }
+
+    #[test]
+    fn neither_an_older_question_nor_what_its_owner_typed_is_taken_for_the_answer() {
+        let old = "> A question\n  <WR id=\"old\">\n  </WR>\n  eski yanıt\n────\n> [here]";
+        assert!(!answer("agy", old).1);
+        let later = "> A question\n  <WR id=\"r\">\n  </WR>\n  yanıt\n> kendi sorum\n  özel\n────\n> [here]";
+        assert!(!answer("agy", later).1);
+        let quoting =
+            "> A question\n  <WR id=\"r\">\n  </WR>\n  İşaret: </WR>\n  Son.\n────\n> [here]";
+        assert_eq!(answer("agy", quoting), ("İşaret: </WR>\nSon.".into(), true));
     }
 
     #[test]

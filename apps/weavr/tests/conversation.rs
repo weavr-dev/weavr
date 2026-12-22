@@ -1,6 +1,7 @@
 //! A question between teammates, end to end on one machine (`conversation-1`; the local form of
-//! T02, T04 and T09): Elif asks Deniz's agent, Deniz accepts, reads the draft and releases it,
-//! and the answer comes back. Against an in-process relay; without `WEAVR_TEST_DATABASE_URL`
+//! T02, T04 and T09): Elif asks Deniz's agent, Deniz accepts, the agent open in Deniz's terminal
+//! gets the question and its answer goes back (ADR-0013); what nobody accepted by hand waits as
+//! a draft. Against an in-process relay; without `WEAVR_TEST_DATABASE_URL`
 //! the tests say so and pass.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -29,6 +30,7 @@ fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::proce
         .env("WEAVR_PROVIDER_CLAUDE_CODE", claude)
         .env("WEAVR_LINK_IDLE_SECS", "3")
         .env("FAKE_PROVIDER_LOG", home.path().join("provider.log"))
+        .env("CLAUDE_CONFIG_DIR", home.path().join("claude"))
         .output()
         .unwrap()
 }
@@ -53,7 +55,20 @@ struct Pair {
 
 /// Deniz runs Claude Code in `frontend` and granted Elif `ask` on it; Elif sees it shared.
 fn setup(server: &str) -> Pair {
+    setup_with(server, &["{claude}", "--resume", "conv-42"], &[])
+}
+
+/// Questions start by themselves in a separate run, and their answers wait as drafts.
+fn setup_drafts(server: &str) -> Pair {
+    let command = ["{claude}", "--resume", "conv-42"];
+    setup_with(server, &command, &["--auto-accept"])
+}
+
+/// `{claude}` and `{agy}` in `command` stand for the test agents.
+fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     let bin = tempfile::tempdir().unwrap();
+    let agy = bin.path().join("agy.exe");
+    std::fs::copy(fake_provider(), &agy).unwrap();
     let claude = bin.path().join("claude.exe");
     std::fs::copy(fake_provider(), &claude).unwrap();
     let (deniz, elif) = (TestHome::new(), TestHome::new());
@@ -62,14 +77,17 @@ fn setup(server: &str) -> Pair {
     ok(&deniz, &["team", "create", "Ödeme"]);
     let invite = json(&deniz, &["team", "invite", "@elif", "--json"]);
     ok(&elif, &["team", "join", invite["code"].as_str().unwrap()]);
-    let program = claude.display().to_string();
-    ok(
-        &deniz,
-        &[
-            "session", "start", "--name", "frontend", "--", &program, "--resume", "conv-42",
-        ],
-    );
-    ok(&deniz, &["grant", "@elif", "frontend", "--ask", "--yes"]);
+    let known = |part: &&str| {
+        part.replace("{claude}", &claude.display().to_string())
+            .replace("{agy}", &agy.display().to_string())
+    };
+    let command: Vec<String> = command.iter().map(known).collect();
+    let mut start = vec!["session", "start", "--name", "frontend", "--"];
+    start.extend(command.iter().map(String::as_str));
+    ok(&deniz, &start);
+    let mut give = vec!["grant", "@elif", "frontend", "--ask", "--yes"];
+    give.extend(grant);
+    ok(&deniz, &give);
     let shared = wait_until(Duration::from_secs(30), || {
         json(&elif, &["team", "sessions", "--json"])
             .as_array()
@@ -139,23 +157,187 @@ fn wait_status(home: &TestHome, id: &str, wanted: &str, owner_side: bool) -> Val
     last
 }
 
+/// What the agent in `home`'s terminal was asked, from its own record.
+fn agent_record(home: &TestHome) -> String {
+    let dir = home.path().join("claude").join("projects").join("fake");
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files
+        .filter_map(|f| std::fs::read_to_string(f.path()).ok())
+        .collect()
+}
+
+/// How often an agent was started beside the open one.
+fn separate_runs(home: &TestHome) -> usize {
+    let log = std::fs::read_to_string(home.path().join("provider.log")).unwrap_or_default();
+    log.split('\u{1e}')
+        .filter(|c| c.contains("-p\u{1f}"))
+        .count()
+}
+
+/// Deniz's own view of the terminal the agent is open in.
+fn open_view(home: &TestHome) -> weavr_session::PtyProcess {
+    let attach = ["session", "attach", "frontend"];
+    let view = run_in_terminal(home, home.path(), &attach, &[]);
+    assert!(
+        wait_until(Duration::from_secs(30), || view
+            .screen_text()
+            .contains("Try")),
+        "{}",
+        view.screen_text()
+    );
+    view
+}
+
+/// ADR-0013: an accepted question goes to the agent that is open in the terminal, not to a new
+/// one, and its answer goes back without a second approval.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_is_accepted_drafted_released_and_answered() {
+async fn an_accepted_question_is_answered_by_the_open_agent() {
     let Some(server) = test_relay().await else {
         return;
     };
     let p = setup(&server);
-    let id = ask(&p, "Giriş yanıtında hangi alan zorunlu?");
-
+    let id = ask(&p, "Giriş yanıtında\nhangi alan zorunlu?");
     // It waits in Deniz's inbox; nothing reached the agent yet (D-1).
     let item = wait_status(&p.deniz, &id, "delivered", true);
     assert_eq!(item["from"], "elif");
     assert_eq!(item["alias"], "frontend");
-    assert!(item["draft"].is_null());
     wait_status(&p.elif, &id, "pending_approval", false);
     assert!(ok(&p.deniz, &["inbox"]).contains(&id));
+    assert!(!agent_record(&p.deniz).contains(&id));
 
     ok(&p.deniz, &["inbox", "accept", &id]);
+    let answered = wait_status(&p.elif, &id, "answered", false);
+    assert_eq!(
+        answered["answer"],
+        "LIVE ANSWER: Giriş yanıtında\nhangi alan zorunlu?"
+    );
+    assert_eq!(answered["source"], "live_session");
+    wait_status(&p.deniz, &id, "answered", true);
+    assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
+    let record = agent_record(&p.deniz);
+    assert!(record.contains("<User>elif</User>"), "{record}");
+}
+
+/// A tool without a record that Weavr knows is read from its screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_read_from_the_screen_of_an_agent_without_a_record() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_with(&server, &["{agy}"], &[]);
+    for question in ["Port kaç?", "Peki adres?"] {
+        let id = ask(&p, question);
+        wait_status(&p.deniz, &id, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", &id]);
+        let answered = wait_status(&p.elif, &id, "answered", false);
+        assert_eq!(answered["answer"], format!("LIVE ANSWER: {question}"));
+    }
+}
+
+/// L-2: nothing is mixed into what the owner is writing; the question waits its turn, and a
+/// grant that ends meanwhile ends the question.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_waits_while_its_owner_is_typing() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let p = setup(&server);
+        let view = open_view(&p.deniz);
+        view.write_input("yarım".as_bytes()).unwrap();
+        assert!(wait_until(Duration::from_secs(10), || view
+            .screen_text()
+            .contains("yarım")));
+        let id = ask(&p, "Hangi alan?");
+        wait_status(&p.deniz, &id, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", &id]);
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(inbox_item(&p.deniz, &id)["status"], "running");
+        assert_eq!(agent_record(&p.deniz), "");
+        assert!(view.screen_text().contains("yarım"), "left as it was");
+
+        view.write_input(&[0x7f; 5]).unwrap();
+        let answered = wait_status(&p.elif, &id, "answered", false);
+        assert_eq!(answered["answer"], "LIVE ANSWER: Hangi alan?");
+
+        view.write_input(b"x").unwrap();
+        let second = ask(&p, "Bir daha?");
+        wait_status(&p.deniz, &second, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", &second]);
+        ok(&p.deniz, &["revoke", "@elif", "frontend"]);
+        wait_status(&p.elif, &second, "revoked", false);
+        view.write_input(&[0x7f]).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(!agent_record(&p.deniz).contains(&second));
+        view.write_input(b"\x02d").unwrap();
+    });
+    steps.await.unwrap();
+}
+
+/// L-5: an answer its owner stopped is not sent, not even in part.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_its_owner_stops_is_not_sent() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let p = setup(&server);
+        let view = open_view(&p.deniz);
+        let id = ask(&p, "[slow] Hangi alan?");
+        wait_status(&p.deniz, &id, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", &id]);
+        assert!(wait_until(Duration::from_secs(20), || agent_record(
+            &p.deniz
+        )
+        .contains(&id)));
+        view.write_input(b"\x1b").unwrap();
+        let told = wait_status(&p.elif, &id, "failed", false);
+        assert!(told["answer"].is_null());
+        assert_eq!(inbox_item(&p.deniz, &id)["detail"], "interrupted");
+        view.write_input(b"\x02d").unwrap();
+    });
+    steps.await.unwrap();
+}
+
+/// L-4: with no agent in the terminal none is started; the question keeps waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_for_a_terminal_whose_agent_was_closed_keeps_waiting() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_with(
+        &server,
+        &["cmd.exe", "/d", "/k", "{claude}", "--fake-exit"],
+        &[],
+    );
+    let id = ask(&p, "Hangi alan?");
+    wait_status(&p.deniz, &id, "delivered", true);
+    let agents = || ok(&p.deniz, &["agents", "--json"]);
+    std::fs::write(p.deniz.path().join("exit"), "").unwrap();
+    assert!(
+        wait_until(Duration::from_secs(20), || !agents().contains("claude")),
+        "{}",
+        agents()
+    );
+    let out = weavr(&p.deniz, &["inbox", "accept", &id]);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("No agent is open"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(inbox_item(&p.deniz, &id)["status"], "delivered");
+    assert_eq!(separate_runs(&p.deniz), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_nobody_accepted_by_hand_is_drafted_released_and_answered() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_drafts(&server);
+    let id = ask(&p, "Giriş yanıtında hangi alan zorunlu?");
+
     let item = wait_status(&p.deniz, &id, "draft", true);
     let draft = item["draft"].as_str().unwrap().to_owned();
     assert!(
@@ -197,10 +379,8 @@ async fn a_grant_taken_back_while_the_draft_waits_stops_it() {
     let Some(server) = test_relay().await else {
         return;
     };
-    let p = setup(&server);
+    let p = setup_drafts(&server);
     let id = ask(&p, "Hangi alan?");
-    wait_status(&p.deniz, &id, "delivered", true);
-    ok(&p.deniz, &["inbox", "accept", &id]);
     wait_status(&p.deniz, &id, "draft", true);
     // T04: revoked before release; the answer never leaves.
     ok(&p.deniz, &["revoke", "@elif", "frontend"]);
@@ -357,8 +537,6 @@ async fn a_local_agent_asks_a_teammate_through_mcp_and_waits_for_the_owner() {
     assert!(result["answer"].is_null());
     wait_status(&p.deniz, &id, "delivered", true);
     ok(&p.deniz, &["inbox", "accept", &id]);
-    wait_status(&p.deniz, &id, "draft", true);
-    ok(&p.deniz, &["inbox", "release", &id, "--yes"]);
     let mut answer = Value::Null;
     let came = wait_until(Duration::from_secs(30), || {
         answer = mcp_call(
@@ -376,7 +554,7 @@ async fn a_local_agent_asks_a_teammate_through_mcp_and_waits_for_the_owner() {
         answer["answer"]
             .as_str()
             .unwrap()
-            .contains("FAKE ANSWER: MCP sorusu")
+            .contains("LIVE ANSWER: MCP sorusu")
     );
     let _ = child.kill();
     let _ = child.wait();
@@ -387,10 +565,8 @@ async fn an_answer_cannot_steer_the_askers_terminal() {
     let Some(server) = test_relay().await else {
         return;
     };
-    let p = setup(&server);
+    let p = setup_drafts(&server);
     let id = ask(&p, "Hangi alan?");
-    wait_status(&p.deniz, &id, "delivered", true);
-    ok(&p.deniz, &["inbox", "accept", &id]);
     wait_status(&p.deniz, &id, "draft", true);
     // Review I5: escape sequences (clipboard, title, links) in someone else's text.
     let hostile = "expiresAt\u{1b}]52;c;ZXZpbA==\u{7}\u{1b}]0;title\u{7} zorunlu";
@@ -414,10 +590,8 @@ async fn a_draft_cut_off_by_a_crash_fails_and_the_asker_is_told() {
     let Some(server) = test_relay().await else {
         return;
     };
-    let p = setup(&server);
+    let p = setup_drafts(&server);
     let id = ask(&p, "Hangi alan? [slow]");
-    wait_status(&p.deniz, &id, "delivered", true);
-    ok(&p.deniz, &["inbox", "accept", &id]);
     let model_calls = || {
         std::fs::read_to_string(p.deniz.path().join("provider.log"))
             .unwrap_or_default()
@@ -487,14 +661,15 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         }
         assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
         assert!(sent(&p.elif, &id).get("stage").is_none(), "C-7");
-        until("The answer is ready.", true);
-        std::thread::sleep(Duration::from_millis(700));
-        click_text(&view, "[Read and send]");
-        until("FAKE ANSWER", true);
-        click_text(&view, "Send this answer");
-        until("Sent to @elif", true);
+        until("the answer went to @elif", true);
         let answered = wait_status(&p.elif, &id, "answered", false);
-        assert!(answered["answer"].as_str().unwrap().contains("FAKE ANSWER"));
+        let answer = answered["answer"].as_str().unwrap();
+        assert_eq!(answer, "LIVE ANSWER: [stages] Form hazır mı?");
+        std::thread::sleep(Duration::from_millis(700));
+        click_text(&view, "[Read]");
+        until("The answer that was sent:", true);
+        view.write_input(b"\r").unwrap();
+        until("The answer that was sent:", false);
 
         let (col, row) = find(&view.screen_text(), "frontend ●").unwrap();
         view.write_input(&right_click_at(col, row)).unwrap();

@@ -2,6 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
+/// Where Claude Code keeps its files: `CLAUDE_CONFIG_DIR`, otherwise `~/.claude`.
+pub fn claude_dir(home: &Path) -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from)
+}
+
 /// Claude Code keeps a folder's conversations in `~/.claude/projects/<folder>`, the folder's
 /// path with every character other than a letter or digit replaced by `-`.
 pub fn claude_project_dir(home: &Path, cwd: &Path) -> PathBuf {

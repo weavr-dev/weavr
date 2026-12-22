@@ -4,7 +4,7 @@
 
 [weavr.dev](https://weavr.dev)
 
-Weavr runs your terminal sessions and the coding agents in them, and lets teammates ask those agents questions — only with your permission, and only with your approval.
+Weavr runs your terminal sessions and the coding agents in them, and lets teammates ask those agents questions — only with your permission, and only the questions you accept.
 
 ## Install
 
@@ -28,7 +28,7 @@ curl -fsSL https://weavr.dev/install.sh | sh
 - **Agents.** `weavr agents` finds Claude Code, Codex, OpenCode and Antigravity in your sessions and tells whether each is working, waiting for you or idle. `weavr ask <session> "…"` asks one read-only; `weavr mcp` gives your own agent the same tools.
 - **Account (optional).** `weavr login` with GitHub, or "Connect a team" inside the interface; your computers in one account.
 - **Teams.** `weavr team create`, invite by name, roles that manage the team and never open anyone's session.
-- **Permissioned questions.** `weavr grant @teammate <session> --ask --duration 2h` shows what will and will not be possible before it saves. Their question lands in your `weavr inbox`; your agent answers read-only into a draft; nothing leaves until you release it. Grants expire, can be taken back at once, and cannot be given or approved from inside a Weavr session.
+- **Permissioned questions.** `weavr grant @teammate <session> --ask --duration 2h` shows what will and will not be possible before it saves. Their question lands in your `weavr inbox`; once you accept it, it goes to the agent open in that terminal and the answer goes back by itself. With `--auto-accept`, questions are answered in a separate read-only run instead, and every answer waits for your release. Grants expire, can be taken back at once, and cannot be given or approved from inside a Weavr session.
 
 Not yet: giving agents work, watching or controlling a terminal, desktop and mobile apps.
 

@@ -1,6 +1,7 @@
 //! Test double for an AI tool's command line (adapter-1 tests). Copied under a provider's
 //! program name (`claude.exe`, `agy.exe`, `opencode.exe`): without `-p`/`run`/`exec` it waits
-//! like an interactive agent; with them it prints that provider's JSON answer. No model runs.
+//! like an interactive agent, with an input row that takes a typed or pasted prompt and answers
+//! it on its screen and, as Claude Code, in its record; with them it prints that provider's JSON answer. No model runs.
 
 use std::io::Write;
 
@@ -47,6 +48,18 @@ fn main() {
                 std::thread::sleep(std::time::Duration::from_secs(3));
             }
         }
+        // `--fake-exit`: ends once a file named `exit` lies next to `FAKE_PROVIDER_LOG`.
+        if args.iter().any(|a| a == "--fake-exit") {
+            let log = std::env::var_os("FAKE_PROVIDER_LOG").map(std::path::PathBuf::from);
+            let sign = log.map(|l| l.with_file_name("exit")).unwrap_or_default();
+            while !sign.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            return;
+        }
+        if !args.iter().any(|a| a.starts_with("--fake-")) {
+            agent::run(name.starts_with("claude"));
+        }
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
@@ -83,4 +96,173 @@ fn main() {
         serde_json::json!({"type": "error", "error": {"message": "fake provider cannot answer"}})
     };
     println!("{out}");
+}
+
+/// The interactive agent. In a prompt, `[stages]` works in steps that can be seen, `[slow]` works
+/// until Escape stops it, and `[menu]` asks its owner something first.
+mod agent {
+    use std::io::{Read, Write};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::time::Duration;
+
+    struct Agent {
+        claude: bool,
+        keys: Receiver<Vec<u8>>,
+        /// What is on the screen above the input row.
+        shown: String,
+        record: Option<std::path::PathBuf>,
+    }
+
+    pub fn run(claude: bool) {
+        // Without a terminal it only waits, as before.
+        let Ok(_raw) = weavr_cli::attach::terminal::RawTerminal::enter() else {
+            return;
+        };
+        let (send, keys) = channel();
+        std::thread::spawn(move || {
+            let mut buffer = [0; 65536];
+            while let Ok(n) = std::io::stdin().read(&mut buffer) {
+                if n == 0 || send.send(buffer[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let record = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|_| claude);
+        let record = record.map(|dir| {
+            let dir = std::path::Path::new(&dir).join("projects").join("fake");
+            let _ = std::fs::create_dir_all(&dir);
+            dir.join(format!("{}.jsonl", std::process::id()))
+        });
+        let mut agent = Agent {
+            claude,
+            keys,
+            shown: String::new(),
+            record,
+        };
+        agent.live();
+    }
+
+    fn draw(text: &str) {
+        let mut out = std::io::stdout();
+        let _ = write!(out, "\x1b[2J\x1b[3J\x1b[H{}", text.replace('\n', "\r\n"));
+        let _ = out.flush();
+    }
+
+    impl Agent {
+        fn log(&self, record: &serde_json::Value) {
+            let Some(path) = &self.record else { return };
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path);
+            if let Ok(mut file) = file {
+                let _ = writeln!(file, "{record}");
+            }
+        }
+
+        fn row(&self, typed: &str) {
+            let (prompt, hint) = match self.claude {
+                true => ("❯\u{a0}", "\x1b[2mTry \"fix lint errors\"\x1b[0m"),
+                false => ("> ", "\x1b[90mAuto mode\x1b[0m"),
+            };
+            let rule = "─".repeat(40);
+            let hint = if typed.is_empty() { hint } else { "" };
+            draw(&format!(
+                "{}{rule}\n{prompt}{typed}\x1b7{hint}\n{rule}\x1b8",
+                self.shown
+            ));
+        }
+
+        fn live(&mut self) {
+            let mut typed = String::new();
+            let mut raw: Vec<u8> = Vec::new();
+            loop {
+                self.row(&typed);
+                let Ok(bytes) = self.keys.recv() else { return };
+                raw.extend(bytes);
+                // A paste may come in pieces.
+                let text = String::from_utf8_lossy(&raw).into_owned();
+                if text.contains("\x1b[200~") && !text.contains("\x1b[201~") {
+                    continue;
+                }
+                raw.clear();
+                let (before, after) = match text.split_once("\x1b[200~") {
+                    Some((before, rest)) => {
+                        let (paste, after) = rest.split_once("\x1b[201~").unwrap_or((rest, ""));
+                        let paste = paste.replace("\r\n", "\n").replace('\r', "\n");
+                        typed.push_str(before);
+                        (paste, after.to_owned())
+                    }
+                    None => (String::new(), text),
+                };
+                typed.push_str(&before);
+                for c in after.chars() {
+                    match c {
+                        '\r' if !typed.is_empty() => {
+                            let prompt = std::mem::take(&mut typed);
+                            self.answer(&prompt);
+                        }
+                        '\x08' | '\x7f' => {
+                            typed.pop();
+                        }
+                        c if !c.is_control() => typed.push(c),
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        /// Shows `status` for `time`; `false` when Escape was pressed meanwhile.
+        fn work(&self, status: &str, time: Duration) -> bool {
+            draw(&format!("{}{status}\n", self.shown));
+            match self.keys.recv_timeout(time) {
+                Ok(bytes) => bytes != b"\x1b",
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => true,
+            }
+        }
+
+        fn answer(&mut self, prompt: &str) {
+            let user = |content: serde_json::Value| serde_json::json!({"type": "user", "message": {"content": content}});
+            self.shown = format!("{} {prompt}\n\n", if self.claude { "❯" } else { ">" });
+            self.log(&user(prompt.into()));
+            if prompt.contains("[menu]") {
+                draw(&format!(
+                    "{}Do you want to proceed?\n❯ 1. Yes\n  2. No\n",
+                    self.shown
+                ));
+                let _ = self.keys.recv();
+            }
+            let key = if self.claude {
+                "esc to interrupt"
+            } else {
+                "esc to cancel"
+            };
+            let steps: Vec<(String, u64)> = if prompt.contains("[stages]") {
+                [("thinking…", 3), ("⎿ Reading file", 3), ("", 3)]
+                    .map(|(s, secs)| (format!("✻ {s} ({key})"), secs))
+                    .into()
+            } else if prompt.contains("[slow]") {
+                vec![(format!("✻ ({key})"), 120)]
+            } else {
+                vec![(format!("✻ ({key})"), 1)]
+            };
+            for (status, secs) in steps {
+                if !self.work(&status, Duration::from_secs(secs)) {
+                    let text = "[Request interrupted by user]";
+                    self.log(&user(serde_json::json!([{"type": "text", "text": text}])));
+                    self.shown.push_str("Interrupted\n");
+                    return;
+                }
+            }
+            let question = prompt
+                .split_once("<Q>")
+                .and_then(|(_, q)| q.split_once("</Q>"));
+            let question = question.map_or(prompt, |(q, _)| q);
+            let text = format!("LIVE ANSWER: {question}");
+            self.log(&serde_json::json!({"type": "assistant", "message": {
+                "id": "m1", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}],
+            }}));
+            self.shown.push_str(&format!("● {text}\n\n"));
+        }
+    }
 }

@@ -12,6 +12,7 @@ mod grants;
 mod inbox;
 pub mod ipc;
 mod link;
+mod live;
 mod login;
 mod mcp;
 pub mod messages;
@@ -110,8 +111,8 @@ pub enum Command {
         /// Every session on this computer, later ones too.
         #[arg(long)]
         everything: bool,
-        /// See it in the team list, see its state, and ask its agent; every question and
-        /// every answer passes your approval.
+        /// See it in the team list, see its state, and ask its agent; you accept every
+        /// question, and your agent's answer then goes back by itself.
         #[arg(long)]
         ask: bool,
         /// One capability at a time instead of the bundle: discover, status or ask.
@@ -120,8 +121,8 @@ pub enum Command {
         /// How long, for example 30m, 4h or 7d, or `unlimited`; 1h by default.
         #[arg(long)]
         duration: Option<String>,
-        /// Let questions reach the agent without asking you; every answer still waits for
-        /// your approval.
+        /// Have questions answered in a separate read-only run without asking you; every one of
+        /// those answers still waits for your approval.
         #[arg(long)]
         auto_accept: bool,
         #[arg(long)]
@@ -154,7 +155,7 @@ pub enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// Questions teammates sent to your sessions: accept, then approve the answer.
+    /// Questions teammates sent to your sessions: accept or decline them.
     Inbox {
         #[command(subcommand)]
         action: Option<InboxAction>,
@@ -233,7 +234,7 @@ pub enum InboxAction {
         #[arg(long)]
         json: bool,
     },
-    /// Let the agent answer it, read-only; the answer waits as a draft for your approval.
+    /// Put it to the agent open in that terminal; its answer is sent back by itself.
     Accept { id: String },
     /// Turn the question down; the asker is not told why.
     Decline { id: String },

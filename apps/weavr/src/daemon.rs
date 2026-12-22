@@ -88,6 +88,7 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             paths.clone(),
             runtime.clone(),
             Arc::clone(&link),
+            registry.clone(),
         ));
         let handler = Arc::new_cyclic(|me| DaemonHandler {
             registry,

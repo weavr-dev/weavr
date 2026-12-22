@@ -213,6 +213,54 @@ impl PtyProcess {
         parser.screen().rows(0, cols.get()).collect()
     }
 
+    /// The history and the screen as rows, oldest first, and the cursor's place among them.
+    pub fn rows_and_cursor(&self) -> (Vec<String>, usize) {
+        let mut parser = lock(&self.inner.parser);
+        let screen = parser.screen_mut();
+        let (page, cols) = screen.size();
+        let page = usize::from(page.get());
+        let history = screen.scrollback_len();
+        let mut rows = Vec::with_capacity(history + page);
+        let mut offset = history;
+        while offset > 0 {
+            screen.set_scrollback(offset);
+            rows.extend(screen.rows(0, cols.get()).take(offset.min(page)));
+            offset = offset.saturating_sub(page);
+        }
+        screen.set_scrollback(0);
+        rows.extend(screen.rows(0, cols.get()));
+        let cursor = history + usize::from(screen.cursor_position().0);
+        (rows, cursor)
+    }
+
+    /// The cursor's row: the text left of it, and each character from it on with its style:
+    /// "dim", a colour ("8", "#808080"), or nothing for plain text.
+    pub fn cursor_line(&self) -> (String, Vec<(String, String)>) {
+        let parser = lock(&self.inner.parser);
+        let screen = parser.screen();
+        let (row, col) = screen.cursor_position();
+        let (_, cols) = screen.size();
+        let cell = |col| screen.cell(row, col);
+        let text = |c: &vt100::Cell| match c.contents() {
+            "" => " ".to_owned(),
+            some => some.to_owned(),
+        };
+        let before = (0..col)
+            .filter_map(cell)
+            .filter(|c| !c.is_wide_continuation());
+        let after = (col..cols.get()).filter_map(cell);
+        let style = |c: &vt100::Cell| match c.fgcolor() {
+            _ if c.dim() => "dim".to_owned(),
+            vt100::Color::Default => String::new(),
+            vt100::Color::Idx(i) => i.to_string(),
+            vt100::Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        };
+        (
+            before.map(text).collect(),
+            after.map(|c| (text(c), style(c))).collect(),
+        )
+    }
+
     /// Number of lines that scrolled off the visible screen and are still kept.
     pub fn scrollback_len(&self) -> usize {
         lock(&self.inner.parser).screen().scrollback_len()

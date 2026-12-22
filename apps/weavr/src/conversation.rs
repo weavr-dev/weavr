@@ -1,7 +1,8 @@
 //! Questions between teammates at the device (`conversation-1`): the owner's inbox with its two
-//! gates, and the asker's sent requests. A question never reaches a terminal as keystrokes and
-//! never reaches an agent before the owner accepts it (WR-SEC-06, D-1); a draft never leaves
-//! before the owner releases it (WR-SEC-08). Kept in `conversations.json`, readable only by
+//! gates, and the asker's sent requests. A question never reaches an agent before the owner
+//! accepts it (D-1). An accepted one goes to the agent open in the session, and its answer goes
+//! back by itself (ADR-0013); a draft made for a question nobody saw first never leaves before
+//! the owner releases it (WR-SEC-08). Kept in `conversations.json`, readable only by
 //! its user.
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use weavr_session::{IdSource, RandomIds, workspace_key};
 
 use crate::ipc::{Request, Response, SessionView};
 use crate::link::Link;
+use crate::live::{Check, Outcome, Panes, Step, Way};
 use crate::paths::StatePaths;
 
 /// How long the owner's agent may take for a draft.
@@ -64,6 +66,9 @@ pub struct Incoming {
     /// The grant let it in without asking (`auto-accept`); the answer still waits for the owner.
     #[serde(default)]
     pub automatic: bool,
+    /// Accepted by its owner for the agent open in the session: the answer goes by itself.
+    #[serde(default)]
+    pub live: bool,
     /// The draft was cut off by a stop of the service, and the relay has not heard of it yet.
     #[serde(default)]
     pub failure_untold: bool,
@@ -88,7 +93,8 @@ pub struct Conversations {
     link: Arc<Link>,
     store: Mutex<Store>,
     /// What the agent answering a question is doing; never written or sent anywhere (C-7).
-    stages: Mutex<HashMap<String, weavr_adapter::Stage>>,
+    stages: Mutex<HashMap<String, Step>>,
+    panes: Panes,
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -142,12 +148,14 @@ impl Conversations {
         paths: StatePaths,
         runtime: tokio::runtime::Handle,
         link: Arc<Link>,
+        registry: weavr_session::SessionRegistry,
     ) -> Conversations {
         let store = std::fs::read(Self::file_of(&paths))
             .ok()
             .and_then(|b| serde_json::from_slice::<Store>(&b).ok())
             .unwrap_or_default();
         let conversations = Conversations {
+            panes: Panes::new(registry, paths.clone()),
             paths,
             runtime,
             link,
@@ -307,8 +315,8 @@ impl Conversations {
             .send(&envelope(Kind::Decline, id, json!({"reason": reason})))
     }
 
-    /// The intake gate: the owner lets the question reach the agent, which answers read-only
-    /// into a draft. A busy agent's work is not interrupted (AC-4): the question waits for it.
+    /// The intake gate: the owner lets the question reach the agent open in the session. A busy
+    /// agent's work is not interrupted (AC-4): the question waits for it.
     /// A question whose request expired or whose grant is gone never reaches the agent, even
     /// if the grant was taken back elsewhere (review I2, WR-SEC-05).
     pub fn accept(self: &Arc<Self>, id: &str) -> Response {
@@ -318,33 +326,22 @@ impl Conversations {
         if item.status != "delivered" {
             return error("not_waiting");
         }
-        if item.expires_ms != 0 && now_ms() >= item.expires_ms {
-            self.set_incoming(id, "expired", None);
-            self.decline_to_relay(id, "expired");
-            return error("expired");
+        if let Err(code) = self.still_allowed(&item) {
+            return error(code);
         }
-        if !grant_still_held(&self.paths, &item.grant_id, &item.session_id) {
-            self.set_incoming(id, "revoked", Some("grant_gone"));
-            self.decline_to_relay(id, "revoked");
-            return error("revoked");
-        }
-        match self
-            .runtime
-            .block_on(relay_holds(&self.paths, &item.grant_id))
-        {
-            Some(true) => {}
-            Some(false) => {
-                self.set_incoming(id, "revoked", Some("grant_gone"));
-                self.decline_to_relay(id, "revoked");
-                return error("revoked");
-            }
-            // Cannot tell: the question keeps waiting (WR-SEC-04).
-            None => return error("unverified"),
+        // What nobody looked at stays with the read-only run and its approval (ADR-0013).
+        let way = match item.automatic {
+            true => Way::Copy,
+            false => self.panes.way(&item.session_id),
+        };
+        if way == Way::None {
+            return error("no_agent");
         }
         // Checked and set at once: two accepts cannot start two model calls.
         let started = self.update(|s| match s.inbox.iter_mut().find(|i| i.request_id == id) {
             Some(i) if i.status == "delivered" => {
                 i.status = "running".into();
+                i.live = way == Way::Live;
                 i.updated_ms = now_ms();
                 true
             }
@@ -356,12 +353,116 @@ impl Conversations {
         let shown = self.show_incoming(id);
         let this = Arc::clone(self);
         let owned = id.to_owned();
-        self.runtime
-            .spawn(async move { this.make_draft(&owned, item).await });
+        if way == Way::Live {
+            self.runtime.spawn_blocking(move || {
+                this.ask_live(&owned, &item);
+                this.stages().remove(&owned);
+            });
+        } else {
+            self.runtime
+                .spawn(async move { this.make_draft(&owned, item).await });
+        }
         shown
     }
 
-    fn stages(&self) -> std::sync::MutexGuard<'_, HashMap<String, weavr_adapter::Stage>> {
+    /// Whether the question may reach the agent now: not expired, and its grant stands here
+    /// and at the relay. One that may not is ended; `unverified` leaves it waiting (WR-SEC-04).
+    fn still_allowed(&self, item: &Incoming) -> Result<(), &'static str> {
+        let id = &item.request_id;
+        if item.expires_ms != 0 && now_ms() >= item.expires_ms {
+            self.set_incoming(id, "expired", None);
+            self.decline_to_relay(id, "expired");
+            return Err("expired");
+        }
+        let held = grant_still_held(&self.paths, &item.grant_id, &item.session_id);
+        let relay = || relay_holds(&self.paths, &item.grant_id);
+        match held.then(|| self.runtime.block_on(relay())) {
+            Some(Some(true)) => Ok(()),
+            Some(None) => Err("unverified"),
+            None | Some(Some(false)) => {
+                self.set_incoming(id, "revoked", Some("grant_gone"));
+                self.decline_to_relay(id, "revoked");
+                Err("revoked")
+            }
+        }
+    }
+
+    /// Puts the question to the agent open in its session and sends what it answers. Its owner
+    /// accepted that (ADR-0013); nothing is sent when they stop it, or the grant ends, meanwhile.
+    fn ask_live(&self, id: &str, item: &Incoming) {
+        let at = crate::output::iso8601_utc(item.created_ms);
+        let asked = weavr_adapter::Asked {
+            id,
+            from: &item.from,
+            question: &item.question,
+            at: &at,
+        };
+        let open = || {
+            let running = self.incoming(id).is_some_and(|i| i.status == "running");
+            running && grant_still_held(&self.paths, &item.grant_id, &item.session_id)
+        };
+        let check = || match self.still_allowed(item) {
+            Ok(()) => Check::Go,
+            Err("unverified") => Check::Wait,
+            Err(_) => Check::Stop,
+        };
+        let step = |step| {
+            self.stages().insert(id.to_owned(), step);
+        };
+        let outcome = self.panes.ask(&item.session_id, &asked, open, check, step);
+        let finish = |status: &str, answer: String, detail: Option<&str>| {
+            self.update(|s| {
+                let mut inbox = s.inbox.iter_mut();
+                match inbox.find(|i| i.request_id == id && i.status == "running") {
+                    Some(i) => {
+                        i.status = status.into();
+                        i.draft = Some(answer);
+                        i.source = Some("live_session".into());
+                        i.detail = detail.map(str::to_owned);
+                        i.updated_ms = now_ms();
+                        true
+                    }
+                    None => false,
+                }
+            })
+        };
+        match outcome {
+            // The same gate as a release by hand: the grant is looked at once more, and an
+            // answer that cannot leave now waits as `ready` for the link.
+            Outcome::Answer(text) => {
+                if finish("ready", text, None) {
+                    self.release(id, None);
+                }
+            }
+            Outcome::Part(text) => {
+                finish("draft", text, Some("answer_part"));
+            }
+            Outcome::Failed(code) => {
+                tracing::info!(request = id, code, "the open agent gave no answer");
+                let ended = self.update(|s| {
+                    let mut inbox = s.inbox.iter_mut();
+                    let item = inbox.find(|i| i.request_id == id && i.status == "running");
+                    item.map(|i| {
+                        i.status = "failed".into();
+                        i.detail = Some(code.into());
+                        i.updated_ms = now_ms();
+                    })
+                });
+                if ended.is_some() {
+                    self.decline_to_relay(id, "failed");
+                }
+            }
+            // Ended by its owner, its asker or `check`; or its grant ended just now.
+            Outcome::Stopped => {
+                if self.incoming(id).is_some_and(|i| i.status == "running") {
+                    self.set_incoming(id, "revoked", Some("grant_gone"));
+                    self.decline_to_relay(id, "revoked");
+                }
+            }
+        }
+    }
+
+    fn stages(&self) -> std::sync::MutexGuard<'_, HashMap<String, Step>> {
         self.stages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -381,7 +482,15 @@ impl Conversations {
         let stages = self.stages();
         let list = list.into_iter().map(|i| {
             let mut item = json!(i);
-            item["stage"] = json!(stages.get(&i.request_id));
+            let step = stages.get(&i.request_id);
+            item["queued"] = json!(step == Some(&Step::Queued));
+            item["stage"] = match step {
+                Some(Step::At(stage)) => json!(stage),
+                _ => Value::Null,
+            };
+            if i.status == "delivered" {
+                item["way"] = json!(self.panes.way(&i.session_id));
+            }
             item
         });
         Response::Json {
@@ -412,7 +521,7 @@ impl Conversations {
             let from = format!("@{} (a teammate, through Weavr)", item.from);
             let (this, request) = (Arc::clone(self), id.to_owned());
             let progress = move |stage| {
-                this.stages().insert(request.clone(), stage);
+                this.stages().insert(request.clone(), Step::At(stage));
             };
             let question = &item.question;
             crate::agents::ask(
@@ -680,6 +789,7 @@ impl Conversations {
             updated_ms: now_ms(),
             expires_ms: now_ms() + REQUEST_TTL_MS,
             automatic: false,
+            live: false,
             failure_untold: false,
         };
         // Counted and added at once. Past the limit it is not refused: the owner is asked.
@@ -815,7 +925,14 @@ mod tests {
             .build()
             .unwrap();
         let link = Arc::new(Link::start(paths.clone(), runtime.handle().clone()));
-        let c = Arc::new(Conversations::new(paths, runtime.handle().clone(), link));
+        let registry = weavr_session::SessionRegistry::new(
+            weavr_session::Store::open(&paths.db).unwrap(),
+            Arc::new(RandomIds),
+            Arc::new(weavr_session::SystemClock),
+            "test".into(),
+        );
+        let handle = runtime.handle().clone();
+        let c = Arc::new(Conversations::new(paths, handle, link, registry));
         Fixture {
             _dir: dir,
             _runtime: runtime,
@@ -841,6 +958,7 @@ mod tests {
             updated_ms: now_ms(),
             expires_ms: now_ms() + 3_600_000,
             automatic: false,
+            live: false,
             failure_untold: false,
         }
     }
@@ -863,7 +981,7 @@ mod tests {
             ];
         });
         f.c.stages()
-            .insert("calisan".into(), weavr_adapter::Stage::Tool);
+            .insert("calisan".into(), Step::At(weavr_adapter::Stage::Tool));
         let Response::Json { value } = f.c.open_questions() else {
             panic!("no list")
         };
