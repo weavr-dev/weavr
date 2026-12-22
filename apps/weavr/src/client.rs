@@ -8,7 +8,7 @@ use crate::ipc::{self, ConnectError, Connection};
 use crate::paths::StatePaths;
 
 /// How long a command waits for a freshly started service.
-const START_TIMEOUT: Duration = Duration::from_secs(5);
+const START_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRY_EVERY: Duration = Duration::from_millis(50);
 
 /// Set on every service process this module starts. A process carrying it never starts a
