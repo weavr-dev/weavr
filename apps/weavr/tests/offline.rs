@@ -4,6 +4,7 @@
 //! code inside those modules, and socket types out of the sources.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const FORBIDDEN: &[&str] = &[
@@ -34,30 +35,67 @@ const LOCAL_CRATES: &[&str] = &[
     "weavr-session",
     "weavr-adapter",
     "weavr-protocol",
+    "weavr-cli",
 ];
+
+/// Everything `package` is built with on any system, tests left out.
+fn built_with(package: &str) -> BTreeSet<String> {
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(workspace_root())
+        .args(["tree", "-p", package, "-e", "normal", "--target", "all"])
+        .args(["--prefix", "none", "--format", "{p}"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tree = String::from_utf8(out.stdout).unwrap();
+    let names = tree.lines().filter_map(|l| l.split_whitespace().next());
+    names.map(str::to_owned).collect()
+}
 
 #[test]
 fn ac2_local_core_crates_have_no_network_dependencies() {
     for package in LOCAL_CRATES {
-        let out = std::process::Command::new(env!("CARGO"))
-            .current_dir(workspace_root())
-            .args([
-                "tree", "-p", package, "-e", "normal", "--prefix", "none", "--format", "{p}",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let tree = String::from_utf8(out.stdout).unwrap();
-        for name in tree.lines().filter_map(|l| l.split_whitespace().next()) {
-            assert!(
-                !FORBIDDEN.contains(&name),
-                "network crate {name} in {package}"
-            );
+        let built = built_with(package);
+        assert!(built.contains(*package));
+        for name in FORBIDDEN {
+            assert!(!built.contains(*name), "network crate {name} in {package}");
         }
+    }
+}
+
+/// The service's alone (ADR-0014): the service itself, its rules, and what reaches the relay,
+/// the secure store, the database or a pseudo terminal.
+const THE_CORES: &[&str] = &[
+    "weavr-core",
+    "weavr-session",
+    "weavr-policy",
+    "weavr-adapter",
+    "weavr-protocol",
+    "reqwest",
+    "tokio-tungstenite",
+    "keyring",
+    "snow",
+    "rusqlite",
+    "portable-pty",
+];
+
+/// `weavr` is a surface: however indirectly, it holds nothing of the service.
+#[test]
+fn the_command_line_holds_nothing_of_the_core() {
+    for package in ["weavr-cli", "weavr-client", "weavr-types"] {
+        let built = built_with(package);
+        for name in THE_CORES {
+            assert!(!built.contains(*name), "{name} in {package}");
+        }
+    }
+    // The names are right: the service has them all.
+    let core = built_with("weavr-core");
+    for name in THE_CORES {
+        assert!(core.contains(*name), "no {name} in weavr-core");
     }
 }
 
@@ -90,7 +128,12 @@ fn network_code_lives_only_in_the_account_modules() {
 }
 
 /// Everything that runs on a person's computer.
-const SOURCES: &[&str] = &["apps/core/src", "apps/weavr/src", "crates/session/src"];
+const SOURCES: &[&str] = &[
+    "apps/core/src",
+    "apps/weavr/src",
+    "crates/client/src",
+    "crates/session/src",
+];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {

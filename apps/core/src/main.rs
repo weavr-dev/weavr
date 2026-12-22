@@ -13,11 +13,8 @@ fn main() -> ExitCode {
         (None, _) => {}
         (Some(WITH_PARENT), None) => weavr_core::end_with_parent(),
         (Some("--version"), None) => {
-            let _ = writeln!(
-                std::io::stdout(),
-                "weavr-core {}",
-                env!("CARGO_PKG_VERSION")
-            );
+            // The whole build, as the running service names itself: a surface compares them.
+            let _ = writeln!(std::io::stdout(), "weavr-core {}", weavr_client::BUILD);
             return ExitCode::SUCCESS;
         }
         _ => return ExitCode::from(2),

@@ -31,10 +31,10 @@ fn wait_until(mut done: impl FnMut() -> bool) -> bool {
 fn it_says_its_version_and_refuses_what_it_does_not_know() {
     let out = Command::new(EXE).arg("--version").output().unwrap();
     let said = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(
-        said.trim(),
-        format!("weavr-core {}", env!("CARGO_PKG_VERSION"))
-    );
+    // With the commit it was made from, as a running service names itself.
+    assert_eq!(said.trim(), format!("weavr-core {}", weavr_client::BUILD));
+    let build = weavr_client::installed_service(std::path::Path::new(EXE));
+    assert_eq!(build.as_deref(), Some(weavr_client::BUILD));
     for unknown in [&["sessions"][..], &["--version", "x"], &["daemon", "run"]] {
         let status = Command::new(EXE).args(unknown).status().unwrap();
         assert_eq!(status.code(), Some(2), "{unknown:?}");

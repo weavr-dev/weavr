@@ -20,6 +20,7 @@
   "daemon.not_running": "Yerel servis çalışmıyor.",
   "prompt.daemon_stop": "{count} oturum hâlâ çalışıyor ve sonlandırılacak. Yerel servis durdurulsun mu? [e/H] ",
   "prompt.other_build": "Weavr güncellendi ama yerel servis hâlâ başka bir sürüm; yenilikler henüz çalışmıyor. Yeniden başlatmak çalışan {count} oturumu sonlandırır: {names}. Şimdi yeniden başlatılsın mı? [e/H] ",
+  "prompt.install_again": "Weavr yalnızca kısmen güncellendi: `weavr` ile yanındaki `weavr-core` farklı sürümlerden. Weavr'ı yeniden kurun: ikisi birlikte çalışır. Oturumlarınız sürüyor. Weavr'ı açmak için Enter'a basın. ",
   "notice.other_build": "Weavr güncellendi ama yerel servis hâlâ başka bir sürüm. Yeniden başlatmak için `weavr` çalıştırın.",
   "error.confirm_daemon_stop": "{count} oturum hâlâ çalışıyor. Yerel servisi durdurup onları sonlandırmak için komutu --yes ile yeniden çalıştırın.",
   "error.invalid_alias": "'{alias}' oturum adı olamaz: boşluk, görünmez karakter, '@' ve '/' içermeyen 1 ile 64 arasında karakter kullanın.",

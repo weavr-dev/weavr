@@ -72,6 +72,20 @@ fn service_program(program: &Path, named: Option<OsString>) -> Result<PathBuf, C
     .ok_or(ConnectError::ServiceMissing)
 }
 
+/// The build of the service that [`connect_or_start`] would start: the one on disk, which after
+/// an update is not the one that runs. `None`: there is none, or it does not say. This starts
+/// the program for a moment, so it is asked only when it matters.
+pub fn installed_service(program: &Path) -> Option<String> {
+    let core = service_program(program, std::env::var_os(CORE_ENV)).ok()?;
+    let asked = Command::new(core)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output();
+    let said = String::from_utf8(asked.ok()?.stdout).ok()?;
+    let build = said.trim().strip_prefix(CORE)?.trim();
+    (!build.is_empty()).then(|| build.to_owned())
+}
+
 /// Runs the service in the foreground (`weavr daemon run`): returns when it ends, and it ends
 /// with this process. `program` as for [`connect_or_start`]. `false`: the service failed, and
 /// its log says why.

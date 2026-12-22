@@ -161,6 +161,32 @@ pub(crate) fn print_lost_notice(conn: &Connection, m: &Messages) {
     }
 }
 
+/// What an update left to do.
+#[derive(Debug, PartialEq, Eq)]
+enum AfterUpdate {
+    Nothing,
+    /// The service's program was replaced too: a restart brings the new one.
+    Restart,
+    /// It was not: a restart would end the sessions and bring the same service again.
+    InstallAgain,
+}
+
+/// Compares the build `ours` with the service that runs, and only when they differ with the
+/// one on disk, which has to be started to say its build.
+fn after_update(
+    ours: &str,
+    running: &str,
+    on_disk: impl FnOnce() -> Option<String>,
+) -> AfterUpdate {
+    if !ipc::other_build(ours, running) {
+        AfterUpdate::Nothing
+    } else if on_disk().as_deref() == Some(ours) {
+        AfterUpdate::Restart
+    } else {
+        AfterUpdate::InstallAgain
+    }
+}
+
 /// Before the interface opens: a service of another build is restarted, so that an update
 /// takes effect. That ends its running sessions, so with any the person decides.
 async fn with_this_build(
@@ -169,8 +195,18 @@ async fn with_this_build(
     m: &Messages,
     program: &Path,
 ) -> Result<Connection, Failure> {
-    if !ipc::other_build(ipc::BUILD, &conn.daemon_version) || !interactive() {
+    if !interactive() {
         return Ok(conn);
+    }
+    let on_disk = || ipc::installed_service(program);
+    match after_update(ipc::BUILD, &conn.daemon_version, on_disk) {
+        AfterUpdate::Nothing => return Ok(conn),
+        AfterUpdate::InstallAgain => {
+            // Waits: the interface would cover it at once.
+            let _ = ask(&m.get("prompt.install_again"));
+            return Ok(conn);
+        }
+        AfterUpdate::Restart => {}
     }
     let Response::Sessions { sessions } = call(&mut conn, m, Request::ListSessions).await? else {
         return Ok(conn);
@@ -1298,6 +1334,23 @@ mod safety_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_is_offered_only_if_it_brings_this_build() {
+        const OURS: &str = "0.1.0+7c1b31b";
+        const EARLIER: &str = "0.1.0+9c7c432";
+        let says = |build: &str| Some(build.to_owned());
+        let nothing = after_update(OURS, OURS, || unreachable!("asked for no reason"));
+        assert_eq!(nothing, AfterUpdate::Nothing);
+        assert_eq!(
+            after_update(OURS, EARLIER, || says(OURS)),
+            AfterUpdate::Restart
+        );
+        for on_disk in [says(EARLIER), says("0.1.0"), None] {
+            let left = after_update(OURS, EARLIER, || on_disk.clone());
+            assert_eq!(left, AfterUpdate::InstallAgain, "{on_disk:?}");
+        }
+    }
 
     #[test]
     fn a_plain_weavr_opens_this_folder_or_the_last_one_from_home() {

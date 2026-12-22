@@ -76,7 +76,9 @@ sha256() {
 }
 
 tmp="$(mktemp -d 2>/dev/null || mktemp -d -t weavr-install)"
-trap 'rm -rf "$tmp"' EXIT INT TERM
+trap 'rm -rf "$tmp"; rm -f "$dir/.weavr-core.new" "$dir/.weavr.new" 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fetch "$releases/$version.json" "$tmp/manifest.json" \
     || fail "cannot download $releases/$version.json" "$releases/$version.json indirilemedi"
@@ -112,15 +114,17 @@ tar -xzf "$tmp/weavr.tar.gz" -C "$tmp/unpacked"
 [ -f "$tmp/unpacked/weavr" ] || fail "the download holds no weavr" "indirilen dosyada weavr yok"
 
 mkdir -p "$dir"
-# A rename replaces the file even while a weavr runs; the running one keeps its old copy. The
-# service first: if this stops halfway, a weavr is still there and finds a service it can
-# start. Releases from before the two were split have only weavr.
+# Both new files are copied into the folder first, so that only two renames are left. A rename
+# replaces the file even while a weavr runs; the running one keeps its old copy. The service
+# first: if this stops halfway, a weavr is still there and finds a service it can start.
+# Releases from before the two were split have only weavr.
 for name in weavr-core weavr; do
     [ -f "$tmp/unpacked/$name" ] || continue
     cp "$tmp/unpacked/$name" "$dir/.$name.new"
     chmod 755 "$dir/.$name.new"
-    mv -f "$dir/.$name.new" "$dir/$name"
 done
+if [ -f "$tmp/unpacked/weavr-core" ]; then mv -f "$dir/.weavr-core.new" "$dir/weavr-core"; fi
+mv -f "$dir/.weavr.new" "$dir/weavr"
 
 installed="$("$dir/weavr" --version)"
 say "installed $installed at $dir/weavr" "$installed kuruldu: $dir/weavr"

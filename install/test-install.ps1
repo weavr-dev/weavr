@@ -122,6 +122,21 @@ try {
     $out = Invoke-Installer @{ WEAVR_RELEASES_URL = "http://example.com/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_NO_MODIFY_PATH = "1" }
     Check "plain HTTP releases are refused" ($out -match "HTTPS") $out
 
+    # An update that cannot finish: weavr.exe is held open, so it cannot be put aside.
+    Set-Content -Path (Join-Path $installDir "weavr-core.old-1.exe") -Value "an earlier copy"
+    $held = [IO.File]::Open($exePath, "Open", "Read", "Read")
+    try { $out = Invoke-Installer $common } finally { $held.Close() }
+    $whole = ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before
+    $left = @(Get-ChildItem $installDir -Filter "*.new-*").Count
+    Check "a failed update leaves both programs and the earlier copies" ($whole -and $left -eq 0 -and (Test-Path (Join-Path $installDir "weavr-core.old-1.exe")) -and $out -notmatch "installed weavr|kuruldu") "left=$left $out"
+
+    # The power went between the two renames of an earlier run: the next one, though it installs
+    # nothing itself, gives the program its name back.
+    Get-ChildItem $installDir -Filter "weavr-core.old-*.exe" | Remove-Item -Force -ErrorAction SilentlyContinue
+    Rename-Item $corePath "weavr-core.old-2.exe"
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.9" })
+    Check "a program an earlier run left aside comes back" ((Test-Path $corePath) -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
+
     # PATH: a throwaway registry key stands in for HKCU\Environment. Variables in the PATH
     # stay unexpanded, its type stays, and the folder is added once.
     $keyName = "Software\WeavrInstallTest-" + [Guid]::NewGuid().ToString("N")

@@ -113,6 +113,17 @@ out="$(install WEAVR_VERSION=9.9.8)"
 echo "$out" | grep -q "HTTPS"
 check "a manifest pointing to plain HTTP is refused" $? "$out"
 
+# weavr cannot be copied into the folder: weavr-core is not replaced either.
+printf 'an earlier copy' > "$bin/weavr-core"
+mkdir -p "$bin/.weavr.new/weavr"
+out="$(install)"
+[ "$(cat "$bin/weavr-core")" = "an earlier copy" ] && [ ! -e "$bin/.weavr-core.new" ] && ! echo "$out" | grep -q "installed weavr "
+check "a failed update leaves both programs" $? "$out"
+rm -rf "$bin/.weavr.new"
+out="$(install)"
+[ "$(sha256 "$bin/weavr") $(sha256 "$bin/weavr-core")" = "$before" ]
+check "the next update goes through" $? "$out"
+
 out="$(env WEAVR_RELEASES_URL=http://example.com/releases WEAVR_INSTALL_DIR="$bin" LANG=C sh "$here/install.sh" 2>&1 || true)"
 echo "$out" | grep -q "HTTPS"
 check "plain HTTP releases are refused" $? "$out"

@@ -87,26 +87,35 @@ try {
     }
 
     # A running weavr (the local service keeps your sessions) cannot be replaced but can be
-    # renamed: the update never stops sessions. Old copies go once nothing runs them.
+    # renamed: the update never stops sessions. Both new files are copied in under names of
+    # their own first, so that only renames are left. The service goes first: if this stops
+    # halfway, a weavr is still there and finds a service it can start. Releases from before
+    # the two were split have only weavr.exe.
     New-Item -ItemType Directory -Force $dir | Out-Null
-    Get-ChildItem -Path $dir -Filter "weavr*.old-*.exe" -ErrorAction SilentlyContinue |
-        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-    # The service first: if this stops halfway, a weavr is still there and finds a service it
-    # can start. Releases from before the two were split have only weavr.exe.
     $stamp = [DateTime]::UtcNow.ToString("yyyyMMddHHmmssfff")
-    foreach ($name in "weavr-core", "weavr") {
-        $new = "$tmp\unpacked\$name.exe"
-        if (-not (Test-Path $new)) { continue }
-        $place = Join-Path $dir "$name.exe"
-        $aside = Join-Path $dir "$name.old-$stamp.exe"
-        if (Test-Path $place) { Rename-Item -LiteralPath $place -NewName "$name.old-$stamp.exe" }
-        try { Move-Item -LiteralPath $new -Destination $place }
-        catch {
-            if ((Test-Path $aside) -and -not (Test-Path $place)) { Rename-Item -LiteralPath $aside -NewName "$name.exe" }
-            throw
-        }
+    $names = @("weavr-core", "weavr" | Where-Object { Test-Path "$tmp\unpacked\$_.exe" })
+    foreach ($name in $names) {
+        Copy-Item -LiteralPath "$tmp\unpacked\$name.exe" -Destination (Join-Path $dir "$name.new-$stamp.exe")
     }
+    foreach ($name in $names) {
+        $place = Join-Path $dir "$name.exe"
+        if (Test-Path -LiteralPath $place) { Rename-Item -LiteralPath $place -NewName "$name.old-$stamp.exe" }
+        Rename-Item -LiteralPath (Join-Path $dir "$name.new-$stamp.exe") -NewName "$name.exe"
+    }
+    # Both are in place. Earlier copies that something still runs stay until a later update.
+    Get-ChildItem -LiteralPath $dir -Filter "weavr*.old-*.exe" -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 } finally {
+    # Also after Ctrl+C, and for an earlier run that the power ended between two renames: a
+    # program that is missing gets its latest copy back.
+    foreach ($name in "weavr-core", "weavr") {
+        if (Test-Path -LiteralPath (Join-Path $dir "$name.exe")) { continue }
+        Get-ChildItem -LiteralPath $dir -Filter "$name.old-*.exe" -ErrorAction SilentlyContinue |
+            Sort-Object Name | Select-Object -Last 1 |
+            ForEach-Object { Rename-Item -LiteralPath $_.FullName -NewName "$name.exe" -ErrorAction SilentlyContinue }
+    }
+    Get-ChildItem -LiteralPath $dir -Filter "weavr*.new-*.exe" -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 

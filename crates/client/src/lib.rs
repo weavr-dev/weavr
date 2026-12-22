@@ -68,7 +68,7 @@ pub use messages::{
     Response, SessionView, ShareWhat, WorkspaceView,
 };
 pub use paths::StatePaths;
-pub use start::{WITH_PARENT, connect_or_start, run_service};
+pub use start::{WITH_PARENT, connect_or_start, installed_service, run_service};
 
 /// How long the service lets the relay take over one call. A surface that stops waiting for the
 /// service waits longer than that, to hear what came of it.
