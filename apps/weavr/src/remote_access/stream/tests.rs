@@ -178,7 +178,7 @@ impl Page {
     fn typed(&mut self, view: u16, text: &[u8]) {
         self.record(&Record::Input {
             view,
-            bytes: text.to_vec(),
+            bytes: keys(text),
         });
     }
 
@@ -277,6 +277,14 @@ async fn wait_for(what: &str, mut holds: impl FnMut() -> bool) {
 }
 
 const START: TermSize = TermSize { cols: 80, rows: 24 };
+
+/// What a test types. `^` is the sign the shell takes away, so that a word like `wo^rd` is on
+/// the screen as `word` only once the shell has run the line, not when it is typed.
+fn keys(text: &[u8]) -> Vec<u8> {
+    let sign = if cfg!(windows) { b'^' } else { b'\\' };
+    let key = |k: &u8| if *k == b'^' { sign } else { *k };
+    text.iter().map(key).collect()
+}
 
 /// A shell that waits for input.
 fn terminal() -> (Arc<Service>, Arc<PtyProcess>) {
@@ -487,8 +495,7 @@ async fn ac_13_a_browser_shows_a_terminal_and_types_in_it() {
     );
     assert!(page.next().await.get("image").is_some());
     page.typed(1, b"echo mer^haba\r");
-    page.until_shown(1, if cfg!(windows) { "merhaba" } else { "mer^haba" })
-        .await;
+    page.until_shown(1, "merhaba").await;
 
     // The size: asked for, given back, and taken by the computer.
     page.say(&json!({"type": "resize", "view": 1, "cols": 100, "rows": 30}));
@@ -789,7 +796,7 @@ async fn ac_9_what_waits_for_the_terminals_writer_is_not_typed_after_the_cut() {
     page.end().await;
     drop(turn);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    process.write_input(b"echo so^n\r").unwrap();
+    process.write_input(&keys(b"echo so^n\r")).unwrap();
     wait_for("the last word", || process.screen_text().contains("son")).await;
     let screen = process.screen_text();
     assert!(!screen.contains("echo K"), "{screen}");
@@ -979,10 +986,12 @@ async fn ac_11_a_view_that_is_never_acknowledged_stops_alone() {
         page.say(&json!({"type": "attach", "id": view + 1, "view": view, "session_id": session}));
         page.until("attached").await;
     }
-    page.typed(
-        1,
-        b"for /L %i in (0,0,1) do @echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r",
-    );
+    let endless: &[u8] = if cfg!(windows) {
+        b"for /L %i in (0,0,1) do @echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r"
+    } else {
+        b"while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done\r"
+    };
+    page.typed(1, endless);
     let mut got = 0;
     loop {
         match tokio::time::timeout(Duration::from_secs(2), page.next()).await {
@@ -1032,7 +1041,8 @@ async fn keys_for_an_ended_terminal_reach_no_other() {
     page.typed(1, b"echo ka^cak\r");
     page.typed(2, b"echo dog^ru\r");
     let shown = page.until_shown(2, "dogru").await;
-    assert!(!shown.contains("kacak") && !shown.contains("ka^cak"));
+    let typed = String::from_utf8(keys(b"ka^cak")).unwrap();
+    assert!(!shown.contains("kacak") && !shown.contains(&typed));
     assert!(!stays.screen_text().contains("kacak"));
     stays.kill().unwrap();
 }
