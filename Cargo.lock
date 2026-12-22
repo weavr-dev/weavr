@@ -3329,6 +3329,7 @@ name = "weavr-adapter"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

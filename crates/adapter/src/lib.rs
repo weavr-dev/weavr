@@ -7,6 +7,7 @@ mod features;
 mod live;
 mod procs;
 mod provider;
+mod record;
 mod template;
 
 pub use ask::{Answer, AnswerSource, AskError, Question, ask, command_for, parse_output};
@@ -14,7 +15,8 @@ pub use conversation::{
     claude_conversation, claude_dir, claude_project_dir, conversation_from_args,
 };
 pub use features::{Feature, Refusal, Support, can_answer, support};
-pub use live::{Asked, Turn, claude_turn, frame, paste};
+pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use provider::Provider;
+pub use record::{Record, Turn};
 pub use template::{Stage, Template, Templates};

@@ -188,9 +188,10 @@ impl Template {
     }
 
     /// The answer on the screen to the question `id`; `cursor` is the input row's place in
-    /// `rows`. The second part is `false` when that may not be the answer and nothing else: the
-    /// question has scrolled away, or something was typed in after it.
-    pub fn answer(&self, rows: &[String], cursor: usize, id: &str) -> (String, bool) {
+    /// `rows`. `None` when that may not be the answer and nothing else: the question has scrolled
+    /// away, or something was typed in after it. A screen shows more than the answer, so a
+    /// person looks at this one before it goes anywhere.
+    pub fn answer(&self, rows: &[String], cursor: usize, id: &str) -> Option<String> {
         let above = &rows[..cursor.min(rows.len())];
         let prompt = self.input.as_ref().map_or("", |i| i.prompt.as_str());
         let typed = |row: &str| -> Option<String> {
@@ -203,11 +204,11 @@ impl Template {
         };
         let mark = format!("id=\"{id}\"");
         let asked = above.iter().rposition(|r| r.contains(&mark));
-        let start = asked.and_then(|a| above[a..].iter().position(ends).map(|e| a + e));
+        let start = asked.and_then(|a| above[a..].iter().position(ends).map(|e| a + e))?;
         let edge = self.answer.edge.as_deref();
         let edge = edge.and_then(|e| rows.iter().rev().find(|r| r.trim_start().starts_with(e)));
         let width = edge.map_or(usize::MAX, |r| r.trim_end().chars().count());
-        let body: Vec<String> = above[start.map_or(0, |i| i + 1)..]
+        let body: Vec<String> = above[start + 1..]
             .iter()
             .map(|r| r.chars().take(width).collect::<String>())
             .map(|r| r.trim_end().to_owned())
@@ -235,7 +236,8 @@ impl Template {
         let margin = written.map(indent).min().unwrap_or(0);
         let lines = lines.iter().map(|l| l.chars().skip(margin).collect());
         let text = lines.collect::<Vec<String>>().join("\n");
-        (text.trim().to_owned(), start.is_some() && !typed_since)
+        let text = text.trim();
+        (!text.is_empty() && !typed_since).then(|| text.to_owned())
     }
 
     /// The stage `screen` shows, one row per line; `None` when it is empty.
@@ -419,7 +421,7 @@ mod tests {
         assert!(opencode.input_empty("  ┃  ", cells));
     }
 
-    fn answer(program: &str, screen: &str) -> (String, bool) {
+    fn answer(program: &str, screen: &str) -> Option<String> {
         let rows: Vec<String> = screen.lines().map(str::to_owned).collect();
         let cursor = rows.iter().rposition(|r| r.contains("[here]")).unwrap();
         let templates = Templates::load(None);
@@ -433,28 +435,33 @@ mod tests {
     fn the_answer_is_read_from_the_screen() {
         let agy = "> A question from @elif\n  <WR id=\"r\"><Q>Port?</Q>\n  </WR>\n● Explored 1 file (ayar.toml) (ctrl+o to expand)\n\n▸ Thought for 3s, 430 tokens\n\n  The port is 8080.\n    - see ayar.toml\n\n────────\n> [here]\n────────";
         let wanted = "The port is 8080.\n  - see ayar.toml";
-        assert_eq!(answer("agy", agy), (wanted.to_owned(), true));
+        assert_eq!(answer("agy", agy).as_deref(), Some(wanted));
         let claude = "❯ A question\n  <WR id=\"r\">\n  </WR>\n  Searched for 1 pattern, read 1 file (ctrl+o to expand)\n● It is 8080.\n  Really.\n✻ Crunched for 4s · done 16:31\n────\n❯ [here]";
-        assert_eq!(answer("claude", claude).0, "It is 8080.\nReally.");
+        assert_eq!(
+            answer("claude", claude).as_deref(),
+            Some("It is 8080.\nReally.")
+        );
         let opencode = "  ┃  <WR id=\"r\">                 Context\n  ┃  </WR>                        13K tokens\n  ┃\n     → Explored: 1 read           $0.07\n     It is 8080.                  LSP\n     Build · Opus · 47.2 tok/s\n  ┃\n  ┃  [here]\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
-        assert_eq!(answer("opencode", opencode).0, "It is 8080.");
+        assert_eq!(answer("opencode", opencode).as_deref(), Some("It is 8080."));
     }
 
     #[test]
-    fn an_answer_whose_question_scrolled_away_is_not_whole() {
-        let (text, whole) = answer("agy", "  son satırlar\n────\n> [here]");
-        assert_eq!((text.as_str(), whole), ("son satırlar", false));
+    fn an_answer_whose_question_scrolled_away_is_not_read() {
+        assert_eq!(answer("agy", "  son satırlar\n────\n> [here]"), None);
     }
 
     #[test]
     fn neither_an_older_question_nor_what_its_owner_typed_is_taken_for_the_answer() {
         let old = "> A question\n  <WR id=\"old\">\n  </WR>\n  eski yanıt\n────\n> [here]";
-        assert!(!answer("agy", old).1);
+        assert_eq!(answer("agy", old), None);
         let later = "> A question\n  <WR id=\"r\">\n  </WR>\n  yanıt\n> kendi sorum\n  özel\n────\n> [here]";
-        assert!(!answer("agy", later).1);
+        assert_eq!(answer("agy", later), None);
         let quoting =
             "> A question\n  <WR id=\"r\">\n  </WR>\n  İşaret: </WR>\n  Son.\n────\n> [here]";
-        assert_eq!(answer("agy", quoting), ("İşaret: </WR>\nSon.".into(), true));
+        assert_eq!(
+            answer("agy", quoting).as_deref(),
+            Some("İşaret: </WR>\nSon.")
+        );
     }
 
     #[test]

@@ -13,10 +13,14 @@ use crate::paths::StatePaths;
 
 /// How often the session's screen is looked at.
 const LOOK: Duration = Duration::from_millis(250);
-/// Looks in a row that must agree before the input row counts as free, or a turn as ended.
+/// Looks in a row that must agree before the input row counts as free.
 const SURE: u32 = 2;
-/// Looks without work on the screen after which a turn without an answer has ended.
+/// Looks without work on the screen after which a turn that is in no record has ended.
 const QUIET: u32 = 16;
+/// Looks without work on the screen after which no answer is expected any more.
+const GIVEN_UP: u32 = 120;
+/// Looks between two readings of the agent's record while it works.
+const RECORD_EVERY: u32 = 4;
 /// Looks between two searches for the agent itself, which cost more.
 const SEARCH_EVERY: u32 = 8;
 /// How long the agent may take to start on the question.
@@ -56,10 +60,10 @@ pub(crate) enum Check {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Answer(String),
-    /// The end of an answer too long to be read whole from the screen.
-    Part(String),
+    /// Read from the screen, so it may have more or less than the answer.
+    FromScreen(String),
     Failed(&'static str),
-    /// The question was taken back or refused meanwhile.
+    /// The question was taken back, refused or expired meanwhile.
     Stopped,
 }
 
@@ -177,6 +181,8 @@ impl Panes {
         self.follow(&pane, asked.id, open, step)
     }
 
+    /// Waits for the answer. Only the agent's own record tells for certain what it is; one read
+    /// from the screen goes to its owner first.
     fn follow(
         &self,
         pane: &Pane,
@@ -187,8 +193,8 @@ impl Panes {
         let started = Instant::now();
         // File times are coarse on some systems.
         let since = SystemTime::now() - Duration::from_secs(3);
-        let records = crate::agents::home().map(|home| weavr_adapter::claude_dir(&home));
-        let records = records.filter(|_| pane.template.id == "claude-code");
+        let home = crate::agents::home().unwrap_or_default();
+        let mut record = weavr_adapter::Record::new(&pane.template.id, &home, id, since);
         let mut turn = Turn::Unseen;
         let (mut taken, mut quiet, mut looks) = (false, 0_u32, 0_u32);
         loop {
@@ -208,31 +214,32 @@ impl Panes {
                 taken = true;
                 step(Step::At(stage));
             }
-            if let Some(dir) = &records
-                && (quiet > 0 || looks % SEARCH_EVERY == 0)
+            if let Some(record) = &mut record
+                && (quiet > 0 || looks % RECORD_EVERY == 0)
             {
-                turn = weavr_adapter::claude_turn(dir, id, since);
-                taken |= turn != Turn::Unseen;
-            }
-            match &turn {
-                Turn::Broken => return Outcome::Failed("interrupted"),
-                Turn::Done(text) if quiet >= SURE => return Outcome::Answer(text.clone()),
-                Turn::Going if quiet >= QUIET => return Outcome::Failed("interrupted"),
-                Turn::Unseen if quiet >= QUIET / 2 && pane.free() => {
-                    let (rows, cursor) = pane.process.rows_and_cursor();
-                    let (text, whole) = pane.template.answer(&rows, cursor, id);
-                    // A turn too short to be seen at work left its answer all the same.
-                    if (taken || whole) && !text.is_empty() {
-                        return match whole {
-                            true => Outcome::Answer(text),
-                            false => Outcome::Part(text),
-                        };
-                    }
-                    if taken {
-                        return Outcome::Failed("no_answer");
-                    }
+                let now = record.turn();
+                // Twice the same: the last message may come in pieces.
+                match &now {
+                    Turn::Broken => return Outcome::Failed("interrupted"),
+                    Turn::Done(text) if now == turn => return Outcome::Answer(text.clone()),
+                    _ => {}
                 }
-                _ => {}
+                turn = now;
+            }
+            taken |= turn != Turn::Unseen;
+            if turn == Turn::Unseen && quiet >= QUIET && pane.free() {
+                let (rows, cursor) = pane.process.rows_and_cursor();
+                if let Some(text) = pane.template.answer(&rows, cursor, id) {
+                    return Outcome::FromScreen(text);
+                }
+                if taken {
+                    return Outcome::Failed("no_answer");
+                }
+            }
+            // Stopped before it said anything, some agents put the question back into their
+            // input row and keep no word of it.
+            if taken && quiet >= GIVEN_UP {
+                return Outcome::Failed("interrupted");
             }
             if !taken && started.elapsed() > TAKEN_WITHIN {
                 return Outcome::Failed("not_taken");

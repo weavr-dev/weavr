@@ -71,6 +71,8 @@ pub struct Question {
     pub state: State,
     /// How its session's agent can be asked: "live", "copy" or "none".
     way: String,
+    /// Its answer was read from the agent's screen and wants a careful look.
+    from_screen: bool,
     /// Accepted, but the agent is busy or its owner is typing.
     queued: bool,
     /// Why the owner's last decision could not be carried out.
@@ -138,6 +140,7 @@ fn parse(value: &Value) -> Option<Question> {
         text: text("question"),
         state,
         way: text("way"),
+        from_screen: value["detail"] == "from_screen",
         queued: value["queued"] == true,
         error: None,
     })
@@ -169,6 +172,7 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
             "none" => texts.get("tui.question.ask_none"),
             _ => texts.fmt("tui.question.ask", &login),
         },
+        State::Draft(_) if q.from_screen => texts.get("inbox.card_from_screen"),
         State::Draft(_) => texts.get("tui.question.ready"),
         State::Sent(_) => texts.fmt("tui.question.answer_sent", &login),
         State::Answering(_) if q.queued => texts.get("tui.question.queued"),
@@ -458,12 +462,15 @@ impl App {
         lines.push(String::new());
         let deciding = self.questions.deciding(&q.id);
         if let State::Draft(answer) = &q.state {
+            if q.from_screen {
+                lines.push(texts.get("inbox.card_from_screen"));
+            }
             lines.push(texts.get("inbox.card_draft"));
             lines.push(String::new());
             lines.extend(shown(answer));
         }
         if let State::Sent(answer) = &q.state {
-            lines.push(texts.get("tui.question.card_answer"));
+            lines.push(texts.get("inbox.card_sent"));
             lines.push(String::new());
             lines.extend(shown(answer));
             lines.push(String::new());
@@ -638,9 +645,20 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_read_from_the_screen_wants_a_careful_look() {
+        let mut app = app();
+        let mut q = question("r1", "draft");
+        q["detail"] = "from_screen".into();
+        give(&mut app, &[q], Instant::now());
+        let rows = app.card(AREA).unwrap().rows;
+        let text: Vec<String> = rows.into_iter().map(|(_, t)| t).collect();
+        assert!(text.join(" ").contains("Check it before"), "{text:?}");
+    }
+
+    #[test]
     fn the_card_says_where_the_question_would_go() {
         for (way, what) in [
-            ("live", "goes to @elif by itself"),
+            ("live", "permissions you gave it"),
             ("copy", "You read the answer before"),
             ("none", "No agent is open"),
         ] {

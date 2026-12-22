@@ -77,6 +77,8 @@ pub struct Incoming {
 /// How long a question lives (R-12), as the relay keeps it.
 const REQUEST_TTL_MS: i64 = 24 * 3600 * 1000;
 /// How long an ended question is still told to the interface, so that it can say how it went.
+/// `detail` of a draft that was read from the agent's screen.
+const FROM_SCREEN: &str = "from_screen";
 const JUST_ENDED_MS: i64 = 60_000;
 /// A send not confirmed by the relay within this time is tried again (review minor).
 const RESEND_AFTER_MS: i64 = 30_000;
@@ -399,7 +401,8 @@ impl Conversations {
         };
         let open = || {
             let running = self.incoming(id).is_some_and(|i| i.status == "running");
-            running && grant_still_held(&self.paths, &item.grant_id, &item.session_id)
+            let in_time = item.expires_ms == 0 || now_ms() < item.expires_ms;
+            running && in_time && grant_still_held(&self.paths, &item.grant_id, &item.session_id)
         };
         let check = || match self.still_allowed(item) {
             Ok(()) => Check::Go,
@@ -434,8 +437,8 @@ impl Conversations {
                     self.release(id, None);
                 }
             }
-            Outcome::Part(text) => {
-                finish("draft", text, Some("answer_part"));
+            Outcome::FromScreen(text) => {
+                finish("draft", text, Some(FROM_SCREEN));
             }
             Outcome::Failed(code) => {
                 tracing::info!(request = id, code, "the open agent gave no answer");
@@ -452,11 +455,10 @@ impl Conversations {
                     self.decline_to_relay(id, "failed");
                 }
             }
-            // Ended by its owner, its asker or `check`; or its grant ended just now.
+            // Ended by its asker or `check` already; or its time or its grant ended just now.
             Outcome::Stopped => {
                 if self.incoming(id).is_some_and(|i| i.status == "running") {
-                    self.set_incoming(id, "revoked", Some("grant_gone"));
-                    self.decline_to_relay(id, "revoked");
+                    let _ = self.still_allowed(item);
                 }
             }
         }

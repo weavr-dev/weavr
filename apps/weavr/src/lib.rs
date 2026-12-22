@@ -61,8 +61,8 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Ask an agent a question; it answers read-only. A session here by name or id, or a
-    /// teammate's shared session as @login/session (their approval comes first).
+    /// Ask an agent a question. A session here by name or id is asked in a separate read-only
+    /// run; a teammate's shared session, @login/session, once its owner accepts the question.
     Ask {
         target: String,
         question: String,

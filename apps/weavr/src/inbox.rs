@@ -59,7 +59,7 @@ async fn json_reply(
 fn source_label(m: &Messages, source: &str) -> String {
     match source {
         "separate_call" | "selected_summary" => m.get("ask.source.separate_call"),
-        _ => m.get("ask.source.live_session"),
+        _ => m.get("ask.source.owner_side"),
     }
 }
 
@@ -432,7 +432,15 @@ fn print_card(m: &Messages, item: &Value) {
             )
         ),
         "running" => println!("{}", m.get("inbox.card_running")),
-        "draft" | "ready" => {
+        // What left without its owner reading it first can be read afterwards.
+        "sending" | "ready" | "answered" if !text_field(item, "draft").is_empty() => {
+            println!("{}", m.get("inbox.card_sent"));
+            println!("{}", printable_text(&text_field(item, "draft")));
+        }
+        "draft" => {
+            if text_field(item, "detail") == "from_screen" {
+                println!("{}", m.get("inbox.card_from_screen"));
+            }
             println!("{}", m.get("inbox.card_draft"));
             println!("{}", printable_text(&text_field(item, "draft")));
             eprintln!("{}", source_label(m, &text_field(item, "source")));

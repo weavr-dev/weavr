@@ -213,12 +213,15 @@ async fn an_accepted_question_is_answered_by_the_open_agent() {
     );
     assert_eq!(answered["source"], "live_session");
     wait_status(&p.deniz, &id, "answered", true);
+    let shown = ok(&p.deniz, &["inbox", "show", &id]);
+    assert!(shown.contains("LIVE ANSWER"), "what left: {shown}");
     assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
     let record = agent_record(&p.deniz);
     assert!(record.contains("<User>elif</User>"), "{record}");
 }
 
-/// A tool without a record that Weavr knows is read from its screen.
+/// A tool whose record Weavr does not find is read from its screen, and its owner reads that
+/// before it is sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_is_read_from_the_screen_of_an_agent_without_a_record() {
     let Some(server) = test_relay().await else {
@@ -229,8 +232,12 @@ async fn an_answer_is_read_from_the_screen_of_an_agent_without_a_record() {
         let id = ask(&p, question);
         wait_status(&p.deniz, &id, "delivered", true);
         ok(&p.deniz, &["inbox", "accept", &id]);
-        let answered = wait_status(&p.elif, &id, "answered", false);
-        assert_eq!(answered["answer"], format!("LIVE ANSWER: {question}"));
+        let draft = wait_status(&p.deniz, &id, "draft", true);
+        assert_eq!(draft["draft"], format!("LIVE ANSWER: {question}"));
+        assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
+        assert!(ok(&p.deniz, &["inbox", "show", &id]).contains("Check it before"));
+        ok(&p.deniz, &["inbox", "release", &id, "--yes"]);
+        wait_status(&p.elif, &id, "answered", false);
     }
 }
 
@@ -667,9 +674,9 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         assert_eq!(answer, "LIVE ANSWER: [stages] Form hazır mı?");
         std::thread::sleep(Duration::from_millis(700));
         click_text(&view, "[Read]");
-        until("The answer that was sent:", true);
+        until("This answer was sent:", true);
         view.write_input(b"\r").unwrap();
-        until("The answer that was sent:", false);
+        until("This answer was sent:", false);
 
         let (col, row) = find(&view.screen_text(), "frontend ●").unwrap();
         view.write_input(&right_click_at(col, row)).unwrap();
