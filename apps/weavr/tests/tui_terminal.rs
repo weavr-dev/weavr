@@ -846,7 +846,7 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
         assert!(
             wait_until(Duration::from_secs(20), || view
                 .screen_text()
-                .contains("Çalışma alanları")),
+                .contains("[+ Çalışma alanı]")),
             "{}",
             view.screen_text()
         );

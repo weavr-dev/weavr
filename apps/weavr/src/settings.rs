@@ -18,6 +18,9 @@ pub struct Settings {
     /// No bell when an agent finishes or waits for its owner (`adapter-2` A-6).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// F1 goes to the programs instead of opening the command list.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub f1_to_programs: bool,
 }
 
 fn file(paths: &StatePaths) -> PathBuf {
@@ -54,6 +57,7 @@ mod tests {
             theme: Some("night".into()),
             language: None,
             quiet: true,
+            f1_to_programs: true,
         };
         chosen.save(&paths).unwrap();
         assert_eq!(Settings::load(&paths), chosen);

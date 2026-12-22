@@ -4,14 +4,17 @@
 use std::path::PathBuf;
 
 use ratatui::Frame;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 use weavr_session::{PaneId, SessionId};
 
+use super::field::{Field, in_sight};
 use super::folders::{Completion, Picker};
 use super::hits::{contains, width};
+use super::keys::TuiCommand;
+use super::palette::Palette;
 use super::questions::Decision;
 use super::sharing::Choice;
 use super::theme::Theme;
@@ -172,6 +175,12 @@ pub enum Action {
     /// Asks first (W-6).
     AskTerminate(SessionId),
     Terminate(SessionId),
+    /// A command, as its key gives it.
+    Do(TuiCommand),
+    /// Goes to a terminal, in whichever workspace it is.
+    GoTo(SessionId),
+    GoToTab(usize),
+    ToggleF1,
     OpenWorkspace(PathBuf),
     NewWorkspace,
     RenameWorkspace(PathBuf),
@@ -245,8 +254,7 @@ pub struct Input {
     pub purpose: Purpose,
     /// Why the last value was not accepted.
     pub error: Option<String>,
-    text: Vec<char>,
-    cursor: usize,
+    field: Field,
     /// The list under a folder field, and what it says while it is looked for.
     picker: Option<(Picker, String)>,
 }
@@ -255,6 +263,8 @@ pub struct Input {
 pub enum Overlay {
     Panel(Panel),
     Input(Input),
+    /// The command list.
+    Palette(Palette),
 }
 
 /// What a key or click did to a window.
@@ -327,13 +337,19 @@ pub(super) fn wrap(text: &str, limit: u16) -> Vec<String> {
     rows
 }
 
-fn title(text: &str, theme: &Theme) -> Line<'static> {
+pub(super) fn title(text: &str, theme: &Theme) -> Line<'static> {
     let style = Style::default().fg(theme.text);
     Line::styled(format!(" {text} "), style.add_modifier(Modifier::BOLD))
 }
 
 /// A row of a list; the chosen one has `›` before it, not only another colour.
-fn draw_row(frame: &mut Frame<'_>, rect: Rect, label: &str, chosen: bool, theme: &Theme) {
+pub(super) fn draw_row(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    chosen: bool,
+    theme: &Theme,
+) {
     let sign = if chosen { '›' } else { ' ' };
     let mut line = Line::from(format!("{sign}{label}"));
     let fill = usize::from(rect.width).saturating_sub(line.width());
@@ -454,28 +470,23 @@ impl Panel {
 
 impl Input {
     pub fn new(title: String, hint: String, purpose: Purpose, text: &str) -> Input {
-        let text: Vec<char> = text.chars().collect();
         Input {
             title,
             hint,
             purpose,
             error: None,
-            cursor: text.len(),
-            text,
+            field: Field::new(text),
             picker: None,
         }
     }
 
     pub fn value(&self) -> String {
-        self.text.iter().collect()
+        self.field.value()
     }
 
     /// Inserts at the cursor; line breaks and other controls are left out.
     pub fn insert(&mut self, text: &str) {
-        for c in text.chars().filter(|c| !c.is_control()) {
-            self.text.insert(self.cursor, c);
-            self.cursor += 1;
-        }
+        self.field.insert(text);
         self.error = None;
         self.changed();
     }
@@ -494,8 +505,7 @@ impl Input {
 
     pub fn completed(&mut self, done: Completion) {
         if done.text != self.value() {
-            self.text = done.text.chars().collect();
-            self.cursor = self.text.len();
+            self.field = Field::new(&done.text);
             self.error = None;
             self.changed();
         }
@@ -546,9 +556,7 @@ impl Input {
         };
         let outer = self.rect(area);
         let shown = usize::from(outer.height.saturating_sub(5));
-        let first = picker.selected.map_or(0, |i| (i + 1).saturating_sub(shown));
-        (first..picker.rows.len())
-            .take(shown)
+        in_sight(picker.rows.len(), picker.selected, shown)
             .zip(outer.y + 4..)
             .map(|(row, y)| {
                 let rect = Rect::new(outer.x + 1, y, outer.width.saturating_sub(2), 1);
@@ -563,6 +571,7 @@ impl Overlay {
         match self {
             Overlay::Panel(panel) => &panel.title,
             Overlay::Input(input) => &input.title,
+            Overlay::Palette(palette) => palette.title(),
         }
     }
 
@@ -571,11 +580,13 @@ impl Overlay {
         match self {
             Overlay::Panel(_) => "tui.keys.panel",
             Overlay::Input(_) => "tui.keys.input",
+            Overlay::Palette(_) => "tui.keys.commands",
         }
     }
 
     pub fn key(&mut self, key: Key, area: Rect) -> Outcome {
         match self {
+            Overlay::Palette(palette) => return palette.key(key, area),
             Overlay::Panel(panel) => match key {
                 Key::Up => panel.step(false),
                 Key::Down | Key::Tab => panel.step(true),
@@ -599,20 +610,11 @@ impl Overlay {
                     }
                 }
                 Key::Char(c) => input.insert(c.encode_utf8(&mut [0; 4])),
-                Key::Left => input.cursor = input.cursor.saturating_sub(1),
-                Key::Right => input.cursor = (input.cursor + 1).min(input.text.len()),
-                Key::Home => input.cursor = 0,
-                Key::End => input.cursor = input.text.len(),
-                Key::Backspace if input.cursor > 0 => {
-                    input.cursor -= 1;
-                    input.text.remove(input.cursor);
-                    input.changed();
+                key => {
+                    if input.field.key(key) {
+                        input.changed();
+                    }
                 }
-                Key::Delete if input.cursor < input.text.len() => {
-                    input.text.remove(input.cursor);
-                    input.changed();
-                }
-                _ => {}
             },
         }
         Outcome::Stay
@@ -620,11 +622,15 @@ impl Overlay {
 
     /// Scrolls text that does not fit; otherwise moves the choice.
     pub fn wheel(&mut self, area: Rect, up: bool) {
-        // Not in a text field: a touch of the wheel must not change what Enter opens.
-        if let Overlay::Panel(panel) = self
-            && !panel.scroll(area, !up, Some(3))
-        {
-            panel.step(!up);
+        match self {
+            Overlay::Panel(panel) => {
+                if !panel.scroll(area, !up, Some(3)) {
+                    panel.step(!up);
+                }
+            }
+            Overlay::Palette(palette) => palette.wheel(up),
+            // A touch of the wheel must not change what Enter opens.
+            Overlay::Input(_) => {}
         }
     }
 
@@ -648,11 +654,13 @@ impl Overlay {
                 })
             }
             Overlay::Input(_) => Outcome::Close,
+            Overlay::Palette(palette) => palette.click(area, col, row),
         }
     }
 
     pub fn render(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         match self {
+            Overlay::Palette(palette) => palette.render(frame, area, theme),
             Overlay::Panel(panel) => {
                 let rects = panel.rects(area);
                 frame.render_widget(Clear, rects.outer);
@@ -685,22 +693,8 @@ impl Overlay {
                     width: inner.width.saturating_sub(2),
                     height: u16::from(y < inner.height),
                 };
-                // A long value scrolls so the cursor stays in sight.
-                let field = row(0);
-                let mut start = 0;
-                let before = |from: usize| -> u16 {
-                    width(&input.text[from..input.cursor].iter().collect::<String>())
-                };
-                while start < input.cursor && before(start) >= field.width {
-                    start += 1;
-                }
-                let shown: String = input.text[start..].iter().collect();
-                frame.render_widget(
-                    Paragraph::new(shown)
-                        .style(Style::default().add_modifier(Modifier::UNDERLINED)),
-                    field,
-                );
-                frame.set_cursor_position(Position::new(field.x + before(start), field.y));
+                let style = Style::default().add_modifier(Modifier::UNDERLINED);
+                input.field.draw(frame, row(0), style);
                 let (text, style) = match &input.error {
                     Some(error) => (error, theme.warning()),
                     None => (&input.hint, theme.muted()),

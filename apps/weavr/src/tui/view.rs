@@ -123,12 +123,13 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let Some(sidebar) = app.sidebar_area(area) else {
         return;
     };
-    let title = clip(&app.labels.workspaces, sidebar.width.saturating_sub(1));
+    let title = clip(&app.labels.weavr, sidebar.width.saturating_sub(1));
     let title_row = Rect {
         height: 1,
         ..sidebar
     };
-    frame.render_widget(Paragraph::new(title).style(app.theme.muted()), title_row);
+    let style = app.theme.accent().add_modifier(Modifier::BOLD);
+    frame.render_widget(Paragraph::new(title).style(style), title_row);
     let hidden = app.hidden_sessions();
     for (rect, target) in app.sidebar_rows(area) {
         let agent = target.and_then(|t| app.agent_row(t, rect.width));
@@ -558,7 +559,7 @@ mod tests {
         assert!(
             status.contains("ön-yüz")
                 && status.contains("1 running")
-                && status.contains("Ctrl+B then  ? [Keys]  d [Leave]"),
+                && status.contains("F1 [Commands]  Ctrl+B then  ? [Keys]  d [Leave]"),
             "{status}"
         );
     }
@@ -733,7 +734,7 @@ mod tests {
             .iter()
             .map(|(r, _)| text_at(&buf, *r))
             .collect();
-        assert_eq!(status, vec!["[Keys]", "[Leave]"]);
+        assert_eq!(status, vec!["[Commands]", "[Keys]", "[Leave]"]);
     }
 
     #[test]
@@ -747,10 +748,7 @@ mod tests {
         let text = screen_text(&app);
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].contains(" 1 api ") && lines[0].contains("[+ New tab]"));
-        assert!(
-            lines[0].starts_with("Workspaces"),
-            "no box around it: {text}"
-        );
+        assert!(lines[0].starts_with("≡ Weavr "), "no box around it: {text}");
         let left = |i: usize| lines[i].chars().take(22).collect::<String>();
         let find = |name: &str| (0..24).map(left).find(|l| l.contains(name)).unwrap();
         assert!(find("ön-yüz").contains("▸") && find("ön-yüz").contains(" 1"));

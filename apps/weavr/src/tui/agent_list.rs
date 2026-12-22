@@ -96,6 +96,14 @@ impl App {
         })
     }
 
+    /// The name of the workspace the agent is in.
+    pub(super) fn agent_place(&self, agent: &Seen) -> Option<String> {
+        let same = |p: &std::path::Path| workspace_key(p) == agent.workspace;
+        let place = self.workspaces().iter().position(|w| same(&w.path));
+        let folder = || Some(agent.folder.file_name()?.to_string_lossy().into_owned());
+        place.map(|i| self.workspace_name(i)).or_else(folder)
+    }
+
     /// Every open agent with all its work, for the keyboard and for lists too long for the
     /// column.
     pub(super) fn agent_list(&self) -> Overlay {
@@ -107,10 +115,7 @@ impl App {
                 agent.agent.clone(),
                 self.texts.get(state),
             ];
-            let same = |p: &std::path::Path| workspace_key(p) == agent.workspace;
-            let place = self.workspaces().iter().position(|w| same(&w.path));
-            let folder = || Some(agent.folder.file_name()?.to_string_lossy().into_owned());
-            about.extend(place.map(|i| self.workspace_name(i)).or_else(folder));
+            about.extend(self.agent_place(agent));
             let show = || Action::ShowAgent(agent.session.clone());
             let label = format!("{} {}", sign(agent), about.join(" · "));
             items.push(Item::new(label, show()));

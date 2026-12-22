@@ -40,37 +40,63 @@ fn total(parts: &[(String, Option<Target>)]) -> u16 {
     parts.iter().map(|(text, _)| width(text)).sum()
 }
 
-/// What can be pressed when nothing special goes on, in the last row of `area`.
-pub fn hints(area: Rect, labels: &Labels) -> Vec<Hint> {
+/// What can be pressed when nothing special goes on, in the last row of `area`; `f1` says
+/// whether F1 opens the command list now.
+pub fn hints(area: Rect, labels: &Labels, f1: bool) -> Vec<Hint> {
     let row = last_row(area);
-    let buttons = [
-        ("?", &labels.help, Target::Help),
-        ("d", &labels.quit, Target::Quit),
-    ];
-    let words = |lead: &str, gap: &str, end: &str, keys: bool| {
-        let mut parts = vec![(lead.to_owned(), None)];
-        for (key, label, target) in &buttons {
-            let key = if keys {
-                format!("{key} ")
-            } else {
-                String::new()
-            };
-            parts.push((format!("{gap}{key}"), None));
-            parts.push(((*label).clone(), Some(*target)));
+    let list = |key: &'static str| (key, &labels.commands, Target::Commands);
+    let keys = ("?", &labels.help, Target::Help);
+    let leave = ("d", &labels.quit, Target::Quit);
+    let words = |then: &str, gap: &str, end: &str| {
+        let mut parts = Vec::new();
+        let mut put = |lead: &str, (key, label, target): (&str, &String, Target)| {
+            parts.push((format!("{lead}{key} "), None));
+            parts.push((label.clone(), Some(target)));
+        };
+        if f1 {
+            put("", list("F1"));
+            put(&format!("  {then}{gap}"), keys);
+        } else {
+            put(&format!("{then}{gap}"), list("Space"));
+            put(gap, keys);
         }
+        put(gap, leave);
         parts.push((end.to_owned(), None));
         parts.retain(|(text, _)| !text.is_empty());
         parts
     };
+    let buttons = |of: &[(&str, &String, Target)]| {
+        let each = of.iter().flat_map(|(_, label, target)| {
+            [(" ".to_owned(), None), ((*label).clone(), Some(*target))]
+        });
+        each.collect::<Vec<_>>()
+    };
     let choices = [
-        words(&labels.then, "  ", " ", true),
-        words(&labels.then_short, " ", "", true),
-        words("", " ", "", false),
+        words(&labels.then, "  ", " "),
+        words(&labels.then_short, " ", ""),
+        buttons(&[list(""), keys, leave]),
+        buttons(&[keys, leave]),
     ];
     let first = usize::from(area.width < ROOMY);
     let fits = |parts: &Vec<_>| total(parts) + LEFT_LEAST <= row.width;
     let chosen = choices.into_iter().skip(first).find(fits);
     right_aligned(row, chosen.unwrap_or_default())
+}
+
+/// What can be pressed after the prefix.
+fn armed_hints(row: Rect, labels: &Labels, cancel: &str) -> Vec<Hint> {
+    let text = |t: String| (t, None);
+    let mut parts = vec![
+        text("Space ".to_owned()),
+        (labels.commands.clone(), Some(Target::Commands)),
+        text("  ? ".to_owned()),
+        (labels.help.clone(), Some(Target::Help)),
+        text(format!("  {cancel} ")),
+    ];
+    if total(&parts) + LEFT_LEAST > row.width {
+        parts.clear();
+    }
+    right_aligned(row, parts)
 }
 
 fn last_row(area: Rect) -> Rect {
@@ -92,11 +118,13 @@ impl App {
             }
             right_aligned(row, parts)
         };
-        let window = self.window_name();
+        let window = self.window_name(area.width >= ROOMY);
         let right = match &window {
             Some((_, keys)) => said(keys),
-            None if self.prefix_armed() => said("tui.keys.armed"),
-            None => hints(area, &self.labels),
+            None if self.prefix_armed() => {
+                armed_hints(row, &self.labels, &texts.get("tui.keys.armed"))
+            }
+            None => hints(area, &self.labels, self.f1_is_ours()),
         };
         let end = right.first().map_or(row.x + row.width, |(r, ..)| r.x - 1);
         let room = Rect {
@@ -119,12 +147,16 @@ impl App {
     }
 
     /// The open window's title, and the catalog key of what its keys do.
-    fn window_name(&self) -> Option<(String, &'static str)> {
+    fn window_name(&self, wide: bool) -> Option<(String, &'static str)> {
         if self.help {
             return Some((self.texts.get("tui.help_title"), "tui.keys.help"));
         }
         let open = self.overlay.as_ref()?;
-        Some((open.title().to_owned(), open.keys()))
+        let keys = match open.keys() {
+            "tui.keys.commands" if !wide => "tui.keys.panel",
+            keys => keys,
+        };
+        Some((open.title().to_owned(), keys))
     }
 
     fn notice_text(&self, notice: &Notice) -> String {

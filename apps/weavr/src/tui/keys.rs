@@ -2,6 +2,7 @@
 
 use weavr_session::Direction;
 
+use super::keymap::command_for;
 use crate::attach::prefix::PREFIX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,11 @@ pub enum TuiCommand {
     Question,
     /// Cuts off every browser and turns remote access off.
     CutBrowsers,
+    /// The list of all commands.
+    Commands,
+    RenameTerminal,
+    ShareTerminal,
+    NewWorkspace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +74,8 @@ pub enum KeyInput {
     Command(TuiCommand),
     /// A key after the prefix that is no command, by its name if it has one.
     Unknown(Option<String>),
+    /// F1 without the prefix, as the terminal sent it.
+    F1(Vec<u8>),
     Mouse(MouseEvent),
     /// The terminal's answer to `ASK_BACKGROUND`: red, green and blue.
     Background([u8; 3]),
@@ -119,7 +127,7 @@ impl KeyParser {
         self.escape.starts_with(ANSWER)
     }
 
-    /// The bytes of a waiting `ESC` or `ESC [`, for the session. A started mouse report
+    /// The bytes of a waiting key such as `ESC` or `ESC [`, for the session. A started mouse report
     /// (`ESC [ <`, which no key produces) whose end never came is dropped, not typed. After
     /// the prefix a lone Esc takes the prefix back.
     pub fn flush_pending(&mut self) -> Vec<KeyInput> {
@@ -171,14 +179,25 @@ impl KeyParser {
         if self.escape.get(1).unwrap_or(&byte) == &ANSWER[1] {
             return self.answer_step(byte);
         }
-        let fits = match self.escape.len() {
-            1 => byte == b'[',
-            2 => byte == b'<',
-            n => {
-                n < MAX_MOUSE_SEQUENCE
-                    && (byte.is_ascii_digit() || byte == b';' || byte == b'M' || byte == b'm')
+        let f1 = |bytes: &[u8]| F1.iter().any(|f1| f1.starts_with(bytes));
+        self.escape.push(byte);
+        if f1(&self.escape) {
+            if !F1.contains(&self.escape.as_slice()) {
+                return Escape::More;
             }
-        };
+            return Escape::Done(Some(KeyInput::F1(std::mem::take(&mut self.escape))));
+        }
+        self.escape.pop();
+        let mouse = self.escape.len() < 3 || self.escape.starts_with(MOUSE);
+        let fits = mouse
+            && match self.escape.len() {
+                1 => byte == b'[',
+                2 => byte == b'<',
+                n => {
+                    n < MAX_MOUSE_SEQUENCE
+                        && (byte.is_ascii_digit() || byte == b';' || byte == b'M' || byte == b'm')
+                }
+            };
         if !fits {
             return Escape::Key;
         }
@@ -242,7 +261,7 @@ impl KeyParser {
                 if byte == PREFIX {
                     forward.push(PREFIX);
                 } else {
-                    let command = command_for_key(byte).map(KeyInput::Command);
+                    let command = command_for(&[byte]).map(KeyInput::Command);
                     let unknown = || KeyInput::Unknown(key_name(byte));
                     put(&mut out, &mut forward, command.unwrap_or_else(unknown));
                 }
@@ -264,15 +283,18 @@ impl KeyParser {
                 continue;
             }
             let complete = self.pending.len() > 2 && (0x40..=0x7e).contains(&byte);
-            let broken =
-                (self.pending.len() == 2 && byte != b'[') || self.pending.len() > MAX_SEQUENCE;
+            let broken = (self.pending.len() == 2 && !matches!(byte, b'[' | b'O'))
+                || self.pending.len() > MAX_SEQUENCE;
             if complete || broken {
                 let sequence = std::mem::take(&mut self.pending);
                 self.armed = false;
                 let input = if sequence.starts_with(MOUSE) {
                     parse_sgr_mouse(&sequence).map(KeyInput::Mouse)
+                } else if F1.contains(&sequence.as_slice()) {
+                    // After the prefix it always reaches the program.
+                    Some(KeyInput::Forward(sequence))
                 } else {
-                    let command = command_for_sequence(&sequence).map(KeyInput::Command);
+                    let command = command_for(&sequence).map(KeyInput::Command);
                     Some(command.unwrap_or(KeyInput::Unknown(None)))
                 };
                 if let Some(input) = input {
@@ -288,6 +310,8 @@ impl KeyParser {
 }
 
 const ESC: u8 = 0x1b;
+/// What terminals send for F1.
+const F1: [&[u8]; 2] = [b"\x1bOP", b"\x1b[11~"];
 const BEL: u8 = 0x07;
 /// How the answer about the background starts.
 const ANSWER: &[u8] = b"\x1b]11;";
@@ -366,51 +390,6 @@ fn key_name(byte: u8) -> Option<String> {
     })
 }
 
-fn command_for_key(key: u8) -> Option<TuiCommand> {
-    Some(match key {
-        b'd' => TuiCommand::Detach,
-        b'%' => TuiCommand::SplitSideBySide,
-        b'"' => TuiCommand::SplitStacked,
-        b'c' => TuiCommand::NewTab,
-        b'n' => TuiCommand::NextTab,
-        b'p' => TuiCommand::PreviousTab,
-        b'x' => TuiCommand::ClosePane,
-        b'X' => TuiCommand::TerminatePane,
-        b'?' => TuiCommand::Help,
-        b'w' => TuiCommand::Workspaces,
-        b'a' => TuiCommand::Agents,
-        b'm' => TuiCommand::Menu,
-        b',' => TuiCommand::RenameTab,
-        b'&' => TuiCommand::CloseTab,
-        b't' => TuiCommand::Team,
-        b'q' => TuiCommand::Question,
-        b's' => TuiCommand::Settings,
-        b'k' => TuiCommand::CutBrowsers,
-        _ => return None,
-    })
-}
-
-fn direction(final_byte: u8) -> Option<Direction> {
-    Some(match final_byte {
-        b'A' => Direction::Up,
-        b'B' => Direction::Down,
-        b'C' => Direction::Right,
-        b'D' => Direction::Left,
-        _ => return None,
-    })
-}
-
-/// Arrows (`ESC [ A`) move the focus; Ctrl+arrows (`ESC [ 1 ; 5 A`) resize.
-fn command_for_sequence(sequence: &[u8]) -> Option<TuiCommand> {
-    let (&last, body) = sequence.split_last()?;
-    let dir = direction(last)?;
-    match body {
-        [ESC, b'['] => Some(TuiCommand::Focus(dir)),
-        [ESC, b'[', b'1', b';', b'5'] => Some(TuiCommand::Grow(dir)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -467,6 +446,37 @@ mod tests {
         assert!(p.has_pending());
         assert_eq!(p.flush_pending(), vec![typed("\x1b]")]);
         assert_eq!(feed(&mut p, b"\x1b]x"), vec![typed("\x1b]x")]);
+    }
+
+    #[test]
+    fn f1_is_told_apart_also_when_it_comes_in_pieces() {
+        for key in F1 {
+            for cut in 0..=key.len() {
+                let mut p = KeyParser::default();
+                let mut got = feed(&mut p, &key[..cut]);
+                got.extend(feed(&mut p, &key[cut..]));
+                assert_eq!(got, vec![KeyInput::F1(key.to_vec())], "{cut}");
+            }
+        }
+        // Its neighbours, and Alt+O, go to the program whole.
+        for other in [
+            "\x1bOQ",
+            "\x1b[12~",
+            "\x1b[1;5A",
+            "\x1b[1;2P",
+            "\x1bOx",
+            "\x1b[H",
+        ] {
+            let mut p = KeyParser::default();
+            let got = feed(&mut p, other.as_bytes());
+            assert_eq!(got, vec![KeyInput::Forward(other.into())], "{other:?}");
+        }
+        let mut p = KeyParser::default();
+        assert_eq!(feed(&mut p, b"\x1bO"), vec![]);
+        assert_eq!(
+            p.flush_pending(),
+            vec![KeyInput::Forward(b"\x1bO".to_vec())]
+        );
     }
 
     #[test]

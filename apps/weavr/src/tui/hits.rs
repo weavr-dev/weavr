@@ -15,6 +15,8 @@ pub struct Labels {
     pub new_workspace: String,
     pub workspaces: String,
     pub all_workspaces: String,
+    pub weavr: String,
+    pub commands: String,
     pub help: String,
     pub quit: String,
     /// Before the hints of the status bar, and the same in little room.
@@ -35,6 +37,8 @@ impl Labels {
             new_workspace: m.get("tui.button.new_workspace"),
             workspaces: m.get("tui.workspaces"),
             all_workspaces: m.get("tui.all_workspaces"),
+            weavr: m.get("tui.button.weavr"),
+            commands: m.get("tui.button.commands"),
             help: m.get("tui.button.help"),
             quit: m.get("tui.button.quit"),
             menu: m.get("tui.button.menu"),
@@ -61,6 +65,8 @@ pub enum Target {
     EarlierTab,
     LaterTab,
     NewTab,
+    /// The command list.
+    Commands,
     Help,
     Quit,
     /// Everything a right click on the pane offers, for a left click.
@@ -115,7 +121,7 @@ pub fn clip(text: &str, limit: u16) -> String {
 
 /// The buttons in the status bar, the last row of `area`, when nothing special goes on.
 pub fn status_button_rects(area: Rect, labels: &Labels) -> Vec<(Rect, Target)> {
-    buttons_of(super::frame::hints(area, labels))
+    buttons_of(super::frame::hints(area, labels, true))
 }
 
 pub(super) fn buttons_of(hints: Vec<super::frame::Hint>) -> Vec<(Rect, Target)> {

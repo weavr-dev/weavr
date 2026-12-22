@@ -739,7 +739,7 @@ impl App {
             .count()
     }
 
-    fn running_session_in_focus(&self) -> Option<SessionId> {
+    pub(super) fn running_session_in_focus(&self) -> Option<SessionId> {
         let id = self.session_in(self.focused_pane()?)?;
         self.sessions
             .get(id)
@@ -825,6 +825,14 @@ impl App {
         let mut effects = Vec::new();
         for input in inputs.iter().cloned() {
             if self.overlay.is_some() {
+                // The key that opened the command list closes it.
+                if matches!(
+                    (&input, &self.overlay),
+                    (KeyInput::F1(_), Some(Overlay::Palette(_)))
+                ) {
+                    self.overlay = None;
+                    continue;
+                }
                 if let KeyInput::Forward(bytes) = input {
                     for key in overlay::decode(&bytes) {
                         // Keys typed after the window closed are dropped, not sent on.
@@ -840,6 +848,11 @@ impl App {
                 }
                 continue;
             }
+            let input = match input {
+                KeyInput::F1(_) if self.f1_is_ours() => KeyInput::Command(TuiCommand::Commands),
+                KeyInput::F1(bytes) => KeyInput::Forward(bytes),
+                other => other,
+            };
             match input {
                 KeyInput::Forward(bytes) => {
                     let Some(pane) = self.focused_pane() else {
@@ -868,7 +881,7 @@ impl App {
                     };
                     self.notice = Some(Notice::Text(said));
                 }
-                KeyInput::Mouse(_) | KeyInput::Background(_) => {}
+                KeyInput::Mouse(_) | KeyInput::Background(_) | KeyInput::F1(_) => {}
             }
         }
         effects
@@ -956,6 +969,18 @@ impl App {
             TuiCommand::Settings => self.open_page(Page::Settings, effects),
             TuiCommand::Question => self.read_question(None),
             TuiCommand::CutBrowsers => self.cut_browsers(effects),
+            TuiCommand::Commands => self.open_commands(),
+            TuiCommand::NewWorkspace => self.act(Action::NewWorkspace, area, effects),
+            TuiCommand::RenameTerminal | TuiCommand::ShareTerminal => {
+                if let Some(id) = self.running_session_in_focus() {
+                    let action = if command == TuiCommand::RenameTerminal {
+                        Action::RenameSession(id)
+                    } else {
+                        self.share_item(Some(&id), &self.workspace).action
+                    };
+                    self.act(action, area, effects);
+                }
+            }
         }
     }
 
@@ -1242,6 +1267,14 @@ impl App {
                 }
             }
             Action::ShowAgent(id) => self.show_agent(&id, effects),
+            Action::Do(command) => self.command(command, area, effects),
+            Action::GoTo(id) => self.go_to(&id, effects),
+            Action::GoToTab(index) => {
+                if index < self.layout.tabs.len() && index != self.layout.active_tab {
+                    self.layout.active_tab = index;
+                    effects.push(Effect::SaveLayout);
+                }
+            }
             Action::ShowSession(id) => {
                 if self.hidden_sessions().contains(&id) {
                     self.bring_back(id, effects);
@@ -1370,6 +1403,10 @@ impl App {
             Action::Skill { install } => effects.push(Effect::Skill { install }),
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
+                effects.push(Effect::SaveSettings);
+            }
+            Action::ToggleF1 => {
+                self.settings.f1_to_programs = !self.settings.f1_to_programs;
                 effects.push(Effect::SaveSettings);
             }
             Action::SetLanguage(id) => {
@@ -1713,6 +1750,11 @@ impl App {
     /// Everything to click outside the panes.
     pub fn targets(&self, area: Rect) -> Vec<(Rect, Target)> {
         let mut targets = hits::buttons_of(self.status_bar(area).right);
+        if let Some(column) = self.sidebar_area(area) {
+            let width = hits::width(&self.labels.weavr).min(column.width);
+            let button = Rect::new(column.x, column.y, width, 1);
+            targets.push((button, Target::Commands));
+        }
         targets.extend(self.tab_bar(area));
         targets.extend(
             self.sidebar_rows(area)
@@ -2051,6 +2093,7 @@ impl App {
                 return;
             }
             Target::NewTab => (None, TuiCommand::NewTab),
+            Target::Commands => (None, TuiCommand::Commands),
             Target::Help => (None, TuiCommand::Help),
             Target::Quit => (None, TuiCommand::Detach),
             Target::ClosePane(pane) => pane_command(pane, TuiCommand::ClosePane),

@@ -549,7 +549,9 @@ mod tests {
         assert!(!marker_row(&app).contains("Kes"), "only in its pane");
         let _ = app.browsers_told(Some(status(&["Chrome · Android"])));
 
-        for keys in ["\x02?", "\x02s", "\x02w", "\x02m", "\x02t", "\x02,"] {
+        for keys in [
+            "\x02?", "\x02s", "\x02w", "\x02m", "\x02t", "\x02,", "\x02 ", "\x02 t",
+        ] {
             app.on_keys(keys.as_bytes(), AREA);
             same(&app, keys);
             app.help = false;
@@ -571,9 +573,12 @@ mod tests {
     /// WR-UI-10: one gesture, whatever is open. Nothing of it reaches a session.
     #[test]
     fn one_key_or_click_cuts_from_everywhere() {
-        let open: [fn(&mut App); 5] = [
+        let open: [fn(&mut App); 6] = [
             |_| {},
             |app| app.help = true,
+            |app| {
+                app.on_keys(b"\x02 metin", AREA);
+            },
             |app| app.open_page(Page::Settings, &mut Vec::new()),
             |app| {
                 app.on_keys(b"\x02,", AREA);

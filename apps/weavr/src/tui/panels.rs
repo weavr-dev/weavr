@@ -69,6 +69,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::SetTheme(_)
             | Action::SetLanguage(_)
             | Action::ToggleSound
+            | Action::ToggleF1
             | Action::Choose(_)
             | Action::ShareNow
             | Action::TurnBrowsersOn
@@ -162,7 +163,8 @@ impl App {
         effects: &mut Vec<Effect>,
     ) {
         let open = self.overlay.take();
-        let stays = keeps_page(&action);
+        // The command list has done its work with one choice.
+        let stays = keeps_page(&action) && !matches!(open, Some(Overlay::Palette(_)));
         self.act(action, area, effects);
         if stays && self.overlay.is_none() {
             self.overlay = open;
@@ -273,6 +275,11 @@ impl App {
         } else {
             "tui.sound.on"
         });
+        let f1 = self.texts.get(if self.settings.f1_to_programs {
+            "tui.sound.off"
+        } else {
+            "tui.sound.on"
+        });
         vec![
             row("tui.page.theme", theme, Page::Theme),
             row("tui.page.language", language, Page::Language),
@@ -286,6 +293,10 @@ impl App {
             ),
             self.browsers_row(),
             self.item("tui.page.team", Action::OpenPage(Page::Team)),
+            Item::new(
+                format!("{}: {f1}", self.texts.get("tui.f1")),
+                Action::ToggleF1,
+            ),
             self.item("tui.menu.close", Action::Dismiss),
         ]
     }
