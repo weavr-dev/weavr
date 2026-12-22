@@ -63,7 +63,15 @@ Write-Release "9.9.8" $null "http://example.com/weavr.zip"
 $server = Start-Process -FilePath python -ArgumentList @("-m", "http.server", $port, "--bind", "127.0.0.1", "--directory", $serve) -PassThru -WindowStyle Hidden
 $daemon = $null
 try {
-    Start-Sleep -Seconds 2
+    # Until it answers: on a busy machine Python takes longer to start than any fixed pause.
+    $deadline = (Get-Date).AddSeconds(60)
+    while ($true) {
+        try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "$base/install.ps1"; break } catch {
+            if ($server.HasExited) { throw "the test's web server ended with code $($server.ExitCode)" }
+            if ((Get-Date) -gt $deadline) { throw "the test's web server does not answer: $_" }
+            Start-Sleep -Milliseconds 200
+        }
+    }
     $common = @{ WEAVR_RELEASES_URL = "$base/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_NO_MODIFY_PATH = "1" }
     $exePath = Join-Path $installDir "weavr.exe"
 
