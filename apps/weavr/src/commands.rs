@@ -14,7 +14,7 @@ use crate::ipc::{
 };
 use crate::login;
 use crate::messages::Messages;
-use crate::output::{SessionJson, iso8601_utc, sessions_table};
+use crate::output::{SessionJson, ago, aligned, iso8601_utc, now_ms, sessions_table};
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::{
@@ -512,7 +512,7 @@ async fn agents_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome
         println!("{}", m.get("agents.none"));
         return Ok(());
     }
-    println!("{}", m.get("agents.header"));
+    let mut lines = vec![m.get("agents.header")];
     for a in &found {
         let state = match a.state {
             AgentState::Busy => "busy",
@@ -520,15 +520,16 @@ async fn agents_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome
             AgentState::Idle => "idle",
             AgentState::Unknown => "unknown",
         };
-        println!(
+        lines.push(format!(
             "{}\t{}\t{}\t{}\t{}",
             a.session.alias,
             a.provider.name(),
             m.get(&format!("agents.state.{state}")),
+            a.session.workspace.display(),
             a.conversation.as_deref().unwrap_or("-"),
-            a.session.workspace.display()
-        );
+        ));
     }
+    println!("{}", aligned(&lines.join("\n")));
     Ok(())
 }
 
@@ -623,7 +624,7 @@ async fn list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome {
             m,
         );
     }
-    println!("{}", sessions_table(&sessions, m));
+    println!("{}", sessions_table(&sessions, m, now_ms()));
     Ok(())
 }
 
@@ -642,6 +643,7 @@ async fn start(
     .map_err(|e| unexpected(m, e))?;
     let mut words = command.into_iter();
     let program = words.next();
+    let (named, folder) = (program.clone(), cwd.clone());
     let request = Request::StartSession {
         alias: name.clone(),
         program,
@@ -669,11 +671,30 @@ async fn start(
                 &[("alias", name.as_deref().unwrap_or_default())],
             ),
         )),
-        Response::Error { code } => Err(failure(
-            EXIT_UNEXPECTED,
-            m.fmt("error.start_failed", &[("detail", &code)]),
-        )),
+        Response::Error { code } => {
+            let program = named.unwrap_or_default();
+            Err(start_failure(m, &code, &program, &folder))
+        }
         other => Err(unexpected(m, format!("{other:?}"))),
+    }
+}
+
+/// Why nothing could be started, by the service's code.
+pub(crate) fn start_failure(m: &Messages, code: &str, program: &str, folder: &Path) -> Failure {
+    let folder = folder.display().to_string();
+    match code {
+        "folder_missing" => failure(
+            EXIT_USAGE,
+            m.fmt("error.folder_missing", &[("folder", &folder)]),
+        ),
+        "program_missing" => failure(
+            EXIT_USAGE,
+            m.fmt("error.program_missing", &[("program", program)]),
+        ),
+        _ => failure(
+            EXIT_UNEXPECTED,
+            m.fmt("error.start_failed", &[("detail", code)]),
+        ),
     }
 }
 
@@ -871,16 +892,17 @@ async fn workspace_list(conn: &mut Connection, m: &Messages, json: bool) -> Outc
         println!("{}", m.get("workspaces.empty"));
         return Ok(());
     }
-    println!("{}", m.get("workspaces.header"));
+    let mut lines = vec![m.get("workspaces.header")];
     for w in &workspaces {
-        println!(
+        lines.push(format!(
             "{}\t{}\t{}\t{}",
             w.path.display(),
             w.tabs,
             w.sessions_running,
-            iso8601_utc(w.updated_at_ms)
-        );
+            ago(m, w.updated_at_ms, now_ms())
+        ));
     }
+    println!("{}", aligned(&lines.join("\n")));
     Ok(())
 }
 

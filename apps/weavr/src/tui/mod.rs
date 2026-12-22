@@ -39,7 +39,8 @@ use crate::account;
 use crate::attach::terminal::{self, RawTerminal};
 use crate::browsers::FEW;
 use crate::commands::{
-    Failure, Outcome, browser_url, interactive, open_browser, printable, remote_failure, unexpected,
+    Failure, Outcome, browser_url, interactive, open_browser, printable, remote_failure,
+    start_failure, unexpected,
 };
 use crate::ipc::{
     self, AttachEvent, AttachWriter, Connection, RemoteStatus, Request, Response, SessionView,
@@ -80,9 +81,16 @@ pub(crate) async fn run(
     let (cols, rows) = terminal::size();
     let lost: Vec<String> = conn.lost.iter().map(|s| s.alias.clone()).collect();
     let reply = conn
-        .call(Request::OpenWorkspace { path, cols, rows })
+        .call(Request::OpenWorkspace {
+            path: path.clone(),
+            cols,
+            rows,
+        })
         .await
         .map_err(|e| unexpected(m, e))?;
+    if let Response::Error { code } = &reply {
+        return Err(start_failure(m, code, "", &path));
+    }
     let Response::Workspace {
         path,
         layout,

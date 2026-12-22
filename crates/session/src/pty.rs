@@ -39,6 +39,11 @@ pub enum PtyError {
     Open(String),
     #[error("could not start the program: {0}")]
     Spawn(String),
+    /// The folder to start in is not there. The system would start in another one instead.
+    #[error("no such folder")]
+    NoFolder,
+    #[error("no such program")]
+    NoProgram,
     /// See [`SessionRegistry::marking`](crate::SessionRegistry::marking).
     #[error("the session could not be isolated")]
     NotMarked,
@@ -79,6 +84,20 @@ fn nonzero(n: u16) -> NonZeroU16 {
     NonZeroU16::new(n).unwrap_or(NonZeroU16::MIN)
 }
 
+/// Whether the pseudo terminal library says that there is no such program. It only has words
+/// for it: the system's number on Windows, its own sentences elsewhere.
+fn is_missing(error: &str) -> bool {
+    [
+        "(os error 2)",
+        "(os error 3)",
+        "does not exist",
+        "doesn't exist",
+        "No viable candidates",
+    ]
+    .iter()
+    .any(|words| error.contains(words))
+}
+
 fn pty_size(size: TermSize) -> PtySize {
     PtySize {
         rows: size.rows.max(1),
@@ -100,6 +119,9 @@ impl PtyProcess {
         size: TermSize,
         mark: impl FnOnce(u32) -> bool,
     ) -> Result<PtyProcess, PtyError> {
+        if !spec.cwd.is_dir() {
+            return Err(PtyError::NoFolder);
+        }
         crate::console::enable_ctrl_c_for_children();
         let pair = native_pty_system()
             .openpty(pty_size(size))
@@ -115,10 +137,13 @@ impl PtyProcess {
         command.cwd(&spec.cwd);
         command.env_remove(SERVICE_MARKER_ENV);
         command.env(SESSION_MARKER_ENV, "1");
-        let mut child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(|e| PtyError::Spawn(e.to_string()))?;
+        let mut child =
+            pair.slave
+                .spawn_command(command)
+                .map_err(|e| match is_missing(&e.to_string()) {
+                    true => PtyError::NoProgram,
+                    false => PtyError::Spawn(e.to_string()),
+                })?;
         let pid = child.process_id();
         if !pid.is_some_and(mark) {
             let _ = child.kill();

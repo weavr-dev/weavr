@@ -15,7 +15,7 @@ use tokio::sync::Notify;
 use weavr_protocol::SessionsBody;
 use weavr_protocol::remote::StateBody;
 use weavr_session::{
-    Alias, CommandSpec, IdSource, RandomIds, Resolution, SessionError, SessionInfo,
+    Alias, CommandSpec, IdSource, PtyError, RandomIds, Resolution, SessionError, SessionInfo,
     SessionRegistry, SessionState, Store, SystemClock, TermSize, resolve,
 };
 use weavr_session::{Layout, PaneNode, SessionId};
@@ -262,6 +262,12 @@ fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Re
             session: Box::new(ipc::view(&info)),
         },
         Err(SessionError::NotFound) => Response::NotFound,
+        Err(SessionError::Pty(PtyError::NoFolder)) => Response::Error {
+            code: "folder_missing".into(),
+        },
+        Err(SessionError::Pty(PtyError::NoProgram)) => Response::Error {
+            code: "program_missing".into(),
+        },
         Err(e) => {
             tracing::warn!(code = failure, error = %e, "session operation failed");
             Response::Error {
@@ -305,6 +311,21 @@ impl DaemonHandler {
             .filter(|s| s.state == SessionState::Running && ids.contains(&s.id))
             .map(ipc::view)
             .collect()
+    }
+
+    /// How many sessions run in a workspace: also those that none of its panes shows.
+    fn running_in(&self, path: &std::path::Path, layout: Option<&Layout>) -> usize {
+        let mut shown = Vec::new();
+        for tab in layout.map_or(&[][..], |l| &l.tabs) {
+            collect_sessions(&tab.root, &mut shown);
+        }
+        let folder = weavr_session::workspace_key(path);
+        let here = |s: &SessionInfo| {
+            shown.contains(&s.id) || weavr_session::workspace_key(&s.workspace) == folder
+        };
+        let sessions = self.registry.list();
+        let running = sessions.iter().filter(|s| s.state == SessionState::Running);
+        running.filter(|s| here(s)).count()
     }
 
     /// A-1: the stage of each running session whose program has a template, and its work in the
@@ -879,9 +900,7 @@ impl Handler for DaemonHandler {
                             sessions,
                         }
                     }
-                    Err(e) => Response::Error {
-                        code: format!("open_workspace_failed: {e}"),
-                    },
+                    Err(e) => session_reply(Err(e), "open_workspace_failed"),
                 }
             }
             Request::ListWorkspaces => match self.registry.workspaces() {
@@ -891,8 +910,7 @@ impl Handler for DaemonHandler {
                         .map(|(path, updated_at_ms)| {
                             let layout = self.registry.layout_of(&path).ok().flatten();
                             let tabs = layout.as_ref().map_or(0, |l| l.tabs.len());
-                            let sessions_running =
-                                layout.as_ref().map_or(0, |l| self.sessions_in(l).len());
+                            let sessions_running = self.running_in(&path, layout.as_ref());
                             WorkspaceView {
                                 path,
                                 title: layout.and_then(|l| l.title),

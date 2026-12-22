@@ -237,12 +237,15 @@ pub enum Command {
 pub enum SessionAction {
     /// Start a program in a new session; without a program, the default shell.
     Start {
+        /// What to call it; the program's name by default.
         #[arg(long)]
         name: Option<String>,
-        #[arg(long)]
+        /// The folder it starts in; the current one by default.
+        #[arg(long, value_name = "FOLDER")]
         cwd: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+        /// The program and its arguments, after `--`.
         #[arg(last = true)]
         command: Vec<String>,
     },
