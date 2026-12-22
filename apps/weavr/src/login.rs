@@ -1,15 +1,16 @@
 //! Logging this computer in to a relay (`identity-1`): one flow for `weavr login` and for the
-//! interface's team window.
+//! interface's team window. The service does it; this shows the code and waits.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crate::account::{self, Account};
+use crate::account::Account;
 use crate::commands::{
-    EXIT_REFUSED, EXIT_TIMED_OUT, Failure, failure, remote_failure, text_field, unexpected,
+    EXIT_REFUSED, Failure, account_failure, call, connect_failure, failure, remote_failure,
+    unexpected,
 };
+use crate::ipc::{self, Connection, Request, Response};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
-use crate::remote::{LoginStart, Remote};
 
 /// Where an account lives unless another relay is named (session-4 D-1).
 const DEFAULT_SERVER: &str = "https://app.weavr.dev";
@@ -28,73 +29,100 @@ pub(crate) fn computer_name() -> String {
         .unwrap_or_else(|_| "computer".to_owned())
 }
 
+/// What the person needs to confirm a login.
+pub(crate) struct LoginStart {
+    pub user_code: String,
+    pub verification_uri: String,
+}
+
 /// A login waiting for its owner to confirm the code in a browser.
 pub(crate) struct Pending {
     server: String,
-    name: String,
-    remote: Remote,
+    login: String,
     pub start: LoginStart,
 }
 
+async fn connected(paths: &StatePaths, m: &Messages) -> Result<Connection, Failure> {
+    ipc::connect(paths)
+        .await
+        .map_err(|e| connect_failure(m, paths, e))
+}
+
+/// `None`: this computer is logged in already.
 pub(crate) async fn begin(
+    paths: &StatePaths,
     m: &Messages,
     server: String,
     name: String,
     dev: Option<&str>,
-) -> Result<Pending, Failure> {
-    let remote = Remote::new(&server);
-    let start = remote
-        .login_start(&name, std::env::consts::OS, dev)
-        .await
-        .map_err(|e| remote_failure(m, &server, e))?;
-    Ok(Pending {
-        server,
+) -> Result<Option<Pending>, Failure> {
+    start(paths, m, server, name, dev, false).await
+}
+
+/// The same from the interface, which also offers it when the relay has removed this computer:
+/// the new login then takes the old one's place.
+pub(crate) async fn begin_again(
+    paths: &StatePaths,
+    m: &Messages,
+    server: String,
+) -> Result<Option<Pending>, Failure> {
+    start(paths, m, server, computer_name(), None, true).await
+}
+
+async fn start(
+    paths: &StatePaths,
+    m: &Messages,
+    server: String,
+    name: String,
+    dev: Option<&str>,
+    replace_removed: bool,
+) -> Result<Option<Pending>, Failure> {
+    let request = Request::LoginStart {
+        server: server.clone(),
         name,
-        remote,
-        start,
-    })
+        dev: dev.map(str::to_owned),
+        replace_removed,
+    };
+    match call(&mut connected(paths, m).await?, m, request).await? {
+        Response::LoginStarted {
+            login,
+            user_code,
+            verification_uri,
+        } => Ok(Some(Pending {
+            server,
+            login,
+            start: LoginStart {
+                user_code,
+                verification_uri,
+            },
+        })),
+        Response::Error { code } if code == "already_logged_in" => Ok(None),
+        other => Err(account_failure(m, &server, "", remote_failure, other)),
+    }
 }
 
 impl Pending {
-    /// Waits for the confirmation, then stores the account and its credential here. The
-    /// caller tells the local service (`ReloadAccount`).
+    /// Waits for the confirmation. The service then has the account and links; when this stops
+    /// waiting, nothing comes of the login.
     pub async fn finish(self, m: &Messages, paths: &StatePaths) -> Result<Account, Failure> {
-        let deadline = Instant::now() + Duration::from_secs(self.start.expires_in.max(1));
-        let mut interval = Duration::from_secs(self.start.interval);
-        let done = loop {
-            if Instant::now() > deadline {
-                return Err(failure(EXIT_TIMED_OUT, m.get("error.login_expired")));
-            }
-            let reply = self
-                .remote
-                .login_poll(&self.start.login_id)
-                .await
-                .map_err(|e| remote_failure(m, &self.server, e))?;
-            match reply.get("status").and_then(|s| s.as_str()) {
-                Some("done") => break reply,
-                Some("pending") => {}
-                Some("slow_down") => interval += Duration::from_secs(5),
-                _ => {
-                    let reason = text_field(&reply, "reason");
-                    return Err(failure(
-                        EXIT_REFUSED,
-                        m.fmt("error.login_failed", &[("reason", &reason)]),
-                    ));
+        let mut conn = connected(paths, m).await?;
+        loop {
+            let login = self.login.clone();
+            match call(&mut conn, m, Request::LoginWait { login }).await? {
+                Response::LoginWaiting { again_in_ms } => {
+                    tokio::time::sleep(Duration::from_millis(again_in_ms)).await;
                 }
+                Response::LoggedIn { account } => return Ok(*account),
+                Response::LoginRefused { reason } => {
+                    let text = m.fmt("error.login_failed", &[("reason", &reason)]);
+                    return Err(failure(EXIT_REFUSED, text));
+                }
+                other @ (Response::Error { .. } | Response::RelayRefused { .. }) => {
+                    let server = &self.server;
+                    return Err(account_failure(m, server, "", remote_failure, other));
+                }
+                other => return Err(unexpected(m, format!("{other:?}"))),
             }
-            tokio::time::sleep(interval.max(Duration::from_millis(200))).await;
-        };
-        let new = Account {
-            server: self.server,
-            account_id: text_field(&done, "account_id"),
-            login: text_field(&done, "login"),
-            device_id: text_field(&done, "device_id"),
-            device_name: self.name,
-            team: None,
-        };
-        account::store_credential(&new, &text_field(&done, "credential"))
-            .map_err(|e| unexpected(m, e))?;
-        account::save(paths, &new).map_err(|e| unexpected(m, e))?;
-        Ok(new)
+        }
     }
 }

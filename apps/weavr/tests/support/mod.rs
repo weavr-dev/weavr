@@ -31,6 +31,9 @@ impl TestHome {
             .args(args)
             .env("WEAVR_HOME", self.path())
             .env("WEAVR_LANG", "en")
+            // The service keeps the credential, whichever command starts it: never in the real
+            // secure store of who runs the tests.
+            .env("WEAVR_CREDENTIAL_FILE", self.path().join("credential.test"))
             // A test's service opens no window on the screen of who runs it.
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -125,12 +128,8 @@ pub async fn test_relay() -> Option<String> {
     None
 }
 
-/// `weavr` with this home's own credential file instead of the user's secure store.
 pub fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {
-    home.command(args)
-        .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
-        .output()
-        .unwrap()
+    home.weavr(args)
 }
 
 pub fn ok(home: &TestHome, args: &[&str]) -> String {

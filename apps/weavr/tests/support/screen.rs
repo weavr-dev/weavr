@@ -16,9 +16,11 @@ pub fn run_in_terminal(
     env: &[(&str, &str)],
 ) -> PtyProcess {
     let root = home.path().display().to_string();
+    let credential = home.path().join("credential.test").display().to_string();
     let base = [
         ("WEAVR_LANG", "en"),
         ("WEAVR_HOME", root.as_str()),
+        ("WEAVR_CREDENTIAL_FILE", credential.as_str()),
         (weavr_session::SESSION_MARKER_ENV, ""),
     ];
     let mut args = vec!["/d".to_owned(), "/c".to_owned()];

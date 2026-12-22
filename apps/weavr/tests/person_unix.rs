@@ -17,6 +17,10 @@ impl Home {
         command
             .args(args)
             .env("WEAVR_HOME", self.0.path())
+            .env(
+                "WEAVR_CREDENTIAL_FILE",
+                self.0.path().join("credential.test"),
+            )
             .env("WEAVR_LANG", "en");
         command
     }

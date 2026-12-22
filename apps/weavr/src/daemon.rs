@@ -1,5 +1,7 @@
 //! The local service: owns the sessions and answers surfaces over local IPC (D-1, §3.1).
 
+mod account;
+mod person;
 mod streams;
 
 use std::fs::{File, OpenOptions, TryLockError};
@@ -177,6 +179,7 @@ struct DaemonHandler {
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
     remote: Arc<RemoteAccess>,
+    logins: crate::logins::Logins,
     /// What browsers were last shown, and when it was put together.
     listed: Mutex<Option<(std::time::Instant, StateBody)>>,
     /// For relay calls made from request handlers (they run on blocking threads).
@@ -211,6 +214,7 @@ impl DaemonHandler {
             told: Mutex::default(),
             sizes,
             remote,
+            logins: crate::logins::Logins::default(),
             listed: Mutex::default(),
             runtime,
         })
@@ -723,7 +727,7 @@ impl DaemonHandler {
         !in_session && crate::platform::started_from_session(pid) != Some(false)
     }
 
-    /// Requests only a person may make (OQ-19): grants now, gates later.
+    /// The requests only a person may make ([`person::only`]); the caller was checked.
     fn person_request(&self, request: Request) -> Response {
         match request {
             Request::Grant {
@@ -782,38 +786,27 @@ impl DaemonHandler {
             Request::InboxRelease { request_id, text } => {
                 self.conversations.release(&request_id, text)
             }
-            Request::RemoteStatus { .. } => self.remote_status(),
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemotePair => self.remote_pair(),
             Request::Describe {
                 target,
                 description,
             } => self.describe_session(&target, &description),
-            other => self.handle(other),
+            other => self.change_account(other),
         }
     }
 }
 
 impl Handler for DaemonHandler {
     fn handle_from(&self, request: Request, caller: Caller) -> Response {
-        match request {
-            Request::Grant { .. }
-            | Request::Revoke { .. }
-            | Request::RevokeSession { .. }
-            | Request::PersonCheck
-            | Request::Describe { .. }
-            | Request::InboxAccept { .. }
-            | Request::InboxDecline { .. }
-            | Request::InboxRelease { .. }
-            | Request::InboxDiscard { .. }
-            | Request::RemoteSet { on: true }
-            | Request::RemotePair => {
-                if let Err(code) = crate::grants::person_check(caller, &self.session_pids()) {
-                    tracing::warn!(code, "a person's request refused: not from a person");
-                    return Response::Error { code: code.into() };
-                }
-                self.person_request(request)
+        if person::only(&request) {
+            if let Err(code) = crate::grants::person_check(caller, &self.session_pids()) {
+                tracing::warn!(code, "a person's request refused: not from a person");
+                return Response::Error { code: code.into() };
             }
+            return self.person_request(request);
+        }
+        match request {
             Request::MayAsk | Request::AskRemote { .. } if self.is_answering(caller) => {
                 tracing::warn!("a question refused: its session is answering one");
                 Response::Error {
@@ -845,13 +838,18 @@ impl Handler for DaemonHandler {
     }
 
     fn handle(&self, request: Request) -> Response {
+        // Only answered through `handle_from`, which checks the caller first.
+        if person::only(&request) {
+            return Response::Error {
+                code: "caller_unverified".into(),
+            };
+        }
         match request {
             Request::LinkStatus => Response::Link {
                 state: self.link.state(),
             },
             Request::ReloadAccount => {
-                self.drop_key(self.remote.account_changed());
-                self.link.reload();
+                self.account_changed();
                 Response::Link {
                     state: self.link.state(),
                 }
@@ -859,22 +857,8 @@ impl Handler for DaemonHandler {
             Request::Shutdown { .. } => Response::Error {
                 code: "not_first_message".into(),
             },
-            // Only reached through `handle_from`, which checks the caller first.
-            Request::Grant { .. }
-            | Request::Revoke { .. }
-            | Request::RevokeSession { .. }
-            | Request::PersonCheck
-            | Request::Describe { .. }
-            | Request::InboxAccept { .. }
-            | Request::InboxDecline { .. }
-            | Request::InboxRelease { .. }
-            | Request::InboxDiscard { .. }
-            | Request::RemoteSet { on: true }
-            | Request::RemotePair => Response::Error {
-                code: "caller_unverified".into(),
-            },
             Request::RemoteStatus {} => self.remote_status(),
-            Request::RemoteSet { on: false } => self.remote_set(false),
+            Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             // Refused in `handle_from` when it may not.
             Request::MayAsk => Response::Json {
@@ -1024,6 +1008,7 @@ impl Handler for DaemonHandler {
                 });
                 Response::Stopped
             }
+            other => self.read_account(other),
         }
     }
 }

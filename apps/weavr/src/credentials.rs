@@ -1,52 +1,67 @@
-//! This computer's account (`identity-1`): who is logged in, on which relay, as which device.
-//! The device credential lives in the operating system's secure store, never in a plain file
-//! (`identity-1` §3.1). Without `account.json` the computer is in local use and nothing here
-//! touches the network (WR-PRD-01).
+//! Writing down and forgetting this computer's account (`identity-1`). The device credential
+//! lives in the operating system's secure store, never in a plain file (`identity-1` §3.1), and
+//! never leaves the service. Without `account.json` the computer is in local use and nothing
+//! here touches the network (WR-PRD-01).
 
 use std::io;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
-
+use crate::account::{Account, account_file, load};
 use crate::paths::StatePaths;
 use crate::remote_access::{self, noise::DeviceKey};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Account {
-    pub server: String,
-    pub account_id: String,
-    pub login: String,
-    pub device_id: String,
-    pub device_name: String,
-    /// The team commands act on when none is named (`weavr team use`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub team: Option<String>,
-}
 
 /// Name of the secure store's service for Weavr device credentials.
 const STORE_SERVICE: &str = "weavr";
 
-fn file(paths: &StatePaths) -> PathBuf {
-    paths.root.join("account.json")
+/// Changes to the account are made one after the other: requests are handled side by side.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-pub fn load(paths: &StatePaths) -> Option<Account> {
-    let text = std::fs::read(file(paths)).ok()?;
-    serde_json::from_slice(&text).ok()
-}
-
-pub fn save(paths: &StatePaths, account: &Account) -> io::Result<()> {
+pub(crate) fn save(paths: &StatePaths, account: &Account) -> io::Result<()> {
     paths.ensure_root()?;
     let text = serde_json::to_vec_pretty(account).map_err(io::Error::other)?;
-    std::fs::write(file(paths), text)
+    std::fs::write(account_file(paths), text)
+}
+
+/// Stores a new login with its credential. What was still kept for an earlier one goes.
+pub fn log_in(paths: &StatePaths, account: &Account, credential: &str) -> io::Result<()> {
+    let _alone = alone();
+    if let Some(earlier) = load(paths) {
+        delete_credential(&earlier);
+        forget_in(paths, test_store());
+    }
+    Slot::credential(account, test_store()).write(credential)?;
+    save(paths, account)
+}
+
+/// Changes what is kept of `account`, unless this computer has another one by now.
+pub fn change(
+    paths: &StatePaths,
+    account: &Account,
+    change: impl FnOnce(&mut Account),
+) -> io::Result<()> {
+    let _alone = alone();
+    let same = |now: &Account| now.server == account.server && now.device_id == account.device_id;
+    let Some(mut now) = load(paths).filter(same) else {
+        return Err(io::Error::other("this computer left the account"));
+    };
+    change(&mut now);
+    save(paths, &now)
+}
+
+/// Leaves the account: its credential and all that was kept for it go.
+pub fn log_out(paths: &StatePaths, account: &Account) {
+    let _alone = alone();
+    delete_credential(account);
+    forget_in(paths, test_store());
 }
 
 /// Drops what this computer kept for the account: grants, paired browsers and this computer's
 /// key for them, and the account itself. The device credential is deleted apart.
-pub fn forget(paths: &StatePaths) {
-    forget_in(paths, test_store());
-}
-
+///
 /// `test`: a file of a test's own in place of the secure store.
 pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
     crate::grants::forget_all(paths);
@@ -60,7 +75,7 @@ pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
     if let Err(e) = remote_access::store::forget_all(paths) {
         tracing::warn!(kind = ?e.kind(), "the paired browsers were not deleted");
     }
-    let _ = std::fs::remove_file(file(paths));
+    let _ = std::fs::remove_file(account_file(paths));
 }
 
 /// Tests point this at a file of their own instead of the user's real secure store.
@@ -136,10 +151,6 @@ impl Slot {
     }
 }
 
-pub fn store_credential(account: &Account, credential: &str) -> io::Result<()> {
-    Slot::credential(account, test_store()).write(credential)
-}
-
 pub fn credential(account: &Account) -> Option<String> {
     Slot::credential(account, test_store())
         .read()
@@ -147,7 +158,7 @@ pub fn credential(account: &Account) -> Option<String> {
         .flatten()
 }
 
-pub fn delete_credential(account: &Account) {
+fn delete_credential(account: &Account) {
     let _ = Slot::credential(account, test_store()).delete();
 }
 

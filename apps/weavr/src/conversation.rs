@@ -874,10 +874,10 @@ impl Conversations {
 /// asked (not logged in, offline).
 async fn relay_holds(paths: &StatePaths, grant: &str) -> Option<bool> {
     let account = crate::account::load(paths)?;
-    let credential = crate::account::credential(&account)?;
-    let grants = crate::remote::Remote::new(&account.server)
+    let credential = crate::credentials::credential(&account)?;
+    let grants = crate::relay::Relay::new(&account.server)
         .api(
-            crate::remote::Method::GET,
+            crate::relay::Method::GET,
             "/api/grants",
             &credential,
             Value::Null,

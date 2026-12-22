@@ -1,29 +1,33 @@
 //! Weavr command line, terminal interface and local service.
 
 mod access;
-pub mod account;
 pub mod agents;
 pub mod attach;
 mod browsers;
 pub mod commands;
 mod conversation;
+mod credentials;
 pub mod daemon;
+mod desk;
+mod devices;
 mod grants;
 mod inbox;
 pub mod ipc;
 mod link;
 mod live;
 mod login;
+mod logins;
 mod mcp;
 pub mod messages;
 pub mod output;
 mod platform;
-mod remote;
+mod relay;
 pub mod remote_access;
 pub mod settings;
 pub mod sizes;
 mod skill;
 mod team;
+mod teams;
 pub mod tui;
 
 /// Starting the local service, and where it keeps its state (`weavr-client`).
@@ -32,6 +36,16 @@ pub mod client {
 }
 pub mod paths {
     pub use weavr_client::StatePaths;
+}
+
+/// The account as every surface may read it; only the service writes it.
+pub mod account {
+    pub use weavr_client::{Account, account_file, load_account as load};
+}
+
+/// What the relay said instead of doing it.
+mod remote {
+    pub use weavr_client::RelayError as RemoteError;
 }
 
 use std::path::PathBuf;

@@ -1,111 +1,111 @@
-//! `weavr teams` and `weavr team …` (`team-1` §4): a surface over the relay's team routes. The
-//! rules (roles, invites, last owner) are the relay's; this only says them (WR-ARC-02).
+//! `weavr teams` and `weavr team …` (`team-1` §4). The rules (roles, invites, last owner) are the
+//! relay's, and which team or member a name means is the service's; this only says them
+//! (WR-ARC-02).
 
-use serde_json::{Value, json};
+use std::path::Path;
+
+use serde_json::Value;
 
 use crate::TeamAction;
-use crate::account::{self, Account};
+use crate::account::Account;
 use crate::commands::{
-    EXIT_REFUSED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, ask, confirmed, failure,
-    interactive, logged_in, print_json, printable, remote_failure, text_field, unexpected,
+    EXIT_REFUSED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure, account_here,
+    ask, call, confirmed, connect_failure, failure, interactive, print_json, print_lost_notice,
+    printable, remote_failure, text_field, unexpected,
 };
+use crate::ipc::{self, Connection, Request, Response};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
-use crate::remote::{Method, Remote, RemoteError};
+use crate::remote::RemoteError;
 
-/// The logged-in account and a way to call its relay.
+/// The logged-in account and the service, which asks its relay.
 struct Api {
     account: Account,
-    credential: String,
-    remote: Remote,
+    conn: Connection,
+}
+
+/// A team or member as the service found it: by id, with the relay's own fields.
+struct Found {
+    id: String,
+    team: Value,
+    member: Value,
 }
 
 impl Api {
-    fn new(paths: &StatePaths, m: &Messages) -> Result<Api, Failure> {
-        let (account, credential) = logged_in(paths, m)?;
-        let remote = Remote::new(&account.server);
-        Ok(Api {
-            account,
-            credential,
-            remote,
-        })
+    /// `program`: starts the service if none runs. The interface always has one.
+    async fn new(paths: &StatePaths, m: &Messages, program: Option<&Path>) -> Result<Api, Failure> {
+        let account = account_here(paths, m)?;
+        let conn = match program {
+            Some(program) => crate::client::connect_or_start(paths, program).await,
+            None => ipc::connect(paths).await,
+        }
+        .map_err(|e| connect_failure(m, paths, e))?;
+        print_lost_notice(&conn, m);
+        Ok(Api { account, conn })
     }
 
-    async fn call(
-        &self,
+    /// Asks the service; `about` is the team a person named.
+    async fn ask(
+        &mut self,
         m: &Messages,
-        method: Method,
-        path: &str,
-        body: Value,
-    ) -> Result<Value, Failure> {
-        self.remote
-            .api(method, path, &self.credential, body)
-            .await
-            .map_err(|e| team_failure(m, &self.account.server, e))
-    }
-
-    /// The account's teams. A relay without team routes answers 404 here, which no team
-    /// relay ever does for this list: an older server.
-    async fn teams(&self, m: &Messages) -> Result<Vec<Value>, Failure> {
-        match self
-            .remote
-            .api(Method::GET, "/api/teams", &self.credential, Value::Null)
-            .await
-        {
-            Ok(v) => Ok(v.as_array().cloned().unwrap_or_default()),
-            Err(RemoteError::Failed(404, _)) => Err(failure(
-                EXIT_USAGE,
-                m.fmt(
-                    "error.server_unsupported",
-                    &[("server", &self.account.server)],
-                ),
-            )),
-            Err(e) => Err(team_failure(m, &self.account.server, e)),
+        about: &str,
+        request: Request,
+    ) -> Result<Response, Failure> {
+        match call(&mut self.conn, m, request).await? {
+            reply @ (Response::Error { .. } | Response::RelayRefused { .. }) => {
+                let server = &self.account.server;
+                Err(account_failure(m, server, about, team_failure, reply))
+            }
+            reply => Ok(reply),
         }
     }
 
-    /// The team `wanted` names (name or id), or the active one, or the only one.
-    async fn team(&self, m: &Messages, wanted: Option<&str>) -> Result<Value, Failure> {
-        let teams = self.teams(m).await?;
-        if let Some(wanted) = wanted {
-            return pick(m, &teams, wanted);
-        }
-        if let Some(active) = &self.account.team
-            && let Some(t) = teams.iter().find(|t| text_field(t, "id") == *active)
-        {
-            return Ok(t.clone());
-        }
-        match teams.as_slice() {
-            [one] => Ok(one.clone()),
-            [] => Err(failure(EXIT_USAGE, m.get("error.no_team"))),
-            _ => Err(failure(EXIT_USAGE, m.get("error.team_choose"))),
+    async fn value(&mut self, m: &Messages, request: Request) -> Result<Value, Failure> {
+        match self.ask(m, "", request).await? {
+            Response::Json { value } => Ok(value),
+            other => Err(unexpected(m, format!("{other:?}"))),
         }
     }
 
-    /// A member's account id from their login (`@` optional).
-    async fn member(&self, m: &Messages, team: &str, login: &str) -> Result<Value, Failure> {
-        let wanted = login.trim_start_matches('@').to_lowercase();
-        let members = self
-            .call(
-                m,
-                Method::GET,
-                &format!("/api/teams/{team}/members"),
-                Value::Null,
-            )
-            .await?;
-        members
-            .as_array()
-            .and_then(|list| {
-                list.iter()
-                    .find(|p| text_field(p, "login").to_lowercase() == wanted)
-                    .cloned()
-            })
-            .ok_or_else(|| {
-                failure(
+    /// The account's teams, and the id of the one commands act on when none is named.
+    async fn teams(&mut self, m: &Messages) -> Result<(Vec<Value>, Option<String>), Failure> {
+        match self.ask(m, "", Request::Teams).await? {
+            Response::Teams { teams, active } => Ok((teams, active)),
+            other => Err(unexpected(m, format!("{other:?}"))),
+        }
+    }
+
+    /// The team `wanted` names (name or id), or the active one, or the only one; and in it the
+    /// member with a login (`@` optional).
+    async fn find(
+        &mut self,
+        m: &Messages,
+        wanted: Option<&str>,
+        login: Option<&str>,
+    ) -> Result<Found, Failure> {
+        let request = Request::TeamFind {
+            team: wanted.map(str::to_owned),
+            member: login.map(str::to_owned),
+        };
+        let server = self.account.server.clone();
+        match call(&mut self.conn, m, request).await? {
+            Response::TeamFound { team, member } => Ok(Found {
+                id: text_field(&team, "id"),
+                team,
+                member: member.unwrap_or_default(),
+            }),
+            Response::Error { code } if code == "member_not_found" => {
+                let login = printable(login.unwrap_or_default());
+                Err(failure(
                     EXIT_UNREACHABLE,
-                    m.fmt("error.member_not_found", &[("login", &printable(login))]),
-                )
-            })
+                    m.fmt("error.member_not_found", &[("login", &login)]),
+                ))
+            }
+            other => {
+                let wanted = wanted.unwrap_or_default();
+                Err(account_failure(m, &server, wanted, team_failure, other))
+            }
+        }
     }
 }
 
@@ -115,8 +115,11 @@ pub(crate) async fn chosen(
     m: &Messages,
     wanted: Option<&str>,
 ) -> Result<(String, String), Failure> {
-    let team = Api::new(paths, m)?.team(m, wanted).await?;
-    Ok((text_field(&team, "id"), text_field(&team, "name")))
+    let found = Api::new(paths, m, None)
+        .await?
+        .find(m, wanted, None)
+        .await?;
+    Ok((found.id, text_field(&found.team, "name")))
 }
 
 /// The relay's stable codes as this surface says them (`team-1`, WR-CODE-17).
@@ -140,25 +143,6 @@ fn team_failure(m: &Messages, server: &str, e: RemoteError) -> Failure {
     }
 }
 
-fn pick(m: &Messages, teams: &[Value], wanted: &str) -> Result<Value, Failure> {
-    let lower = wanted.to_lowercase();
-    let found: Vec<&Value> = teams
-        .iter()
-        .filter(|t| text_field(t, "id") == wanted || text_field(t, "name").to_lowercase() == lower)
-        .collect();
-    match found.as_slice() {
-        [one] => Ok((*one).clone()),
-        [] => Err(failure(
-            EXIT_UNREACHABLE,
-            m.fmt("error.team_unknown", &[("team", &printable(wanted))]),
-        )),
-        _ => Err(failure(
-            EXIT_USAGE,
-            m.fmt("error.team_ambiguous", &[("team", &printable(wanted))]),
-        )),
-    }
-}
-
 /// `24h`, `7d`, `30m`, `90s` → seconds.
 pub(crate) fn duration_secs(text: &str) -> Option<i64> {
     let text = text.trim();
@@ -175,23 +159,13 @@ pub(crate) fn duration_secs(text: &str) -> Option<i64> {
     n.checked_mul(scale)
 }
 
-/// The code inside an invite link (`…/join/wvi_…`), or the code itself.
-fn invite_code(text: &str) -> String {
-    text.trim()
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .to_owned()
-}
-
 fn role_text(m: &Messages, role: &str) -> String {
     m.get(&format!("team.role.{role}"))
 }
 
-pub async fn list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
-    let api = Api::new(paths, m)?;
-    let teams = api.teams(m).await?;
+pub async fn list(paths: &StatePaths, m: &Messages, json: bool, program: &Path) -> Outcome {
+    let mut api = Api::new(paths, m, Some(program)).await?;
+    let (teams, active) = api.teams(m).await?;
     if json {
         return print_json(&teams, m);
     }
@@ -199,7 +173,6 @@ pub async fn list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
         println!("{}", m.get("teams.none"));
         return Ok(());
     }
-    let active = api.team(m, None).await.ok().map(|t| text_field(&t, "id"));
     println!("{}", m.get("teams.header"));
     for t in &teams {
         let mark = if active.as_deref() == Some(text_field(t, "id").as_str()) {
@@ -217,15 +190,12 @@ pub async fn list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
     Ok(())
 }
 
-/// Team changes are a person's decision (OQ-19, R-3): the local service confirms the caller
-/// is not a program started from one of its sessions before anything goes to the relay.
-async fn person(paths: &StatePaths, m: &Messages, program: &std::path::Path) -> Outcome {
-    let mut conn = crate::client::connect_or_start(paths, program)
-        .await
-        .map_err(|e| unexpected(m, e))?;
-    match crate::commands::call(&mut conn, m, crate::ipc::Request::PersonCheck).await? {
-        crate::ipc::Response::Json { .. } => Ok(()),
-        crate::ipc::Response::Error { code } if code == "refused_from_session" => {
+/// Team changes are a person's decision (OQ-19, R-3). The service checks each of them; this asks
+/// first, before the person is asked to confirm anything.
+async fn person(conn: &mut Connection, m: &Messages) -> Outcome {
+    match call(conn, m, Request::PersonCheck).await? {
+        Response::Json { .. } => Ok(()),
+        Response::Error { code } if code == "refused_from_session" => {
             Err(failure(EXIT_REFUSED, m.get("error.refused_from_session")))
         }
         _ => Err(failure(EXIT_REFUSED, m.get("error.caller_unverified"))),
@@ -242,19 +212,14 @@ fn changes_the_team(action: &TeamAction) -> bool {
     )
 }
 
-pub async fn run(
-    paths: &StatePaths,
-    m: &Messages,
-    action: TeamAction,
-    program: &std::path::Path,
-) -> Outcome {
-    let api = Api::new(paths, m)?;
+pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: &Path) -> Outcome {
+    let mut api = Api::new(paths, m, Some(program)).await?;
     if changes_the_team(&action) {
-        person(paths, m, program).await?;
+        person(&mut api.conn, m).await?;
     }
     match action {
         TeamAction::Create { name, json } => {
-            let team = create_team(&api, paths, m, &name).await?;
+            let team = api.value(m, Request::TeamCreate { name }).await?;
             if json {
                 return print_json(&team, m);
             }
@@ -263,63 +228,24 @@ pub async fn run(
             Ok(())
         }
         TeamAction::Sessions { json } => {
-            let list = match api
-                .remote
-                .api(Method::GET, "/api/sessions", &api.credential, Value::Null)
-                .await
-            {
-                Ok(v) => v,
-                Err(RemoteError::Failed(404, _)) => {
-                    return Err(failure(
-                        EXIT_USAGE,
-                        m.fmt(
-                            "error.server_unsupported",
-                            &[("server", &api.account.server)],
-                        ),
-                    ));
-                }
-                Err(e) => return Err(team_failure(m, &api.account.server, e)),
-            };
+            let list = api.value(m, Request::TeamSessions).await?;
             if json {
                 return print_json(&list, m);
             }
-            let sessions = list.as_array().cloned().unwrap_or_default();
-            if sessions.is_empty() {
-                println!("{}", m.get("team.sessions_none"));
-                return Ok(());
-            }
-            println!("{}", m.get("team.sessions_header"));
-            for s in &sessions {
-                println!(
-                    "@{}/{}	{}	{}	{}	{}",
-                    printable(&text_field(s, "owner")),
-                    printable(&text_field(s, "alias")),
-                    printable(&text_field(s, "device")),
-                    m.get(&format!("session_state.{}", shown_state(s))),
-                    printable(&text_field(s, "provider")),
-                    printable(&text_field(s, "description"))
-                );
-            }
+            print_sessions(m, &list);
             Ok(())
         }
         TeamAction::Use { team } => {
-            let chosen = pick(m, &api.teams(m).await?, &team)?;
-            remember(paths, m, &api.account, &text_field(&chosen, "id"))?;
-            let name = printable(&text_field(&chosen, "name"));
+            let found = api.find(m, Some(&team), None).await?;
+            api.ask(m, &team, Request::TeamUse { team: found.id })
+                .await?;
+            let name = printable(&text_field(&found.team, "name"));
             println!("{}", m.fmt("team.using", &[("team", &name)]));
             Ok(())
         }
         TeamAction::Members { team, json } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            let members = api
-                .call(
-                    m,
-                    Method::GET,
-                    &format!("/api/teams/{id}/members"),
-                    Value::Null,
-                )
-                .await?;
+            let team = api.find(m, team.as_deref(), None).await?.id;
+            let members = api.value(m, Request::TeamMembers { team }).await?;
             if json {
                 return print_json(&members, m);
             }
@@ -340,156 +266,92 @@ pub async fn run(
             expires,
             team,
             json,
-        } => invite(&api, m, login, open, expires, team, json).await,
+        } => invite(&mut api, m, login, open, expires, team, json).await,
         TeamAction::Invites { team, json } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            let list = api
-                .call(
-                    m,
-                    Method::GET,
-                    &format!("/api/teams/{id}/invites"),
-                    Value::Null,
-                )
-                .await?;
+            let team = api.find(m, team.as_deref(), None).await?.id;
+            let list = api.value(m, Request::TeamInvites { team }).await?;
             if json {
                 return print_json(&list, m);
             }
-            let invites = list.as_array().cloned().unwrap_or_default();
-            if invites.is_empty() {
-                println!("{}", m.get("team.invites_none"));
-            }
-            for i in &invites {
-                let to = i.get("login").and_then(Value::as_str).map_or_else(
-                    || m.get("team.invite_open"),
-                    |l| format!("@{}", printable(l)),
-                );
-                println!(
-                    "{}\t{}\t{}",
-                    printable(&text_field(i, "id")),
-                    to,
-                    printable(&text_field(i, "expires_at"))
-                );
-            }
+            print_invites(m, &list);
             Ok(())
         }
         TeamAction::Uninvite { invite, team } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            api.call(
-                m,
-                Method::DELETE,
-                &format!("/api/teams/{id}/invites/{invite}"),
-                Value::Null,
-            )
-            .await?;
+            let team = api.find(m, team.as_deref(), None).await?.id;
+            api.ask(m, "", Request::TeamUninvite { team, invite })
+                .await?;
             println!("{}", m.get("team.uninvited"));
             Ok(())
         }
         TeamAction::Join { code } => {
-            let joined = join_team(&api, paths, m, &code).await?;
+            let joined = api.value(m, Request::TeamJoin { invite: code }).await?;
             let name = printable(&text_field(&joined, "team_name"));
             println!("{}", m.fmt("team.joined", &[("team", &name)]));
             Ok(())
         }
         TeamAction::Role { login, role, team } => {
+            // Before the team is looked for, which could fail for another reason.
             if role != "admin" && role != "member" {
                 return Err(failure(EXIT_USAGE, m.get("error.team_role")));
             }
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            let member = api.member(m, &id, &login).await?;
-            let account = text_field(&member, "account_id");
-            api.call(
-                m,
-                Method::PUT,
-                &format!("/api/teams/{id}/members/{account}/role"),
-                json!({"role": role}),
-            )
-            .await?;
+            let found = api.find(m, team.as_deref(), Some(&login)).await?;
+            let request = Request::TeamRole {
+                team: found.id,
+                member: text_field(&found.member, "account_id"),
+                role: role.clone(),
+            };
+            api.ask(m, "", request).await?;
             let args = [
-                ("login", printable(&text_field(&member, "login"))),
+                ("login", printable(&text_field(&found.member, "login"))),
                 ("role", role_text(m, &role)),
             ];
             println!("{}", fmt_owned(m, "team.role_set", &args));
             Ok(())
         }
         TeamAction::Remove { login, yes, team } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            let member = api.member(m, &id, &login).await?;
-            let who = printable(&text_field(&member, "login"));
-            let name = printable(&text_field(&team, "name"));
-            confirm(
-                m,
-                yes,
-                &fmt_owned(
-                    m,
-                    "prompt.team_remove",
-                    &[("login", who.clone()), ("team", name)],
-                ),
-            )?;
-            let account = text_field(&member, "account_id");
-            api.call(
-                m,
-                Method::DELETE,
-                &format!("/api/teams/{id}/members/{account}"),
-                Value::Null,
-            )
-            .await?;
+            let found = api.find(m, team.as_deref(), Some(&login)).await?;
+            let who = printable(&text_field(&found.member, "login"));
+            let name = printable(&text_field(&found.team, "name"));
+            let args = [("login", who.clone()), ("team", name)];
+            confirm(m, yes, &fmt_owned(m, "prompt.team_remove", &args))?;
+            let request = Request::TeamRemove {
+                team: found.id,
+                member: text_field(&found.member, "account_id"),
+            };
+            api.ask(m, "", request).await?;
             println!("{}", m.fmt("team.removed", &[("login", &who)]));
             Ok(())
         }
         TeamAction::Leave { yes, team } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            let name = printable(&text_field(&team, "name"));
+            let found = api.find(m, team.as_deref(), None).await?;
+            let name = printable(&text_field(&found.team, "name"));
             confirm(m, yes, &m.fmt("prompt.team_leave", &[("team", &name)]))?;
-            api.call(
-                m,
-                Method::POST,
-                &format!("/api/teams/{id}/leave"),
-                Value::Null,
-            )
-            .await?;
+            api.ask(m, "", Request::TeamLeave { team: found.id })
+                .await?;
             println!("{}", m.fmt("team.left", &[("team", &name)]));
             Ok(())
         }
         TeamAction::Transfer { login, yes, team } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            let member = api.member(m, &id, &login).await?;
-            let who = printable(&text_field(&member, "login"));
-            let name = printable(&text_field(&team, "name"));
-            confirm(
-                m,
-                yes,
-                &fmt_owned(
-                    m,
-                    "prompt.team_transfer",
-                    &[("login", who.clone()), ("team", name)],
-                ),
-            )?;
-            api.call(
-                m,
-                Method::POST,
-                &format!("/api/teams/{id}/transfer"),
-                json!({"account_id": text_field(&member, "account_id")}),
-            )
-            .await?;
+            let found = api.find(m, team.as_deref(), Some(&login)).await?;
+            let who = printable(&text_field(&found.member, "login"));
+            let name = printable(&text_field(&found.team, "name"));
+            let args = [("login", who.clone()), ("team", name)];
+            confirm(m, yes, &fmt_owned(m, "prompt.team_transfer", &args))?;
+            let request = Request::TeamTransfer {
+                team: found.id,
+                member: text_field(&found.member, "account_id"),
+            };
+            api.ask(m, "", request).await?;
             println!("{}", m.fmt("team.transferred", &[("login", &who)]));
             Ok(())
         }
         TeamAction::Rename { name, team } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            api.call(
-                m,
-                Method::PATCH,
-                &format!("/api/teams/{id}"),
-                json!({"name": name}),
-            )
-            .await?;
+            let team = api.find(m, team.as_deref(), None).await?.id;
+            let request = Request::TeamRename {
+                team,
+                name: name.clone(),
+            };
+            api.ask(m, "", request).await?;
             println!("{}", m.fmt("team.renamed", &[("team", &printable(&name))]));
             Ok(())
         }
@@ -497,89 +359,88 @@ pub async fn run(
             confirm: typed,
             team,
         } => {
-            let team = api.team(m, team.as_deref()).await?;
-            let id = text_field(&team, "id");
-            let name = text_field(&team, "name");
-            let typed = match typed {
+            let found = api.find(m, team.as_deref(), None).await?;
+            let name = printable(&text_field(&found.team, "name"));
+            let confirm_name = match typed {
                 Some(t) => t,
                 None if interactive() => {
                     eprintln!("{}", m.get("team.delete_warning"));
-                    ask(&m.fmt("prompt.team_delete", &[("team", &printable(&name))]))
-                        .unwrap_or_default()
+                    ask(&m.fmt("prompt.team_delete", &[("team", &name)])).unwrap_or_default()
                 }
                 None => {
                     return Err(failure(
                         EXIT_USAGE,
-                        m.fmt("error.confirm_team_delete", &[("team", &printable(&name))]),
+                        m.fmt("error.confirm_team_delete", &[("team", &name)]),
                     ));
                 }
             };
-            api.call(
-                m,
-                Method::DELETE,
-                &format!("/api/teams/{id}"),
-                json!({"confirm_name": typed}),
-            )
-            .await?;
-            println!("{}", m.fmt("team.deleted", &[("team", &printable(&name))]));
+            let request = Request::TeamDelete {
+                team: found.id,
+                confirm_name,
+            };
+            api.ask(m, "", request).await?;
+            println!("{}", m.fmt("team.deleted", &[("team", &name)]));
             Ok(())
         }
     }
 }
 
-/// Creates a team and makes it the active one.
-async fn create_team(
-    api: &Api,
-    paths: &StatePaths,
-    m: &Messages,
-    name: &str,
-) -> Result<Value, Failure> {
-    // First, so that a relay without teams is named as such.
-    api.teams(m).await?;
-    let team = api
-        .call(m, Method::POST, "/api/teams", json!({"name": name}))
-        .await?;
-    remember(paths, m, &api.account, &text_field(&team, "id"))?;
-    Ok(team)
+fn print_sessions(m: &Messages, list: &Value) {
+    let sessions = list.as_array().cloned().unwrap_or_default();
+    if sessions.is_empty() {
+        println!("{}", m.get("team.sessions_none"));
+        return;
+    }
+    println!("{}", m.get("team.sessions_header"));
+    for s in &sessions {
+        println!(
+            "@{}/{}\t{}\t{}\t{}\t{}",
+            printable(&text_field(s, "owner")),
+            printable(&text_field(s, "alias")),
+            printable(&text_field(s, "device")),
+            m.get(&format!("session_state.{}", shown_state(s))),
+            printable(&text_field(s, "provider")),
+            printable(&text_field(s, "description"))
+        );
+    }
 }
 
-/// Joins the team of an invite `code` (or link) and makes it the active one.
-async fn join_team(
-    api: &Api,
-    paths: &StatePaths,
-    m: &Messages,
-    code: &str,
-) -> Result<Value, Failure> {
-    api.teams(m).await?;
-    let body = json!({"code": invite_code(code)});
-    let joined = api
-        .call(m, Method::POST, "/api/invites/accept", body)
-        .await?;
-    remember(paths, m, &api.account, &text_field(&joined, "team_id"))?;
-    Ok(joined)
+fn print_invites(m: &Messages, list: &Value) {
+    let invites = list.as_array().cloned().unwrap_or_default();
+    if invites.is_empty() {
+        println!("{}", m.get("team.invites_none"));
+    }
+    for i in &invites {
+        let to = i.get("login").and_then(Value::as_str).map_or_else(
+            || m.get("team.invite_open"),
+            |l| format!("@{}", printable(l)),
+        );
+        println!(
+            "{}\t{}\t{}",
+            printable(&text_field(i, "id")),
+            to,
+            printable(&text_field(i, "expires_at"))
+        );
+    }
 }
 
 /// Creates an invite for `login`, or an open one, and gives it with its link.
 async fn create_invite(
-    api: &Api,
+    api: &mut Api,
     m: &Messages,
-    team: &Value,
-    login: Option<&str>,
+    team: String,
+    login: Option<String>,
     expires_in_secs: Option<i64>,
 ) -> Result<(Value, String), Failure> {
-    let id = text_field(team, "id");
-    let login = login.map(|l| l.trim_start_matches('@'));
-    let created = api
-        .call(
-            m,
-            Method::POST,
-            &format!("/api/teams/{id}/invites"),
-            json!({"login": login, "expires_in_secs": expires_in_secs}),
-        )
-        .await?;
-    let code = text_field(&created, "code");
-    let link = format!("{}/join/{code}", api.account.server.trim_end_matches('/'));
-    Ok((created, link))
+    let request = Request::TeamInvite {
+        team,
+        login,
+        expires_in_secs,
+    };
+    match api.ask(m, "", request).await? {
+        Response::TeamInvited { invite, link } => Ok((invite, link)),
+        other => Err(unexpected(m, format!("{other:?}"))),
+    }
 }
 
 /// The account's team as the interface shows it. Names come from the relay and are made safe
@@ -603,24 +464,21 @@ pub enum Overview {
 }
 
 pub(crate) async fn overview(paths: &StatePaths, m: &Messages) -> Result<Overview, Failure> {
-    let api = Api::new(paths, m)?;
-    let teams = api.teams(m).await?;
+    let mut api = Api::new(paths, m, None).await?;
+    let (teams, active) = api.teams(m).await?;
     let named = |t: &Value| (text_field(t, "id"), printable(&text_field(t, "name")));
-    let active = match (&api.account.team, teams.as_slice()) {
-        (_, []) => return Ok(Overview::None),
-        (_, [one]) => Some(one),
-        (active, _) => teams
-            .iter()
-            .find(|t| active.as_deref() == Some(text_field(t, "id").as_str())),
-    };
-    let Some(team) = active else {
+    if teams.is_empty() {
+        return Ok(Overview::None);
+    }
+    let of_active = |t: &&Value| active.as_deref() == Some(text_field(t, "id").as_str());
+    let Some(team) = teams.iter().find(of_active) else {
         return Ok(Overview::Choose {
             teams: teams.iter().map(named).collect(),
         });
     };
     let (id, name) = named(team);
-    let path = format!("/api/teams/{id}/members");
-    let members = api.call(m, Method::GET, &path, Value::Null).await?;
+    let request = Request::TeamMembers { team: id.clone() };
+    let members = api.value(m, request).await?;
     let others = teams.iter().map(named).filter(|t| t.0 != id).collect();
     Ok(Overview::Team {
         id,
@@ -667,9 +525,8 @@ pub(crate) async fn shared_with_me(
     paths: &StatePaths,
     m: &Messages,
 ) -> Result<Vec<TeamShare>, Failure> {
-    let list = Api::new(paths, m)?
-        .call(m, Method::GET, "/api/sessions", Value::Null)
-        .await?;
+    let mut api = Api::new(paths, m, None).await?;
+    let list = api.value(m, Request::TeamSessions).await?;
     let share = |s: &Value| {
         let field = |key: &str| printable(&text_field(s, key));
         TeamShare {
@@ -682,7 +539,7 @@ pub(crate) async fn shared_with_me(
     Ok(list.as_array().into_iter().flatten().map(share).collect())
 }
 
-/// A change to a team asked for in the interface. The caller has checked that a person asks.
+/// A change to a team asked for in the interface. The service checks that a person asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Create(String),
@@ -698,31 +555,31 @@ pub(crate) async fn change(
     m: &Messages,
     change: Change,
 ) -> Result<(Option<String>, Option<String>), Failure> {
-    let api = Api::new(paths, m)?;
+    let mut api = Api::new(paths, m, None).await?;
     match change {
         Change::Create(name) => {
-            create_team(&api, paths, m, &name).await?;
+            api.value(m, Request::TeamCreate { name }).await?;
             Ok((None, None))
         }
         Change::Join(code) => {
-            let joined = join_team(&api, paths, m, &code).await?;
+            let joined = api.value(m, Request::TeamJoin { invite: code }).await?;
             let name = printable(&text_field(&joined, "team_name"));
             Ok((Some(m.fmt("team.joined", &[("team", &name)])), None))
         }
         Change::Invite(login) => {
-            let team = api.team(m, None).await?;
-            let (_, link) = create_invite(&api, m, &team, login.as_deref(), None).await?;
+            let team = api.find(m, None, None).await?.id;
+            let (_, link) = create_invite(&mut api, m, team, login, None).await?;
             Ok((None, Some(printable(&link))))
         }
         Change::Use(id) => {
-            remember(paths, m, &api.account, &id)?;
+            api.ask(m, "", Request::TeamUse { team: id }).await?;
             Ok((None, None))
         }
     }
 }
 
 async fn invite(
-    api: &Api,
+    api: &mut Api,
     m: &Messages,
     login: Option<String>,
     open: bool,
@@ -743,11 +600,11 @@ async fn invite(
             )
         })?),
     };
-    let team = api.team(m, team.as_deref()).await?;
-    let (created, link) = create_invite(api, m, &team, login.as_deref(), expires_in_secs).await?;
+    let found = api.find(m, team.as_deref(), None).await?;
+    let (created, link) = create_invite(api, m, found.id, login.clone(), expires_in_secs).await?;
     let code = text_field(&created, "code");
     if json {
-        let mut out = created.clone();
+        let mut out = created;
         out["link"] = Value::String(link);
         return print_json(&out, m);
     }
@@ -757,7 +614,7 @@ async fn invite(
     );
     let args = [
         ("to", to),
-        ("team", printable(&text_field(&team, "name"))),
+        ("team", printable(&text_field(&found.team, "name"))),
         ("expires", printable(&text_field(&created, "expires_at"))),
         ("code", code),
         ("link", link),
@@ -786,21 +643,13 @@ fn confirm(m: &Messages, yes: bool, prompt: &str) -> Outcome {
     }
 }
 
-fn remember(paths: &StatePaths, m: &Messages, current: &Account, team: &str) -> Outcome {
-    let updated = Account {
-        team: Some(team.to_owned()),
-        ..current.clone()
-    };
-    account::save(paths, &updated).map_err(|e| unexpected(m, e))
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
-    fn durations_and_invite_links() {
+    fn durations() {
         assert_eq!(duration_secs("24h"), Some(86_400));
         assert_eq!(duration_secs("7d"), Some(604_800));
         assert_eq!(duration_secs("90s"), Some(90));
@@ -809,10 +658,5 @@ mod tests {
         assert_eq!(duration_secs("5w"), None);
         assert_eq!(duration_secs("5ö"), None);
         assert_eq!(duration_secs(""), None);
-        assert_eq!(
-            invite_code("https://app.weavr.dev/join/wvi_ab12/"),
-            "wvi_ab12"
-        );
-        assert_eq!(invite_code(" wvi_ab12 "), "wvi_ab12");
     }
 }

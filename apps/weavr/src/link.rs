@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use weavr_protocol::remote::{CloseCode, MAX_FRAME, SUBPROTOCOL};
 
 use crate::account::{self, Account};
+use crate::credentials;
 use crate::ipc::LinkState;
 use crate::paths::StatePaths;
 use crate::remote_access::access::is_stream_id;
@@ -113,7 +114,7 @@ impl Link {
             set(&self.state, LinkState::Local);
             return;
         };
-        let Some(credential) = account::credential(&account) else {
+        let Some(credential) = credentials::credential(&account) else {
             set(&self.state, LinkState::CredentialMissing);
             return;
         };

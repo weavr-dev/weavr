@@ -43,6 +43,7 @@
 //! # }
 //! ```
 
+mod account;
 mod attach;
 mod connection;
 pub mod frame;
@@ -52,13 +53,15 @@ mod platform;
 mod start;
 pub mod transport;
 
+pub use account::{Account, account_file, load_account};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
 pub use connection::{
     BUILD, ConnectError, Connection, connect, other_build, read_control, send_control, shutdown,
 };
 pub use messages::{
-    DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RemoteBrowser, RemoteConnected,
-    RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat, WorkspaceView,
+    DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser,
+    RemoteConnected, RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat,
+    WorkspaceView,
 };
 pub use paths::StatePaths;
 pub use start::connect_or_start;

@@ -1,0 +1,77 @@
+//! Which requests only a person may make (OQ-19, WR-SEC-08): what changes a team, an account, a
+//! device or a share, and what lets something out of this computer. A program started from a
+//! session is refused, whichever surface it uses, or none.
+
+use crate::ipc::Request;
+
+/// Every request is named, so that a new one is not forgotten here. When in doubt, it is a
+/// person's.
+pub(super) fn only(request: &Request) -> bool {
+    match request {
+        Request::Grant { .. }
+        | Request::Revoke { .. }
+        | Request::RevokeSession { .. }
+        | Request::PersonCheck
+        | Request::Describe { .. }
+        | Request::InboxAccept { .. }
+        | Request::InboxDecline { .. }
+        | Request::InboxRelease { .. }
+        | Request::InboxDiscard { .. }
+        | Request::RemoteSet { on: true }
+        | Request::RemotePair
+        | Request::LoginStart { .. }
+        | Request::LoginWait { .. }
+        | Request::Logout
+        | Request::DeviceRename { .. }
+        | Request::DeviceRemove { .. }
+        | Request::TeamCreate { .. }
+        | Request::TeamUse { .. }
+        | Request::TeamJoin { .. }
+        | Request::TeamInvite { .. }
+        | Request::TeamUninvite { .. }
+        | Request::TeamRole { .. }
+        | Request::TeamRemove { .. }
+        | Request::TeamLeave { .. }
+        | Request::TeamTransfer { .. }
+        | Request::TeamRename { .. }
+        | Request::TeamDelete { .. } => true,
+        Request::LinkStatus
+        | Request::ReloadAccount
+        | Request::Shutdown { .. }
+        | Request::Hello { .. }
+        | Request::ListSessions
+        | Request::Resolve { .. }
+        | Request::StartSession { .. }
+        | Request::Terminate { .. }
+        | Request::Rename { .. }
+        | Request::Attach { .. }
+        | Request::Resize { .. }
+        | Request::StopDaemon
+        | Request::OpenWorkspace { .. }
+        | Request::ListWorkspaces
+        | Request::RenameWorkspace { .. }
+        | Request::ForgetWorkspace { .. }
+        | Request::SaveLayout { .. }
+        | Request::MayAsk
+        | Request::AgentStages
+        | Request::OpenQuestions
+        | Request::AskRemote { .. }
+        | Request::Conversation { .. }
+        | Request::Conversations
+        | Request::CancelRequest { .. }
+        | Request::Inbox
+        | Request::InboxShow { .. }
+        | Request::RemoteStatus {}
+        | Request::RemoteSet { on: false }
+        | Request::RemoteForget { .. }
+        | Request::AccountCheck
+        | Request::Devices
+        | Request::DeviceFind { .. }
+        | Request::Teams
+        | Request::TeamFind { .. }
+        | Request::TeamMembers { .. }
+        | Request::TeamInvites { .. }
+        | Request::TeamSessions
+        | Request::Grants => false,
+    }
+}

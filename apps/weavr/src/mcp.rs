@@ -86,7 +86,7 @@ async fn ask_teammate(
     question: &str,
     wait: u64,
 ) -> Value {
-    let session = match crate::inbox::shared_session(paths, m, target).await {
+    let session = match crate::inbox::shared_session(conn, paths, m, target).await {
         Ok(s) => s,
         Err(f) => return tool_result(json!({"error": f.message}), true),
     };

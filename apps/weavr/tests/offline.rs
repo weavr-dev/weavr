@@ -62,7 +62,7 @@ fn ac2_local_core_crates_have_no_network_dependencies() {
 }
 
 /// The only modules of the `weavr` tool that may use network crates (account and relay link).
-const NETWORK_MODULES: &[&str] = &["remote.rs", "link.rs"];
+const NETWORK_MODULES: &[&str] = &["relay.rs", "link.rs"];
 
 #[test]
 fn network_code_lives_only_in_the_account_modules() {

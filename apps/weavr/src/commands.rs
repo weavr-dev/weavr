@@ -14,7 +14,7 @@ use crate::login;
 use crate::messages::Messages;
 use crate::output::{SessionJson, iso8601_utc, sessions_table};
 use crate::paths::StatePaths;
-use crate::remote::{Remote, RemoteError};
+use crate::remote::RemoteError;
 use crate::{
     AgentsAction, Cli, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
     WorkspaceAction,
@@ -110,7 +110,7 @@ pub(crate) fn unexpected(m: &Messages, detail: impl std::fmt::Display) -> Failur
     )
 }
 
-fn connect_failure(m: &Messages, paths: &StatePaths, e: ConnectError) -> Failure {
+pub(crate) fn connect_failure(m: &Messages, paths: &StatePaths, e: ConnectError) -> Failure {
     match e {
         ConnectError::Incompatible { daemon_version } => failure(
             EXIT_UNEXPECTED,
@@ -134,14 +134,16 @@ pub(crate) async fn call(
     match conn.call(request).await {
         // The service could not read the request, so it was started by a `weavr` from before
         // that request existed: an update leaves the running service, and its sessions, alone.
-        Ok(Response::Error { code }) if code == "invalid_request" => {
+        Ok(Response::Error { code })
+            if matches!(code.as_str(), "invalid_request" | "unsupported_request") =>
+        {
             Err(failure(EXIT_UNEXPECTED, m.get("error.older_service")))
         }
         reply => reply.map_err(|e| unexpected(m, e)),
     }
 }
 
-fn print_lost_notice(conn: &Connection, m: &Messages) {
+pub(crate) fn print_lost_notice(conn: &Connection, m: &Messages) {
     if !conn.lost.is_empty() {
         let aliases: Vec<&str> = conn.lost.iter().map(|s| s.alias.as_str()).collect();
         eprintln!(
@@ -231,9 +233,9 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
     {
         return daemon_stop(&paths, m, yes).await;
     }
-    // Team commands talk to the relay only; they need no local service.
     let command = match command {
-        Command::Teams { json } => return crate::team::list(&paths, m, json).await,
+        // Without an account these say so and start nothing.
+        Command::Teams { json } => return crate::team::list(&paths, m, json, program).await,
         Command::Team { action } => return crate::team::run(&paths, m, action, program).await,
         Command::Skill { action, json } => return crate::skill::run(m, action, json),
         other => other,
@@ -320,16 +322,14 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         },
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
-        Command::Login { server, name, dev } => {
-            log_in(&mut conn, &paths, m, server, name, dev).await
-        }
+        Command::Login { server, name, dev } => log_in(&paths, m, server, name, dev).await,
         Command::Logout => logout(&mut conn, &paths, m).await,
-        Command::Whoami => whoami(&paths, m).await,
-        Command::Devices { action: None, json } => devices_list(&paths, m, json).await,
+        Command::Whoami => whoami(&mut conn, &paths, m).await,
+        Command::Devices { action: None, json } => devices_list(&mut conn, &paths, m, json).await,
         Command::Devices {
             action: Some(DevicesAction::Rename { device, name }),
             ..
-        } => devices_rename(&paths, m, &device, &name).await,
+        } => devices_rename(&mut conn, &paths, m, &device, &name).await,
         Command::Devices {
             action: Some(DevicesAction::Remove { device, yes }),
             ..
@@ -361,7 +361,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             };
             crate::access::grant(&mut conn, &paths, m, wanted).await
         }
-        Command::Grants { json } => crate::access::list(&paths, m, json).await,
+        Command::Grants { json } => crate::access::list(&mut conn, &paths, m, json).await,
         Command::Revoke {
             targets,
             workspace,
@@ -855,15 +855,82 @@ async fn workspace_list(conn: &mut Connection, m: &Messages, json: bool) -> Outc
 
 // --- account and relay (identity-1, relay-1) ---
 
-/// The logged-in account and its credential; a usage error that names `weavr login` otherwise
+/// The logged-in account; a usage error that names `weavr login` without one
 /// (`identity-1` §3.3).
-pub(crate) fn logged_in(paths: &StatePaths, m: &Messages) -> Result<(Account, String), Failure> {
-    let Some(account) = account::load(paths) else {
-        return Err(failure(EXIT_USAGE, m.get("error.login_needed")));
+pub(crate) fn account_here(paths: &StatePaths, m: &Messages) -> Result<Account, Failure> {
+    account::load(paths).ok_or_else(|| failure(EXIT_USAGE, m.get("error.login_needed")))
+}
+
+/// The same, where the service also has to be able to use it: said before the person is asked
+/// anything. The service checks it again.
+pub(crate) async fn logged_in(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+) -> Result<Account, Failure> {
+    let account = account_here(paths, m)?;
+    match call(conn, m, Request::LinkStatus).await? {
+        Response::Link {
+            state: ipc::LinkState::CredentialMissing,
+        } => Err(failure(EXIT_USAGE, m.get("error.credential_missing"))),
+        _ => Ok(account),
+    }
+}
+
+/// A refusal about the account, its devices or its teams, as this surface says it. `relay` words
+/// what the relay said, `about` is what the person named.
+pub(crate) fn account_failure(
+    m: &Messages,
+    server: &str,
+    about: &str,
+    relay: fn(&Messages, &str, RemoteError) -> Failure,
+    reply: Response,
+) -> Failure {
+    let code = match reply {
+        Response::RelayRefused { error } => return relay(m, server, error),
+        Response::Error { code } => code,
+        other => return unexpected(m, format!("{other:?}")),
     };
-    match account::credential(&account) {
-        Some(credential) => Ok((account, credential)),
-        None => Err(failure(EXIT_USAGE, m.get("error.credential_missing"))),
+    let about = printable(about);
+    let (exit, key, args) = match code.as_str() {
+        "refused_from_session" => (EXIT_REFUSED, "error.refused_from_session", None),
+        "caller_unverified" => (EXIT_REFUSED, "error.caller_unverified", None),
+        "not_logged_in" => (EXIT_USAGE, "error.login_needed", None),
+        "credential_missing" => (EXIT_USAGE, "error.credential_missing", None),
+        "server_unsupported" => (
+            EXIT_USAGE,
+            "error.server_unsupported",
+            Some(("server", server)),
+        ),
+        "no_team" => (EXIT_USAGE, "error.no_team", None),
+        "team_choose" => (EXIT_USAGE, "error.team_choose", None),
+        "team_unknown" => (
+            EXIT_UNREACHABLE,
+            "error.team_unknown",
+            Some(("team", about.as_str())),
+        ),
+        "team_ambiguous" => (
+            EXIT_USAGE,
+            "error.team_ambiguous",
+            Some(("team", about.as_str())),
+        ),
+        "invalid_role" => (EXIT_USAGE, "error.team_role", None),
+        "device_not_found" => (
+            EXIT_UNREACHABLE,
+            "error.device_not_found",
+            Some(("device", about.as_str())),
+        ),
+        "device_ambiguous" => (
+            EXIT_USAGE,
+            "error.device_ambiguous",
+            Some(("device", about.as_str())),
+        ),
+        "login_expired" => (EXIT_TIMED_OUT, "error.login_expired", None),
+        _ => return unexpected(m, code),
+    };
+    match args {
+        Some(arg) => failure(exit, m.fmt(key, &[arg])),
+        None => failure(exit, m.get(key)),
     }
 }
 
@@ -928,28 +995,24 @@ pub(crate) fn text_field(value: &serde_json::Value, key: &str) -> String {
 }
 
 async fn log_in(
-    conn: &mut Connection,
     paths: &StatePaths,
     m: &Messages,
     server: Option<String>,
     name: Option<String>,
     dev: Option<String>,
 ) -> Outcome {
-    if let Some(existing) = account::load(paths) {
-        if account::credential(&existing).is_some() {
-            let args = [
-                ("login", existing.login.as_str()),
-                ("server", existing.server.as_str()),
-            ];
-            println!("{}", m.fmt("login.already", &args));
-            return Ok(());
-        }
-        // The credential is gone from the secure store: this login replaces the stale account.
-        account::forget(paths);
-    }
     let server = server.unwrap_or_else(login::default_server);
     let name = name.unwrap_or_else(login::computer_name);
-    let pending = login::begin(m, server, name, dev.as_deref()).await?;
+    let start = login::begin(paths, m, server, name, dev.as_deref()).await?;
+    let Some(pending) = start else {
+        let existing = account_here(paths, m)?;
+        let args = [
+            ("login", existing.login.as_str()),
+            ("server", existing.server.as_str()),
+        ];
+        println!("{}", m.fmt("login.already", &args));
+        return Ok(());
+    };
     if dev.is_none() {
         let (url, code) = (
             printable(&pending.start.verification_uri),
@@ -972,19 +1035,23 @@ async fn log_in(
         ("name", new.device_name.as_str()),
     ];
     println!("{}", m.fmt("login.done", &args));
-    call(conn, m, Request::ReloadAccount).await.map(|_| ())
+    Ok(())
 }
 
-/// Forgets the account here and tells the service to drop its link.
-async fn forget_here(
+/// Asks the service about the account or its devices; `about` is the device a person named.
+async fn account_call(
     conn: &mut Connection,
-    paths: &StatePaths,
     m: &Messages,
-    current: &Account,
-) -> Outcome {
-    account::delete_credential(current);
-    account::forget(paths);
-    call(conn, m, Request::ReloadAccount).await.map(|_| ())
+    server: &str,
+    about: &str,
+    request: Request,
+) -> Result<Response, Failure> {
+    match call(conn, m, request).await? {
+        reply @ (Response::Error { .. } | Response::RelayRefused { .. }) => {
+            Err(account_failure(m, server, about, remote_failure, reply))
+        }
+        reply => Ok(reply),
+    }
 }
 
 async fn logout(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Outcome {
@@ -992,27 +1059,20 @@ async fn logout(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Outc
         println!("{}", m.get("whoami.local"));
         return Ok(());
     };
-    if let Some(credential) = account::credential(&current) {
-        match Remote::new(&current.server).logout(&credential).await {
-            Ok(()) | Err(RemoteError::Unauthorized) => {}
-            Err(e) => eprintln!("{}", remote_failure(m, &current.server, e).message),
-        }
+    let reply = account_call(conn, m, &current.server, "", Request::Logout).await?;
+    if let Response::LoggedOut { relay: Some(e) } = reply {
+        eprintln!("{}", remote_failure(m, &current.server, e).message);
     }
-    forget_here(conn, paths, m, &current).await?;
     println!("{}", m.get("login.logged_out"));
     Ok(())
 }
 
-async fn whoami(paths: &StatePaths, m: &Messages) -> Outcome {
-    if account::load(paths).is_none() {
+async fn whoami(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Outcome {
+    let Some(current) = account::load(paths) else {
         println!("{}", m.get("whoami.local"));
         return Ok(());
-    }
-    let (current, credential) = logged_in(paths, m)?;
-    Remote::new(&current.server)
-        .me(&credential)
-        .await
-        .map_err(|e| remote_failure(m, &current.server, e))?;
+    };
+    account_call(conn, m, &current.server, "", Request::AccountCheck).await?;
     let args = [
         ("login", current.login.as_str()),
         ("name", current.device_name.as_str()),
@@ -1022,29 +1082,22 @@ async fn whoami(paths: &StatePaths, m: &Messages) -> Outcome {
     Ok(())
 }
 
-async fn device_list(
+async fn devices_list(
+    conn: &mut Connection,
     paths: &StatePaths,
     m: &Messages,
-) -> Result<(Account, String, Vec<serde_json::Value>), Failure> {
-    let (current, credential) = logged_in(paths, m)?;
-    let list = Remote::new(&current.server)
-        .devices(&credential)
-        .await
-        .map_err(|e| remote_failure(m, &current.server, e))?;
-    Ok((current, credential, list))
-}
-
-async fn devices_list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
-    let (_, _, list) = device_list(paths, m).await?;
+    json: bool,
+) -> Outcome {
+    let server = account_here(paths, m)?.server;
+    let reply = account_call(conn, m, &server, "", Request::Devices).await?;
+    let Response::Json { value: list } = reply else {
+        return Err(unexpected(m, format!("{reply:?}")));
+    };
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&list).map_err(|e| unexpected(m, e))?
-        );
-        return Ok(());
+        return print_json(&list, m);
     }
     println!("{}", m.get("devices.header"));
-    for d in &list {
+    for d in list.as_array().into_iter().flatten() {
         let state = if d.get("connected").and_then(serde_json::Value::as_bool) == Some(true) {
             m.get("devices.connected")
         } else {
@@ -1069,29 +1122,19 @@ async fn devices_list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
     Ok(())
 }
 
-/// The device named or identified by `wanted` (case-insensitive name, or id).
-fn find_device<'a>(
-    list: &'a [serde_json::Value],
+/// The id and name of the device named or identified by `wanted`.
+async fn device(
+    conn: &mut Connection,
     m: &Messages,
+    server: &str,
     wanted: &str,
-) -> Result<&'a serde_json::Value, Failure> {
-    let matches: Vec<&serde_json::Value> = list
-        .iter()
-        .filter(|d| {
-            text_field(d, "id") == wanted
-                || text_field(d, "name").to_lowercase() == wanted.to_lowercase()
-        })
-        .collect();
-    match matches.as_slice() {
-        [one] => Ok(one),
-        [] => Err(failure(
-            EXIT_UNREACHABLE,
-            m.fmt("error.device_not_found", &[("device", wanted)]),
-        )),
-        _ => Err(failure(
-            EXIT_USAGE,
-            m.fmt("error.device_ambiguous", &[("device", wanted)]),
-        )),
+) -> Result<(String, String), Failure> {
+    let request = Request::DeviceFind {
+        device: wanted.to_owned(),
+    };
+    match account_call(conn, m, server, wanted, request).await? {
+        Response::Json { value } => Ok((text_field(&value, "id"), text_field(&value, "name"))),
+        other => Err(unexpected(m, format!("{other:?}"))),
     }
 }
 
@@ -1128,20 +1171,20 @@ async fn describe(conn: &mut Connection, m: &Messages, target: &str, text: &str)
     }
 }
 
-async fn devices_rename(paths: &StatePaths, m: &Messages, wanted: &str, name: &str) -> Outcome {
-    let (current, credential, list) = device_list(paths, m).await?;
-    let id = text_field(find_device(&list, m, wanted)?, "id");
-    Remote::new(&current.server)
-        .rename(&credential, &id, name)
-        .await
-        .map_err(|e| remote_failure(m, &current.server, e))?;
-    if id == current.device_id {
-        let renamed = Account {
-            device_name: name.to_owned(),
-            ..current.clone()
-        };
-        account::save(paths, &renamed).map_err(|e| unexpected(m, e))?;
-    }
+async fn devices_rename(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    wanted: &str,
+    name: &str,
+) -> Outcome {
+    let server = account_here(paths, m)?.server;
+    let (id, _) = device(conn, m, &server, wanted).await?;
+    let request = Request::DeviceRename {
+        device: id,
+        name: name.to_owned(),
+    };
+    account_call(conn, m, &server, wanted, request).await?;
     println!("{}", m.fmt("devices.renamed", &[("name", name)]));
     Ok(())
 }
@@ -1153,9 +1196,8 @@ async fn devices_remove(
     wanted: &str,
     yes: bool,
 ) -> Outcome {
-    let (current, credential, list) = device_list(paths, m).await?;
-    let device = find_device(&list, m, wanted)?;
-    let (id, name) = (text_field(device, "id"), text_field(device, "name"));
+    let server = account_here(paths, m)?.server;
+    let (id, name) = device(conn, m, &server, wanted).await?;
     if !yes {
         if !interactive() {
             return Err(failure(
@@ -1167,13 +1209,14 @@ async fn devices_remove(
             return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
         }
     }
-    Remote::new(&current.server)
-        .remove(&credential, &id)
-        .await
-        .map_err(|e| remote_failure(m, &current.server, e))?;
-    if id == current.device_id {
-        forget_here(conn, paths, m, &current).await?;
-    }
+    account_call(
+        conn,
+        m,
+        &server,
+        wanted,
+        Request::DeviceRemove { device: id },
+    )
+    .await?;
     println!("{}", m.fmt("devices.removed", &[("name", &name)]));
     Ok(())
 }

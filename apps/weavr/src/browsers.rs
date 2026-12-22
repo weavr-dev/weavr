@@ -72,6 +72,7 @@ pub(crate) fn reply_failure(m: &Messages, paths: &StatePaths, reply: Response) -
         "caller_unverified" => (EXIT_REFUSED, "error.caller_unverified"),
         "invalid_request" => (EXIT_UNEXPECTED, "error.older_service"),
         "not_logged_in" => (EXIT_USAGE, "error.login_needed"),
+        "credential_missing" => (EXIT_USAGE, "error.credential_missing"),
         "remote_off" => (EXIT_USAGE, "error.remote_off"),
         "remote_on_failed" => (EXIT_UNEXPECTED, "error.remote_on_failed"),
         _ => return unexpected(m, code),
@@ -182,7 +183,7 @@ pub(crate) async fn set(
     account_needed(paths, m)?;
     if on {
         // Without the credential no browser could reach this computer.
-        logged_in(paths, m)?;
+        logged_in(conn, paths, m).await?;
     }
     if on {
         change(conn, paths, m, Request::RemoteSet { on }).await?;
@@ -257,7 +258,7 @@ fn settings_file(paths: &StatePaths) -> String {
 
 /// `weavr remote pair`: says what it allows, shows a code and waits for the browser.
 pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Outcome {
-    let (account, _) = logged_in(paths, m)?;
+    let account = logged_in(conn, paths, m).await?;
     // Refused from inside a session before anything is asked or shown.
     match call(conn, m, Request::PersonCheck).await? {
         Response::Json { .. } => {}

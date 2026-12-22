@@ -12,7 +12,9 @@ use weavr_session::{
 };
 
 use super::{DaemonHandler, to_relay};
-use crate::account::{self, Account};
+use crate::account::Account;
+use crate::credentials;
+use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
@@ -70,7 +72,7 @@ impl DaemonHandler {
 
     /// The account that left this computer takes the key for its browsers along.
     pub(super) fn drop_key(&self, left: Option<Account>) {
-        self.remote.drop_key(left, account::delete_remote_key);
+        self.remote.drop_key(left, credentials::delete_remote_key);
     }
 
     pub(super) fn remote_status(&self) -> Response {
@@ -92,10 +94,10 @@ impl DaemonHandler {
     }
 
     pub(super) fn remote_set(&self, on: bool) -> Response {
-        if on && account::load(&self.paths).is_none() {
-            return error("not_logged_in");
-        }
         if on {
+            if let Err(refused) = Desk::open(&self.paths) {
+                return refused;
+            }
             let turned = self.remote.set_on(true).map(|()| Response::Saved);
             return saved(turned, "remote_on_failed");
         }
@@ -116,6 +118,10 @@ impl DaemonHandler {
     }
 
     pub(super) fn remote_pair(&self) -> Response {
+        // Without the credential no browser could reach this computer.
+        if let Err(refused) = Desk::open(&self.paths) {
+            return refused;
+        }
         if !self.remote.is_on() {
             return error("remote_off");
         }
@@ -166,8 +172,8 @@ async fn join(
     let (access, account) = (Arc::clone(ticket.access()), ticket.account().clone());
     let address = link::remote_url(&account.server, stream_id)?;
     let kept = tokio::task::spawn_blocking(move || {
-        let credential = account::credential(&account)?;
-        let key = access.key(&account, account::remote_key);
+        let credential = credentials::credential(&account)?;
+        let key = access.key(&account, credentials::remote_key);
         Some(key.map(|key| (credential, key)))
     });
     let (credential, key) = match kept.await.ok()?? {

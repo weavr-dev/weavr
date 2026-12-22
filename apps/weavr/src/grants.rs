@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 use weavr_policy::{ApprovalMode, Capability, Length, Scope};
 
 use crate::account;
-use crate::ipc::{Caller, Response};
+use crate::credentials;
+use crate::ipc::{Caller, RelayError, Response};
 use crate::paths::StatePaths;
-use crate::remote::{Method, Remote, RemoteError};
+use crate::relay::{Method, Relay};
 
 /// Why the caller may not change grants or pass gates.
 pub fn person_check(caller: Caller, session_pids: &[u32]) -> Result<(), &'static str> {
@@ -210,23 +211,22 @@ fn change_copy(paths: &StatePaths, change: impl FnOnce(&mut Vec<Held>)) {
     }
 }
 
-fn remote_error(e: RemoteError) -> Response {
+fn relay_error(e: RelayError) -> Response {
     let code = match e {
-        RemoteError::Unauthorized => "server:unauthenticated".to_owned(),
-        RemoteError::Unreachable(_) => "server:unreachable".to_owned(),
-        RemoteError::Failed(_, code) => format!("server:{code}"),
+        RelayError::Unauthorized => "server:unauthenticated".to_owned(),
+        RelayError::Unreachable(_) => "server:unreachable".to_owned(),
+        RelayError::Failed(_, code) => format!("server:{code}"),
     };
     Response::Error { code }
 }
 
 /// The logged-in account's relay and credential.
-fn relay(paths: &StatePaths) -> Result<(Remote, String), Response> {
-    let not_logged_in = || Response::Error {
-        code: "not_logged_in".into(),
-    };
-    let current = account::load(paths).ok_or_else(not_logged_in)?;
-    let credential = account::credential(&current).ok_or_else(not_logged_in)?;
-    Ok((Remote::new(&current.server), credential))
+fn relay(paths: &StatePaths) -> Result<(Relay, String), Response> {
+    let refusal = |code: &str| Response::Error { code: code.into() };
+    let current = account::load(paths).ok_or_else(|| refusal("not_logged_in"))?;
+    let credential =
+        credentials::credential(&current).ok_or_else(|| refusal("credential_missing"))?;
+    Ok((Relay::new(&current.server), credential))
 }
 
 /// What the owner confirmed.
@@ -321,12 +321,12 @@ pub fn create(paths: &StatePaths, runtime: &tokio::runtime::Handle, g: &NewGrant
     let mut grant = match runtime.block_on(reply) {
         Ok(grant) => grant,
         // The body could not be read there: a relay that does not know this kind of grant.
-        Err(RemoteError::Failed(422, _)) => {
+        Err(RelayError::Failed(422, _)) => {
             return Response::Error {
                 code: "server:unsupported".into(),
             };
         }
-        Err(e) => return remote_error(e),
+        Err(e) => return relay_error(e),
     };
     let held = g.held(&grant);
     // What was said last holds: an earlier grant for the same people and place that allows
@@ -386,10 +386,10 @@ pub fn revoke(
         }
         Err(e) => {
             // It ended there already (its time, the team's policy): not in force here either.
-            if matches!(&e, RemoteError::Failed(404, code) if code == "not_found") {
+            if matches!(&e, RelayError::Failed(404, code) if code == "not_found") {
                 keep(paths, |g| g.id != grant_id);
             }
-            remote_error(e)
+            relay_error(e)
         }
     }
 }
@@ -412,7 +412,7 @@ pub fn revoke_session(
             );
             Response::Json { value: Value::Null }
         }
-        Err(e) => remote_error(e),
+        Err(e) => relay_error(e),
     }
 }
 

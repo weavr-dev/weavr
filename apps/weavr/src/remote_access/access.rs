@@ -614,6 +614,7 @@ pub(crate) mod tests {
 
     use super::super::testing::ACCOUNT;
     use super::*;
+    use crate::credentials;
 
     pub const DEVICE: &str = "dev_1112131415161718191a1b1c";
 
@@ -638,7 +639,7 @@ pub(crate) mod tests {
     pub fn home_with(limits: RemoteLimits) -> Home {
         let dir = tempfile::tempdir().unwrap();
         let paths = StatePaths::at(&dir.path().join("weavr"));
-        account::save(&paths, &account()).unwrap();
+        credentials::save(&paths, &account()).unwrap();
         let sizes = Arc::new(SizeHub::default());
         let access = RemoteAccess::new(paths.clone(), limits, sizes);
         access.set_on(true).unwrap();
@@ -860,14 +861,14 @@ pub(crate) mod tests {
             match case {
                 0 => {
                     let test = h.paths.root.join("credential.test");
-                    account::forget_in(&h.paths, Some(test));
+                    credentials::forget_in(&h.paths, Some(test));
                     // A stream's last use is written after the file was deleted.
                     assert!(stream.proved(&[1; 32]));
                     assert!(h.saved());
                     assert_eq!(h.access.account_changed(), Some(account()));
                 }
                 1 => {
-                    account::save(&h.paths, &other).unwrap();
+                    credentials::save(&h.paths, &other).unwrap();
                     assert_eq!(h.access.account_changed(), Some(account()));
                 }
                 _ => assert_eq!(h.access.removed(), Some(account())),
@@ -919,7 +920,7 @@ pub(crate) mod tests {
             };
             // Another process logs out and in again; the service has not heard of it and
             // stops before it does.
-            account::save(&h.paths, &next).unwrap();
+            credentials::save(&h.paths, &next).unwrap();
             assert!(h.stream([1; 32]).access().is_on());
             assert!(h.saved());
             let access = started();
@@ -940,7 +941,7 @@ pub(crate) mod tests {
             team: Some("ekip".into()),
             ..account()
         };
-        account::save(&h.paths, &team).unwrap();
+        credentials::save(&h.paths, &team).unwrap();
         assert_eq!(h.access.account_changed(), None);
         assert!(stream.gate().allows(Capability::Control));
         assert!(h.access.is_on() && h.saved());

@@ -15,7 +15,7 @@ use crate::paths::StatePaths;
 use crate::sizes::{Seat, SizeHub};
 pub use weavr_client::{
     AttachError, AttachEvent, AttachReader, AttachWriter, Attached, BUILD, ConnectError,
-    Connection, DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RemoteBrowser,
+    Connection, DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser,
     RemoteConnected, RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat,
     WorkspaceView, connect, frame, messages, other_build, read_control, send_control, shutdown,
 };

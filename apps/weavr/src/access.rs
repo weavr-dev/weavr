@@ -1,6 +1,6 @@
 //! `weavr grant`, `weavr grants`, `weavr revoke` (`policy-1` §8). Making and taking back grants
 //! goes through the local service, which owns the sessions and checks that a person asks
-//! (OQ-19); listing reads the relay directly.
+//! (OQ-19), and asks the relay for the lists.
 
 use std::path::PathBuf;
 
@@ -8,14 +8,14 @@ use serde_json::Value;
 use weavr_policy::{ApprovalMode, Capability, Scope};
 
 use crate::commands::{
-    EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, call, confirmed,
-    failure, interactive, logged_in, print_json, printable, remote_failure, text_field, unexpected,
+    EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
+    account_here, call, confirmed, failure, interactive, logged_in, print_json, printable,
+    remote_failure, text_field, unexpected,
 };
 use crate::grants::local_copy;
 use crate::ipc::{Connection, Request, Response, ShareWhat};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
-use crate::remote::{Method, Remote};
 
 /// Default grant length when none is given (`policy-1` §5).
 const DEFAULT_SECS: i64 = 3600;
@@ -65,8 +65,9 @@ pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Fa
     let (exit, key) = match code.as_str() {
         "refused_from_session" => (EXIT_REFUSED, "error.refused_from_session"),
         "caller_unverified" => (EXIT_REFUSED, "error.caller_unverified"),
-        "invalid_request" => (EXIT_UNEXPECTED, "error.older_service"),
+        "invalid_request" | "unsupported_request" => (EXIT_UNEXPECTED, "error.older_service"),
         "not_logged_in" => (EXIT_USAGE, "error.login_needed"),
+        "credential_missing" => (EXIT_USAGE, "error.credential_missing"),
         "server:not_teammate" => (EXIT_REFUSED, "error.grant_not_teammate"),
         "server:team_required" => (EXIT_USAGE, "error.grant_team_required"),
         "server:capability_unavailable" => (EXIT_REFUSED, "error.grant_unavailable"),
@@ -147,7 +148,7 @@ pub(crate) fn consequences(
 }
 
 pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: Wanted) -> Outcome {
-    logged_in(paths, m)?;
+    logged_in(conn, paths, m).await?;
     let capabilities = wanted_capabilities(m, &w)?;
     let duration_secs = match w.duration.as_deref() {
         None => Some(DEFAULT_SECS),
@@ -287,19 +288,43 @@ fn place(m: &Messages, grant: &Value) -> String {
     }
 }
 
-async fn fetch(paths: &StatePaths, m: &Messages) -> Result<Value, Failure> {
-    let (current, credential) = logged_in(paths, m)?;
-    match Remote::new(&current.server)
-        .api(Method::GET, "/api/grants", &credential, Value::Null)
-        .await
-    {
-        Ok(v) => Ok(v),
-        Err(crate::remote::RemoteError::Failed(404, _)) => Err(failure(
-            EXIT_USAGE,
-            m.fmt("error.server_unsupported", &[("server", &current.server)]),
-        )),
-        Err(e) => Err(remote_failure(m, &current.server, e)),
+async fn fetch(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Result<Value, Failure> {
+    let server = account_here(paths, m)?.server;
+    match call(conn, m, Request::Grants).await? {
+        Response::Json { value } => Ok(value),
+        other => Err(account_failure(m, &server, "", remote_failure, other)),
     }
+}
+
+/// The grants this computer's account gave, to find the one a person names. A service from
+/// before it could list them still takes them back by id; the copy it keeps has this
+/// computer's own.
+async fn given(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+) -> Result<Vec<Value>, Failure> {
+    let device = account_here(paths, m)?.device_name;
+    let asked = conn.call(Request::Grants).await;
+    if let Ok(Response::Error { code }) = &asked
+        && code == "invalid_request"
+    {
+        let listed = local_copy(paths).into_iter().map(|held| {
+            let kind = held.scope().map(|s| match s {
+                Scope::Session(_) => "session",
+                Scope::Workspace(_) => "workspace",
+                Scope::Device => "device",
+            });
+            serde_json::json!({
+                "id": held.id, "grantee": held.grantee, "team": held.team,
+                "scope": {"kind": kind}, "session_id": held.session_id,
+                "session_alias": held.session_alias, "owner_device": device,
+            })
+        });
+        return Ok(listed.collect());
+    }
+    let grants = fetch(conn, paths, m).await?;
+    Ok(grants["given"].as_array().cloned().unwrap_or_default())
 }
 
 fn caps_of(m: &Messages, grant: &Value) -> String {
@@ -313,8 +338,8 @@ fn caps_of(m: &Messages, grant: &Value) -> String {
         .join(", ")
 }
 
-pub async fn list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
-    let grants = fetch(paths, m).await?;
+pub async fn list(conn: &mut Connection, paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
+    let grants = fetch(conn, paths, m).await?;
     if json {
         return print_json(&grants, m);
     }
@@ -434,8 +459,7 @@ pub async fn revoke(
                 };
             }
             (false, [who, session], None) => {
-                let grants = fetch(paths, m).await?;
-                let given = grants["given"].as_array().cloned().unwrap_or_default();
+                let given = given(conn, paths, m).await?;
                 let named = |g: &&Value| {
                     is_for(g["grantee"].as_str(), who)
                         && g["session_id"].is_string()
@@ -447,8 +471,7 @@ pub async fn revoke(
             }
             (true, [], Some(wide)) | (false, [_], Some(wide)) => {
                 let who = targets.first().map(String::as_str);
-                let grants = fetch(paths, m).await?;
-                let given = grants["given"].as_array().cloned().unwrap_or_default();
+                let given = given(conn, paths, m).await?;
                 let mut found = wide_grants(paths, &given, wide);
                 found.retain(|g| who.is_none_or(|w| is_for(g["grantee"].as_str(), w)));
                 let name = found.first().map(|g| place(m, g)).unwrap_or_default();

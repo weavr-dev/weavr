@@ -598,15 +598,13 @@ impl Service<'_> {
 
     async fn connect(&mut self, app: &mut App, server: String) {
         self.cancel_login(app).await;
-        if let Some(known) = account::load(self.paths) {
+        if account::load(self.paths).is_some() {
             self.read_link(app).await;
-            if !app.team.lost() && account::credential(&known).is_some() {
+            if !app.team.lost() {
                 // Logged in elsewhere since the window was drawn, for example in a pane.
                 return self.refresh_team(app).await;
             }
             // The relay or the secure store no longer has this one: the login replaces it.
-            account::delete_credential(&known);
-            account::forget(self.paths);
         }
         app.team = TeamState {
             server: server.clone(),
@@ -617,8 +615,9 @@ impl Service<'_> {
         let round = self.round;
         self.login = Some(tokio::spawn(async move {
             let work = async {
-                let name = login::computer_name();
-                let pending = login::begin(&texts, server, name, None).await?;
+                let Some(pending) = login::begin_again(&paths, &texts, server).await? else {
+                    return Ok(());
+                };
                 let _ = reports.send(Report::LoginStarted {
                     round,
                     url: printable(&pending.start.verification_uri),

@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use weavr_types::{ApprovalMode, Capability, Layout, SessionState};
 
+use crate::account::Account;
+
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
 
@@ -26,7 +28,7 @@ pub struct DaemonFile {
 pub enum Request {
     /// The state of the link to the relay.
     LinkStatus,
-    /// Re-read the account after `weavr login` or `weavr logout`.
+    /// Re-read the account: a `weavr` from before the service logged in by itself wrote it.
     ReloadAccount,
     /// Stops the service. Accepted as the first message whatever the protocol version, so
     /// any later `weavr` can stop this one (Review Focus 1). Keep this variant forever.
@@ -117,7 +119,7 @@ pub enum Request {
         target: String,
     },
     /// Whether the caller is a person and not a program started from a session (OQ-19): asked
-    /// before team changes, which go to the relay directly.
+    /// before a surface bothers its person with a question. The change itself is checked again.
     PersonCheck,
     /// Whether the caller may put a question to another session now: not while it answers a
     /// teammate's (`adapter-3` K-8).
@@ -175,6 +177,113 @@ pub enum Request {
     RemoteForget {
         /// Its id.
         browser: String,
+    },
+    /// Starts logging this computer in; [`Response::LoginStarted`] has what to show. A person's,
+    /// like everything that changes the account, its devices and its teams (OQ-19).
+    LoginStart {
+        server: String,
+        /// This computer's name in the account.
+        name: String,
+        /// Development relays only: log in as this name.
+        #[serde(default)]
+        dev: Option<String>,
+        /// Also when an account is still here that the relay no longer lets in.
+        #[serde(default)]
+        replace_removed: bool,
+    },
+    /// Asks once whether the login was confirmed. Asked again and again while a surface waits;
+    /// without that nothing more comes of the login.
+    LoginWait {
+        login: String,
+    },
+    Logout,
+    /// Whether the relay still knows this computer.
+    AccountCheck,
+    /// The account's computers, as the relay lists them.
+    Devices,
+    /// The computer with this name or id.
+    DeviceFind {
+        device: String,
+    },
+    /// `device` is an id here and below.
+    DeviceRename {
+        device: String,
+        name: String,
+    },
+    /// Removing this computer logs it out.
+    DeviceRemove {
+        device: String,
+    },
+    /// The account's teams; [`Response::Teams`].
+    Teams,
+    /// Which team a person means by a name or an id, or by none (the active one), and which
+    /// member by a login; [`Response::TeamFound`]. What comes below names both by id.
+    TeamFind {
+        #[serde(default)]
+        team: Option<String>,
+        #[serde(default)]
+        member: Option<String>,
+    },
+    TeamMembers {
+        team: String,
+    },
+    TeamInvites {
+        team: String,
+    },
+    /// The sessions teammates share with this person.
+    TeamSessions,
+    /// Grants this account gave and got.
+    Grants,
+    /// Creates a team and makes it the active one.
+    TeamCreate {
+        name: String,
+    },
+    /// Makes a team the one commands act on.
+    TeamUse {
+        team: String,
+    },
+    /// Joins with an invite's code or link and makes the team the active one.
+    TeamJoin {
+        invite: String,
+    },
+    /// Invites `login`, or whoever has the code first; [`Response::TeamInvited`].
+    TeamInvite {
+        team: String,
+        #[serde(default)]
+        login: Option<String>,
+        /// `None`: as long as the relay lets it.
+        #[serde(default)]
+        expires_in_secs: Option<i64>,
+    },
+    TeamUninvite {
+        team: String,
+        invite: String,
+    },
+    /// `role`: `admin` or `member`. A member is named by account id, here and below.
+    TeamRole {
+        team: String,
+        member: String,
+        role: String,
+    },
+    TeamRemove {
+        team: String,
+        member: String,
+    },
+    TeamLeave {
+        team: String,
+    },
+    TeamTransfer {
+        team: String,
+        member: String,
+    },
+    TeamRename {
+        team: String,
+        name: String,
+    },
+    TeamDelete {
+        team: String,
+        /// The team's name as its person typed it.
+        confirm_name: String,
     },
 }
 
@@ -258,6 +367,58 @@ pub enum Response {
         rows: u16,
         by_browser: bool,
     },
+    LoginStarted {
+        /// Names it in [`Request::LoginWait`].
+        login: String,
+        /// The person enters this code at that address.
+        user_code: String,
+        verification_uri: String,
+    },
+    /// Not confirmed yet: ask again after this time.
+    LoginWaiting {
+        again_in_ms: u64,
+    },
+    LoggedIn {
+        account: Box<Account>,
+    },
+    LoginRefused {
+        /// The relay's word for it.
+        reason: String,
+    },
+    /// This computer is in local use now. `relay`: why the relay could not be told.
+    LoggedOut {
+        relay: Option<RelayError>,
+    },
+    /// The relay was asked and did not do it, or did not answer.
+    RelayRefused {
+        error: RelayError,
+    },
+    Teams {
+        /// As the relay lists them.
+        teams: Vec<serde_json::Value>,
+        /// The id of the one commands act on when none is named.
+        active: Option<String>,
+    },
+    TeamFound {
+        team: serde_json::Value,
+        /// There if one was asked for.
+        member: Option<serde_json::Value>,
+    },
+    TeamInvited {
+        invite: serde_json::Value,
+        link: String,
+    },
+}
+
+/// Why the relay did not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
+pub enum RelayError {
+    /// The credential is not (or no longer) valid: the device was removed or logged out.
+    Unauthorized,
+    Unreachable(String),
+    /// The HTTP status and the relay's stable code.
+    Failed(u16, String),
 }
 
 /// What cutting browsers off did.
@@ -392,4 +553,35 @@ pub enum LinkState {
     /// Logged in, but the credential cannot be read from the secure store (for example after
     /// a reboot on some systems): not the same as removed (B3 review).
     CredentialMissing,
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn what_the_relay_said_arrives_as_it_was() {
+        for error in [
+            RelayError::Unauthorized,
+            RelayError::Unreachable("no route".into()),
+            RelayError::Failed(409, "last_owner".into()),
+        ] {
+            let reply = Response::RelayRefused { error };
+            let text = serde_json::to_string(&reply).unwrap();
+            assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), reply);
+        }
+    }
+
+    #[test]
+    fn a_field_added_later_may_be_missing() {
+        let text = r#"{"type": "TeamFind"}"#;
+        let expected = Request::TeamFind {
+            team: None,
+            member: None,
+        };
+        assert_eq!(serde_json::from_str::<Request>(text).unwrap(), expected);
+        let text = r#"{"type": "LoginStart", "server": "s", "name": "n", "later": 1}"#;
+        assert!(serde_json::from_str::<Request>(text).is_ok());
+    }
 }

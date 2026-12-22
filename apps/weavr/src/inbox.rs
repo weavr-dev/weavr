@@ -6,13 +6,13 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::commands::{
-    EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, call, confirmed,
-    failure, interactive, logged_in, print_json, printable, text_field, unexpected,
+    EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
+    account_here, call, confirmed, failure, interactive, print_json, printable, remote_failure,
+    text_field, unexpected,
 };
 use crate::ipc::{Connection, Request, Response};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
-use crate::remote::{Method, Remote, RemoteError};
 use crate::{ConversationAction, InboxAction};
 
 /// How often a waiting `weavr ask` looks at its request.
@@ -66,26 +66,18 @@ fn source_label(m: &Messages, source: &str) -> String {
 
 /// The shared session `@login/name` stands for, from the sessions shared with me.
 pub(crate) async fn shared_session(
+    conn: &mut Connection,
     paths: &StatePaths,
     m: &Messages,
     target: &str,
 ) -> Result<Value, Failure> {
-    let (account, credential) = logged_in(paths, m)?;
+    let server = account_here(paths, m)?.server;
     let Some((owner, name)) = target.trim_start_matches('@').split_once('/') else {
         return Err(failure(EXIT_USAGE, m.get("error.remote_target")));
     };
-    let list = match Remote::new(&account.server)
-        .api(Method::GET, "/api/sessions", &credential, Value::Null)
-        .await
-    {
-        Ok(v) => v,
-        Err(RemoteError::Failed(404, _)) => {
-            return Err(failure(
-                EXIT_USAGE,
-                m.fmt("error.server_unsupported", &[("server", &account.server)]),
-            ));
-        }
-        Err(e) => return Err(crate::commands::remote_failure(m, &account.server, e)),
+    let list = match call(conn, m, Request::TeamSessions).await? {
+        Response::Json { value } => value,
+        other => return Err(account_failure(m, &server, "", remote_failure, other)),
     };
     let owner = owner.to_lowercase();
     let found: Vec<Value> = list
@@ -150,7 +142,7 @@ pub async fn ask_remote(
     json: bool,
     timeout: u64,
 ) -> Outcome {
-    let session = shared_session(paths, m, target).await?;
+    let session = shared_session(conn, paths, m, target).await?;
     let request = Request::AskRemote {
         owner: text_field(&session, "owner"),
         alias: text_field(&session, "alias"),
