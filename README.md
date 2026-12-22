@@ -1,3 +1,5 @@
+<img src="assets/brand/weavr-512.svg" width="120" alt="Weavr logo">
+
 # Weavr
 
 [weavr.dev](https://weavr.dev)
