@@ -5,7 +5,7 @@ use weavr_adapter::{Provider, can_answer};
 
 use super::app::{App, Effect};
 use super::overlay::{Action, Item, Overlay, Page, Panel};
-use super::theme::THEMES;
+use super::theme::{AUTO, THEMES};
 use crate::commands::browser_url;
 use crate::ipc::LinkState;
 use crate::messages::LANGUAGES;
@@ -175,10 +175,11 @@ impl App {
             Page::Team => ("tui.page.team", self.team_lines(), self.team_items()),
             Page::Settings => ("tui.page.settings", Vec::new(), self.settings_items()),
             Page::Theme => {
-                let items = THEMES.iter().map(|t| Item {
-                    label: self.texts.get(&format!("tui.theme.{}", t.id)),
-                    action: Action::SetTheme(t.id),
-                    marked: t.id == self.chosen_theme(),
+                let ids = std::iter::once(AUTO).chain(THEMES.iter().map(|t| t.id));
+                let items = ids.map(|id| Item {
+                    label: self.texts.get(&format!("tui.theme.{id}")),
+                    action: Action::SetTheme(id),
+                    marked: id == self.chosen_theme(),
                 });
                 ("tui.page.theme", Vec::new(), self.with_back(items))
             }
@@ -670,11 +671,52 @@ mod tests {
     fn a_theme_applies_at_once_and_its_window_stays() {
         let mut app = app();
         app.open_page(Page::Theme, &mut Vec::new());
-        let effects = app.on_keys(b"\x1b[B\x1b[B\r", AREA);
+        let effects = app.on_keys(b"\x1b[B\x1b[B\x1b[B\r", AREA);
         assert_eq!(effects, vec![Effect::SaveSettings]);
         assert_eq!(app.theme.id, "night");
         assert_eq!(app.settings.theme.as_deref(), Some("night"));
-        assert_eq!(app.page(), Some((Page::Theme, 2)));
+        assert_eq!(app.page(), Some((Page::Theme, 3)));
+    }
+
+    #[test]
+    fn automatic_colours_follow_the_terminal_and_a_chosen_theme_is_kept() {
+        let mut app = app();
+        assert!(app.asks_background());
+        app.colour();
+        assert_eq!(app.theme.id, "terminal", "until it answers");
+        assert!(
+            app.on_keys(b"\x1b]11;rgb:ffff/ffff/ffff\x07", AREA)
+                .is_empty()
+        );
+        assert_eq!(app.theme.id, "light");
+        app.on_keys(b"\x1b]11;rgb:0000/0000/0000\x1b\\", AREA);
+        assert_eq!(app.theme.id, "weavr");
+        assert_eq!(app.settings.theme, None, "nothing was chosen");
+        for id in ["night", "terminal"] {
+            app.settings.theme = Some(id.into());
+            app.background = None;
+            assert!(!app.asks_background());
+            app.on_keys(b"\x1b]11;rgb:ffff/ffff/ffff\x07", AREA);
+            assert_eq!(app.theme.id, id);
+        }
+        // Choosing it later asks then.
+        app.background = None;
+        app.open_page(Page::Theme, &mut Vec::new());
+        let auto = Action::SetTheme("auto");
+        let mut effects = Vec::new();
+        app.act(auto, AREA, &mut effects);
+        assert!(effects.contains(&Effect::AskBackground));
+        // The answer comes while that window, or the help, is still open; it closes neither.
+        app.on_keys(b"\x1b]11;rgb:ffff/ffff/ffff\x07", AREA);
+        assert_eq!(app.theme.id, "light");
+        assert!(app.page().is_some());
+        app.overlay = None;
+        app.help = true;
+        app.on_keys(b"\x1b]11;rgb:0000/0000/0000\x07", AREA);
+        assert_eq!((app.theme.id, app.help), ("weavr", true));
+        app.background = None;
+        app.colours = crate::tui::theme::Colours::Few;
+        assert!(!app.asks_background(), "it could not be used");
     }
 
     #[test]

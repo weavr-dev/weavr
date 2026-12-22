@@ -22,7 +22,7 @@ use super::panels::TeamState;
 use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::sharing::ShareForm;
-use super::theme::{Colours, Theme};
+use super::theme::{self, AUTO, Colours, Theme};
 use super::watch::{Mark, Watch};
 use weavr_policy::Scope;
 
@@ -75,6 +75,8 @@ pub enum Effect {
         rows: u16,
     },
     SaveLayout,
+    /// Ask the terminal what it is drawn on.
+    AskBackground,
     /// Put `text` on the system clipboard (F-7).
     Copy {
         text: String,
@@ -260,6 +262,8 @@ pub struct App {
     /// How it is drawn; what was chosen is in the settings.
     pub theme: Theme,
     pub colours: Colours,
+    /// What the terminal is drawn on, once it has said so.
+    pub background: Option<[u8; 3]>,
     pub texts: Messages,
     pub settings: Settings,
     pub team: TeamState,
@@ -513,6 +517,7 @@ impl App {
             overlay: None,
             theme: Theme::default(),
             colours: Colours::Full,
+            background: None,
             settings: Settings::default(),
             team: TeamState::default(),
             agents: Watch::default(),
@@ -550,6 +555,7 @@ impl App {
     /// Draws with the theme from the settings, as far as the terminal can show it.
     pub fn colour(&mut self) {
         self.theme = match self.colours {
+            Colours::Full if self.chosen_theme() == AUTO => theme::automatic(self.background),
             Colours::Full => Theme::named(self.chosen_theme()),
             Colours::Few | Colours::None => Theme::default(),
         };
@@ -557,7 +563,16 @@ impl App {
 
     /// The id of the theme in the settings, whether the terminal can show it or not.
     pub(super) fn chosen_theme(&self) -> &'static str {
-        Theme::named(self.settings.theme.as_deref().unwrap_or_default()).id
+        match self.settings.theme.as_deref() {
+            None | Some(AUTO) => AUTO,
+            Some(id) => Theme::named(id).id,
+        }
+    }
+
+    /// Whether the terminal is to be asked for its background.
+    pub fn asks_background(&self) -> bool {
+        let useful = self.colours == Colours::Full && self.chosen_theme() == AUTO;
+        useful && self.background.is_none()
     }
 
     /// Uses `texts` for everything the interface says.
@@ -768,6 +783,11 @@ impl App {
                     }
                     effects.extend(self.on_mouse_at(event, area, now));
                 }
+                // Nobody typed this: whatever is open stays as it is.
+                KeyInput::Background(colour) => {
+                    self.background = Some(colour);
+                    self.colour();
+                }
                 other => {
                     self.typed_at = Some(now);
                     typed.push(other);
@@ -848,7 +868,7 @@ impl App {
                     };
                     self.notice = Some(Notice::Text(said));
                 }
-                KeyInput::Mouse(_) => {}
+                KeyInput::Mouse(_) | KeyInput::Background(_) => {}
             }
         }
         effects
@@ -1324,6 +1344,9 @@ impl App {
             Action::SetTheme(id) => {
                 self.settings.theme = Some(id.to_owned());
                 self.colour();
+                if self.asks_background() {
+                    effects.push(Effect::AskBackground);
+                }
                 effects.push(Effect::SaveSettings);
             }
             Action::Decide(id, decision) => {

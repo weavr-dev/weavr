@@ -130,6 +130,9 @@ pub(crate) async fn run(
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
         mouse(MOUSE_ON);
+        if app.asks_background() {
+            mouse(keys::ASK_BACKGROUND);
+        }
         let result = event_loop(&mut app, &mut service, events, reports).await;
         mouse(MOUSE_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
@@ -1021,6 +1024,7 @@ impl Service<'_> {
                     }
                 }
                 Effect::SaveLayout => self.save(app).await?,
+                Effect::AskBackground => mouse(keys::ASK_BACKGROUND),
                 Effect::Attach { session, alias } => self.attach(app, &session, &alias).await,
                 Effect::OpenWorkspace { path } => {
                     self.save(app).await?;

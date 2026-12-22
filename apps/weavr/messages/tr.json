@@ -560,5 +560,6 @@
   "tui.keys.armed": "? [Tuşlar]  Esc vazgeç",
   "tui.keys.panel": "↑↓ seç   Enter yap   Esc kapat",
   "tui.keys.input": "Enter kabul   Esc vazgeç",
-  "tui.keys.help": "herhangi bir tuş kapatır"
+  "tui.keys.help": "herhangi bir tuş kapatır",
+  "tui.theme.auto": "Otomatik"
 }

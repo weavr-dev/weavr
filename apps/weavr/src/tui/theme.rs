@@ -38,7 +38,7 @@ const fn rgb(hex: u32) -> Color {
     Color::Rgb(r, g, b)
 }
 
-/// Drawn with the terminal's own colours; the default (D-3).
+/// Drawn with the terminal's own colours; also what is drawn while the background is unknown.
 const TERMINAL: Theme = Theme {
     id: "terminal",
     base: Color::Reset,
@@ -140,6 +140,32 @@ impl Colours {
             false => Colours::Few,
         }
     }
+}
+
+/// The choice that looks at the terminal: no theme of its own. Used until another is chosen.
+pub const AUTO: &str = "auto";
+
+/// The theme that goes with a terminal drawn on `background`; the terminal's own colours
+/// while that is not known.
+pub fn automatic(background: Option<[u8; 3]>) -> Theme {
+    match background {
+        None => Theme::default(),
+        Some(colour) if luminance(colour) > 0.4 => Theme::named("light"),
+        Some(_) => Theme::named("weavr"),
+    }
+}
+
+/// WCAG relative luminance.
+fn luminance([r, g, b]: [u8; 3]) -> f64 {
+    let part = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
 }
 
 impl Default for Theme {
@@ -282,24 +308,12 @@ mod tests {
         assert_eq!(Theme::named("yok").id, "terminal");
     }
 
-    /// WCAG relative luminance.
-    fn luminance(colour: Color) -> f64 {
-        let Color::Rgb(r, g, b) = colour else {
-            panic!("{colour:?} is not a colour of our own")
-        };
-        let part = |v: u8| {
-            let v = f64::from(v) / 255.0;
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
-    }
-
     fn contrast(a: Color, b: Color) -> f64 {
-        let (a, b) = (luminance(a), luminance(b));
+        let of = |colour| match colour {
+            Color::Rgb(r, g, b) => luminance([r, g, b]),
+            _ => panic!("{colour:?} is not a colour of our own"),
+        };
+        let (a, b) = (of(a), of(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
@@ -318,6 +332,19 @@ mod tests {
             }
             let line = contrast(t.border, t.base);
             assert!(line >= 3.0, "{}: lines {line:.2}", t.id);
+        }
+    }
+
+    #[test]
+    fn automatic_colours_go_with_the_background() {
+        for (background, id) in [
+            (None, "terminal"),
+            (Some([0, 0, 0]), "weavr"),
+            (Some([0x1e, 0x1e, 0x2e]), "weavr"),
+            (Some([255, 255, 255]), "light"),
+            (Some([0xfd, 0xf6, 0xe3]), "light"),
+        ] {
+            assert_eq!(automatic(background).id, id, "{background:?}");
         }
     }
 

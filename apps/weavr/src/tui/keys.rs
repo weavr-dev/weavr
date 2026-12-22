@@ -69,7 +69,13 @@ pub enum KeyInput {
     /// A key after the prefix that is no command, by its name if it has one.
     Unknown(Option<String>),
     Mouse(MouseEvent),
+    /// The terminal's answer to `ASK_BACKGROUND`: red, green and blue.
+    Background([u8; 3]),
 }
+
+/// Asks the terminal for the colour it draws on. Not every terminal answers; the answer comes
+/// among the keys.
+pub const ASK_BACKGROUND: &[u8] = b"\x1b]11;?\x07";
 
 /// Splits raw keyboard bytes into session bytes and prefix commands. A command key after
 /// the prefix may be an escape sequence split across reads (arrow keys).
@@ -78,15 +84,20 @@ pub struct KeyParser {
     armed: bool,
     /// A command key of several bytes, after the prefix: an escape sequence or a letter.
     pending: Vec<u8>,
-    /// An escape sequence that may be a mouse report (`ESC [ <`), outside the prefix.
+    /// An escape sequence that may be a mouse report (`ESC [ <`), outside the prefix, or the
+    /// answer about the background (`ESC ] 11 ;`), which comes at any time.
     escape: Vec<u8>,
 }
 
-/// What a byte does to an escape sequence that may be a mouse report.
+/// What a byte does to an escape sequence that may be a report of the terminal.
 enum Escape {
     More,
-    Mouse(Option<MouseEvent>),
-    NotMouse,
+    /// It ended; there may be nothing in it to act on.
+    Done(Option<KeyInput>),
+    /// It was a key after all: its bytes go to the session.
+    Key,
+    /// What was collected is worth nothing; the byte is a key.
+    Dropped,
 }
 
 impl KeyParser {
@@ -99,7 +110,13 @@ impl KeyParser {
     /// report or an arrow key, so `ESC` and `ESC [` wait too; the caller flushes them when
     /// nothing follows within a moment (a lone Esc key).
     pub fn has_pending(&self) -> bool {
-        !self.escape.is_empty() || !self.pending.is_empty()
+        !self.pending.is_empty() || !(self.escape.is_empty() || self.answering())
+    }
+
+    /// Whether the answer about the background has begun. No key does this, so the rest of it
+    /// is waited for, however late.
+    fn answering(&self) -> bool {
+        self.escape.starts_with(ANSWER)
     }
 
     /// The bytes of a waiting `ESC` or `ESC [`, for the session. A started mouse report
@@ -110,15 +127,50 @@ impl KeyParser {
             self.pending.clear();
             self.armed = false;
         }
-        let escape = std::mem::take(&mut self.escape);
-        if escape.is_empty() || escape.len() > 2 {
-            Vec::new()
-        } else {
-            vec![KeyInput::Forward(escape)]
+        if self.escape.is_empty() || self.answering() {
+            return Vec::new();
         }
+        let escape = std::mem::take(&mut self.escape);
+        if escape.starts_with(MOUSE) {
+            return Vec::new();
+        }
+        if std::mem::take(&mut self.armed) {
+            return vec![KeyInput::Unknown(None)];
+        }
+        vec![KeyInput::Forward(escape)]
+    }
+
+    fn answer_step(&mut self, byte: u8) -> Escape {
+        if !self.answering() {
+            if ANSWER.get(self.escape.len()) != Some(&byte) {
+                return Escape::Key;
+            }
+            self.escape.push(byte);
+            return Escape::More;
+        }
+        if byte == BEL || (byte == b'\\' && self.escape.last() == Some(&ESC)) {
+            let answer = std::mem::take(&mut self.escape);
+            return Escape::Done(parse_colour(&answer[ANSWER.len()..]).map(KeyInput::Background));
+        }
+        if self.escape.last() == Some(&ESC) {
+            // Not its end but another key.
+            self.escape = vec![ESC];
+            return self.escape_step(byte);
+        }
+        let fits = byte == ESC || byte.is_ascii_hexdigit() || b"rgb:/".contains(&byte);
+        if fits && self.escape.len() < MAX_ANSWER {
+            self.escape.push(byte);
+            return Escape::More;
+        }
+        // It was cut short, and somebody types: not one more key may be lost.
+        self.escape.clear();
+        Escape::Dropped
     }
 
     fn escape_step(&mut self, byte: u8) -> Escape {
+        if self.escape.get(1).unwrap_or(&byte) == &ANSWER[1] {
+            return self.answer_step(byte);
+        }
         let fits = match self.escape.len() {
             1 => byte == b'[',
             2 => byte == b'<',
@@ -128,11 +180,12 @@ impl KeyParser {
             }
         };
         if !fits {
-            return Escape::NotMouse;
+            return Escape::Key;
         }
         self.escape.push(byte);
         if self.escape.len() > 3 && (byte == b'M' || byte == b'm') {
-            return Escape::Mouse(parse_sgr_mouse(&std::mem::take(&mut self.escape)));
+            let report = parse_sgr_mouse(&std::mem::take(&mut self.escape));
+            return Escape::Done(report.map(KeyInput::Mouse));
         }
         Escape::More
     }
@@ -149,17 +202,23 @@ impl KeyParser {
             out.push(input);
         };
         for &byte in bytes {
-            if !self.armed && !self.escape.is_empty() {
+            if !self.escape.is_empty() {
                 match self.escape_step(byte) {
                     Escape::More => continue,
-                    Escape::Mouse(event) => {
-                        if let Some(event) = event {
-                            put(&mut out, &mut forward, KeyInput::Mouse(event));
+                    Escape::Done(input) => {
+                        if let Some(input) = input {
+                            put(&mut out, &mut forward, input);
                         }
                         continue;
                     }
-                    // Not a mouse report: its bytes go to the session; this byte is read below.
-                    Escape::NotMouse => forward.append(&mut self.escape),
+                    Escape::Key if self.armed => {
+                        self.escape.clear();
+                        self.armed = false;
+                        put(&mut out, &mut forward, KeyInput::Unknown(None));
+                    }
+                    // This byte is read below.
+                    Escape::Dropped => {}
+                    Escape::Key => forward.append(&mut self.escape),
                 }
             }
             if !self.armed && byte == ESC {
@@ -187,6 +246,11 @@ impl KeyParser {
                     let unknown = || KeyInput::Unknown(key_name(byte));
                     put(&mut out, &mut forward, command.unwrap_or_else(unknown));
                 }
+                continue;
+            }
+            if self.pending == [ESC] && byte == ANSWER[1] {
+                self.escape.append(&mut self.pending);
+                self.escape.push(byte);
                 continue;
             }
             self.pending.push(byte);
@@ -224,6 +288,11 @@ impl KeyParser {
 }
 
 const ESC: u8 = 0x1b;
+const BEL: u8 = 0x07;
+/// How the answer about the background starts.
+const ANSWER: &[u8] = b"\x1b]11;";
+/// `rgb:RRRR/GGGG/BBBB` with room to spare.
+const MAX_ANSWER: usize = 48;
 /// How a mouse report starts.
 const MOUSE: &[u8] = b"\x1b[<";
 /// Letters outside ASCII have several bytes, the first one from here on; the longest has four.
@@ -269,6 +338,19 @@ fn parse_sgr_mouse(sequence: &[u8]) -> Option<MouseEvent> {
         row: y.saturating_sub(1),
         mods: u8::try_from(code & 0b1_1100).unwrap_or(0),
     })
+}
+
+/// `rgb:RRRR/GGGG/BBBB`, each part with one to four digits, and perhaps a fourth part.
+fn parse_colour(text: &[u8]) -> Option<[u8; 3]> {
+    let text = std::str::from_utf8(text).ok()?.trim_end_matches('\x1b');
+    let parts = text.strip_prefix("rgb")?.trim_start_matches('a');
+    let mut parts = parts.strip_prefix(':')?.split('/').map(|part| {
+        let most = 16_u32.checked_pow(u32::try_from(part.len()).ok()?)? - 1;
+        let value = u32::from_str_radix(part, 16).ok()?;
+        let within = (1..=4).contains(&part.len());
+        within.then(|| u8::try_from(value * 255 / most).unwrap_or(u8::MAX))
+    });
+    Some([parts.next()??, parts.next()??, parts.next()??])
 }
 
 /// What is written on a key that sends one byte.
@@ -337,6 +419,54 @@ mod tests {
 
     fn feed(parser: &mut KeyParser, bytes: &[u8]) -> Vec<KeyInput> {
         parser.feed(bytes)
+    }
+
+    #[test]
+    fn the_terminals_background_never_reaches_the_program() {
+        const WHITE: KeyInput = KeyInput::Background([255; 3]);
+        let typed = |text: &str| KeyInput::Forward(text.into());
+        let answers = [
+            "\x1b]11;rgb:ffff/ffff/ffff\x07",
+            "\x1b]11;rgb:ff/ff/ff\x1b\\",
+            "\x1b]11;rgba:f/f/f/f\x1b\\",
+        ];
+        for answer in answers {
+            let all = [b"ab", answer.as_bytes(), b"cd"].concat();
+            for cut in 0..=all.len() {
+                let mut p = KeyParser::default();
+                let mut got = feed(&mut p, &all[..cut]);
+                // A moment without input lets go of a lone Esc, but not of a begun answer.
+                if !(3..7).contains(&cut) {
+                    assert!(!p.has_pending(), "{cut}");
+                    got.extend(p.flush_pending());
+                }
+                got.extend(feed(&mut p, &all[cut..]));
+                let letters = got.iter().filter_map(|i| match i {
+                    KeyInput::Forward(bytes) => Some(bytes.clone()),
+                    _ => None,
+                });
+                assert_eq!(letters.collect::<Vec<_>>().concat(), b"abcd", "{cut}");
+                assert_eq!(got.iter().filter(|i| **i == WHITE).count(), 1, "{cut}");
+            }
+        }
+        // Between the prefix and its key; the prefix still waits.
+        let mut p = KeyParser::default();
+        let bytes = [b"\x02", answers[0].as_bytes(), b"c"].concat();
+        assert_eq!(feed(&mut p, &bytes), vec![WHITE, KeyInput::Command(NewTab)]);
+        // One that was cut short takes no typed words with it.
+        assert_eq!(
+            feed(&mut p, b"\x1b]11;rgb:ffff/ls -l"),
+            vec![typed("ls -l")]
+        );
+        assert_eq!(
+            feed(&mut p, b"\x1b]11;rgb:ffff\x1b[Ax"),
+            vec![typed("\x1b[Ax")]
+        );
+        // Alt+] is a key.
+        assert_eq!(feed(&mut p, b"\x1b]"), vec![]);
+        assert!(p.has_pending());
+        assert_eq!(p.flush_pending(), vec![typed("\x1b]")]);
+        assert_eq!(feed(&mut p, b"\x1b]x"), vec![typed("\x1b]x")]);
     }
 
     #[test]

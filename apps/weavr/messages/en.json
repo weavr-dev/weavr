@@ -560,5 +560,6 @@
   "tui.keys.armed": "? [Keys]  Esc cancel",
   "tui.keys.panel": "↑↓ choose   Enter do it   Esc close",
   "tui.keys.input": "Enter accept   Esc cancel",
-  "tui.keys.help": "any key closes"
+  "tui.keys.help": "any key closes",
+  "tui.theme.auto": "Automatic"
 }
