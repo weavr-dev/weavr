@@ -249,7 +249,7 @@ fn opencode(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event>> {
 }
 
 fn turn_in(events: impl Iterator<Item = Event>, id: &str) -> Turn {
-    let mark = format!("<WR id=\"{id}\">");
+    let mark = crate::live::mark(id);
     let asked = |e: &Event| matches!(e, Event::Said(text) if text.contains(&mark));
     let mut events = events.skip_while(|e| !asked(e));
     if events.next().is_none() {
@@ -295,7 +295,7 @@ mod tests {
 
     use super::*;
 
-    const ASK: &str = "A question from @elif\n<WR id=\"req_1\"><Q>Port?</Q>\n</WR>";
+    const ASK: &str = "Question from @elif\n\n│ Port?\n\n[weavr:req_1]";
 
     fn person(text: &str) -> Value {
         json!({"type": "user", "message": {"role": "user", "content": text}})

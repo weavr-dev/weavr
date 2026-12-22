@@ -392,7 +392,9 @@ impl Conversations {
     /// Puts the question to the agent open in its session and sends what it answers. Its owner
     /// accepted that (ADR-0013); nothing is sent when they stop it, or the grant ends, meanwhile.
     fn ask_live(&self, id: &str, item: &Incoming) {
-        let at = crate::output::iso8601_utc(item.created_ms);
+        // For a person: "2026-12-23 09:15 UTC".
+        let at = crate::output::iso8601_utc(item.created_ms).replace('T', " ");
+        let at = format!("{} UTC", at.get(..16).unwrap_or(&at));
         let asked = weavr_adapter::Asked {
             id,
             from: &item.from,

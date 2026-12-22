@@ -218,7 +218,7 @@ async fn an_accepted_question_is_answered_by_the_open_agent() {
     assert!(shown.contains("LIVE ANSWER"), "what left: {shown}");
     assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
     let record = agent_record(&p.deniz);
-    assert!(record.contains("<User>elif</User>"), "{record}");
+    assert!(record.contains("Question from @elif"), "{record}");
 }
 
 /// Who asks Deniz's agent does not reach further with Deniz's rights: while it answers, the
@@ -751,7 +751,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
                 view.screen_text()
             );
         };
-        until("frontend ●", true);
+        until("2 frontend", true);
         let id = ask(&p, "[stages] Form hazır mı?");
         until("Question from @elif", true);
         until("Form hazır mı?", true);
@@ -775,12 +775,14 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         view.write_input(b"\r").unwrap();
         until("This answer was sent:", false);
 
-        let (col, row) = find(&view.screen_text(), "frontend ●").unwrap();
+        click_text(&view, "2 frontend");
+        until("● frontend", true);
+        let (col, row) = find(&view.screen_text(), "● frontend").unwrap();
         view.write_input(&right_click_at(col, row)).unwrap();
         until("Stop sharing with @elif", true);
         click_text(&view, "Stop sharing with @elif");
         until("Sharing ended: frontend (@elif)", true);
-        until("frontend ●", false);
+        until("● frontend", false);
         let grants = json(&p.deniz, &["grants", "--json"]);
         assert!(!grants.to_string().contains("frontend"), "{grants}");
 
@@ -801,7 +803,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         let (col, row) = find(&view.screen_text(), "Questions: ask me each time").unwrap();
         view.write_input(&click_at(col + 1, row + 1)).unwrap();
         until("Now shared: frontend (@elif)", true);
-        until("frontend ●", true);
+        until("● frontend", true);
         assert!(
             wait_until(Duration::from_secs(40), || elif_view
                 .screen_text()

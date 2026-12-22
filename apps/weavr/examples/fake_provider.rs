@@ -293,10 +293,13 @@ mod agent {
                     return;
                 }
             }
-            let question = prompt
-                .split_once("<Q>")
-                .and_then(|(_, q)| q.split_once("</Q>"));
-            let question = question.map_or(prompt, |(q, _)| q);
+            // The rows Weavr quoted, or what was typed.
+            let quoted = prompt.lines().filter_map(|row| row.strip_prefix("│ "));
+            let quoted = quoted.collect::<Vec<_>>().join("\n");
+            let question = match quoted.is_empty() {
+                true => prompt,
+                false => &quoted,
+            };
             let text = match prompt.contains("[asks]") {
                 true => format!("LIVE ANSWER: {}", super::asked_onward(question)),
                 false => format!("LIVE ANSWER: {question}"),

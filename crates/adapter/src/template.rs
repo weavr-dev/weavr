@@ -237,13 +237,8 @@ impl Template {
             let rest = row.trim_start().strip_prefix(prompt)?;
             Some(rest.trim().to_owned())
         };
-        let ends = |row: &String| {
-            let inside = typed(row).unwrap_or_else(|| row.trim().to_owned());
-            inside.starts_with(crate::live::END)
-        };
-        let mark = format!("id=\"{id}\"");
-        let asked = above.iter().rposition(|r| r.contains(&mark));
-        let start = asked.and_then(|a| above[a..].iter().position(ends).map(|e| a + e))?;
+        let mark = crate::live::mark(id);
+        let start = above.iter().rposition(|r| r.contains(&mark))?;
         let edge = self.answer.edge.as_deref();
         let edge = edge.and_then(|e| rows.iter().rev().find(|r| r.trim_start().starts_with(e)));
         let width = edge.map_or(usize::MAX, |r| r.trim_end().chars().count());
@@ -505,15 +500,15 @@ mod tests {
 
     #[test]
     fn the_answer_is_read_from_the_screen() {
-        let agy = "> A question from @elif\n  <WR id=\"r\"><Q>Port?</Q>\n  </WR>\n● Explored 1 file (ayar.toml) (ctrl+o to expand)\n\n▸ Thought for 3s, 430 tokens\n\n  The port is 8080.\n    - see ayar.toml\n\n────────\n> [here]\n────────";
+        let agy = "> A question from @elif\n  │ Port?\n  [weavr:r]\n● Explored 1 file (ayar.toml) (ctrl+o to expand)\n\n▸ Thought for 3s, 430 tokens\n\n  The port is 8080.\n    - see ayar.toml\n\n────────\n> [here]\n────────";
         let wanted = "The port is 8080.\n  - see ayar.toml";
         assert_eq!(answer("agy", agy).as_deref(), Some(wanted));
-        let claude = "❯ A question\n  <WR id=\"r\">\n  </WR>\n  Searched for 1 pattern, read 1 file (ctrl+o to expand)\n● It is 8080.\n  Really.\n✻ Crunched for 4s · done 16:31\n────\n❯ [here]";
+        let claude = "❯ A question\n  [weavr:r]\n  Searched for 1 pattern, read 1 file (ctrl+o to expand)\n● It is 8080.\n  Really.\n✻ Crunched for 4s · done 16:31\n────\n❯ [here]";
         assert_eq!(
             answer("claude", claude).as_deref(),
             Some("It is 8080.\nReally.")
         );
-        let opencode = "  ┃  <WR id=\"r\">                 Context\n  ┃  </WR>                        13K tokens\n  ┃\n     → Explored: 1 read           $0.07\n     It is 8080.                  LSP\n     Build · Opus · 47.2 tok/s\n  ┃\n  ┃  [here]\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
+        let opencode = "  ┃  │ Port?                      Context\n  ┃  [weavr:r]                    13K tokens\n  ┃\n     → Explored: 1 read           $0.07\n     It is 8080.                  LSP\n     Build · Opus · 47.2 tok/s\n  ┃\n  ┃  [here]\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
         assert_eq!(answer("opencode", opencode).as_deref(), Some("It is 8080."));
     }
 
@@ -524,15 +519,14 @@ mod tests {
 
     #[test]
     fn neither_an_older_question_nor_what_its_owner_typed_is_taken_for_the_answer() {
-        let old = "> A question\n  <WR id=\"old\">\n  </WR>\n  eski yanıt\n────\n> [here]";
+        let old = "> A question\n  [weavr:old]\n  eski yanıt\n────\n> [here]";
         assert_eq!(answer("agy", old), None);
-        let later = "> A question\n  <WR id=\"r\">\n  </WR>\n  yanıt\n> kendi sorum\n  özel\n────\n> [here]";
+        let later = "> A question\n  [weavr:r]\n  yanıt\n> kendi sorum\n  özel\n────\n> [here]";
         assert_eq!(answer("agy", later), None);
-        let quoting =
-            "> A question\n  <WR id=\"r\">\n  </WR>\n  İşaret: </WR>\n  Son.\n────\n> [here]";
+        let quoting = "> A question\n  [weavr:r]\n  İşaret: [weavr:r2]\n  Son.\n────\n> [here]";
         assert_eq!(
             answer("agy", quoting).as_deref(),
-            Some("İşaret: </WR>\nSon.")
+            Some("İşaret: [weavr:r2]\nSon.")
         );
     }
 
