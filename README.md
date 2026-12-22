@@ -22,6 +22,24 @@ On Linux or macOS (x86_64 and ARM64, preview):
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
+### Build from source on macOS (Apple silicon)
+
+Install Rust with [rustup](https://rustup.rs) and the Xcode Command Line Tools (`xcode-select --install`); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. Then, in the repository root:
+
+```sh
+cargo build --release --locked -p weavr-cli
+target/release/weavr --version
+```
+
+To package it as `target/weavr-<version>-macos-aarch64.tar.gz`, the name releases use (the [release workflow](.github/workflows/publish.yml) packages it the same way):
+
+```sh
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+tar -czf "target/weavr-$version-macos-aarch64.tar.gz" -C target/release weavr
+```
+
+The binary is only ad-hoc signed, not notarized, so Gatekeeper may warn about a copy downloaded from elsewhere.
+
 ## What works today
 
 - **Local workspaces, no account.** Sessions in tabs and panes, mouse or keyboard (just run `weavr` in a project folder). Workspaces are on the left, their tabs on top, a menu under the right button. Closing the view leaves the processes running; reattach any time.
