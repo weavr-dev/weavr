@@ -65,10 +65,12 @@ trap cleanup EXIT
 sleep 1
 
 install() { # extra environment assignments, then runs the installer as people do
-    env WEAVR_RELEASES_URL="$base/releases" WEAVR_INSTALL_DIR="$bin" LANG=C "$@" \
+    env WEAVR_RELEASES_URL="$base/releases" WEAVR_INSTALL_DIR="$bin" LC_ALL=C "$@" \
         sh -c "curl -fsSL $base/install.sh | sh" 2>&1 || true
 }
 
+# From here a failed check is counted and shown instead of ending the script.
+set +e
 check() { # name condition-result output
     if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; echo "$3"; failures=$((failures + 1)); fi
 }
@@ -101,7 +103,7 @@ out="$(env WEAVR_RELEASES_URL=http://example.com/releases WEAVR_INSTALL_DIR="$bi
 echo "$out" | grep -q "HTTPS"
 check "plain HTTP releases are refused" $? "$out"
 
-out="$(install LANG=tr_TR.UTF-8)"
+out="$(install LC_ALL=tr_TR.UTF-8)"
 echo "$out" | grep -q "kuruldu"
 check "Turkish messages" $? "$out"
 
