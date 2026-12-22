@@ -1,0 +1,84 @@
+# 01 · Glossary
+
+> Last updated: 2026-12-22 (v1.1) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+
+Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
+
+## Local work
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Workspace | `workspace` | A project folder, its tabs and its view settings | `session` |
+| Tab | `tab` | Panes used together for one job | `session` |
+| Pane | `pane` | The part of the screen that shows a terminal | `session` |
+| Session | `session` | A running process followed by the local service, and its unique id. The id belongs to the process; a session reopened under the same name gets a new id | `session` |
+| Alias | `alias` | The name an owner gives a session (`frontend`). It does not have to be unique | `session` |
+| Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
+| Agent | `agent` | A supported AI tool running in a session | `adapter` |
+| Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
+| Adapter | `adapter` | The component that exchanges questions, work and answers with one provider | `adapter` |
+| Adapter feature | `adapter_feature` | Something the adapter reports it can do with that provider (find a session, run read-only, and so on) | `adapter` |
+
+## Account and team
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Account | `account` | The identity of a logged-in user | `identity` |
+| Device | `device` | A computer registered to an account that runs the local service | `identity` |
+| Device registration | `device_registration` | Adding a device to an account and giving it a credential | `identity` |
+| Team | `team` | A group of accounts that can grant each other access | `team` |
+| Membership | `membership` | An account's place and role in a team | `team` |
+| Invite | `invite` | A time-limited, single-use record that calls an account to a team | `team` |
+| Team role | `team_role` | The right to manage the team: `owner`, `admin`, `member`. It gives no access to sessions | `team` |
+
+## Authorization
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Capability | `capability` | A kind of thing the other side may do in a session: `discover`, `status`, `ask`, `task`, `view`, `control` | `policy` |
+| Grant | `grant` | Permission an owner gives to a specific person, for a specific session, with specific capabilities and an end time | `policy` |
+| Approval mode | `approval_mode` | Which gates of a capability need a person's approval: `manual`, `auto-accept`, `auto` | `policy` |
+| Intake gate | `intake_gate` | The point where an incoming request is accepted | `policy` (the rule), `conversation` (running it) |
+| Release gate | `release_gate` | The point where content about to leave the device is approved | `policy` (the rule), `conversation` (running it) |
+| Team policy | `team_policy` | The ceiling a team admin puts on the grants that can be given in the team | `policy` |
+| Decision | `decision` | The result of a request at one checkpoint: allow or deny, with a reason code | `policy` |
+| Relation | `relation` | Where the requester stands relative to the target device: `self` (the owner's own other device) or `teammate` | `policy` |
+
+## Messaging
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Envelope | `envelope` | A versioned message carried between devices | `protocol` |
+| Request | `request` | A message sent to use a capability (a question or work) | `conversation` |
+| Conversation | `conversation` | The series of requests and answers between a sender and a target | `conversation` |
+| Inbox | `inbox` | The list of requests waiting on the target device. It never mixes with the terminal being typed in | `conversation` |
+| Draft | `draft` | An answer the agent produced that is not approved yet. It never goes to another account. It is shown on the owner's own other client only when remote approval is on | `conversation` |
+| Remote approval | `remote_approval` | Lets the owner see the inbox and the draft, and approve, from their own other device or a browser. It is turned on at the device and is off by default (🟡) | `policy` (the rule), `conversation` (running it) |
+| Answer source | `answer_source` | How the answer was produced: `live_session` (the live session's context) or `selected_summary` (a summary the owner chose) | `conversation` |
+| Relay | `relay` | The service that devices connect out to and that carries envelopes. Its server side is closed source (ADR-0014) | `relay` |
+| Link | `link` | The open two-way channel between a device and the relay | `relay` |
+| Receipt | `receipt` | A message saying that an envelope was received | `relay` |
+
+## Surfaces
+
+A surface is the place where a person or an agent reaches Weavr. A surface carries no rules (WR-ARC-02).
+
+| Term | Code name | Meaning |
+| --- | --- | --- |
+| Command line | `cli` | One-off commands |
+| Terminal interface | `tui` | Workspaces, panes and the inbox inside a terminal |
+| Web client | `web` | The interface used from a browser |
+| MCP server | `mcp` | The interface that offers local agents a narrow set of Weavr tools |
+| Desktop app | `desktop` | Windows, Linux and macOS application (next stage) |
+| Mobile app | `mobile` | iOS and Android application (last stage) |
+
+## Identifier prefixes
+
+| Prefix | Meaning | Defined in |
+| --- | --- | --- |
+| `WR-PRD`, `WR-ARC`, `WR-UI`, `WR-CODE`, `WR-RS`, `WR-TEST`, `WR-SEC` | Knowledge base rules | `00`, `10`, `30`, `50`, `51`, `54`, `60` |
+| `OQ-nn` | Open decision | `90` |
+| `ADR-nnnn` | Decision record | `adr/` |
+| `B0`–`B8`, `K0` | Roadmap steps | `14` |
+| `T01`–`T12` | Two-device acceptance tests | [`specs/…-two-device-acceptance.md`](../specs/2026-12-21-two-device-acceptance.md) |
+| `D-n`, `AC-n` | A decision and an acceptance criterion of one spec; they have meaning only inside that spec | The spec itself |

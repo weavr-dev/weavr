@@ -1,0 +1,27 @@
+# Decision records (ADR)
+
+Architecture and product decisions are kept here. Each record tells one decision: what the problem was, which options were considered, what was chosen and what followed.
+
+- A new record starts from the [template](0000-template.md) and takes the next number.
+- An accepted record is not changed. If the decision changes, a new record is opened and the status of the old one becomes "Superseded by: ADR-nnnn". If only part of it is replaced, the old text stays and a note names the new record.
+- The number may be temporary in a PR; it becomes final right before merging, from the next free number on `main`.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-account-is-optional.md) | An account is optional; local use needs none | Accepted |
+| [0002](0002-platform-order.md) | Platform order: CLI and web, then desktop, mobile last | Accepted |
+| [0003](0003-apache-2-license.md) | Licence Apache-2.0 | Accepted · scope narrowed by 0014 |
+| [0004](0004-development-flow.md) | Development flow: spec → plan → TDD → PR; nothing goes directly to `main` | Accepted (`main` rule, splitting into modules and specs) · Proposed (the rest) |
+| [0005](0005-capability-grant-approval.md) | Sharing is limited by the trio of capability, grant and approval mode | Accepted (principle) · Proposed (details) |
+| [0006](0006-technology-stack.md) | Technology stack: Rust, Clap, Ratatui, GPUI, Flutter, SQLite | Accepted |
+| [0007](0007-ctrl-c-unsafe-exception.md) | One `unsafe` exception for Ctrl+C | Accepted |
+| [0008](0008-handle-inheritance-unsafe-exception.md) | A second `unsafe` exception for inheriting standard handles | Accepted |
+| [0009](0009-b3-dependencies.md) | Network and secure-store dependencies for B3 | Accepted |
+| [0010](0010-calling-process-identity.md) | Identity of the calling process on the local channel | Accepted under delegated approval |
+| [0011](0011-the-weave.md) | The Weavr logo: The Weave | Accepted |
+| [0012](0012-signpath-code-signing.md) | Windows code signing with the SignPath Foundation | Accepted |
+| [0013](0013-questions-go-to-the-live-agent.md) | An accepted question goes to the agent open in the session | Accepted |
+| [0014](0014-four-repositories.md) | Four repositories and the process boundary; the server is closed source | Accepted |
+| [0015](0015-documentation-in-the-repository.md) | The documentation lives in the repository, in English | Accepted |
+| [0016](0016-no-window-for-your-own-browser.md) | Your own browser opens no window on the computer | Accepted |
+| [0017](0017-automatic-updates.md) | Automatic updates | Accepted |

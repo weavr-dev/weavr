@@ -1,0 +1,130 @@
+# 13 · Modules
+
+> Last updated: 2026-12-22 (v1.1) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+
+This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
+
+## Module map
+
+| Module | Responsibility | Where does it run? | Account needed? |
+| --- | --- | --- | --- |
+| `session` | Workspace, tab, pane, session life cycle, virtual terminal, local service | Device | No |
+| `adapter` | Provider adapters, adapter feature reports, tools offered to local agents | Device | No |
+| `identity` | Account, login, device registration, device removal, keeping credentials | Server and device | Yes |
+| `team` | Team, invite, membership, team roles | Server | Yes |
+| `policy` | Capability catalogue, grants, approval modes, team policy, decisions and decision records | Shared core; server and device run the same rule | Yes |
+| `protocol` | Versioned message envelopes, field validation, error codes | Shared core | Yes |
+| `relay` | The link, finding the connected device, routing envelopes, receipts | Server, and the link client on the device | Yes |
+| `conversation` | Request life cycle, inbox, draft, running the intake and release gates, conversation history | Device; state information on the server | Yes |
+
+**Every module is a Rust package** (`51` WR-RS-02); allowed dependencies are enforced by the Cargo dependency list. The server sides of `identity`, `team` and `relay` are part of the closed service (ADR-0014). The relay is a separate, closed service; only its protocol is described here.
+
+**Surfaces are not modules.** `cli`, `tui`, `web`, `mcp`, and later `desktop` and `mobile`, only call module commands and show the result. Each module spec defines its own commands and screens; the shared shell of a surface (navigation, responsive frame) comes with its own surface spec.
+
+**Not modules yet.** Reading audit records, notifications and usage-limit reports are candidates once there is a need. Until then `policy` writes the decision record and `relay` the delivery record. The `remote-1` spec proposes a new module, `remote` (🟡); it still needs an ADR.
+
+## Who owns a concept
+
+1. **One owner, one writer.** Only the owner creates and changes a concept. Other modules ask for a change through the owner's command and get information through the owner's query.
+2. **Owners are not made up.** If the criteria below do not decide, the owner is ❓ and goes to [`90`](90-open-decisions.md).
+
+| # | Criterion | Example |
+| --- | --- | --- |
+| 1 | Who creates the concept and manages its life cycle? | The local service creates the session id → `session` |
+| 2 | In which module is the concept's rule applied? | The duration of a grant → `policy` |
+| 3 | Who receives the data from outside? | The provider's session information → `adapter` |
+| 4 | Having many readers does not make an owner | Everybody lists sessions → still `session` |
+
+**Pattern for a proposal:** "New concept: X · Proposed owner: Y · Reason: criterion … · Alternative: Z and why not." It is written in the spec as 🟡 and enters `01` when the spec is approved.
+
+## How modules talk
+
+A module reaches another one only through its published interface (WR-ARC-09). There are four shapes:
+
+| Shape | Direction | Example name |
+| --- | --- | --- |
+| Query | The consumer asks, the owner answers | `Sessions.find` |
+| Command | The consumer requests, the owner acts by its own rules | `Grants.revoke` |
+| Event | The owner publishes, a listener reacts; the owner does not know the listener | `policy.grant.revoked` |
+| Extension point | The owner defines the interface, the consumer implements and registers it | `EnvelopeHandler` |
+
+Another module's internal type, store or rule is not used. An interface whose meaning changes gets a new name. An architecture test enforces this rule (WR-TEST-09).
+
+## Allowed dependencies
+
+A module knows another one (calls its queries or commands) only if this table says so. Listening to an event or implementing an extension point does not count as knowing. A row is added only if it creates no cycle.
+
+| Module | Knows | Why? |
+| --- | --- | --- |
+| `protocol` | — | Pure types and validation |
+| `session` | — | The local core depends on nothing (WR-ARC-03) |
+| `identity` | — | Account and device stand on their own |
+| `adapter` | `session` | Finds the agent in a session |
+| `team` | `identity` | A member is an account |
+| `policy` | `identity`, `team` | A decision needs account, device and membership |
+| `relay` | `protocol`, `identity`, `policy` | Validates the envelope, knows who is connected, asks for a decision before delivery |
+| `conversation` | `protocol`, `policy`, `session`, `adapter`, `relay` | Runs the request: checks the target session, applies the gates, gets the draft from the adapter, sends the answer |
+
+```mermaid
+flowchart BT
+  adapter --> session
+  team --> identity
+  policy --> identity
+  policy --> team
+  relay --> protocol
+  relay --> identity
+  relay --> policy
+  conversation --> protocol
+  conversation --> policy
+  conversation --> session
+  conversation --> adapter
+  conversation --> relay
+```
+
+`relay` hands an incoming envelope to `conversation` through an extension point; it does not know `conversation`. `session` and `adapter` know none of the modules that need an account, so use without an account compiles and runs on its own.
+
+## Designing a module boundary
+
+A module spec starts with the boundary, before commands and screens:
+
+| # | Step | Output |
+| --- | --- | --- |
+| 1 | Read the owner column in `01` and the dependency table above | Starting point |
+| 2 | Write the slice's user flow step by step | List of steps |
+| 3 | For each step, note what crosses the boundary: from whom to whom, what, in which shape | Boundary crossings |
+| 4 | Look up the concepts involved in `01`; if missing, propose an owner | Concept differences |
+| 5 | Every query and command must be an allowed dependency; otherwise turn it into an event or an extension point | Direction without cycles |
+| 6 | Write provided and expected interfaces by name | List of interfaces |
+
+## Spec map
+
+Status: **draft** (written, waiting for the founder's approval), **waiting** (not written yet), **approved**, **implemented** (built under the founder's delegated approval; explicit approval still to come).
+
+| Spec | Module | Slice | Step | Status |
+| --- | --- | --- | --- | --- |
+| [`session-1`](../specs/2026-12-21-session-1.md) | `session` | Local workspace and sessions (no account) | B1 | approved v1 |
+| `session-2` | `session` | Session sharing: view and control | B6 | waiting (OQ-07) |
+| [`session-3`](../specs/2026-12-21-session-3.md) | `session` | Using the terminal interface with the mouse | B1 | v1, implemented |
+| [`session-4`](../specs/2026-12-22-session-4.md) | `session` | Workspaces on the left, tabs on top, menus, team and settings | — | v1, implemented |
+| [`session-5`](../specs/2026-12-23-session-5.md) | `session` | Session description | — | v1, implemented |
+| [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
+| [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
+| [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
+| [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
+| [`protocol-1`](../specs/2026-12-21-protocol-1.md) | `protocol` | Envelope, version, error codes | B3, B4 | v1, B3 part implemented |
+| `relay` slices | `relay` | Link, routing, delivery; then the status feed of shared sessions and resolving an alias to a session id (OQ-18) | B3, B4 | not published (closed service) |
+| `web-1` | surface | Web shell: navigation, responsive frame, the browser client's identity and transport (OQ-02, OQ-21) | B3 | not published (closed client) |
+| [`team-1`](../specs/2026-12-21-team-1.md) | `team` | Team, invite, membership, roles | B4 | v1, implemented |
+| [`policy-1`](../specs/2026-12-21-policy-1.md) | `policy` | Capability catalogue, grants, approval system; discover, status and ask | B4 | v1, implemented |
+| [`policy-2`](../specs/2026-12-22-policy-2.md) | `policy` | Scope and duration of sharing, automatic acceptance | B4 | v1, implemented |
+| [`conversation-1`](../specs/2026-12-21-conversation-1.md) | `conversation` | Question and answer: request, inbox, draft, approval | B4 | v1, implemented |
+| [`conversation-2`](../specs/2026-12-22-conversation-2.md) | `conversation` | The question is asked on top of the screen | B4 | v1, implemented |
+| [`conversation-3`](../specs/2026-12-22-conversation-3.md) | `conversation` | The question goes to the open agent | B4 | v1, implemented |
+| [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
+| number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes, then live-stream envelopes | B5, B6 | waiting |
+
+The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.
+
+Cross-cutting document: [two-device acceptance tests](../specs/2026-12-21-two-device-acceptance.md) (the acceptance condition of B4).
+
+[Documentation index](../README.md) · [Roadmap](14-roadmap.md)
