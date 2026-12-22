@@ -23,6 +23,16 @@ pub enum AgentState {
     Unknown,
 }
 
+impl From<Stage> for AgentState {
+    fn from(stage: Stage) -> AgentState {
+        match stage {
+            Stage::Waiting => AgentState::Blocked,
+            Stage::Idle => AgentState::Idle,
+            Stage::Thinking | Stage::Tool | Stage::Working => AgentState::Busy,
+        }
+    }
+}
+
 /// An agent found in a running session.
 #[derive(Debug, Clone)]
 pub struct Agent {
@@ -211,12 +221,9 @@ pub async fn list(conn: &mut Connection) -> Result<Vec<Agent>, CoreError> {
                 .iter()
                 .find(|s| s["session_id"] == agent.session.id)
                 .and_then(|s| serde_json::from_value::<Stage>(s["stage"].clone()).ok());
-            agent.state = match stage {
-                Some(Stage::Waiting) => AgentState::Blocked,
-                Some(Stage::Idle) => AgentState::Idle,
-                Some(_) => AgentState::Busy,
-                None => continue,
-            };
+            if let Some(stage) = stage {
+                agent.state = stage.into();
+            }
         }
     }
     Ok(agents)

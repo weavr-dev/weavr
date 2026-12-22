@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use tokio::sync::Notify;
+use weavr_protocol::SessionsBody;
 use weavr_session::{
     Alias, CommandSpec, IdSource, RandomIds, Resolution, SessionError, SessionInfo,
     SessionRegistry, SessionState, Store, SystemClock, TermSize, resolve,
@@ -96,8 +97,10 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             paths: paths.clone(),
             me: me.clone(),
             telling: Mutex::default(),
+            told: Mutex::default(),
             runtime,
         });
+        handler.follow_shares();
         link.begin(Arc::new(Hooks {
             handler: Arc::downgrade(&handler),
         }));
@@ -177,6 +180,8 @@ struct DaemonHandler {
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
     telling: Mutex<Telling>,
+    /// What the relay was last told about the shared sessions.
+    told: Mutex<Option<SessionsBody>>,
     /// For relay calls made from request handlers (they run on blocking threads).
     runtime: tokio::runtime::Handle,
 }
@@ -186,6 +191,9 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long one look at the shared sessions may take.
 const TELLING_WAIT: Duration = Duration::from_secs(30);
+
+/// How often the shared sessions are looked at for a changed agent state.
+const SHARES_LOOK: Duration = Duration::from_secs(2);
 
 /// Lets the reply to `StopDaemon` reach the client before the endpoint closes.
 const STOP_GRACE: Duration = Duration::from_millis(200);
@@ -221,6 +229,21 @@ fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Re
     }
 }
 
+/// A known agent in a running session.
+struct SeenAgent {
+    session: SessionView,
+    agent: String,
+    stage: Option<weavr_adapter::Stage>,
+}
+
+impl SeenAgent {
+    /// Its state as teammates see it.
+    fn state(&self) -> crate::agents::AgentState {
+        self.stage
+            .map_or(crate::agents::AgentState::Unknown, Into::into)
+    }
+}
+
 impl DaemonHandler {
     /// Running sessions shown in `layout`'s panes.
     fn sessions_in(&self, layout: &Layout) -> Vec<SessionView> {
@@ -238,13 +261,29 @@ impl DaemonHandler {
 
     /// A-1: the stage of each running session whose program has a template.
     fn agent_stages(&self) -> Response {
-        let Ok(table) = crate::platform::processes() else {
+        let Ok(seen) = self.agents_seen() else {
             return Response::Error {
                 code: "processes_unreadable".into(),
             };
         };
+        let stages = seen.into_iter().map(|a| {
+            serde_json::json!({
+                "session_id": a.session.id,
+                "workspace": a.session.workspace,
+                "agent": a.agent,
+                "stage": a.stage,
+            })
+        });
+        Response::Json {
+            value: stages.collect(),
+        }
+    }
+
+    /// The running sessions with a known agent in them, and what its screen says.
+    fn agents_seen(&self) -> std::io::Result<Vec<SeenAgent>> {
+        let table = crate::platform::processes()?;
         let templates = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
-        let stages: Vec<serde_json::Value> = self
+        let seen = self
             .registry
             .list()
             .iter()
@@ -253,17 +292,14 @@ impl DaemonHandler {
                 let process = self.registry.process(&s.id)?;
                 let known = |name: &str| templates.of_program(name);
                 let (template, _) = weavr_adapter::find_program(&table, process.pid()?, known)?;
-                Some(serde_json::json!({
-                    "session_id": s.id.to_string(),
-                    "workspace": SessionView::from(s).workspace,
-                    "agent": template.id,
-                    "stage": template.stage(&process.screen_rows().join("\n")),
-                }))
+                Some(SeenAgent {
+                    session: SessionView::from(s),
+                    agent: template.id.clone(),
+                    stage: template.stage(&process.screen_rows().join("\n")),
+                })
             })
             .collect();
-        Response::Json {
-            value: stages.into(),
-        }
+        Ok(seen)
     }
 
     fn target(&self, target: &str) -> Result<SessionInfo, Response> {
@@ -302,11 +338,7 @@ impl crate::link::LinkHooks for Hooks {
 
 /// R-7: the shared sessions this device runs (those with a grant it made), with their agent's
 /// provider and state; and the shared ones that ended, whose grants are then void.
-async fn publish_directory(
-    paths: &StatePaths,
-    link: &crate::link::Link,
-    running: Vec<SessionView>,
-) {
+fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) -> SessionsBody {
     let now = crate::grants::now();
     let mut copy = crate::grants::local_copy(paths);
     copy.retain(|g| g.holds(&now));
@@ -328,10 +360,6 @@ async fn publish_directory(
         });
         (!reach.is_empty()).then_some(workspace)
     };
-    let agents = match ipc::connect(paths).await {
-        Ok(mut conn) => crate::agents::list(&mut conn).await.unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
     let sessions: Vec<weavr_protocol::PublishedSession> = running
         .iter()
         .filter_map(|s| Some((s, reaching(s)?)))
@@ -340,17 +368,10 @@ async fn publish_directory(
             weavr_protocol::PublishedSession {
                 session_id: s.id.clone(),
                 alias: s.alias.clone(),
-                provider: agent.and_then(|a| {
-                    serde_json::to_value(a.provider)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                }),
+                provider: agent.map(|a| a.agent.clone()),
                 state: agent
-                    .and_then(|a| {
-                        serde_json::to_value(a.state)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                    })
+                    .and_then(|a| serde_json::to_value(a.state()).ok())
+                    .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_else(|| "unknown".into()),
                 workspace_id,
             }
@@ -362,10 +383,10 @@ async fn publish_directory(
         .collect();
     ended.sort();
     ended.dedup();
-    let body = weavr_protocol::SessionsBody {
-        sessions,
-        ended: ended.clone(),
-    };
+    SessionsBody { sessions, ended }
+}
+
+fn tell_relay(paths: &StatePaths, link: &crate::link::Link, body: &SessionsBody) -> bool {
     let envelope = weavr_protocol::Envelope {
         version: weavr_protocol::VERSION,
         kind: weavr_protocol::Kind::Sessions,
@@ -381,9 +402,11 @@ async fn publish_directory(
         sent_at: crate::output::iso8601_utc(crate::conversation::now_ms()),
         body: serde_json::to_value(body).unwrap_or_default(),
     };
-    if link.send(&envelope) {
-        crate::grants::forget_sessions(paths, &ended);
+    let sent = link.send(&envelope);
+    if sent {
+        crate::grants::forget_sessions(paths, &body.ended);
     }
+    sent
 }
 
 /// A name fit to show to others: no control characters, at most 64, never empty.
@@ -415,12 +438,10 @@ impl DaemonHandler {
         let me = self.me.clone();
         self.runtime.spawn(async move {
             while let Some(h) = me.upgrade() {
-                let (paths, link) = (h.paths.clone(), Arc::clone(&h.link));
-                let running = h.running_views();
+                let this = Arc::clone(&h);
                 // On its own and for a limited time: one that hangs or panics must not end
                 // all later ones.
-                let mut round =
-                    tokio::spawn(async move { publish_directory(&paths, &link, running).await });
+                let mut round = tokio::task::spawn_blocking(move || this.tell_shares(true));
                 if tokio::time::timeout(TELLING_WAIT, &mut round)
                     .await
                     .is_err()
@@ -430,6 +451,55 @@ impl DaemonHandler {
                 }
                 if !h.telling().again() {
                     break;
+                }
+            }
+        });
+    }
+
+    /// Tells the relay about the shared sessions; unless `always`, only when that changed.
+    fn tell_shares(&self, always: bool) {
+        let running = self.running_views();
+        let agents = self.agents_seen().unwrap_or_default();
+        let body = directory(&self.paths, &running, &agents);
+        let mut told = self
+            .told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if (always || told.as_ref() != Some(&body)) && tell_relay(&self.paths, &self.link, &body) {
+            *told = Some(body);
+        }
+    }
+
+    fn sharing(&self) -> bool {
+        !crate::grants::local_copy(&self.paths).is_empty()
+    }
+
+    /// Keeps teammates' lists right between the link's beats: a shared session that ended is
+    /// told at once, however it ended, and a changed agent state soon after.
+    fn follow_shares(&self) {
+        let (me, mut events) = (self.me.clone(), self.registry.events());
+        self.runtime.spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match events.recv().await {
+                    Ok(weavr_session::SessionEvent::Started(_)) => continue,
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
+                }
+                let Some(h) = me.upgrade() else { return };
+                if h.sharing() {
+                    h.publish();
+                }
+            }
+        });
+        let me = self.me.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(SHARES_LOOK).await;
+                let Some(h) = me.upgrade() else { return };
+                let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
+                if linked && h.sharing() {
+                    let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;
                 }
             }
         });
@@ -681,7 +751,7 @@ impl Handler for DaemonHandler {
                     }
                 }
                 // A shared workspace or computer has it at once, not at the link's next beat.
-                if started.is_ok() && !crate::grants::local_copy(&self.paths).is_empty() {
+                if started.is_ok() && self.sharing() {
                     self.publish();
                 }
                 session_reply(started, "start_failed")
@@ -698,7 +768,11 @@ impl Handler for DaemonHandler {
                 };
                 match self.target(&target) {
                     Ok(info) => {
-                        session_reply(self.registry.rename(&info.id, alias), "rename_failed")
+                        let renamed = self.registry.rename(&info.id, alias);
+                        if renamed.is_ok() && self.sharing() {
+                            self.publish();
+                        }
+                        session_reply(renamed, "rename_failed")
                     }
                     Err(reply) => reply,
                 }

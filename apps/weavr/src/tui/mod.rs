@@ -142,8 +142,9 @@ pub(crate) async fn run(
 /// How often the interface asks the service which sessions and workspaces there are.
 const BACKGROUND_REFRESH: Duration = Duration::from_secs(2);
 
-/// How often the relay is asked what teammates share.
-const TEAM_SHARES_EVERY: Duration = Duration::from_secs(15);
+/// How often the relay is asked what teammates share: with every refresh, so that a session
+/// shared, renamed or ended on another computer shows within a moment.
+const TEAM_SHARES_EVERY: Duration = Duration::from_secs(1);
 
 /// The folder a person typed: quotes around it are dropped, `~` is their home folder, and a
 /// relative one starts from `base`.

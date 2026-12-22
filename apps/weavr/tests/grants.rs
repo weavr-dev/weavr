@@ -308,3 +308,57 @@ async fn a_wide_grant_says_what_it_means_and_the_narrower_one_said_last_holds() 
         text(&out.stderr)
     );
 }
+
+/// The names of what is shared with Elif, as her interface lists them.
+fn seen(elif: &TestHome) -> Vec<String> {
+    let list = json(elif, &["team", "sessions", "--json"]);
+    let names = list.as_array().unwrap().iter();
+    names
+        .map(|s| s["alias"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_name_and_an_end_reach_teammates_at_once() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+    let soon = Duration::from_secs(3);
+    ok(&deniz, &["grant", "@elif", "frontend", "--ask", "--yes"]);
+    assert!(wait_until(soon, || seen(&elif) == ["frontend"]));
+
+    ok(&deniz, &["session", "rename", "frontend", "vitrin"]);
+    assert!(
+        wait_until(soon, || seen(&elif) == ["vitrin"]),
+        "{:?}",
+        seen(&elif)
+    );
+    let named = received(&elif)[0]["session_alias"].clone();
+    assert_eq!(named, "vitrin", "the grant says the new name too");
+
+    ok(&deniz, &["session", "terminate", "vitrin", "--yes"]);
+    assert!(wait_until(soon, || seen(&elif).is_empty()));
+
+    // One that ends by itself, without anybody's command, too.
+    ok(
+        &deniz,
+        &[
+            "session",
+            "start",
+            "--name",
+            "kisa",
+            "--",
+            "cmd.exe",
+            "/c",
+            "ping -n 9 127.0.0.1 >nul",
+        ],
+    );
+    ok(&deniz, &["grant", "@elif", "kisa", "--ask", "--yes"]);
+    assert!(wait_until(soon, || seen(&elif) == ["kisa"]));
+    assert!(wait_until(Duration::from_secs(12), || deniz
+        .sessions_json()
+        .iter()
+        .all(|s| s["state"] != "running")));
+    assert!(wait_until(soon, || seen(&elif).is_empty()));
+}
