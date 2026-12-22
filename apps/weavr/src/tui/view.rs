@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use weavr_session::pane_rects;
 
-use super::app::{App, Notice, model_rect, view_rect};
+use super::app::{App, model_rect, view_rect};
 use super::hits::{self, Target, clip};
 use super::pane_widget::draw_screen;
 use super::theme::Theme;
@@ -66,16 +66,7 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
         );
     }
     render_panes(app, frame, panes, messages);
-    render_status(
-        app,
-        frame,
-        Rect {
-            y: area.y + area.height - 1,
-            height: 1,
-            ..area
-        },
-        messages,
-    );
+    app.render_status(frame, area);
     render_card(app, frame, area);
     app.render_note(frame, area, &app.theme);
     if app.help {
@@ -126,13 +117,12 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let Some(sidebar) = app.sidebar_area(area) else {
         return;
     };
-    let title = clip(&app.labels.workspaces, sidebar.width.saturating_sub(4));
-    frame.render_widget(
-        Block::bordered()
-            .title(format!(" {title} "))
-            .border_style(app.theme.muted()),
-        sidebar,
-    );
+    let title = clip(&app.labels.workspaces, sidebar.width.saturating_sub(1));
+    let title_row = Rect {
+        height: 1,
+        ..sidebar
+    };
+    frame.render_widget(Paragraph::new(title).style(app.theme.muted()), title_row);
     let hidden = app.hidden_sessions();
     for (rect, target) in app.sidebar_rows(area) {
         let agent = target.and_then(|t| app.agent_row(t, rect.width));
@@ -323,11 +313,14 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         };
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
-        for (button, target) in hits::pane_buttons(rect, pane, &app.labels) {
+        let buttons = if focused {
+            hits::pane_buttons(rect, pane, &app.labels)
+        } else {
+            Vec::new()
+        };
+        for (button, target) in buttons {
             let label = match target {
-                hits::Target::PaneMenu(_) => &app.labels.menu,
-                hits::Target::SplitSide(_) => &app.labels.split_side,
-                hits::Target::SplitStacked(_) => &app.labels.split_stacked,
+                Target::PaneMenu(_) => &app.labels.menu,
                 _ => &app.labels.close,
             };
             frame.render_widget(Paragraph::new(label.as_str()).style(border), button);
@@ -354,45 +347,6 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
                 inner,
             ),
         }
-    }
-}
-
-fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
-    let text = match &app.notice {
-        _ if app.prefix_armed() => messages.get("tui.prefix_armed"),
-        Some(Notice::Text(text)) => text.clone(),
-        Some(Notice::Copied(count)) => messages.fmt("tui.copied", &[("count", &count.to_string())]),
-        None => messages.fmt(
-            if app.questions.waiting() > 0 {
-                "tui.status_inbox"
-            } else {
-                "tui.status"
-            },
-            &[
-                ("workspace", &app.workspace.display().to_string()),
-                ("running", &app.running_count().to_string()),
-                ("waiting", &app.questions.waiting().to_string()),
-            ],
-        ),
-    };
-    let style = app.theme.bar();
-    frame.render_widget(Paragraph::new(text).style(style), area);
-    // Buttons are placed against the whole terminal, whose last row this bar is.
-    let whole = Rect {
-        y: area.y + area.height - 1,
-        height: 1,
-        ..area
-    };
-    for (button, target) in hits::status_button_rects(whole, &app.labels) {
-        let label = if target == hits::Target::Help {
-            &app.labels.help
-        } else {
-            &app.labels.quit
-        };
-        frame.render_widget(
-            Paragraph::new(label.as_str()).style(style.add_modifier(Modifier::BOLD)),
-            button,
-        );
     }
 }
 
@@ -598,7 +552,7 @@ mod tests {
         assert!(
             status.contains("ön-yüz")
                 && status.contains("1 running")
-                && status.contains("Ctrl+B ?"),
+                && status.contains("Ctrl+B then  ? [Keys]  d [Leave]"),
             "{status}"
         );
     }
@@ -725,12 +679,12 @@ mod tests {
         );
         let buttons = pane_buttons(rect, pane, &app.labels);
         let drawn: Vec<String> = buttons.iter().map(|(r, _)| text_at(&buf, *r)).collect();
-        assert_eq!(drawn, vec!["[≡]", "[|]", "[-]", "[x]"]);
+        assert_eq!(drawn, vec!["[≡]", "[x]"]);
         let status: Vec<String> = status_button_rects(WHOLE, &app.labels)
             .iter()
             .map(|(r, _)| text_at(&buf, *r))
             .collect();
-        assert_eq!(status, vec!["[? Shortcuts]", "[Leave]"]);
+        assert_eq!(status, vec!["[Keys]", "[Leave]"]);
     }
 
     #[test]
@@ -744,7 +698,10 @@ mod tests {
         let text = screen_text(&app);
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].contains(" 1 api ") && lines[0].contains("[+ New tab]"));
-        assert!(lines[0].contains("Workspaces"), "{text}");
+        assert!(
+            lines[0].starts_with("Workspaces"),
+            "no box around it: {text}"
+        );
         let left = |i: usize| lines[i].chars().take(22).collect::<String>();
         let find = |name: &str| (0..24).map(left).find(|l| l.contains(name)).unwrap();
         assert!(find("ön-yüz").contains("▸") && find("ön-yüz").contains(" 1"));
@@ -925,7 +882,7 @@ mod tests {
             text.lines()
                 .last()
                 .unwrap()
-                .contains("Ctrl+B: press a command key"),
+                .starts_with(" Ctrl+B: now a key"),
             "{text}"
         );
     }

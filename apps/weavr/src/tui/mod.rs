@@ -5,6 +5,7 @@ pub mod app;
 pub mod browsers;
 pub mod clipboard;
 pub mod folders;
+pub mod frame;
 pub mod hits;
 pub mod keys;
 pub(crate) mod marker;

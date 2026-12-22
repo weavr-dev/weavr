@@ -542,6 +542,21 @@ impl Input {
 }
 
 impl Overlay {
+    pub fn title(&self) -> &str {
+        match self {
+            Overlay::Panel(panel) => &panel.title,
+            Overlay::Input(input) => &input.title,
+        }
+    }
+
+    /// The catalog key of what its keys do.
+    pub fn keys(&self) -> &'static str {
+        match self {
+            Overlay::Panel(_) => "tui.keys.panel",
+            Overlay::Input(_) => "tui.keys.input",
+        }
+    }
+
     pub fn key(&mut self, key: Key, area: Rect) -> Outcome {
         match self {
             Overlay::Panel(panel) => match key {

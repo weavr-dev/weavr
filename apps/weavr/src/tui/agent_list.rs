@@ -287,13 +287,13 @@ mod tests {
         assert_eq!(
             rows[at..at + 7],
             [
-                "│─ Agents ───────────│",
-                "│& api    Claude Code│",
-                "│├─ $ Derleme izle   │",
-                "│├─ » Kod oku        │",
-                "│└─ $ background task│",
-                "│… web       OpenCode│",
-                "│! test   Antigravity│",
+                "─ Agents ──────────── ",
+                "& api     Claude Code ",
+                "├─ $ Derleme izle     ",
+                "├─ » Kod oku          ",
+                "└─ $ background task  ",
+                "… web        OpenCode ",
+                "! test    Antigravity ",
             ]
         );
         assert!(rows[1..at].iter().any(|r| r.contains("sunucu")));
@@ -304,7 +304,7 @@ mod tests {
         let mut app = app();
         let rows = sidebar(&app, 12);
         assert!(
-            rows.contains(&"│& api Claude Code +3│".to_owned()),
+            rows.contains(&"& api  Claude Code +3 ".to_owned()),
             "{rows:#?}"
         );
         for kept in ["arayüz", "sunucu", "[+ Workspace]", "[Settings]"] {
@@ -321,11 +321,11 @@ mod tests {
         app.agents.observe(many.collect());
         let rows = sidebar(&app, 12);
         assert!(
-            rows.contains(&"│· çok-uzun-bir-term…│".to_owned()),
+            rows.contains(&"· çok-uzun-bir-termi… ".to_owned()),
             "{rows:#?}"
         );
         assert!(
-            rows.contains(&"│… +7                │".to_owned()),
+            rows.contains(&"… +6                  ".to_owned()),
             "{rows:#?}"
         );
     }

@@ -82,7 +82,7 @@ fn tui_in_a_real_terminal_types_splits_detaches_and_reopens() {
 fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
     use ratatui::layout::Rect;
     use weavr_cli::messages::Messages;
-    use weavr_cli::tui::hits::{Labels, Target, pane_buttons, status_button_rects};
+    use weavr_cli::tui::hits::{Labels, Target, status_button_rects};
 
     let home = TestHome::new();
     let work = home.path().join("fare");
@@ -97,20 +97,14 @@ fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
     assert!(screen().contains("[Leave]"), "screen:\n{}", screen());
     std::thread::sleep(Duration::from_secs(1));
 
-    // The terminal is 120x32; the only pane is right of the 22-column
-    // sidebar and under the tab row.
+    // The terminal is 120x32. The pane is split from the menu behind its button.
     let labels = Labels::from_messages(&Messages::for_language("en"));
     let whole = Rect::new(0, 0, 120, 32);
-    let pane = Rect::new(22, 1, 98, 30);
-    let split = pane_buttons(pane, weavr_session::PaneId(0), &labels)
-        .into_iter()
-        .find(|(_, t)| matches!(t, Target::SplitSide(_)))
-        .unwrap()
-        .0;
-    view.write_input(&click_at(split.x + 1, split.y)).unwrap();
+    click_text(&view, "[≡]");
+    click_text_when(&view, "Split side by side");
     assert!(
         wait_until(Duration::from_secs(20), || screen().contains("2 running")),
-        "clicking [|] splits the pane:\n{}",
+        "the menu splits the pane:\n{}",
         screen()
     );
 
@@ -293,8 +287,8 @@ fn a_closed_pane_can_be_brought_back_from_the_sidebar() {
     view.write_input(b"\x02x").unwrap();
     assert!(
         wait_until(Duration::from_secs(10), || screen().contains("Background:")
-            && screen().contains("1 running")),
-        "{}",
+            && screen().contains("2 running")),
+        "it still runs, so it still counts:\n{}",
         screen()
     );
     assert_eq!(screen().matches("arka-plan-oturumu").count(), 0);

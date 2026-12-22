@@ -17,9 +17,10 @@ pub struct Labels {
     pub all_workspaces: String,
     pub help: String,
     pub quit: String,
+    /// Before the hints of the status bar, and the same in little room.
+    pub then: String,
+    pub then_short: String,
     pub menu: String,
-    pub split_side: String,
-    pub split_stacked: String,
     pub close: String,
     pub background: String,
     pub settings: String,
@@ -37,8 +38,8 @@ impl Labels {
             help: m.get("tui.button.help"),
             quit: m.get("tui.button.quit"),
             menu: m.get("tui.button.menu"),
-            split_side: m.get("tui.button.split_side"),
-            split_stacked: m.get("tui.button.split_stacked"),
+            then: m.get("tui.status.then"),
+            then_short: m.get("tui.status.then_short"),
             close: m.get("tui.button.close"),
             background: m.get("tui.background"),
             settings: m.get("tui.button.settings"),
@@ -64,8 +65,6 @@ pub enum Target {
     Quit,
     /// Everything a right click on the pane offers, for a left click.
     PaneMenu(PaneId),
-    SplitSide(PaneId),
-    SplitStacked(PaneId),
     ClosePane(PaneId),
     /// The team window, and the settings.
     Team,
@@ -114,22 +113,14 @@ pub fn clip(text: &str, limit: u16) -> String {
     out
 }
 
-/// Right-aligned buttons in the status bar, the last row of `area`.
+/// The buttons in the status bar, the last row of `area`, when nothing special goes on.
 pub fn status_button_rects(area: Rect, labels: &Labels) -> Vec<(Rect, Target)> {
-    let y = area.y + area.height.saturating_sub(1);
-    let mut end = (area.x + area.width).saturating_sub(1);
-    let mut out = Vec::new();
-    for (label, target) in [(&labels.quit, Target::Quit), (&labels.help, Target::Help)] {
-        let w = width(label);
-        if w == 0 || end < area.x + w {
-            break;
-        }
-        let x = end - w;
-        out.push((Rect::new(x, y, w, 1), target));
-        end = x.saturating_sub(1);
-    }
-    out.reverse();
-    out
+    buttons_of(super::frame::hints(area, labels))
+}
+
+pub(super) fn buttons_of(hints: Vec<super::frame::Hint>) -> Vec<(Rect, Target)> {
+    let button = |(rect, _, target): super::frame::Hint| Some((rect, target?));
+    hints.into_iter().filter_map(button).collect()
 }
 
 /// Buttons on the top border of `pane` at `rect`, right-aligned before the corner; none when
@@ -137,8 +128,6 @@ pub fn status_button_rects(area: Rect, labels: &Labels) -> Vec<(Rect, Target)> {
 pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Target)> {
     let buttons = [
         (&labels.menu, Target::PaneMenu(pane)),
-        (&labels.split_side, Target::SplitSide(pane)),
-        (&labels.split_stacked, Target::SplitStacked(pane)),
         (&labels.close, Target::ClosePane(pane)),
     ];
     let total: u16 = buttons.iter().map(|(l, _)| width(l)).sum();
@@ -191,7 +180,8 @@ fn agent_rows(children: &[usize], room: usize) -> Vec<Target> {
 /// the new-workspace button and a background session under its heading.
 const MOST_NEEDED: usize = 5;
 
-/// Rows of the sidebar at `sidebar`: the workspaces (around the open one when they do not all
+/// Rows of the left column. `sidebar` is its part of the whole terminal, whose first row belongs
+/// to the top line and the last to the status bar; its last column stays empty. The workspaces (around the open one when they do not all
 /// fit), the new-workspace button, then under a heading (`None`) the background sessions, and
 /// under theirs the open agents, `agents` being how much background work each has. The
 /// team and the settings are at the bottom when there is room; above them a heading for what
@@ -258,8 +248,8 @@ pub fn sidebar_rows(
         .chain((all_rows - bottom.len()..).zip(bottom.iter().copied()))
         .map(|(i, target)| {
             let y = sidebar.y + 1 + u16::try_from(i).unwrap_or(u16::MAX);
-            let width = sidebar.width.saturating_sub(2);
-            (Rect::new(sidebar.x + 1, y, width, 1), target)
+            let width = sidebar.width.saturating_sub(1);
+            (Rect::new(sidebar.x, y, width, 1), target)
         })
         .collect()
 }

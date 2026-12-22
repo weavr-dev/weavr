@@ -825,6 +825,13 @@ impl App {
                     }
                 }
                 KeyInput::Command(command) => self.command(command, area, &mut effects),
+                KeyInput::Unknown(name) => {
+                    let said = match name {
+                        Some(key) => self.texts.fmt("tui.status.unknown_key", &[("key", &key)]),
+                        None => self.texts.get("tui.status.unknown_other"),
+                    };
+                    self.notice = Some(Notice::Text(said));
+                }
                 KeyInput::Mouse(_) => {}
             }
         }
@@ -1617,12 +1624,13 @@ impl App {
         panes_area(self.above_marker(area), !self.lost.is_empty())
     }
 
-    /// Where the sidebar is, if the terminal is wide enough to show it.
+    /// The left column's part of the terminal, from the top line to the status bar, if the
+    /// terminal is wide enough to show it.
     pub fn sidebar_area(&self, area: Rect) -> Option<Rect> {
         let panes = self.panes(area);
         (panes.x > area.x).then(|| Rect {
             width: SIDEBAR_WIDTH,
-            height: self.above_marker(area).height.saturating_sub(1),
+            height: self.above_marker(area).height,
             ..area
         })
     }
@@ -1665,7 +1673,7 @@ impl App {
 
     /// Everything to click outside the panes.
     pub fn targets(&self, area: Rect) -> Vec<(Rect, Target)> {
-        let mut targets = hits::status_button_rects(area, &self.labels);
+        let mut targets = hits::buttons_of(self.status_bar(area).right);
         targets.extend(self.tab_bar(area));
         targets.extend(
             self.sidebar_rows(area)
@@ -1686,12 +1694,22 @@ impl App {
             .map(|(pane, r)| (pane, r, inner(r)))
     }
 
+    /// The buttons of the focused pane; the others have none, so their titles have room.
+    pub(super) fn pane_buttons(&self, area: Rect) -> Vec<(Rect, Target)> {
+        let Some(tab) = self.layout.active() else {
+            return Vec::new();
+        };
+        let rects = pane_rects(tab, model_rect(self.panes(area)));
+        let focused = rects.into_iter().find(|(pane, _)| *pane == tab.focus);
+        focused.map_or_else(Vec::new, |(pane, rect)| {
+            hits::pane_buttons(view_rect(rect), pane, &self.labels)
+        })
+    }
+
     /// The button, tab or status-bar target under (`col`, `row`).
     fn target_at(&self, area: Rect, col: u16, row: u16) -> Option<Target> {
         let mut targets = self.targets(area);
-        if let Some((pane, rect, _)) = self.pane_at(area, col, row) {
-            targets.extend(hits::pane_buttons(rect, pane, &self.labels));
-        }
+        targets.extend(self.pane_buttons(area));
         targets
             .into_iter()
             .find(|(r, _)| hits::contains(*r, col, row))
@@ -1979,7 +1997,7 @@ impl App {
                 return;
             }
             Target::PaneMenu(pane) => {
-                let buttons = self.targets(area);
+                let buttons = self.pane_buttons(area);
                 let button = buttons.iter().find(|(_, t)| *t == target);
                 let at = button.map_or((area.x, area.y), |(r, _)| (r.x, r.y + 1));
                 self.focus(pane);
@@ -1996,8 +2014,6 @@ impl App {
             Target::NewTab => (None, TuiCommand::NewTab),
             Target::Help => (None, TuiCommand::Help),
             Target::Quit => (None, TuiCommand::Detach),
-            Target::SplitSide(pane) => pane_command(pane, TuiCommand::SplitSideBySide),
-            Target::SplitStacked(pane) => pane_command(pane, TuiCommand::SplitStacked),
             Target::ClosePane(pane) => pane_command(pane, TuiCommand::ClosePane),
         };
         if let Some(pane) = pane {
@@ -2419,7 +2435,7 @@ mod tests {
     }
 
     #[test]
-    fn pane_buttons_split_and_close_that_pane() {
+    fn pane_buttons_open_the_menu_and_close_that_pane() {
         let (mut app, left, _) = split_app();
         let rect = |app: &App, i: usize| {
             view_rect(
@@ -2433,21 +2449,25 @@ mod tests {
         let buttons = pane_buttons(rect(&app, 0), left, &app.labels);
         assert_eq!(
             buttons.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
-            vec![
-                Target::PaneMenu(left),
-                Target::SplitSide(left),
-                Target::SplitStacked(left),
-                Target::ClosePane(left)
-            ]
+            vec![Target::PaneMenu(left), Target::ClosePane(left)]
         );
+        // The pane has no buttons until it has the keyboard.
+        let (col, row) = center(buttons[1].0);
+        assert!(click(&mut app, col, row).is_empty());
+        assert_eq!((app.focused_pane(), count(&app)), (Some(left), 2));
         let (col, row) = center(buttons[0].0);
         assert!(click(&mut app, col, row).is_empty());
         assert_eq!(menu(&app).items[0].action, Action::Paste(sid('a')));
+        assert_eq!(
+            menu(&app).at,
+            Some((buttons[0].0.x, buttons[0].0.y + 1)),
+            "under its button"
+        );
         app.on_keys(b"\x1b", AREA);
         app.on_idle(AREA);
         assert!(app.overlay.is_none());
-        let (col, row) = center(buttons[2].0);
-        let effects = click(&mut app, col, row);
+        click(&mut app, col, row);
+        let effects = choose(&mut app, &Action::SplitStacked(left));
         assert!(
             effects
                 .iter()
@@ -2456,7 +2476,8 @@ mod tests {
         );
         assert_eq!(count(&app), 3);
         // The left pane is now the top half; its close button closes it, its session lives on.
-        let close = pane_buttons(rect(&app, 0), left, &app.labels)[3].0;
+        app.focus(left);
+        let close = pane_buttons(rect(&app, 0), left, &app.labels)[1].0;
         let (col, row) = center(close);
         click(&mut app, col, row);
         assert_eq!(count(&app), 2);

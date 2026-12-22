@@ -66,6 +66,8 @@ pub enum KeyInput {
     /// Bytes for the focused pane's session.
     Forward(Vec<u8>),
     Command(TuiCommand),
+    /// A key after the prefix that is no command, by its name if it has one.
+    Unknown(Option<String>),
     Mouse(MouseEvent),
 }
 
@@ -74,6 +76,7 @@ pub enum KeyInput {
 #[derive(Debug, Default)]
 pub struct KeyParser {
     armed: bool,
+    /// A command key of several bytes, after the prefix: an escape sequence or a letter.
     pending: Vec<u8>,
     /// An escape sequence that may be a mouse report (`ESC [ <`), outside the prefix.
     escape: Vec<u8>,
@@ -92,16 +95,21 @@ impl KeyParser {
         self.armed
     }
 
-    /// Whether an escape sequence outside the prefix waits for more bytes. A read can end
-    /// anywhere in a mouse report, so `ESC` and `ESC [` wait too; the caller flushes them
-    /// when nothing follows within a moment (a lone Esc key).
+    /// Whether an escape sequence waits for more bytes. A read can end anywhere in a mouse
+    /// report or an arrow key, so `ESC` and `ESC [` wait too; the caller flushes them when
+    /// nothing follows within a moment (a lone Esc key).
     pub fn has_pending(&self) -> bool {
-        !self.escape.is_empty()
+        !self.escape.is_empty() || !self.pending.is_empty()
     }
 
     /// The bytes of a waiting `ESC` or `ESC [`, for the session. A started mouse report
-    /// (`ESC [ <`, which no key produces) whose end never came is dropped, not typed.
+    /// (`ESC [ <`, which no key produces) whose end never came is dropped, not typed. After
+    /// the prefix a lone Esc takes the prefix back.
     pub fn flush_pending(&mut self) -> Vec<KeyInput> {
+        if !self.pending.is_empty() {
+            self.pending.clear();
+            self.armed = false;
+        }
         let escape = std::mem::take(&mut self.escape);
         if escape.is_empty() || escape.len() > 2 {
             Vec::new()
@@ -134,13 +142,11 @@ impl KeyParser {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<KeyInput> {
         let mut out = Vec::new();
         let mut forward = Vec::new();
-        let command = |out: &mut Vec<KeyInput>, forward: &mut Vec<u8>, cmd: Option<TuiCommand>| {
-            if let Some(cmd) = cmd {
-                if !forward.is_empty() {
-                    out.push(KeyInput::Forward(std::mem::take(forward)));
-                }
-                out.push(KeyInput::Command(cmd));
+        let put = |out: &mut Vec<KeyInput>, forward: &mut Vec<u8>, input: KeyInput| {
+            if !forward.is_empty() {
+                out.push(KeyInput::Forward(std::mem::take(forward)));
             }
+            out.push(input);
         };
         for &byte in bytes {
             if !self.armed && !self.escape.is_empty() {
@@ -148,10 +154,7 @@ impl KeyParser {
                     Escape::More => continue,
                     Escape::Mouse(event) => {
                         if let Some(event) = event {
-                            if !forward.is_empty() {
-                                out.push(KeyInput::Forward(std::mem::take(&mut forward)));
-                            }
-                            out.push(KeyInput::Mouse(event));
+                            put(&mut out, &mut forward, KeyInput::Mouse(event));
                         }
                         continue;
                     }
@@ -172,7 +175,7 @@ impl KeyParser {
                 continue;
             }
             if self.pending.is_empty() {
-                if byte == ESC {
+                if byte == ESC || byte >= FIRST_OF_SEVERAL {
                     self.pending.push(byte);
                     continue;
                 }
@@ -180,26 +183,36 @@ impl KeyParser {
                 if byte == PREFIX {
                     forward.push(PREFIX);
                 } else {
-                    command(&mut out, &mut forward, command_for_key(byte));
+                    let command = command_for_key(byte).map(KeyInput::Command);
+                    let unknown = || KeyInput::Unknown(key_name(byte));
+                    put(&mut out, &mut forward, command.unwrap_or_else(unknown));
                 }
                 continue;
             }
             self.pending.push(byte);
+            if self.pending[0] != ESC {
+                let letter = std::str::from_utf8(&self.pending).ok().map(str::to_owned);
+                if letter.is_some() || self.pending.len() == LONGEST_LETTER {
+                    self.pending.clear();
+                    self.armed = false;
+                    put(&mut out, &mut forward, KeyInput::Unknown(letter));
+                }
+                continue;
+            }
             let complete = self.pending.len() > 2 && (0x40..=0x7e).contains(&byte);
             let broken =
                 (self.pending.len() == 2 && byte != b'[') || self.pending.len() > MAX_SEQUENCE;
             if complete || broken {
                 let sequence = std::mem::take(&mut self.pending);
                 self.armed = false;
-                if complete {
-                    if let Some(event) = parse_sgr_mouse(&sequence) {
-                        if !forward.is_empty() {
-                            out.push(KeyInput::Forward(std::mem::take(&mut forward)));
-                        }
-                        out.push(KeyInput::Mouse(event));
-                    } else {
-                        command(&mut out, &mut forward, command_for_sequence(&sequence));
-                    }
+                let input = if sequence.starts_with(MOUSE) {
+                    parse_sgr_mouse(&sequence).map(KeyInput::Mouse)
+                } else {
+                    let command = command_for_sequence(&sequence).map(KeyInput::Command);
+                    Some(command.unwrap_or(KeyInput::Unknown(None)))
+                };
+                if let Some(input) = input {
+                    put(&mut out, &mut forward, input);
                 }
             }
         }
@@ -211,6 +224,11 @@ impl KeyParser {
 }
 
 const ESC: u8 = 0x1b;
+/// How a mouse report starts.
+const MOUSE: &[u8] = b"\x1b[<";
+/// Letters outside ASCII have several bytes, the first one from here on; the longest has four.
+const FIRST_OF_SEVERAL: u8 = 0x80;
+const LONGEST_LETTER: usize = 4;
 const MAX_SEQUENCE: usize = 16;
 /// `ESC [ < 999 ; 9999 ; 9999 M` with room to spare.
 const MAX_MOUSE_SEQUENCE: usize = 24;
@@ -250,6 +268,19 @@ fn parse_sgr_mouse(sequence: &[u8]) -> Option<MouseEvent> {
         col: x.saturating_sub(1),
         row: y.saturating_sub(1),
         mods: u8::try_from(code & 0b1_1100).unwrap_or(0),
+    })
+}
+
+/// What is written on a key that sends one byte.
+fn key_name(byte: u8) -> Option<String> {
+    Some(match byte {
+        b'\r' | b'\n' => "Enter".to_owned(),
+        b'\t' => "Tab".to_owned(),
+        b' ' => "Space".to_owned(),
+        0x08 | 0x7f => "Backspace".to_owned(),
+        1..=26 => format!("Ctrl+{}", char::from(byte + b'@')),
+        0x21..=0x7e => char::from(byte).to_string(),
+        _ => return None,
     })
 }
 
@@ -381,11 +412,24 @@ mod tests {
     }
 
     #[test]
-    fn unknown_key_after_prefix_is_dropped() {
+    fn unknown_key_after_prefix_is_named_and_not_typed() {
         let mut p = KeyParser::default();
         assert_eq!(
             feed(&mut p, b"\x02zq"),
-            vec![KeyInput::Forward(b"q".to_vec())]
+            vec![
+                KeyInput::Unknown(Some("z".into())),
+                KeyInput::Forward(b"q".to_vec())
+            ]
+        );
+        // A letter of two bytes goes whole, also when it is split across reads.
+        let letter = "ş".as_bytes();
+        assert_eq!(feed(&mut p, &[b"\x02", &letter[..1]].concat()), vec![]);
+        assert_eq!(
+            feed(&mut p, &[&letter[1..], b"q"].concat()),
+            vec![
+                KeyInput::Unknown(Some("ş".into())),
+                KeyInput::Forward(b"q".to_vec())
+            ]
         );
     }
 
