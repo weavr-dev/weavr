@@ -1,0 +1,549 @@
+//! What a browser and a device say to each other on a remote stream (`remote-1` §3.8), and the
+//! relay's call to the device. Layout only: nothing here encrypts, and the relay, which carries
+//! the frames, never sees a record.
+//!
+//! These types say whether a message has the right shape. Which side may send it, whether a
+//! size, name or label is within its limits and whether an id was used before is decided by
+//! whoever acts on it, because the answer is an `error` message there, not a broken stream.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The WebSocket subprotocol of both ends of a stream.
+pub const SUBPROTOCOL: &str = "weavr-remote.1";
+/// What a device lists in `hello` when it can be called to a stream.
+pub const FEATURE: &str = "remote.1";
+/// Largest WebSocket message: a record, its 16-byte seal and the frame's kind.
+pub const MAX_FRAME: usize = MAX_RECORD + 16 + 1;
+/// Largest record before it is sealed, kind byte included.
+pub const MAX_RECORD: usize = 32_768;
+/// Largest JSON message from the device, and from the browser, once its parts are joined.
+pub const MAX_CONTROL_DOWN: usize = 262_144;
+pub const MAX_CONTROL_UP: usize = 8_192;
+/// Largest piece of input the browser puts in one record.
+pub const INPUT_CHUNK: usize = 16_384;
+/// Output a view may have unacknowledged, when it may go on, and how often it is acknowledged.
+pub const VIEW_WINDOW: usize = 262_144;
+pub const VIEW_RESUME: usize = 131_072;
+pub const ACK_EVERY: usize = 65_536;
+/// Terminals one stream may show, and streams one device accepts.
+pub const MAX_VIEWS: usize = 8;
+pub const MAX_STREAMS: usize = 4;
+
+/// The other side broke the contract; the stream ends with `invalid`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Invalid;
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the message does not follow the remote contract")
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+/// The relay's call: the device joins this stream or refuses it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteOpenBody {
+    pub stream_id: String,
+    pub expires_in_secs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteRefuseBody {
+    pub stream_id: String,
+    pub reason: RefuseReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefuseReason {
+    RemoteOff,
+    NoSign,
+    LimitExceeded,
+}
+
+/// Why a stream's WebSocket was closed. The relay can make these up, so they choose the text a
+/// person sees and never a security decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum CloseCode {
+    NotAvailable = 4000,
+    TargetOffline = 4001,
+    DeviceOutdated = 4002,
+    RemoteOff = 4003,
+    NotPaired = 4004,
+    NoSign = 4005,
+    LimitExceeded = 4006,
+    EndedByOwner = 4007,
+    Unauthenticated = 4008,
+    PairFailed = 4009,
+    Timeout = 4010,
+    Invalid = 4011,
+    Renew = 4012,
+    Internal = 4013,
+}
+
+impl CloseCode {
+    pub const ALL: [CloseCode; 14] = [
+        CloseCode::NotAvailable,
+        CloseCode::TargetOffline,
+        CloseCode::DeviceOutdated,
+        CloseCode::RemoteOff,
+        CloseCode::NotPaired,
+        CloseCode::NoSign,
+        CloseCode::LimitExceeded,
+        CloseCode::EndedByOwner,
+        CloseCode::Unauthenticated,
+        CloseCode::PairFailed,
+        CloseCode::Timeout,
+        CloseCode::Invalid,
+        CloseCode::Renew,
+        CloseCode::Internal,
+    ];
+
+    pub fn as_u16(self) -> u16 {
+        self as u16
+    }
+
+    pub fn from_u16(code: u16) -> Option<CloseCode> {
+        CloseCode::ALL.into_iter().find(|c| c.as_u16() == code)
+    }
+
+    /// Whether the relay passes this code on when a device closes with it; the others are the
+    /// relay's own word.
+    pub fn device_may_send(self) -> bool {
+        !matches!(
+            self,
+            CloseCode::NotAvailable
+                | CloseCode::TargetOffline
+                | CloseCode::DeviceOutdated
+                | CloseCode::Unauthenticated
+        )
+    }
+}
+
+/// The first byte of every WebSocket message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FrameKind {
+    /// A handshake between a browser and a device that know each other.
+    Connect = 1,
+    /// A handshake that pairs them with a code.
+    Pair = 2,
+    /// A sealed record.
+    Transport = 3,
+}
+
+impl FrameKind {
+    pub fn from_byte(byte: u8) -> Option<FrameKind> {
+        match byte {
+            1 => Some(FrameKind::Connect),
+            2 => Some(FrameKind::Pair),
+            3 => Some(FrameKind::Transport),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromBrowser {
+    Hello {
+        id: u32,
+        client: String,
+    },
+    Attach {
+        id: u32,
+        view: u16,
+        session_id: String,
+    },
+    Detach {
+        view: u16,
+    },
+    Resize {
+        view: u16,
+        cols: u16,
+        rows: u16,
+    },
+    Release {
+        view: u16,
+    },
+    /// `bytes` is the view's running total, not what came since the last one.
+    Ack {
+        view: u16,
+        bytes: u64,
+    },
+    Start {
+        id: u32,
+        workspace: String,
+        cols: u16,
+        rows: u16,
+    },
+    Rename {
+        id: u32,
+        session_id: String,
+        name: String,
+    },
+    Terminate {
+        id: u32,
+        session_id: String,
+    },
+    Pong,
+    Bye,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToBrowser {
+    Paired {
+        browser_id: String,
+    },
+    Welcome {
+        id: u32,
+        device_name: String,
+        version: String,
+    },
+    State(StateBody),
+    Ok {
+        id: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    Error {
+        code: RemoteError,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<u16>,
+    },
+    Attached {
+        id: u32,
+        view: u16,
+        session_id: String,
+        cols: u16,
+        rows: u16,
+        owner: SizeOwner,
+    },
+    Size {
+        view: u16,
+        cols: u16,
+        rows: u16,
+        owner: SizeOwner,
+    },
+    Ended {
+        view: u16,
+        exit_code: Option<i64>,
+    },
+    Ping,
+    Bye {
+        reason: ByeReason,
+    },
+}
+
+/// Everything the browser lists; always the whole state, never a difference.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateBody {
+    pub workspaces: Vec<WorkspaceState>,
+    pub sessions: Vec<SessionState>,
+    /// Something was left out to stay within the limits.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceState {
+    pub path: String,
+    pub name: String,
+    /// Place in `tabs`, from 0.
+    pub active_tab: u32,
+    pub tabs: Vec<TabState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabState {
+    pub name: String,
+    pub title: Option<String>,
+    pub root: PaneState,
+}
+
+/// A tab's panes: one, or two parts side by side or stacked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PaneState {
+    Pane {
+        pane: u32,
+        session_id: Option<String>,
+    },
+    Split {
+        split: SplitWay,
+        /// The first part's share, in thousandths.
+        ratio: u16,
+        first: Box<PaneState>,
+        second: Box<PaneState>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitWay {
+    /// Side by side.
+    Columns,
+    /// One above the other.
+    Rows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionState {
+    pub id: String,
+    pub name: String,
+    /// The `path` of a listed workspace.
+    pub workspace: Option<String>,
+    /// UTC, ISO 8601 (WR-CODE-16).
+    pub started_at: String,
+    pub agent: Option<AgentState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentState {
+    pub name: String,
+    pub stage: Option<AgentStage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStage {
+    Thinking,
+    Tool,
+    Working,
+    Waiting,
+    Idle,
+}
+
+/// Who decides a terminal's size now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SizeOwner {
+    Computer,
+    /// This view.
+    Browser,
+    OtherBrowser,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteError {
+    NotFound,
+    InvalidRequest,
+    InvalidName,
+    LimitExceeded,
+    StartFailed,
+    Unsupported,
+    Internal,
+}
+
+/// Why the device ended the stream, said inside the encryption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ByeReason {
+    EndedByOwner,
+    Renew,
+    NoSign,
+    Invalid,
+    NotPaired,
+    Internal,
+}
+
+/// One record: what a transport frame holds once opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    /// A JSON message, or its last part.
+    Control(Vec<u8>),
+    /// A part of a JSON message that goes on in the next record.
+    ControlPart(Vec<u8>),
+    Output {
+        view: u16,
+        bytes: Vec<u8>,
+    },
+    Snapshot {
+        view: u16,
+        bytes: Vec<u8>,
+        last: bool,
+    },
+    Input {
+        view: u16,
+        bytes: Vec<u8>,
+    },
+}
+
+const CONTROL: u8 = 0x01;
+const CONTROL_PART: u8 = 0x02;
+const OUTPUT: u8 = 0x10;
+const SNAPSHOT_PART: u8 = 0x11;
+const SNAPSHOT_END: u8 = 0x12;
+const INPUT: u8 = 0x20;
+
+impl Record {
+    /// The bytes to seal. Whoever builds a record keeps it within [`MAX_RECORD`].
+    pub fn encode(&self) -> Vec<u8> {
+        let (kind, view, bytes) = match self {
+            Record::Control(bytes) => (CONTROL, None, bytes),
+            Record::ControlPart(bytes) => (CONTROL_PART, None, bytes),
+            Record::Output { view, bytes } => (OUTPUT, Some(view), bytes),
+            Record::Snapshot { view, bytes, last } => {
+                let kind = if *last { SNAPSHOT_END } else { SNAPSHOT_PART };
+                (kind, Some(view), bytes)
+            }
+            Record::Input { view, bytes } => (INPUT, Some(view), bytes),
+        };
+        let mut raw = Vec::with_capacity(bytes.len() + 3);
+        raw.push(kind);
+        if let Some(view) = view {
+            raw.extend_from_slice(&view.to_be_bytes());
+        }
+        raw.extend_from_slice(bytes);
+        raw
+    }
+
+    /// Refuses an unknown kind, a missing view and anything above [`MAX_RECORD`].
+    pub fn decode(raw: &[u8]) -> Result<Record, Invalid> {
+        if raw.len() > MAX_RECORD {
+            return Err(Invalid);
+        }
+        let (kind, rest) = raw.split_first().ok_or(Invalid)?;
+        match *kind {
+            CONTROL => return Ok(Record::Control(rest.to_vec())),
+            CONTROL_PART => return Ok(Record::ControlPart(rest.to_vec())),
+            _ => {}
+        }
+        let (view, bytes) = rest.split_first_chunk::<2>().ok_or(Invalid)?;
+        let (view, bytes) = (u16::from_be_bytes(*view), bytes.to_vec());
+        match *kind {
+            OUTPUT => Ok(Record::Output { view, bytes }),
+            SNAPSHOT_PART | SNAPSHOT_END => Ok(Record::Snapshot {
+                view,
+                bytes,
+                last: *kind == SNAPSHOT_END,
+            }),
+            INPUT => Ok(Record::Input { view, bytes }),
+            _ => Err(Invalid),
+        }
+    }
+}
+
+/// Joins the parts of JSON messages. Give it every record of one direction, in order: a part
+/// followed by anything but the rest of its message is refused, and so is a message above the
+/// limit.
+pub struct ControlReader {
+    limit: usize,
+    parts: Option<Vec<u8>>,
+}
+
+impl ControlReader {
+    pub fn new(limit: usize) -> Self {
+        ControlReader { limit, parts: None }
+    }
+
+    /// The whole message once its last part came.
+    pub fn push(&mut self, record: &Record) -> Result<Option<Vec<u8>>, Invalid> {
+        let (bytes, last) = match record {
+            Record::Control(bytes) => (bytes, true),
+            Record::ControlPart(bytes) => (bytes, false),
+            _ if self.parts.is_some() => return Err(Invalid),
+            _ => return Ok(None),
+        };
+        let mut joined = self.parts.take().unwrap_or_default();
+        if joined.len() + bytes.len() > self.limit {
+            return Err(Invalid);
+        }
+        joined.extend_from_slice(bytes);
+        if last {
+            return Ok(Some(joined));
+        }
+        self.parts = Some(joined);
+        Ok(None)
+    }
+}
+
+/// A JSON message as the records that carry it.
+pub fn control_records(json: &[u8]) -> Vec<Record> {
+    let mut parts: Vec<Record> = json
+        .chunks(MAX_RECORD - 1)
+        .map(|part| Record::ControlPart(part.to_vec()))
+        .collect();
+    let last = match parts.pop() {
+        Some(Record::ControlPart(bytes)) => bytes,
+        _ => Vec::new(),
+    };
+    parts.push(Record::Control(last));
+    parts
+}
+
+/// Every `type` [`FromBrowser`] knows.
+const FROM_BROWSER: [&str; 11] = [
+    "hello",
+    "attach",
+    "detach",
+    "resize",
+    "release",
+    "ack",
+    "start",
+    "rename",
+    "terminate",
+    "pong",
+    "bye",
+];
+
+/// Reads a browser's message. A `type` this build does not know is `None`, not an error
+/// (WR-CODE-18): when the message has an `id`, the caller answers it with `unsupported`. An
+/// `id` or `view` of 0 is refused, because no answer could name it.
+pub fn from_browser(json: &[u8]) -> Result<Option<FromBrowser>, Invalid> {
+    let value: Value = serde_json::from_slice(json).map_err(|_| Invalid)?;
+    let kind = value.get("type").and_then(Value::as_str).ok_or(Invalid)?;
+    if !FROM_BROWSER.contains(&kind) {
+        return Ok(None);
+    }
+    let zero = |name: &str| value.get(name).and_then(Value::as_u64) == Some(0);
+    if zero("id") || zero("view") {
+        return Err(Invalid);
+    }
+    serde_json::from_value(value).map(Some).map_err(|_| Invalid)
+}
+
+/// A pairing code's alphabet (Crockford base32): no `I`, `L`, `O` or `U`.
+const CODE_LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// The sixteen characters of a pairing code as a person may type it: any case, with spaces or
+/// dashes, and with the letters that look like `0` and `1`.
+pub fn parse_pair_code(text: &str) -> Option<[u8; 16]> {
+    let code = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| {
+            let letter = match u8::try_from(c).ok()?.to_ascii_uppercase() {
+                b'O' => b'0',
+                b'I' | b'L' => b'1',
+                other => other,
+            };
+            CODE_LETTERS.contains(&letter).then_some(letter)
+        })
+        .collect::<Option<Vec<u8>>>()?;
+    code.try_into().ok()
+}
+
+/// What a handshake is for; part of what both sides sign up to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Connect,
+    Pair,
+}
+
+/// The handshake's prologue (§3.3): with another account or device in it the handshake fails,
+/// so a relay that connects a browser to the wrong device is found out.
+pub fn prologue(purpose: Purpose, account_id: &str, device_id: &str) -> Vec<u8> {
+    let purpose = match purpose {
+        Purpose::Connect => "connect",
+        Purpose::Pair => "pair",
+    };
+    format!("weavr-remote/1\n{purpose}\n{account_id}\n{device_id}").into_bytes()
+}

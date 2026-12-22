@@ -1,0 +1,35 @@
+{
+ "from_browser": [
+  {"type": "hello", "id": 1, "client": "0.1.0"},
+  {"type": "attach", "id": 2, "view": 1, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"},
+  {"type": "detach", "view": 1},
+  {"type": "resize", "view": 1, "cols": 100, "rows": 30},
+  {"type": "release", "view": 1},
+  {"type": "ack", "view": 1, "bytes": 65536},
+  {"type": "start", "id": 3, "workspace": "C:\\projeler\\magaza", "cols": 100, "rows": 30},
+  {"type": "rename", "id": 4, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "testler"},
+  {"type": "terminate", "id": 5, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"},
+  {"type": "pong"},
+  {"type": "bye"}
+ ],
+ "to_browser": [
+  {"type": "paired", "browser_id": "rbr_2122232425262728292a2b2c"},
+  {"type": "welcome", "id": 1, "device_name": "İş bilgisayarı", "version": "0.1.0"},
+  {"type": "state", "workspaces": [{"path": "C:\\projeler\\magaza", "name": "magaza", "active_tab": 0, "tabs": [{"name": "1", "title": "frontend", "root": {"split": "columns", "ratio": 600, "first": {"pane": 1, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"}, "second": {"pane": 2, "session_id": null}}}, {"name": "2", "title": null, "root": {"pane": 3, "session_id": null}}]}], "sessions": [{"id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "asistan-1", "workspace": "C:\\projeler\\magaza", "started_at": "2027-01-01T09:30:00Z", "agent": {"name": "ornek-ajan", "stage": "waiting"}}, {"id": "ses_4e5f60714e5f60714e5f60714e5f6071", "name": "kabuk", "workspace": null, "started_at": "2027-01-01T09:31:00Z", "agent": null}], "truncated": false},
+  {"type": "ok", "id": 3, "session_id": "ses_4e5f60714e5f60714e5f60714e5f6071"},
+  {"type": "ok", "id": 4},
+  {"type": "error", "code": "not_found", "id": 2, "view": 1},
+  {"type": "error", "code": "unsupported", "id": 9},
+  {"type": "attached", "id": 2, "view": 1, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "cols": 120, "rows": 40, "owner": "computer"},
+  {"type": "size", "view": 1, "cols": 100, "rows": 30, "owner": "browser"},
+  {"type": "ended", "view": 1, "exit_code": 0},
+  {"type": "ended", "view": 2, "exit_code": null},
+  {"type": "ping"},
+  {"type": "bye", "reason": "ended_by_owner"}
+ ],
+ "envelope_bodies": [
+  {"type": "hello", "body": {"client_version": "0.1.0", "versions": [1], "features": ["remote.1"]}},
+  {"type": "remote_open", "body": {"stream_id": "rst_3132333435363738393a3b3c", "expires_in_secs": 10}},
+  {"type": "remote_refuse", "body": {"stream_id": "rst_3132333435363738393a3b3c", "reason": "remote_off"}}
+ ]
+}

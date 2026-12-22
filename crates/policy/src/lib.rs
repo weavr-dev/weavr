@@ -379,6 +379,10 @@ pub enum Reason {
     Revoked,
     Voided,
     LimitExceeded,
+    /// Reaching one's own computer (`remote-1` §3.6): only that computer knows these.
+    RemoteOff,
+    NotPaired,
+    NoSign,
 }
 
 impl Reason {
@@ -393,6 +397,9 @@ impl Reason {
             Reason::Revoked => "revoked",
             Reason::Voided => "voided",
             Reason::LimitExceeded => "limit_exceeded",
+            Reason::RemoteOff => "remote_off",
+            Reason::NotPaired => "not_paired",
+            Reason::NoSign => "no_sign",
         }
     }
 
@@ -403,6 +410,10 @@ impl Reason {
             Reason::Unauthenticated => "unauthenticated",
             Reason::CapabilityUnavailable => "capability_unavailable",
             Reason::LimitExceeded => "limit_exceeded",
+            // Said only to the computer's own account, which has to know what to do there.
+            Reason::RemoteOff => "remote_off",
+            Reason::NotPaired => "not_paired",
+            Reason::NoSign => "no_sign",
             Reason::NotMember
             | Reason::TeamPolicyDenied
             | Reason::NoGrant
@@ -475,6 +486,59 @@ pub fn decide(r: &Request<'_>) -> Decision {
     }
     Decision::Allow {
         grant_id: grant.id.clone(),
+    }
+}
+
+/// The `grant_id` of an allowed [`decide_own`]: one's own computer rests on no grant.
+pub const OWN_DEVICE: &str = "own_device";
+
+/// A browser reaching a computer of the same account (`remote-1` §3.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnRequest {
+    /// K1: the web session or the encrypted stream was verified, not claimed.
+    pub authenticated: bool,
+    pub same_account: bool,
+    /// The computer was not removed from the account.
+    pub device_active: bool,
+    /// What only the computer knows. `None`: the relay asks, which cannot know it.
+    pub local: Option<OwnLocal>,
+    pub capability: Capability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnLocal {
+    pub remote_on: bool,
+    pub paired: bool,
+    /// The computer shows that a browser is connected.
+    pub sign_shown: bool,
+}
+
+/// `Policy.decide_own`: the relay asks when a stream opens and while it is open, the computer
+/// at every request and every key.
+pub fn decide_own(r: &OwnRequest) -> Decision {
+    if !r.authenticated {
+        return deny(Reason::Unauthenticated, Checkpoint::K1);
+    }
+    if !r.same_account || !r.device_active {
+        return deny(Reason::NotMember, Checkpoint::K2);
+    }
+    // Asking and giving work go through a grant and its gates, not through a browser.
+    if matches!(r.capability, Capability::Ask | Capability::Task) {
+        return deny(Reason::CapabilityUnavailable, Checkpoint::K2);
+    }
+    if let Some(local) = r.local {
+        if !local.remote_on {
+            return deny(Reason::RemoteOff, Checkpoint::K4);
+        }
+        if !local.paired {
+            return deny(Reason::NotPaired, Checkpoint::K4);
+        }
+        if !local.sign_shown {
+            return deny(Reason::NoSign, Checkpoint::K4);
+        }
+    }
+    Decision::Allow {
+        grant_id: OWN_DEVICE.to_owned(),
     }
 }
 

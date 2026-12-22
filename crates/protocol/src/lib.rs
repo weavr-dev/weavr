@@ -4,6 +4,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod remote;
+pub use remote::{RefuseReason, RemoteOpenBody, RemoteRefuseBody};
+
 /// The contract version this build speaks.
 pub const VERSION: u32 = 1;
 /// Every version this build accepts.
@@ -24,6 +27,10 @@ pub enum Kind {
     Status,
     /// A device's directory of its shared sessions (R-7): alias, provider, state; no content.
     Sessions,
+    /// The relay calls a device to one remote stream (`remote-1` §3.9).
+    RemoteOpen,
+    /// The device's answer when it will not join that stream.
+    RemoteRefuse,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +83,9 @@ pub enum ErrorCode {
 pub struct HelloBody {
     pub client_version: String,
     pub versions: Vec<u32>,
+    /// What else this device can do (`remote-1` §3.9); older devices send nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
