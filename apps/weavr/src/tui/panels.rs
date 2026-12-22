@@ -69,6 +69,10 @@ fn keeps_page(action: &Action) -> bool {
             | Action::ToggleSound
             | Action::Choose(_)
             | Action::ShareNow
+            | Action::TurnBrowsersOn
+            | Action::TurnBrowsersOff
+            | Action::PairBrowser
+            | Action::CopyPairCode
     )
 }
 
@@ -115,6 +119,7 @@ impl App {
                 effects.push(Effect::LoadTeam);
             }
             Page::Integrations => effects.push(Effect::FindAgents),
+            Page::Browsers | Page::PairBrowser => self.open_browsers(),
             _ => {}
         }
         let panel = self.panel(page);
@@ -217,6 +222,12 @@ impl App {
                 self.team_shares_lines(),
                 self.team_shares_items(),
             ),
+            Page::Browsers => (
+                "tui.page.browsers",
+                self.browsers_lines(),
+                self.browsers_items(),
+            ),
+            Page::PairBrowser => ("tui.browsers.pair", self.pair_lines(), self.pair_items()),
             Page::Integrations => {
                 let copy = self.item("tui.integrations.copy", Action::Copy(MCP_COMMAND.into()));
                 (
@@ -268,6 +279,7 @@ impl App {
                 "tui.page.integrations",
                 Action::OpenPage(Page::Integrations),
             ),
+            self.browsers_row(),
             self.item("tui.page.team", Action::OpenPage(Page::Team)),
             self.item("tui.menu.close", Action::Dismiss),
         ]

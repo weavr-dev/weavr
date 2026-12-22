@@ -6,6 +6,7 @@ pub mod access;
 pub mod noise;
 pub mod ops;
 pub mod pair;
+pub mod sign;
 pub mod state;
 pub mod store;
 pub mod stream;
@@ -36,6 +37,8 @@ pub struct RemoteLimits {
     pub max_views: usize,
     /// Handshakes this computer answers within a minute.
     pub handshakes_per_minute: usize,
+    /// Calls to a stream it follows within a minute.
+    pub calls_per_minute: usize,
     /// Request numbers remembered per stream, to refuse one used twice; at the limit the
     /// browser connects anew.
     pub max_requests: usize,
@@ -58,6 +61,7 @@ impl Default for RemoteLimits {
             max_streams: weavr_protocol::remote::MAX_STREAMS,
             max_views: weavr_protocol::remote::MAX_VIEWS,
             handshakes_per_minute: 30,
+            calls_per_minute: 30,
             max_requests: 100_000,
             last_words: Duration::from_millis(500),
         }

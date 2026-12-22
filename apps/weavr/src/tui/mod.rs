@@ -2,9 +2,11 @@
 
 mod agent_list;
 pub mod app;
+pub mod browsers;
 pub mod clipboard;
 pub mod hits;
 pub mod keys;
+pub(crate) mod marker;
 pub mod overlay;
 pub mod pane_widget;
 pub mod panels;
@@ -18,6 +20,7 @@ pub mod watch;
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ratatui::Terminal;
@@ -32,7 +35,9 @@ use crate::attach::terminal::{self, RawTerminal};
 use crate::commands::{
     Failure, Outcome, browser_url, interactive, open_browser, printable, remote_failure, unexpected,
 };
-use crate::ipc::{self, AttachEvent, AttachWriter, Connection, Request, Response, SessionView};
+use crate::ipc::{
+    self, AttachEvent, AttachWriter, Connection, RemoteStatus, Request, Response, SessionView,
+};
 use crate::login;
 use crate::messages::Messages;
 use crate::paths::StatePaths;
@@ -116,18 +121,25 @@ pub(crate) async fn run(
         asking_shares: false,
     };
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
+    let drawn = Drawn::default();
+    let marker = tokio::spawn(watch_browsers(
+        paths.clone(),
+        service.reports.clone(),
+        Arc::clone(&drawn),
+    ));
     service.attach_all(&mut app, &sessions).await;
     service.refresh(&mut app).await;
     let result = {
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
         mouse(MOUSE_ON);
-        let result = event_loop(&mut app, &mut service, events, reports).await;
+        let result = event_loop(&mut app, &mut service, events, reports, &drawn).await;
         mouse(MOUSE_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
     };
     watcher.abort();
+    marker.abort();
     let _ = service.save(&app).await;
     result.map_err(|e| unexpected(m, e))?;
     println!(
@@ -201,6 +213,61 @@ async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>)
     }
 }
 
+/// When the interface last drew itself with room for the marker.
+type Drawn = Arc<Mutex<Option<std::time::Instant>>>;
+
+/// How often the interface asks who is connected (`remote-1` §3.1); that also tells the service
+/// that the marker is shown here.
+const MARKER_POLL: Duration = Duration::from_secs(1);
+
+/// An interface that has not drawn for this long shows nobody anything.
+const DRAWN_WITHIN: Duration = Duration::from_secs(2);
+
+/// Asks the service who is connected, on a connection of its own: nothing else may hold it up.
+async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report>, drawn: Drawn) {
+    let mut open = None;
+    // Inside a session this interface can say who is connected, but does not count as marker.
+    let mut counts = true;
+    loop {
+        if open.is_none() {
+            open = ipc::connect(&paths).await.ok();
+        }
+        let mut wait = MARKER_POLL;
+        let mut said = None;
+        if let Some(conn) = &mut open {
+            let last = *drawn.lock().unwrap_or_else(PoisonError::into_inner);
+            if last.is_none() {
+                // Not drawn yet, so this does not count: soon again.
+                wait = Duration::from_millis(100);
+            }
+            let shows_sign = counts && last.is_some_and(|at| at.elapsed() < DRAWN_WITHIN);
+            match conn
+                .call(Request::RemoteStatus {
+                    shows_sign,
+                    window: false,
+                })
+                .await
+            {
+                Ok(Response::Remote(status)) => said = Some(status),
+                Ok(Response::Error { code }) if code == "invalid_request" => {
+                    let _ = reports.send(Report::NoBrowsers);
+                    return;
+                }
+                Ok(Response::Error { .. }) if shows_sign => {
+                    counts = false;
+                    wait = Duration::ZERO;
+                }
+                Ok(_) => {}
+                Err(_) => open = None,
+            }
+        }
+        if wait > Duration::ZERO && reports.send(Report::Browsers(said)).is_err() {
+            return;
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
 fn samples_in(value: &Value) -> Vec<Sample> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let list = value.as_array().into_iter().flatten();
@@ -252,6 +319,7 @@ async fn event_loop(
     service: &mut Service<'_>,
     mut events: mpsc::Receiver<(SessionId, Option<AttachEvent>)>,
     mut reports: mpsc::UnboundedReceiver<Report>,
+    drawn: &Drawn,
 ) -> std::io::Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     terminal.clear()?;
@@ -278,11 +346,16 @@ async fn event_loop(
             return Ok(());
         }
         terminal.draw(|frame| view::render(app, frame))?;
+        *drawn.lock().unwrap_or_else(PoisonError::into_inner) =
+            app.can_show_marker(area).then(std::time::Instant::now);
         let effects = tokio::select! {
             event = events.recv() => {
                 match event {
                     Some((id, Some(AttachEvent::Snapshot(bytes)))) => app.on_snapshot(&id, &bytes),
                     Some((id, Some(AttachEvent::Output(bytes)))) => app.on_output(&id, &bytes),
+                    Some((id, Some(AttachEvent::Resized { cols, rows, by_browser }))) => {
+                        app.on_resized(&id, (cols, rows), by_browser);
+                    }
                     Some((id, Some(AttachEvent::Ended { exit_code }))) => {
                         app.on_ended(&id, exit_code);
                     }
@@ -390,6 +463,12 @@ enum Report {
         result: Result<(), String>,
     },
     TeamShares(Result<Vec<TeamShare>, String>),
+    /// Remote access as it is now; `None` when the service did not say.
+    Browsers(Option<RemoteStatus>),
+    /// The running service is from before remote access.
+    NoBrowsers,
+    /// What came of a change to remote access, and how it is since.
+    BrowsersChanged(Result<Response, String>, Option<RemoteStatus>),
     /// A session was asked to end; the reason when it did not.
     Terminated(Option<String>),
     /// A sentence about the change, and an invite's link.
@@ -461,6 +540,75 @@ impl Service<'_> {
             let late = |_| Err(unexpected(&texts, "timeout").message);
             let _ = reports.send(report(result.unwrap_or_else(late)));
         });
+    }
+
+    /// Changes remote access beside the interface. What the service refuses comes back as the
+    /// sentence for the person.
+    fn change_browsers(&self, app: &App, request: Request) {
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let work = async {
+                let failed = |e: String| unexpected(&texts, e).message;
+                let mut conn = ipc::connect(&paths)
+                    .await
+                    .map_err(|e| failed(e.to_string()))?;
+                let reply = match conn.call(request).await {
+                    Ok(Response::NotFound) => Err(Response::NotFound),
+                    Ok(Response::Error { code }) => Err(Response::Error { code }),
+                    Ok(done) => Ok(done),
+                    Err(e) => return Err(failed(e.to_string())),
+                };
+                let request = Request::RemoteStatus {
+                    shows_sign: false,
+                    window: false,
+                };
+                let status = match conn.call(request).await {
+                    Ok(Response::Remote(status)) => Some(status),
+                    _ => None,
+                };
+                let refused = |r| crate::browsers::reply_failure(&texts, &paths, r).message;
+                Ok((reply.map_err(refused), status))
+            };
+            let result = tokio::time::timeout(RELAY_WAIT, work).await;
+            let result = result.unwrap_or_else(|_| Err(unexpected(&texts, "timeout").message));
+            let (reply, status) = result.unwrap_or_else(|reason| (Err(reason), None));
+            let _ = reports.send(Report::BrowsersChanged(reply, status));
+        });
+    }
+
+    fn browsers_changed(&self, app: &mut App, reply: Result<Response, String>) {
+        app.browsers.busy = false;
+        match reply {
+            Ok(Response::RemoteOff { saved, typed_in }) => {
+                let text = crate::browsers::cut(&app.texts, self.paths, &typed_in, saved);
+                app.browsers_cut(text);
+            }
+            Ok(Response::RemoteCode { code, offer, .. }) => {
+                let account = account::load(self.paths);
+                let place = account.map(|a| (printable(&a.server), printable(&a.device_name)));
+                let (server, computer) = place.unwrap_or_default();
+                app.browsers.code = Some(browsers::Code {
+                    code,
+                    offer,
+                    server,
+                    computer,
+                });
+            }
+            Ok(_) => {}
+            Err(reason) => {
+                // Without a window that shows it, the person would not learn of it.
+                let on_page = matches!(
+                    &app.overlay,
+                    Some(overlay::Overlay::Panel(p))
+                        if matches!(p.page, Some(overlay::Page::Browsers | overlay::Page::PairBrowser))
+                );
+                if on_page {
+                    app.browsers.error = Some(reason);
+                } else {
+                    app.tell(reason);
+                }
+            }
+        }
     }
 
     fn load_team(&self, app: &mut App) {
@@ -571,6 +719,14 @@ impl Service<'_> {
             Report::Shared { about, result } => {
                 app.shared(&about, result);
                 self.refresh(app).await;
+            }
+            Report::Browsers(status) => app.browsers_told(status),
+            Report::NoBrowsers => app.browsers.old_service = true,
+            Report::BrowsersChanged(reply, status) => {
+                if status.is_some() {
+                    app.browsers_told(status);
+                }
+                self.browsers_changed(app, reply);
             }
             // A list that cannot be read leaves the last one; the team line says the link is down.
             Report::TeamShares(result) => {
@@ -987,6 +1143,22 @@ impl Service<'_> {
                         about,
                         result: result.map(|_| ()),
                     });
+                }
+                Effect::TurnBrowsersOn => {
+                    self.change_browsers(app, Request::RemoteSet { on: true });
+                }
+                Effect::CutBrowsers => {
+                    self.change_browsers(app, Request::RemoteSet { on: false });
+                }
+                Effect::PairBrowser => self.change_browsers(app, Request::RemotePair),
+                Effect::ForgetBrowser { id } => {
+                    self.change_browsers(app, Request::RemoteForget { browser: id });
+                }
+                Effect::CopyPairCode => {
+                    if let Some(code) = &app.browsers.code {
+                        let text = code.code.0.clone();
+                        drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
+                    }
                 }
                 Effect::SaveSettings => {
                     if let Err(e) = app.settings.save(self.paths) {

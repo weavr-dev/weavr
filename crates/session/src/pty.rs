@@ -178,10 +178,25 @@ impl PtyProcess {
     }
 
     pub fn write_input(&self, bytes: &[u8]) -> Result<(), PtyError> {
+        self.write_input_if(bytes, || true).map(|_| ())
+    }
+
+    /// Writes `bytes` if `may` says so once it is this caller's turn; gives what it said. A
+    /// program that does not read its input can make the wait for the turn long, and a
+    /// permission from before it may be gone by then.
+    pub fn write_input_if(
+        &self,
+        bytes: &[u8],
+        may: impl FnOnce() -> bool,
+    ) -> Result<bool, PtyError> {
         let mut writer = lock(&self.inner.writer);
+        if !may() {
+            return Ok(false);
+        }
         writer
             .write_all(bytes)
             .and_then(|()| writer.flush())
+            .map(|()| true)
             .map_err(|e| PtyError::Io(e.to_string()))
     }
 

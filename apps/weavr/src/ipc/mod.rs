@@ -11,12 +11,13 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
-use weavr_session::{IdSource, ProcessStatus, PtyProcess, RandomIds, TermSize};
+use weavr_session::{Change, IdSource, Owner, ProcessStatus, PtyProcess, RandomIds, TermSize};
 
 use crate::paths::StatePaths;
 use crate::sizes::{Seat, SizeHub};
 pub use messages::{
-    DaemonFile, LinkState, PROTOCOL, Request, Response, SessionView, ShareWhat, WorkspaceView,
+    DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RemoteBrowser, RemoteConnected,
+    RemoteStatus, Request, Response, SessionView, ShareWhat, WorkspaceView,
 };
 pub use transport::ClientStream;
 
@@ -264,6 +265,19 @@ async fn write_output<W: AsyncWrite + Unpin>(w: &mut W, chunk: &[u8]) -> io::Res
     .await
 }
 
+/// Whether a browser decides the size.
+fn by_browser(change: &Change) -> bool {
+    matches!(change.owner, Owner::Remote(_))
+}
+
+fn resized(change: &Change) -> Response {
+    Response::Resized {
+        cols: change.size.cols,
+        rows: change.size.rows,
+        by_browser: by_browser(change),
+    }
+}
+
 /// Streams one session to an attached view until it detaches or the process ends (K-10).
 async fn stream_session<S>(
     stream: S,
@@ -284,6 +298,15 @@ async fn stream_session<S>(
     }
     if cols > 0 && rows > 0 {
         seat.resize(TermSize { cols, rows });
+    }
+    let mut changes = seat.changes();
+    let mut told = *changes.borrow_and_update();
+    if by_browser(&told)
+        && send_control(&mut write_half, &resized(&told))
+            .await
+            .is_err()
+    {
+        return;
     }
     let (snapshot, mut output) = process.snapshot_and_subscribe();
     if frame::write_frame(&mut write_half, frame::FrameKind::Snapshot, &snapshot)
@@ -320,6 +343,22 @@ async fn stream_session<S>(
                 }
                 Err(RecvError::Closed) => break,
             },
+            Ok(()) = changes.changed() => {
+                let change = *changes.borrow_and_update();
+                let before = std::mem::replace(&mut told, change);
+                // What the computer's own windows do to the size is no news to them.
+                let news = by_browser(&change) || by_browser(&before);
+                if !news || resized(&change) == resized(&before) {
+                    continue;
+                }
+                let (snapshot, fresh) = process.screen_snapshot_and_subscribe();
+                output = fresh;
+                if send_control(&mut write_half, &resized(&change)).await.is_err()
+                    || frame::write_frame(&mut write_half, frame::FrameKind::Snapshot, &snapshot).await.is_err()
+                {
+                    break;
+                }
+            }
             frame = frames.recv() => match frame {
                 Some((frame::FrameKind::Input, bytes)) => {
                     seat.typed(&bytes);
@@ -424,6 +463,13 @@ pub enum AttachEvent {
     /// Redraws the whole screen; comes first, and again after the view fell behind.
     Snapshot(Vec<u8>),
     Output(Vec<u8>),
+    /// The terminal has another size than this view asked for, or this view's again. The
+    /// screen in the new size follows.
+    Resized {
+        cols: u16,
+        rows: u16,
+        by_browser: bool,
+    },
     Ended {
         exit_code: Option<i32>,
     },
@@ -478,11 +524,23 @@ impl AttachReader {
             match frame::read_frame(&mut self.inner).await? {
                 (frame::FrameKind::Snapshot, bytes) => return Ok(AttachEvent::Snapshot(bytes)),
                 (frame::FrameKind::Output, bytes) => return Ok(AttachEvent::Output(bytes)),
-                (frame::FrameKind::Control, payload) => {
-                    if let Ok(Response::Ended { exit_code }) = serde_json::from_slice(&payload) {
+                (frame::FrameKind::Control, payload) => match serde_json::from_slice(&payload) {
+                    Ok(Response::Ended { exit_code }) => {
                         return Ok(AttachEvent::Ended { exit_code });
                     }
-                }
+                    Ok(Response::Resized {
+                        cols,
+                        rows,
+                        by_browser,
+                    }) => {
+                        return Ok(AttachEvent::Resized {
+                            cols,
+                            rows,
+                            by_browser,
+                        });
+                    }
+                    _ => {}
+                },
                 (frame::FrameKind::Input, _) => {}
             }
         }
@@ -628,6 +686,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// AC-12: what a view on this computer hears about the size, and in which order.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_12_a_local_view_learns_when_a_browser_has_the_size() {
+        use frame::FrameKind;
+        const DESK: TermSize = TermSize {
+            cols: 100,
+            rows: 30,
+        };
+        const PHONE: TermSize = TermSize { cols: 45, rows: 20 };
+        /// The next message about the size; it is followed at once by the screen in that size.
+        async fn told(view: &mut tokio::io::DuplexStream) -> (u16, u16, bool) {
+            loop {
+                let next = frame::read_frame(&mut *view);
+                let next = tokio::time::timeout(Duration::from_secs(20), next).await;
+                let (kind, payload) = next.expect("a frame").unwrap();
+                assert_ne!(kind, FrameKind::Snapshot, "only after its size");
+                if kind != FrameKind::Control {
+                    continue;
+                }
+                if let Response::Resized {
+                    cols,
+                    rows,
+                    by_browser,
+                } = serde_json::from_slice(&payload).unwrap()
+                {
+                    let (next, _) = frame::read_frame(view).await.unwrap();
+                    assert_eq!(next, FrameKind::Snapshot);
+                    return (cols, rows, by_browser);
+                }
+            }
+        }
+        let spec = weavr_session::CommandSpec {
+            program: None,
+            args: Vec::new(),
+            cwd: std::env::temp_dir(),
+        };
+        let process = Arc::new(PtyProcess::spawn(&spec, DESK).unwrap());
+        let hub = SizeHub::default();
+        let session: SessionView = serde_json::from_value(serde_json::json!({
+            "id": "ses_1", "alias": "api", "workspace": ".", "state": "running",
+            "started_at_ms": 0, "exit_code": null,
+        }))
+        .unwrap();
+        let phone = hub.remote("ses_1", &process);
+        phone.resize(PHONE);
+
+        // Opened while a browser has the size already.
+        let (service, mut view) = tokio::io::duplex(1 << 20);
+        let seat = hub.local("ses_1", &process);
+        let (p, cols, rows) = (Arc::clone(&process), DESK.cols, DESK.rows);
+        tokio::spawn(stream_session(service, session, p, seat, cols, rows));
+        let phones = (PHONE.cols, PHONE.rows, true);
+        assert_eq!(told(&mut view).await, phones);
+        phone.release();
+        assert_eq!(told(&mut view).await, (DESK.cols, DESK.rows, false));
+        phone.resize(PHONE);
+        assert_eq!(told(&mut view).await, phones);
+        frame::write_frame(&mut view, FrameKind::Input, b"x")
+            .await
+            .unwrap();
+        assert_eq!(told(&mut view).await, (DESK.cols, DESK.rows, false));
+        assert_eq!(process.size(), DESK);
+
+        // Its own resizes are no news to it: the next word is about the phone again.
+        let own = Request::Resize { cols: 90, rows: 28 };
+        send_control(&mut view, &own).await.unwrap();
+        let start = std::time::Instant::now();
+        while process.size().cols != 90 && start.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        phone.resize(PHONE);
+        assert_eq!(told(&mut view).await, phones);
+        process.kill().unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

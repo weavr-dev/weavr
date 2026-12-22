@@ -5,6 +5,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use weavr_session::{Layout, SessionInfo, SessionState};
 
+pub use crate::remote_access::access::Connected as RemoteConnected;
+pub use crate::remote_access::pair::{PairCode, PairState};
+use crate::remote_access::store::Browser;
+
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
 
@@ -155,6 +159,24 @@ pub enum Request {
     InboxDiscard {
         request_id: String,
     },
+    /// Who may reach this computer from a browser (`remote-1`). With `shows_sign` the caller
+    /// says that it shows its person whatever browser the reply names as connected; that, a
+    /// new code and turning remote access on are a person's (OQ-19), the rest is not.
+    RemoteStatus {
+        shows_sign: bool,
+        /// Asked by the window that shows it while no interface does (`weavr remote sign`).
+        #[serde(default)]
+        window: bool,
+    },
+    RemoteSet {
+        on: bool,
+    },
+    /// Makes the code that introduces one browser.
+    RemotePair,
+    RemoteForget {
+        /// Its id.
+        browser: String,
+    },
 }
 
 /// A session as shown to users and scripts. Field names are a contract (`--json`).
@@ -230,6 +252,62 @@ pub enum Response {
     Json {
         value: serde_json::Value,
     },
+    Remote(RemoteStatus),
+    RemoteCode {
+        code: PairCode,
+        /// [`RemoteStatus::offer`] while the status is about this code.
+        offer: u64,
+        expires_in_secs: u32,
+    },
+    /// Remote access was turned off. Every browser is cut; the error of `saved: false` is that
+    /// it may be on again after a restart of the service.
+    RemoteOff {
+        saved: bool,
+        /// Names of the running sessions in which the browsers it cut had typed.
+        typed_in: Vec<String>,
+    },
+    /// During an attach: a browser took the terminal's size, or gave it back. Views from
+    /// before this message existed pass it over.
+    Resized {
+        cols: u16,
+        rows: u16,
+        by_browser: bool,
+    },
+}
+
+/// Remote access as this computer's surfaces show it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteStatus {
+    pub on: bool,
+    /// The longest connected first.
+    pub connected: Vec<RemoteConnected>,
+    pub browsers: Vec<RemoteBrowser>,
+    /// The number of the last code, and what came of it.
+    pub offer: u64,
+    pub pairing: PairState,
+    /// An interface shows the marker, so the window that would is not needed.
+    #[serde(default)]
+    pub interface: bool,
+}
+
+/// A paired browser, without its key. Times are milliseconds since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteBrowser {
+    pub id: String,
+    pub label: String,
+    pub paired_at_ms: i64,
+    pub last_used_at_ms: i64,
+}
+
+impl From<Browser> for RemoteBrowser {
+    fn from(browser: Browser) -> RemoteBrowser {
+        RemoteBrowser {
+            id: browser.id,
+            label: browser.label,
+            paired_at_ms: browser.paired_at,
+            last_used_at_ms: browser.last_used_at,
+        }
+    }
 }
 
 /// What a grant is asked for (`policy-2` P-1).

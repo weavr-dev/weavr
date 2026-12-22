@@ -46,7 +46,7 @@ fn row_to_info(row: &Row<'_>) -> rusqlite::Result<Result<SessionInfo, StoreError
         };
         Ok(SessionInfo {
             id: SessionId::parse(&id).map_err(|_| StoreError::Corrupt(format!("id {id}")))?,
-            alias: Alias::new(&alias).map_err(|_| StoreError::Corrupt(format!("alias {alias}")))?,
+            alias: Alias::from_saved(&alias),
             workspace: PathBuf::from(workspace),
             state,
             started_at_ms: row.get(4)?,
@@ -301,6 +301,23 @@ mod tests {
             ended_at_ms: None,
             exit_code: None,
         }
+    }
+
+    /// Earlier versions allowed names with invisible characters. They must not keep the service
+    /// from starting.
+    #[test]
+    fn a_saved_name_that_is_not_allowed_any_more_is_cleaned() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .insert(&info('a', "api", "C:/w"), "cmd.exe", "instance-a")
+            .unwrap();
+        let hidden = "api\u{202e}yedek";
+        let set = store
+            .conn()
+            .execute("UPDATE sessions SET alias = ?1", params![hidden]);
+        assert_eq!(set.unwrap(), 1);
+        let lost = store.mark_lost_except("instance-b").unwrap();
+        assert_eq!(lost[0].alias.as_str(), "api-yedek");
     }
 
     #[test]

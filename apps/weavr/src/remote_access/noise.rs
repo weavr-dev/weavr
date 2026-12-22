@@ -11,6 +11,7 @@ use snow::resolvers::{CryptoResolver, DefaultResolver};
 use snow::types::Dh;
 
 use weavr_protocol::remote::{FrameKind, MAX_FRAME, MAX_RECORD};
+use weavr_session::is_shown;
 
 const CONNECT_PROTOCOL: &str = "Noise_IK_25519_AESGCM_SHA256";
 const PAIR_PROTOCOL: &str = "Noise_XXpsk0_25519_AESGCM_SHA256";
@@ -290,18 +291,6 @@ fn nothing_in(payload: &[u8]) -> Result<(), NoiseError> {
     } else {
         Err(NoiseError::Malformed)
     }
-}
-
-/// Whether `c` is seen where it stands. Not so control characters, separators of lines, and
-/// Unicode's format characters (category Cf), which turn, join or hide the letters around them.
-fn is_shown(c: char) -> bool {
-    !c.is_control()
-        && !matches!(c,
-            '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
-            | '\u{890}'..='\u{891}' | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
 }
 
 /// The browser's name for itself, made safe to show in a terminal.

@@ -2,20 +2,21 @@
 //! Every surface and every stream asks here (WR-ARC-02); the rule itself is
 //! [`weavr_policy::decide_own`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::Instant;
 use weavr_policy::{Capability, Decision, OwnLocal, OwnRequest, decide_own};
 use weavr_protocol::remote::{ByeReason, RefuseReason, RemoteOpenBody};
 
 use super::RemoteLimits;
-use super::pair::PairSlot;
+use super::pair::{PairCode, PairSlot, PairState};
 use super::store::{Browser, Owner, Store};
 use crate::account::{self, Account};
 use crate::conversation::now_ms;
@@ -31,6 +32,33 @@ pub trait Sign: Send + Sync {
     fn shown(&self) -> bool;
     /// Brings it there; `false` if that is not possible here.
     fn ensure(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
+    /// Called now and then while a browser is connected: keeps it there where that is possible.
+    fn keep(&self) {}
+}
+
+/// Whether `id` has the shape of a stream's id. It comes from the relay, and becomes part of an
+/// address and of the log.
+pub fn is_stream_id(id: &str) -> bool {
+    let digits = id.strip_prefix("rst_").unwrap_or_default();
+    digits.len() == 24
+        && digits
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Notes one more at `now`, unless there were `most` within the last minute.
+fn within_a_minute(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> bool {
+    while times
+        .front()
+        .is_some_and(|t| now.duration_since(*t) >= MINUTE)
+    {
+        times.pop_front();
+    }
+    let fits = times.len() < most;
+    if fits {
+        times.push_back(now);
+    }
+    fits
 }
 
 /// Which streams to end.
@@ -42,7 +70,7 @@ pub enum Which<'a> {
 }
 
 /// A browser that is connected now.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connected {
     pub browser_id: String,
     pub label: String,
@@ -64,6 +92,10 @@ pub struct RemoteAccess {
     sizes: Arc<SizeHub>,
     sign: Arc<dyn Sign>,
     inner: Mutex<Inner>,
+    /// Has another owner for every thread that types for a browser.
+    typists: Arc<()>,
+    /// Held while the secure store is read or changed.
+    keys: Mutex<()>,
 }
 
 struct Inner {
@@ -73,14 +105,28 @@ struct Inner {
     slot: PairSlot,
     streams: HashMap<u64, Open>,
     next: u64,
-    /// The handshakes of the last minute.
+    /// The handshakes of the last minute, and the relay's calls.
     shakes: VecDeque<Instant>,
+    calls: VecDeque<Instant>,
 }
 
 struct Open {
     cut: watch::Sender<Option<ByeReason>>,
     /// Set once the browser proved that it is there.
     browser: Option<(Connected, [u8; 32])>,
+    /// An attempt with the pairing code is going on.
+    pairing: bool,
+    /// The sessions it typed in.
+    typed_in: BTreeSet<String>,
+}
+
+/// A code and how to follow it.
+#[derive(Debug)]
+pub struct Offered {
+    pub code: PairCode,
+    /// The number [`RemoteAccess::pairing`] gives for this code.
+    pub offer: u64,
+    pub expires_in_secs: u32,
 }
 
 impl Open {
@@ -140,6 +186,8 @@ impl RemoteAccess {
             limits,
             sizes,
             sign,
+            typists: Arc::default(),
+            keys: Mutex::default(),
             inner: Mutex::new(Inner {
                 account,
                 store,
@@ -147,6 +195,7 @@ impl RemoteAccess {
                 streams: HashMap::new(),
                 next: 0,
                 shakes: VecDeque::new(),
+                calls: VecDeque::new(),
             }),
         })
     }
@@ -165,6 +214,17 @@ impl RemoteAccess {
 
     pub fn is_on(&self) -> bool {
         self.inner().store.is_on()
+    }
+
+    /// For a thread to hold for as long as it types.
+    pub fn typist(&self) -> Arc<()> {
+        Arc::clone(&self.typists)
+    }
+
+    /// How many threads type for browsers now, also of streams that are over: one waits as
+    /// long as its terminal takes no input.
+    pub fn typing(&self) -> usize {
+        Arc::strong_count(&self.typists) - 1
     }
 
     pub fn browsers(&self) -> Vec<Browser> {
@@ -190,19 +250,43 @@ impl RemoteAccess {
             return Err(io::Error::other("not logged in"));
         }
         if !on {
-            inner.cut(Which::All, ByeReason::EndedByOwner);
-            inner.slot.withdraw();
+            drop(inner);
+            return self.turn_off().1;
         }
-        inner.store.set_on(on)
+        inner.store.set_on(true)
+    }
+
+    /// [`RemoteAccess::set_on`] with `false`; gives also the sessions in which the browsers it
+    /// cut had typed: what they started there may go on.
+    pub fn turn_off(&self) -> (BTreeSet<String>, io::Result<()>) {
+        let mut inner = self.inner();
+        let cut = inner.streams.values().filter(|s| s.lives());
+        let typed_in = cut.flat_map(|s| s.typed_in.iter().cloned()).collect();
+        inner.cut(Which::All, ByeReason::EndedByOwner);
+        inner.slot.withdraw();
+        (typed_in, inner.store.set_on(false))
     }
 
     /// A code for one browser. Works only while remote access is on.
-    pub fn offer_code(&self) -> io::Result<String> {
+    pub fn offer_code(&self) -> io::Result<Offered> {
         let mut inner = self.inner();
         if !inner.store.is_on() {
             return Err(io::Error::other("remote access is off"));
         }
-        inner.slot.offer(Instant::now().into_std())
+        let code = inner.slot.offer(Instant::now().into_std())?;
+        Ok(Offered {
+            code,
+            offer: inner.slot.number(),
+            expires_in_secs: u32::try_from(self.limits.code_life.as_secs()).unwrap_or(u32::MAX),
+        })
+    }
+
+    /// The number of the last code, and what came of it.
+    pub fn pairing(&self) -> (u64, PairState) {
+        let mut inner = self.inner();
+        let trying = inner.streams.values().any(|s| s.pairing);
+        let state = inner.slot.state(Instant::now().into_std(), trying);
+        (inner.slot.number(), state)
     }
 
     /// Ends the browser's streams, then forgets it. An error says that it would be known again
@@ -238,7 +322,33 @@ impl RemoteAccess {
         self.inner().leave(None)
     }
 
-    /// The relay calls this computer to a stream.
+    /// Reads this computer's key, which `read` makes if there is none yet; an error if
+    /// `account` has left. Never at the same time as [`RemoteAccess::drop_key`], which comes
+    /// after an account left: so no key is made for it any more, or that one is deleted. The
+    /// secure store can take long; turning remote access off does not wait for it.
+    pub fn key<K>(
+        &self,
+        account: &Account,
+        read: impl FnOnce(&Account) -> io::Result<K>,
+    ) -> io::Result<K> {
+        let _alone = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        let owner = Owner::of(account);
+        let here = self.inner().account.as_ref().map(Owner::of) == Some(owner);
+        if !here {
+            return Err(io::Error::other("this computer left the account"));
+        }
+        read(account)
+    }
+
+    /// The account that left this computer takes the key for its browsers along.
+    pub fn drop_key(&self, left: Option<Account>, delete: impl FnOnce(&Account)) {
+        let _alone = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(account) = left {
+            delete(&account);
+        }
+    }
+
+    /// The relay calls this computer to a stream. Its id was checked with [`is_stream_id`].
     pub fn admit(&self, body: &RemoteOpenBody) -> Result<Ticket, RefuseReason> {
         let access = self.me.upgrade().ok_or(RefuseReason::RemoteOff)?;
         let mut inner = self.inner();
@@ -246,15 +356,25 @@ impl RemoteAccess {
             Some(account) if inner.store.is_on() => account.clone(),
             _ => return Err(RefuseReason::RemoteOff),
         };
-        if inner.streams.len() >= self.limits.max_streams {
+        // Each call reads the secure store and opens a connection.
+        let most = self.limits.calls_per_minute;
+        if inner.streams.len() >= self.limits.max_streams
+            || !within_a_minute(&mut inner.calls, most, Instant::now())
+        {
             return Err(RefuseReason::LimitExceeded);
         }
         let stream = inner.next;
         inner.next += 1;
         let (cut, ended) = watch::channel(None);
-        inner.streams.insert(stream, Open { cut, browser: None });
+        let open = Open {
+            cut,
+            browser: None,
+            pairing: false,
+            typed_in: BTreeSet::new(),
+        };
+        inner.streams.insert(stream, open);
         drop(inner);
-        tracing::info!(stream = ?body.stream_id, "called to a remote stream");
+        tracing::info!(stream = %body.stream_id, "called to a remote stream");
         Ok(Ticket {
             gate: Gate { access, stream },
             account,
@@ -327,21 +447,9 @@ impl Ticket {
 
     /// Counts a handshake; `false` if there were too many within a minute.
     pub fn may_shake(&self) -> bool {
-        let now = Instant::now();
         let access = self.access();
-        let mut inner = access.inner();
-        while inner
-            .shakes
-            .front()
-            .is_some_and(|t| now.duration_since(*t) >= MINUTE)
-        {
-            inner.shakes.pop_front();
-        }
-        if inner.shakes.len() >= access.limits.handshakes_per_minute {
-            return false;
-        }
-        inner.shakes.push_back(now);
-        true
+        let most = access.limits.handshakes_per_minute;
+        within_a_minute(&mut access.inner().shakes, most, Instant::now())
     }
 
     pub fn knows(&self, key: &[u8; 32]) -> bool {
@@ -355,7 +463,11 @@ impl Ticket {
     /// Counts an attempt with the pairing code, if one is on offer.
     pub fn pair_begin(&self) -> Option<[u8; 32]> {
         let mut inner = self.access().inner();
-        inner.slot.begin(Instant::now().into_std())
+        let psk = inner.slot.begin(Instant::now().into_std())?;
+        if let Some(open) = inner.streams.get_mut(&self.gate.stream) {
+            open.pairing = true;
+        }
+        Some(psk)
     }
 
     /// The browser knew the code: it is paired from now on. Gives its id.
@@ -366,10 +478,20 @@ impl Ticket {
         label: &str,
     ) -> Result<String, PairError> {
         let mut inner = self.access().inner();
+        if let Some(open) = inner.streams.get_mut(&self.gate.stream) {
+            open.pairing = false;
+        }
         if !inner.slot.done(psk, Instant::now().into_std()) {
             return Err(PairError::CodeOver);
         }
         let added = inner.store.add(key, label, now_ms());
+        inner.slot.ended(match &added {
+            Ok(browser) => PairState::Paired {
+                browser_id: browser.id.clone(),
+                label: browser.label.clone(),
+            },
+            Err(_) => PairState::NotSaved,
+        });
         added.map(|browser| browser.id).map_err(|e| {
             tracing::warn!(kind = ?e.kind(), "a paired browser could not be saved");
             PairError::NotSaved
@@ -403,6 +525,18 @@ impl Ticket {
 
     pub async fn ensure_sign(&self) -> bool {
         self.gate.access.sign.ensure().await
+    }
+
+    pub fn keep_sign(&self) {
+        self.gate.access.sign.keep();
+    }
+
+    /// The browser types in this session from now on.
+    pub fn types_in(&self, session: &str) {
+        let mut inner = self.access().inner();
+        if let Some(open) = inner.streams.get_mut(&self.gate.stream) {
+            open.typed_in.insert(session.to_owned());
+        }
     }
 }
 
@@ -606,8 +740,8 @@ pub(crate) mod tests {
             let h = home_with(RemoteLimits::default());
             h.paired([1; 32]);
             let stream = h.stream([1; 32]);
-            let code = h.access.offer_code().unwrap();
-            assert_eq!(code.len(), 19);
+            let code = h.access.offer_code().unwrap().code;
+            assert_eq!(code.0.len(), 19);
             match case {
                 0 => {
                     let test = h.paths.root.join("credential.test");
@@ -698,6 +832,57 @@ pub(crate) mod tests {
         assert!(h.access.is_on() && h.saved());
     }
 
+    /// AC-22: a stream that joins while the account leaves makes no key that stays behind.
+    #[test]
+    fn no_key_is_made_for_an_account_that_left() {
+        let h = home_with(RemoteLimits::default());
+        let ticket = h.access.admit(&call()).unwrap();
+        let kept = Arc::new(Mutex::new(false));
+        let (reads, in_read) = std::sync::mpsc::channel();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        let (access, slot) = (Arc::clone(&h.access), Arc::clone(&kept));
+        let who = ticket.account().clone();
+        let joining = std::thread::spawn(move || {
+            access.key(&who, |_| {
+                reads.send(()).unwrap();
+                waits.recv().unwrap();
+                *slot.lock().unwrap() = true;
+                Ok(())
+            })
+        });
+        in_read.recv().unwrap();
+        // Leaving does not wait for the store; deleting the key does.
+        let left = h.access.removed();
+        assert!(!h.access.is_on());
+        let (access, slot) = (Arc::clone(&h.access), Arc::clone(&kept));
+        let leaving =
+            std::thread::spawn(move || access.drop_key(left, |_| *slot.lock().unwrap() = false));
+        go_on.send(()).unwrap();
+        joining.join().unwrap().unwrap();
+        leaving.join().unwrap();
+        assert!(!*kept.lock().unwrap());
+        let late = h.access.key(ticket.account(), |_| -> io::Result<()> {
+            panic!("asked for after it left")
+        });
+        assert!(late.is_err());
+    }
+
+    /// The relay decides how often it calls; each call costs a look into the secure store.
+    #[tokio::test(start_paused = true)]
+    async fn at_most_thirty_calls_within_a_minute() {
+        let h = home_with(RemoteLimits::default());
+        for _ in 0..30 {
+            assert!(h.access.admit(&call()).is_ok());
+        }
+        tokio::time::advance(MINUTE - Duration::from_millis(1)).await;
+        assert_eq!(
+            h.access.admit(&call()).err(),
+            Some(RefuseReason::LimitExceeded)
+        );
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(h.access.admit(&call()).is_ok());
+    }
+
     #[test]
     fn pairing_needs_a_code_and_uses_it_up() {
         let h = home_with(RemoteLimits::default());
@@ -718,6 +903,51 @@ pub(crate) mod tests {
         h.access.set_on(false).unwrap();
         assert_eq!(ticket.pair_begin(), None, "off ends the code too");
         assert!(h.access.offer_code().is_err());
+    }
+
+    /// Who shows a code learns what came of exactly that one.
+    #[tokio::test(start_paused = true)]
+    async fn a_code_can_be_followed_to_its_end() {
+        let waiting = |expires_in_secs| PairState::Waiting { expires_in_secs };
+        let h = home_with(RemoteLimits::default());
+        assert_eq!(h.access.pairing(), (0, PairState::None));
+        let offered = h.access.offer_code().unwrap();
+        assert_eq!((offered.offer, offered.expires_in_secs), (1, 300));
+        assert!(!format!("{offered:?}").contains(&offered.code.0));
+        assert_eq!(h.access.pairing(), (1, waiting(300)));
+        tokio::time::advance(Duration::from_millis(299_001)).await;
+        assert_eq!(h.access.pairing(), (1, waiting(1)));
+        tokio::time::advance(Duration::from_millis(999)).await;
+        assert_eq!(h.access.pairing(), (1, PairState::Expired));
+
+        h.access.offer_code().unwrap();
+        for _ in 0..4 {
+            assert!(h.access.admit(&call()).unwrap().pair_begin().is_some());
+        }
+        assert_eq!(h.access.pairing(), (2, waiting(300)));
+        // The last attempt may still be the right one.
+        let last = h.access.admit(&call()).unwrap();
+        let old = last.pair_begin().unwrap();
+        assert_eq!(h.access.pairing(), (2, waiting(300)));
+        drop(last);
+        assert_eq!(h.access.pairing(), (2, PairState::UsedUp));
+
+        h.access.offer_code().unwrap();
+        let ticket = h.access.admit(&call()).unwrap();
+        assert!(ticket.pair_done(&old, [1; 32], "x").is_err());
+        assert_eq!(h.access.pairing(), (3, waiting(300)));
+        let psk = ticket.pair_begin().unwrap();
+        let browser_id = ticket.pair_done(&psk, [1; 32], "Chrome").unwrap();
+        let label = "Chrome".to_owned();
+        let paired = PairState::Paired { browser_id, label };
+        assert_eq!(h.access.pairing(), (3, paired.clone()));
+        h.access.set_on(false).unwrap();
+        assert_eq!(h.access.pairing(), (3, paired), "off is no news for it");
+
+        h.access.set_on(true).unwrap();
+        h.access.offer_code().unwrap();
+        h.access.set_on(false).unwrap();
+        assert_eq!(h.access.pairing(), (4, PairState::Withdrawn));
     }
 
     #[tokio::test(start_paused = true)]

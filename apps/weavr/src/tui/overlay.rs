@@ -96,6 +96,9 @@ pub enum Page {
     ShareLength,
     /// What is shared in the team.
     TeamShares,
+    /// Remote access for the person's own browsers, and pairing one.
+    Browsers,
+    PairBrowser,
 }
 
 /// What a chosen menu item does.
@@ -133,6 +136,16 @@ pub enum Action {
         grant: String,
         about: String,
     },
+    TurnBrowsersOn,
+    TurnBrowsersOff,
+    PairBrowser,
+    CopyPairCode,
+    /// Asks first.
+    AskForgetBrowser {
+        id: String,
+        name: String,
+    },
+    ForgetBrowser(String),
     Paste(SessionId),
     /// Asks before ending the tab's sessions; then ends these and closes the tab.
     AskTerminateTab(usize),
@@ -189,7 +202,7 @@ impl Item {
 }
 
 /// A menu at the mouse, or a centred window with text and choices.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Panel {
     pub page: Option<Page>,
     /// Where the menu was asked for; centred without one.
@@ -200,6 +213,18 @@ pub struct Panel {
     pub selected: usize,
     /// Rows of the text scrolled past, when it does not fit.
     pub scroll: usize,
+}
+
+/// Leaves out the text: it can be a pairing code.
+impl std::fmt::Debug for Panel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Panel")
+            .field("page", &self.page)
+            .field("title", &self.title)
+            .field("items", &self.items)
+            .field("selected", &self.selected)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A one-line text field.

@@ -379,7 +379,7 @@ async fn a_browser_pairs_with_the_code_and_goes_on_in_the_same_stream() {
     let psk = |code: &str| psk_from_code(&parse_pair_code(code).unwrap());
     let own = example_key("browser_static");
     let about = prologue(Purpose::Pair, DEVICE);
-    let code = home.access.offer_code().unwrap();
+    let code = home.access.offer_code().unwrap().code.0;
 
     // A wrong code, and one after there is none any more: the same answer.
     let mut wrong = join(&home, &service, Browser::pair(&own, &[7; 32], &about));
@@ -752,6 +752,103 @@ async fn ac_9_no_key_reaches_the_terminal_after_forgetting_or_turning_off() {
     }
 }
 
+/// Holds the terminal's writer, as a long paste at the computer does, until the sender goes.
+fn hold_writer(process: &Arc<PtyProcess>) -> std::sync::mpsc::Sender<()> {
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (holds, held) = std::sync::mpsc::channel();
+    let process = Arc::clone(process);
+    std::thread::spawn(move || {
+        process.write_input_if(b"", || {
+            holds.send(()).unwrap();
+            let _ = released.recv();
+            false
+        })
+    });
+    held.recv().unwrap();
+    release
+}
+
+/// WR-SEC-05: what waits for its turn at the terminal when the owner cuts is not typed when
+/// the turn comes. Closing and opening the terminal in the browser gets no more of it in.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_9_what_waits_for_the_terminals_writer_is_not_typed_after_the_cut() {
+    let home = home();
+    let (service, process) = terminal();
+    let mut page = join(&home, &service, known()).connect().await;
+    let turn = hold_writer(&process);
+    for n in 1..=4u16 {
+        page.say(&json!({"type": "attach", "id": n + 1, "view": n, "session_id": SESSION}));
+        page.typed(n, format!("echo K^{n}_\r").as_bytes());
+        page.say(&json!({"type": "detach", "view": n}));
+    }
+    // Requests are taken in order: with this answer everything above was, too.
+    let last = json!({"type": "rename", "id": 90, "session_id": SESSION, "name": "x"});
+    page.say(&last);
+    page.until("ok").await;
+    home.access.set_on(false).unwrap();
+    page.end().await;
+    drop(turn);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    process.write_input(b"echo so^n\r").unwrap();
+    wait_for("the last word", || process.screen_text().contains("son")).await;
+    let screen = process.screen_text();
+    assert!(!screen.contains("echo K"), "{screen}");
+    process.kill().unwrap();
+}
+
+/// Closed terminals whose input still waits count: their threads and queues are there.
+#[tokio::test(flavor = "multi_thread")]
+async fn views_closed_while_their_input_waits_count_towards_the_limit() {
+    let home = home();
+    let (service, process) = terminal();
+    let mut page = join(&home, &service, known()).connect().await;
+    let turn = hold_writer(&process);
+    for n in 1..=9u16 {
+        page.say(&json!({"type": "attach", "id": n + 1, "view": n, "session_id": SESSION}));
+        page.typed(n, b" ");
+        page.say(&json!({"type": "detach", "view": n}));
+    }
+    let refused = page.until("error").await;
+    assert_eq!(
+        (&refused["id"], &refused["code"]),
+        (&json!(10), &json!("limit_exceeded"))
+    );
+    drop(turn);
+    wait_for("their threads to end", || home.access.typing() == 0).await;
+    page.say(&json!({"type": "attach", "id": 20, "view": 20, "session_id": SESSION}));
+    page.until("attached").await;
+    process.kill().unwrap();
+}
+
+/// WR-SEC-05: a request that was allowed and then waited for a thread is asked about again.
+#[test]
+fn ac_9_a_request_that_waited_is_not_carried_out_after_the_cut() {
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    let runtime = runtime.enable_all().max_blocking_threads(1).build();
+    runtime.unwrap().block_on(async {
+        let home = home();
+        let service = Arc::new(Service::default());
+        let mut page = join(&home, &service, known()).connect().await;
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (holds, held) = std::sync::mpsc::channel();
+        let busy = tokio::task::spawn_blocking(move || {
+            holds.send(()).unwrap();
+            let _ = released.recv();
+        });
+        held.recv().unwrap();
+        page.say(&json!({"type": "terminate", "id": 2, "session_id": SESSION}));
+        // Answered without a thread, so the request before it is waiting for one now.
+        page.say(&json!({"type": "attach", "id": 3, "view": 1, "session_id": "ses_none"}));
+        assert_eq!(page.until("error").await["id"], json!(3));
+        home.access.set_on(false).unwrap();
+        page.end().await;
+        drop(release);
+        busy.await.unwrap();
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        assert_eq!(service.calls(), Vec::<String>::new());
+    });
+}
+
 /// A program that does not read its input must not stop the stream, nor fill the memory.
 #[tokio::test]
 async fn input_that_nobody_reads_ends_the_view_and_not_the_stream() {
@@ -952,7 +1049,7 @@ async fn a_browser_that_goes_silent_is_not_waited_for() {
         let home = home_of(limits);
         let service = Arc::new(Service::default());
         let noise = if pairing {
-            let code = home.access.offer_code().unwrap();
+            let code = home.access.offer_code().unwrap().code.0;
             let psk = psk_from_code(&parse_pair_code(&code).unwrap());
             let about = prologue(Purpose::Pair, DEVICE);
             Browser::pair(&example_key("browser_static"), &psk, &about)

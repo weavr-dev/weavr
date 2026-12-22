@@ -4,6 +4,7 @@ mod access;
 pub mod account;
 pub mod agents;
 pub mod attach;
+mod browsers;
 pub mod client;
 pub mod commands;
 mod conversation;
@@ -22,6 +23,7 @@ mod platform;
 mod remote;
 pub mod remote_access;
 pub mod settings;
+mod sign_window;
 pub mod sizes;
 mod team;
 pub mod tui;
@@ -168,6 +170,14 @@ pub enum Command {
     Conversation {
         #[command(subcommand)]
         action: ConversationAction,
+    },
+    /// Reach this computer's terminals from your own browser (needs an account): state,
+    /// connected and paired browsers.
+    Remote {
+        #[command(subcommand)]
+        action: Option<RemoteAction>,
+        #[arg(long)]
+        json: bool,
     },
     /// Your teams; the active one is marked (needs an account).
     Teams {
@@ -360,6 +370,21 @@ pub enum TeamAction {
         #[arg(long)]
         team: Option<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RemoteAction {
+    /// Let your paired browsers reach this computer.
+    On,
+    /// Cut connected browsers and let none in.
+    Off,
+    /// Show a code that introduces a browser, and wait for it.
+    Pair,
+    /// Forget a paired browser, by name or id.
+    Forget { browser: String },
+    /// The window that shows a connected browser; the local service opens it.
+    #[command(hide = true)]
+    Sign,
 }
 
 #[derive(Debug, Subcommand)]

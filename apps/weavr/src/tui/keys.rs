@@ -29,6 +29,8 @@ pub enum TuiCommand {
     Settings,
     /// The teammate's question that waits longest.
     Question,
+    /// Cuts off every browser and turns remote access off.
+    CutBrowsers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +272,7 @@ fn command_for_key(key: u8) -> Option<TuiCommand> {
         b't' => TuiCommand::Team,
         b'q' => TuiCommand::Question,
         b's' => TuiCommand::Settings,
+        b'k' => TuiCommand::CutBrowsers,
         _ => return None,
     })
 }

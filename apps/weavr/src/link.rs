@@ -18,6 +18,7 @@ use weavr_protocol::remote::{CloseCode, MAX_FRAME, SUBPROTOCOL};
 use crate::account::{self, Account};
 use crate::ipc::LinkState;
 use crate::paths::StatePaths;
+use crate::remote_access::access::is_stream_id;
 use crate::remote_access::stream::Frames;
 
 /// Longest wait between reconnection attempts.
@@ -318,9 +319,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(1);
 /// The address of a remote stream (`remote-1` §3.9); `None` unless `stream` has the shape of a
 /// stream's id, as it becomes part of the address.
 pub fn remote_url(server: &str, stream: &str) -> Option<String> {
-    let id = stream.strip_prefix("rst_")?;
-    let valid = id.len() == 24 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    valid.then(|| format!("{}/link/remote/{stream}", ws_base(server)))
+    is_stream_id(stream).then(|| format!("{}/link/remote/{stream}", ws_base(server)))
 }
 
 /// Joins the remote stream at `address` with this device's credential. The relay takes each id

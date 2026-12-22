@@ -20,8 +20,25 @@ pub enum AliasError {
     Empty,
     #[error("an alias can have at most 64 characters")]
     TooLong,
-    #[error("an alias cannot contain spaces, control characters, '@' or '/'")]
+    #[error("an alias cannot contain spaces, invisible characters, '@' or '/'")]
     InvalidCharacter,
+}
+
+/// Whether `c` is seen where it stands. Not so control characters, separators of lines, and
+/// Unicode's format characters (category Cf), which turn, join or hide the letters around them.
+pub fn is_shown(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c,
+            '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
+            | '\u{890}'..='\u{891}' | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Whether an alias may contain `c`.
+fn fits(c: char) -> bool {
+    is_shown(c) && !c.is_whitespace() && c != '@' && c != '/'
 }
 
 impl Alias {
@@ -32,10 +49,7 @@ impl Alias {
         if text.chars().count() > MAX_CHARS {
             return Err(AliasError::TooLong);
         }
-        if text
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '@' || c == '/')
-        {
+        if !text.chars().all(fits) {
             return Err(AliasError::InvalidCharacter);
         }
         Ok(Alias(text.to_owned()))
@@ -44,10 +58,17 @@ impl Alias {
     /// A name made from free text such as a tab's: what an alias cannot contain becomes `-`.
     /// `None` if nothing usable is left.
     pub fn from_text(text: &str) -> Option<Alias> {
-        let fits = |c: char| !(c.is_whitespace() || c.is_control() || c == '@' || c == '/');
         let words: Vec<&str> = text.split(|c| !fits(c)).filter(|w| !w.is_empty()).collect();
         let name: String = words.join("-").chars().take(MAX_CHARS).collect();
         Alias::new(&name).ok()
+    }
+
+    /// A name saved by an earlier version, whose rules allowed more.
+    pub(crate) fn from_saved(text: &str) -> Alias {
+        Alias::new(text)
+            .ok()
+            .or_else(|| Alias::from_text(text))
+            .unwrap_or_else(Alias::fallback)
     }
 
     /// This name, or with the first number from 2 on that `taken` does not refuse.
@@ -161,6 +182,20 @@ mod tests {
             64
         );
         assert_eq!(Alias::new(&"a".repeat(65)), Err(AliasError::TooLong));
+    }
+
+    /// A name must not turn, hide or join what is written around it.
+    #[test]
+    fn a_name_has_no_invisible_characters_and_saved_ones_are_cleaned() {
+        for hidden in [
+            '\u{202e}', '\u{200b}', '\u{2066}', '\u{feff}', '\u{2028}', '\u{ad}',
+        ] {
+            let name = format!("api{hidden}yedek");
+            assert_eq!(Alias::new(&name), Err(AliasError::InvalidCharacter));
+            assert_eq!(Alias::from_saved(&name).as_str(), "api-yedek");
+        }
+        assert_eq!(Alias::from_saved("\u{202e}").as_str(), "shell");
+        assert_eq!(Alias::from_saved("ön-yüz").as_str(), "ön-yüz");
     }
 
     #[test]

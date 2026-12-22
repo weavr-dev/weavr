@@ -12,6 +12,7 @@ use weavr_session::{
     split_border_at, workspace_key,
 };
 
+use super::browsers::Browsers;
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
 use super::overlay::Page;
@@ -133,6 +134,17 @@ pub enum Effect {
     },
     /// See which AI tools are installed.
     FindAgents,
+    /// Let paired browsers reach this computer (`remote-1`).
+    TurnBrowsersOn,
+    /// Cut off every browser and turn remote access off.
+    CutBrowsers,
+    /// Ask for a code that pairs a browser.
+    PairBrowser,
+    /// Put the code on show on the clipboard; it is not repeated here.
+    CopyPairCode,
+    ForgetBrowser {
+        id: String,
+    },
     Quit,
 }
 
@@ -241,12 +253,16 @@ pub struct App {
     /// Teammates' questions (`conversation-2`).
     pub questions: Questions,
     pub shares: Shares,
+    /// The person's own browsers (`remote-1`).
+    pub browsers: Browsers,
     /// The choices of the share window.
     pub share: Option<ShareForm>,
     /// What teammates share with this person, by owner and name.
     pub team_shares: Vec<TeamShare>,
     keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
+    /// Sessions whose size a browser has; their screens have that size, not their panes'.
+    sized: HashMap<SessionId, (u16, u16)>,
     drag: Option<Drag>,
     /// The last left click in a pane: when, where and how many in a row.
     clicks: Option<(std::time::Instant, (u16, u16), u8)>,
@@ -476,10 +492,12 @@ impl App {
             notice: None,
             questions: Questions::default(),
             shares: Shares::default(),
+            browsers: Browsers::default(),
             share: None,
             team_shares: Vec::new(),
             keys: KeyParser::default(),
             sizes: HashMap::new(),
+            sized: HashMap::new(),
             drag: None,
             clicks: None,
             event_time: std::time::Instant::now(),
@@ -505,6 +523,7 @@ impl App {
         self.layout = layout;
         self.sessions.clear();
         self.sizes.clear();
+        self.sized.clear();
         self.unattached.clear();
         self.selection = None;
         self.drag = None;
@@ -609,6 +628,27 @@ impl App {
         }
     }
 
+    /// The session has a browser's size now, or this computer's again. Its screen follows.
+    pub fn on_resized(&mut self, id: &SessionId, (cols, rows): (u16, u16), by_browser: bool) {
+        let size = if by_browser {
+            self.sized.insert(id.clone(), (cols, rows));
+            (cols, rows)
+        } else {
+            self.sized.remove(id);
+            self.sizes.get(id).copied().unwrap_or((cols, rows))
+        };
+        if self.selection.as_ref().is_some_and(|s| s.session == *id) {
+            self.selection = None;
+        }
+        if let Some(session) = self.sessions.get_mut(id) {
+            session.parser.set_size(nonzero(size.1), nonzero(size.0));
+        }
+    }
+
+    pub fn sized_by_browser(&self, id: &SessionId) -> bool {
+        self.sized.contains_key(id)
+    }
+
     pub fn on_output(&mut self, id: &SessionId, bytes: &[u8]) {
         if let Some(session) = self.sessions.get_mut(id) {
             session.parser.process(bytes);
@@ -696,6 +736,14 @@ impl App {
     fn on_typed(&mut self, inputs: &[KeyInput], area: Rect) -> Vec<Effect> {
         self.selection = None;
         self.notice = None;
+        // Whatever is open: this one always works (WR-UI-10).
+        let cut = KeyInput::Command(TuiCommand::CutBrowsers);
+        if inputs.contains(&cut) {
+            let mut effects = Vec::new();
+            self.cut_browsers(&mut effects);
+            return effects;
+        }
+        let windows = self.window_area(area);
         if self.help {
             self.help = false;
             return Vec::new();
@@ -707,7 +755,7 @@ impl App {
                     for key in overlay::decode(&bytes) {
                         // Keys typed after the window closed are dropped, not sent on.
                         let Some(open) = &mut self.overlay else { break };
-                        let outcome = open.key(key, area);
+                        let outcome = open.key(key, windows);
                         self.on_outcome(outcome, area, &mut effects);
                     }
                 }
@@ -758,7 +806,7 @@ impl App {
             TuiCommand::Workspaces => self.overlay = Some(self.workspace_list()),
             TuiCommand::Agents => self.overlay = Some(self.agent_list()),
             TuiCommand::Menu => {
-                let panes = panes_area(area, !self.lost.is_empty());
+                let panes = self.panes(area);
                 let shown = self.layout.active().and_then(|tab| {
                     pane_rects(tab, model_rect(panes))
                         .into_iter()
@@ -775,7 +823,7 @@ impl App {
                 self.act(Action::CloseTab(self.layout.active_tab), area, effects);
             }
             TuiCommand::Focus(dir) => {
-                let panes = panes_area(area, !self.lost.is_empty());
+                let panes = self.panes(area);
                 self.layout.move_focus(dir, model_rect(panes));
             }
             TuiCommand::Grow(dir) => {
@@ -821,6 +869,7 @@ impl App {
             TuiCommand::Team => self.open_page(Page::Team, effects),
             TuiCommand::Settings => self.open_page(Page::Settings, effects),
             TuiCommand::Question => self.read_question(None),
+            TuiCommand::CutBrowsers => self.cut_browsers(effects),
         }
     }
 
@@ -1195,6 +1244,12 @@ impl App {
             Action::StopSharing { grant, about } => {
                 effects.push(Effect::StopSharing { grant, about });
             }
+            Action::TurnBrowsersOn
+            | Action::TurnBrowsersOff
+            | Action::PairBrowser
+            | Action::CopyPairCode
+            | Action::AskForgetBrowser { .. }
+            | Action::ForgetBrowser(_) => self.browser_action(action, effects),
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);
@@ -1430,7 +1485,7 @@ impl App {
     /// The size the pane showing `id` (in any tab) gives it, remembered as already fitted:
     /// a view attached at this size replays the session's snapshot exactly.
     pub fn view_size(&mut self, id: &SessionId, area: Rect) -> Option<(u16, u16)> {
-        let panes = panes_area(area, !self.lost.is_empty());
+        let panes = self.panes(area);
         let size = self.layout.tabs.iter().find_map(|tab| {
             pane_rects(tab, model_rect(panes))
                 .into_iter()
@@ -1446,19 +1501,24 @@ impl App {
         Some(size)
     }
 
+    /// Where the panes are now.
+    pub fn panes(&self, area: Rect) -> Rect {
+        panes_area(self.above_marker(area), !self.lost.is_empty())
+    }
+
     /// Where the sidebar is, if the terminal is wide enough to show it.
     pub fn sidebar_area(&self, area: Rect) -> Option<Rect> {
-        let panes = panes_area(area, !self.lost.is_empty());
+        let panes = self.panes(area);
         (panes.x > area.x).then(|| Rect {
             width: SIDEBAR_WIDTH,
-            height: area.height.saturating_sub(1),
+            height: self.above_marker(area).height.saturating_sub(1),
             ..area
         })
     }
 
     /// The row above the panes where the tabs are.
     pub fn tab_row(&self, area: Rect) -> Rect {
-        let panes = panes_area(area, !self.lost.is_empty());
+        let panes = self.panes(area);
         Rect {
             y: panes.y - 1,
             height: 1,
@@ -1507,7 +1567,7 @@ impl App {
     /// The pane under (`col`, `row`) and its inner area, in the active tab.
     fn pane_at(&self, area: Rect, col: u16, row: u16) -> Option<(PaneId, Rect, Rect)> {
         let tab = self.layout.active()?;
-        let panes = panes_area(area, !self.lost.is_empty());
+        let panes = self.panes(area);
         pane_rects(tab, model_rect(panes))
             .into_iter()
             .map(|(pane, r)| (pane, view_rect(r)))
@@ -1574,6 +1634,12 @@ impl App {
         self.event_time = now;
         let mut effects = Vec::new();
         let press = matches!(event.kind, MouseKind::Press(_));
+        if event.kind == MouseKind::Press(MouseButton::Left)
+            && self.click_marker(area, (event.col, event.row), &mut effects)
+        {
+            return effects;
+        }
+        let windows = self.window_area(area);
         if press && self.help {
             self.help = false;
             return effects;
@@ -1581,11 +1647,11 @@ impl App {
         if let Some(open) = &mut self.overlay {
             match event.kind {
                 MouseKind::Press(_) => {
-                    let outcome = open.click(area, event.col, event.row);
+                    let outcome = open.click(windows, event.col, event.row);
                     self.on_outcome(outcome, area, &mut effects);
                 }
-                MouseKind::WheelUp => open.wheel(area, true),
-                MouseKind::WheelDown => open.wheel(area, false),
+                MouseKind::WheelUp => open.wheel(windows, true),
+                MouseKind::WheelDown => open.wheel(windows, false),
                 MouseKind::Drag(_) | MouseKind::Release(_) => {}
             }
             return effects;
@@ -1647,7 +1713,7 @@ impl App {
                 return;
             }
             if let Some(tab) = self.layout.active() {
-                let panes = panes_area(area, !self.lost.is_empty());
+                let panes = self.panes(area);
                 if let Some(handle) = split_border_at(tab, model_rect(panes), col, row) {
                     let at = match handle.dir() {
                         SplitDir::SideBySide => col,
@@ -1993,7 +2059,7 @@ impl App {
         let Some(tab) = self.layout.active() else {
             return Vec::new();
         };
-        let panes = panes_area(area, !self.lost.is_empty());
+        let panes = self.panes(area);
         let mut effects = Vec::new();
         for (pane, rect) in pane_rects(tab, model_rect(panes)) {
             let Some(id) = self.session_in(pane).cloned() else {
@@ -2010,7 +2076,10 @@ impl App {
             if self.selection.as_ref().is_some_and(|s| s.session == id) {
                 self.selection = None;
             }
-            if let Some(session) = self.sessions.get_mut(&id) {
+            // While a browser has the size, the service only remembers this one.
+            if !self.sized.contains_key(&id)
+                && let Some(session) = self.sessions.get_mut(&id)
+            {
                 session.parser.set_size(nonzero(size.1), nonzero(size.0));
             }
             effects.push(Effect::Resize {

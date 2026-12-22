@@ -16,7 +16,8 @@ use crate::output::{SessionJson, iso8601_utc, sessions_table};
 use crate::paths::StatePaths;
 use crate::remote::{Remote, RemoteError};
 use crate::{
-    AgentsAction, Cli, Command, DaemonAction, DevicesAction, SessionAction, WorkspaceAction,
+    AgentsAction, Cli, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
+    WorkspaceAction,
 };
 
 /// Exit codes (`30` CLI rule 4).
@@ -230,6 +231,13 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
     {
         return daemon_stop(&paths, m, yes).await;
     }
+    if let Command::Remote {
+        action: Some(RemoteAction::Sign),
+        ..
+    } = command
+    {
+        return crate::sign_window::run(&paths, m).await;
+    }
     // Team commands talk to the relay only; they need no local service.
     let command = match command {
         Command::Teams { json } => return crate::team::list(&paths, m, json).await,
@@ -297,6 +305,22 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             timeout,
         } => ask_agent(&mut conn, m, &target, &question, json, timeout).await,
         Command::Inbox { action, json } => crate::inbox::inbox(&mut conn, m, action, json).await,
+        Command::Remote { action: None, json } => {
+            crate::browsers::status(&mut conn, &paths, m, json).await
+        }
+        Command::Remote {
+            action: Some(action),
+            ..
+        } => match action {
+            RemoteAction::On => crate::browsers::set(&mut conn, &paths, m, true).await,
+            RemoteAction::Off => crate::browsers::set(&mut conn, &paths, m, false).await,
+            RemoteAction::Pair => crate::browsers::pair(&mut conn, &paths, m).await,
+            RemoteAction::Forget { browser } => {
+                crate::browsers::forget(&mut conn, &paths, m, &browser).await
+            }
+            // Handled above: it must not start the service.
+            RemoteAction::Sign => Ok(()),
+        },
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => {

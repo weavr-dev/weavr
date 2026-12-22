@@ -1,7 +1,10 @@
 //! The one-time code that introduces a browser to this computer (`remote-1` §3.2).
 
+use std::fmt;
 use std::io;
 use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
 
 use super::RemoteLimits;
 use super::noise::psk_from_code;
@@ -9,11 +12,49 @@ use super::noise::psk_from_code;
 /// Crockford's base 32: digits and capital letters without I, L, O and U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/// A code as it is shown: `7K3M-Q2XV-9TBD-H4NE`. It never gets into a log or an error text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PairCode(pub String);
+
+impl fmt::Debug for PairCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PairCode(..)")
+    }
+}
+
+/// What came of the last code, for the surface that shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PairState {
+    /// No code was asked for yet.
+    #[default]
+    None,
+    Waiting {
+        expires_in_secs: u32,
+    },
+    Paired {
+        browser_id: String,
+        label: String,
+    },
+    Expired,
+    /// Wrong codes used up its attempts.
+    UsedUp,
+    /// Remote access was turned off, or this computer left its account.
+    Withdrawn,
+    /// The browser knew the code, but could not be saved.
+    NotSaved,
+}
+
 /// The code on offer; there is one at most. It has no `Debug`, and keeps no copy of the code
 /// itself, only the key made of it.
 pub struct PairSlot {
     limits: RemoteLimits,
     offer: Option<Offer>,
+    /// Counts the codes, so that who shows one knows whether an outcome is about it.
+    number: u64,
+    /// How the last code ended.
+    ended: PairState,
 }
 
 struct Offer {
@@ -27,19 +68,48 @@ impl PairSlot {
         PairSlot {
             limits,
             offer: None,
+            number: 0,
+            ended: PairState::None,
         }
     }
 
-    /// A new code, as it is shown: `7K3M-Q2XV-9TBD-H4NE`. The one before it no longer works.
-    pub fn offer(&mut self, now: Instant) -> io::Result<String> {
-        self.offer = None;
+    /// The number of the last code; 0 before the first.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// What came of the last code; `trying` while an attempt with it is still going on.
+    pub fn state(&mut self, now: Instant, trying: bool) -> PairState {
+        let (life, tries) = (self.limits.code_life, self.limits.code_tries);
+        let Some(offer) = self.alive(now) else {
+            return self.ended.clone();
+        };
+        if offer.tries >= tries && !trying {
+            return PairState::UsedUp;
+        }
+        let left = life.saturating_sub(now.saturating_duration_since(offer.since));
+        PairState::Waiting {
+            expires_in_secs: u32::try_from(left.as_millis().div_ceil(1000)).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// What became of the browser that used the code up.
+    pub fn ended(&mut self, state: PairState) {
+        self.ended = state;
+    }
+
+    /// A new code. The one before it no longer works.
+    pub fn offer(&mut self, now: Instant) -> io::Result<PairCode> {
+        self.withdraw();
         let mut random = [0u8; 10];
         getrandom::fill(&mut random).map_err(io::Error::other)?;
         Ok(self.offer_from(random, now))
     }
 
-    fn offer_from(&mut self, random: [u8; 10], now: Instant) -> String {
+    fn offer_from(&mut self, random: [u8; 10], now: Instant) -> PairCode {
         let code = code_from(random);
+        self.number += 1;
+        self.ended = PairState::None;
         self.offer = Some(Offer {
             psk: psk_from_code(&code),
             since: now,
@@ -49,7 +119,7 @@ impl PairSlot {
             .chunks(4)
             .map(|group| group.iter().copied().map(char::from).collect())
             .collect();
-        groups.join("-")
+        PairCode(groups.join("-"))
     }
 
     /// Counts an attempt and gives the key to check it with; `None` if there is no code that
@@ -76,13 +146,17 @@ impl PairSlot {
 
     /// The code on offer no longer works.
     pub fn withdraw(&mut self) {
-        self.offer = None;
+        if self.offer.take().is_some() {
+            self.ended = PairState::Withdrawn;
+        }
     }
 
     fn alive(&mut self, now: Instant) -> Option<&mut Offer> {
         let life = self.limits.code_life;
-        self.offer
-            .take_if(|offer| now.saturating_duration_since(offer.since) >= life);
+        let old = |offer: &mut Offer| now.saturating_duration_since(offer.since) >= life;
+        if self.offer.take_if(old).is_some() {
+            self.ended = PairState::Expired;
+        }
         self.offer.as_mut()
     }
 }
@@ -129,13 +203,13 @@ mod tests {
             (MINUTE * 5 + MOMENT, false),
         ] {
             let mut slot = slot();
-            let code = slot.offer(start).unwrap();
+            let code = slot.offer(start).unwrap().0;
             let psk = slot.begin(start + after);
             assert_eq!(psk, works.then(|| typed(&code)), "{after:?}");
         }
 
         let mut slot = slot();
-        let code = slot.offer(start).unwrap();
+        let code = slot.offer(start).unwrap().0;
         for attempt in 1..=5 {
             assert_eq!(slot.begin(start), Some(typed(&code)), "attempt {attempt}");
         }
@@ -175,9 +249,9 @@ mod tests {
         let start = Instant::now();
         let mut slot = slot();
         assert_eq!(slot.begin(start), None, "no code yet");
-        let old = slot.offer(start).unwrap();
+        let old = slot.offer(start).unwrap().0;
         let began = slot.begin(start).unwrap();
-        let new = slot.offer(start).unwrap();
+        let new = slot.offer(start).unwrap().0;
         assert_ne!(old, new);
         assert!(!slot.done(&began, start), "begun with the old code");
         assert_eq!(
@@ -194,16 +268,16 @@ mod tests {
     fn a_code_is_shown_in_four_groups_of_an_unmistakable_alphabet() {
         let start = Instant::now();
         let mut slot = slot();
-        assert_eq!(slot.offer_from([0; 10], start), "0000-0000-0000-0000");
-        assert_eq!(slot.offer_from([0xff; 10], start), "ZZZZ-ZZZZ-ZZZZ-ZZZZ");
+        assert_eq!(slot.offer_from([0; 10], start).0, "0000-0000-0000-0000");
+        assert_eq!(slot.offer_from([0xff; 10], start).0, "ZZZZ-ZZZZ-ZZZZ-ZZZZ");
         assert_eq!(
-            slot.offer_from([0, 0, 0, 0, 1, 0x80, 0, 0, 0, 0], start),
+            slot.offer_from([0, 0, 0, 0, 1, 0x80, 0, 0, 0, 0], start).0,
             "0000-0001-G000-0000"
         );
         // The code of the published example, and its key.
         let v = vectors();
         let bytes = [0x3c, 0xc7, 0x4b, 0x8b, 0xbb, 0x4e, 0x96, 0xd8, 0x92, 0xae];
-        assert_eq!(slot.offer_from(bytes, start), text(&v["pair_code"]));
+        assert_eq!(slot.offer_from(bytes, start).0, text(&v["pair_code"]));
         assert_eq!(hex(&slot.begin(start).unwrap()), text(&v["psk_hex"]));
         for letter in "ILOU".bytes() {
             assert!(!ALPHABET.contains(&letter));
@@ -216,7 +290,7 @@ mod tests {
         let start = Instant::now();
         let mut slot = slot();
         for _ in 0..200 {
-            let code = slot.offer(start).unwrap();
+            let code = slot.offer(start).unwrap().0;
             let psk = slot.begin(start).unwrap();
             assert_eq!(typed(&code), psk);
             assert_eq!(typed(&code.to_lowercase().replace('-', " ")), psk);
@@ -253,7 +327,7 @@ mod tests {
         let about = prologue(Purpose::Pair, "dev_1112131415161718191a1b1c");
         let code = tracing::subscriber::with_default(logger, || {
             tracing::info!("the log works");
-            let code = slot.offer(start).unwrap();
+            let code = slot.offer(start).unwrap().0;
             let psk = slot.begin(start).unwrap();
             let mut wrong = Browser::pair(&own, &[7; 32], &about);
             let refused = Responder::pair(&key, &about, &psk)

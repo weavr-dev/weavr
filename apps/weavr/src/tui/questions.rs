@@ -12,7 +12,7 @@ use ratatui::layout::Rect;
 use serde_json::Value;
 use weavr_adapter::Stage;
 
-use super::app::{App, Notice, panes_area};
+use super::app::{App, Notice};
 use super::hits::{self, Target, width};
 use super::overlay::{Action, Item, Page, wrap};
 use crate::commands::printable;
@@ -339,7 +339,7 @@ impl App {
     pub fn card(&self, area: Rect) -> Option<Card> {
         let q = self.questions.on_card()?;
         let texts = &self.texts;
-        let panes = panes_area(area, !self.lost.is_empty());
+        let panes = self.panes(area);
         let outer_width = CARD_WIDTH.min(panes.width.saturating_sub(2));
         let inner_width = outer_width.saturating_sub(4);
         if inner_width < 20 {

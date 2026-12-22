@@ -13,7 +13,7 @@ mod snapshot;
 pub use snapshot::SNAPSHOT_MAX_BYTES;
 mod store;
 
-pub use alias::{Alias, AliasError, Resolution, resolve};
+pub use alias::{Alias, AliasError, Resolution, is_shown, resolve};
 pub use clock::{Clock, SystemClock};
 pub use id::{IdError, IdSource, RandomIds, SessionId};
 pub use info::{SessionInfo, SessionState};

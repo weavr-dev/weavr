@@ -30,6 +30,9 @@ use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
 const LOOK: Duration = Duration::from_secs(1);
+/// How long a new view waits for the threads of closed ones to end.
+const THREAD_LOOK: Duration = Duration::from_millis(10);
+const THREAD_LOOKS: u32 = 20;
 /// What a browser may call its version, in characters.
 const MAX_CLIENT: usize = 64;
 /// Requests that may wait while another is carried out.
@@ -312,6 +315,9 @@ async fn greet<F: Frames>(
 
 /// One terminal shown in the browser. Dropping it ends its tasks and gives the size back.
 struct View {
+    session: String,
+    /// The browser typed in it.
+    typed: bool,
     seat: Arc<Seat>,
     gauge: Arc<Gauge>,
     typist: Typist,
@@ -332,6 +338,8 @@ struct Talk<'a, F> {
     events: mpsc::Sender<Event>,
     ops: mpsc::Sender<(u32, Op)>,
     state: Option<StateBody>,
+    /// Has another owner for every thread that types for this stream.
+    typists: Arc<()>,
 }
 
 async fn talk<F: Frames>(
@@ -361,6 +369,7 @@ async fn talk<F: Frames>(
         events: events.clone(),
         ops,
         state: None,
+        typists: Arc::default(),
     };
     if let Err(end) = talk.welcome(hello).await {
         return end;
@@ -392,7 +401,10 @@ async fn talk<F: Frames>(
                 Some(Due::Renew) => Err(End::Bye(ByeReason::Renew)),
                 None => Ok(()),
             },
-            _ = look.tick() => talk.may(Capability::View),
+            _ = look.tick() => {
+                ticket.keep_sign();
+                talk.may(Capability::View)
+            }
         };
         if let Err(end) = went {
             return end;
@@ -414,9 +426,16 @@ async fn carry_out(
         if !gate.allows(Capability::Control) {
             return;
         }
-        let local = Arc::clone(&local);
-        let done = tokio::task::spawn_blocking(move || op.run(&*local)).await;
-        let result = done.unwrap_or(Err(RemoteError::Internal));
+        let (gate, local) = (gate.clone(), Arc::clone(&local));
+        let work = move || {
+            // Again: waiting for a thread can take a while.
+            gate.allows(Capability::Control).then(|| op.run(&*local))
+        };
+        let result = match tokio::task::spawn_blocking(work).await {
+            Ok(Some(result)) => result,
+            Ok(None) => return,
+            Err(_) => Err(RemoteError::Internal),
+        };
         if events.send(Event::Done { id, result }).await.is_err() {
             return;
         }
@@ -566,9 +585,12 @@ impl<F: Frames> Talk<'_, F> {
 
     async fn input(&mut self, view: u16, bytes: Vec<u8>) -> Result<(), End> {
         self.may(Capability::Control)?;
-        let Some(shown) = self.views.get(&view) else {
+        let Some(shown) = self.views.get_mut(&view) else {
             return Ok(());
         };
+        if !std::mem::replace(&mut shown.typed, true) {
+            self.ticket.types_in(&shown.session);
+        }
         if shown.typist.put(bytes) {
             return Ok(());
         }
@@ -637,7 +659,7 @@ impl<F: Frames> Talk<'_, F> {
                         .refuse(RemoteError::InvalidRequest, Some(id), None)
                         .await;
                 }
-                match self.attach(view, &session_id) {
+                match self.attach(view, &session_id).await {
                     Ok(now) => {
                         self.wire
                             .tell(&ToBrowser::Attached {
@@ -691,18 +713,37 @@ impl<F: Frames> Talk<'_, F> {
     }
 
     /// Shows a terminal; what it shows waits in the queue until `attached` was said.
-    fn attach(&mut self, view: u16, session: &str) -> Result<(Change, SizeOwner), RemoteError> {
-        if self.views.len() >= self.wire.limits.max_views {
+    async fn attach(
+        &mut self,
+        view: u16,
+        session: &str,
+    ) -> Result<(Change, SizeOwner), RemoteError> {
+        let max = self.wire.limits.max_views;
+        if self.views.len() >= max {
             return Err(RemoteError::LimitExceeded);
+        }
+        // Each view has a thread that types. One of a closed view goes at once, unless its
+        // terminal takes no input; it counts until then.
+        let everywhere = max * self.wire.limits.max_streams;
+        let mut looks = 0;
+        while Arc::strong_count(&self.typists) > max || self.ticket.access().typing() >= everywhere
+        {
+            if looks == THREAD_LOOKS {
+                return Err(RemoteError::LimitExceeded);
+            }
+            looks += 1;
+            tokio::time::sleep(THREAD_LOOK).await;
         }
         let process = self.local.process(session)?;
         let gate = self.ticket.gate();
         let target = Arc::clone(&process);
-        let typist = Typist::start(
-            move |piece| target.write_input(piece).map_err(io::Error::other),
-            move || gate.allows(Capability::Control),
-        )
-        .map_err(|_| RemoteError::Internal)?;
+        let write = move |piece: &[u8]| {
+            // Asked when it is this piece's turn at the terminal, not when it starts to wait.
+            let written = target.write_input_if(piece, || gate.allows(Capability::Control));
+            written.map_err(io::Error::other)
+        };
+        let alive = vec![Arc::clone(&self.typists), self.ticket.access().typist()];
+        let typist = Typist::start(write, alive).map_err(|_| RemoteError::Internal)?;
         let seat = Arc::new(self.ticket.access().sizes().remote(session, &process));
         let mut changes = seat.changes();
         let told = *changes.borrow_and_update();
@@ -720,6 +761,8 @@ impl<F: Frames> Talk<'_, F> {
         });
         let owner = owner(told.owner, seat.view());
         let shown = View {
+            session: session.to_owned(),
+            typed: false,
             seat,
             gauge,
             typist,

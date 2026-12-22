@@ -39,6 +39,7 @@ async fn read_until(attached: &mut Attached, secs: u64, done: impl Fn(&str) -> b
                     seen.extend_from_slice(&bytes)
                 }
                 AttachEvent::Ended { .. } => return,
+                AttachEvent::Resized { .. } => {}
             }
             if done(&String::from_utf8_lossy(&seen)) {
                 return;

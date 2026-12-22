@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use weavr_session::pane_rects;
 
-use super::app::{App, Notice, model_rect, panes_area, view_rect};
+use super::app::{App, Notice, model_rect, view_rect};
 use super::hits::{self, Target, clip};
 use super::pane_widget::draw_screen;
 use super::theme::Theme;
@@ -31,6 +31,7 @@ const HELP_KEYS: [&str; 22] = [
     "tui.help.menu",
     "tui.help.team",
     "tui.help.question",
+    "tui.help.cut",
     "tui.help.prefix",
     "",
     "tui.help.mouse_click",
@@ -39,7 +40,6 @@ const HELP_KEYS: [&str; 22] = [
     "tui.help.mouse_double",
     "tui.help.mouse_right",
     "tui.help.mouse_wheel",
-    "",
     "tui.help.close_help",
 ];
 
@@ -50,7 +50,8 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let banner = !app.lost.is_empty();
-    let panes = panes_area(area, banner);
+    let panes = app.panes(area);
+    let windows = app.window_area(area);
     render_sidebar(app, frame, area);
     render_tabs(app, frame, area);
     if banner {
@@ -76,11 +77,16 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
         messages,
     );
     render_card(app, frame, area);
+    app.render_note(frame, area, &app.theme);
     if app.help {
-        render_help(frame, area, messages, &app.theme);
+        render_help(frame, windows, messages, &app.theme);
     }
     if let Some(overlay) = &app.overlay {
-        overlay.render(frame, area, &app.theme);
+        overlay.render(frame, windows, &app.theme);
+    }
+    // Last: nothing may cover it.
+    if let Some(marker) = app.marker(area) {
+        marker.draw(frame, &app.theme);
     }
 }
 
@@ -305,6 +311,16 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             .title(title)
             .border_type(kind)
             .border_style(border);
+        let by_browser = app
+            .session_in(pane)
+            .is_some_and(|id| app.sized_by_browser(id));
+        let block = match by_browser {
+            true => {
+                let text = format!(" {} ", messages.get("tui.pane_browser_size"));
+                block.title_bottom(Line::styled(text, app.theme.warning()))
+            }
+            false => block,
+        };
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
         for (button, target) in hits::pane_buttons(rect, pane, &app.labels) {
@@ -441,6 +457,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use weavr_session::{Layout, SessionId, SplitDir};
 
+    use super::super::app::panes_area;
     use super::*;
 
     fn sid(c: char) -> SessionId {
@@ -448,7 +465,11 @@ mod tests {
     }
 
     fn screen_text(app: &App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        screen_of(app, (100, 24))
+    }
+
+    fn screen_of(app: &App, (cols, rows): (u16, u16)) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
         terminal.draw(|f| render(app, f)).unwrap();
         let buf = terminal.backend().buffer().clone();
         let mut out = String::new();
@@ -459,6 +480,56 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    /// As the service says it of a browser that came five minutes ago.
+    fn connected(labels: &[&str]) -> crate::ipc::RemoteStatus {
+        let since_ms = crate::conversation::now_ms() - 5 * 60_000;
+        let connected = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| crate::ipc::RemoteConnected {
+                browser_id: format!("rbr_{i}112131415161718191a1b1c"),
+                label: (*label).into(),
+                since_ms,
+            });
+        crate::ipc::RemoteStatus {
+            on: true,
+            connected: connected.collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ac_10_the_marker_is_drawn_while_a_browser_is_connected() {
+        for (language, says, time, cut) in [
+            (
+                "en",
+                "● Browser connected",
+                "for 5 min",
+                "[ Cut off: Ctrl+B k ]",
+            ),
+            ("tr", "● Tarayıcı bağlı", "5 dakikadır", "[ Kes: Ctrl+B k ]"),
+        ] {
+            for cols in [80, 120] {
+                let mut app = one_session_app();
+                app.speak(Messages::for_language(language));
+                let row = |app: &App| {
+                    let screen = screen_of(app, (cols, 24));
+                    screen.lines().nth(22).unwrap().to_owned()
+                };
+                assert!(!row(&app).contains(says));
+                app.browsers_told(Some(connected(&["Chrome · Android"])));
+                let shown = row(&app);
+                for part in [says, "Chrome · Android", time, cut] {
+                    assert!(shown.contains(part), "{part}: {shown}");
+                }
+                assert!(shown.trim_end().ends_with(cut), "{shown}");
+                // Gone with the browser.
+                app.browsers_told(Some(connected(&[])));
+                assert!(!row(&app).contains(says));
+            }
+        }
     }
 
     fn one_session_app() -> App {

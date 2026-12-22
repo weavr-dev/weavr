@@ -13,36 +13,50 @@ use weavr_session::{
 
 use super::{DaemonHandler, to_relay};
 use crate::account::{self, Account};
-use crate::ipc::Response;
+use crate::ipc::{RemoteStatus, Response};
 use crate::link;
-use crate::remote_access::access::{Sign, Ticket};
+use crate::paths::StatePaths;
+use crate::remote_access::access::{Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::Local;
+use crate::remote_access::sign::Signs;
 use crate::remote_access::state;
 use crate::remote_access::stream::{self, Frames};
 
 /// How long what browsers are shown may be passed on again: all of them ask once a second.
 const LISTED: Duration = Duration::from_millis(900);
 
-/// Nothing on this computer can show the marker yet, so no browser gets past its `hello`
-/// (`remote-1` §3.1): fails closed until the marker exists.
-pub(super) struct NoSignYet;
+/// Set where no window may open, as in tests: without an interface no browser is let in then.
+const NO_WINDOW: &str = "WEAVR_NO_SIGN_WINDOW";
 
-impl Sign for NoSignYet {
-    fn shown(&self) -> bool {
-        false
-    }
-
-    fn ensure(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-        Box::pin(async { false })
-    }
+/// The surfaces that can show the marker, with `weavr remote sign` in a new console as the
+/// window.
+pub(super) fn signs(paths: &StatePaths) -> Arc<Signs> {
+    let root = paths.root.clone();
+    Signs::new(Box::new(move || {
+        if cfg!(test) || std::env::var_os(NO_WINDOW).is_some() {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        sign_window(&root)
+    }))
 }
 
-/// The account that left this computer takes the key for its browsers along.
-pub(super) fn drop_key(left: Option<Account>) {
-    if let Some(account) = left {
-        account::delete_remote_key(&account);
-    }
+#[cfg(windows)]
+fn sign_window(root: &std::path::Path) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    std::process::Command::new(std::env::current_exe()?)
+        .args(["remote", "sign"])
+        .current_dir(root)
+        .env("WEAVR_HOME", root)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+}
+
+/// Other systems have no window of their own for it (`remote-1` D-5).
+#[cfg(not(windows))]
+fn sign_window(_root: &std::path::Path) -> std::io::Result<std::process::Child> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 impl DaemonHandler {
@@ -55,6 +69,9 @@ impl DaemonHandler {
         let Ok(body) = serde_json::from_value::<RemoteOpenBody>(envelope.body) else {
             return;
         };
+        if !is_stream_id(&body.stream_id) {
+            return;
+        }
         let ticket = match self.remote.admit(&body) {
             Ok(ticket) => ticket,
             Err(reason) => {
@@ -85,6 +102,72 @@ impl DaemonHandler {
         });
     }
 
+    /// The account that left this computer takes the key for its browsers along.
+    pub(super) fn drop_key(&self, left: Option<Account>) {
+        self.remote.drop_key(left, account::delete_remote_key);
+    }
+
+    /// The status for a surface that shows the marker; its caller was checked.
+    pub(super) fn remote_shown(&self, window: bool) -> Response {
+        let interface = self.signs.seen(window);
+        match self.remote_status() {
+            Response::Remote(status) => Response::Remote(RemoteStatus {
+                interface,
+                ..status
+            }),
+            other => other,
+        }
+    }
+
+    pub(super) fn remote_status(&self) -> Response {
+        let (offer, pairing) = self.remote.pairing();
+        Response::Remote(RemoteStatus {
+            on: self.remote.is_on(),
+            connected: self.remote.connected(),
+            browsers: self.remote.browsers().into_iter().map(Into::into).collect(),
+            offer,
+            pairing,
+            interface: false,
+        })
+    }
+
+    pub(super) fn remote_set(&self, on: bool) -> Response {
+        if on && account::load(&self.paths).is_none() {
+            return error("not_logged_in");
+        }
+        if on {
+            let turned = self.remote.set_on(true).map(|()| Response::Saved);
+            return saved(turned, "remote_on_failed");
+        }
+        let (typed_in, kept) = self.remote.turn_off();
+        if let Err(e) = &kept {
+            tracing::warn!(kind = ?e.kind(), "remote access is off, but that was not saved");
+        }
+        let names = typed_in.iter().filter_map(|id| self.running(id).ok());
+        Response::RemoteOff {
+            saved: kept.is_ok(),
+            typed_in: names.map(|s| s.alias.to_string()).collect(),
+        }
+    }
+
+    pub(super) fn remote_pair(&self) -> Response {
+        if !self.remote.is_on() {
+            return error("remote_off");
+        }
+        let offered = self.remote.offer_code().map(|o| Response::RemoteCode {
+            code: o.code,
+            offer: o.offer,
+            expires_in_secs: o.expires_in_secs,
+        });
+        saved(offered, "remote_code_failed")
+    }
+
+    pub(super) fn remote_forget(&self, id: &str) -> Response {
+        let forgotten = self.remote.forget(id);
+        let reply = forgotten.map(|b| b.map_or(Response::NotFound, |_| Response::Saved));
+        saved(reply, "remote_forget_unsaved")
+    }
+
     /// The running session with this id. A browser never names one by its alias.
     fn running(&self, session_id: &str) -> Result<SessionInfo, RemoteError> {
         let id = SessionId::parse(session_id).map_err(|_| RemoteError::NotFound)?;
@@ -95,16 +178,28 @@ impl DaemonHandler {
     }
 }
 
+fn error(code: &str) -> Response {
+    Response::Error { code: code.into() }
+}
+
+fn saved(reply: std::io::Result<Response>, failed: &str) -> Response {
+    reply.unwrap_or_else(|e| {
+        tracing::warn!(kind = ?e.kind(), failed, "changing remote access");
+        error(failed)
+    })
+}
+
 /// The joined stream, and this computer's key for it.
 async fn join(
     ticket: &Ticket,
     stream_id: &str,
 ) -> Option<(impl Frames + 'static + use<>, DeviceKey)> {
-    let account = ticket.account().clone();
+    let (access, account) = (Arc::clone(ticket.access()), ticket.account().clone());
     let address = link::remote_url(&account.server, stream_id)?;
     let kept = tokio::task::spawn_blocking(move || {
         let credential = account::credential(&account)?;
-        Some(account::remote_key(&account).map(|key| (credential, key)))
+        let key = access.key(&account, account::remote_key);
+        Some(key.map(|key| (credential, key)))
     });
     let (credential, key) = match kept.await.ok()?? {
         Ok(kept) => kept,
@@ -232,7 +327,7 @@ mod tests {
     use weavr_session::{RandomIds, SessionRegistry, Store, SystemClock};
 
     use super::*;
-    use crate::paths::StatePaths;
+    use crate::remote_access::access::Sign;
 
     const SIZE: TermSize = TermSize { cols: 80, rows: 24 };
 
@@ -345,6 +440,50 @@ mod tests {
         // Marked like every other session: what runs in it cannot change this feature.
         let pid = local.process(&id).unwrap().pid().unwrap();
         assert_eq!(crate::platform::started_from_session(pid), Some(true));
+    }
+
+    /// OQ-19: whatever way it asks, a program in a session gets no more access and does not
+    /// count as the marker; it may take access away.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_4_a_session_can_only_narrow_remote_access() {
+        use crate::ipc::{Caller, Handler, Request};
+        let service = service();
+        let id = service.shell("ajan");
+        let pid = Local::process(&*service.handler, &id).unwrap().pid();
+        let shown = |window| Request::RemoteStatus {
+            shows_sign: true,
+            window,
+        };
+        let more = [
+            shown(false),
+            shown(true),
+            Request::RemoteSet { on: true },
+            Request::RemotePair,
+        ];
+        for request in more {
+            let refused = |caller| service.handler.handle_from(request.clone(), caller);
+            assert_eq!(refused(Caller { pid }), error("refused_from_session"));
+            assert_eq!(refused(Caller { pid: None }), error("caller_unverified"));
+            let unchecked = service.handler.handle(request.clone());
+            assert_eq!(unchecked, error("caller_unverified"));
+        }
+        assert!(!Sign::shown(&*service.handler.signs));
+        let less = |request| service.handler.handle_from(request, Caller { pid });
+        let off = less(Request::RemoteSet { on: false });
+        assert!(matches!(off, Response::RemoteOff { saved: true, .. }));
+        let browser = "rbr_1".to_owned();
+        assert_eq!(less(Request::RemoteForget { browser }), Response::NotFound);
+        // Looking is free, and is never taken for showing, whatever else it says.
+        for window in [false, true] {
+            let look = Request::RemoteStatus {
+                shows_sign: false,
+                window,
+            };
+            assert!(matches!(less(look.clone()), Response::Remote(_)));
+            let unknown = service.handler.handle_from(look, Caller { pid: None });
+            assert!(matches!(unknown, Response::Remote(_)));
+        }
+        assert!(!Sign::shown(&*service.handler.signs));
     }
 
     /// One size per terminal, whether it is shown here or in a browser (AC-12).
