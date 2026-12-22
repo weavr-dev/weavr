@@ -20,7 +20,9 @@ pub mod output;
 pub mod paths;
 mod platform;
 mod remote;
+pub mod remote_access;
 pub mod settings;
+pub mod sizes;
 mod team;
 pub mod tui;
 

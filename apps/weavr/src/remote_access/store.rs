@@ -1,0 +1,368 @@
+//! Whether remote access is on, and which browsers this computer knows (`remote-1` §3.4).
+//! `remote.json` holds public keys, names and dates; this computer's own key is in the secure
+//! store (see [`crate::account`]).
+
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::account::Account;
+use crate::paths::StatePaths;
+
+/// A pairing not used for this long ends (`remote-1` D-6), in milliseconds.
+const PAIRING_LIFE: i64 = 90 * 24 * 60 * 60 * 1000;
+
+/// A browser that was paired. Times are milliseconds since the Unix epoch.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Browser {
+    pub id: String,
+    /// 64 hexadecimal digits.
+    pub public_key: String,
+    pub label: String,
+    pub paired_at: i64,
+    pub last_used_at: i64,
+}
+
+/// Without the key: even public ones stay out of logs.
+impl fmt::Debug for Browser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Browser")
+            .field("id", &self.id)
+            .field("label", &self.label)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One computer of one account. A new login makes another one, also of the same account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owner {
+    server: String,
+    account_id: String,
+    device_id: String,
+}
+
+impl Owner {
+    pub fn of(account: &Account) -> Owner {
+        Owner {
+            server: account.server.clone(),
+            account_id: account.account_id.clone(),
+            device_id: account.device_id.clone(),
+        }
+    }
+}
+
+/// The local service's copy of `remote.json`; the service alone writes the file. What takes
+/// access away counts at once, even if the file cannot be written; what gives access counts
+/// only once it is written.
+#[derive(Debug)]
+pub struct Store {
+    paths: StatePaths,
+    kept: Kept,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Kept {
+    /// Whose settings these are. A file that outlived a logout is worth nothing to the next.
+    owner: Option<Owner>,
+    on: bool,
+    browsers: Vec<Browser>,
+}
+
+fn file(paths: &StatePaths) -> PathBuf {
+    paths.root.join("remote.json")
+}
+
+/// Forgets every pairing and turns remote access off: this computer left its account.
+pub fn forget_all(paths: &StatePaths) -> io::Result<()> {
+    match std::fs::remove_file(file(paths)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Store {
+    /// Reads the file and drops pairings not used for 90 days. Without a file, or with one
+    /// that cannot be read or is not `owner`'s, remote access is off and no browser is known.
+    pub fn load(paths: &StatePaths, owner: Option<Owner>, now: i64) -> Store {
+        let kept = std::fs::read(file(paths))
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .filter(|kept: &Kept| kept.owner.is_some() && kept.owner == owner)
+            .unwrap_or(Kept {
+                owner,
+                ..Kept::default()
+            });
+        let mut store = Store {
+            paths: paths.clone(),
+            kept,
+        };
+        if let Err(e) = store.drop_unused(now) {
+            tracing::warn!(kind = ?e.kind(), "could not save the remote access settings");
+        }
+        store
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.kept.on
+    }
+
+    pub fn browsers(&self) -> &[Browser] {
+        &self.kept.browsers
+    }
+
+    /// Ends pairings not used for 90 days. A service can run longer than that, so this is
+    /// called again before a browser is looked up.
+    pub fn drop_unused(&mut self, now: i64) -> io::Result<()> {
+        let before = self.kept.browsers.len();
+        self.kept
+            .browsers
+            .retain(|b| now.saturating_sub(b.last_used_at) < PAIRING_LIFE);
+        if self.kept.browsers.len() == before {
+            return Ok(());
+        }
+        self.save()
+    }
+
+    pub fn set_on(&mut self, on: bool) -> io::Result<()> {
+        self.kept.on = on;
+        let saved = self.save();
+        if saved.is_err() {
+            self.kept.on = false;
+        }
+        saved
+    }
+
+    /// Remembers a browser that completed a pairing.
+    pub fn add(&mut self, key: [u8; 32], label: &str, now: i64) -> io::Result<Browser> {
+        let mut random = [0u8; 12];
+        getrandom::fill(&mut random).map_err(io::Error::other)?;
+        let browser = Browser {
+            id: format!("rbr_{}", hex(&random)),
+            public_key: hex(&key),
+            label: label.to_owned(),
+            paired_at: now,
+            last_used_at: now,
+        };
+        let before = self.kept.browsers.clone();
+        self.kept
+            .browsers
+            .retain(|b| b.public_key != browser.public_key);
+        self.kept.browsers.push(browser.clone());
+        if let Err(e) = self.save() {
+            self.kept.browsers = before;
+            return Err(e);
+        }
+        Ok(browser)
+    }
+
+    /// The browser with this key connected just now.
+    pub fn touch(&mut self, key: &[u8; 32], now: i64) -> io::Result<()> {
+        let key = hex(key);
+        let Some(browser) = self.kept.browsers.iter_mut().find(|b| b.public_key == key) else {
+            return Ok(());
+        };
+        browser.last_used_at = now;
+        self.save()
+    }
+
+    /// Forgets one browser; `None` if there is none with this id.
+    pub fn forget(&mut self, id: &str) -> io::Result<Option<Browser>> {
+        let Some(at) = self.kept.browsers.iter().position(|b| b.id == id) else {
+            return Ok(None);
+        };
+        let browser = self.kept.browsers.remove(at);
+        self.save()?;
+        Ok(Some(browser))
+    }
+
+    pub fn find(&self, key: &[u8; 32]) -> Option<&Browser> {
+        let key = hex(key);
+        self.kept.browsers.iter().find(|b| b.public_key == key)
+    }
+
+    /// Forgets every pairing and turns remote access off, here and in the file. Nothing is left
+    /// that a later [`Store::touch`] could write back. From now on it is `next`'s.
+    pub fn clear(&mut self, next: Option<Owner>) -> io::Result<()> {
+        self.kept = Kept {
+            owner: next,
+            ..Kept::default()
+        };
+        forget_all(&self.paths)
+    }
+
+    fn save(&self) -> io::Result<()> {
+        self.paths.ensure_root()?;
+        let text = serde_json::to_vec_pretty(&self.kept).map_err(io::Error::other)?;
+        crate::ipc::transport::write_private_file(&file(&self.paths), &text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn load(paths: &StatePaths, now: i64) -> Store {
+        let owner = Owner {
+            server: "https://weavr.example.org".into(),
+            account_id: "acc_1".into(),
+            device_id: "dev_1".into(),
+        };
+        Store::load(paths, Some(owner), now)
+    }
+
+    fn home() -> (tempfile::TempDir, StatePaths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(&dir.path().join("weavr"));
+        (dir, paths)
+    }
+
+    #[test]
+    fn ac_4_a_new_computer_has_remote_access_off() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        assert!(!store.is_on());
+        assert!(store.browsers().is_empty());
+        assert!(!file(&paths).exists(), "looking writes nothing");
+        store.set_on(true).unwrap();
+        assert!(load(&paths, NOW).is_on(), "on until turned off");
+        store.set_on(false).unwrap();
+        assert!(!load(&paths, NOW).is_on());
+    }
+
+    #[test]
+    fn a_paired_browser_is_found_after_a_restart_until_it_is_forgotten() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        let phone = store.add([1; 32], "Chrome · Android", NOW).unwrap();
+        let desk = store.add([2; 32], "Firefox", NOW + 1).unwrap();
+        assert!(phone.id.starts_with("rbr_") && phone.id.len() == 28);
+        assert_ne!(phone.id, desk.id);
+        store.touch(&[1; 32], NOW + DAY).unwrap();
+        store.touch(&[9; 32], NOW + DAY).unwrap();
+
+        let mut store = load(&paths, NOW + DAY);
+        let found = store.find(&[1; 32]).unwrap();
+        assert_eq!(found.label, "Chrome · Android");
+        assert_eq!((found.paired_at, found.last_used_at), (NOW, NOW + DAY));
+        assert_eq!(store.find(&[9; 32]), None);
+        assert_eq!(store.forget("rbr_yok").unwrap(), None);
+        assert_eq!(store.forget(&phone.id).unwrap().unwrap().id, phone.id);
+        assert_eq!(store.find(&[1; 32]), None);
+        let store = load(&paths, NOW + DAY);
+        assert_eq!(store.browsers(), [desk], "forgotten for good");
+    }
+
+    #[test]
+    fn wr_sec_07_a_browsers_key_is_not_in_debug_output() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        let browser = store.add([0xab; 32], "Chrome", NOW).unwrap();
+        let shown = format!("{store:?}");
+        assert!(shown.contains(&browser.id));
+        assert!(!shown.contains(&browser.public_key));
+    }
+
+    #[test]
+    fn a_browser_paired_again_replaces_its_old_pairing() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        let old = store.add([1; 32], "eski", NOW).unwrap();
+        let new = store.add([1; 32], "yeni", NOW + 1).unwrap();
+        assert_ne!(old.id, new.id);
+        assert_eq!(store.browsers(), [new]);
+    }
+
+    #[test]
+    fn ac_22_a_pairing_ends_after_ninety_days_without_use() {
+        // Just before the limit, exactly at it, and after it.
+        for (unused, kept) in [
+            (90 * DAY - 1, true),
+            (90 * DAY, false),
+            (90 * DAY + 1, false),
+        ] {
+            let (_dir, paths) = home();
+            let mut store = load(&paths, NOW);
+            store.add([1; 32], "Chrome", NOW - 5 * DAY).unwrap();
+            store.touch(&[1; 32], NOW).unwrap();
+            let later = load(&paths, NOW + unused);
+            assert_eq!(later.find(&[1; 32]).is_some(), kept, "{unused}");
+            // It does not come back when the clock is set back (WR-TEST-12).
+            let again = load(&paths, NOW);
+            assert_eq!(again.find(&[1; 32]).is_some(), kept, "{unused}");
+            // The same in a service that kept running.
+            store.drop_unused(NOW + unused).unwrap();
+            assert_eq!(store.find(&[1; 32]).is_some(), kept, "{unused}");
+        }
+    }
+
+    #[test]
+    fn a_broken_file_counts_as_off_and_empty() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        store.add([1; 32], "Chrome", NOW).unwrap();
+        store.set_on(true).unwrap();
+        let whole = std::fs::read_to_string(file(&paths)).unwrap();
+        for broken in [
+            "",
+            "{",
+            "null",
+            r#"{"on":true}"#,
+            r#"{"on":"yes","browsers":[]}"#,
+            &whole[..whole.len() - 3],
+            &whole.replace("last_used_at", "used"),
+            &whole.replace("owner", "whose"),
+            &whole.replace("dev_1", "dev_2"),
+        ] {
+            std::fs::write(file(&paths), broken).unwrap();
+            let store = load(&paths, NOW);
+            assert!(!store.is_on(), "{broken}");
+            assert!(store.browsers().is_empty(), "{broken}");
+        }
+        std::fs::write(file(&paths), whole.replacen('{', r#"{"later":1,"#, 1)).unwrap();
+        assert!(load(&paths, NOW).is_on(), "an unknown field is fine");
+    }
+
+    /// The file cannot be written: a folder is in its place.
+    #[test]
+    fn wr_sec_05_access_is_taken_away_even_if_that_cannot_be_saved() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        let browser = store.add([1; 32], "Chrome", NOW).unwrap();
+        store.set_on(true).unwrap();
+        std::fs::remove_file(file(&paths)).unwrap();
+        std::fs::create_dir(file(&paths)).unwrap();
+        std::fs::write(file(&paths).join("dolu"), "").unwrap();
+
+        assert!(store.add([2; 32], "Firefox", NOW).is_err());
+        assert_eq!(store.find(&[2; 32]), None, "not known unless it is saved");
+        assert!(store.set_on(false).is_err());
+        assert!(!store.is_on());
+        assert!(store.set_on(true).is_err());
+        assert!(!store.is_on(), "not on unless it is saved");
+        assert!(store.forget(&browser.id).is_err());
+        assert_eq!(store.find(&[1; 32]), None);
+    }
+
+    #[test]
+    fn forget_all_leaves_nothing_behind() {
+        let (_dir, paths) = home();
+        forget_all(&paths).unwrap();
+        let mut store = load(&paths, NOW);
+        store.add([1; 32], "Chrome", NOW).unwrap();
+        store.set_on(true).unwrap();
+        forget_all(&paths).unwrap();
+        assert!(!file(&paths).exists());
+        let store = load(&paths, NOW);
+        assert!(!store.is_on() && store.browsers().is_empty());
+    }
+}

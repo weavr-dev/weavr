@@ -1,0 +1,736 @@
+//! Who may reach this computer now: the setting, the paired browsers and the open streams.
+//! Every surface and every stream asks here (WR-ARC-02); the rule itself is
+//! [`weavr_policy::decide_own`].
+
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use tokio::sync::watch;
+use tokio::time::Instant;
+use weavr_policy::{Capability, Decision, OwnLocal, OwnRequest, decide_own};
+use weavr_protocol::remote::{ByeReason, RefuseReason, RemoteOpenBody};
+
+use super::RemoteLimits;
+use super::pair::PairSlot;
+use super::store::{Browser, Owner, Store};
+use crate::account::{self, Account};
+use crate::conversation::now_ms;
+use crate::paths::StatePaths;
+use crate::sizes::SizeHub;
+
+/// The time [`RemoteLimits::handshakes_per_minute`] is about.
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// The marker on this computer that a browser is connected (`remote-1` §3.1).
+pub trait Sign: Send + Sync {
+    /// Whether it is on the screen now.
+    fn shown(&self) -> bool;
+    /// Brings it there; `false` if that is not possible here.
+    fn ensure(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
+}
+
+/// Which streams to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which<'a> {
+    All,
+    /// By the browser's id.
+    Browser(&'a str),
+}
+
+/// A browser that is connected now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connected {
+    pub browser_id: String,
+    pub label: String,
+    pub since_ms: i64,
+}
+
+/// Why a finished pairing was not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairError {
+    /// The code was used, replaced or too old by then.
+    CodeOver,
+    NotSaved,
+}
+
+pub struct RemoteAccess {
+    me: Weak<RemoteAccess>,
+    paths: StatePaths,
+    limits: RemoteLimits,
+    sizes: Arc<SizeHub>,
+    sign: Arc<dyn Sign>,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    /// Whose computer this is; the store belongs to it and goes with it.
+    account: Option<Account>,
+    store: Store,
+    slot: PairSlot,
+    streams: HashMap<u64, Open>,
+    next: u64,
+    /// The handshakes of the last minute.
+    shakes: VecDeque<Instant>,
+}
+
+struct Open {
+    cut: watch::Sender<Option<ByeReason>>,
+    /// Set once the browser proved that it is there.
+    browser: Option<(Connected, [u8; 32])>,
+}
+
+impl Open {
+    fn lives(&self) -> bool {
+        self.cut.borrow().is_none()
+    }
+}
+
+impl Inner {
+    fn cut(&mut self, which: Which<'_>, reason: ByeReason) {
+        for stream in self.streams.values() {
+            let meant = match which {
+                Which::All => true,
+                Which::Browser(id) => {
+                    let browser = stream.browser.as_ref();
+                    browser.is_some_and(|(c, _)| c.browser_id == id)
+                }
+            };
+            if meant && stream.lives() {
+                stream.cut.send_replace(Some(reason));
+            }
+        }
+    }
+
+    /// The account left this computer; `next` takes its place, with nothing of it.
+    fn leave(&mut self, next: Option<Account>) -> Option<Account> {
+        self.cut(Which::All, ByeReason::NotPaired);
+        self.slot.withdraw();
+        forgotten(self.store.clear(next.as_ref().map(Owner::of)));
+        std::mem::replace(&mut self.account, next)
+    }
+}
+
+/// Nobody waits for this result, so a failure is only noted.
+fn forgotten(result: io::Result<()>) {
+    if let Err(e) = result {
+        tracing::warn!(kind = ?e.kind(), "the paired browsers were not deleted");
+    }
+}
+
+impl RemoteAccess {
+    pub fn new(
+        paths: StatePaths,
+        limits: RemoteLimits,
+        sizes: Arc<SizeHub>,
+        sign: Arc<dyn Sign>,
+    ) -> Arc<RemoteAccess> {
+        let account = account::load(&paths);
+        let owner = account.as_ref().map(Owner::of);
+        let mut store = Store::load(&paths, owner, now_ms());
+        if account.is_none() {
+            forgotten(store.clear(None));
+        }
+        Arc::new_cyclic(|me| RemoteAccess {
+            me: me.clone(),
+            paths,
+            limits,
+            sizes,
+            sign,
+            inner: Mutex::new(Inner {
+                account,
+                store,
+                slot: PairSlot::new(limits),
+                streams: HashMap::new(),
+                next: 0,
+                shakes: VecDeque::new(),
+            }),
+        })
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn limits(&self) -> &RemoteLimits {
+        &self.limits
+    }
+
+    pub fn sizes(&self) -> &SizeHub {
+        &self.sizes
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.inner().store.is_on()
+    }
+
+    pub fn browsers(&self) -> Vec<Browser> {
+        self.inner().store.browsers().to_vec()
+    }
+
+    /// The browsers that proved to be there, whose streams were not ended.
+    pub fn connected(&self) -> Vec<Connected> {
+        let inner = self.inner();
+        let open = inner.streams.values().filter(|s| s.lives());
+        let mut found: Vec<_> = open
+            .filter_map(|s| s.browser.as_ref().map(|(c, _)| c.clone()))
+            .collect();
+        found.sort_by_key(|c| c.since_ms);
+        found
+    }
+
+    /// Turning it off ends every stream first, and holds even if it cannot be saved; the error
+    /// then says that it would be on again after a restart.
+    pub fn set_on(&self, on: bool) -> io::Result<()> {
+        let mut inner = self.inner();
+        if on && inner.account.is_none() {
+            return Err(io::Error::other("not logged in"));
+        }
+        if !on {
+            inner.cut(Which::All, ByeReason::EndedByOwner);
+            inner.slot.withdraw();
+        }
+        inner.store.set_on(on)
+    }
+
+    /// A code for one browser. Works only while remote access is on.
+    pub fn offer_code(&self) -> io::Result<String> {
+        let mut inner = self.inner();
+        if !inner.store.is_on() {
+            return Err(io::Error::other("remote access is off"));
+        }
+        inner.slot.offer(Instant::now().into_std())
+    }
+
+    /// Ends the browser's streams, then forgets it. An error says that it would be known again
+    /// after a restart.
+    pub fn forget(&self, id: &str) -> io::Result<Option<Browser>> {
+        let mut inner = self.inner();
+        inner.cut(Which::Browser(id), ByeReason::NotPaired);
+        inner.store.forget(id)
+    }
+
+    /// Ends streams. From here on nothing more of them is carried out.
+    pub fn cut(&self, which: Which<'_>, reason: ByeReason) {
+        self.inner().cut(which, reason);
+    }
+
+    /// `account.json` was written or deleted. Unless this is still the same computer of the
+    /// same account, remote access is off and every pairing is gone. Gives the account that
+    /// left: its key is of no use any more.
+    pub fn account_changed(&self) -> Option<Account> {
+        let now = account::load(&self.paths);
+        let mut inner = self.inner();
+        if let (Some(before), Some(now)) = (&inner.account, &now)
+            && Owner::of(before) == Owner::of(now)
+        {
+            return None;
+        }
+        inner.leave(now)
+    }
+
+    /// The relay no longer knows this computer: the same end as logging out. Gives the account
+    /// that left.
+    pub fn removed(&self) -> Option<Account> {
+        self.inner().leave(None)
+    }
+
+    /// The relay calls this computer to a stream.
+    pub fn admit(&self, body: &RemoteOpenBody) -> Result<Ticket, RefuseReason> {
+        let access = self.me.upgrade().ok_or(RefuseReason::RemoteOff)?;
+        let mut inner = self.inner();
+        let account = match &inner.account {
+            Some(account) if inner.store.is_on() => account.clone(),
+            _ => return Err(RefuseReason::RemoteOff),
+        };
+        if inner.streams.len() >= self.limits.max_streams {
+            return Err(RefuseReason::LimitExceeded);
+        }
+        let stream = inner.next;
+        inner.next += 1;
+        let (cut, ended) = watch::channel(None);
+        inner.streams.insert(stream, Open { cut, browser: None });
+        drop(inner);
+        tracing::info!(stream = ?body.stream_id, "called to a remote stream");
+        Ok(Ticket {
+            gate: Gate { access, stream },
+            account,
+            cut: ended,
+        })
+    }
+
+    /// The decision for one request or keystroke of a stream (`Policy.decide_own`).
+    fn allowed(&self, stream: u64, capability: Capability) -> Decision {
+        let sign_shown = self.sign.shown();
+        let inner = self.inner();
+        let open = inner.streams.get(&stream);
+        let browser = open.and_then(|s| s.browser.as_ref());
+        decide_own(&OwnRequest {
+            authenticated: browser.is_some(),
+            // A stream lives only as long as the account it was opened for: both end together.
+            same_account: inner.account.is_some(),
+            device_active: inner.account.is_some(),
+            local: Some(OwnLocal {
+                remote_on: inner.store.is_on() && open.is_some_and(Open::lives),
+                paired: browser.is_some_and(|(_, key)| inner.store.find(key).is_some()),
+                sign_shown,
+            }),
+            capability,
+        })
+    }
+}
+
+/// Asks for one stream, also from its threads. Says no once the stream is over.
+#[derive(Clone)]
+pub struct Gate {
+    access: Arc<RemoteAccess>,
+    stream: u64,
+}
+
+impl Gate {
+    pub fn allowed(&self, capability: Capability) -> Decision {
+        self.access.allowed(self.stream, capability)
+    }
+
+    pub fn allows(&self, capability: Capability) -> bool {
+        matches!(self.allowed(capability), Decision::Allow { .. })
+    }
+}
+
+/// One stream's place among the open ones; dropping it frees the place.
+pub struct Ticket {
+    gate: Gate,
+    account: Account,
+    cut: watch::Receiver<Option<ByeReason>>,
+}
+
+impl Ticket {
+    pub fn access(&self) -> &Arc<RemoteAccess> {
+        &self.gate.access
+    }
+
+    pub fn account(&self) -> &Account {
+        &self.account
+    }
+
+    pub fn gate(&self) -> Gate {
+        self.gate.clone()
+    }
+
+    /// Becomes the reason once the stream is to end.
+    pub fn cut(&self) -> watch::Receiver<Option<ByeReason>> {
+        self.cut.clone()
+    }
+
+    /// Counts a handshake; `false` if there were too many within a minute.
+    pub fn may_shake(&self) -> bool {
+        let now = Instant::now();
+        let access = self.access();
+        let mut inner = access.inner();
+        while inner
+            .shakes
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= MINUTE)
+        {
+            inner.shakes.pop_front();
+        }
+        if inner.shakes.len() >= access.limits.handshakes_per_minute {
+            return false;
+        }
+        inner.shakes.push_back(now);
+        true
+    }
+
+    pub fn knows(&self, key: &[u8; 32]) -> bool {
+        let mut inner = self.access().inner();
+        if let Err(e) = inner.store.drop_unused(now_ms()) {
+            tracing::warn!(kind = ?e.kind(), "could not save the remote access settings");
+        }
+        inner.store.find(key).is_some()
+    }
+
+    /// Counts an attempt with the pairing code, if one is on offer.
+    pub fn pair_begin(&self) -> Option<[u8; 32]> {
+        let mut inner = self.access().inner();
+        inner.slot.begin(Instant::now().into_std())
+    }
+
+    /// The browser knew the code: it is paired from now on. Gives its id.
+    pub fn pair_done(
+        &self,
+        psk: &[u8; 32],
+        key: [u8; 32],
+        label: &str,
+    ) -> Result<String, PairError> {
+        let mut inner = self.access().inner();
+        if !inner.slot.done(psk, Instant::now().into_std()) {
+            return Err(PairError::CodeOver);
+        }
+        let added = inner.store.add(key, label, now_ms());
+        added.map(|browser| browser.id).map_err(|e| {
+            tracing::warn!(kind = ?e.kind(), "a paired browser could not be saved");
+            PairError::NotSaved
+        })
+    }
+
+    /// The browser with this key proved that it is there: from now on it counts as connected.
+    /// `false` if it is not paired any more.
+    pub fn proved(&self, key: &[u8; 32]) -> bool {
+        let now = now_ms();
+        let mut inner = self.access().inner();
+        let Some(browser) = inner.store.find(key).cloned() else {
+            return false;
+        };
+        // It is there and may connect; that its last use was not written only shortens the
+        // pairing.
+        if let Err(e) = inner.store.touch(key, now) {
+            tracing::warn!(kind = ?e.kind(), "could not save the remote access settings");
+        }
+        let connected = Connected {
+            browser_id: browser.id,
+            label: browser.label,
+            since_ms: now,
+        };
+        match inner.streams.get_mut(&self.gate.stream) {
+            Some(open) => open.browser = Some((connected, *key)),
+            None => return false,
+        }
+        true
+    }
+
+    pub async fn ensure_sign(&self) -> bool {
+        self.gate.access.sign.ensure().await
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.gate.access.inner().streams.remove(&self.gate.stream);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use weavr_policy::Reason;
+
+    use super::super::testing::ACCOUNT;
+    use super::*;
+
+    pub const DEVICE: &str = "dev_1112131415161718191a1b1c";
+
+    pub fn account() -> Account {
+        Account {
+            server: "https://weavr.example.org".into(),
+            account_id: ACCOUNT.into(),
+            login: "elif".into(),
+            device_id: DEVICE.into(),
+            device_name: "İş bilgisayarı".into(),
+            team: None,
+        }
+    }
+
+    /// A marker the test switches, and how often it was asked for.
+    #[derive(Default)]
+    pub struct Marker {
+        pub off: AtomicBool,
+        pub asked: AtomicUsize,
+    }
+
+    impl Sign for Marker {
+        fn shown(&self) -> bool {
+            !self.off.load(Ordering::SeqCst)
+        }
+        fn ensure(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { self.shown() })
+        }
+    }
+
+    pub struct Home {
+        pub _dir: tempfile::TempDir,
+        pub paths: StatePaths,
+        pub marker: Arc<Marker>,
+        pub access: Arc<RemoteAccess>,
+    }
+
+    /// A computer that is logged in, with remote access on.
+    pub fn home_with(limits: RemoteLimits) -> Home {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(&dir.path().join("weavr"));
+        account::save(&paths, &account()).unwrap();
+        let marker = Arc::new(Marker::default());
+        let sizes = Arc::new(SizeHub::default());
+        let access = RemoteAccess::new(paths.clone(), limits, sizes, Arc::clone(&marker) as _);
+        access.set_on(true).unwrap();
+        Home {
+            _dir: dir,
+            paths,
+            marker,
+            access,
+        }
+    }
+
+    pub fn call() -> RemoteOpenBody {
+        RemoteOpenBody {
+            stream_id: "rst_3132333435363738393a3b3c".into(),
+            expires_in_secs: 10,
+        }
+    }
+
+    impl Home {
+        fn paired(&self, key: [u8; 32]) -> Browser {
+            let mut inner = self.access.inner();
+            inner.store.add(key, "Chrome", now_ms()).unwrap()
+        }
+
+        fn stream(&self, key: [u8; 32]) -> Ticket {
+            let ticket = self.access.admit(&call()).unwrap();
+            assert!(ticket.proved(&key));
+            ticket
+        }
+
+        fn saved(&self) -> bool {
+            self.paths.root.join("remote.json").exists()
+        }
+    }
+
+    fn denied(d: Decision) -> Reason {
+        match d {
+            Decision::Deny { reason, .. } => reason,
+            Decision::Allow { .. } => panic!("allowed"),
+        }
+    }
+
+    #[test]
+    fn a_stream_is_refused_while_off_and_beyond_the_limit() {
+        let h = home_with(RemoteLimits::default());
+        let mut open: Vec<_> = (0..4).map(|_| h.access.admit(&call()).unwrap()).collect();
+        let refused = |h: &Home| h.access.admit(&call()).err();
+        assert_eq!(refused(&h), Some(RefuseReason::LimitExceeded));
+        open.pop();
+        open.push(h.access.admit(&call()).unwrap());
+        h.access.set_on(false).unwrap();
+        assert_eq!(refused(&h), Some(RefuseReason::RemoteOff));
+    }
+
+    #[test]
+    fn a_stream_may_do_something_only_while_everything_holds() {
+        let h = home_with(RemoteLimits::default());
+        h.paired([1; 32]);
+        let ticket = h.access.admit(&call()).unwrap();
+        let ask = |t: &Ticket| t.gate().allowed(Capability::Control);
+        assert_eq!(denied(ask(&ticket)), Reason::Unauthenticated, "not proven");
+        assert!(!ticket.proved(&[2; 32]), "never paired");
+        assert!(ticket.proved(&[1; 32]));
+        assert_eq!(
+            ask(&ticket),
+            Decision::Allow {
+                grant_id: "own_device".into()
+            }
+        );
+        let question = ticket.gate().allowed(Capability::Ask);
+        assert_eq!(denied(question), Reason::CapabilityUnavailable);
+        h.marker.off.store(true, Ordering::SeqCst);
+        assert_eq!(denied(ask(&ticket)), Reason::NoSign);
+        h.marker.off.store(false, Ordering::SeqCst);
+        let gate = ticket.gate();
+        drop(ticket);
+        assert!(!gate.allows(Capability::Control), "the stream is over");
+    }
+
+    #[test]
+    fn ac_9_off_and_forget_end_streams_at_once() {
+        let h = home_with(RemoteLimits::default());
+        let (phone, _desk) = (h.paired([1; 32]), h.paired([2; 32]));
+        let (a, b) = (h.stream([1; 32]), h.stream([2; 32]));
+        assert_eq!(h.access.connected().len(), 2);
+        assert_eq!(h.access.connected()[0].label, "Chrome");
+
+        let gone = h.access.forget(&phone.id).unwrap().unwrap();
+        assert_eq!(gone.id, phone.id);
+        assert_eq!(*a.cut().borrow(), Some(ByeReason::NotPaired));
+        assert!(!a.gate().allows(Capability::Control));
+        assert_eq!(*b.cut().borrow(), None);
+        assert!(b.gate().allows(Capability::Control));
+        assert_eq!(h.access.connected().len(), 1);
+        assert_eq!(h.access.forget("rbr_yok").unwrap(), None);
+
+        h.access.set_on(false).unwrap();
+        assert_eq!(*b.cut().borrow(), Some(ByeReason::EndedByOwner));
+        assert!(h.access.connected().is_empty());
+        // Turned on again, an ended stream does not come back to life.
+        h.access.set_on(true).unwrap();
+        assert!(!b.gate().allows(Capability::Control));
+        assert_eq!(h.access.browsers().len(), 1);
+    }
+
+    /// WR-SEC-05: what cannot be written is said, and holds all the same.
+    #[test]
+    fn off_and_forget_say_when_they_cannot_be_saved() {
+        let h = home_with(RemoteLimits::default());
+        let phone = h.paired([1; 32]);
+        h.paired([2; 32]);
+        let stream = h.stream([1; 32]);
+        let other = h.stream([2; 32]);
+        // A folder in the file's place: it cannot be replaced.
+        let file = h.paths.root.join("remote.json");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(file.join("x")).unwrap();
+        assert!(h.access.forget(&phone.id).is_err());
+        assert_eq!(*stream.cut().borrow(), Some(ByeReason::NotPaired));
+        assert!(!stream.gate().allows(Capability::Control));
+        assert_eq!(h.access.browsers().len(), 1);
+        assert_eq!(*other.cut().borrow(), None);
+        assert!(h.access.set_on(false).is_err());
+        assert_eq!(*other.cut().borrow(), Some(ByeReason::EndedByOwner));
+        assert!(!other.gate().allows(Capability::Control));
+        assert!(!h.access.is_on());
+        assert!(h.access.set_on(true).is_err());
+        assert!(!h.access.is_on(), "not on without being saved");
+    }
+
+    #[test]
+    fn ac_9_ac_22_leaving_the_account_ends_everything_for_good() {
+        let other = Account {
+            device_id: "dev_ffffffffffffffffffffffff".into(),
+            ..account()
+        };
+        // Logged out; logged in as another device; removed by the relay.
+        for case in 0..3 {
+            let h = home_with(RemoteLimits::default());
+            h.paired([1; 32]);
+            let stream = h.stream([1; 32]);
+            let code = h.access.offer_code().unwrap();
+            assert_eq!(code.len(), 19);
+            match case {
+                0 => {
+                    let test = h.paths.root.join("credential.test");
+                    account::forget_in(&h.paths, Some(test));
+                    // A stream's last use is written after the file was deleted.
+                    assert!(stream.proved(&[1; 32]));
+                    assert!(h.saved());
+                    assert_eq!(h.access.account_changed(), Some(account()));
+                }
+                1 => {
+                    account::save(&h.paths, &other).unwrap();
+                    assert_eq!(h.access.account_changed(), Some(account()));
+                }
+                _ => assert_eq!(h.access.removed(), Some(account())),
+            }
+            assert_eq!(*stream.cut().borrow(), Some(ByeReason::NotPaired));
+            assert!(!stream.gate().allows(Capability::View));
+            assert!(!h.saved(), "case {case}");
+            // The stream's own task goes on for a moment.
+            assert!(!stream.proved(&[1; 32]));
+            assert!(!h.saved(), "a late use brings nothing back");
+            assert!(!h.access.is_on() && h.access.browsers().is_empty());
+            assert_eq!(stream.pair_begin(), None, "nor does the code work");
+            assert!(h.access.admit(&call()).is_err());
+            assert_eq!(h.access.set_on(true).is_ok(), case == 1);
+        }
+    }
+
+    /// `remote.json` outlives a logout when it cannot be deleted, or when another process logs
+    /// out while the service writes its own copy. The next login has nothing of it.
+    #[test]
+    fn ac_22_a_file_left_behind_gives_the_next_login_nothing() {
+        let next = |change: fn(&mut Account)| {
+            let mut next = account();
+            change(&mut next);
+            next
+        };
+        for (next, kept) in [
+            (
+                next(|a| a.device_id = "dev_ffffffffffffffffffffffff".into()),
+                false,
+            ),
+            (
+                next(|a| a.account_id = "acc_ffffffffffffffffffffffff".into()),
+                false,
+            ),
+            (
+                next(|a| a.server = "https://other.example.org".into()),
+                false,
+            ),
+            (next(|a| a.team = Some("ekip".into())), true),
+        ] {
+            let h = home_with(RemoteLimits::default());
+            h.paired([1; 32]);
+            let file = h.paths.root.join("remote.json");
+            let left = std::fs::read(&file).unwrap();
+            let started = || {
+                let sizes = Arc::new(SizeHub::default());
+                let marker = Arc::new(Marker::default());
+                RemoteAccess::new(h.paths.clone(), RemoteLimits::default(), sizes, marker)
+            };
+            // Another process logs out and in again; the service has not heard of it and
+            // stops before it does.
+            account::save(&h.paths, &next).unwrap();
+            assert!(h.stream([1; 32]).access().is_on());
+            assert!(h.saved());
+            let access = started();
+            assert_eq!(access.is_on(), kept);
+            assert_eq!(access.browsers().len(), usize::from(kept));
+            // The same with a file that could not be deleted.
+            std::fs::write(&file, &left).unwrap();
+            assert_eq!(started().is_on(), kept);
+        }
+    }
+
+    #[test]
+    fn the_same_account_read_again_changes_nothing() {
+        let h = home_with(RemoteLimits::default());
+        h.paired([1; 32]);
+        let stream = h.stream([1; 32]);
+        let team = Account {
+            team: Some("ekip".into()),
+            ..account()
+        };
+        account::save(&h.paths, &team).unwrap();
+        assert_eq!(h.access.account_changed(), None);
+        assert!(stream.gate().allows(Capability::Control));
+        assert!(h.access.is_on() && h.saved());
+    }
+
+    #[test]
+    fn pairing_needs_a_code_and_uses_it_up() {
+        let h = home_with(RemoteLimits::default());
+        let ticket = h.access.admit(&call()).unwrap();
+        assert_eq!(ticket.pair_begin(), None);
+        h.access.offer_code().unwrap();
+        let psk = ticket.pair_begin().unwrap();
+        assert!(!ticket.knows(&[1; 32]));
+        let id = ticket.pair_done(&psk, [1; 32], "Chrome · Android").unwrap();
+        assert!(ticket.knows(&[1; 32]));
+        assert_eq!(h.access.browsers()[0].id, id);
+        assert!(h.access.connected().is_empty(), "paired is not connected");
+        assert_eq!(
+            ticket.pair_done(&psk, [2; 32], "x"),
+            Err(PairError::CodeOver)
+        );
+        h.access.offer_code().unwrap();
+        h.access.set_on(false).unwrap();
+        assert_eq!(ticket.pair_begin(), None, "off ends the code too");
+        assert!(h.access.offer_code().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn at_most_thirty_handshakes_within_a_minute() {
+        let h = home_with(RemoteLimits::default());
+        let ticket = h.access.admit(&call()).unwrap();
+        for _ in 0..30 {
+            assert!(ticket.may_shake());
+        }
+        assert!(!ticket.may_shake());
+        tokio::time::advance(MINUTE - Duration::from_millis(1)).await;
+        assert!(!ticket.may_shake());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(ticket.may_shake());
+    }
+}

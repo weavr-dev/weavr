@@ -195,6 +195,15 @@ impl PtyProcess {
         Ok(())
     }
 
+    /// The size the program draws for.
+    pub fn size(&self) -> TermSize {
+        let (rows, cols) = lock(&self.inner.parser).screen().size();
+        TermSize {
+            cols: cols.get(),
+            rows: rows.get(),
+        }
+    }
+
     /// The operating system's process id, if the platform reports one.
     pub fn pid(&self) -> Option<u32> {
         self.inner.pid
@@ -288,6 +297,23 @@ impl PtyProcess {
         let parser = lock(&self.inner.parser);
         let receiver = self.inner.output.subscribe();
         (parser.screen().contents_formatted().into_bytes(), receiver)
+    }
+
+    /// What a browser's view of this terminal starts with (`remote-1` §3.8), and live output
+    /// from exactly that point on: recent history, the right screen and the input modes, for an
+    /// empty terminal.
+    pub fn view_snapshot_and_subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
+        let mut parser = lock(&self.inner.parser);
+        let receiver = self.inner.output.subscribe();
+        (crate::snapshot::view_snapshot(&mut parser), receiver)
+    }
+
+    /// Like `view_snapshot_and_subscribe` but without history, for a browser's view that was
+    /// left out of some output; it is written over what that view shows.
+    pub fn view_screen_and_subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
+        let parser = lock(&self.inner.parser);
+        let receiver = self.inner.output.subscribe();
+        (crate::snapshot::view_screen(&parser), receiver)
     }
 
     /// Live output from now on. Never blocks the process: a slow receiver lags.

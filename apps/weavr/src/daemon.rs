@@ -1,5 +1,7 @@
 //! The local service: owns the sessions and answers surfaces over local IPC (D-1, §3.1).
 
+mod streams;
+
 use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -7,6 +9,7 @@ use std::time::Duration;
 use anyhow::Context;
 use tokio::sync::Notify;
 use weavr_protocol::SessionsBody;
+use weavr_protocol::remote::StateBody;
 use weavr_session::{
     Alias, CommandSpec, IdSource, RandomIds, Resolution, SessionError, SessionInfo,
     SessionRegistry, SessionState, Store, SystemClock, TermSize, resolve,
@@ -15,6 +18,9 @@ use weavr_session::{Layout, PaneNode, SessionId};
 
 use crate::ipc::{self, Caller, Handler, Request, Response, SessionView, ShareWhat, WorkspaceView};
 use crate::paths::StatePaths;
+use crate::remote_access::RemoteLimits;
+use crate::remote_access::access::RemoteAccess;
+use crate::sizes::SizeHub;
 
 /// Runs the service until `weavr daemon stop`. Returns at once if another instance holds the lock (K-2).
 pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
@@ -84,24 +90,7 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
         let shutdown = Arc::new(Notify::new());
         let runtime = tokio::runtime::Handle::current();
         let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
-        let conversations = Arc::new(crate::conversation::Conversations::new(
-            paths.clone(),
-            runtime.clone(),
-            Arc::clone(&link),
-            registry.clone(),
-        ));
-        let handler = Arc::new_cyclic(|me| DaemonHandler {
-            registry,
-            shutdown: Arc::clone(&shutdown),
-            link: Arc::clone(&link),
-            conversations,
-            paths: paths.clone(),
-            me: me.clone(),
-            telling: Mutex::default(),
-            tasks: Mutex::default(),
-            told: Mutex::default(),
-            runtime,
-        });
+        let handler = DaemonHandler::new(paths, registry, Arc::clone(&shutdown), &link, runtime);
         handler.follow_shares();
         link.begin(Arc::new(Hooks {
             handler: Arc::downgrade(&handler),
@@ -186,8 +175,51 @@ struct DaemonHandler {
     tasks: Mutex<std::collections::HashMap<u32, weavr_adapter::ClaudeTasks>>,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
+    sizes: Arc<SizeHub>,
+    remote: Arc<RemoteAccess>,
+    /// What browsers were last shown, and when it was put together.
+    listed: Mutex<Option<(std::time::Instant, StateBody)>>,
     /// For relay calls made from request handlers (they run on blocking threads).
     runtime: tokio::runtime::Handle,
+}
+
+impl DaemonHandler {
+    fn new(
+        paths: &StatePaths,
+        registry: SessionRegistry,
+        shutdown: Arc<Notify>,
+        link: &Arc<crate::link::Link>,
+        runtime: tokio::runtime::Handle,
+    ) -> Arc<DaemonHandler> {
+        let conversations = Arc::new(crate::conversation::Conversations::new(
+            paths.clone(),
+            runtime.clone(),
+            Arc::clone(link),
+            registry.clone(),
+        ));
+        let sizes = Arc::new(SizeHub::default());
+        let remote = RemoteAccess::new(
+            paths.clone(),
+            RemoteLimits::default(),
+            Arc::clone(&sizes),
+            Arc::new(streams::NoSignYet),
+        );
+        Arc::new_cyclic(|me| DaemonHandler {
+            registry,
+            shutdown,
+            link: Arc::clone(link),
+            conversations,
+            paths: paths.clone(),
+            me: me.clone(),
+            telling: Mutex::default(),
+            tasks: Mutex::default(),
+            told: Mutex::default(),
+            sizes,
+            remote,
+            listed: Mutex::default(),
+            runtime,
+        })
+    }
 }
 
 /// How long a starting service waits for a client that is checking the lock.
@@ -355,6 +387,9 @@ struct Hooks {
 impl crate::link::LinkHooks for Hooks {
     fn envelope(&self, envelope: weavr_protocol::Envelope) {
         if let Some(h) = self.handler.upgrade() {
+            if envelope.kind == weavr_protocol::Kind::RemoteOpen {
+                return h.called(envelope);
+            }
             let running = h.running_views();
             h.conversations.on_envelope(envelope, &running);
         }
@@ -366,6 +401,12 @@ impl crate::link::LinkHooks for Hooks {
         };
         h.conversations.retry_ready();
         h.publish();
+    }
+
+    fn removed(&self) {
+        if let Some(h) = self.handler.upgrade() {
+            streams::drop_key(h.remote.removed());
+        }
     }
 }
 
@@ -419,11 +460,16 @@ fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) 
     SessionsBody { sessions, ended }
 }
 
-fn tell_relay(paths: &StatePaths, link: &crate::link::Link, body: &SessionsBody) -> bool {
-    let envelope = weavr_protocol::Envelope {
+/// This computer's own word to the relay.
+fn to_relay(
+    kind: weavr_protocol::Kind,
+    message: &str,
+    body: &impl serde::Serialize,
+) -> weavr_protocol::Envelope {
+    weavr_protocol::Envelope {
         version: weavr_protocol::VERSION,
-        kind: weavr_protocol::Kind::Sessions,
-        message_id: format!("msg_dir_{}", std::process::id()),
+        kind,
+        message_id: format!("{message}_{}", std::process::id()),
         conversation_id: None,
         request_id: None,
         grant_id: None,
@@ -434,7 +480,11 @@ fn tell_relay(paths: &StatePaths, link: &crate::link::Link, body: &SessionsBody)
         target_session_id: None,
         sent_at: crate::output::iso8601_utc(crate::conversation::now_ms()),
         body: serde_json::to_value(body).unwrap_or_default(),
-    };
+    }
+}
+
+fn tell_relay(paths: &StatePaths, link: &crate::link::Link, body: &SessionsBody) -> bool {
+    let envelope = to_relay(weavr_protocol::Kind::Sessions, "msg_dir", body);
     let sent = link.send(&envelope);
     if sent {
         crate::grants::forget_sessions(paths, &body.ended);
@@ -536,6 +586,41 @@ impl DaemonHandler {
                 }
             }
         });
+    }
+
+    /// Starts a session, for this computer's surfaces and for its owner's browsers alike.
+    fn start_session(&self, alias: Option<Alias>, spec: CommandSpec, size: TermSize) -> Response {
+        let started = self.registry.start(alias, spec, size);
+        if let Ok(info) = &started {
+            // Everything the session ever starts stays marked as coming from a session, even if
+            // its parent exits (review I-1, OQ-19). A session that cannot be marked does not
+            // run: unmarked, it could pass the gates (fails closed).
+            let marked = self
+                .registry
+                .process(&info.id)
+                .and_then(|p| p.pid())
+                .is_some_and(crate::platform::mark_session_process);
+            if !marked {
+                tracing::warn!("a new session could not be marked; it is stopped");
+                let _ = self.registry.terminate(&info.id);
+                return Response::Error {
+                    code: "start_failed: the session could not be isolated".into(),
+                };
+            }
+        }
+        // A shared workspace or computer has it at once, not at the link's next beat.
+        if started.is_ok() && self.sharing() {
+            self.publish();
+        }
+        session_reply(started, "start_failed")
+    }
+
+    fn rename_session(&self, id: &SessionId, alias: Alias) -> Result<SessionInfo, SessionError> {
+        let renamed = self.registry.rename(id, alias)?;
+        if self.sharing() {
+            self.publish();
+        }
+        Ok(renamed)
     }
 
     fn telling(&self) -> std::sync::MutexGuard<'_, Telling> {
@@ -685,6 +770,10 @@ impl Handler for DaemonHandler {
             .unwrap_or_default()
     }
 
+    fn sizes(&self) -> Arc<SizeHub> {
+        Arc::clone(&self.sizes)
+    }
+
     fn attach_target(
         &self,
         target: &str,
@@ -700,6 +789,7 @@ impl Handler for DaemonHandler {
                 state: self.link.state(),
             },
             Request::ReloadAccount => {
+                streams::drop_key(self.remote.account_changed());
                 self.link.reload();
                 Response::Link {
                     state: self.link.state(),
@@ -765,29 +855,7 @@ impl Handler for DaemonHandler {
                     }
                 };
                 let spec = CommandSpec { program, args, cwd };
-                let started = self.registry.start(alias, spec, TermSize { cols, rows });
-                if let Ok(info) = &started {
-                    // Everything the session ever starts stays marked as coming from a session,
-                    // even if its parent exits (review I-1, OQ-19). A session that cannot be
-                    // marked does not run: unmarked, it could pass the gates (fails closed).
-                    let marked = self
-                        .registry
-                        .process(&info.id)
-                        .and_then(|p| p.pid())
-                        .is_some_and(crate::platform::mark_session_process);
-                    if !marked {
-                        tracing::warn!("a new session could not be marked; it is stopped");
-                        let _ = self.registry.terminate(&info.id);
-                        return Response::Error {
-                            code: "start_failed: the session could not be isolated".into(),
-                        };
-                    }
-                }
-                // A shared workspace or computer has it at once, not at the link's next beat.
-                if started.is_ok() && self.sharing() {
-                    self.publish();
-                }
-                session_reply(started, "start_failed")
+                self.start_session(alias, spec, TermSize { cols, rows })
             }
             Request::Terminate { target } => match self.target(&target) {
                 Ok(info) => session_reply(self.registry.terminate(&info.id), "terminate_failed"),
@@ -801,11 +869,7 @@ impl Handler for DaemonHandler {
                 };
                 match self.target(&target) {
                     Ok(info) => {
-                        let renamed = self.registry.rename(&info.id, alias);
-                        if renamed.is_ok() && self.sharing() {
-                            self.publish();
-                        }
-                        session_reply(renamed, "rename_failed")
+                        session_reply(self.rename_session(&info.id, alias), "rename_failed")
                     }
                     Err(reply) => reply,
                 }

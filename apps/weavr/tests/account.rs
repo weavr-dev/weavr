@@ -141,6 +141,11 @@ async fn logging_out_ends_the_link_and_keeps_local_sessions() {
         &weavr(&home, &["status"]).stdout
     )
     .contains("Connected")));
+    // What remote access keeps for this account (remote-1 AC-22).
+    let remote = ["remote.json", "credential.test.remote"].map(|name| home.path().join(name));
+    for file in &remote {
+        std::fs::write(file, r#"{"on":true,"browsers":[]}"#).unwrap();
+    }
     let out = weavr(&home, &["logout"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(wait_until(Duration::from_secs(10), || text(
@@ -150,6 +155,9 @@ async fn logging_out_ends_the_link_and_keeps_local_sessions() {
     assert!(text(&weavr(&home, &["sessions"]).stdout).contains("kalici"));
     assert!(!home.path().join("account.json").exists());
     assert!(!home.path().join("credential.test").exists());
+    for file in &remote {
+        assert!(!file.exists(), "{}", file.display());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

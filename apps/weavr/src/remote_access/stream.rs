@@ -1,0 +1,735 @@
+//! One stream between a browser and this computer (`remote-1` §3.3, §3.8): handshake, `hello`,
+//! marker, `welcome`, and then terminals and requests until one of them ends it. Knows neither
+//! the network nor the service; it gets both.
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep_until, timeout};
+use weavr_policy::{Capability, Decision, Reason};
+use weavr_protocol::remote::{
+    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, Purpose, Record,
+    RemoteError, SizeOwner, StateBody, ToBrowser, control_records, from_browser, prologue,
+};
+use weavr_session::{Change, Owner};
+
+use super::RemoteLimits;
+use super::access::{PairError, Ticket};
+use super::noise::{Accepted, Channel, DeviceKey, NoiseError, Responder, Step};
+use super::ops::{self, Local, Op};
+use super::timers::{Due, Timers};
+use super::typist::Typist;
+use super::view::{Gauge, show};
+use crate::sizes::Seat;
+
+/// How often the state is looked at, and whether everything the stream rests on still holds.
+const LOOK: Duration = Duration::from_secs(1);
+/// What a browser may call its version, in characters.
+const MAX_CLIENT: usize = 64;
+/// Requests that may wait while another is carried out.
+const MAX_WAITING: usize = 16;
+/// Pieces of output that may wait for the network, all views together.
+const QUEUE: usize = 4;
+
+/// What carries the frames: a WebSocket, or a test's memory.
+pub trait Frames: Send {
+    /// The next frame; `None` once the other side is gone. Loses nothing when dropped early.
+    fn recv(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
+    fn send(&mut self, frame: Vec<u8>) -> impl Future<Output = io::Result<()>> + Send;
+    /// Ends it, with one of our codes or an ordinary close, and waits a moment for the other
+    /// side: a socket dropped at once can lose what was sent last.
+    fn close(&mut self, code: Option<CloseCode>) -> impl Future<Output = ()> + Send;
+}
+
+/// What a stream's tasks have for the browser.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    Record(Record),
+    /// A view's process ended; nothing of the view follows.
+    Ended {
+        view: u16,
+        code: Option<i32>,
+    },
+    Sized {
+        view: u16,
+        change: Change,
+    },
+    Done {
+        id: u32,
+        result: Result<Option<String>, RemoteError>,
+    },
+    State(StateBody),
+}
+
+/// Why a stream ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The other side is gone.
+    Gone,
+    /// The browser said goodbye.
+    Left,
+    /// Only the code tells: there is no channel yet, or it broke.
+    Code(CloseCode),
+    /// Said inside the encryption where there is one, and by the code.
+    Bye(ByeReason),
+}
+
+fn code_of(reason: ByeReason) -> CloseCode {
+    match reason {
+        ByeReason::EndedByOwner => CloseCode::EndedByOwner,
+        ByeReason::Renew => CloseCode::Renew,
+        ByeReason::NoSign => CloseCode::NoSign,
+        ByeReason::Invalid => CloseCode::Invalid,
+        ByeReason::NotPaired => CloseCode::NotPaired,
+        ByeReason::Internal => CloseCode::Internal,
+    }
+}
+
+const INVALID: End = End::Bye(ByeReason::Invalid);
+
+/// Talks to the browser until the stream ends.
+pub async fn run(frames: impl Frames, key: DeviceKey, ticket: Ticket, local: Arc<dyn Local>) {
+    let mut wire = Wire {
+        frames,
+        limits: *ticket.access().limits(),
+        cut: ticket.cut(),
+        channel: None,
+    };
+    let end = match greet(&mut wire, &key, &ticket).await {
+        Ok(hello) => talk(&mut wire, &ticket, &local, hello).await,
+        Err(end) => end,
+    };
+    // From here on it is over for whatever still runs: no key is typed, no request begun.
+    drop(ticket);
+    tracing::info!(?end, "remote stream closed");
+    wire.finish(end).await;
+}
+
+/// The frames, and the channel over them once there is one. Sealing a record and sending it
+/// are one step here: a sealed record that is not sent breaks the channel for the browser.
+struct Wire<F> {
+    frames: F,
+    limits: RemoteLimits,
+    cut: watch::Receiver<Option<ByeReason>>,
+    channel: Option<Channel>,
+}
+
+async fn cut_off(cut: &mut watch::Receiver<Option<ByeReason>>) -> End {
+    let reason = cut.wait_for(Option::is_some).await;
+    End::Bye(reason.ok().and_then(|r| *r).unwrap_or(ByeReason::Internal))
+}
+
+impl<F: Frames> Wire<F> {
+    /// The next frame of the handshake or the `hello`.
+    async fn step(&mut self) -> Result<Vec<u8>, End> {
+        tokio::select! {
+            end = cut_off(&mut self.cut) => Err(end),
+            frame = timeout(self.limits.hello_wait, self.frames.recv()) => match frame {
+                Ok(frame) => frame.ok_or(End::Gone),
+                Err(_) => Err(End::Code(CloseCode::Timeout)),
+            },
+        }
+    }
+
+    async fn send(&mut self, frame: Vec<u8>) -> Result<(), End> {
+        let mut sending = std::pin::pin!(self.frames.send(frame));
+        let end = tokio::select! {
+            sent = timeout(self.limits.dead_after, &mut sending) => {
+                return match sent {
+                    Ok(sent) => sent.map_err(|_| End::Gone),
+                    Err(_) => Err(End::Code(CloseCode::Timeout)),
+                };
+            }
+            end = cut_off(&mut self.cut) => end,
+        };
+        // The frame gets a moment to go out, so that the browser can read why it ends.
+        match timeout(self.limits.last_words, sending).await {
+            Ok(Ok(())) => Err(end),
+            _ => Err(match end {
+                End::Bye(reason) => End::Code(code_of(reason)),
+                other => other,
+            }),
+        }
+    }
+
+    async fn put(&mut self, record: &Record) -> Result<(), End> {
+        let channel = self.channel.as_mut();
+        let channel = channel.ok_or(End::Code(CloseCode::Internal))?;
+        let sealed = channel.seal(&record.encode());
+        self.send(sealed.map_err(|_| End::Code(CloseCode::Internal))?)
+            .await
+    }
+
+    async fn tell(&mut self, message: &ToBrowser) -> Result<(), End> {
+        let json = serde_json::to_vec(message).map_err(|_| End::Bye(ByeReason::Internal))?;
+        for record in control_records(&json) {
+            self.put(&record).await?;
+        }
+        Ok(())
+    }
+
+    /// The record in the browser's next frame.
+    fn open(&mut self, frame: &[u8]) -> Result<Record, End> {
+        let channel = self.channel.as_mut();
+        let channel = channel.ok_or(End::Code(CloseCode::Internal))?;
+        let raw = channel.open(frame).map_err(|_| INVALID)?;
+        Record::decode(&raw).map_err(|_| INVALID)
+    }
+
+    /// Whether either direction used up its records (`remote-1` §3.3).
+    fn worn(&self) -> bool {
+        let most = self.limits.max_records;
+        self.channel
+            .as_ref()
+            .is_some_and(|c| c.sealed() >= most || c.opened() >= most)
+    }
+
+    async fn finish(mut self, end: End) {
+        let code = match end {
+            End::Gone | End::Left => None,
+            End::Code(code) => Some(code),
+            End::Bye(reason) => {
+                let bye = serde_json::to_vec(&ToBrowser::Bye { reason }).unwrap_or_default();
+                // Not possible after a record that did not open, and not needed.
+                let sealed = self
+                    .channel
+                    .as_mut()
+                    .and_then(|c| c.seal(&Record::Control(bye).encode()).ok());
+                if let Some(frame) = sealed {
+                    let _ = timeout(self.limits.last_words, self.frames.send(frame)).await;
+                }
+                Some(code_of(reason))
+            }
+        };
+        self.frames.close(code).await;
+    }
+}
+
+/// The browser's `hello`, if this is one: its number.
+fn hello_in(record: &[u8]) -> Option<u32> {
+    // A `hello` is short: it never comes in parts.
+    let Ok(Record::Control(json)) = Record::decode(record) else {
+        return None;
+    };
+    match from_browser(&json) {
+        Ok(Some(FromBrowser::Hello { id, client }))
+            if json.len() <= MAX_CONTROL_UP && client.chars().count() <= MAX_CLIENT =>
+        {
+            Some(id)
+        }
+        _ => None,
+    }
+}
+
+/// Everything up to the `hello`, whose number it gives. Only then is the browser there: a
+/// first message can be a copy, and gets no further than the handshake's answer.
+async fn greet<F: Frames>(
+    wire: &mut Wire<F>,
+    key: &DeviceKey,
+    ticket: &Ticket,
+) -> Result<u32, End> {
+    let first = wire.step().await?;
+    let kind = first.first().copied().and_then(FrameKind::from_byte);
+    if !matches!(kind, Some(FrameKind::Connect | FrameKind::Pair)) {
+        return Err(End::Code(CloseCode::Invalid));
+    }
+    if !ticket.may_shake() {
+        return Err(End::Code(CloseCode::LimitExceeded));
+    }
+    let who = ticket.account();
+    let about = |purpose| prologue(purpose, &who.account_id, &who.device_id);
+    let (browser, hello) = if kind == Some(FrameKind::Pair) {
+        let failed = |_: NoiseError| End::Code(CloseCode::PairFailed);
+        let psk = ticket
+            .pair_begin()
+            .ok_or(End::Code(CloseCode::PairFailed))?;
+        let responder = Responder::pair(key, &about(Purpose::Pair), &psk).map_err(failed)?;
+        let Step::More { reply, next } = responder.step(&first, &|_| false).map_err(failed)? else {
+            return Err(End::Code(CloseCode::Internal));
+        };
+        wire.send(reply).await?;
+        let last = wire.step().await?;
+        let Step::Done {
+            who:
+                Accepted::Paired {
+                    browser,
+                    label,
+                    channel,
+                },
+            ..
+        } = next.step(&last, &|_| false).map_err(failed)?
+        else {
+            return Err(End::Code(CloseCode::Internal));
+        };
+        let browser_id = ticket
+            .pair_done(&psk, browser, &label)
+            .map_err(|e| match e {
+                PairError::CodeOver => End::Code(CloseCode::PairFailed),
+                PairError::NotSaved => End::Code(CloseCode::Internal),
+            })?;
+        wire.channel = Some(channel);
+        wire.tell(&ToBrowser::Paired { browser_id }).await?;
+        let frame = wire.step().await?;
+        let channel = wire.channel.as_mut();
+        let record = channel.and_then(|c| c.open(&frame).ok()).ok_or(INVALID)?;
+        (browser, hello_in(&record).ok_or(INVALID)?)
+    } else {
+        let responder = Responder::connect(key, &about(Purpose::Connect));
+        let step = responder
+            .and_then(|r| r.step(&first, &|k| ticket.knows(k)))
+            .map_err(|e| match e {
+                // A message sealed for another key of this computer: it pairs again.
+                NoiseError::NotPaired | NoiseError::Failed => End::Code(CloseCode::NotPaired),
+                NoiseError::Setup => End::Code(CloseCode::Internal),
+                _ => End::Code(CloseCode::Invalid),
+            })?;
+        let Step::Done {
+            reply: Some(reply),
+            who: Accepted::Known(unproven),
+        } = step
+        else {
+            return Err(End::Code(CloseCode::Internal));
+        };
+        wire.send(reply).await?;
+        let browser = unproven.browser();
+        let (channel, hello) = unproven
+            .prove(&wire.step().await?, hello_in)
+            .map_err(|_| End::Code(CloseCode::Invalid))?;
+        wire.channel = Some(channel);
+        (browser, hello)
+    };
+    if !ticket.proved(&browser) {
+        return Err(End::Bye(ByeReason::NotPaired));
+    }
+    Ok(hello)
+}
+
+/// One terminal shown in the browser. Dropping it ends its tasks and gives the size back.
+struct View {
+    seat: Arc<Seat>,
+    gauge: Arc<Gauge>,
+    typist: Typist,
+    /// The last size the browser was told.
+    told: Change,
+    _tasks: JoinSet<()>,
+}
+
+struct Talk<'a, F> {
+    wire: &'a mut Wire<F>,
+    ticket: &'a Ticket,
+    local: &'a Arc<dyn Local>,
+    reader: ControlReader,
+    /// The numbers of requests and views already used.
+    ids: HashSet<u32>,
+    numbers: HashSet<u16>,
+    views: HashMap<u16, View>,
+    events: mpsc::Sender<Event>,
+    ops: mpsc::Sender<(u32, Op)>,
+    state: Option<StateBody>,
+}
+
+async fn talk<F: Frames>(
+    wire: &mut Wire<F>,
+    ticket: &Ticket,
+    local: &Arc<dyn Local>,
+    hello: u32,
+) -> End {
+    let shown = tokio::select! {
+        shown = ticket.ensure_sign() => shown,
+        end = cut_off(&mut wire.cut) => return end,
+    };
+    if !shown {
+        return End::Bye(ByeReason::NoSign);
+    }
+    let (events, mut happens) = mpsc::channel(QUEUE);
+    let (ops, waiting) = mpsc::channel(MAX_WAITING);
+    let mut tasks = JoinSet::new();
+    let mut talk = Talk {
+        wire,
+        ticket,
+        local,
+        reader: ControlReader::new(MAX_CONTROL_UP),
+        ids: HashSet::from([hello]),
+        numbers: HashSet::new(),
+        views: HashMap::new(),
+        events: events.clone(),
+        ops,
+        state: None,
+    };
+    if let Err(end) = talk.welcome(hello).await {
+        return end;
+    }
+    tasks.spawn(carry_out(
+        waiting,
+        ticket.gate(),
+        Arc::clone(local),
+        events.clone(),
+    ));
+    tasks.spawn(watch_state(Arc::clone(local), events));
+    let mut timers = Timers::new(talk.wire.limits, Instant::now());
+    let mut look = tokio::time::interval(LOOK);
+    loop {
+        let went = tokio::select! {
+            end = cut_off(&mut talk.wire.cut) => return end,
+            frame = talk.wire.frames.recv() => match frame {
+                Some(frame) => {
+                    let took = talk.take(&frame).await;
+                    timers.heard(Instant::now());
+                    took
+                }
+                None => Err(End::Gone),
+            },
+            Some(event) = happens.recv() => talk.pass_on(event).await,
+            () = sleep_until(timers.next()) => match timers.due(Instant::now()) {
+                Some(Due::Ping) => talk.wire.tell(&ToBrowser::Ping).await,
+                Some(Due::Dead) => Err(End::Code(CloseCode::Timeout)),
+                Some(Due::Renew) => Err(End::Bye(ByeReason::Renew)),
+                None => Ok(()),
+            },
+            _ = look.tick() => talk.may(Capability::View),
+        };
+        if let Err(end) = went {
+            return end;
+        }
+        if talk.wire.worn() || talk.ids.len() > talk.wire.limits.max_requests {
+            return End::Bye(ByeReason::Renew);
+        }
+    }
+}
+
+/// Requests one after another, each asked about again right before it is carried out.
+async fn carry_out(
+    mut waiting: mpsc::Receiver<(u32, Op)>,
+    gate: super::access::Gate,
+    local: Arc<dyn Local>,
+    events: mpsc::Sender<Event>,
+) {
+    while let Some((id, op)) = waiting.recv().await {
+        if !gate.allows(Capability::Control) {
+            return;
+        }
+        let local = Arc::clone(&local);
+        let done = tokio::task::spawn_blocking(move || op.run(&*local)).await;
+        let result = done.unwrap_or(Err(RemoteError::Internal));
+        if events.send(Event::Done { id, result }).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn watch_state(local: Arc<dyn Local>, events: mpsc::Sender<Event>) {
+    loop {
+        tokio::time::sleep(LOOK).await;
+        let local = Arc::clone(&local);
+        if let Ok(state) = tokio::task::spawn_blocking(move || local.state()).await
+            && events.send(Event::State(state)).await.is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn owner(owner: Owner, view: u64) -> SizeOwner {
+    match owner {
+        Owner::Computer => SizeOwner::Computer,
+        Owner::Remote(v) if v == view => SizeOwner::Browser,
+        Owner::Remote(_) => SizeOwner::OtherBrowser,
+        Owner::None => SizeOwner::None,
+    }
+}
+
+impl<F: Frames> Talk<'_, F> {
+    async fn welcome(&mut self, id: u32) -> Result<(), End> {
+        self.may(Capability::Discover)?;
+        self.wire
+            .tell(&ToBrowser::Welcome {
+                id,
+                device_name: self.ticket.account().device_name.clone(),
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+            })
+            .await?;
+        let local = Arc::clone(self.local);
+        let state = tokio::task::spawn_blocking(move || local.state()).await;
+        self.state(state.map_err(|_| End::Bye(ByeReason::Internal))?)
+            .await
+    }
+
+    /// The one decision (WR-ARC-02), before everything a browser asks for and types.
+    fn may(&self, capability: Capability) -> Result<(), End> {
+        // An ended stream may do nothing; why it ended is known better there.
+        if let Some(reason) = *self.wire.cut.borrow() {
+            return Err(End::Bye(reason));
+        }
+        match self.ticket.gate().allowed(capability) {
+            Decision::Allow { .. } => Ok(()),
+            Decision::Deny { reason, .. } => Err(End::Bye(match reason {
+                Reason::RemoteOff => ByeReason::EndedByOwner,
+                Reason::NotPaired => ByeReason::NotPaired,
+                Reason::NoSign => ByeReason::NoSign,
+                _ => ByeReason::Internal,
+            })),
+        }
+    }
+
+    async fn state(&mut self, state: StateBody) -> Result<(), End> {
+        if self.state.as_ref() == Some(&state) {
+            return Ok(());
+        }
+        self.may(Capability::Status)?;
+        self.wire.tell(&ToBrowser::State(state.clone())).await?;
+        self.state = Some(state);
+        Ok(())
+    }
+
+    async fn pass_on(&mut self, event: Event) -> Result<(), End> {
+        match event {
+            Event::Record(record) => {
+                let (Record::Output { view, .. } | Record::Snapshot { view, .. }) = &record else {
+                    return Ok(());
+                };
+                // Of a view closed meanwhile nothing more is sent.
+                if self.views.contains_key(view) {
+                    self.wire.put(&record).await?;
+                }
+                Ok(())
+            }
+            Event::Ended { view, code } => match self.views.remove(&view) {
+                Some(_) => {
+                    let exit_code = code.map(i64::from);
+                    self.wire.tell(&ToBrowser::Ended { view, exit_code }).await
+                }
+                None => Ok(()),
+            },
+            Event::Sized { view, change } => match self.views.get(&view) {
+                Some(v) if v.told != change => self.tell_size(view, change).await,
+                _ => Ok(()),
+            },
+            Event::Done { id, result } => match result {
+                Ok(session_id) => self.wire.tell(&ToBrowser::Ok { id, session_id }).await,
+                Err(code) => self.refuse(code, Some(id), None).await,
+            },
+            Event::State(state) => self.state(state).await,
+        }
+    }
+
+    async fn tell_size(&mut self, view: u16, change: Change) -> Result<(), End> {
+        let Some(shown) = self.views.get_mut(&view) else {
+            return Ok(());
+        };
+        shown.told = change;
+        let owner = owner(change.owner, shown.seat.view());
+        let size = ToBrowser::Size {
+            view,
+            cols: change.size.cols,
+            rows: change.size.rows,
+            owner,
+        };
+        self.wire.tell(&size).await
+    }
+
+    /// An error that names a view ends that view, here as in the browser.
+    async fn refuse(
+        &mut self,
+        code: RemoteError,
+        id: Option<u32>,
+        view: Option<u16>,
+    ) -> Result<(), End> {
+        if let Some(view) = view {
+            self.views.remove(&view);
+        }
+        self.wire.tell(&ToBrowser::Error { code, id, view }).await
+    }
+
+    async fn take(&mut self, frame: &[u8]) -> Result<(), End> {
+        let record = self.wire.open(frame)?;
+        let json = self.reader.push(&record).map_err(|_| INVALID)?;
+        match record {
+            Record::Control(_) | Record::ControlPart(_) => {}
+            Record::Input { view, bytes } => return self.input(view, bytes).await,
+            // Only this computer sends these.
+            Record::Output { .. } | Record::Snapshot { .. } => return Err(INVALID),
+        }
+        let Some(json) = json else {
+            return Ok(());
+        };
+        match from_browser(&json).map_err(|_| INVALID)? {
+            Some(message) => self.message(message).await,
+            None => self.unknown(&json).await,
+        }
+    }
+
+    async fn input(&mut self, view: u16, bytes: Vec<u8>) -> Result<(), End> {
+        self.may(Capability::Control)?;
+        let Some(shown) = self.views.get(&view) else {
+            return Ok(());
+        };
+        if shown.typist.put(bytes) {
+            return Ok(());
+        }
+        self.refuse(RemoteError::LimitExceeded, None, Some(view))
+            .await
+    }
+
+    /// A message of a later version (WR-CODE-18); one that wants an answer gets one.
+    async fn unknown(&mut self, json: &[u8]) -> Result<(), End> {
+        let message: Value = serde_json::from_slice(json).unwrap_or_default();
+        let id = message.get("id").and_then(Value::as_u64);
+        match id.and_then(|id| u32::try_from(id).ok()) {
+            Some(id) if id > 0 => self.refuse(RemoteError::Unsupported, Some(id), None).await,
+            _ => Ok(()),
+        }
+    }
+
+    async fn message(&mut self, message: FromBrowser) -> Result<(), End> {
+        match message {
+            FromBrowser::Bye => Err(End::Left),
+            FromBrowser::Pong => Ok(()),
+            FromBrowser::Ack { view, bytes } => {
+                self.may(Capability::View)?;
+                let shown = self.views.get(&view);
+                shown.map_or(Ok(()), |v| v.gauge.ack(bytes).map_err(|_| INVALID))
+            }
+            FromBrowser::Detach { view } => {
+                self.may(Capability::View)?;
+                self.views.remove(&view);
+                Ok(())
+            }
+            FromBrowser::Resize { view, cols, rows } => {
+                self.may(Capability::Control)?;
+                let Some(shown) = self.views.get(&view) else {
+                    return Ok(());
+                };
+                match ops::size(cols, rows) {
+                    Ok(size) => shown.seat.resize(size),
+                    Err(code) => return self.refuse(code, None, Some(view)).await,
+                }
+                let now = shown.seat.current();
+                self.tell_size(view, now).await
+            }
+            FromBrowser::Release { view } => {
+                self.may(Capability::Control)?;
+                let Some(shown) = self.views.get(&view) else {
+                    return Ok(());
+                };
+                shown.seat.release();
+                let now = shown.seat.current();
+                self.tell_size(view, now).await
+            }
+            FromBrowser::Hello { id, .. } => {
+                self.refuse(RemoteError::InvalidRequest, Some(id), None)
+                    .await
+            }
+            FromBrowser::Attach {
+                id,
+                view,
+                session_id,
+            } => {
+                self.may(Capability::View)?;
+                if !self.ids.insert(id) || !self.numbers.insert(view) {
+                    // Without the view's number: it may belong to one that is shown.
+                    return self
+                        .refuse(RemoteError::InvalidRequest, Some(id), None)
+                        .await;
+                }
+                match self.attach(view, &session_id) {
+                    Ok(now) => {
+                        self.wire
+                            .tell(&ToBrowser::Attached {
+                                id,
+                                view,
+                                session_id,
+                                cols: now.0.size.cols,
+                                rows: now.0.size.rows,
+                                owner: now.1,
+                            })
+                            .await
+                    }
+                    Err(code) => self.refuse(code, Some(id), Some(view)).await,
+                }
+            }
+            FromBrowser::Start {
+                id,
+                workspace,
+                cols,
+                rows,
+            } => {
+                let op = ops::size(cols, rows).map(|size| Op::Start { workspace, size });
+                self.request(id, op).await
+            }
+            FromBrowser::Rename {
+                id,
+                session_id,
+                name,
+            } => self.request(id, Ok(Op::Rename { session_id, name })).await,
+            FromBrowser::Terminate { id, session_id } => {
+                self.request(id, Ok(Op::Terminate { session_id })).await
+            }
+        }
+    }
+
+    async fn request(&mut self, id: u32, op: Result<Op, RemoteError>) -> Result<(), End> {
+        self.may(Capability::Control)?;
+        let op = if self.ids.insert(id) {
+            op
+        } else {
+            Err(RemoteError::InvalidRequest)
+        };
+        let queued = op.and_then(|op| {
+            let queued = self.ops.try_send((id, op));
+            queued.map_err(|_| RemoteError::LimitExceeded)
+        });
+        match queued {
+            Ok(()) => Ok(()),
+            Err(code) => self.refuse(code, Some(id), None).await,
+        }
+    }
+
+    /// Shows a terminal; what it shows waits in the queue until `attached` was said.
+    fn attach(&mut self, view: u16, session: &str) -> Result<(Change, SizeOwner), RemoteError> {
+        if self.views.len() >= self.wire.limits.max_views {
+            return Err(RemoteError::LimitExceeded);
+        }
+        let process = self.local.process(session)?;
+        let gate = self.ticket.gate();
+        let target = Arc::clone(&process);
+        let typist = Typist::start(
+            move |piece| target.write_input(piece).map_err(io::Error::other),
+            move || gate.allows(Capability::Control),
+        )
+        .map_err(|_| RemoteError::Internal)?;
+        let seat = Arc::new(self.ticket.access().sizes().remote(session, &process));
+        let mut changes = seat.changes();
+        let told = *changes.borrow_and_update();
+        let gauge = Arc::new(Gauge::default());
+        let mut tasks = JoinSet::new();
+        tasks.spawn(show(view, process, Arc::clone(&gauge), self.events.clone()));
+        let events = self.events.clone();
+        tasks.spawn(async move {
+            while changes.changed().await.is_ok() {
+                let change = *changes.borrow_and_update();
+                if events.send(Event::Sized { view, change }).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let owner = owner(told.owner, seat.view());
+        let shown = View {
+            seat,
+            gauge,
+            typist,
+            told,
+            _tasks: tasks,
+        };
+        self.views.insert(view, shown);
+        Ok((told, owner))
+    }
+}
+
+#[cfg(test)]
+mod tests;

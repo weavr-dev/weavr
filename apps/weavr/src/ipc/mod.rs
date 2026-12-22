@@ -14,6 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use weavr_session::{IdSource, ProcessStatus, PtyProcess, RandomIds, TermSize};
 
 use crate::paths::StatePaths;
+use crate::sizes::{Seat, SizeHub};
 pub use messages::{
     DaemonFile, LinkState, PROTOCOL, Request, Response, SessionView, ShareWhat, WorkspaceView,
 };
@@ -33,6 +34,10 @@ pub trait Handler: Send + Sync + 'static {
     /// A request with its caller, for the commands that must come from a person (OQ-19).
     fn handle_from(&self, request: Request, _caller: Caller) -> Response {
         self.handle(request)
+    }
+    /// The sizes of the terminals that something shows.
+    fn sizes(&self) -> Arc<SizeHub> {
+        Arc::default()
     }
     /// The session a view asks to attach to, or the reply that refuses it.
     fn attach_target(&self, target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response>;
@@ -211,7 +216,8 @@ async fn handle_connection<S>(
                 let lookup = Arc::clone(&handler);
                 match run_blocking(move || lookup.attach_target(&target)).await {
                     Some(Ok((session, process))) => {
-                        stream_session(stream, session, process, cols, rows).await;
+                        let seat = handler.sizes().local(&session.id, &process);
+                        stream_session(stream, session, process, seat, cols, rows).await;
                         return;
                     }
                     Some(Err(reply)) => {
@@ -263,6 +269,7 @@ async fn stream_session<S>(
     stream: S,
     session: SessionView,
     process: Arc<PtyProcess>,
+    seat: Seat,
     cols: u16,
     rows: u16,
 ) where
@@ -276,7 +283,7 @@ async fn stream_session<S>(
         return;
     }
     if cols > 0 && rows > 0 {
-        let _ = process.resize(TermSize { cols, rows });
+        seat.resize(TermSize { cols, rows });
     }
     let (snapshot, mut output) = process.snapshot_and_subscribe();
     if frame::write_frame(&mut write_half, frame::FrameKind::Snapshot, &snapshot)
@@ -315,12 +322,13 @@ async fn stream_session<S>(
             },
             frame = frames.recv() => match frame {
                 Some((frame::FrameKind::Input, bytes)) => {
+                    seat.typed(&bytes);
                     let target = Arc::clone(&process);
                     let _ = run_blocking(move || target.write_input(&bytes)).await;
                 }
                 Some((frame::FrameKind::Control, payload)) => {
                     if let Ok(Request::Resize { cols, rows }) = serde_json::from_slice(&payload) {
-                        let _ = process.resize(TermSize { cols, rows });
+                        seat.resize(TermSize { cols, rows });
                     }
                 }
                 Some(_) => {}

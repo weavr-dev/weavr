@@ -8,6 +8,7 @@ mod info;
 mod layout;
 mod pty;
 mod registry;
+mod size;
 mod snapshot;
 pub use snapshot::SNAPSHOT_MAX_BYTES;
 mod store;
@@ -25,4 +26,5 @@ pub use pty::{
     SESSION_MARKER_ENV, TermSize,
 };
 pub use registry::{SessionError, SessionEvent, SessionRegistry, default_name};
+pub use size::{Change, LocalView, Owner, RemoteView, SizeArbiter};
 pub use store::{Store, StoreError};

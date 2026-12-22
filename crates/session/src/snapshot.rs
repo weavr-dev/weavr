@@ -9,6 +9,9 @@ pub const SNAPSHOT_MAX_BYTES: usize = 960 * 1024;
 /// Bytes of history a snapshot carries at most, well inside one IPC frame.
 pub const SNAPSHOT_HISTORY_BYTES: usize = 512 * 1024;
 
+/// Bytes of history a browser's view starts with at most (`remote-1` §3.8).
+pub const VIEW_HISTORY_BYTES: usize = 128 * 1024;
+
 /// Escape sequences that put up to `max_lines` of the screen's history (oldest first, with
 /// colours) into an empty terminal's scrollback and leave its screen blank. The oldest lines
 /// are left out when the history is larger than `max_bytes`.
@@ -76,6 +79,68 @@ pub fn snapshot<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8>
     let budget = SNAPSHOT_HISTORY_BYTES.min(SNAPSHOT_MAX_BYTES.saturating_sub(screen.len()));
     let mut out = history(parser, SNAPSHOT_HISTORY_LINES, budget);
     out.extend_from_slice(&screen);
+    out
+}
+
+/// What a browser's view of the session starts with (`remote-1` §3.8), for an empty terminal:
+/// the recent history, the alternate screen if a program uses it, the screen, the input modes.
+///
+/// Unlike `snapshot`, the history is also there while a program covers it on the alternate
+/// screen, so it appears once the program ends.
+pub fn view_snapshot<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8> {
+    let mut out = if parser.screen().alternate_screen() {
+        let mut out = behind_alternate_screen(parser);
+        out.extend_from_slice(ALTERNATE_SCREEN);
+        out
+    } else {
+        history(parser, SNAPSHOT_HISTORY_LINES, VIEW_HISTORY_BYTES)
+    };
+    out.extend_from_slice(parser.screen().state_formatted().as_bytes());
+    out
+}
+
+/// What brings a browser's view up to date after it was left out of some output: the screen
+/// and the input modes. The view is not empty, so what they do not mention is undone first.
+pub fn view_screen<CB: vt100::Callbacks>(parser: &vt100::Parser<CB>) -> Vec<u8> {
+    let screen = parser.screen();
+    let mut out = MOUSE_OFF.to_vec();
+    out.extend_from_slice(if screen.alternate_screen() {
+        ALTERNATE_SCREEN
+    } else {
+        NORMAL_SCREEN
+    });
+    out.extend_from_slice(WHOLE_SCREEN);
+    out.extend_from_slice(screen.state_formatted().as_bytes());
+    out
+}
+
+const ALTERNATE_SCREEN: &[u8] = b"\x1b[?1049h";
+const NORMAL_SCREEN: &[u8] = b"\x1b[?1049l";
+/// The formatted input modes name a mouse mode only when one is on.
+const MOUSE_OFF: &[u8] = b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
+/// No margins, no origin mode, the usual characters: a view that missed the end of a partial
+/// scroll or of a line drawing would show the redrawn screen in the wrong place or letters.
+const WHOLE_SCREEN: &[u8] = b"\x1b[?6l\x1b[r\x1b(B\x0f";
+
+/// The history and the normal screen while a program uses the alternate one, together at most
+/// `VIEW_HISTORY_BYTES`. The session is left as it was.
+fn behind_alternate_screen<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8> {
+    let (rows, cols) = parser.screen().size();
+    // The session's own parser may be in the middle of a sequence, so another one, holding the
+    // session's screen meanwhile, does the switching. Mode 47 changes nothing but the switch.
+    let mut other = vt100::Parser::new(rows, cols, 0);
+    std::mem::swap(parser.screen_mut(), other.screen_mut());
+    other.process(b"\x1b[?47l");
+    let screen = other.screen().contents_formatted();
+    let left = VIEW_HISTORY_BYTES.checked_sub(screen.len());
+    let mut out = left.map_or_else(Vec::new, |left| {
+        history(&mut other, SNAPSHOT_HISTORY_LINES, left)
+    });
+    if left.is_some() {
+        out.extend_from_slice(screen.as_bytes());
+    }
+    other.process(b"\x1b[?47h");
+    std::mem::swap(parser.screen_mut(), other.screen_mut());
     out
 }
 
@@ -242,6 +307,126 @@ mod tests {
                     "a line break while colours are set at byte {i}"
                 );
             }
+        }
+    }
+
+    /// Every input mode set, on the alternate screen, over a normal screen with history.
+    const PROGRAM: &[u8] =
+        b"\x1b[?1049h\x1b[2J\x1b[3;4Hdosya\x1b[?1h\x1b=\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?25l";
+    /// Every input mode off again, back on the normal screen.
+    const PROGRAM_END: &[u8] =
+        b"\x1b[?1h\x1b[?1l\x1b>\x1b[?2004l\x1b[?1002l\x1b[?1006l\x1b[?25h\x1b[?1049l";
+
+    fn assert_same_terminal(view: &vt100::Parser, session: &vt100::Parser) {
+        let (view, session) = (view.screen(), session.screen());
+        assert_eq!(view.contents(), session.contents());
+        assert_eq!(view.alternate_screen(), session.alternate_screen());
+        assert_eq!(view.cursor_position(), session.cursor_position());
+        assert_eq!(view.application_cursor(), session.application_cursor());
+        assert_eq!(view.bracketed_paste(), session.bracketed_paste());
+        assert_eq!(view.mouse_protocol_mode(), session.mouse_protocol_mode());
+        assert_eq!(
+            view.mouse_protocol_encoding(),
+            session.mouse_protocol_encoding()
+        );
+        assert_eq!(view.state_formatted(), session.state_formatted());
+    }
+
+    #[test]
+    fn a_browser_view_starts_with_the_same_terminal() {
+        let mut session = session_with_lines(30);
+        let (history, _, view) = replay(&view_snapshot(&mut session));
+        assert_same_terminal(&view, &session);
+        assert_eq!(history.first().map(|l| l.trim_end()), Some("satir 0"));
+
+        session.process(PROGRAM);
+        let (_, _, view) = replay(&view_snapshot(&mut session));
+        assert!(view.screen().alternate_screen());
+        assert_same_terminal(&view, &session);
+    }
+
+    /// A program on the alternate screen hides the normal one; it is there when it ends.
+    #[test]
+    fn a_browser_view_opened_during_a_program_still_has_what_was_before_it() {
+        let mut session = session_with_lines(30);
+        let before = session.screen().state_formatted();
+        session.process(PROGRAM);
+        let during = session.screen().state_formatted();
+        let bytes = view_snapshot(&mut session);
+        assert_eq!(
+            session.screen().state_formatted(),
+            during,
+            "the session itself is untouched"
+        );
+        assert!(session.screen().alternate_screen());
+        let (_, _, mut view) = replay(&bytes);
+        session.process(PROGRAM_END);
+        view.process(PROGRAM_END);
+        assert_eq!(session.screen().state_formatted(), before);
+        assert_same_terminal(&view, &session);
+        assert_eq!(
+            view.screen().scrollback_len(),
+            session.screen().scrollback_len()
+        );
+    }
+
+    #[test]
+    fn a_browser_view_that_fell_behind_gets_the_same_terminal_without_a_reset() {
+        // Each side of the switch, over what the view last saw of the other side.
+        for (seen, missed) in [(&b""[..], PROGRAM), (PROGRAM, PROGRAM_END)] {
+            let mut session = session_with_lines(30);
+            session.process(seen);
+            let (_, _, mut view) = replay(&view_snapshot(&mut session));
+            session.process(missed);
+            view.process(&view_screen(&session));
+            assert_same_terminal(&view, &session);
+            session.process(b"devam");
+            view.process(b"devam");
+            assert_same_terminal(&view, &session);
+            assert_eq!(
+                view.screen().scrollback_len(),
+                session.screen().scrollback_len(),
+                "its history stays"
+            );
+        }
+    }
+
+    /// The view stopped listening while a program scrolled only a part of the screen.
+    #[test]
+    fn a_browser_view_left_with_margins_is_redrawn_whole() {
+        let mut session = session_with_lines(30);
+        session.process(b"\x1b[2;4r\x1b[?6h");
+        let mut view = vt100::Parser::new(
+            std::num::NonZeroU16::new(5).unwrap(),
+            std::num::NonZeroU16::new(20).unwrap(),
+            2000,
+        );
+        view.process(b"\x1b[2;4r\x1b[?6h");
+        session.process(b"\x1b[?6l\x1b[r\x1b[2J\x1b[H1\r\n2\r\n3\r\n4\r\n5");
+        view.process(&view_screen(&session));
+        assert_same_terminal(&view, &session);
+        assert_eq!(view.screen().contents(), "1\n2\n3\n4\n5");
+    }
+
+    #[test]
+    fn the_history_of_a_browser_view_is_limited() {
+        let mut session = vt100::Parser::new(
+            std::num::NonZeroU16::new(5).unwrap(),
+            std::num::NonZeroU16::new(200).unwrap(),
+            10_000,
+        );
+        for _ in 0..3000 {
+            session.process("x".repeat(190).as_bytes());
+            session.process(b"\r\n");
+        }
+        for during in [&b""[..], PROGRAM] {
+            session.process(during);
+            let screen = session.screen().state_formatted().len();
+            let total = view_snapshot(&mut session).len();
+            assert!(
+                (100 * 1024..=VIEW_HISTORY_BYTES + screen + 16).contains(&total),
+                "{total}"
+            );
         }
     }
 }

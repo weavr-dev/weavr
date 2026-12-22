@@ -1,0 +1,367 @@
+//! The service's side of remote access (`remote-1`): it answers the relay's call to a stream,
+//! and does what a browser can have done here.
+
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody};
+use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody};
+use weavr_session::{
+    Alias, CommandSpec, PtyProcess, SessionError, SessionId, SessionInfo, SessionState, TermSize,
+};
+
+use super::{DaemonHandler, to_relay};
+use crate::account::{self, Account};
+use crate::ipc::Response;
+use crate::link;
+use crate::remote_access::access::{Sign, Ticket};
+use crate::remote_access::noise::DeviceKey;
+use crate::remote_access::ops::Local;
+use crate::remote_access::state;
+use crate::remote_access::stream::{self, Frames};
+
+/// How long what browsers are shown may be passed on again: all of them ask once a second.
+const LISTED: Duration = Duration::from_millis(900);
+
+/// Nothing on this computer can show the marker yet, so no browser gets past its `hello`
+/// (`remote-1` §3.1): fails closed until the marker exists.
+pub(super) struct NoSignYet;
+
+impl Sign for NoSignYet {
+    fn shown(&self) -> bool {
+        false
+    }
+
+    fn ensure(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async { false })
+    }
+}
+
+/// The account that left this computer takes the key for its browsers along.
+pub(super) fn drop_key(left: Option<Account>) {
+    if let Some(account) = left {
+        account::delete_remote_key(&account);
+    }
+}
+
+impl DaemonHandler {
+    /// The relay calls this computer to a stream (`remote-1` §3.9). Runs on the link's own
+    /// task, so the stream gets one of its own.
+    pub(super) fn called(&self, envelope: Envelope) {
+        if envelope.sender_account_id.as_deref() != Some(weavr_protocol::RELAY_ACCOUNT) {
+            return;
+        }
+        let Ok(body) = serde_json::from_value::<RemoteOpenBody>(envelope.body) else {
+            return;
+        };
+        let ticket = match self.remote.admit(&body) {
+            Ok(ticket) => ticket,
+            Err(reason) => {
+                let stream_id = body.stream_id;
+                let refusal = RemoteRefuseBody { stream_id, reason };
+                let refusal = to_relay(Kind::RemoteRefuse, "msg_remote", &refusal);
+                self.link.send(&refusal);
+                return;
+            }
+        };
+        let Some(local) = self.me.upgrade() else {
+            return;
+        };
+        self.runtime.spawn(async move {
+            let wait = Duration::from_secs(body.expires_in_secs.into());
+            let wait = wait.min(ticket.access().limits().join_wait);
+            let mut cut = ticket.cut();
+            let joined = tokio::select! {
+                joined = tokio::time::timeout(wait, join(&ticket, &body.stream_id)) => joined,
+                // Turned off meanwhile: nobody joins, and the relay gives up by itself.
+                _ = cut.wait_for(Option::is_some) => return,
+            };
+            match joined {
+                Ok(Some((frames, key))) => stream::run(frames, key, ticket, local).await,
+                Ok(None) => {}
+                Err(_) => tracing::warn!("joining a remote stream took too long"),
+            }
+        });
+    }
+
+    /// The running session with this id. A browser never names one by its alias.
+    fn running(&self, session_id: &str) -> Result<SessionInfo, RemoteError> {
+        let id = SessionId::parse(session_id).map_err(|_| RemoteError::NotFound)?;
+        self.registry
+            .find(&id)
+            .filter(|s| s.state == SessionState::Running)
+            .ok_or(RemoteError::NotFound)
+    }
+}
+
+/// The joined stream, and this computer's key for it.
+async fn join(
+    ticket: &Ticket,
+    stream_id: &str,
+) -> Option<(impl Frames + 'static + use<>, DeviceKey)> {
+    let account = ticket.account().clone();
+    let address = link::remote_url(&account.server, stream_id)?;
+    let kept = tokio::task::spawn_blocking(move || {
+        let credential = account::credential(&account)?;
+        Some(account::remote_key(&account).map(|key| (credential, key)))
+    });
+    let (credential, key) = match kept.await.ok()?? {
+        Ok(kept) => kept,
+        Err(e) => {
+            tracing::warn!(kind = ?e.kind(), "the remote access key cannot be read");
+            return None;
+        }
+    };
+    match link::join_stream(&address, &credential).await {
+        Ok(frames) => Some((frames, key)),
+        Err(e) => {
+            tracing::warn!(error = %e, "joining a remote stream failed");
+            None
+        }
+    }
+}
+
+/// What a browser can have done here (`remote-1` §3.6).
+impl Local for DaemonHandler {
+    fn state(&self) -> StateBody {
+        // Held while looking: streams that ask at the same time get the same answer.
+        let mut listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, state)) = &*listed
+            && at.elapsed() < LISTED
+        {
+            return state.clone();
+        }
+        let stored = self.registry.workspaces().unwrap_or_default().into_iter();
+        let workspaces = stored
+            .filter_map(|(path, _)| {
+                let layout = self.registry.layout_of(&path).ok().flatten()?;
+                Some((path, layout))
+            })
+            .collect();
+        let mut agents: HashMap<String, AgentState> = self
+            .agents_seen()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| {
+                let stage = a.stage.map(stage);
+                (
+                    a.session.id,
+                    AgentState {
+                        name: a.name,
+                        stage,
+                    },
+                )
+            })
+            .collect();
+        let sessions = self
+            .registry
+            .list()
+            .into_iter()
+            .filter(|s| s.state == SessionState::Running)
+            .map(|s| {
+                let agent = agents.remove(s.id.as_str());
+                (s, agent)
+            })
+            .collect();
+        let state = state::body(workspaces, sessions);
+        *listed = Some((Instant::now(), state.clone()));
+        state
+    }
+
+    fn process(&self, session_id: &str) -> Result<Arc<PtyProcess>, RemoteError> {
+        let info = self.running(session_id)?;
+        self.registry.process(&info.id).ok_or(RemoteError::NotFound)
+    }
+
+    fn start(&self, workspace: &str, size: TermSize) -> Result<String, RemoteError> {
+        let stored = self.registry.workspaces();
+        let cwd = stored
+            .map_err(|_| RemoteError::Internal)?
+            .into_iter()
+            .map(|(path, _)| path)
+            .find(|path| path.to_string_lossy() == workspace)
+            .ok_or(RemoteError::NotFound)?;
+        let spec = CommandSpec {
+            program: None,
+            args: Vec::new(),
+            cwd,
+        };
+        match self.start_session(None, spec, size) {
+            Response::Session { session } => Ok(session.id),
+            _ => Err(RemoteError::StartFailed),
+        }
+    }
+
+    fn rename(&self, session_id: &str, name: &str) -> Result<(), RemoteError> {
+        let info = self.running(session_id)?;
+        let alias = Alias::new(name).map_err(|_| RemoteError::InvalidName)?;
+        reply(self.rename_session(&info.id, alias))
+    }
+
+    fn terminate(&self, session_id: &str) -> Result<(), RemoteError> {
+        let info = self.running(session_id)?;
+        reply(self.registry.terminate(&info.id))
+    }
+}
+
+fn reply(result: Result<SessionInfo, SessionError>) -> Result<(), RemoteError> {
+    result.map(|_| ()).map_err(|e| match e {
+        SessionError::NotFound => RemoteError::NotFound,
+        e => {
+            tracing::warn!(error = %e, "a browser's request failed");
+            RemoteError::Internal
+        }
+    })
+}
+
+fn stage(stage: weavr_adapter::Stage) -> AgentStage {
+    use weavr_adapter::Stage;
+    match stage {
+        Stage::Thinking => AgentStage::Thinking,
+        Stage::Tool => AgentStage::Tool,
+        Stage::Working => AgentStage::Working,
+        Stage::Waiting => AgentStage::Waiting,
+        Stage::Idle => AgentStage::Idle,
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use weavr_session::{RandomIds, SessionRegistry, Store, SystemClock};
+
+    use super::*;
+    use crate::paths::StatePaths;
+
+    const SIZE: TermSize = TermSize { cols: 80, rows: 24 };
+
+    struct Service {
+        handler: Arc<DaemonHandler>,
+        dir: tempfile::TempDir,
+    }
+
+    impl Drop for Service {
+        fn drop(&mut self) {
+            for s in self.handler.registry.list() {
+                let _ = self.handler.registry.terminate(&s.id);
+            }
+        }
+    }
+
+    impl Service {
+        fn shell(&self, name: &str) -> String {
+            let spec = CommandSpec {
+                program: Some("cmd.exe".into()),
+                args: ["/d", "/q", "/k"].map(String::from).to_vec(),
+                cwd: self.dir.path().to_owned(),
+            };
+            let alias = Some(Alias::new(name).unwrap());
+            match self.handler.start_session(alias, spec, SIZE) {
+                Response::Session { session } => session.id,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        /// The state as it is now, not as it was a moment ago.
+        fn state(&self) -> StateBody {
+            *self.handler.listed.lock().unwrap() = None;
+            self.handler.state()
+        }
+    }
+
+    /// The service's own handler, without an account and without a socket.
+    fn service() -> Service {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        paths.ensure_root().unwrap();
+        let runtime = tokio::runtime::Handle::current();
+        let link = crate::link::Link::start(paths.clone(), runtime.clone());
+        let registry = SessionRegistry::new(
+            Store::open_in_memory().unwrap(),
+            Arc::new(RandomIds),
+            Arc::new(SystemClock),
+            "test".into(),
+        );
+        let handler =
+            DaemonHandler::new(&paths, registry, Arc::default(), &Arc::new(link), runtime);
+        Service { handler, dir }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_13_a_browser_has_sessions_shown_renamed_and_ended() {
+        let service = service();
+        let local: &dyn Local = &*service.handler;
+        let id = service.shell("derleme");
+        let state = service.state();
+        let shown = state.sessions.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(shown.name, "derleme");
+        assert!(shown.agent.is_none());
+        assert!(local.process(&id).is_ok());
+
+        local.rename(&id, "testler").unwrap();
+        assert_eq!(service.state().sessions[0].name, "testler");
+        assert_eq!(local.rename(&id, "a\u{1b}b"), Err(RemoteError::InvalidName));
+        assert_eq!(local.rename(&id, &"x".repeat(64)), Ok(()));
+        let long = "x".repeat(65);
+        assert_eq!(local.rename(&id, &long), Err(RemoteError::InvalidName));
+
+        // An id only: a name can stand for more than one session.
+        for unknown in ["testler", "", "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"] {
+            assert_eq!(local.process(unknown).err(), Some(RemoteError::NotFound));
+            assert_eq!(local.rename(unknown, "x"), Err(RemoteError::NotFound));
+            assert_eq!(local.terminate(unknown), Err(RemoteError::NotFound));
+        }
+        local.terminate(&id).unwrap();
+        assert!(service.state().sessions.is_empty(), "only running ones");
+        assert_eq!(local.process(&id).err(), Some(RemoteError::NotFound));
+        assert_eq!(local.terminate(&id), Err(RemoteError::NotFound));
+    }
+
+    /// A browser names a workspace of the list, never a folder of its own choice.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_13_a_session_starts_only_in_a_known_workspace() {
+        let service = service();
+        let local: &dyn Local = &*service.handler;
+        let work = service.dir.path().to_string_lossy().into_owned();
+        assert_eq!(local.start(&work, SIZE), Err(RemoteError::NotFound));
+        assert!(service.handler.registry.list().is_empty());
+        let layout = weavr_session::Layout::new(None);
+        let saved = service
+            .handler
+            .registry
+            .save_layout(service.dir.path(), &layout);
+        saved.unwrap();
+        let listed = service.state().workspaces;
+        assert_eq!(listed.len(), 1);
+        for other in [
+            format!("{}\\..", listed[0].path),
+            service.dir.path().parent().unwrap().display().to_string(),
+        ] {
+            assert_eq!(local.start(&other, SIZE), Err(RemoteError::NotFound));
+        }
+        let id = local.start(&listed[0].path, SIZE).unwrap();
+        assert!(service.state().sessions.iter().any(|s| s.id == id));
+        // Marked like every other session: what runs in it cannot change this feature.
+        let pid = local.process(&id).unwrap().pid().unwrap();
+        assert_eq!(crate::platform::started_from_session(pid), Some(true));
+    }
+
+    /// One size per terminal, whether it is shown here or in a browser (AC-12).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_12_local_views_and_browsers_share_the_sizes() {
+        let service = service();
+        let here = crate::ipc::Handler::sizes(&*service.handler);
+        assert!(std::ptr::eq(&*here, service.handler.remote.sizes()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn streams_that_ask_together_share_one_look() {
+        let service = service();
+        let before = service.state();
+        service.shell("yeni");
+        assert_eq!(service.handler.state(), before);
+        tokio::time::sleep(LISTED).await;
+        assert_eq!(service.handler.state().sessions.len(), 1);
+    }
+}

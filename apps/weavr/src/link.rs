@@ -2,16 +2,23 @@
 //! computer is logged in (WR-ARC-03); while it is down, local sessions go on untouched. It
 //! reconnects with growing, randomised waits, and stops for good when the device is removed.
 
+use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use tokio_tungstenite::tungstenite::Message;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::frame::coding;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Error, Message};
+use weavr_protocol::remote::{CloseCode, MAX_FRAME, SUBPROTOCOL};
 
 use crate::account::{self, Account};
 use crate::ipc::LinkState;
 use crate::paths::StatePaths;
+use crate::remote_access::stream::Frames;
 
 /// Longest wait between reconnection attempts.
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -33,6 +40,8 @@ fn idle_limit() -> Duration {
 pub trait LinkHooks: Send + Sync + 'static {
     fn envelope(&self, envelope: weavr_protocol::Envelope);
     fn linked(&self);
+    /// The relay no longer accepts this device; the link does not come back by itself.
+    fn removed(&self);
 }
 
 pub struct Link {
@@ -154,6 +163,9 @@ async fn run(account: Account, credential: String, wiring: Wiring) {
         let detail = match ended {
             Ended::Removed => {
                 tracing::info!("the relay no longer accepts this device");
+                if let Some(hooks) = wiring.hooks.get() {
+                    hooks.removed();
+                }
                 set(state, LinkState::Removed);
                 return;
             }
@@ -177,18 +189,19 @@ async fn run(account: Account, credential: String, wiring: Wiring) {
     }
 }
 
-fn link_url(server: &str) -> String {
+/// The relay's address for WebSockets, without a slash at the end.
+fn ws_base(server: &str) -> String {
     let base = server.trim_end_matches('/');
     let ws = base
         .strip_prefix("https://")
         .map(|r| format!("wss://{r}"))
         .or_else(|| base.strip_prefix("http://").map(|r| format!("ws://{r}")));
-    format!("{}/link", ws.unwrap_or_else(|| base.to_owned()))
+    ws.unwrap_or_else(|| base.to_owned())
 }
 
 async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> Ended {
     let state = &wiring.state;
-    let Ok(mut request) = link_url(&account.server).into_client_request() else {
+    let Ok(mut request) = format!("{}/link", ws_base(&account.server)).into_client_request() else {
         return Ended::Failed("invalid server address".into());
     };
     let Ok(value) = format!("Bearer {credential}").parse() else {
@@ -209,7 +222,8 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         "type": "hello",
         "message_id": format!("msg_{:x}", now_ms()),
         "sent_at": crate::output::iso8601_utc(now_ms()),
-        "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED}
+        "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
+            "features": [weavr_protocol::remote::FEATURE]}
     });
     if ws.send(Message::text(hello.to_string())).await.is_err() {
         return Ended::Failed("the relay closed the link".into());
@@ -295,4 +309,233 @@ fn is_from_relay(envelope: &weavr_protocol::Envelope, code: &str) -> bool {
 /// The relay's word that this device's credential is no longer valid.
 fn is_removal(envelope: &weavr_protocol::Envelope) -> bool {
     is_from_relay(envelope, "unauthenticated")
+}
+
+/// How long the relay may take to take note of a stream's end. A socket dropped earlier can
+/// lose the last frame and the code.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+
+/// The address of a remote stream (`remote-1` §3.9); `None` unless `stream` has the shape of a
+/// stream's id, as it becomes part of the address.
+pub fn remote_url(server: &str, stream: &str) -> Option<String> {
+    let id = stream.strip_prefix("rst_")?;
+    let valid = id.len() == 24 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    valid.then(|| format!("{}/link/remote/{stream}", ws_base(server)))
+}
+
+/// Joins the remote stream at `address` with this device's credential. The relay takes each id
+/// once, so nothing is tried twice.
+pub async fn join_stream(
+    address: &str,
+    credential: &str,
+) -> Result<impl Frames + 'static + use<>, Error> {
+    // Says nothing of the value: it is a credential.
+    let not_a_header = |_| Error::Io(io::Error::from(io::ErrorKind::InvalidInput));
+    let mut request = address.into_client_request()?;
+    let bearer = format!("Bearer {credential}").parse();
+    let headers = request.headers_mut();
+    headers.insert("authorization", bearer.map_err(not_a_header)?);
+    let protocol = SUBPROTOCOL.parse().map_err(not_a_header)?;
+    headers.insert("sec-websocket-protocol", protocol);
+    // Keys are small and must not wait for one another.
+    let without_delay = true;
+    let config = Some(stream_config());
+    let (socket, _) =
+        tokio_tungstenite::connect_async_with_config(request, config, without_delay).await?;
+    Ok(StreamSocket(socket))
+}
+
+fn stream_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_FRAME))
+        .max_frame_size(Some(MAX_FRAME))
+}
+
+struct StreamSocket<S>(WebSocketStream<S>);
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Frames for StreamSocket<S> {
+    async fn recv(&mut self) -> Option<Vec<u8>> {
+        loop {
+            match self.0.next().await? {
+                Ok(Message::Binary(frame)) => return Some(frame.into()),
+                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
+                // Nothing of ours is text or longer than a frame: an empty frame is refused
+                // like any other that is no record.
+                Ok(Message::Text(_)) | Err(Error::Capacity(_)) => return Some(Vec::new()),
+                Ok(Message::Close(_)) | Err(_) => return None,
+            }
+        }
+    }
+
+    async fn send(&mut self, frame: Vec<u8>) -> io::Result<()> {
+        let sent = self.0.send(Message::binary(frame)).await;
+        sent.map_err(io::Error::other)
+    }
+
+    async fn close(&mut self, code: Option<CloseCode>) {
+        let frame = CloseFrame {
+            code: code.map_or(coding::CloseCode::Normal, |c| c.as_u16().into()),
+            reason: "".into(),
+        };
+        let _ = tokio::time::timeout(CLOSE_WAIT, async {
+            if self.0.close(Some(frame)).await.is_ok() {
+                while let Some(Ok(_)) = self.0.next().await {}
+            }
+        })
+        .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use tokio::io::DuplexStream;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    use super::*;
+
+    /// Both ends of a joined stream, over memory.
+    async fn both() -> (StreamSocket<DuplexStream>, WebSocketStream<DuplexStream>) {
+        let (device, relay) = tokio::io::duplex(1 << 20);
+        let config = Some(stream_config());
+        let device = WebSocketStream::from_raw_socket(device, Role::Client, config).await;
+        let relay = WebSocketStream::from_raw_socket(relay, Role::Server, None).await;
+        (StreamSocket(device), relay)
+    }
+
+    #[tokio::test]
+    async fn only_binary_messages_up_to_a_frame_are_taken() {
+        let (mut device, mut relay) = both().await;
+        relay.send(Message::Ping(vec![1].into())).await.unwrap();
+        let largest = vec![3; MAX_FRAME];
+        relay.send(Message::binary(largest.clone())).await.unwrap();
+        assert_eq!(device.recv().await, Some(largest));
+        relay.send(Message::text("merhaba")).await.unwrap();
+        assert_eq!(device.recv().await, Some(vec![]), "refused as no frame");
+        let longer = Message::binary(vec![3; MAX_FRAME + 1]);
+        relay.send(longer).await.unwrap();
+        assert_eq!(device.recv().await, Some(vec![]), "and so is a longer one");
+    }
+
+    /// The browser types while the computer ends the stream: the last frame and the code must
+    /// arrive all the same.
+    #[tokio::test]
+    async fn the_last_frame_and_the_code_arrive_while_the_other_side_still_sends() {
+        let (mut device, mut relay) = both().await;
+        for _ in 0..200 {
+            relay.send(Message::binary(vec![3; 100])).await.unwrap();
+        }
+        device.send(vec![3, 9, 9]).await.unwrap();
+        let closing = async { device.close(Some(CloseCode::EndedByOwner)).await };
+        let reading = async {
+            let mut got = Vec::new();
+            while let Some(Ok(message)) = relay.next().await {
+                got.push(message);
+            }
+            drop(relay);
+            got
+        };
+        let ((), got) = tokio::join!(closing, reading);
+        assert_eq!(got[0], Message::binary(vec![3, 9, 9]));
+        let Message::Close(Some(frame)) = &got[1] else {
+            panic!("{got:?}");
+        };
+        assert_eq!(u16::from(frame.code), 4007);
+    }
+
+    /// One byte a second, inside a message that never gets whole: the time runs for the whole
+    /// message, so this is the same as silence.
+    #[tokio::test(start_paused = true)]
+    async fn a_first_message_that_comes_byte_by_byte_is_not_waited_for() {
+        use tokio::io::AsyncWriteExt;
+
+        use crate::remote_access::access::tests::{call, home_with};
+        use crate::remote_access::noise::DeviceKey;
+        use crate::remote_access::ops::Local;
+        use crate::remote_access::{RemoteLimits, stream};
+
+        /// Never asked: the browser gets nowhere.
+        struct Nothing;
+        impl Local for Nothing {
+            fn state(&self) -> weavr_protocol::remote::StateBody {
+                panic!("asked")
+            }
+            fn process(
+                &self,
+                _: &str,
+            ) -> Result<Arc<weavr_session::PtyProcess>, weavr_protocol::remote::RemoteError>
+            {
+                panic!("asked")
+            }
+            fn start(
+                &self,
+                _: &str,
+                _: weavr_session::TermSize,
+            ) -> Result<String, weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
+            fn rename(&self, _: &str, _: &str) -> Result<(), weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
+            fn terminate(&self, _: &str) -> Result<(), weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
+        }
+
+        let limits = RemoteLimits::default();
+        let home = home_with(limits);
+        let ticket = home.access.admit(&call()).unwrap();
+        let (device, relay) = tokio::io::duplex(1 << 20);
+        let socket = WebSocketStream::from_raw_socket(device, Role::Client, None).await;
+        let (_unread, mut relay) = tokio::io::split(relay);
+        let trickle = tokio::spawn(async move {
+            // A binary message of 100 bytes, as its header says.
+            relay.write_all(&[0x82, 100]).await.unwrap();
+            for _ in 0..100 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if relay.write_all(&[1]).await.is_err() {
+                    return;
+                }
+            }
+            panic!("it was read to the end");
+        });
+        let start = tokio::time::Instant::now();
+        let key = DeviceKey::generate().unwrap();
+        stream::run(StreamSocket(socket), key, ticket, Arc::new(Nothing)).await;
+        let took = start.elapsed();
+        assert!(took >= limits.hello_wait, "{took:?}");
+        assert!(took <= limits.hello_wait + 2 * CLOSE_WAIT, "{took:?}");
+        trickle.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_that_does_not_answer_the_close_is_left() {
+        let (mut device, _silent) = both().await;
+        let start = tokio::time::Instant::now();
+        device.close(None).await;
+        assert_eq!(start.elapsed().as_secs(), CLOSE_WAIT.as_secs());
+    }
+
+    #[test]
+    fn only_a_streams_id_becomes_part_of_an_address() {
+        let id = "rst_3132333435363738393a3b3c";
+        for (server, ws) in [
+            ("https://weavr.example.org/", "wss://weavr.example.org"),
+            ("http://127.0.0.1:8080", "ws://127.0.0.1:8080"),
+        ] {
+            let expected = format!("{ws}/link/remote/{id}");
+            assert_eq!(remote_url(server, id), Some(expected));
+        }
+        for odd in [
+            "",
+            "rst_",
+            "rst_../../api/devices/devices",
+            "rst_3132333435363738393a3b3",
+            "rst_3132333435363738393A3B3C",
+            "rst_3132333435363738393a3b3c/",
+            "ses_3132333435363738393a3b3c",
+        ] {
+            assert_eq!(remote_url("https://weavr.example.org", odd), None, "{odd}");
+        }
+    }
 }

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::paths::StatePaths;
+use crate::remote_access::{self, noise::DeviceKey};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
@@ -40,8 +41,25 @@ pub fn save(paths: &StatePaths, account: &Account) -> io::Result<()> {
     std::fs::write(file(paths), text)
 }
 
+/// Drops what this computer kept for the account: grants, paired browsers and this computer's
+/// key for them, and the account itself. The device credential is deleted apart.
 pub fn forget(paths: &StatePaths) {
+    forget_in(paths, test_store());
+}
+
+/// `test`: a file of a test's own in place of the secure store.
+pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
     crate::grants::forget_all(paths);
+    // `remote-1` §3.5. A leftover would be of no use: another login has another device id and
+    // makes another key. So a failure is noted and does not stop the rest.
+    if let Some(account) = load(paths)
+        && let Err(e) = Slot::remote_key(&account, test).delete()
+    {
+        tracing::warn!(kind = ?e.kind(), "the remote access key was not deleted");
+    }
+    if let Err(e) = remote_access::store::forget_all(paths) {
+        tracing::warn!(kind = ?e.kind(), "the paired browsers were not deleted");
+    }
     let _ = std::fs::remove_file(file(paths));
 }
 
@@ -50,39 +68,195 @@ fn test_store() -> Option<PathBuf> {
     std::env::var_os("WEAVR_CREDENTIAL_FILE").map(PathBuf::from)
 }
 
-fn entry(account: &Account) -> io::Result<keyring::Entry> {
-    keyring::Entry::new(
-        STORE_SERVICE,
-        &format!("{}|{}", account.server, account.device_id),
-    )
-    .map_err(io::Error::other)
+/// One value in the operating system's secure store, or in a test's own file.
+enum Slot {
+    /// The entry's user name.
+    Secure(String),
+    File(PathBuf),
+}
+
+impl Slot {
+    /// The credential this device logs in to the relay with.
+    fn credential(account: &Account, test: Option<PathBuf>) -> Slot {
+        test.map_or_else(
+            || Slot::Secure(format!("{}|{}", account.server, account.device_id)),
+            Slot::File,
+        )
+    }
+
+    /// This computer's lasting key for its owner's browsers (`remote-1` §3.4).
+    fn remote_key(account: &Account, test: Option<PathBuf>) -> Slot {
+        match test {
+            Some(mut path) => {
+                path.as_mut_os_string().push(".remote");
+                Slot::File(path)
+            }
+            None => Slot::Secure(format!("{}|{}|remote", account.server, account.device_id)),
+        }
+    }
+
+    fn entry(user: &str) -> io::Result<keyring::Entry> {
+        keyring::Entry::new(STORE_SERVICE, user).map_err(io::Error::other)
+    }
+
+    fn write(&self, value: &str) -> io::Result<()> {
+        match self {
+            Slot::File(path) => std::fs::write(path, value),
+            Slot::Secure(user) => Slot::entry(user)?
+                .set_password(value)
+                .map_err(io::Error::other),
+        }
+    }
+
+    /// `None` if nothing is stored; an error if the store cannot say.
+    fn read(&self) -> io::Result<Option<String>> {
+        match self {
+            Slot::File(path) => match std::fs::read_to_string(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                read => read.map(Some),
+            },
+            Slot::Secure(user) => match Slot::entry(user)?.get_password() {
+                Err(keyring::Error::NoEntry) => Ok(None),
+                read => read.map(Some).map_err(io::Error::other),
+            },
+        }
+    }
+
+    fn delete(&self) -> io::Result<()> {
+        match self {
+            Slot::File(path) => match std::fs::remove_file(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                removed => removed,
+            },
+            Slot::Secure(user) => match Slot::entry(user)?.delete_credential() {
+                Err(keyring::Error::NoEntry) => Ok(()),
+                removed => removed.map_err(io::Error::other),
+            },
+        }
+    }
 }
 
 pub fn store_credential(account: &Account, credential: &str) -> io::Result<()> {
-    match test_store() {
-        Some(path) => std::fs::write(path, credential),
-        None => entry(account)?
-            .set_password(credential)
-            .map_err(io::Error::other),
-    }
+    Slot::credential(account, test_store()).write(credential)
 }
 
 pub fn credential(account: &Account) -> Option<String> {
-    match test_store() {
-        Some(path) => std::fs::read_to_string(path).ok(),
-        None => entry(account).ok()?.get_password().ok(),
-    }
+    Slot::credential(account, test_store())
+        .read()
+        .ok()
+        .flatten()
 }
 
 pub fn delete_credential(account: &Account) {
-    match test_store() {
-        Some(path) => {
-            let _ = std::fs::remove_file(path);
+    let _ = Slot::credential(account, test_store()).delete();
+}
+
+/// Deletes this computer's key for its owner's browsers; no browser can use it any more.
+pub fn delete_remote_key(account: &Account) {
+    if let Err(e) = Slot::remote_key(account, test_store()).delete() {
+        tracing::warn!(kind = ?e.kind(), "the remote access key was not deleted");
+    }
+}
+
+/// This computer's key for its owner's browsers; made and stored the first time. If the store
+/// cannot be read, that is an error and not a new key: a new one would end every pairing.
+pub fn remote_key(account: &Account) -> io::Result<DeviceKey> {
+    remote_key_in(&Slot::remote_key(account, test_store()))
+}
+
+fn remote_key_in(slot: &Slot) -> io::Result<DeviceKey> {
+    let Some(kept) = slot.read()? else {
+        let key = DeviceKey::generate().map_err(io::Error::other)?;
+        let digits: String = key.private().iter().map(|b| format!("{b:02x}")).collect();
+        slot.write(&digits)?;
+        return Ok(key);
+    };
+    let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "not a remote access key");
+    if kept.len() != 64 || !kept.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(unreadable());
+    }
+    let mut private = [0u8; 32];
+    for (byte, at) in private.iter_mut().zip((0..64).step_by(2)) {
+        *byte = u8::from_str_radix(&kept[at..at + 2], 16).map_err(|_| unreadable())?;
+    }
+    DeviceKey::from_private(private).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn account() -> Account {
+        Account {
+            server: "https://weavr.example.org".into(),
+            account_id: "acc_1".into(),
+            login: "elif".into(),
+            device_id: "dev_1".into(),
+            device_name: "Masaustu".into(),
+            team: None,
         }
-        None => {
-            if let Ok(entry) = entry(account) {
-                let _ = entry.delete_credential();
-            }
+    }
+
+    #[test]
+    fn the_remote_key_is_made_once_and_kept_apart_from_the_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let test = dir.path().join("credential.test");
+        std::fs::write(&test, "device credential").unwrap();
+        let slot = Slot::remote_key(&account(), Some(test.clone()));
+        let key = remote_key_in(&slot).unwrap();
+        assert_eq!(remote_key_in(&slot).unwrap().public(), key.public());
+        assert_eq!(std::fs::read_to_string(&test).unwrap(), "device credential");
+        slot.delete().unwrap();
+        slot.delete().unwrap();
+        assert_ne!(remote_key_in(&slot).unwrap().public(), key.public());
+    }
+
+    #[test]
+    fn an_unreadable_remote_key_is_an_error_and_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Slot::remote_key(&account(), Some(dir.path().join("credential.test")));
+        for broken in ["", "00ff", &"zz".repeat(32), &"ş".repeat(32)] {
+            slot.write(broken).unwrap();
+            let error = remote_key_in(&slot).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(broken.is_empty() || !error.to_string().contains(broken));
+            assert_eq!(slot.read().unwrap().unwrap(), broken);
         }
+    }
+
+    /// In the real store each value has a name of its own.
+    #[test]
+    fn the_secure_store_names_differ() {
+        let (Slot::Secure(credential), Slot::Secure(key)) = (
+            Slot::credential(&account(), None),
+            Slot::remote_key(&account(), None),
+        ) else {
+            panic!("without a test file the secure store is used");
+        };
+        assert_eq!(credential, "https://weavr.example.org|dev_1");
+        assert_eq!(key, "https://weavr.example.org|dev_1|remote");
+    }
+
+    #[test]
+    fn ac_22_leaving_the_account_forgets_browsers_and_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(&dir.path().join("weavr"));
+        let test = dir.path().join("credential.test");
+        save(&paths, &account()).unwrap();
+        let slot = Slot::remote_key(&account(), Some(test.clone()));
+        remote_key_in(&slot).unwrap();
+        let owner = remote_access::store::Owner::of(&account());
+        let mut store = remote_access::store::Store::load(&paths, Some(owner.clone()), 1);
+        store.add([1; 32], "Chrome", 1).unwrap();
+        store.set_on(true).unwrap();
+
+        forget_in(&paths, Some(test));
+        assert!(slot.read().unwrap().is_none(), "the key");
+        let store = remote_access::store::Store::load(&paths, Some(owner), 1);
+        assert!(!store.is_on() && store.browsers().is_empty());
+        assert!(load(&paths).is_none());
+        let left: Vec<_> = std::fs::read_dir(&paths.root).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 }

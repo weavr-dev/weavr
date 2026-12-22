@@ -216,6 +216,36 @@ fn a_screen_snapshot_has_no_history_and_the_full_one_has() {
 }
 
 #[test]
+fn a_browser_view_is_split_from_live_output_without_gap_or_overlap() {
+    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
+    let both = |word: &str| wait_until(secs(10), || p.screen_text().matches(word).count() >= 2);
+    p.write_input(b"echo birinci\r").unwrap();
+    assert!(both("birinci"));
+    let (start, mut live) = p.view_snapshot_and_subscribe();
+    p.write_input(b"echo ikinci\r").unwrap();
+    assert!(both("ikinci"));
+    let (caught_up, mut later) = p.view_screen_and_subscribe();
+    p.write_input(b"echo sonuncu\r").unwrap();
+    assert!(both("sonuncu"));
+
+    let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let rest = |rx: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<[u8]>>| {
+        let mut bytes = Vec::new();
+        while let Ok(chunk) = rx.try_recv() {
+            bytes.extend_from_slice(&chunk);
+        }
+        shown(&bytes)
+    };
+    let (start, caught_up) = (shown(&start), shown(&caught_up));
+    let (live, later) = (rest(&mut live), rest(&mut later));
+    assert!(start.contains("birinci") && !start.contains("ikinci"));
+    assert!(!live.contains("birinci") && live.contains("ikinci") && live.contains("sonuncu"));
+    assert!(caught_up.contains("ikinci") && !caught_up.contains("sonuncu"));
+    assert!(!later.contains("ikinci") && later.contains("sonuncu"));
+    p.kill().unwrap();
+}
+
+#[test]
 fn a_spawned_process_has_its_id() {
     let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
     assert!(p.pid().is_some_and(|pid| pid > 0));
