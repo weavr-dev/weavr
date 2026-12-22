@@ -13,6 +13,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::frame::coding;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error, Message};
+use weavr_client::now_ms;
 use weavr_protocol::remote::{CloseCode, MAX_FRAME, SUBPROTOCOL};
 
 use crate::account::{self, Account};
@@ -60,12 +61,6 @@ fn set(state: &Arc<Mutex<LinkState>>, value: LinkState) {
     if let Ok(mut guard) = state.lock() {
         *guard = value;
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 impl Link {
@@ -223,7 +218,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         "version": weavr_protocol::VERSION,
         "type": "hello",
         "message_id": format!("msg_{:x}", now_ms()),
-        "sent_at": crate::output::iso8601_utc(now_ms()),
+        "sent_at": weavr_types::iso8601_utc(now_ms()),
         "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
             "features": [weavr_protocol::remote::FEATURE]}
     });

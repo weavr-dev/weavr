@@ -8,7 +8,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
-use weavr_session::{PaneId, SessionId};
+use weavr_types::{PaneId, SessionId};
 
 use super::field::{Field, in_sight};
 use super::folders::{Completion, Picker};

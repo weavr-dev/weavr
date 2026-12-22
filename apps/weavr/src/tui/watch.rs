@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use weavr_adapter::{Child, Stage};
+use weavr_types::{Child, Stage};
 
 /// Samples in a row that must agree before the owner is told: a screen being redrawn can look
 /// idle for a moment.
@@ -238,7 +238,7 @@ mod tests {
     /// An idle agent with `number` shells, or one whose screen does not tell.
     fn idle(number: Option<usize>) -> Sample {
         let shell = Child {
-            kind: weavr_adapter::Kind::Shell,
+            kind: weavr_types::Kind::Shell,
             name: None,
         };
         Sample {

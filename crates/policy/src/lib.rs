@@ -169,11 +169,8 @@ impl Grant {
 
     pub fn reaches(&self, place: &Place<'_>) -> bool {
         let here = place.device_id == Some(self.owner_device_id.as_str());
-        match &self.scope {
-            Scope::Session(id) => id == place.session_id,
-            Scope::Workspace(id) => here && place.workspace_id == Some(id.as_str()),
-            Scope::Device => here,
-        }
+        self.scope
+            .reaches(place.session_id, place.workspace_id, here)
     }
 
     pub fn state(&self, now: i64) -> GrantState {

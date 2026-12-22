@@ -2,15 +2,15 @@
 //! share. The window starts at the narrowest choice and says what each wider one means before
 //! anything is saved; the service and the relay decide (WR-ARC-02).
 
-use weavr_policy::{ApprovalMode, Capability, Scope};
+use weavr_types::{ApprovalMode, Capability, Scope};
 
 use super::app::{App, Effect};
 use super::overlay::{Action, Item, Page};
 use crate::access::consequences;
 use crate::commands::printable;
-use crate::grants::Held;
 use crate::ipc::{Request, ShareWhat};
 use crate::team::{Overview, TeamShare};
+use weavr_client::Held;
 
 /// Offered lengths in seconds, the first one chosen; the last has no end.
 const LENGTHS: &[(Option<i64>, &str)] = &[
@@ -381,7 +381,7 @@ pub fn ask_command(share: &TeamShare) -> String {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use ratatui::layout::Rect;
-    use weavr_session::Layout;
+    use weavr_types::Layout;
 
     use super::*;
     use crate::tui::overlay::Overlay;

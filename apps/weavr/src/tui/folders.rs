@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf, is_separator};
 use std::time::{Duration, Instant};
 
-use weavr_session::workspace_key;
+use weavr_types::workspace_key;
 
 /// The path `text` names: quotes around it are dropped, `~` is the home folder, and a
 /// relative one starts from `base`. `None` when nothing is typed.

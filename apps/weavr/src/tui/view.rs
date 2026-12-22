@@ -6,7 +6,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
-use weavr_session::pane_rects;
+use weavr_types::pane_rects;
 
 use super::app::{App, model_rect, view_rect};
 use super::hits::{self, Target, clip};
@@ -416,7 +416,7 @@ mod tests {
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use weavr_session::{Layout, SessionId, SplitDir};
+    use weavr_types::{Layout, SessionId, SplitDir};
 
     use super::super::app::panes_area;
     use super::*;
@@ -445,7 +445,7 @@ mod tests {
 
     /// As the service says it of a browser that came five minutes ago.
     fn connected(labels: &[&str]) -> crate::ipc::RemoteStatus {
-        let since_ms = crate::conversation::now_ms() - 5 * 60_000;
+        let since_ms = crate::output::now_ms() - 5 * 60_000;
         let connected = labels
             .iter()
             .enumerate()
@@ -759,9 +759,9 @@ mod tests {
     #[test]
     fn an_agents_stage_is_in_its_panes_title_and_on_its_workspace() {
         use crate::tui::watch::Sample;
-        use weavr_adapter::Stage;
+        use weavr_types::Stage;
         let mut app = one_session_app();
-        let key = weavr_session::workspace_key(&app.workspace);
+        let key = weavr_types::workspace_key(&app.workspace);
         let mut at = |stage| {
             app.agents.observe(vec![Sample {
                 session: sid('a').to_string(),
@@ -794,7 +794,7 @@ mod tests {
     fn a_shared_session_is_marked_and_its_menu_ends_the_sharing() {
         let mut app = one_session_app();
         assert!(!screen_text(&app).contains('●'));
-        let key = weavr_session::workspace_key(&app.workspace);
+        let key = weavr_types::workspace_key(&app.workspace);
         let grant = serde_json::from_value(serde_json::json!({"id": "grt_1",
             "session_alias": "api",
             "session_id": sid('a').to_string(), "grantee": "elif", "capabilities": ["ask"],

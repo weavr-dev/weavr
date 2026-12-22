@@ -11,15 +11,15 @@ mod record;
 mod tasks;
 mod template;
 
-pub use ask::{Answer, AnswerSource, AskError, Question, ask, command_for, parse_output};
+pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
 pub use background::Background;
-pub use conversation::{
-    claude_conversation, claude_dir, claude_project_dir, conversation_from_args,
-};
-pub use features::{Feature, Refusal, Support, can_answer, support};
+pub use conversation::{claude_conversation, claude_project_dir, conversation_from_args};
+pub use features::{Refusal, can_answer, support};
 pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use record::{Record, Turn};
 pub use tasks::ClaudeTasks;
 pub use template::{Template, Templates};
-pub use weavr_types::{ANSWERING_ENV, Child, Kind, Provider, Stage};
+pub use weavr_types::{
+    ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, claude_dir,
+};

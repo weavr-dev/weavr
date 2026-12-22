@@ -9,10 +9,9 @@ use crate::commands::{
     EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
     call, confirmed, failure, interactive, logged_in, print_json, printable, unexpected,
 };
-use crate::conversation::now_ms;
 use crate::ipc::{Connection, PairState, RemoteCut, RemoteStatus, Request, Response};
 use crate::messages::Messages;
-use crate::output::iso8601_utc;
+use crate::output::{iso8601_utc, now_ms};
 use crate::paths::StatePaths;
 
 /// How often a waiting `weavr remote pair` looks for the browser.

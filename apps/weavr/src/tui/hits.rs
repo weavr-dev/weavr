@@ -3,7 +3,7 @@
 
 use ratatui::layout::Rect;
 use ratatui::text::Line;
-use weavr_session::PaneId;
+use weavr_types::PaneId;
 
 use super::questions::CardButton;
 use crate::messages::Messages;

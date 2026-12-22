@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
 use vt100::{MouseProtocolEncoding, MouseProtocolMode};
-use weavr_session::{
+use weavr_types::{
     Alias, Description, Direction, Layout, PaneId, PaneNode, SessionId, SplitDir, SplitHandle,
     pane_rects, split_border_at, workspace_key,
 };
@@ -24,13 +24,13 @@ use super::shares::Shares;
 use super::sharing::ShareForm;
 use super::theme::{self, AUTO, Colours, Theme};
 use super::watch::{Mark, Watch};
-use weavr_policy::Scope;
+use weavr_types::Scope;
 
-use crate::grants::Held;
 use crate::ipc::{Request, ShareWhat};
 use crate::messages::Messages;
 use crate::settings::Settings;
 use crate::team::{Change, TeamShare};
+use weavr_client::Held;
 
 /// Width of the left column with the workspaces.
 pub const SIDEBAR_WIDTH: u16 = 22;
@@ -269,7 +269,9 @@ pub struct App {
     pub team: TeamState,
     pub agents: Watch,
     /// AI tools found on this computer, once looked for.
-    pub installed: Option<Vec<weavr_adapter::Provider>>,
+    pub installed: Option<Vec<weavr_types::Provider>>,
+    /// Those of them that take questions, once the service said so.
+    pub answering: Option<Vec<weavr_types::Provider>>,
     /// Tools followed through templates the person added, and files that cannot be read (A-3).
     pub added_agents: (Vec<String>, Vec<String>),
     /// Where the installed tools read the Weavr skill, once looked for.
@@ -336,8 +338,8 @@ pub fn panes_area(area: Rect, banner: bool) -> Rect {
 }
 
 /// The same rectangle in the layout model's type.
-pub(crate) fn model_rect(r: Rect) -> weavr_session::Rect {
-    weavr_session::Rect {
+pub(crate) fn model_rect(r: Rect) -> weavr_types::Rect {
+    weavr_types::Rect {
         x: r.x,
         y: r.y,
         width: r.width,
@@ -345,7 +347,7 @@ pub(crate) fn model_rect(r: Rect) -> weavr_session::Rect {
     }
 }
 
-pub(crate) fn view_rect(r: weavr_session::Rect) -> Rect {
+pub(crate) fn view_rect(r: weavr_types::Rect) -> Rect {
     Rect {
         x: r.x,
         y: r.y,
@@ -522,6 +524,7 @@ impl App {
             team: TeamState::default(),
             agents: Watch::default(),
             installed: None,
+            answering: None,
             skill: Vec::new(),
             added_agents: Default::default(),
             labels: Labels::from_messages(&texts),
@@ -1097,7 +1100,7 @@ impl App {
         };
         let mut sessions = self.running_in_tab(index);
         if sessions.len() > 1 {
-            let shell = weavr_session::default_name();
+            let shell = weavr_types::default_name();
             let before = tab.title.as_deref().and_then(Alias::from_text);
             sessions.retain(|id| {
                 let alias = self.alias_of(id).and_then(|a| Alias::new(a).ok());
@@ -2358,8 +2361,8 @@ mod tests {
         let mut app = app_with_one_session();
         app.layout.split(PaneId(0), SplitDir::SideBySide).unwrap();
         app.layout.move_focus(
-            weavr_session::Direction::Left,
-            weavr_session::Rect {
+            weavr_types::Direction::Left,
+            weavr_types::Rect {
                 x: 0,
                 y: 0,
                 width: 100,
@@ -2925,7 +2928,7 @@ mod tests {
     fn right_click_opens_the_menu_over_an_agent_that_has_the_mouse() {
         let (mut app, _, _) = split_app();
         app.on_output(&sid('a'), b"\x1b[?1000h\x1b[?1006h");
-        let idle = weavr_adapter::Stage::Idle;
+        let idle = weavr_types::Stage::Idle;
         app.agents.observe(vec![super::super::watch::Sample {
             session: sid('a').to_string(),
             workspace: "proje".into(),
@@ -3045,7 +3048,7 @@ mod tests {
     #[test]
     fn a_tab_with_several_terminals_names_those_nobody_named() {
         let (mut app, _, right) = split_app();
-        let shell = weavr_session::default_name().to_string();
+        let shell = weavr_types::default_name().to_string();
         app.assign(right, sid('b'), format!("{shell}-2"), 40, 20);
         let more = app.layout.split(right, SplitDir::Stacked).unwrap();
         app.assign(more, sid('c'), shell, 40, 20);

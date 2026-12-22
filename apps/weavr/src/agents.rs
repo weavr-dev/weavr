@@ -1,52 +1,11 @@
-//! Agents in sessions (`adapter-1`): the core commands behind `weavr agents`, `weavr ask` and
-//! the MCP tools. Surfaces carry no rules; they all come here (WR-ARC-02).
-
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+//! Agents in sessions (`adapter-1`) as `weavr agents`, `weavr ask` and the MCP tools ask the
+//! service for them. The service finds and asks them; nothing is decided here (WR-ARC-02).
 
 use serde::Serialize;
-use weavr_adapter::{Answer, AskError, Feature, Provider, Question, Stage, Support};
-use weavr_session::SessionState;
+use weavr_types::{AgentState, AnswerSource, Provider};
 
-use crate::ipc::{Connection, Request, Response, SessionView};
-
-/// A Claude Code conversation written to within this time counts as busy.
-const BUSY_WINDOW: Duration = Duration::from_secs(10);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentState {
-    Busy,
-    /// Waiting for its owner: a permission or confirmation prompt on its screen.
-    Blocked,
-    Idle,
-    Unknown,
-}
-
-impl From<Stage> for AgentState {
-    fn from(stage: Stage) -> AgentState {
-        match stage {
-            Stage::Waiting => AgentState::Blocked,
-            Stage::Idle => AgentState::Idle,
-            Stage::Thinking | Stage::Tool | Stage::Working => AgentState::Busy,
-        }
-    }
-}
-
-/// An agent found in a running session.
-#[derive(Debug, Clone)]
-pub struct Agent {
-    pub session: SessionView,
-    pub provider: Provider,
-    /// The provider conversation that belongs to the session, when it can be told.
-    pub conversation: Option<String>,
-    /// Several conversations of this provider in the same folder and none named: which one
-    /// belongs to the session cannot be told (AC-1).
-    pub ambiguous: bool,
-    pub state: AgentState,
-    /// This process runs inside the agent's session.
-    pub current: bool,
-}
+pub use crate::ipc::AgentView as Agent;
+use crate::ipc::{AgentAnswer, Asker, Connection, FeatureView, Request, Response, SessionView};
 
 /// `--json` and MCP form of an agent. Field names are a contract.
 #[derive(Debug, Serialize)]
@@ -85,11 +44,24 @@ pub struct AnswerJson {
     pub alias: String,
     pub provider: Provider,
     pub answer: String,
-    pub source: weavr_adapter::AnswerSource,
+    pub source: AnswerSource,
     pub conversation: Option<String>,
 }
 
-/// Why a core command did not give its result. Surfaces turn these into their own messages
+impl From<AgentAnswer> for AnswerJson {
+    fn from(a: AgentAnswer) -> AnswerJson {
+        AnswerJson {
+            session_id: a.agent.session.id,
+            alias: a.agent.session.alias,
+            provider: a.agent.provider,
+            answer: a.text,
+            source: a.source,
+            conversation: a.conversation,
+        }
+    }
+}
+
+/// Why the service did not give its result. Surfaces turn these into their own messages
 /// and codes; the reason codes are the same everywhere (AC-6).
 #[derive(Debug)]
 pub enum CoreError {
@@ -98,27 +70,27 @@ pub enum CoreError {
     NoAgent(Box<SessionView>),
     /// The caller answers a question itself now.
     Answering,
+    /// The agent was not asked, or did not answer.
     Refused {
-        code: &'static str,
-        agent: Box<Agent>,
-    },
-    Failed {
-        code: &'static str,
+        code: String,
         detail: String,
         agent: Box<Agent>,
     },
+    /// The running service is from before this request existed.
+    OlderService,
     Unexpected(String),
 }
 
 impl CoreError {
     /// The stable reason code (`not_found`, `no_agent`, `read_only_unverified`, …).
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             CoreError::NotFound => "not_found",
             CoreError::Ambiguous(_) => "ambiguous",
             CoreError::NoAgent(_) => "no_agent",
             CoreError::Answering => "answering_question",
-            CoreError::Refused { code, .. } | CoreError::Failed { code, .. } => code,
+            CoreError::Refused { code, .. } => code,
+            CoreError::OlderService => "older_service",
             CoreError::Unexpected(_) => "unexpected",
         }
     }
@@ -130,138 +102,44 @@ async fn call(conn: &mut Connection, request: Request) -> Result<Response, CoreE
         .map_err(|e| CoreError::Unexpected(e.to_string()))
 }
 
-/// The person's own folder; `WEAVR_USER_HOME` names another, so that tests leave it alone.
-pub(crate) fn home() -> Option<PathBuf> {
-    if let Some(other) = std::env::var_os("WEAVR_USER_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(other));
+/// What a reply that is not the wanted one means; `session` is the one asked about.
+fn refused(reply: Response, session: Option<&SessionView>) -> CoreError {
+    match reply {
+        Response::NotFound => CoreError::NotFound,
+        Response::Ambiguous { candidates } => CoreError::Ambiguous(candidates),
+        Response::AgentRefused {
+            code,
+            detail,
+            agent,
+        } => CoreError::Refused {
+            code,
+            detail,
+            agent,
+        },
+        Response::Error { code } => match (code.as_str(), session) {
+            ("no_agent", Some(session)) => CoreError::NoAgent(Box::new(session.clone())),
+            ("answering_question", _) => CoreError::Answering,
+            ("invalid_request" | "unsupported_request", _) => CoreError::OlderService,
+            _ => CoreError::Unexpected(code),
+        },
+        other => CoreError::Unexpected(format!("{other:?}")),
     }
-    directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
-}
-
-/// Whether `provider`'s program is on the PATH.
-pub(crate) fn installed(provider: Provider) -> bool {
-    let endings: &[&str] = if cfg!(windows) {
-        &[".exe", ".cmd", ".bat"]
-    } else {
-        &[""]
-    };
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| {
-            endings
-                .iter()
-                .any(|end| dir.join(format!("{}{end}", provider.program())).is_file())
-        })
-    })
-}
-
-fn modified_within(path: &Path, window: Duration) -> bool {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age < window)
 }
 
 /// Agents running in this computer's sessions (`weavr agents`, MCP `list_agents`).
 pub async fn list(conn: &mut Connection) -> Result<Vec<Agent>, CoreError> {
-    let Response::Sessions { sessions } = call(conn, Request::ListSessions).await? else {
-        return Err(CoreError::Unexpected(
-            "unexpected reply to ListSessions".into(),
-        ));
-    };
-    let table = tokio::task::spawn_blocking(weavr_adapter::process_table)
-        .await
-        .map_err(|e| CoreError::Unexpected(e.to_string()))?
-        .map_err(|e| CoreError::Unexpected(e.to_string()))?;
-    let found: Vec<(SessionView, Provider, Option<String>)> = sessions
-        .into_iter()
-        .filter(|s| s.state == SessionState::Running)
-        .filter_map(|s| {
-            let (provider, process) = weavr_adapter::find_agent(&table, s.pid?)?;
-            let named = weavr_adapter::conversation_from_args(&process.command_line);
-            Some((s, provider, named))
-        })
-        .collect();
-    let home = home();
-    let agents = found
-        .iter()
-        .map(|(session, provider, named)| {
-            let key = weavr_session::workspace_key(&session.workspace);
-            let siblings = found
-                .iter()
-                .filter(|(s, p, n)| {
-                    p == provider
-                        && n.is_none()
-                        && weavr_session::workspace_key(&s.workspace) == key
-                })
-                .count();
-            let mut conversation = named.clone();
-            let mut ambiguous = false;
-            if conversation.is_none() && *provider == Provider::ClaudeCode {
-                if siblings > 1 {
-                    ambiguous = true;
-                } else if let Some(home) = &home {
-                    conversation = weavr_adapter::claude_conversation(home, &session.workspace);
-                }
-            }
-            let state = match (&conversation, &home, provider) {
-                (Some(id), Some(home), Provider::ClaudeCode) => {
-                    let file = weavr_adapter::claude_project_dir(home, &session.workspace)
-                        .join(format!("{id}.jsonl"));
-                    if modified_within(&file, BUSY_WINDOW) {
-                        AgentState::Busy
-                    } else {
-                        AgentState::Idle
-                    }
-                }
-                _ => AgentState::Unknown,
-            };
-            let own = session.pid.is_some_and(|pid| {
-                crate::grants::descends_from(&table, std::process::id(), &[pid])
-            });
-            Agent {
-                current: own,
-                session: session.clone(),
-                provider: *provider,
-                conversation,
-                ambiguous,
-                state,
-            }
-        })
-        .collect::<Vec<Agent>>();
-    // The screen says more than a file's time: working, waiting for the owner, or idle.
-    let mut agents = agents;
-    let reply = call(conn, Request::AgentStages).await;
-    if let Ok(Response::Json { value }) = reply
-        && let Some(seen) = value.as_array()
-    {
-        for agent in &mut agents {
-            let stage = seen
-                .iter()
-                .find(|s| s["session_id"] == agent.session.id)
-                .and_then(|s| serde_json::from_value::<Stage>(s["stage"].clone()).ok());
-            if let Some(stage) = stage {
-                agent.state = stage.into();
-            }
-        }
+    match call(conn, Request::Agents).await? {
+        Response::Agents { agents } => Ok(agents),
+        other => Err(refused(other, None)),
     }
-    Ok(agents)
 }
 
 /// Finds one running session by alias or id, without asking (for MCP).
 pub async fn resolve(conn: &mut Connection, target: &str) -> Result<SessionView, CoreError> {
-    match call(
-        conn,
-        Request::Resolve {
-            target: target.to_owned(),
-        },
-    )
-    .await?
-    {
+    let target = target.to_owned();
+    match call(conn, Request::Resolve { target }).await? {
         Response::Session { session } => Ok(*session),
-        Response::NotFound => Err(CoreError::NotFound),
-        Response::Ambiguous { candidates } => Err(CoreError::Ambiguous(candidates)),
-        other => Err(CoreError::Unexpected(format!("{other:?}"))),
+        other => Err(refused(other, None)),
     }
 }
 
@@ -274,18 +152,22 @@ pub async fn agent_in(conn: &mut Connection, session: &SessionView) -> Result<Ag
         .ok_or_else(|| CoreError::NoAgent(Box::new(session.clone())))
 }
 
-/// The feature table of the agent in `session` (`weavr agents features`).
-pub fn features(provider: Provider) -> Vec<(Feature, Support)> {
-    Feature::ALL
-        .iter()
-        .map(|f| (*f, weavr_adapter::support(provider, *f)))
-        .collect()
+/// The agent in `session` and its feature table (`weavr agents features`).
+pub async fn features(
+    conn: &mut Connection,
+    session: &SessionView,
+) -> Result<(Agent, Vec<FeatureView>), CoreError> {
+    let target = session.id.clone();
+    match call(conn, Request::AgentFeatures { target }).await? {
+        Response::AgentFeatures { agent, features } => Ok((*agent, features)),
+        other => Err(refused(other, Some(session))),
+    }
 }
 
 /// Whether this process may put a question to another session: not from a run or a session that
 /// answers one itself (`adapter-3` K-8). Asked before every question, here or to a teammate.
 pub async fn may_ask(conn: &mut Connection) -> Result<(), CoreError> {
-    if std::env::var_os(weavr_adapter::ANSWERING_ENV).is_some() {
+    if std::env::var_os(weavr_types::ANSWERING_ENV).is_some() {
         return Err(CoreError::Answering);
     }
     match call(conn, Request::MayAsk).await? {
@@ -300,50 +182,17 @@ pub async fn ask(
     conn: &mut Connection,
     session: &SessionView,
     question: &str,
-    from: &str,
-    timeout: Duration,
-    progress: impl Fn(Stage) + Send + 'static,
-) -> Result<(Agent, Answer), CoreError> {
-    let agent = agent_in(conn, session).await?;
-    if let Err(refusal) = weavr_adapter::can_answer(agent.provider) {
-        return Err(CoreError::Refused {
-            code: refusal.code,
-            agent: Box::new(agent),
-        });
-    }
-    if agent.ambiguous {
-        return Err(CoreError::Refused {
-            code: "conversation_ambiguous",
-            agent: Box::new(agent),
-        });
-    }
-    let provider = agent.provider;
-    let cwd = agent.session.workspace.clone();
-    let conversation = agent.conversation.clone();
-    let (question, from) = (question.to_owned(), from.to_owned());
-    let result = tokio::task::spawn_blocking(move || {
-        let question = Question {
-            provider,
-            cwd: &cwd,
-            conversation: conversation.as_deref(),
-            text: &question,
-            from: &from,
-            timeout,
-        };
-        weavr_adapter::ask(&question, progress)
-    })
-    .await
-    .map_err(|e| CoreError::Unexpected(e.to_string()))?;
-    match result {
-        Ok(answer) => Ok((agent, answer)),
-        Err(AskError::Refused(refusal)) => Err(CoreError::Refused {
-            code: refusal.code,
-            agent: Box::new(agent),
-        }),
-        Err(AskError::Failed { code, detail }) => Err(CoreError::Failed {
-            code,
-            detail,
-            agent: Box::new(agent),
-        }),
+    asker: Asker,
+    timeout_secs: u64,
+) -> Result<AgentAnswer, CoreError> {
+    let request = Request::AskAgent {
+        target: session.id.clone(),
+        question: question.to_owned(),
+        asker,
+        timeout_secs,
+    };
+    match call(conn, request).await? {
+        Response::Answered(answer) => Ok(*answer),
+        other => Err(refused(other, Some(session))),
     }
 }

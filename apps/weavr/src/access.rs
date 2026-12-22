@@ -5,16 +5,17 @@
 use std::path::PathBuf;
 
 use serde_json::Value;
-use weavr_policy::{ApprovalMode, Capability, Scope};
+use weavr_client::Held;
+use weavr_types::{ApprovalMode, Capability, Scope};
 
 use crate::commands::{
     EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
     account_here, call, confirmed, failure, interactive, logged_in, print_json, printable,
     remote_failure, text_field, unexpected,
 };
-use crate::grants::local_copy;
 use crate::ipc::{Connection, Request, Response, ShareWhat};
 use crate::messages::Messages;
+use crate::output::{iso8601_utc, now_ms};
 use crate::paths::StatePaths;
 
 /// Default grant length when none is given (`policy-1` §5).
@@ -92,7 +93,7 @@ fn capability_text(m: &Messages, c: Capability) -> String {
 fn wanted_capabilities(m: &Messages, w: &Wanted) -> Result<Vec<Capability>, Failure> {
     let mut caps = Vec::new();
     if w.ask {
-        caps.extend(weavr_policy::bundle("ask").unwrap_or_default());
+        caps.extend(weavr_types::bundle("ask").unwrap_or_default());
     }
     for name in &w.capabilities {
         match Capability::parse(name) {
@@ -108,7 +109,7 @@ fn wanted_capabilities(m: &Messages, w: &Wanted) -> Result<Vec<Capability>, Fail
     if caps.is_empty() {
         return Err(failure(EXIT_USAGE, m.get("error.grant_what")));
     }
-    Ok(weavr_policy::normalize(&caps))
+    Ok(weavr_types::normalize(&caps))
 }
 
 fn human_duration(secs: i64) -> String {
@@ -200,7 +201,7 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
         _ => format!("@{}", printable(w.grantee.trim_start_matches('@'))),
     };
     // The preview says what will and will not be possible before anything is saved (AC-10).
-    let preview = weavr_policy::preview(&capabilities);
+    let preview = weavr_types::preview(&capabilities);
     let mut lines = vec![m.fmt("grant.preview_can", &[("login", &who), ("alias", &name)])];
     for c in &preview.can {
         lines.push(format!("  ✓ {}", capability_text(m, *c)));
@@ -296,6 +297,15 @@ async fn fetch(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Resul
     }
 }
 
+/// This computer's own copy of the grants it made. A service from before it could be asked
+/// keeps it in the same file.
+pub(crate) async fn held(conn: &mut Connection, paths: &StatePaths) -> Vec<Held> {
+    match conn.call(Request::SharesHere).await {
+        Ok(Response::Shares { shares }) => shares,
+        _ => weavr_client::held_grants(paths),
+    }
+}
+
 /// The grants this computer's account gave, to find the one a person names. A service from
 /// before it could list them still takes them back by id; the copy it keeps has this
 /// computer's own.
@@ -309,7 +319,7 @@ async fn given(
     if let Ok(Response::Error { code }) = &asked
         && code == "invalid_request"
     {
-        let listed = local_copy(paths).into_iter().map(|held| {
+        let listed = held(conn, paths).await.into_iter().map(|held| {
             let kind = held.scope().map(|s| match s {
                 Scope::Session(_) => "session",
                 Scope::Workspace(_) => "workspace",
@@ -394,16 +404,15 @@ pub(crate) struct Taken {
 /// This device's grants for exactly that workspace, or for the whole computer, among those
 /// the relay lists. The local copy only tells which folder a workspace's id stands for; when it
 /// is lost, the name the workspace was shared under finds the grant, so it can always be ended.
-fn wide_grants(paths: &StatePaths, given: &[Value], what: &ShareWhat) -> Vec<Value> {
+fn wide_grants(paths: &StatePaths, copy: &[Held], given: &[Value], what: &ShareWhat) -> Vec<Value> {
     let device = crate::account::load(paths).map(|a| a.device_name);
-    let copy = local_copy(paths);
     let known = |g: &Value| copy.iter().find(|h| g["id"] == h.id.as_str());
     let here = |g: &&Value| {
         g["scope"]["kind"] == what.kind() && device.as_deref() == g["owner_device"].as_str()
     };
     let same = |g: &&Value| match (what, known(g)) {
         (ShareWhat::Workspace(folder), Some(held)) => {
-            held.workspace.as_deref() == Some(weavr_session::workspace_key(folder).as_str())
+            held.workspace.as_deref() == Some(weavr_types::workspace_key(folder).as_str())
         }
         (ShareWhat::Workspace(folder), None) => folder
             .file_name()
@@ -472,7 +481,8 @@ pub async fn revoke(
             (true, [], Some(wide)) | (false, [_], Some(wide)) => {
                 let who = targets.first().map(String::as_str);
                 let given = given(conn, paths, m).await?;
-                let mut found = wide_grants(paths, &given, wide);
+                let copy = held(conn, paths).await;
+                let mut found = wide_grants(paths, &copy, &given, wide);
                 found.retain(|g| who.is_none_or(|w| is_for(g["grantee"].as_str(), w)));
                 let name = found.first().map(|g| place(m, g)).unwrap_or_default();
                 let ids = found.iter().map(|g| text_field(g, "id")).collect();
@@ -526,9 +536,9 @@ async fn say_what_still_reaches(
     let Response::Session { session } = call(conn, m, Request::Resolve { target }).await? else {
         return Ok(());
     };
-    let key = weavr_session::workspace_key(&session.workspace);
-    let now = crate::grants::now();
-    for g in local_copy(paths) {
+    let key = weavr_types::workspace_key(&session.workspace);
+    let now = iso8601_utc(now_ms());
+    for g in held(conn, paths).await {
         let line = match g.scope() {
             Some(Scope::Workspace(_)) => "revoke.still_workspace",
             Some(Scope::Device) => "revoke.still_device",

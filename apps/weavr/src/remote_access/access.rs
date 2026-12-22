@@ -16,11 +16,11 @@ use super::RemoteLimits;
 use super::pair::PairSlot;
 use super::store::{Browser, Owner, Store};
 use crate::account::{self, Account};
-use crate::conversation::now_ms;
 pub use crate::ipc::RemoteConnected as Connected;
 use crate::ipc::{PairCode, PairState};
 use crate::paths::StatePaths;
 use crate::sizes::SizeHub;
+use weavr_client::now_ms;
 
 /// The time [`RemoteLimits::handshakes_per_minute`] is about, and how long a browser may be away
 /// before it counts as a new arrival.

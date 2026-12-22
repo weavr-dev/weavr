@@ -22,18 +22,21 @@ mod alias;
 mod capability;
 mod description;
 mod env;
+mod feature;
 mod id;
 mod layout;
 mod provider;
 mod state;
+mod time;
 
-pub use agent::{Child, Kind, Stage};
+pub use agent::{AgentState, AnswerSource, Child, Kind, Stage};
 pub use alias::{Alias, AliasError, default_name, is_shown};
 pub use capability::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };
 pub use description::{DESCRIPTION_MAX_CHARS, Description, DescriptionError};
-pub use env::{ANSWERING_ENV, SERVICE_MARKER_ENV, SESSION_MARKER_ENV};
+pub use env::{ANSWERING_ENV, SERVICE_MARKER_ENV, SESSION_MARKER_ENV, claude_dir};
+pub use feature::{Feature, Support};
 pub use id::{IdError, SessionId};
 pub use layout::{
     Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab,
@@ -41,3 +44,4 @@ pub use layout::{
 };
 pub use provider::Provider;
 pub use state::{SessionState, TermSize};
+pub use time::iso8601_utc;

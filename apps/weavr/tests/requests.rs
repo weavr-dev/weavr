@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use support::*;
-use weavr_cli::ipc::{self, Connection, Request, Response};
+use weavr_cli::ipc::{self, Asker, Connection, Request, Response};
 use weavr_cli::paths::StatePaths;
 
 async fn connected(home: &Path) -> Connection {
@@ -225,4 +225,62 @@ async fn a_login_over_the_pipe_never_shows_the_credential() {
         "{started:?}"
     );
     assert!(!home.path().join("account.json").exists());
+}
+
+/// Agents are asked through the service too, by whoever speaks to it.
+#[tokio::test]
+async fn an_agent_is_listed_and_asked_over_the_pipe() {
+    let bin = tempfile::tempdir().unwrap();
+    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
+        .with_file_name("examples")
+        .join("fake_provider.exe");
+    let claude = bin.path().join("claude.exe");
+    std::fs::copy(fake, &claude).unwrap();
+    let home = TestHome::new();
+    let program = claude.display().to_string();
+    let start = ["session", "start", "--name", "ajan", "--", &program];
+    let mut command = home.command(&start);
+    let started = command.env("WEAVR_PROVIDER_CLAUDE_CODE", &claude).output();
+    assert!(started.unwrap().status.success());
+    home.start_shell("kabuk", None);
+    let mut conn = connected(home.path()).await;
+
+    let mut agents = Vec::new();
+    for _ in 0..50 {
+        let reply = conn.call(Request::Agents).await.unwrap();
+        let Response::Agents { agents: found } = reply else {
+            panic!("{reply:?}");
+        };
+        agents = found;
+        if !agents.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(agents.len(), 1, "the shell has none: {agents:?}");
+    assert!(!agents[0].current);
+
+    let ask = |target: &str| Request::AskAgent {
+        target: target.into(),
+        question: "Hangi port?".into(),
+        asker: Asker::Owner,
+        timeout_secs: 60,
+    };
+    let reply = conn.call(ask("ajan")).await.unwrap();
+    let Response::Answered(answer) = reply else {
+        panic!("{reply:?}");
+    };
+    assert_eq!(answer.text, "FAKE ANSWER: Hangi port?");
+    assert_eq!(answer.agent.session.alias, "ajan");
+    assert_eq!(code(&conn.call(ask("kabuk")).await.unwrap()), "no_agent");
+    assert_eq!(conn.call(ask("yok")).await.unwrap(), Response::NotFound);
+
+    let reply = conn.call(Request::SharesHere).await.unwrap();
+    assert_eq!(reply, Response::Shares { shares: Vec::new() });
+    let reply = conn.call(Request::AgentTools).await.unwrap();
+    let Response::AgentTools { answering, .. } = reply else {
+        panic!("{reply:?}");
+    };
+    let answering: Vec<&str> = answering.iter().map(|p| p.id()).collect();
+    assert_eq!(answering, ["claude-code", "antigravity"]);
 }

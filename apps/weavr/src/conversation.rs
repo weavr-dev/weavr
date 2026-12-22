@@ -11,10 +11,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use weavr_client::now_ms;
 use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
-use weavr_session::{IdSource, RandomIds, workspace_key};
+use weavr_session::{IdSource, RandomIds, SessionInfo, SessionState, workspace_key};
 
-use crate::ipc::{Request, Response, SessionView};
+use crate::ipc::{Response, SessionView};
 use crate::link::Link;
 use crate::live::{Check, Outcome, Panes, Step, Way};
 use crate::paths::StatePaths;
@@ -99,12 +100,6 @@ pub struct Conversations {
     panes: Panes,
 }
 
-pub(crate) fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
 pub(crate) fn new_id(prefix: &str) -> String {
     let hex = RandomIds
         .hex128()
@@ -125,7 +120,7 @@ fn envelope(kind: Kind, request: &str, body: Value) -> Envelope {
         sender_device_id: None,
         sender_account_id: None,
         target_session_id: None,
-        sent_at: crate::output::iso8601_utc(now_ms()),
+        sent_at: weavr_types::iso8601_utc(now_ms()),
         body,
     }
 }
@@ -393,7 +388,7 @@ impl Conversations {
     /// accepted that (ADR-0013); nothing is sent when they stop it, or the grant ends, meanwhile.
     fn ask_live(&self, id: &str, item: &Incoming) {
         // For a person: "2026-12-23 09:15 UTC".
-        let at = crate::output::iso8601_utc(item.created_ms).replace('T', " ");
+        let at = weavr_types::iso8601_utc(item.created_ms).replace('T', " ");
         let at = format!("{} UTC", at.get(..16).unwrap_or(&at));
         let asked = weavr_adapter::Asked {
             id,
@@ -518,42 +513,10 @@ impl Conversations {
     }
 
     async fn draft(self: &Arc<Self>, id: &str, item: Incoming) {
-        let result = async {
-            let mut conn = crate::ipc::connect(&self.paths)
-                .await
-                .map_err(|e| e.to_string())?;
-            let session = match conn
-                .call(Request::Resolve {
-                    target: item.session_id.clone(),
-                })
-                .await
-                .map_err(|e| e.to_string())?
-            {
-                Response::Session { session } => session,
-                _ => return Err("session_changed".to_owned()),
-            };
-            let from = format!("@{} (a teammate, through Weavr)", item.from);
-            let (this, request) = (Arc::clone(self), id.to_owned());
-            let progress = move |stage| {
-                this.stages().insert(request.clone(), Step::At(stage));
-            };
-            let question = &item.question;
-            crate::agents::ask(
-                &mut conn,
-                &session,
-                question,
-                &from,
-                ANSWER_TIMEOUT,
-                progress,
-            )
+        let (this, request) = (Arc::clone(self), id.to_owned());
+        let result = tokio::task::spawn_blocking(move || this.answer_apart(&request, &item))
             .await
-            .map(|(_, answer)| answer)
-            .map_err(|e| match e {
-                crate::agents::CoreError::Refused { code, .. } => code.to_owned(),
-                other => format!("{other:?}").chars().take(80).collect(),
-            })
-        }
-        .await;
+            .unwrap_or_else(|e| Err(e.to_string()));
         match result {
             Ok(answer) => {
                 let source = serde_json::to_value(answer.source)
@@ -579,6 +542,33 @@ impl Conversations {
                 self.decline_to_relay(id, "failed");
             }
         }
+    }
+
+    /// Has the agent of the question's session answer it in a separate run.
+    fn answer_apart(
+        self: &Arc<Self>,
+        id: &str,
+        item: &Incoming,
+    ) -> Result<weavr_adapter::Answer, String> {
+        let registry = self.panes.registry();
+        let runs = |s: &SessionInfo| s.id.to_string() == item.session_id;
+        if !registry
+            .list()
+            .iter()
+            .any(|s| s.state == SessionState::Running && runs(s))
+        {
+            return Err("session_changed".into());
+        }
+        let agents = crate::own_agents::list(registry, None).map_err(|e| e.to_string())?;
+        let agent = agents.iter().find(|a| a.session.id == item.session_id);
+        let agent = agent.ok_or("no_agent")?;
+        let from = format!("@{} (a teammate, through Weavr)", item.from);
+        let (this, request) = (Arc::clone(self), id.to_owned());
+        let progress = move |stage| {
+            this.stages().insert(request.clone(), Step::At(stage));
+        };
+        crate::own_agents::ask(agent, &item.question, &from, ANSWER_TIMEOUT, progress)
+            .map_err(|e| e.code.to_owned())
     }
 
     pub fn decline(&self, id: &str, discard: bool) -> Response {

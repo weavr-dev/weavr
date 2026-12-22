@@ -20,6 +20,7 @@ mod logins;
 mod mcp;
 pub mod messages;
 pub mod output;
+mod own_agents;
 mod platform;
 mod relay;
 pub mod remote_access;

@@ -9,15 +9,13 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::agents::{self, AgentJson, AnswerJson};
 use crate::commands::{Outcome, core_failure, unexpected};
-use crate::ipc::{Connection, Request, Response};
+use crate::ipc::{Asker, Connection, Request, Response};
 use crate::messages::Messages;
 
 /// The MCP revision this server speaks when the client does not say.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// How long `ask_agent` waits for the agent's answer.
-const ASK_TIMEOUT: Duration = Duration::from_secs(300);
-/// What the provider is told about who asks (for its context, not shown to people).
-const ASKED_FROM_MCP: &str = "another AI agent on this computer, through Weavr's MCP tools";
+const ASK_TIMEOUT_SECS: u64 = 300;
 
 /// Tool descriptions are read by agents, not people, so they are not in the catalog.
 fn tools() -> Value {
@@ -72,7 +70,7 @@ fn tool_result(content: Value, is_error: bool) -> Value {
 }
 
 fn refusal(m: &Messages, target: &str, e: agents::CoreError) -> Value {
-    let code = e.code();
+    let code = e.code().to_owned();
     let message = core_failure(m, target, e).message;
     tool_result(json!({"error": code, "message": message}), true)
 }
@@ -200,30 +198,12 @@ async fn call_tool(
                 .unwrap_or_default();
             let asked = match agents::resolve(conn, &target).await {
                 Ok(session) => {
-                    agents::ask(
-                        conn,
-                        &session,
-                        question,
-                        ASKED_FROM_MCP,
-                        ASK_TIMEOUT,
-                        |_| {},
-                    )
-                    .await
+                    agents::ask(conn, &session, question, Asker::Agent, ASK_TIMEOUT_SECS).await
                 }
                 Err(e) => Err(e),
             };
             match asked {
-                Ok((agent, answer)) => tool_result(
-                    json!(AnswerJson {
-                        session_id: agent.session.id.clone(),
-                        alias: agent.session.alias.clone(),
-                        provider: agent.provider,
-                        answer: answer.text,
-                        source: answer.source,
-                        conversation: answer.conversation,
-                    }),
-                    false,
-                ),
+                Ok(answer) => tool_result(json!(AnswerJson::from(answer)), false),
                 Err(e) => refusal(m, &target, e),
             }
         }

@@ -52,7 +52,7 @@ pub fn body(
             id: info.id.to_string(),
             name: info.alias.to_string(),
             workspace: keys.get(&workspace_key(&info.workspace)).cloned(),
-            started_at: crate::output::iso8601_utc(info.started_at_ms),
+            started_at: weavr_types::iso8601_utc(info.started_at_ms),
             agent: agent.clone(),
         })
         .collect();

@@ -3,45 +3,7 @@
 
 use serde::Serialize;
 
-use crate::Provider;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Feature {
-    FindSession,
-    AskInSession,
-    MatchAnswer,
-    WaitWhenBusy,
-    ReadOnly,
-    NoContextPollution,
-    ResumeContext,
-}
-
-impl Feature {
-    pub const ALL: [Feature; 7] = [
-        Feature::FindSession,
-        Feature::AskInSession,
-        Feature::MatchAnswer,
-        Feature::WaitWhenBusy,
-        Feature::ReadOnly,
-        Feature::NoContextPollution,
-        Feature::ResumeContext,
-    ];
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Support {
-    Yes,
-    No,
-    Unverified,
-}
-
-impl Support {
-    pub fn usable(self) -> bool {
-        self == Support::Yes
-    }
-}
+use crate::{Feature, Provider, Support};
 
 /// Why an adapter will not do something; `code` is a stable reason code (also the message
 /// catalog key suffix).

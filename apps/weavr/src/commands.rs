@@ -4,12 +4,14 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use weavr_session::SessionState;
+use weavr_types::{AgentState, AnswerSource, SessionState};
 
 use crate::account::{self, Account};
 use crate::agents::{self, AgentJson, AnswerJson, CoreError};
 use crate::client;
-use crate::ipc::{self, ConnectError, Connection, Request, Response, SessionView};
+use crate::ipc::{
+    self, Asker, ConnectError, Connection, FeatureView, Request, Response, SessionView,
+};
 use crate::login;
 use crate::messages::Messages;
 use crate::output::{SessionJson, iso8601_utc, sessions_table};
@@ -194,7 +196,7 @@ async fn stop_service(paths: &StatePaths, m: &Messages) -> Outcome {
 /// The folder a plain `weavr` opens: the current one, unless that is the home folder, where a
 /// new terminal starts; there it is the workspace used last (W-1).
 fn start_folder(current: PathBuf, home: Option<&Path>, last: Option<PathBuf>) -> PathBuf {
-    let key = weavr_session::workspace_key;
+    let key = weavr_types::workspace_key;
     match last {
         Some(last) if home.is_some_and(|h| key(h) == key(&current)) => last,
         _ => current,
@@ -203,7 +205,7 @@ fn start_folder(current: PathBuf, home: Option<&Path>, last: Option<PathBuf>) ->
 
 /// `weavr` without a command.
 async fn open_interface(paths: &StatePaths, m: &Messages, program: &Path) -> Outcome {
-    if std::env::var_os(weavr_session::SESSION_MARKER_ENV).is_some_and(|v| !v.is_empty()) {
+    if std::env::var_os(weavr_types::SESSION_MARKER_ENV).is_some_and(|v| !v.is_empty()) {
         return Err(failure(EXIT_USAGE, m.get("error.nested")));
     }
     let conn = client::connect_or_start(paths, program)
@@ -218,7 +220,7 @@ async fn open_interface(paths: &StatePaths, m: &Messages, program: &Path) -> Out
         }
         _ => None,
     };
-    let folder = start_folder(current, agents::home().as_deref(), last);
+    let folder = start_folder(current, weavr_client::user_home().as_deref(), last);
     crate::tui::run(conn, paths, m, Some(folder)).await
 }
 
@@ -403,41 +405,29 @@ pub(crate) fn core_failure(m: &Messages, target: &str, e: CoreError) -> Failure 
             EXIT_UNREACHABLE,
             m.fmt("error.no_agent", &[("alias", &session.alias)]),
         ),
-        CoreError::Refused { code, agent } => failure(
-            EXIT_REFUSED,
-            m.fmt(
-                &format!("error.{code}"),
-                &[
-                    ("provider", agent.provider.name()),
-                    ("alias", &agent.session.alias),
-                    ("workspace", &agent.session.workspace.display().to_string()),
-                ],
-            ),
-        ),
-        CoreError::Failed {
+        CoreError::Refused {
             code,
             detail,
             agent,
         } => {
-            let exit = match code {
+            let exit = match code.as_str() {
+                "read_only_unverified" | "conversation_ambiguous" => EXIT_REFUSED,
                 "timed_out" => EXIT_TIMED_OUT,
                 "not_installed" => EXIT_UNREACHABLE,
-                _ => EXIT_UNEXPECTED,
+                "provider_error" => EXIT_UNEXPECTED,
+                _ => return unexpected(m, format!("{code}: {detail}")),
             };
-            let seconds = detail.trim_end_matches('s').to_owned();
-            failure(
-                exit,
-                m.fmt(
-                    &format!("error.{code}"),
-                    &[
-                        ("provider", agent.provider.name()),
-                        ("program", agent.provider.program()),
-                        ("seconds", &seconds),
-                        ("detail", &detail),
-                    ],
-                ),
-            )
+            let values = [
+                ("provider", agent.provider.name()),
+                ("program", agent.provider.program()),
+                ("alias", &agent.session.alias),
+                ("workspace", &agent.session.workspace.display().to_string()),
+                ("seconds", detail.trim_end_matches('s')),
+                ("detail", &detail),
+            ];
+            failure(exit, m.fmt(&format!("error.{code}"), &values))
         }
+        CoreError::OlderService => failure(EXIT_UNEXPECTED, m.get("error.older_service")),
         CoreError::Unexpected(detail) => unexpected(m, detail),
     }
 }
@@ -461,10 +451,10 @@ async fn agents_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome
     println!("{}", m.get("agents.header"));
     for a in &found {
         let state = match a.state {
-            agents::AgentState::Busy => "busy",
-            agents::AgentState::Blocked => "blocked",
-            agents::AgentState::Idle => "idle",
-            agents::AgentState::Unknown => "unknown",
+            AgentState::Busy => "busy",
+            AgentState::Blocked => "blocked",
+            AgentState::Idle => "idle",
+            AgentState::Unknown => "unknown",
         };
         println!(
             "{}\t{}\t{}\t{}\t{}",
@@ -480,14 +470,13 @@ async fn agents_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome
 
 async fn agents_features(conn: &mut Connection, m: &Messages, target: &str, json: bool) -> Outcome {
     let session = resolve_target(conn, m, target).await?;
-    let agent = agents::agent_in(conn, &session)
+    let (agent, table) = agents::features(conn, &session)
         .await
         .map_err(|e| core_failure(m, target, e))?;
-    let table = agents::features(agent.provider);
     if json {
         let mut object = serde_json::Map::new();
         object.insert("provider".into(), serde_json::json!(agent.provider));
-        for (feature, support) in &table {
+        for FeatureView { feature, support } in &table {
             object.insert(
                 serde_json::to_value(feature)
                     .ok()
@@ -512,7 +501,7 @@ async fn agents_features(conn: &mut Connection, m: &Messages, target: &str, json
             ]
         )
     );
-    for (feature, support) in table {
+    for FeatureView { feature, support } in table {
         let feature = serde_json::to_value(feature)
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
@@ -530,9 +519,6 @@ async fn agents_features(conn: &mut Connection, m: &Messages, target: &str, json
     Ok(())
 }
 
-/// What the provider is told about who asks (for its context, not shown to people).
-const ASKED_FROM_CLI: &str = "the owner of this computer, from the command line";
-
 async fn ask_agent(
     conn: &mut Connection,
     m: &Messages,
@@ -542,35 +528,16 @@ async fn ask_agent(
     timeout: u64,
 ) -> Outcome {
     let session = resolve_target(conn, m, target).await?;
-    let (agent, answer) = agents::ask(
-        conn,
-        &session,
-        question,
-        ASKED_FROM_CLI,
-        std::time::Duration::from_secs(timeout),
-        |_| {},
-    )
-    .await
-    .map_err(|e| core_failure(m, target, e))?;
+    let answer = agents::ask(conn, &session, question, Asker::Owner, timeout)
+        .await
+        .map_err(|e| core_failure(m, target, e))?;
     if json {
-        let out = AnswerJson {
-            session_id: agent.session.id.clone(),
-            alias: agent.session.alias.clone(),
-            provider: agent.provider,
-            answer: answer.text,
-            source: answer.source,
-            conversation: answer.conversation,
-        };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&out).map_err(|e| unexpected(m, e))?
-        );
-        return Ok(());
+        return print_json(&AnswerJson::from(answer), m);
     }
     println!("{}", answer.text);
     let source = match answer.source {
-        weavr_adapter::AnswerSource::LiveSession => "ask.source.live_session",
-        weavr_adapter::AnswerSource::SeparateCall => "ask.source.separate_call",
+        AnswerSource::LiveSession => "ask.source.live_session",
+        AnswerSource::SeparateCall => "ask.source.separate_call",
     };
     eprintln!("{}", m.get(source));
     Ok(())

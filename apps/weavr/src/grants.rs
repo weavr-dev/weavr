@@ -5,9 +5,6 @@
 //! Only a person may do this (OQ-19, R-3): a request from a process descended from one of the
 //! service's own sessions (an agent in a pane, say) is refused, whatever it claims.
 
-use std::path::PathBuf;
-
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use weavr_policy::{ApprovalMode, Capability, Length, Scope};
 
@@ -16,6 +13,8 @@ use crate::credentials;
 use crate::ipc::{Caller, RelayError, Response};
 use crate::paths::StatePaths;
 use crate::relay::{Method, Relay};
+use weavr_client::grants_file;
+pub use weavr_client::{Held, held_grants as local_copy};
 
 /// Why the caller may not change grants or pass gates.
 pub fn person_check(caller: Caller, session_pids: &[u32]) -> Result<(), &'static str> {
@@ -55,126 +54,27 @@ pub fn descends_from(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32])
     false
 }
 
-fn copy_file(paths: &StatePaths) -> PathBuf {
-    paths.root.join("grants.json")
+/// Whether `one` and `other` are for the same people and the same place.
+fn same_target(one: &Held, other: &Held) -> bool {
+    let person = |h: &Held| h.grantee.as_deref().map(str::to_lowercase);
+    person(one) == person(other) && one.team_id == other.team_id && one.scope() == other.scope()
 }
 
-/// A grant this device made, as its owner confirmed it. The relay's reply adds only the ids
-/// and the team's name: a relay that answered with a wider scope, a later end or another mode
-/// changes nothing here (`policy-2` P-7).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Held {
-    pub id: String,
-    #[serde(default)]
-    pub team_id: String,
-    /// The team's name, for people.
-    #[serde(default)]
-    pub team: String,
-    /// Login; `None`: everyone on the team.
-    #[serde(default)]
-    pub grantee: Option<String>,
-    /// Missing in copies from before `policy-2`, which name a session.
-    #[serde(default)]
-    pub scope: Option<Scope>,
-    #[serde(default)]
-    pub session_id: Option<String>,
-    /// The session's or workspace's name.
-    #[serde(default)]
-    pub session_alias: String,
-    /// Which workspace, by its key here. Never sent (P-6).
-    #[serde(default)]
-    pub workspace: Option<String>,
-    pub capabilities: Vec<Capability>,
-    #[serde(default)]
-    pub approval_mode: ApprovalMode,
-    #[serde(default)]
-    pub expires_at: Option<String>,
-    /// No end; said on its own so that a missing end never means one.
-    #[serde(default)]
-    pub unlimited: bool,
-}
-
-impl Held {
-    pub fn scope(&self) -> Option<Scope> {
-        let session = || self.session_id.clone().map(Scope::Session);
-        self.scope.clone().or_else(session)
-    }
-
-    /// Whether it has not run out at `now`, an ISO 8601 UTC time.
-    pub fn holds(&self, now: &str) -> bool {
-        self.unlimited || self.expires_at.as_deref().is_some_and(|end| end > now)
-    }
-
-    pub fn allows(&self, capability: Capability) -> bool {
-        self.capabilities.contains(&capability)
-    }
-
-    /// Whether it reaches a session of this device, by the rule the relay uses too.
-    pub fn reaches(&self, session: &str, workspace_key: &str) -> bool {
-        let Some(scope) = self.scope() else {
-            return false;
-        };
-        let here = self.workspace.as_deref() == Some(workspace_key);
-        let id = match &scope {
-            Scope::Workspace(id) if here => Some(id.clone()),
-            _ => None,
-        };
-        let grant = weavr_policy::Grant {
-            id: String::new(),
-            team_id: String::new(),
-            owner_account_id: String::new(),
-            owner_device_id: "here".into(),
-            grantee_account_id: None,
-            scope,
-            capabilities: Vec::new(),
-            mode: self.approval_mode,
-            expires_at: None,
-            revoked: false,
-            voided: false,
-        };
-        grant.reaches(&weavr_policy::Place {
-            session_id: session,
-            workspace_id: id.as_deref(),
-            device_id: Some("here"),
-        })
-    }
-
-    /// Whether `other` is for the same people and the same place.
-    fn same_target(&self, other: &Held) -> bool {
-        let person = |h: &Held| h.grantee.as_deref().map(str::to_lowercase);
-        person(self) == person(other)
-            && self.team_id == other.team_id
-            && self.scope() == other.scope()
-    }
-
-    /// Whether it allows something `other` does not: more, longer, or with fewer questions.
-    fn wider_than(&self, other: &Held) -> bool {
-        let longer = match (self.unlimited, other.unlimited) {
-            (_, true) => false,
-            (true, false) => true,
-            (false, false) => self.expires_at > other.expires_at,
-        };
-        longer
-            || self.capabilities.iter().any(|c| !other.allows(*c))
-            || (self.approval_mode != ApprovalMode::Manual
-                && other.approval_mode == ApprovalMode::Manual)
-    }
-}
-
-/// The device's copy of the grants it made (D-8). An entry it cannot read grants nothing.
-pub fn local_copy(paths: &StatePaths) -> Vec<Held> {
-    let entries: Vec<Value> = std::fs::read(copy_file(paths))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    entries
-        .into_iter()
-        .filter_map(|e| serde_json::from_value(e).ok())
-        .collect()
+/// Whether `one` allows something `other` does not: more, longer, or with fewer questions.
+fn wider_than(one: &Held, other: &Held) -> bool {
+    let longer = match (one.unlimited, other.unlimited) {
+        (_, true) => false,
+        (true, false) => true,
+        (false, false) => one.expires_at > other.expires_at,
+    };
+    longer
+        || one.capabilities.iter().any(|c| !other.allows(*c))
+        || (one.approval_mode != ApprovalMode::Manual
+            && other.approval_mode == ApprovalMode::Manual)
 }
 
 pub fn now() -> String {
-    crate::output::iso8601_utc(crate::conversation::now_ms())
+    weavr_types::iso8601_utc(weavr_client::now_ms())
 }
 
 /// Drops the copies of grants for sessions that ended, once the relay was told: their grants
@@ -191,7 +91,7 @@ pub fn forget_sessions(paths: &StatePaths, ended: &[String]) {
 
 /// Drops every copy: this computer left its account, and its grants ended there.
 pub fn forget_all(paths: &StatePaths) {
-    let _ = std::fs::remove_file(copy_file(paths));
+    let _ = std::fs::remove_file(grants_file(paths));
 }
 
 fn keep(paths: &StatePaths, wanted: impl Fn(&Held) -> bool) {
@@ -207,7 +107,7 @@ fn change_copy(paths: &StatePaths, change: impl FnOnce(&mut Vec<Held>)) {
     let mut copy = local_copy(paths);
     change(&mut copy);
     if let Ok(bytes) = serde_json::to_vec_pretty(&copy) {
-        let _ = crate::ipc::transport::write_private_file(&copy_file(paths), &bytes);
+        let _ = crate::ipc::transport::write_private_file(&grants_file(paths), &bytes);
     }
 }
 
@@ -277,7 +177,7 @@ impl NewGrant {
     /// The copy to keep: what was confirmed, under the ids the relay gave it.
     fn held(&self, reply: &Value) -> Held {
         let text = |key: &str| reply[key].as_str().unwrap_or_default().to_owned();
-        let now = crate::conversation::now_ms();
+        let now = weavr_client::now_ms();
         Held {
             id: text("id"),
             team_id: text("team_id"),
@@ -293,7 +193,7 @@ impl NewGrant {
             capabilities: weavr_policy::normalize(&self.capabilities),
             approval_mode: self.mode,
             expires_at: match self.length {
-                Length::Secs(s) => Some(crate::output::iso8601_utc(now + s.saturating_mul(1000))),
+                Length::Secs(s) => Some(weavr_types::iso8601_utc(now + s.saturating_mul(1000))),
                 Length::Unlimited => None,
             },
             unlimited: self.length == Length::Unlimited,
@@ -334,7 +234,7 @@ pub fn create(paths: &StatePaths, runtime: &tokio::runtime::Handle, g: &NewGrant
     let now = now();
     let earlier: Vec<String> = local_copy(paths)
         .into_iter()
-        .filter(|old| old.holds(&now) && old.same_target(&held) && old.wider_than(&held))
+        .filter(|old| old.holds(&now) && same_target(old, &held) && wider_than(old, &held))
         .map(|old| old.id)
         .collect();
     change_copy(paths, |copy| copy.push(held.clone()));
@@ -579,25 +479,25 @@ mod tests {
     fn a_narrower_grant_for_the_same_place_replaces_the_wider_one() {
         let make = |length| new_grant(Scope::Device, length).held(&json!({"id": "grt_1"}));
         let (hour, endless) = (make(Length::Secs(3600)), make(Length::Unlimited));
-        assert!(endless.same_target(&hour) && endless.wider_than(&hour));
+        assert!(same_target(&endless, &hour) && wider_than(&endless, &hour));
         assert!(
-            !hour.wider_than(&endless),
+            !wider_than(&hour, &endless),
             "a wider one leaves the narrower to run out"
         );
         let accepting = Held {
             approval_mode: ApprovalMode::AutoAccept,
             ..hour.clone()
         };
-        assert!(accepting.wider_than(&hour) && !hour.wider_than(&accepting));
+        assert!(wider_than(&accepting, &hour) && !wider_than(&hour, &accepting));
         let more = Held {
             capabilities: Capability::ALL.to_vec(),
             ..hour.clone()
         };
-        assert!(more.wider_than(&hour));
+        assert!(wider_than(&more, &hour));
         let other = Held {
             grantee: Some("can".into()),
             ..endless
         };
-        assert!(!other.same_target(&hour));
+        assert!(!same_target(&other, &hour));
     }
 }

@@ -6,17 +6,9 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::{ANSWERING_ENV, Provider, Refusal, Stage};
+use weavr_types::SESSION_MARKER_ENV;
 
-/// How the answer was produced (§3.3); becomes `answer_source` in `conversation`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AnswerSource {
-    /// With the session's own conversation as context (a fork of it).
-    LiveSession,
-    /// A separate call in the session's folder, without the conversation.
-    SeparateCall,
-}
+use crate::{ANSWERING_ENV, AnswerSource, Provider, Refusal, Stage};
 
 #[derive(Debug, Clone)]
 pub struct Question<'a> {
@@ -309,8 +301,13 @@ fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::J
 
 /// Asks `q` and waits for the answer, at most `q.timeout`; `progress` hears what the provider
 /// is doing meanwhile, when it says so.
+///
+/// The run is a program Weavr started, not a person: it carries the mark of a session, and
+/// `started` hears its process id to mark it for the system too. Without that mark (`false`)
+/// it does not go on.
 pub fn ask(
     q: &Question<'_>,
+    started: impl FnOnce(u32) -> bool,
     progress: impl Fn(Stage) + Send + 'static,
 ) -> Result<Answer, AskError> {
     crate::can_answer(q.provider).map_err(AskError::Refused)?;
@@ -320,6 +317,7 @@ pub fn ask(
         .args(&args)
         .current_dir(q.cwd)
         .env(ANSWERING_ENV, "1")
+        .env(SESSION_MARKER_ENV, "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -336,6 +334,11 @@ pub fn ask(
             failed("provider_error", e.to_string())
         }
     })?;
+    if !started(child.id()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(failed("provider_error", "the run could not be marked"));
+    }
     let stdout = read_events(child.stdout.take(), q.provider, progress);
     let stderr = read_all(child.stderr.take());
     let started = std::time::Instant::now();
@@ -575,7 +578,7 @@ mod tests {
     #[test]
     fn unverified_providers_are_refused_before_running_anything() {
         assert!(matches!(
-            ask(&q(Provider::Codex, None), |_| {}),
+            ask(&q(Provider::Codex, None), |_| true, |_| {}),
             Err(AskError::Refused(Refusal {
                 code: "read_only_unverified",
                 ..

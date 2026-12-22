@@ -1,6 +1,6 @@
 //! Keyboard bytes of the terminal interface: the prefix key (K-9) and its commands.
 
-use weavr_session::Direction;
+use weavr_types::Direction;
 
 use super::keymap::command_for;
 use crate::attach::prefix::PREFIX;

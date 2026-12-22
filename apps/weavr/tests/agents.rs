@@ -30,6 +30,15 @@ fn provider_named(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+/// A home whose local service, which asks the providers, was started with `envs`.
+fn home_with(envs: &[(&str, &Path)]) -> TestHome {
+    let home = TestHome::new();
+    let mut command = home.command(&["sessions"]);
+    command.envs(envs.iter().copied());
+    assert!(command.output().unwrap().status.success());
+    home
+}
+
 fn agents_json(home: &TestHome) -> Vec<serde_json::Value> {
     let out = home.weavr(&["agents", "--json"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -120,17 +129,15 @@ fn an_agent_asking_its_owner_shows_as_waiting() {
 
 #[test]
 fn ask_answers_through_the_provider_read_only() {
-    let home = TestHome::new();
     let bin = tempfile::tempdir().unwrap();
     let claude = provider_named(bin.path(), "claude.exe");
-    start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
     let log = bin.path().join("calls.log");
-    let out = home
-        .command(&["ask", "ajan", "Hangi alanlar zorunlu?"])
-        .env("WEAVR_PROVIDER_CLAUDE_CODE", &claude)
-        .env("FAKE_PROVIDER_LOG", &log)
-        .output()
-        .unwrap();
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
+        ("FAKE_PROVIDER_LOG", &log),
+    ]);
+    start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
+    let out = home.weavr(&["ask", "ajan", "Hangi alanlar zorunlu?"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(
         text(&out.stdout).contains("FAKE ANSWER: Hangi alanlar zorunlu?"),
@@ -149,11 +156,7 @@ fn ask_answers_through_the_provider_read_only() {
             "missing {expected:?} in {asked:?}"
         );
     }
-    let json = home
-        .command(&["ask", "ajan", "Ikinci soru", "--json"])
-        .env("WEAVR_PROVIDER_CLAUDE_CODE", &claude)
-        .output()
-        .unwrap();
+    let json = home.weavr(&["ask", "ajan", "Ikinci soru", "--json"]);
     let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(json["source"], "live_session");
     assert_eq!(json["provider"], "claude-code");
@@ -162,17 +165,15 @@ fn ask_answers_through_the_provider_read_only() {
 
 #[test]
 fn an_unverified_provider_is_refused_with_its_reason() {
-    let home = TestHome::new();
     let bin = tempfile::tempdir().unwrap();
     let opencode = provider_named(bin.path(), "opencode.exe");
-    start_agent(&home, "oc", &opencode, &[]);
     let log = bin.path().join("calls.log");
-    let out = home
-        .command(&["ask", "oc", "Soru?"])
-        .env("WEAVR_PROVIDER_OPENCODE", &opencode)
-        .env("FAKE_PROVIDER_LOG", &log)
-        .output()
-        .unwrap();
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ("FAKE_PROVIDER_LOG", &log),
+    ]);
+    start_agent(&home, "oc", &opencode, &[]);
+    let out = home.weavr(&["ask", "oc", "Soru?"]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("not been verified"),
@@ -210,16 +211,16 @@ fn a_session_without_an_agent_is_said_so() {
 /// it may ask the others.
 #[test]
 fn agents_tells_which_session_the_caller_is_in() {
-    let home = TestHome::new();
     let bin = tempfile::tempdir().unwrap();
     let claude = provider_named(bin.path(), "claude.exe");
+    let home = home_with(&[("WEAVR_PROVIDER_CLAUDE_CODE", &claude)]);
     start_agent(&home, "diger", &claude, &["--resume", "conv-1"]);
     let weavr = env!("CARGO_BIN_EXE_weavr");
     let script = bin.path().join("ajan.cmd");
     std::fs::write(
         &script,
         format!(
-            "@set WEAVR_PROVIDER_CLAUDE_CODE={c}\r\n@start /b \"\" \"{c}\" --fake-idle\r\n\
+            "@start /b \"\" \"{c}\" --fake-idle\r\n\
              @ping -n 3 127.0.0.1 >nul\r\n@\"{weavr}\" agents --json > \"{d}\\list.tmp\"\r\n\
              @\"{weavr}\" ask diger Soru > \"{d}\\answer.txt\" 2>&1\r\n\
              @ren \"{d}\\list.tmp\" list.json\r\n@ping -n 60 127.0.0.1 >nul\r\n",
@@ -259,19 +260,28 @@ fn agents_tells_which_session_the_caller_is_in() {
 /// The separate run Weavr starts for a question cannot pass it on (`adapter-3` K-8).
 #[test]
 fn an_answering_run_asks_nobody() {
-    let home = TestHome::new();
     let bin = tempfile::tempdir().unwrap();
     let claude = provider_named(bin.path(), "claude.exe");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
+        (
+            "FAKE_PROVIDER_WEAVR",
+            Path::new(env!("CARGO_BIN_EXE_weavr")),
+        ),
+    ]);
     start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
-    let out = home
-        .command(&["ask", "ajan", "[asks] ajan"])
-        .env("WEAVR_PROVIDER_CLAUDE_CODE", &claude)
-        .env("FAKE_PROVIDER_WEAVR", env!("CARGO_BIN_EXE_weavr"))
-        .output()
-        .unwrap();
+    // Also not when it hides what it was started for.
+    for question in ["[asks] ajan", "[asks] unmarked ajan"] {
+        let out = home.weavr(&["ask", "ajan", question]);
+        let answer = text(&out.stdout);
+        assert!(answer.contains("exit 3 "), "{answer}{}", text(&out.stderr));
+        assert!(answer.contains("answering a question"), "{answer}");
+    }
+    // Nor is it a person, whoever put the question (OQ-19).
+    let out = home.weavr(&["ask", "ajan", "[does] session describe ajan baska"]);
     let answer = text(&out.stdout);
     assert!(answer.contains("exit 3 "), "{answer}{}", text(&out.stderr));
-    assert!(answer.contains("answering a question"), "{answer}");
+    assert!(agents_json(&home)[0]["description"].is_null());
     let mut mcp = Mcp::start(&home, &[("WEAVR_ANSWERING", Path::new("1"))]);
     for target in ["ajan", "@elif/ci"] {
         let refused = mcp.tool(
@@ -349,21 +359,18 @@ impl Drop for Mcp {
 
 #[test]
 fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
-    let home = TestHome::new();
     let bin = tempfile::tempdir().unwrap();
     let claude = provider_named(bin.path(), "claude.exe");
     let opencode = provider_named(bin.path(), "opencode.exe");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
+        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+    ]);
     start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
     start_agent(&home, "oc", &opencode, &[]);
     let describe = ["session", "describe", "ajan", "Ödeme servisi"];
     assert!(home.weavr(&describe).status.success());
-    let mut mcp = Mcp::start(
-        &home,
-        &[
-            ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
-            ("WEAVR_PROVIDER_OPENCODE", &opencode),
-        ],
-    );
+    let mut mcp = Mcp::start(&home, &[]);
 
     let init = mcp.call("initialize", serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}));
     assert_eq!(init["result"]["serverInfo"]["name"], "weavr", "{init}");
@@ -411,11 +418,7 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
         serde_json::json!({"target": "ajan", "question": "Ayni soru"}),
     );
     assert_eq!(answered["isError"], false, "{answered}");
-    let cli = home
-        .command(&["ask", "ajan", "Ayni soru", "--json"])
-        .env("WEAVR_PROVIDER_CLAUDE_CODE", &claude)
-        .output()
-        .unwrap();
+    let cli = home.weavr(&["ask", "ajan", "Ayni soru", "--json"]);
     let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
     assert_eq!(answered["structuredContent"]["answer"], cli["answer"]);
     assert_eq!(answered["structuredContent"]["source"], cli["source"]);
@@ -429,11 +432,7 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
         refused["structuredContent"]["error"],
         "read_only_unverified"
     );
-    let cli = home
-        .command(&["ask", "oc", "Soru?"])
-        .env("WEAVR_PROVIDER_OPENCODE", &opencode)
-        .output()
-        .unwrap();
+    let cli = home.weavr(&["ask", "oc", "Soru?"]);
     assert_eq!(cli.status.code(), Some(3));
     assert_eq!(
         refused["structuredContent"]["message"],

@@ -32,7 +32,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use serde_json::Value;
 use tokio::sync::mpsc;
-use weavr_session::{PaneNode, SessionId, SessionState};
+use weavr_types::{PaneNode, SessionId, SessionState};
 
 use crate::account;
 use crate::attach::terminal::{self, RawTerminal};
@@ -240,7 +240,7 @@ fn samples_in(value: &Value) -> Vec<Sample> {
     let list = value.as_array().into_iter().flatten();
     list.map(|s| Sample {
         session: text(&s["session_id"]),
-        workspace: weavr_session::workspace_key(Path::new(&text(&s["workspace"]))),
+        workspace: weavr_types::workspace_key(Path::new(&text(&s["workspace"]))),
         folder: text(&s["workspace"]).into(),
         alias: text(&s["alias"]),
         agent: text(&s["name"]),
@@ -361,7 +361,7 @@ fn refusal(reply: &Response, texts: &Messages) -> Option<String> {
     match reply {
         Response::Error { code } => Some(match code.as_str() {
             // The running service is from before this request existed.
-            "invalid_request" => texts.get("error.older_service"),
+            "invalid_request" | "unsupported_request" => texts.get("error.older_service"),
             "workspace_in_use" => texts.get("tui.workspace_in_use"),
             "refused_from_session" => texts.get("error.refused_from_session"),
             "caller_unverified" => texts.get("error.caller_unverified"),
@@ -900,14 +900,14 @@ impl Service<'_> {
         let mut counts: HashMap<String, usize> = HashMap::new();
         let mut places = Vec::new();
         if let Ok(Response::Sessions { sessions }) = self.conn.call(Request::ListSessions).await {
-            let here = weavr_session::workspace_key(&app.workspace);
+            let here = weavr_types::workspace_key(&app.workspace);
             let mut running = Vec::new();
             app.descriptions.clear();
             for session in sessions {
                 if session.state != SessionState::Running {
                     continue;
                 }
-                let key = weavr_session::workspace_key(&session.workspace);
+                let key = weavr_types::workspace_key(&session.workspace);
                 if key == here
                     && let Ok(id) = SessionId::parse(&session.id)
                 {
@@ -919,8 +919,9 @@ impl Service<'_> {
                 *counts.entry(key.clone()).or_default() += 1;
                 places.push((session.id, key));
             }
-            let now = crate::output::iso8601_utc(crate::conversation::now_ms());
-            app.shares = Shares::new(&crate::grants::local_copy(self.paths), &places, &now);
+            let now = crate::output::iso8601_utc(crate::output::now_ms());
+            let held = crate::access::held(&mut self.conn, self.paths).await;
+            app.shares = Shares::new(&held, &places, &now);
             for effect in app.sync_running(running) {
                 match effect {
                     Effect::Attach { session, alias } => self.attach(app, &session, &alias).await,
@@ -938,7 +939,7 @@ impl Service<'_> {
                     .into_iter()
                     .map(|w| Workspace {
                         running: counts
-                            .get(&weavr_session::workspace_key(&w.path))
+                            .get(&weavr_types::workspace_key(&w.path))
                             .copied()
                             .unwrap_or(0),
                         path: w.path,
@@ -1033,7 +1034,7 @@ impl Service<'_> {
                     self.show(app, path).await?;
                 }
                 Effect::OpenFolder { text } => {
-                    let home = crate::agents::home();
+                    let home = weavr_client::user_home();
                     match typed_folder(&text, &app.workspace, home.as_deref()) {
                         None => app.input_error(app.texts.get("tui.folder_missing")),
                         Some(path) => {
@@ -1046,7 +1047,7 @@ impl Service<'_> {
                     }
                 }
                 Effect::CompleteFolder { text } => {
-                    let home = crate::agents::home();
+                    let home = weavr_client::user_home();
                     let done = folders::complete(&text, &app.workspace, home.as_deref());
                     app.folder_completed(&text, done);
                 }
@@ -1055,7 +1056,7 @@ impl Service<'_> {
                     // A thread of its own: the interface neither waits for the search while it
                     // runs nor when it closes.
                     std::thread::spawn(move || {
-                        let home = crate::agents::home();
+                        let home = weavr_client::user_home();
                         let list = folders::projects(home.as_deref(), &recent);
                         let _ = reports.send(Report::Projects { list, home });
                     });
@@ -1185,18 +1186,28 @@ impl Service<'_> {
                     }
                 }
                 Effect::FindAgents => {
-                    let found = weavr_adapter::Provider::ALL
+                    let found = weavr_types::Provider::ALL
                         .into_iter()
-                        .filter(|p| crate::agents::installed(*p));
+                        .filter(|p| weavr_client::installed(*p));
                     app.installed = Some(found.collect());
-                    let known = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
-                    let added = known
-                        .list
-                        .iter()
-                        .filter(|t| !weavr_adapter::Provider::ALL.iter().any(|p| p.id() == t.id));
-                    let names = added.map(|t| printable(&t.name)).collect();
-                    let broken = known.broken.iter().map(|f| printable(f)).collect();
-                    app.added_agents = (names, broken);
+                    match self.conn.call(Request::AgentTools).await {
+                        Ok(Response::AgentTools {
+                            answering,
+                            added,
+                            broken,
+                        }) => {
+                            app.answering = Some(answering);
+                            let shown =
+                                |names: Vec<String>| names.iter().map(|n| printable(n)).collect();
+                            app.added_agents = (shown(added), shown(broken));
+                        }
+                        Ok(reply) => {
+                            if let Some(why) = refusal(&reply, &app.texts) {
+                                app.tell(why);
+                            }
+                        }
+                        Err(_) => {}
+                    }
                     app.skill = crate::skill::places().unwrap_or_default();
                     app.refresh_page();
                 }

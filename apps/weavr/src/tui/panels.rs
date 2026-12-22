@@ -1,7 +1,7 @@
 //! The team window and the settings windows (session-4 W-10–W-12): what they say and offer.
 //! They are rebuilt from the state each time it changes, so an open one moves on by itself.
 
-use weavr_adapter::{Provider, can_answer};
+use weavr_types::Provider;
 
 use super::app::{App, Effect};
 use super::overlay::{Action, Item, Overlay, Page, Panel};
@@ -334,12 +334,15 @@ impl App {
                     }
                     Some(_) => self.texts.get("tui.integrations.missing"),
                 };
-                let answers = self.texts.get(if can_answer(provider).is_ok() {
-                    "tui.integrations.answers"
-                } else {
-                    "tui.integrations.unverified"
-                });
-                format!("{}: {installed}, {answers}", provider.name())
+                let answers =
+                    self.answering
+                        .as_ref()
+                        .map(|answering| match answering.contains(&provider) {
+                            true => self.texts.get("tui.integrations.answers"),
+                            false => self.texts.get("tui.integrations.unverified"),
+                        });
+                let known: Vec<String> = [Some(installed), answers].into_iter().flatten().collect();
+                format!("{}: {}", provider.name(), known.join(", "))
             })
             .collect();
         let (followed, broken) = &self.added_agents;
@@ -498,7 +501,7 @@ impl App {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use ratatui::layout::Rect;
-    use weavr_session::Layout;
+    use weavr_types::Layout;
 
     use super::*;
 

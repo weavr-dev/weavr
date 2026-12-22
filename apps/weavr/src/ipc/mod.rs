@@ -14,10 +14,11 @@ use weavr_session::{Change, IdSource, Owner, ProcessStatus, PtyProcess, RandomId
 use crate::paths::StatePaths;
 use crate::sizes::{Seat, SizeHub};
 pub use weavr_client::{
-    AttachError, AttachEvent, AttachReader, AttachWriter, Attached, BUILD, ConnectError,
-    Connection, DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser,
-    RemoteConnected, RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat,
-    WorkspaceView, connect, frame, messages, other_build, read_control, send_control, shutdown,
+    AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader, AttachWriter, Attached,
+    BUILD, ConnectError, Connection, DaemonFile, FeatureView, LinkState, PROTOCOL, PairCode,
+    PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus, Request,
+    Response, SessionView, ShareWhat, WorkspaceView, connect, frame, messages, other_build,
+    read_control, send_control, shutdown,
 };
 
 /// Who is at the other end of a connection, as the operating system tells it.

@@ -45,8 +45,10 @@
 
 mod account;
 mod attach;
+mod computer;
 mod connection;
 pub mod frame;
+mod grants;
 pub mod messages;
 mod paths;
 mod platform;
@@ -55,13 +57,15 @@ pub mod transport;
 
 pub use account::{Account, account_file, load_account};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
+pub use computer::{installed, now_ms, user_home};
 pub use connection::{
     BUILD, ConnectError, Connection, connect, other_build, read_control, send_control, shutdown,
 };
+pub use grants::{Held, grants_file, held_grants};
 pub use messages::{
-    DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser,
-    RemoteConnected, RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat,
-    WorkspaceView,
+    AgentAnswer, AgentView, Asker, DaemonFile, FeatureView, LinkState, PROTOCOL, PairCode,
+    PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus, Request,
+    Response, SessionView, ShareWhat, WorkspaceView,
 };
 pub use paths::StatePaths;
 pub use start::connect_or_start;

@@ -4,9 +4,13 @@ use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use weavr_types::{ApprovalMode, Capability, Layout, SessionState};
+use weavr_types::{
+    AgentState, AnswerSource, ApprovalMode, Capability, Feature, Layout, Provider, SessionState,
+    Support,
+};
 
 use crate::account::Account;
+use crate::grants::Held;
 
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
@@ -285,6 +289,71 @@ pub enum Request {
         /// The team's name as its person typed it.
         confirm_name: String,
     },
+    /// The grants this computer made, from the service's own copy: no network.
+    SharesHere,
+    /// The agents in this computer's running sessions; [`Response::Agents`].
+    Agents,
+    /// What Weavr can do with the agent in a session; [`Response::AgentFeatures`].
+    AgentFeatures {
+        target: String,
+    },
+    /// Asks the agent in a session of this computer, read-only and in a run of its own; the
+    /// reply comes when it has answered: [`Response::Answered`] or [`Response::AgentRefused`].
+    /// `no_agent`: none runs there. `answering_question`: the caller answers one itself now.
+    AskAgent {
+        target: String,
+        question: String,
+        asker: Asker,
+        timeout_secs: u64,
+    },
+    /// Which AI tools take questions, and which others are followed; [`Response::AgentTools`].
+    AgentTools,
+}
+
+/// Who puts a question, as the asked agent is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asker {
+    /// The owner of this computer, from the command line.
+    Owner,
+    /// Another agent on this computer.
+    Agent,
+}
+
+/// An agent found in a running session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentView {
+    pub session: SessionView,
+    pub provider: Provider,
+    /// The provider conversation that belongs to the session, when it can be told.
+    #[serde(default)]
+    pub conversation: Option<String>,
+    /// Several conversations of this provider in the same folder and none named: which one
+    /// belongs to the session cannot be told.
+    #[serde(default)]
+    pub ambiguous: bool,
+    pub state: AgentState,
+    /// Who asked for this runs inside the agent's session.
+    #[serde(default)]
+    pub current: bool,
+}
+
+/// What an adapter says about one of its features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureView {
+    pub feature: Feature,
+    pub support: Support,
+}
+
+/// An agent's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentAnswer {
+    pub agent: AgentView,
+    pub text: String,
+    pub source: AnswerSource,
+    /// The conversation it was given in.
+    #[serde(default)]
+    pub conversation: Option<String>,
 }
 
 /// A session as shown to users and scripts. Field names are a contract (`--json`).
@@ -407,6 +476,33 @@ pub enum Response {
     TeamInvited {
         invite: serde_json::Value,
         link: String,
+    },
+    Shares {
+        shares: Vec<Held>,
+    },
+    Agents {
+        agents: Vec<AgentView>,
+    },
+    AgentFeatures {
+        agent: Box<AgentView>,
+        features: Vec<FeatureView>,
+    },
+    Answered(Box<AgentAnswer>),
+    /// The agent was not asked (`read_only_unverified`, `conversation_ambiguous`), or did not
+    /// answer (`not_installed`, `timed_out`, `provider_error`, `unreadable_output`).
+    AgentRefused {
+        code: String,
+        /// The provider's own words, or how long it was waited for.
+        detail: String,
+        agent: Box<AgentView>,
+    },
+    AgentTools {
+        /// The tools that take questions.
+        answering: Vec<Provider>,
+        /// Names of tools followed through a file the person added.
+        added: Vec<String>,
+        /// Such files that cannot be read.
+        broken: Vec<String>,
     },
 }
 

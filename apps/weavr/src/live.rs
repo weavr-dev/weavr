@@ -111,6 +111,10 @@ impl Panes {
         }
     }
 
+    pub(crate) fn registry(&self) -> &SessionRegistry {
+        &self.registry
+    }
+
     fn busy(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.at_work.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -198,7 +202,7 @@ impl Panes {
         let started = Instant::now();
         // File times are coarse on some systems.
         let since = SystemTime::now() - Duration::from_secs(3);
-        let home = crate::agents::home().unwrap_or_default();
+        let home = weavr_client::user_home().unwrap_or_default();
         let mut record = weavr_adapter::Record::new(&pane.template.id, &home, id, since);
         let mut turn = Turn::Unseen;
         let (mut taken, mut quiet, mut looks) = (false, 0_u32, 0_u32);

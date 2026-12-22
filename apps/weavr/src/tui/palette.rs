@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::{Block, Clear, Paragraph};
-use weavr_session::SessionId;
+use weavr_types::SessionId;
 
 use super::app::{App, Effect, Notice};
 use super::field::{Field, in_sight};
@@ -583,8 +583,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use weavr_adapter::Stage;
-    use weavr_session::{Layout, workspace_key};
+    use weavr_types::Stage;
+    use weavr_types::{Layout, workspace_key};
 
     use super::super::app::Workspace;
     use super::super::view;

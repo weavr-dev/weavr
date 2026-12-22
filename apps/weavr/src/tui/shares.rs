@@ -3,9 +3,9 @@
 //! its end no longer counts. What reaches a session is decided where questions are too
 //! ([`Held::reaches`]), so nothing is shared without its mark.
 
-use weavr_policy::Scope;
+use weavr_types::Scope;
 
-use crate::grants::Held;
+use weavr_client::Held;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Shares {

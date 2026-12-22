@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use weavr_adapter::Provider;
+use weavr_types::Provider;
 
 use crate::SkillAction;
 use crate::commands::{
@@ -124,13 +124,13 @@ fn places_in(claude: &Path, home: &Path, installed: &[Provider]) -> io::Result<V
 }
 
 pub(crate) fn places() -> io::Result<Vec<Place>> {
-    let home = crate::agents::home()
+    let home = weavr_client::user_home()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))?;
     let installed: Vec<Provider> = Provider::ALL
         .into_iter()
-        .filter(|p| crate::agents::installed(*p))
+        .filter(|p| weavr_client::installed(*p))
         .collect();
-    places_in(&weavr_adapter::claude_dir(&home), &home, &installed)
+    places_in(&weavr_types::claude_dir(&home), &home, &installed)
 }
 
 /// Writes the skill for every installed tool. Copies a person changed stay as they are unless

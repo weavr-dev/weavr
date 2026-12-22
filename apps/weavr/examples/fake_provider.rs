@@ -89,9 +89,10 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(4));
         }
     }
-    let text = match question.contains("[asks]") {
-        true => format!("FAKE ANSWER: {}", asked_onward(question)),
-        false => format!("FAKE ANSWER: {question}"),
+    let text = match question.split_once("[does]") {
+        Some((_, command)) => format!("FAKE ANSWER: {}", did(command)),
+        None if question.contains("[asks]") => format!("FAKE ANSWER: {}", asked_onward(question)),
+        None => format!("FAKE ANSWER: {question}"),
     };
     let out = if name.starts_with("claude") {
         serde_json::json!({"type": "result", "is_error": false, "result": text, "session_id": "fork-1"})
@@ -116,11 +117,20 @@ fn asked_onward(question: &str) -> String {
         }
         None => target,
     };
-    let done = command
-        .args(["ask", target.trim(), "Ya sen?"])
-        .stdin(std::process::Stdio::null())
-        .output();
-    match done {
+    command.args(["ask", target.trim(), "Ya sen?"]);
+    ended(command)
+}
+
+/// Runs `weavr` with the words after `[does]` and tells how that ended, on one line.
+fn did(words: &str) -> String {
+    let weavr = std::env::var_os("FAKE_PROVIDER_WEAVR").unwrap_or_default();
+    let mut command = std::process::Command::new(weavr);
+    command.args(words.split_whitespace());
+    ended(command)
+}
+
+fn ended(mut command: std::process::Command) -> String {
+    match command.stdin(std::process::Stdio::null()).output() {
         Ok(out) => {
             let said = [out.stdout, out.stderr].concat();
             let said = String::from_utf8_lossy(&said).replace(['\r', '\n'], " ");

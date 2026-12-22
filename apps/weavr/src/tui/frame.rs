@@ -216,7 +216,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use weavr_session::{Layout, PaneId, SessionId, SplitDir};
+    use weavr_types::{Layout, PaneId, SessionId, SplitDir};
 
     use super::super::app::Effect;
     use super::super::view;

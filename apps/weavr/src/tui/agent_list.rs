@@ -2,8 +2,8 @@
 //! the sidebar, the whole list in a window, and the way to an agent's pane.
 
 use ratatui::text::{Line, Span};
-use weavr_adapter::{Child, Kind};
-use weavr_session::{SessionId, workspace_key};
+use weavr_types::{Child, Kind};
+use weavr_types::{SessionId, workspace_key};
 
 use super::app::{App, Effect};
 use super::hits::{Target, clip, width};
@@ -199,8 +199,8 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
-    use weavr_adapter::{Child, Kind, Stage};
-    use weavr_session::{Layout, SplitDir, workspace_key};
+    use weavr_types::{Child, Kind, Stage};
+    use weavr_types::{Layout, SplitDir, workspace_key};
 
     use super::super::app::Workspace;
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};

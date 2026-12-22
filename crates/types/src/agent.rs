@@ -41,3 +41,34 @@ pub struct Child {
     /// What it was started for, or its command; `None` when only its number is known.
     pub name: Option<String>,
 }
+
+/// What an agent is doing, as lists and teammates see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentState {
+    Busy,
+    /// Waiting for its owner: a permission or confirmation prompt on its screen.
+    Blocked,
+    Idle,
+    Unknown,
+}
+
+impl From<Stage> for AgentState {
+    fn from(stage: Stage) -> AgentState {
+        match stage {
+            Stage::Waiting => AgentState::Blocked,
+            Stage::Idle => AgentState::Idle,
+            Stage::Thinking | Stage::Tool | Stage::Working => AgentState::Busy,
+        }
+    }
+}
+
+/// How an answer was produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerSource {
+    /// With the session's own conversation as context (a fork of it).
+    LiveSession,
+    /// A separate call in the session's folder, without the conversation.
+    SeparateCall,
+}

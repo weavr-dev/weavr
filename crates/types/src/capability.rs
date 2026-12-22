@@ -151,3 +151,15 @@ pub enum Scope {
     /// Every session on the owner's device.
     Device,
 }
+
+impl Scope {
+    /// Whether it reaches a session: `workspace` is the id its workspace is shared under, if
+    /// any, and `here` says that it runs on the device that made the grant.
+    pub fn reaches(&self, session: &str, workspace: Option<&str>, here: bool) -> bool {
+        match self {
+            Scope::Session(id) => id == session,
+            Scope::Workspace(id) => here && workspace == Some(id.as_str()),
+            Scope::Device => here,
+        }
+    }
+}

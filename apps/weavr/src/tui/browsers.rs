@@ -13,9 +13,9 @@ use super::marker::Marker;
 use super::overlay::{Action, Item, Overlay, Page, Panel, wrap};
 use super::theme::Theme;
 use crate::browsers::{Arrivals, lasted, shown};
-use crate::conversation::now_ms;
 use crate::ipc::{PairCode, PairState, RemoteConnected, RemoteStatus};
 use crate::output::iso8601_utc;
+use crate::output::now_ms;
 
 /// How long the interface says what cutting did.
 const NOTE: Duration = Duration::from_secs(20);
@@ -392,7 +392,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use weavr_session::{Layout, SessionId, SplitDir};
+    use weavr_types::{Layout, SessionId, SplitDir};
 
     use super::super::view::render;
     use super::*;
@@ -881,11 +881,11 @@ mod tests {
     }
 
     trait FocusedSplit {
-        fn focused_split(&mut self) -> weavr_session::PaneId;
+        fn focused_split(&mut self) -> weavr_types::PaneId;
     }
 
     impl FocusedSplit for Layout {
-        fn focused_split(&mut self) -> weavr_session::PaneId {
+        fn focused_split(&mut self) -> weavr_types::PaneId {
             let focus = self.active().unwrap().focus;
             self.split(focus, SplitDir::SideBySide).unwrap()
         }

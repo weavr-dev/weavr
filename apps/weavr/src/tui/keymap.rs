@@ -1,7 +1,7 @@
 //! Every command of the interface with its key after the prefix, in one table. The key parser,
 //! the command list and every place that shows a shortcut read it.
 
-use weavr_session::Direction;
+use weavr_types::Direction;
 
 use super::keys::TuiCommand;
 

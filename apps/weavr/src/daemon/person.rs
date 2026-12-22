@@ -72,6 +72,11 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TeamMembers { .. }
         | Request::TeamInvites { .. }
         | Request::TeamSessions
-        | Request::Grants => false,
+        | Request::Grants
+        | Request::SharesHere
+        | Request::Agents
+        | Request::AgentFeatures { .. }
+        | Request::AskAgent { .. }
+        | Request::AgentTools => false,
     }
 }

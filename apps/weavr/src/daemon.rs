@@ -1,6 +1,7 @@
 //! The local service: owns the sessions and answers surfaces over local IPC (D-1, §3.1).
 
 mod account;
+mod agents;
 mod person;
 mod streams;
 
@@ -102,6 +103,8 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             .context("serving the local endpoint")
     })?;
     let _ = std::fs::remove_file(&paths.daemon_file);
+    // An agent may still be working on a question; its run ends with this process.
+    runtime.shutdown_timeout(LEAVE_WITHIN);
     tracing::info!("local service stopped");
     Ok(())
 }
@@ -230,6 +233,9 @@ const TELLING_WAIT: Duration = Duration::from_secs(30);
 /// How often the shared sessions are looked at for a changed agent state.
 const SHARES_LOOK: Duration = Duration::from_secs(2);
 
+/// How long work that is not done yet may hold up the end of the service.
+const LEAVE_WITHIN: Duration = Duration::from_secs(2);
+
 /// Lets the reply to `StopDaemon` reach the client before the endpoint closes.
 const STOP_GRACE: Duration = Duration::from_millis(200);
 
@@ -279,9 +285,9 @@ struct SeenAgent {
 
 impl SeenAgent {
     /// Its state as teammates see it.
-    fn state(&self) -> crate::agents::AgentState {
+    fn state(&self) -> weavr_types::AgentState {
         self.stage
-            .map_or(crate::agents::AgentState::Unknown, Into::into)
+            .map_or(weavr_types::AgentState::Unknown, Into::into)
     }
 }
 
@@ -313,7 +319,7 @@ impl DaemonHandler {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         tasks.retain(|pid, _| seen.iter().any(|a| a.pid == *pid));
-        let home = crate::agents::home().unwrap_or_default();
+        let home = weavr_client::user_home().unwrap_or_default();
         let stages = seen.into_iter().map(|a| {
             // The record is read only while there is something in it to name.
             let children = a.background.map(|shown| {
@@ -321,7 +327,7 @@ impl DaemonHandler {
                     return shown.children;
                 }
                 let record = tasks.entry(a.pid).or_default();
-                shown.named_from(record.read(&home, a.pid, crate::output::iso8601_utc))
+                shown.named_from(record.read(&home, a.pid, weavr_types::iso8601_utc))
             });
             serde_json::json!({
                 "session_id": a.session.id,
@@ -478,7 +484,7 @@ fn to_relay(
         sender_device_id: None,
         sender_account_id: None,
         target_session_id: None,
-        sent_at: crate::output::iso8601_utc(crate::conversation::now_ms()),
+        sent_at: weavr_types::iso8601_utc(weavr_client::now_ms()),
         body: serde_json::to_value(body).unwrap_or_default(),
     }
 }
@@ -807,12 +813,18 @@ impl Handler for DaemonHandler {
             return self.person_request(request);
         }
         match request {
-            Request::MayAsk | Request::AskRemote { .. } if self.is_answering(caller) => {
+            Request::MayAsk | Request::AskRemote { .. } | Request::AskAgent { .. }
+                if self.is_answering(caller) =>
+            {
                 tracing::warn!("a question refused: its session is answering one");
                 Response::Error {
                     code: "answering_question".into(),
                 }
             }
+            Request::Agents
+            | Request::AgentFeatures { .. }
+            | Request::AskAgent { .. }
+            | Request::AgentTools => self.agents_request(request, caller),
             other => self.handle(other),
         }
     }
@@ -872,6 +884,9 @@ impl Handler for DaemonHandler {
             } => self.conversations.ask(&owner, &alias, &session_id, &text),
             Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
             Request::AgentStages => self.agent_stages(),
+            Request::SharesHere => Response::Shares {
+                shares: crate::grants::local_copy(&self.paths),
+            },
             Request::OpenQuestions => self.conversations.open_questions(),
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),

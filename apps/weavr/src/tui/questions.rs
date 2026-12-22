@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::layout::Rect;
 use serde_json::Value;
-use weavr_adapter::Stage;
+use weavr_types::Stage;
 
 use super::app::{App, Notice};
 use super::hits::{self, Target, width};
@@ -516,7 +516,7 @@ impl App {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use serde_json::json;
-    use weavr_session::{Layout, SessionId};
+    use weavr_types::{Layout, SessionId};
 
     use super::super::app::Effect;
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
