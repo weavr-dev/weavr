@@ -396,8 +396,9 @@ struct Service<'a> {
     asking_shares: bool,
 }
 
-/// How long the team window waits for the relay.
-const RELAY_WAIT: Duration = Duration::from_secs(20);
+/// How long the team window waits for the service: longer than that waits for the relay, which
+/// it may ask up to three times for one change.
+const RELAY_WAIT: Duration = weavr_client::RELAY_LIMIT.saturating_mul(4);
 
 /// News from work that runs beside the interface. Nothing that waits for the network runs in
 /// the event loop, so drawing and typing go on (W-10).

@@ -197,6 +197,10 @@ impl DaemonHandler {
         link: &Arc<crate::link::Link>,
         runtime: tokio::runtime::Handle,
     ) -> Arc<DaemonHandler> {
+        // Everything a session ever starts stays marked as coming from a session, even if its
+        // parent exits (review I-1, OQ-19). A session that cannot be marked does not run:
+        // unmarked, it could pass the gates (fails closed).
+        let registry = registry.marking(crate::platform::mark_session_process);
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -597,23 +601,6 @@ impl DaemonHandler {
     /// Starts a session, for this computer's surfaces and for its owner's browsers alike.
     fn start_session(&self, alias: Option<Alias>, spec: CommandSpec, size: TermSize) -> Response {
         let started = self.registry.start(alias, spec, size);
-        if let Ok(info) = &started {
-            // Everything the session ever starts stays marked as coming from a session, even if
-            // its parent exits (review I-1, OQ-19). A session that cannot be marked does not
-            // run: unmarked, it could pass the gates (fails closed).
-            let marked = self
-                .registry
-                .process(&info.id)
-                .and_then(|p| p.pid())
-                .is_some_and(crate::platform::mark_session_process);
-            if !marked {
-                tracing::warn!("a new session could not be marked; it is stopped");
-                let _ = self.registry.terminate(&info.id);
-                return Response::Error {
-                    code: "start_failed: the session could not be isolated".into(),
-                };
-            }
-        }
         // A shared workspace or computer has it at once, not at the link's next beat.
         if started.is_ok() && self.sharing() {
             self.publish();
@@ -708,8 +695,8 @@ impl DaemonHandler {
     /// Whether `caller` answers a teammate's question now: in the session that has it, or in the
     /// separate run this service started for it. That teammate is not to reach further with the
     /// owner's rights (`adapter-3` K-8).
-    fn is_answering(&self, caller: Caller) -> bool {
-        let (Some(pid), Ok(table)) = (caller.pid, crate::platform::processes()) else {
+    fn is_answering(&self, caller: &Caller) -> bool {
+        let (Some(pid), Ok(table)) = (caller.pid(), crate::platform::processes()) else {
             // Not to be told who asks: refused only while there is an answer it could be part of.
             return self.conversations.working();
         };
@@ -730,7 +717,7 @@ impl DaemonHandler {
             return true;
         }
         // From some session, but no longer below any: it could be that one.
-        !in_session && crate::platform::started_from_session(pid) != Some(false)
+        !in_session && caller.in_session() != Some(false)
     }
 
     /// The requests only a person may make ([`person::only`]); the caller was checked.
@@ -783,6 +770,12 @@ impl DaemonHandler {
                 self.publish();
                 reply
             }
+            Request::ReloadAccount => {
+                self.account_changed();
+                Response::Link {
+                    state: self.link.state(),
+                }
+            }
             Request::PersonCheck => Response::Json {
                 value: serde_json::Value::Null,
             },
@@ -806,7 +799,7 @@ impl DaemonHandler {
 impl Handler for DaemonHandler {
     fn handle_from(&self, request: Request, caller: Caller) -> Response {
         if person::only(&request) {
-            if let Err(code) = crate::grants::person_check(caller, &self.session_pids()) {
+            if let Err(code) = crate::grants::person_check(&caller, &self.session_pids()) {
                 tracing::warn!(code, "a person's request refused: not from a person");
                 return Response::Error { code: code.into() };
             }
@@ -814,7 +807,7 @@ impl Handler for DaemonHandler {
         }
         match request {
             Request::MayAsk | Request::AskRemote { .. } | Request::AskAgent { .. }
-                if self.is_answering(caller) =>
+                if self.is_answering(&caller) =>
             {
                 tracing::warn!("a question refused: its session is answering one");
                 Response::Error {
@@ -824,7 +817,7 @@ impl Handler for DaemonHandler {
             Request::Agents
             | Request::AgentFeatures { .. }
             | Request::AskAgent { .. }
-            | Request::AgentTools => self.agents_request(request, caller),
+            | Request::AgentTools => self.agents_request(request, &caller),
             other => self.handle(other),
         }
     }
@@ -860,12 +853,6 @@ impl Handler for DaemonHandler {
             Request::LinkStatus => Response::Link {
                 state: self.link.state(),
             },
-            Request::ReloadAccount => {
-                self.account_changed();
-                Response::Link {
-                    state: self.link.state(),
-                }
-            }
             Request::Shutdown { .. } => Response::Error {
                 code: "not_first_message".into(),
             },

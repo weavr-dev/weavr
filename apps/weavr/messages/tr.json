@@ -109,6 +109,7 @@
   "status.removed": "Bu bilgisayar hesaptan çıkarıldı; bağlı değil. Yerel kullanım sürüyor; yeniden bağlanmak için weavr login çalıştır.",
   "error.login_needed": "Bu iş hesap ister ve bu bilgisayarda giriş yapılmadı. weavr login --server <adres> çalıştır; yerel kullanım hesap istemez.",
   "error.device_removed": "Bu bilgisayar artık hesapta değil (çıkarıldı ya da çıkış yapıldı). Yeniden bağlanmak için weavr login çalıştır.",
+  "error.server_unanswered": "Sunucu zamanında yanıt vermedi. Değişiklik yine de yapılmış olabilir: yeniden denemeden önce kontrol et.",
   "error.server_unreachable": "{server} adresine ulaşılamadı: {detail}. Adresi ve bu ağda HTTPS ile WebSocket trafiğine izin verildiğini kontrol et.",
   "error.login_expired": "Giriş kodu onaylanmadan süresi doldu. weavr login komutunu yeniden çalıştır.",
   "error.login_failed": "Giriş tamamlanmadı ({reason}). weavr login komutunu yeniden çalıştır.",

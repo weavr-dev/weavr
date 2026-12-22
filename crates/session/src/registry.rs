@@ -39,6 +39,8 @@ pub enum SessionError {
 #[derive(Clone)]
 pub struct SessionRegistry {
     inner: Arc<Inner>,
+    /// Hears the id of each new process at once.
+    mark: fn(u32) -> bool,
 }
 
 struct Inner {
@@ -114,7 +116,16 @@ impl SessionRegistry {
                 sessions: Mutex::new(Vec::new()),
                 events,
             }),
+            mark: |_| true,
         }
+    }
+
+    /// The same sessions, where `mark` marks each new process for the system as a session's.
+    /// It is called as part of starting the process, before the session is written down or
+    /// known to anyone. A process it answers `false` for is stopped and no session begins.
+    #[must_use]
+    pub fn marking(self, mark: fn(u32) -> bool) -> SessionRegistry {
+        SessionRegistry { mark, ..self }
     }
 
     pub fn start(
@@ -137,7 +148,7 @@ impl SessionRegistry {
             let taken = |name: &str| running.clone().any(|s| s.alias.as_str() == name);
             Alias::of_program(spec.program.as_deref()).free(taken)
         });
-        let process = Arc::new(PtyProcess::spawn(&spec, size)?);
+        let process = Arc::new(PtyProcess::spawn_marked(&spec, size, self.mark)?);
         let info = SessionInfo {
             id: id.clone(),
             alias,

@@ -39,6 +39,9 @@ pub enum PtyError {
     Open(String),
     #[error("could not start the program: {0}")]
     Spawn(String),
+    /// See [`SessionRegistry::marking`](crate::SessionRegistry::marking).
+    #[error("the session could not be isolated")]
+    NotMarked,
     #[error("pseudo terminal input/output failed: {0}")]
     Io(String),
 }
@@ -87,6 +90,16 @@ fn pty_size(size: TermSize) -> PtySize {
 
 impl PtyProcess {
     pub fn spawn(spec: &CommandSpec, size: TermSize) -> Result<PtyProcess, PtyError> {
+        PtyProcess::spawn_marked(spec, size, |_| true)
+    }
+
+    /// Like `spawn`; `mark` hears the process id before anything else is done with the process,
+    /// and one it answers `false` for is stopped.
+    pub fn spawn_marked(
+        spec: &CommandSpec,
+        size: TermSize,
+        mark: impl FnOnce(u32) -> bool,
+    ) -> Result<PtyProcess, PtyError> {
         crate::console::enable_ctrl_c_for_children();
         let pair = native_pty_system()
             .openpty(pty_size(size))
@@ -106,8 +119,13 @@ impl PtyProcess {
             .slave
             .spawn_command(command)
             .map_err(|e| PtyError::Spawn(e.to_string()))?;
-        drop(pair.slave);
         let pid = child.process_id();
+        if !pid.is_some_and(mark) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(PtyError::NotMarked);
+        }
+        drop(pair.slave);
         let reader = pair
             .master
             .try_clone_reader()

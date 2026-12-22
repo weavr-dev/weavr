@@ -120,7 +120,14 @@ impl DaemonHandler {
         Ok(())
     }
 
+    /// One at a time, so that of two logins confirmed together the second finds the first.
     async fn login_step(&self, login: &str) -> Reply {
+        let _alone = self.logins.alone().await;
+        // Before the relay is asked: once it has said yes, this computer is a device there.
+        let works = |a: Account| credentials::credential(&a).is_some();
+        if self.logins.waits(login) && account::load(&self.paths).is_some_and(works) {
+            return Err(refusal("already_logged_in"));
+        }
         let (account, credential) = match self.logins.step(login).await {
             Step::Reply(reply) => return Ok(reply),
             Step::Done(account, credential) => (account, credential),

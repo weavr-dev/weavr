@@ -15,21 +15,80 @@ pub(crate) fn pipe_client_pid(pipe: std::os::windows::io::RawHandle) -> Option<u
     (ok != 0 && pid != 0).then_some(pid)
 }
 
+/// ADR-0010 · OQ-19: the process at the other end of a connection, looked at when it connects and
+/// held for as long as the connection lasts: a process id alone could come to mean another
+/// program meanwhile.
+pub(crate) struct ClientProcess {
+    pid: u32,
+    /// While it is open, Windows gives the id to no other process.
+    #[cfg(windows)]
+    handle: std::os::windows::io::OwnedHandle,
+    /// What was known when it connected.
+    #[cfg(not(windows))]
+    from_session: Option<bool>,
+}
+
+impl ClientProcess {
+    /// `None` if the process cannot be looked at, or is gone already.
+    pub(crate) fn open(pid: u32) -> Option<ClientProcess> {
+        #[cfg(windows)]
+        let opened = ClientProcess {
+            pid,
+            handle: session_job::open_client(pid)?,
+        };
+        #[cfg(not(windows))]
+        let opened = ClientProcess {
+            pid,
+            from_session: marked(pid),
+        };
+        Some(opened)
+    }
+
+    pub(crate) fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Whether it was started from one of this service's sessions, as far as the system knows;
+    /// `None` when that cannot be told, as of a process that ended.
+    #[cfg(windows)]
+    pub(crate) fn in_session(&self) -> Option<bool> {
+        match session_job::contains(&self.handle)? {
+            true => Some(true),
+            false => session_job::runs(&self.handle).then_some(false),
+        }
+    }
+
+    /// As above, by the mark every session's environment carries: it survives `setsid`, `nohup`
+    /// and a parent that exits, which the process tree does not. It counts if it was there when
+    /// the process connected or is there now. A program that clears its environment on purpose
+    /// and leaves the tree is still missed; there is no session job here.
+    #[cfg(not(windows))]
+    pub(crate) fn in_session(&self) -> Option<bool> {
+        match (self.from_session, marked(self.pid)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        }
+    }
+}
+
 /// ADR-0010 · review I-1: every session process goes into one job of this service. Windows keeps
 /// a process's children in its job whatever happens to their parents, so a program started from
 /// a session stays recognisable even after the shell between them exits.
 #[cfg(windows)]
 mod session_job {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, WaitForSingleObject,
     };
 
     /// The job's handle as an integer, so it can live in a static; 0 when it could not be made.
@@ -69,10 +128,16 @@ mod session_job {
     }
 
     #[allow(unsafe_code)]
-    fn open(pid: u32, access: u32) -> Option<HANDLE> {
+    fn open(pid: u32, access: u32) -> Option<OwnedHandle> {
         // SAFETY: opening a process by id has no preconditions; a null handle means failure.
         let handle = unsafe { OpenProcess(access, 0, pid) };
-        (!handle.is_null()).then_some(handle)
+        // SAFETY: a handle just opened, and owned by nobody else.
+        (!handle.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    /// Enough to ask about the process, not to do anything to it.
+    pub fn open_client(pid: u32) -> Option<OwnedHandle> {
+        open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE)
     }
 
     #[allow(unsafe_code)]
@@ -81,24 +146,25 @@ mod session_job {
         else {
             return false;
         };
-        // SAFETY: both handles are valid and owned here; the process handle is closed after.
-        unsafe {
-            let ok = AssignProcessToJobObject(job, process) != 0;
-            CloseHandle(process);
-            ok
-        }
+        // SAFETY: both handles are valid; the job lives as long as this process and `process`
+        // until the end of this function.
+        unsafe { AssignProcessToJobObject(job, process.as_raw_handle()) != 0 }
     }
 
     #[allow(unsafe_code)]
-    pub fn contains(pid: u32) -> Option<bool> {
+    pub fn contains(process: &OwnedHandle) -> Option<bool> {
         let job = job()?;
-        let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
         let mut inside = 0;
-        // SAFETY: valid handles owned here; `inside` is written by the call.
-        let ok = unsafe { IsProcessInJob(process, job, &raw mut inside) };
-        // SAFETY: the process handle was opened above and is not used after this.
-        unsafe { CloseHandle(process) };
+        // SAFETY: both handles are valid for the call; `inside` is written by it.
+        let ok = unsafe { IsProcessInJob(process.as_raw_handle(), job, &raw mut inside) };
         (ok != 0).then_some(inside != 0)
+    }
+
+    /// Whether the process has not ended. Its exit code would not tell: any may be chosen.
+    #[allow(unsafe_code)]
+    pub fn runs(process: &OwnedHandle) -> bool {
+        // SAFETY: a valid handle opened with the right to wait; no time is spent waiting.
+        unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT }
     }
 }
 
@@ -158,25 +224,17 @@ pub(crate) fn mark_session_process(pid: u32) -> bool {
     }
 }
 
-/// Whether `pid` was started from one of this service's sessions, as far as the system knows;
-/// `None` when it cannot tell.
-///
-/// Outside Windows it is the mark every session's environment carries: it survives `setsid`,
-/// `nohup` and a parent that exits, which the process tree does not. A program that clears its
-/// environment on purpose and leaves the tree is still missed; there is no session job here.
-pub(crate) fn started_from_session(pid: u32) -> Option<bool> {
-    #[cfg(windows)]
-    return session_job::contains(pid);
-    #[cfg(not(windows))]
-    {
-        let mark = format!("{}=1", weavr_session::SESSION_MARKER_ENV);
-        let environment = environment_of(pid)?;
-        Some(
-            environment
-                .split(|b| *b == 0 || b.is_ascii_whitespace())
-                .any(|entry| entry == mark.as_bytes()),
-        )
-    }
+/// Whether `pid` carries the mark of a session in the environment it was started with; `None`
+/// when that cannot be read, or is empty as that of a process that ended.
+#[cfg(not(windows))]
+fn marked(pid: u32) -> Option<bool> {
+    let mark = format!("{}=1", weavr_session::SESSION_MARKER_ENV);
+    let environment = environment_of(pid).filter(|e| !e.is_empty())?;
+    Some(
+        environment
+            .split(|b| *b == 0 || b.is_ascii_whitespace())
+            .any(|entry| entry == mark.as_bytes()),
+    )
 }
 
 /// The environment `pid` was started with; entries end with a zero byte.

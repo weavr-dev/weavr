@@ -109,6 +109,7 @@
   "status.removed": "This computer was removed from the account; it is not connected. Local use goes on; run weavr login to connect again.",
   "error.login_needed": "This needs an account, and this computer is not logged in. Run weavr login --server <address>; local use needs no account.",
   "error.device_removed": "This computer is no longer in the account (it was removed or logged out). Run weavr login to connect again.",
+  "error.server_unanswered": "The server did not answer in time. The change may have been made all the same: look before you try again.",
   "error.server_unreachable": "Could not reach {server}: {detail}. Check the address and that HTTPS and WebSocket traffic is allowed on this network.",
   "error.login_expired": "The login code expired before it was confirmed. Run weavr login again.",
   "error.login_failed": "The login was not completed ({reason}). Run weavr login again.",

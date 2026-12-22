@@ -37,6 +37,11 @@ pub fn log_in(paths: &StatePaths, account: &Account, credential: &str) -> io::Re
     save(paths, account)
 }
 
+/// Whether `now` is the login that `account` is of.
+fn same(now: &Account, account: &Account) -> bool {
+    now.server == account.server && now.device_id == account.device_id
+}
+
 /// Changes what is kept of `account`, unless this computer has another one by now.
 pub fn change(
     paths: &StatePaths,
@@ -44,19 +49,25 @@ pub fn change(
     change: impl FnOnce(&mut Account),
 ) -> io::Result<()> {
     let _alone = alone();
-    let same = |now: &Account| now.server == account.server && now.device_id == account.device_id;
-    let Some(mut now) = load(paths).filter(same) else {
+    let Some(mut now) = load(paths).filter(|now| same(now, account)) else {
         return Err(io::Error::other("this computer left the account"));
     };
     change(&mut now);
     save(paths, &now)
 }
 
-/// Leaves the account: its credential and all that was kept for it go.
+/// Leaves the account: its credential and all that was kept for it go. If this computer has
+/// another one by now, that one stays.
 pub fn log_out(paths: &StatePaths, account: &Account) {
+    log_out_in(paths, account, test_store());
+}
+
+fn log_out_in(paths: &StatePaths, account: &Account, test: Option<PathBuf>) {
     let _alone = alone();
-    delete_credential(account);
-    forget_in(paths, test_store());
+    if load(paths).is_some_and(|now| same(&now, account)) {
+        let _ = Slot::credential(account, test.clone()).delete();
+        forget_in(paths, test);
+    }
 }
 
 /// Drops what this computer kept for the account: grants, paired browsers and this computer's
@@ -247,6 +258,21 @@ mod tests {
         };
         assert_eq!(credential, "https://weavr.example.org|dev_1");
         assert_eq!(key, "https://weavr.example.org|dev_1|remote");
+    }
+
+    #[test]
+    fn leaving_an_earlier_login_keeps_the_one_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(&dir.path().join("weavr"));
+        let test = dir.path().join("credential.test");
+        std::fs::write(&test, "device credential").unwrap();
+        let mut later = account();
+        later.device_id = "dev_2".into();
+        save(&paths, &later).unwrap();
+        log_out_in(&paths, &account(), Some(test.clone()));
+        assert!(test.exists() && load(&paths).is_some());
+        log_out_in(&paths, &later, Some(test.clone()));
+        assert!(!test.exists() && load(&paths).is_none());
     }
 
     #[test]

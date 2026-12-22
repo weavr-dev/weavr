@@ -12,6 +12,7 @@ use tokio::sync::broadcast::error::RecvError;
 use weavr_session::{Change, IdSource, Owner, ProcessStatus, PtyProcess, RandomIds, TermSize};
 
 use crate::paths::StatePaths;
+use crate::platform::ClientProcess;
 use crate::sizes::{Seat, SizeHub};
 pub use weavr_client::{
     AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader, AttachWriter, Attached,
@@ -21,10 +22,25 @@ pub use weavr_client::{
     read_control, send_control, shutdown,
 };
 
-/// Who is at the other end of a connection, as the operating system tells it.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Caller {
-    pub pid: Option<u32>,
+/// Who is at the other end of a connection, as the operating system tells it; the default is
+/// one that cannot be told.
+#[derive(Clone, Default)]
+pub struct Caller(Option<Arc<ClientProcess>>);
+
+impl Caller {
+    /// Looks at the process now; from here on it is that process, not whatever has its id.
+    pub(crate) fn of(pid: Option<u32>) -> Caller {
+        Caller(pid.and_then(ClientProcess::open).map(Arc::new))
+    }
+
+    pub(crate) fn pid(&self) -> Option<u32> {
+        self.0.as_ref().map(|p| p.pid())
+    }
+
+    /// Whether it was started from one of the service's sessions; `None` when nobody can tell.
+    pub(crate) fn in_session(&self) -> Option<bool> {
+        self.0.as_ref()?.in_session()
+    }
 }
 
 /// A session as surfaces see it, without its process id.
@@ -124,7 +140,7 @@ pub(crate) async fn serve_with<A: AcceptConnection>(
         tokio::select! {
             accepted = acceptor.accept() => match accepted {
                 Ok(stream) => {
-                    let caller = Caller { pid: transport::client_pid(&stream) };
+                    let caller = Caller::of(transport::client_pid(&stream));
                     tokio::spawn(handle_connection(stream, caller, Arc::clone(&daemon), Arc::clone(&handler)));
                 }
                 // One bad connection must never end the service and its sessions (I3).
@@ -256,6 +272,7 @@ async fn handle_connection<S>(
             Err(_) => return,
         };
         let request_handler = Arc::clone(&handler);
+        let caller = caller.clone();
         let response = run_blocking(move || request_handler.handle_from(request, caller))
             .await
             .unwrap_or(Response::Error {

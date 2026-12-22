@@ -69,3 +69,7 @@ pub use messages::{
 };
 pub use paths::StatePaths;
 pub use start::connect_or_start;
+
+/// How long the service lets the relay take over one call. A surface that stops waiting for the
+/// service waits longer than that, to hear what came of it.
+pub const RELAY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);

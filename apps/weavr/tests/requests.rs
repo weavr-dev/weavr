@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use support::*;
-use weavr_cli::ipc::{self, Asker, Connection, Request, Response};
+use weavr_cli::ipc::{self, Asker, Connection, RelayError, Request, Response};
 use weavr_cli::paths::StatePaths;
 
 async fn connected(home: &Path) -> Connection {
@@ -82,6 +82,7 @@ fn changes() -> Vec<Request> {
         Request::RevokeSession {
             target: text("ses_1"),
         },
+        Request::ReloadAccount,
     ]
 }
 
@@ -148,6 +149,78 @@ fn a_program_in_a_session_changes_nothing_over_the_pipe() {
     }
 }
 
+/// Not a test of its own: opens a connection, hands it to a second program and ends.
+#[tokio::test]
+#[ignore = "run by the test below"]
+#[allow(clippy::zombie_processes)]
+async fn hands_its_connection_on() {
+    let home = std::env::var_os("WEAVR_HOME").unwrap();
+    let text = std::fs::read(Path::new(&home).join("daemon.json")).unwrap();
+    let daemon: ipc::DaemonFile = serde_json::from_slice(&text).unwrap();
+    let open = || {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).open(&daemon.endpoint)
+    };
+    let pipe = open().unwrap();
+    let mut mine = tokio::fs::File::from_std(pipe.try_clone().unwrap());
+    let hello = Request::Hello {
+        protocol: ipc::PROTOCOL,
+        client_version: String::new(),
+        cookie: daemon.cookie,
+    };
+    ipc::send_control(&mut mine, &hello).await.unwrap();
+    let welcome: Response = ipc::read_control(&mut mine).await.unwrap();
+    assert!(matches!(welcome, Response::Welcome { .. }), "{welcome:?}");
+    std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["goes_on_with_a_connection", "--exact", "--ignored"])
+        .stdin(pipe)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+}
+
+/// Not a test of its own: asks over the connection it was given, once the program that opened
+/// it has ended, and writes down the answer.
+#[tokio::test]
+#[ignore = "run by the test below"]
+async fn goes_on_with_a_connection() {
+    use std::os::windows::io::AsHandle;
+    let home = std::env::var_os("WEAVR_HOME").unwrap();
+    let home = Path::new(&home);
+    assert!(wait_until(Duration::from_secs(30), || home
+        .join("ended")
+        .exists()));
+    let given = std::io::stdin().as_handle().try_clone_to_owned().unwrap();
+    let mut pipe = tokio::fs::File::from_std(given.into());
+    ipc::send_control(&mut pipe, &Request::PersonCheck)
+        .await
+        .unwrap();
+    let reply: Response = ipc::read_control(&mut pipe).await.unwrap();
+    std::fs::write(home.join("said.part"), format!("{reply:?}")).unwrap();
+    std::fs::rename(home.join("said.part"), home.join("said.txt")).unwrap();
+}
+
+/// The check is about the program that connected; when it is gone, nobody can be told.
+#[test]
+fn a_connection_whose_program_ended_is_no_persons() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    // Kept until the end of the test: its process id stays its own.
+    let mut first = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["hands_its_connection_on", "--exact", "--ignored"])
+        .env("WEAVR_HOME", home.path())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(first.wait().unwrap().success());
+    std::fs::write(home.path().join("ended"), "").unwrap();
+    let file = home.path().join("said.txt");
+    assert!(wait_until(Duration::from_secs(60), || file.exists()));
+    let said = std::fs::read_to_string(&file).unwrap();
+    assert!(said.contains("caller_unverified"), "{said}");
+}
+
 #[tokio::test]
 async fn without_an_account_every_request_says_so_and_nothing_is_written() {
     let home = TestHome::new();
@@ -157,6 +230,8 @@ async fn without_an_account_every_request_says_so_and_nothing_is_written() {
         let expected = match &request {
             // The relay named there does not answer; no login waits.
             Request::LoginStart { .. } => continue,
+            // It has no answer of its own: the link is as it was.
+            Request::ReloadAccount => continue,
             Request::LoginWait { .. } => "login_expired",
             _ => "not_logged_in",
         };
@@ -180,6 +255,10 @@ async fn a_login_over_the_pipe_never_shows_the_credential() {
         name: "Masaustu".into(),
         dev: Some("elif".into()),
         replace_removed: false,
+    };
+    // Two surfaces start one at the same time; the first to be confirmed counts.
+    let Response::LoginStarted { login: second, .. } = conn.call(start()).await.unwrap() else {
+        panic!("a second login may wait");
     };
     let mut told = Vec::new();
     let started = conn.call(start()).await.unwrap();
@@ -209,6 +288,11 @@ async fn a_login_over_the_pipe_never_shows_the_credential() {
     assert!(!stored.is_empty());
     assert!(told.iter().all(|t| !t.contains(&stored)));
 
+    let late = conn.call(Request::LoginWait { login: second }).await;
+    assert_eq!(code(&late.unwrap()), "already_logged_in");
+    let kept = std::fs::read_to_string(home.path().join("credential.test")).unwrap();
+    assert!(kept == stored, "the account that works stays");
+
     // A login that is over is over, and one that works is not replaced.
     let again = conn.call(Request::LoginWait { login }).await.unwrap();
     assert_eq!(code(&again), "login_expired");
@@ -225,6 +309,45 @@ async fn a_login_over_the_pipe_never_shows_the_credential() {
         "{started:?}"
     );
     assert!(!home.path().join("account.json").exists());
+}
+
+/// "Could not reach the server" would be wrong about a change that may have been made there.
+#[tokio::test]
+async fn a_change_the_relay_does_not_answer_may_have_been_made() {
+    // Takes the request and says nothing.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let home = TestHome::new();
+    std::fs::write(home.path().join("credential.test"), "synthetic").unwrap();
+    let account = serde_json::json!({
+        "server": format!("http://127.0.0.1:{port}"), "account_id": "acc_1", "login": "elif",
+        "device_id": "dev_1", "device_name": "Masaustu", "team": null,
+    });
+    std::fs::write(home.path().join("account.json"), account.to_string()).unwrap();
+    ok(&home, &["sessions"]);
+    let (mut one, mut two) = (connected(home.path()).await, connected(home.path()).await);
+    let invite = || Request::TeamInvite {
+        team: "team_1".into(),
+        login: None,
+        expires_in_secs: None,
+    };
+    let (change, look) = tokio::join!(one.call(invite()), two.call(Request::Teams));
+    let refused = |error| Response::RelayRefused { error };
+    let unanswered = RelayError::Failed(504, "unanswered".into());
+    assert_eq!(change.unwrap(), refused(unanswered));
+    let never_left = |reply: Response| {
+        let there = matches!(
+            &reply,
+            Response::RelayRefused {
+                error: RelayError::Unreachable(_)
+            }
+        );
+        assert!(there, "{reply:?}");
+    };
+    never_left(look.unwrap());
+    // Nobody listens there any more.
+    drop(silent);
+    never_left(one.call(invite()).await.unwrap());
 }
 
 /// Agents are asked through the service too, by whoever speaks to it.

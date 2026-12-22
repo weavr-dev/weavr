@@ -19,7 +19,7 @@ fn error(code: &str) -> Response {
 }
 
 impl DaemonHandler {
-    pub(super) fn agents_request(&self, request: Request, caller: Caller) -> Response {
+    pub(super) fn agents_request(&self, request: Request, caller: &Caller) -> Response {
         let reply = match request {
             Request::Agents => self
                 .agents(caller)
@@ -61,8 +61,8 @@ impl DaemonHandler {
         reply.unwrap_or_else(|refused| refused)
     }
 
-    fn agents(&self, caller: Caller) -> Result<Vec<AgentView>, Response> {
-        let mut agents = own_agents::list(&self.registry, caller.pid).map_err(|e| {
+    fn agents(&self, caller: &Caller) -> Result<Vec<AgentView>, Response> {
+        let mut agents = own_agents::list(&self.registry, caller.pid()).map_err(|e| {
             tracing::warn!(error = %e, "the processes could not be read");
             error("processes_unreadable")
         })?;
@@ -74,7 +74,7 @@ impl DaemonHandler {
         Ok(agents)
     }
 
-    fn agent_in(&self, target: &str, caller: Caller) -> Result<AgentView, Response> {
+    fn agent_in(&self, target: &str, caller: &Caller) -> Result<AgentView, Response> {
         let id = self.target(target)?.id.to_string();
         let agents = self.agents(caller)?;
         let found = agents.into_iter().find(|a| a.session.id == id);

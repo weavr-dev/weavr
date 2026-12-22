@@ -17,13 +17,13 @@ use weavr_client::grants_file;
 pub use weavr_client::{Held, held_grants as local_copy};
 
 /// Why the caller may not change grants or pass gates.
-pub fn person_check(caller: Caller, session_pids: &[u32]) -> Result<(), &'static str> {
-    let Some(pid) = caller.pid else {
+pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'static str> {
+    let Some(pid) = caller.pid() else {
         return Err("caller_unverified");
     };
     // The session job (or, outside Windows, the sessions' environment mark) catches what the
     // process tree cannot: a program whose parent already exited (review I-1).
-    match crate::platform::started_from_session(pid) {
+    match caller.in_session() {
         Some(true) => return Err("refused_from_session"),
         Some(false) => {}
         // The caller waits for the reply, so its record can always be read; not being able to
@@ -31,7 +31,9 @@ pub fn person_check(caller: Caller, session_pids: &[u32]) -> Result<(), &'static
         None => return Err("caller_unverified"),
     }
     let table = crate::platform::processes().map_err(|_| "caller_unverified")?;
-    if descends_from(&table, pid, session_pids) {
+    // What the service itself started is no person either: the run that answers a question.
+    let ours = [std::process::id()];
+    if descends_from(&table, pid, session_pids) || descends_from(&table, pid, &ours) {
         Err("refused_from_session")
     } else {
         Ok(())
@@ -375,9 +377,30 @@ mod tests {
     #[test]
     fn without_a_known_caller_nothing_is_allowed() {
         assert_eq!(
-            person_check(Caller { pid: None }, &[]),
+            person_check(&Caller::default(), &[]),
             Err("caller_unverified")
         );
+    }
+
+    /// As a run that answers a question is: below the service, in no session.
+    #[test]
+    fn what_the_service_started_is_no_person() {
+        let (program, args) = if cfg!(windows) {
+            ("cmd.exe", ["/d", "/c", "pause"])
+        } else {
+            ("sh", ["-c", "read line", ""])
+        };
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let caller = Caller::of(Some(child.id()));
+        assert_eq!(person_check(&caller, &[]), Err("refused_from_session"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(person_check(&caller, &[]), Err("caller_unverified"));
     }
 
     fn new_grant(scope: Scope, length: Length) -> NewGrant {

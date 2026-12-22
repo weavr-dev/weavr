@@ -22,6 +22,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::LoginStart { .. }
         | Request::LoginWait { .. }
         | Request::Logout
+        | Request::ReloadAccount
         | Request::DeviceRename { .. }
         | Request::DeviceRemove { .. }
         | Request::TeamCreate { .. }
@@ -36,7 +37,6 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TeamRename { .. }
         | Request::TeamDelete { .. } => true,
         Request::LinkStatus
-        | Request::ReloadAccount
         | Request::Shutdown { .. }
         | Request::Hello { .. }
         | Request::ListSessions

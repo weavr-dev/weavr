@@ -911,6 +911,9 @@ pub(crate) fn remote_failure(m: &Messages, server: &str, e: RemoteError) -> Fail
                 &[("server", server), ("detail", &detail)],
             ),
         ),
+        RemoteError::Failed(_, code) if code == "unanswered" => {
+            failure(EXIT_UNREACHABLE, m.get("error.server_unanswered"))
+        }
         RemoteError::Failed(status, code) => unexpected(m, format!("{status} {code}")),
     }
 }

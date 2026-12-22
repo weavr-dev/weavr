@@ -412,8 +412,8 @@ mod tests {
         let id = local.start(&listed[0].path, SIZE).unwrap();
         assert!(service.state().sessions.iter().any(|s| s.id == id));
         // Marked like every other session: what runs in it cannot change this feature.
-        let pid = local.process(&id).unwrap().pid().unwrap();
-        assert_eq!(crate::platform::started_from_session(pid), Some(true));
+        let caller = crate::ipc::Caller::of(local.process(&id).unwrap().pid());
+        assert_eq!(caller.in_session(), Some(true));
     }
 
     /// A caller that cannot be told is refused only while there is a question to answer; the
@@ -423,7 +423,7 @@ mod tests {
         use crate::ipc::{Caller, Handler, Request};
         let service = service();
         let asked = || {
-            let unknown = Caller { pid: None };
+            let unknown = Caller::default();
             service.handler.handle_from(Request::MayAsk, unknown)
         };
         assert!(matches!(asked(), Response::Json { .. }), "{:?}", asked());
@@ -440,12 +440,12 @@ mod tests {
         let more = [Request::RemoteSet { on: true }, Request::RemotePair];
         for request in more {
             let refused = |caller| service.handler.handle_from(request.clone(), caller);
-            assert_eq!(refused(Caller { pid }), error("refused_from_session"));
-            assert_eq!(refused(Caller { pid: None }), error("caller_unverified"));
+            assert_eq!(refused(Caller::of(pid)), error("refused_from_session"));
+            assert_eq!(refused(Caller::default()), error("caller_unverified"));
             let unchecked = service.handler.handle(request.clone());
             assert_eq!(unchecked, error("caller_unverified"));
         }
-        let less = |request| service.handler.handle_from(request, Caller { pid });
+        let less = |request| service.handler.handle_from(request, Caller::of(pid));
         let off = less(Request::RemoteSet { on: false });
         assert!(matches!(
             off,
@@ -456,7 +456,7 @@ mod tests {
         // Looking is free.
         let look = Request::RemoteStatus {};
         assert!(matches!(less(look.clone()), Response::Remote(_)));
-        let unknown = service.handler.handle_from(look, Caller { pid: None });
+        let unknown = service.handler.handle_from(look, Caller::default());
         assert!(matches!(unknown, Response::Remote(_)));
     }
 

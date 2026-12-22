@@ -79,6 +79,7 @@ pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Fa
         "server:unsupported" => (EXIT_USAGE, "error.grant_server_old"),
         "earlier_grant_kept" => (EXIT_UNREACHABLE, "error.grant_earlier_kept"),
         "server:unreachable" => (EXIT_UNREACHABLE, "error.grant_unreachable"),
+        "server:unanswered" => (EXIT_UNREACHABLE, "error.server_unanswered"),
         "server:invalid_request" => (EXIT_USAGE, "error.grant_invalid"),
         _ => return unexpected(m, code),
     };

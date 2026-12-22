@@ -41,11 +41,17 @@ pub enum Step {
 #[derive(Default)]
 pub struct Logins {
     waiting: Mutex<HashMap<String, Waiting>>,
+    finishing: tokio::sync::Mutex<()>,
 }
 
 impl Logins {
     fn waiting(&self) -> MutexGuard<'_, HashMap<String, Waiting>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Held from the question to the relay until its answer is stored.
+    pub async fn alone(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.finishing.lock().await
     }
 
     fn keep(&self, login: String, one: Waiting) {
@@ -93,6 +99,11 @@ impl Logins {
             user_code: start.user_code,
             verification_uri: start.verification_uri,
         }
+    }
+
+    /// Whether `login` still waits for its person.
+    pub fn waits(&self, login: &str) -> bool {
+        self.waiting().contains_key(login)
     }
 
     /// Asks the relay once whether the person confirmed `login`.

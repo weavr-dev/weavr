@@ -65,6 +65,33 @@ fn exit_without_client_is_recorded() {
     assert_eq!(stored, vec![ended]);
 }
 
+/// A session whose process could not be marked never begins, and leaves nothing behind.
+#[test]
+fn a_process_is_marked_before_its_session_is_written_down() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static PID: AtomicU32 = AtomicU32::new(0);
+    fn refuse(pid: u32) -> bool {
+        PID.store(pid, Ordering::SeqCst);
+        false
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i").marking(refuse);
+    let mut events = reg.events();
+    let refused = reg.start(None, cmd_shell(), size80x24()).unwrap_err();
+    assert_eq!(refused.to_string(), "the session could not be isolated");
+    assert!(reg.list().is_empty() && events.try_recv().is_err());
+    let store = Store::open(&dir.path().join("weavr.db")).unwrap();
+    assert!(store.load_instance("i").unwrap().is_empty());
+
+    let pid = PID.load(Ordering::SeqCst);
+    let listed = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    assert!(pid != 0 && !listed.contains("cmd.exe"), "{listed}");
+}
+
 #[test]
 fn default_alias_is_program_name() {
     let dir = tempfile::tempdir().unwrap();

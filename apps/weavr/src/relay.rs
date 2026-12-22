@@ -6,11 +6,12 @@ use serde::Deserialize;
 pub use reqwest::Method;
 use serde_json::{Value, json};
 
+use weavr_client::RELAY_LIMIT;
+
 use crate::ipc::RelayError;
 
-/// How long the relay may take over one call. A surface would otherwise wait for ever, and hold
-/// one of the service's threads.
-const LONGEST: std::time::Duration = std::time::Duration::from_secs(60);
+/// The relay did not say what came of a change: it may have been made.
+const UNANSWERED: (u16, &str) = (504, "unanswered");
 
 #[derive(Debug, Deserialize)]
 pub struct LoginStart {
@@ -30,16 +31,26 @@ impl Relay {
     pub fn new(server: &str) -> Relay {
         Relay {
             base: server.trim_end_matches('/').to_owned(),
-            http: reqwest::Client::new(),
+            // Shorter than the whole call: what never got through was not done either.
+            http: reqwest::Client::builder()
+                .connect_timeout(RELAY_LIMIT / 2)
+                .build()
+                .unwrap_or_default(),
         }
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, RelayError> {
-        let reply = request
-            .timeout(LONGEST)
-            .send()
-            .await
-            .map_err(|e| RelayError::Unreachable(e.to_string()))?;
+        let request = request.timeout(RELAY_LIMIT).build();
+        let request = request.map_err(|e| RelayError::Unreachable(e.to_string()))?;
+        let reads = request.method() == Method::GET;
+        let failed = |e: reqwest::Error| {
+            if reads || e.is_connect() {
+                RelayError::Unreachable(e.to_string())
+            } else {
+                RelayError::Failed(UNANSWERED.0, UNANSWERED.1.into())
+            }
+        };
+        let reply = self.http.execute(request).await.map_err(failed)?;
         let status = reply.status().as_u16();
         if status == 401 {
             return Err(RelayError::Unauthorized);
@@ -47,7 +58,10 @@ impl Relay {
         let body: Value = if status == 204 {
             Value::Null
         } else {
-            reply.json().await.unwrap_or(Value::Null)
+            match reply.json().await {
+                Err(e) if e.is_timeout() => return Err(failed(e)),
+                body => body.unwrap_or(Value::Null),
+            }
         };
         if (200..300).contains(&status) {
             Ok(body)
