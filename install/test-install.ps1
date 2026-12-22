@@ -1,6 +1,6 @@
-# Tests site/install.ps1 the way people run it ("irm ... | iex") against a local web server.
+# Tests install/install.ps1 the way people run it ("irm ... | iex") against a local web server.
 # Never touches the user's PATH or %LOCALAPPDATA%: everything happens in a temporary folder.
-#   powershell -NoProfile -File site\test-install.ps1 -Exe target\release\weavr.exe
+#   powershell -NoProfile -File install\test-install.ps1 -Exe target\release\weavr.exe
 # Needs Python (for its built-in web server). Uses .NET for zips and hashes, like the
 # installer, so it also works when PowerShell 7 starts Windows PowerShell 5.1.
 param([Parameter(Mandatory = $true)][string]$Exe)

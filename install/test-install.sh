@@ -1,7 +1,7 @@
 #!/bin/sh
-# Tests site/install.sh the way people run it ("curl … | sh") against a local web server.
+# Tests install/install.sh the way people run it ("curl … | sh") against a local web server.
 # Never touches $HOME/.local/bin: everything happens in a temporary folder.
-#   sh site/test-install.sh path/to/weavr      (built for this machine: Linux or macOS)
+#   sh install/test-install.sh path/to/weavr      (built for this machine: Linux or macOS)
 # Needs python3 (for its built-in web server), curl and tar.
 set -eu
 
