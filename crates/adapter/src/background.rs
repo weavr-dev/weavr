@@ -1,0 +1,365 @@
+//! Work an agent goes on with after its turn ended — shells, monitors, subagents — read from its
+//! screen with the tool's template, and named from its own record where it keeps
+//! one. An agent with such work waits for a prompt but has not finished.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::template::read_row;
+
+/// More than anyone runs; a number above it on the screen is not a count.
+const MOST: usize = 99;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Shell,
+    Monitor,
+    Subagent,
+    /// The screen counts it but does not say what it is.
+    Task,
+}
+
+/// One piece of background work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Child {
+    pub kind: Kind,
+    /// What it was started for, or its command; `None` when only its number is known.
+    pub name: Option<String>,
+}
+
+/// What the screen says runs in the background.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Background {
+    pub children: Vec<Child>,
+    /// The screen gave the number. Otherwise it listed them, and a low window cuts that list.
+    exact: bool,
+}
+
+impl Background {
+    /// The same work as the agent's own record has it, with names. The screen has the last word
+    /// on how much there is: a record that disagrees names nothing.
+    pub fn named_from(self, record: Vec<Child>) -> Vec<Child> {
+        let agrees = record.len() == self.children.len()
+            || (!self.exact && record.len() > self.children.len());
+        if agrees { record } else { self.children }
+    }
+}
+
+/// How a tool shows its background work; [`read_row`] explains the patterns of the names.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackgroundRows {
+    /// The row starting with this is the last one above the footer, in a tool whose input row
+    /// does not say where the footer begins.
+    #[serde(default)]
+    edge: Option<String>,
+    /// How the footer row starts. While a menu or another view stands in its place nothing can
+    /// be told; without this list every row will do.
+    #[serde(default)]
+    footer: Vec<String>,
+    /// Rows starting with one of these mean that another agent's screen is shown.
+    #[serde(default)]
+    hidden: Vec<String>,
+    /// Words after a number in the footer ("2 shells"), in the singular.
+    #[serde(default)]
+    counts: BTreeMap<String, Kind>,
+    /// Rows under the input row that each stand for one.
+    #[serde(default)]
+    rows: Vec<ChildRow>,
+    /// Rows elsewhere that name what the footer counts.
+    #[serde(default)]
+    names: Vec<NameRow>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChildRow {
+    kind: Kind,
+    starts: String,
+    name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NameRow {
+    kind: Kind,
+    name: String,
+}
+
+impl BackgroundRows {
+    /// `rows` are the screen's non-empty rows without the space around them; `prompt` starts the
+    /// input row. `None` when the screen does not tell.
+    pub(crate) fn read(&self, rows: &[&str], prompt: &str) -> Option<Background> {
+        let starts = |row: &str, with: &[String]| with.iter().any(|w| row.starts_with(w.as_str()));
+        let top = match &self.edge {
+            Some(edge) => rows.iter().rposition(|r| r.starts_with(edge.as_str()))?,
+            // A rule stands above the input row, and above nothing else that begins like it.
+            None => (1..rows.len())
+                .rev()
+                .find(|i| rows[*i].starts_with(prompt) && rows[*i - 1].starts_with('─'))?,
+        };
+        let (above, below) = rows.split_at(top + 1);
+        if below.iter().any(|r| starts(r, &self.hidden)) {
+            return None;
+        }
+        let footer = |r: &&&str| self.footer.is_empty() || starts(r, &self.footer);
+        let counted: Vec<(Kind, usize)> = numbers(below.iter().find(footer)?)
+            .filter_map(|(n, word)| Some((self.kind_of(word)?, n.min(MOST))))
+            .collect();
+        let mut children: Vec<Child> = Vec::new();
+        for row in below {
+            if let Some(known) = self.rows.iter().find(|k| row.starts_with(&k.starts)) {
+                let name = read_row(&known.name, row).flatten();
+                children.push(Child {
+                    kind: known.kind,
+                    name,
+                });
+            }
+        }
+        for &(kind, number) in &counted {
+            // A number of tasks is that of all of them, whatever else is told about some.
+            let told = |c: &&Child| kind == Kind::Task || c.kind == kind;
+            let missing = number.saturating_sub(children.iter().filter(told).count());
+            let patterns = self.names.iter().filter(|p| p.kind == kind);
+            let names: Vec<String> = patterns
+                .flat_map(|p| above.iter().filter_map(|r| read_row(&p.name, r)?))
+                .collect();
+            let known = names.len() == missing;
+            let mut names = names.into_iter().filter(|_| known);
+            children.extend((0..missing).map(|_| Child {
+                kind,
+                name: names.next(),
+            }));
+        }
+        Some(Background {
+            children,
+            exact: !counted.is_empty(),
+        })
+    }
+
+    /// `word` may be a plural, and cut where the window ends ("she…").
+    fn kind_of(&self, word: &str) -> Option<Kind> {
+        let one = word.strip_suffix("(s)").or(word.strip_suffix('s'));
+        let cut = word.strip_suffix('…').filter(|c| !c.is_empty());
+        let same = |known: &str| {
+            known == word || one == Some(known) || cut.is_some_and(|c| known.starts_with(c))
+        };
+        let found = self.counts.iter().find(|(known, _)| same(known));
+        found.map(|(_, kind)| *kind)
+    }
+}
+
+/// The numbers a footer row gives with the words after them: "2 shells, 1 monitor · 3%".
+fn numbers(row: &str) -> impl Iterator<Item = (usize, &str)> {
+    let parts = row.split(['·', ',']).flat_map(|p| p.split("  "));
+    parts.filter_map(|part| {
+        let part = part.trim().trim_start_matches("↓ ");
+        let (number, word) = part.split_once(' ')?;
+        Some((number.parse().ok()?, word.trim()))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use crate::{Stage, Templates};
+
+    fn read(program: &str, screen: &str) -> Option<Vec<Child>> {
+        let templates = Templates::load(None);
+        let template = templates.of_program(program).unwrap();
+        template.background(screen).map(|b| b.children)
+    }
+
+    fn stage(program: &str, screen: &str) -> Stage {
+        let templates = Templates::load(None);
+        templates
+            .of_program(program)
+            .unwrap()
+            .stage(screen)
+            .unwrap()
+    }
+
+    fn some(kind: Kind, name: &str) -> Child {
+        Child {
+            kind,
+            name: Some(name.into()),
+        }
+    }
+
+    fn unnamed(kind: Kind) -> Child {
+        Child { kind, name: None }
+    }
+
+    // The screens below were taken from the tools themselves (Claude Code 2.1.355,
+    // Antigravity 1.6.2, OpenCode 2.0.32) while they ran sleeps and pings.
+
+    const RULE: &str = "────────────────────────────────────────";
+
+    /// Claude Code with `above` as the end of its conversation and `footer` under its input.
+    fn claude(above: &str, footer: &str) -> String {
+        format!("❯ Start it\n{above}\n{RULE}\n❯\u{a0}\n{RULE}\n{footer}")
+    }
+
+    #[test]
+    fn claude_codes_footer_counts_shells_and_monitors() {
+        let done = "● OK\n✻ Sautéed for 7s · done 17:51 · 1 shell still running";
+        let screen = claude(done, "  ⏵⏵ auto mode on · 1 shell · ↓ to manage");
+        assert_eq!(read("claude", &screen), Some(vec![unnamed(Kind::Shell)]));
+        assert_eq!(stage("claude", &screen), Stage::Idle, "it takes a prompt");
+        let both = "  ⏸ plan mode on · 1 shell, 1 monitor · /tasks to see subagents · ↓ to manage";
+        assert_eq!(
+            read("claude", &claude(done, both)),
+            Some(vec![unnamed(Kind::Shell), unnamed(Kind::Monitor)])
+        );
+        for footer in [
+            "  ⏵⏵ auto mode on · 2 shells · enter to view tasks",
+            "  ⏸ manual mode on · 2 shells · esc to interrupt · ↓ to manage",
+            "  ⏵⏵ auto mode on · 2 shells · ↓ to ma…",
+            "  ⏵⏵ auto mode on · 2 she…",
+        ] {
+            let found = read("claude", &claude(done, footer)).unwrap();
+            assert_eq!(found, [unnamed(Kind::Shell), unnamed(Kind::Shell)]);
+        }
+    }
+
+    #[test]
+    fn claude_code_lists_its_subagents_under_the_input() {
+        let agents = "  ⏵⏵ auto mode on (shift+tab to cycle) · ↓ to manage\n  ● main\n  \
+            ◯ general-purpose  Count the files                    3s · ↓ 38.3k tokens\n  \
+            ◯ general-purpose  Dosyaları oku                      3s · ↓ 38.3k tokens";
+        let two = [
+            some(Kind::Subagent, "Count the files"),
+            some(Kind::Subagent, "Dosyaları oku"),
+        ];
+        assert_eq!(read("claude", &claude("● OK", agents)).unwrap(), two);
+        // The number counts the shells and the monitor too.
+        let mixed = "  ⏵⏵ auto mode on · 3 background tasks · ↓ to manage\n  ● main\n  \
+            ◯ general-purpose  Review the diff                   26s · ↓ 38.5k tokens";
+        let tasks = [
+            some(Kind::Subagent, "Review the diff"),
+            unnamed(Kind::Task),
+            unnamed(Kind::Task),
+        ];
+        assert_eq!(read("claude", &claude("● OK", mixed)).unwrap(), tasks);
+        // At 40 columns there is no room for what it does.
+        let narrow = "  ⏵⏵ auto mode on (shift+tab to cycle)\n  ● main\n  \
+            ◯ general-purpose 7s · ↓ 38.0k tokens";
+        assert_eq!(
+            read("claude", &claude("● OK", narrow)).unwrap(),
+            [unnamed(Kind::Subagent)]
+        );
+    }
+
+    /// Claude Code leaves these on the screen after the work has ended.
+    #[test]
+    fn what_the_conversation_says_is_not_counted() {
+        let old = "● 2 background agents launched (↓ to manage)\n   ├ Count the files\n   └ \
+            Dosyaları oku\n✻ Waiting for 2 background agents to finish\n● Now 2 shells · 1 shell \
+            · run\n✻ Brewed for 1s · done 18:09";
+        let footer = "  ⏵⏵ auto mode on (shift+tab to cycle) · /tasks to see subagents";
+        assert_eq!(read("claude", &claude(old, footer)), Some(vec![]));
+        assert_eq!(
+            read("claude", &claude(old, "  ? for shortcuts")),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn a_menu_or_another_agents_screen_says_nothing_about_the_work() {
+        let list = "❯ Start it\n● OK\n▔▔▔▔▔▔▔▔▔▔\n  Background\n  3 background tasks\n    Shells\n  \
+            ❯ ● sleep 200   running\n  ↑/↓ to navigate · x to stop · enter to view · esc to close";
+        assert_eq!(read("claude", list), None);
+        let one = format!(
+            "❯ Start it\n● OK\n{RULE}\n  Uzun is\n  shell\n  Status:   running\n  \
+             ← to go back · x to stop · enter/space to close · esc to close"
+        );
+        assert_eq!(read("claude", &one), None);
+        let choosing = "  ↑/↓ to select\n❯ ● main\n  ◯ general-purpose  Kod oku   26s";
+        assert_eq!(read("claude", &claude("● OK", choosing)), None);
+        let inside = "  ⏵⏵ auto mode on\n  ◯ main\n  ● general-purpose  Kod oku   29s";
+        assert_eq!(read("claude", &claude("● OK", inside)), None);
+        let asks =
+            " Do you want to create a.txt?\n ❯ 1. Yes\n   3. No\n tab to amend · esc to cancel";
+        assert_eq!(read("claude", asks), None);
+    }
+
+    #[test]
+    fn antigravity_names_its_work_under_the_input() {
+        let at = |panel: &str, footer: &str| {
+            read("agy", &format!("  OK\n{RULE}\n>\n{RULE}\n{panel}{footer}"))
+        };
+        let agent = "  ● Agent(self: Ping Runner) · Gemini Helium  Running command · 8s\n";
+        let shell = "  ● [18:11:34] ping -n 45 127.0.0.1 running\n";
+        let both = [
+            some(Kind::Subagent, "self: Ping Runner"),
+            some(Kind::Shell, "ping -n 45 127.0.0.1"),
+        ];
+        for footer in [
+            "? for shortcuts   auto · Gemini Helium · high · 1 subagent · /agents · 1 task(s) · /tasks",
+            "esc to cancel   auto · high · 1 subagent · /agents · 1 task(s) · /tasks · ⚑ 1 needs you",
+            // At 58 columns the numbers are left out.
+            "? for shortcuts                auto · Gemini Helium · high",
+        ] {
+            let found = at(&format!("{agent}{shell}{RULE}\n"), footer);
+            assert_eq!(found.unwrap(), both, "{footer}");
+        }
+        assert_eq!(
+            at("", "? for shortcuts      auto · Gemini Helium · high"),
+            Some(vec![])
+        );
+        let panel = "Tasks\nAgent Backgrounded\n> ● [18:16:42] ping -n 40 localhost      running\n";
+        assert_eq!(
+            at(panel, "auto · Gemini Helium · high · 1 task(s) · /tasks"),
+            None
+        );
+    }
+
+    #[test]
+    fn opencode_counts_in_its_footer_and_names_in_its_conversation() {
+        let at = |body: &str, footer: &str| {
+            let input = "  ┃\n  ┃  Build · Model\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀";
+            read("opencode", &format!("{body}\n{input}\n  {footer}"))
+        };
+        let body = "  ┃  Run it   3 shells\n  ┃  ⠸ ping -n 60 127.0.0.1             $0.17 spent\n  ┃   \
+            Background\n  ┃  ⠧ ping -n 50 localhost\n     ⠙ General Subagent — Check ping  Background";
+        let footer = "C:\\…\\w3   ↓ 1 subagent · 2 shells · 15.2K (2%) · $0.17  ctrl+p commands";
+        assert_eq!(
+            at(body, footer).unwrap(),
+            [
+                some(Kind::Subagent, "Check ping"),
+                some(Kind::Shell, "ping -n 60 127.0.0.1"),
+                some(Kind::Shell, "ping -n 50 localhost"),
+            ]
+        );
+        // One of the two has scrolled away: which one is left cannot be told.
+        let less = "  ┃  ⠧ ping -n 50 localhost";
+        let two = at(less, "C:\\w3   ↓ 2 shells · 15.6K (2%)").unwrap();
+        assert_eq!(two, [unnamed(Kind::Shell), unnamed(Kind::Shell)]);
+        assert_eq!(at(less, "C:\\w3   15.1K (2%) · $0.05"), Some(vec![]));
+    }
+
+    #[test]
+    fn a_tool_whose_background_work_is_not_known_has_none() {
+        assert_eq!(read("codex", "• 2 shells\n▌ 2 shells"), Some(vec![]));
+    }
+
+    #[test]
+    fn the_record_names_what_the_screen_counts() {
+        let templates = Templates::load(None);
+        let template = templates.of_program("claude").unwrap();
+        let shown = |footer: &str| template.background(&claude("● OK", footer)).unwrap();
+        let one = vec![some(Kind::Shell, "Derleme izle")];
+        let two = vec![one[0].clone(), some(Kind::Shell, "Test izle")];
+        let count = "⏵⏵ auto mode on · 1 shell · ↓ to manage";
+        assert_eq!(shown(count).named_from(one.clone()), one);
+        assert_eq!(shown(count).named_from(two.clone()), [unnamed(Kind::Shell)]);
+        assert_eq!(shown(count).named_from(vec![]), [unnamed(Kind::Shell)]);
+        // A low window lists only the first subagents.
+        let listed = "⏵⏵ auto mode on\n● main\n◯ general-purpose  Agent one   15s";
+        assert_eq!(shown(listed).named_from(two.clone()), two);
+        assert_eq!(shown("⏵⏵ auto mode on").named_from(vec![]), []);
+    }
+}

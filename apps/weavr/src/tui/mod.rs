@@ -1,5 +1,6 @@
 //! The terminal interface (§4, K-9; session-4): workspaces, tabs, panes and a status bar.
 
+mod agent_list;
 pub mod app;
 pub mod clipboard;
 pub mod hits;
@@ -206,7 +207,12 @@ fn samples_in(value: &Value) -> Vec<Sample> {
     list.map(|s| Sample {
         session: text(&s["session_id"]),
         workspace: weavr_session::workspace_key(Path::new(&text(&s["workspace"]))),
+        folder: text(&s["workspace"]).into(),
+        alias: text(&s["alias"]),
+        agent: text(&s["name"]),
         stage: serde_json::from_value(s["stage"].clone()).ok(),
+        // Missing from a service of an earlier version.
+        background: serde_json::from_value(s["background"].clone()).ok(),
     })
     .collect()
 }
@@ -266,7 +272,8 @@ async fn event_loop(
     refresh.tick().await;
     loop {
         let area = whole(&terminal);
-        let fitted = app.fit_sessions(area);
+        let mut fitted = app.arrive();
+        fitted.extend(app.fit_sessions(area));
         if service.apply(app, fitted).await? {
             return Ok(());
         }

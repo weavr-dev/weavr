@@ -114,7 +114,8 @@ pub enum Request {
     /// before team changes, which go to the relay directly.
     PersonCheck,
     /// What the agents in the running sessions are doing, read from their screens
-    /// (`adapter-2`); the reply holds stages, never screen text (A-7).
+    /// (`adapter-2`); the reply holds stages and what each still runs in the background, with
+    /// its name, never other screen text (A-7).
     AgentStages,
     /// Teammates' questions that wait for the owner, are being answered, or ended just now
     /// (`conversation-2`), oldest first.

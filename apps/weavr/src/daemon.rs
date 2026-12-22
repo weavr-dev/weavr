@@ -98,6 +98,7 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             paths: paths.clone(),
             me: me.clone(),
             telling: Mutex::default(),
+            tasks: Mutex::default(),
             told: Mutex::default(),
             runtime,
         });
@@ -181,6 +182,8 @@ struct DaemonHandler {
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
     telling: Mutex<Telling>,
+    /// The records that name Claude Code's background work, by its process.
+    tasks: Mutex<std::collections::HashMap<u32, weavr_adapter::ClaudeTasks>>,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     /// For relay calls made from request handlers (they run on blocking threads).
@@ -233,8 +236,14 @@ fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Re
 /// A known agent in a running session.
 struct SeenAgent {
     session: SessionView,
+    /// The tool's stable name, and the one for people.
     agent: String,
+    name: String,
+    /// The tool's own process.
+    pid: u32,
     stage: Option<weavr_adapter::Stage>,
+    /// `None` while the screen does not tell.
+    background: Option<weavr_adapter::Background>,
 }
 
 impl SeenAgent {
@@ -260,19 +269,37 @@ impl DaemonHandler {
             .collect()
     }
 
-    /// A-1: the stage of each running session whose program has a template.
+    /// A-1: the stage of each running session whose program has a template, and its work in the
+    /// background. That goes to the owner's own interface; teammates get [`SeenAgent::state`].
     fn agent_stages(&self) -> Response {
         let Ok(seen) = self.agents_seen() else {
             return Response::Error {
                 code: "processes_unreadable".into(),
             };
         };
+        let mut tasks = self
+            .tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tasks.retain(|pid, _| seen.iter().any(|a| a.pid == *pid));
+        let home = crate::agents::home().unwrap_or_default();
         let stages = seen.into_iter().map(|a| {
+            // The record is read only while there is something in it to name.
+            let children = a.background.map(|shown| {
+                if a.agent != "claude-code" || shown.children.is_empty() {
+                    return shown.children;
+                }
+                let record = tasks.entry(a.pid).or_default();
+                shown.named_from(record.read(&home, a.pid, crate::output::iso8601_utc))
+            });
             serde_json::json!({
                 "session_id": a.session.id,
                 "workspace": a.session.workspace,
+                "alias": a.session.alias,
                 "agent": a.agent,
+                "name": a.name,
                 "stage": a.stage,
+                "background": children,
             })
         });
         Response::Json {
@@ -292,11 +319,16 @@ impl DaemonHandler {
             .filter_map(|s| {
                 let process = self.registry.process(&s.id)?;
                 let known = |name: &str| templates.of_program(name);
-                let (template, _) = weavr_adapter::find_program(&table, process.pid()?, known)?;
+                let (template, program) =
+                    weavr_adapter::find_program(&table, process.pid()?, known)?;
+                let screen = process.screen_rows().join("\n");
                 Some(SeenAgent {
                     session: SessionView::from(s),
                     agent: template.id.clone(),
-                    stage: template.stage(&process.screen_rows().join("\n")),
+                    name: template.name.clone(),
+                    pid: program.pid,
+                    stage: template.stage(&screen),
+                    background: template.background(&screen),
                 })
             })
             .collect();

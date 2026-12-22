@@ -220,6 +220,32 @@ async fn an_accepted_question_is_answered_by_the_open_agent() {
     assert!(record.contains("<User>elif</User>"), "{record}");
 }
 
+/// An agent whose turn is over takes a question while its shell still runs, and
+/// teammates see it as idle, without the shell.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_with_a_shell_in_the_background_still_answers() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_with(&server, &["{claude}", "--with-shell"], &[]);
+    let _view = open_view(&p.deniz);
+    let idle = wait_until(Duration::from_secs(30), || {
+        let shared = json(&p.elif, &["team", "sessions", "--json"]);
+        assert!(!shared.to_string().contains("shell"), "{shared}");
+        shared.as_array().is_some_and(|l| {
+            l.iter()
+                .any(|s| s["alias"] == "frontend" && s["state"] == "idle")
+        })
+    });
+    assert!(idle, "{}", json(&p.elif, &["team", "sessions", "--json"]));
+    let id = ask(&p, "Hangi alan zorunlu?");
+    wait_status(&p.deniz, &id, "delivered", true);
+    ok(&p.deniz, &["inbox", "accept", &id]);
+    let answered = wait_status(&p.elif, &id, "answered", false);
+    assert_eq!(answered["answer"], "LIVE ANSWER: Hangi alan zorunlu?");
+    assert_eq!(answered["source"], "live_session");
+}
+
 /// A tool whose record Weavr does not find is read from its screen, and its owner reads that
 /// before it is sent.
 #[tokio::test(flavor = "multi_thread")]

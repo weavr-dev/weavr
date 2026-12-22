@@ -18,7 +18,7 @@ use crate::messages::Messages;
 /// Widest the shortcut list gets, border included.
 const HELP_WIDTH: u16 = 64;
 
-const HELP_KEYS: [&str; 21] = [
+const HELP_KEYS: [&str; 22] = [
     "tui.help.detach",
     "tui.help.split_side",
     "tui.help.focus",
@@ -27,6 +27,7 @@ const HELP_KEYS: [&str; 21] = [
     "tui.help.switch_tab",
     "tui.help.close",
     "tui.help.workspaces",
+    "tui.help.agents",
     "tui.help.menu",
     "tui.help.team",
     "tui.help.question",
@@ -106,7 +107,7 @@ fn render_card(app: &App, frame: &mut Frame<'_>, area: Rect) {
 }
 
 /// How a stage's sign is coloured; the sign itself tells it too (WR-UI-02).
-fn stage_style(stage: Option<Mark>, theme: &Theme) -> Style {
+pub(super) fn stage_style(stage: Option<Mark>, theme: &Theme) -> Style {
     match stage {
         Some(Mark::Waiting) => theme.warning().add_modifier(Modifier::BOLD),
         Some(Mark::Done) => theme.accent().add_modifier(Modifier::BOLD),
@@ -114,7 +115,7 @@ fn stage_style(stage: Option<Mark>, theme: &Theme) -> Style {
     }
 }
 
-/// The workspaces, then the running sessions no pane shows.
+/// The workspaces, the running sessions no pane shows, then the open agents.
 fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let Some(sidebar) = app.sidebar_area(area) else {
         return;
@@ -128,6 +129,11 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
     );
     let hidden = app.hidden_sessions();
     for (rect, target) in app.sidebar_rows(area) {
+        let agent = target.and_then(|t| app.agent_row(t, rect.width));
+        if let Some(line) = agent {
+            frame.render_widget(Paragraph::new(line), rect);
+            continue;
+        }
         let line = match target {
             Some(Target::Workspace(index)) => {
                 let open = index == app.open_workspace();
@@ -686,6 +692,7 @@ mod tests {
                 session: sid('a').to_string(),
                 workspace: key.clone(),
                 stage: Some(stage),
+                ..Sample::default()
             }]);
             let text = screen_text(&app);
             let row = text.lines().find(|l| l.contains("ön-yüz")).unwrap();

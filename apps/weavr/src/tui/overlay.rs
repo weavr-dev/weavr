@@ -144,6 +144,8 @@ pub enum Action {
     RenameTab(usize),
     CloseTab(usize),
     ShowSession(SessionId),
+    /// Goes to the agent's pane, in whichever workspace it is.
+    ShowAgent(String),
     RenameSession(SessionId),
     /// Asks first (W-6).
     AskTerminate(SessionId),

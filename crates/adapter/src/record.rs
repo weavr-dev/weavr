@@ -11,7 +11,7 @@ use serde_json::Value;
 
 /// How much of a file's end is searched: a question just asked is near it, and a long
 /// conversation is large.
-const TAIL_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const TAIL_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How the agent's turn for a question stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,7 +134,7 @@ impl Record {
     }
 }
 
-fn read_from(file: &Path, at: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_from(file: &Path, at: u64) -> Option<Vec<u8>> {
     let mut file = std::fs::File::open(file).ok()?;
     file.seek(SeekFrom::Start(at)).ok()?;
     let mut bytes = Vec::new();

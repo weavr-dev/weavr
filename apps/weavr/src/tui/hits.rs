@@ -24,6 +24,7 @@ pub struct Labels {
     pub background: String,
     pub settings: String,
     pub team_shares: String,
+    pub agents: String,
 }
 
 impl Labels {
@@ -42,6 +43,7 @@ impl Labels {
             background: m.get("tui.background"),
             settings: m.get("tui.button.settings"),
             team_shares: m.get("tui.shares"),
+            agents: m.get("tui.agents"),
         }
     }
 }
@@ -76,6 +78,16 @@ pub enum Target {
     Question(CardButton),
     /// A running session shown in no pane, by its place in the sidebar's background list.
     Hidden(usize),
+    /// The heading of the open agents; it opens the whole list, as does the row that says how
+    /// many more there are.
+    Agents,
+    MoreAgents(usize),
+    /// An open agent by its place in the list, and how much of its background work is folded
+    /// into its row.
+    Agent(usize, usize),
+    /// Work of an agent, by their places; and how much more of it there is.
+    AgentChild(usize, usize),
+    AgentMore(usize, usize),
 }
 
 /// Columns `text` takes on the screen.
@@ -145,8 +157,43 @@ pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Tar
         .collect()
 }
 
+/// The open agents in at most `room` rows, `children` being how much background work each has:
+/// first all agents, then their work as far as it goes.
+fn agent_rows(children: &[usize], room: usize) -> Vec<Target> {
+    let mut rows = Vec::new();
+    if children.len() > room {
+        let shown = room.saturating_sub(1);
+        rows.extend((0..shown).map(|i| Target::Agent(i, children[i])));
+        rows.extend((room > 0).then_some(Target::MoreAgents(children.len() - shown)));
+        return rows;
+    }
+    let mut left = room - children.len();
+    for (i, &count) in children.iter().enumerate() {
+        // One row for several would say no more than the agent's own row can.
+        let shown = match left {
+            _ if count <= left => count,
+            0 | 1 => 0,
+            _ => left - 1,
+        };
+        let more = count - shown;
+        rows.push(Target::Agent(i, if shown == 0 { more } else { 0 }));
+        rows.extend((0..shown).map(|j| Target::AgentChild(i, j)));
+        left -= shown;
+        if shown > 0 && more > 0 {
+            rows.push(Target::AgentMore(i, more));
+            left -= 1;
+        }
+    }
+    rows
+}
+
+/// Rows the lists above the agents keep in any case: the open workspace, the way to the others,
+/// the new-workspace button and a background session under its heading.
+const MOST_NEEDED: usize = 5;
+
 /// Rows of the sidebar at `sidebar`: the workspaces (around the open one when they do not all
-/// fit), the new-workspace button, then under a heading (`None`) the background sessions. The
+/// fit), the new-workspace button, then under a heading (`None`) the background sessions, and
+/// under theirs the open agents, `agents` being how much background work each has. The
 /// team and the settings are at the bottom when there is room; above them a heading for what
 /// teammates share, with the first of them as far as a quarter of the column goes.
 pub fn sidebar_rows(
@@ -154,6 +201,7 @@ pub fn sidebar_rows(
     workspaces: usize,
     open: usize,
     hidden: usize,
+    agents: &[usize],
     shared: usize,
 ) -> Vec<(Rect, Option<Target>)> {
     let all_rows = usize::from(sidebar.height.saturating_sub(2));
@@ -167,6 +215,17 @@ pub fn sidebar_rows(
         bottom.extend([Some(Target::Team), Some(Target::Settings)]);
     }
     let rows = all_rows - bottom.len();
+    // The agents take the room the lists above them leave, and half of the column when both are
+    // long; but never the last rows of those.
+    let wanted = match agents.len() {
+        0 => 0,
+        n => 1 + n + agents.iter().sum::<usize>(),
+    };
+    let above = workspaces + 1 + if hidden == 0 { 0 } else { 1 + hidden };
+    let share = (rows / 2).min(rows.saturating_sub(MOST_NEEDED));
+    let agents_room = wanted.min(share.max(rows.saturating_sub(above)));
+    let agents_room = if agents_room < 2 { 0 } else { agents_room };
+    let rows = rows - agents_room;
     let hidden_rows = if hidden == 0 {
         0
     } else {
@@ -188,11 +247,15 @@ pub fn sidebar_rows(
         targets.push(None);
         targets.extend((0..hidden_rows - 1).map(|i| Some(Target::Hidden(i))));
     }
+    targets.truncate(rows);
+    if agents_room > 0 {
+        targets.push(Some(Target::Agents));
+        targets.extend(agent_rows(agents, agents_room - 1).into_iter().map(Some));
+    }
     targets
         .into_iter()
-        .take(rows)
         .enumerate()
-        .chain((rows..).zip(bottom.iter().copied()))
+        .chain((all_rows - bottom.len()..).zip(bottom.iter().copied()))
         .map(|(i, target)| {
             let y = sidebar.y + 1 + u16::try_from(i).unwrap_or(u16::MAX);
             let width = sidebar.width.saturating_sub(2);
@@ -257,7 +320,7 @@ mod tests {
     #[test]
     fn the_open_workspace_is_shown_when_the_list_is_long() {
         let sidebar = Rect::new(0, 0, 22, 12);
-        let rows = sidebar_rows(sidebar, 30, 20, 2, 0);
+        let rows = sidebar_rows(sidebar, 30, 20, 2, &[], 0);
         let targets: Vec<Option<Target>> = rows.iter().map(|(_, t)| *t).collect();
         assert!(targets.contains(&Some(Target::Workspace(20))));
         assert!(targets.contains(&Some(Target::AllWorkspaces)));
@@ -274,7 +337,7 @@ mod tests {
     #[test]
     fn what_teammates_share_takes_a_quarter_at_most() {
         let shared = |height, count| -> Vec<Target> {
-            let rows = sidebar_rows(Rect::new(0, 0, 22, height), 30, 20, 2, count);
+            let rows = sidebar_rows(Rect::new(0, 0, 22, height), 30, 20, 2, &[], count);
             assert!(rows.windows(2).all(|p| p[0].0.y < p[1].0.y), "no overlap");
             assert!(rows.iter().any(|(_, t)| *t == Some(Target::Workspace(20))));
             let targets = rows.into_iter().filter_map(|(_, t)| t);
@@ -287,6 +350,137 @@ mod tests {
         assert_eq!(shared(11, 40), [Target::TeamShares, Target::TeamShare(0)]);
         assert!(shared(10, 40).is_empty(), "no room");
         assert!(shared(32, 0).is_empty());
+    }
+
+    fn targets(height: u16, workspaces: usize, hidden: usize, agents: &[usize]) -> Vec<Target> {
+        let rows = sidebar_rows(
+            Rect::new(0, 0, 22, height),
+            workspaces,
+            0,
+            hidden,
+            agents,
+            0,
+        );
+        rows.into_iter().filter_map(|(_, t)| t).collect()
+    }
+
+    #[test]
+    fn open_agents_are_under_the_workspaces_with_their_work() {
+        use Target::*;
+        let all = targets(22, 2, 0, &[2, 0]);
+        let wanted = [
+            Workspace(0),
+            Workspace(1),
+            NewWorkspace,
+            Agents,
+            Agent(0, 0),
+            AgentChild(0, 0),
+            AgentChild(0, 1),
+            Agent(1, 0),
+            Team,
+            Settings,
+        ];
+        assert_eq!(all, wanted);
+        assert!(
+            !targets(22, 2, 0, &[]).contains(&Agents),
+            "no agents, no heading"
+        );
+    }
+
+    #[test]
+    fn a_low_window_folds_the_work_before_it_hides_an_agent() {
+        use Target::*;
+        let agents = |room, children: &[usize]| agent_rows(children, room);
+        assert_eq!(
+            agents(5, &[4, 1]),
+            [
+                Agent(0, 0),
+                AgentChild(0, 0),
+                AgentChild(0, 1),
+                AgentMore(0, 2),
+                Agent(1, 1)
+            ]
+        );
+        assert_eq!(
+            agents(3, &[4, 1]),
+            [Agent(0, 4), Agent(1, 0), AgentChild(1, 0)]
+        );
+        assert_eq!(agents(2, &[4, 1]), [Agent(0, 4), Agent(1, 1)]);
+        assert_eq!(agents(2, &[4, 1, 0]), [Agent(0, 4), MoreAgents(2)]);
+        assert_eq!(agents(1, &[4, 1, 0]), [MoreAgents(3)]);
+        assert_eq!(agents(0, &[1]), []);
+    }
+
+    #[test]
+    fn agents_never_push_anything_else_out_of_the_column() {
+        let lists: [&[usize]; 5] = [&[], &[0], &[3], &[9, 0, 4], &[1; 40]];
+        for height in 3..40 {
+            for workspaces in [1, 2, 5, 30] {
+                for hidden in [0, 1, 6] {
+                    for shared in [0, 1, 40] {
+                        let at = |agents| {
+                            let sidebar = Rect::new(0, 0, 22, height);
+                            let open = workspaces - 1;
+                            sidebar_rows(sidebar, workspaces, open, hidden, agents, shared)
+                        };
+                        let without = at(&[]);
+                        for agents in lists {
+                            let rows = at(agents);
+                            let case =
+                                format!("{height} {workspaces} {hidden} {shared} {agents:?}");
+                            assert!(rows.windows(2).all(|p| p[0].0.y < p[1].0.y), "{case}");
+                            assert!(rows.iter().all(|(r, _)| r.y < height - 1), "{case}");
+                            let has = |t| rows.iter().any(|r| r.1 == Some(t));
+                            let had = |t| without.iter().any(|r| r.1 == Some(t));
+                            assert_eq!(
+                                has(Target::Workspace(workspaces - 1)),
+                                had(Target::Workspace(workspaces - 1)),
+                                "{case}"
+                            );
+                            assert_eq!(
+                                has(Target::NewWorkspace),
+                                had(Target::NewWorkspace),
+                                "{case}"
+                            );
+                            // What is at the bottom stays where it was.
+                            let foot = |rows: &[(Rect, Option<Target>)]| -> Vec<_> {
+                                let of = |t| {
+                                    matches!(
+                                        t,
+                                        Some(
+                                            Target::Team
+                                                | Target::Settings
+                                                | Target::TeamShares
+                                                | Target::TeamShare(_)
+                                        )
+                                    )
+                                };
+                                rows.iter().filter(|(_, t)| of(*t)).copied().collect()
+                            };
+                            assert_eq!(foot(&rows), foot(&without), "{case}");
+                            // Half of the column at most, unless the rest is empty.
+                            let of = |t: &Option<Target>| {
+                                matches!(
+                                    t,
+                                    Some(
+                                        Target::Agents
+                                            | Target::Agent(..)
+                                            | Target::AgentChild(..)
+                                            | Target::AgentMore(..)
+                                            | Target::MoreAgents(_)
+                                    )
+                                )
+                            };
+                            let taken = rows.iter().filter(|(_, t)| of(t)).count();
+                            assert_ne!(taken, 1, "a heading alone: {case}");
+                            if height >= 14 && !agents.is_empty() {
+                                assert!(taken >= 2, "{case}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

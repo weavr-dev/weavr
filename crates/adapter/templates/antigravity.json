@@ -5,8 +5,17 @@
   "rows": 14,
   "input": { "prompt": ">", "hint": "8" },
   "answer": { "skip": ["(ctrl+o to expand)"], "skip_starts": ["▸ Thought for"] },
+  "background": {
+    "footer": ["? for shortcuts", "esc to cancel"],
+    "counts": { "subagent": "subagent", "task": "shell" },
+    "rows": [
+      { "kind": "subagent", "starts": "● Agent(", "name": "● Agent({name})" },
+      { "kind": "shell", "starts": "● [", "name": "● [{skip}] {name} running" }
+    ]
+  },
   "rules": [
     { "stage": "waiting", "all": ["navigate", "enter confirm"] },
+    { "stage": "waiting", "all": ["navigate", "tab amend"] },
     { "stage": "waiting", "any": ["do you want to proceed", "action required", "waiting for your approval"] },
     { "stage": "tool", "all": ["esc to cancel"], "any": ["running command", "reading file", "editing file", "writing file", "searching"] },
     { "stage": "thinking", "all": ["esc to cancel"], "any": ["generating...", "thinking"] },

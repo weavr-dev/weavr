@@ -57,8 +57,10 @@ fn main() {
             }
             return;
         }
+        // `--with-shell`: Claude Code's footer while a command runs in its background.
+        let shell = args.iter().any(|a| a == "--with-shell");
         if !args.iter().any(|a| a.starts_with("--fake-")) {
-            agent::run(name.starts_with("claude"));
+            agent::run(name.starts_with("claude"), shell);
         }
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
@@ -107,13 +109,15 @@ mod agent {
 
     struct Agent {
         claude: bool,
+        /// Under the input row.
+        footer: &'static str,
         keys: Receiver<Vec<u8>>,
         /// What is on the screen above the input row.
         shown: String,
         record: Option<std::path::PathBuf>,
     }
 
-    pub fn run(claude: bool) {
+    pub fn run(claude: bool, shell: bool) {
         // Without a terminal it only waits, as before.
         let Ok(_raw) = weavr_cli::attach::terminal::RawTerminal::enter() else {
             return;
@@ -135,6 +139,10 @@ mod agent {
         });
         let mut agent = Agent {
             claude,
+            footer: match shell {
+                true => "\n  ⏵⏵ auto mode on · 1 shell · ↓ to manage",
+                false => "",
+            },
             keys,
             shown: String::new(),
             record,
@@ -168,8 +176,8 @@ mod agent {
             let rule = "─".repeat(40);
             let hint = if typed.is_empty() { hint } else { "" };
             draw(&format!(
-                "{}{rule}\n{prompt}{typed}\x1b7{hint}\n{rule}\x1b8",
-                self.shown
+                "{}{rule}\n{prompt}{typed}\x1b7{hint}\n{rule}{}\x1b8",
+                self.shown, self.footer
             ));
         }
 

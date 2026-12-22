@@ -259,6 +259,8 @@ pub struct App {
     unattached: Vec<(SessionId, String)>,
     /// By name; the open one is always among them.
     workspaces: Vec<Workspace>,
+    /// The session to go to once its workspace is open.
+    pub(super) going_to: Option<SessionId>,
 }
 
 pub(crate) fn nonzero(n: u16) -> NonZeroU16 {
@@ -306,6 +308,15 @@ fn leaf_session(node: &PaneNode, target: PaneId) -> Option<Option<&SessionId>> {
         PaneNode::Leaf { pane, session } => (*pane == target).then_some(session.as_ref()),
         PaneNode::Split { first, second, .. } => {
             leaf_session(first, target).or_else(|| leaf_session(second, target))
+        }
+    }
+}
+
+fn leaf_with(node: &PaneNode, wanted: &SessionId) -> Option<PaneId> {
+    match node {
+        PaneNode::Leaf { pane, session } => (session.as_ref() == Some(wanted)).then_some(*pane),
+        PaneNode::Split { first, second, .. } => {
+            leaf_with(first, wanted).or_else(|| leaf_with(second, wanted))
         }
     }
 }
@@ -475,6 +486,7 @@ impl App {
             escape_since: None,
             unattached: Vec::new(),
             workspaces: Vec::new(),
+            going_to: None,
         };
         app.set_workspaces(Vec::new());
         app
@@ -744,6 +756,7 @@ impl App {
                 }
             }
             TuiCommand::Workspaces => self.overlay = Some(self.workspace_list()),
+            TuiCommand::Agents => self.overlay = Some(self.agent_list()),
             TuiCommand::Menu => {
                 let panes = panes_area(area, !self.lost.is_empty());
                 let shown = self.layout.active().and_then(|tab| {
@@ -1073,6 +1086,7 @@ impl App {
                     effects.push(Effect::SaveLayout);
                 }
             }
+            Action::ShowAgent(id) => self.show_agent(&id, effects),
             Action::ShowSession(id) => {
                 if self.hidden_sessions().contains(&id) {
                     self.bring_back(id, effects);
@@ -1361,7 +1375,7 @@ impl App {
     }
 
     /// Shows a background session next to the focused pane (or in a new tab) and focuses it.
-    fn bring_back(&mut self, id: SessionId, effects: &mut Vec<Effect>) {
+    pub(super) fn bring_back(&mut self, id: SessionId, effects: &mut Vec<Effect>) {
         let pane = match self
             .focused_pane()
             .and_then(|focus| self.layout.split(focus, SplitDir::SideBySide))
@@ -1472,6 +1486,7 @@ impl App {
                 self.workspaces.len(),
                 self.open_workspace(),
                 self.hidden_sessions().len(),
+                &self.agent_sizes(),
                 self.team_shares.len(),
             )
         })
@@ -1512,6 +1527,12 @@ impl App {
             .map(|(_, t)| t)
     }
 
+    /// The tab and the pane that show the session.
+    pub(super) fn pane_of(&self, id: &SessionId) -> Option<(usize, PaneId)> {
+        let mut tabs = self.layout.tabs.iter().enumerate();
+        tabs.find_map(|(i, tab)| Some((i, leaf_with(&tab.root, id)?)))
+    }
+
     fn shown_in_active_tab(&self, id: &SessionId) -> bool {
         let mut shown = Vec::new();
         if let Some(tab) = self.layout.active() {
@@ -1529,7 +1550,7 @@ impl App {
             .is_some_and(|s| s.parser.screen().mouse_protocol_mode() != MouseProtocolMode::None)
     }
 
-    fn focus(&mut self, pane: PaneId) {
+    pub(super) fn focus(&mut self, pane: PaneId) {
         if let Some(session) = self.session_in(pane).cloned() {
             self.agents.looked_at(session.as_str());
         }
@@ -1786,6 +1807,13 @@ impl App {
                 let at = button.map_or((area.x, area.y), |(r, _)| (r.x, r.y + 1));
                 self.focus(pane);
                 self.overlay = Some(self.pane_menu(pane, at));
+                return;
+            }
+            Target::Agents | Target::MoreAgents(_) => (None, TuiCommand::Agents),
+            Target::Agent(index, _)
+            | Target::AgentChild(index, _)
+            | Target::AgentMore(index, _) => {
+                self.show_agent_at(index, effects);
                 return;
             }
             Target::NewTab => (None, TuiCommand::NewTab),
@@ -2619,6 +2647,7 @@ mod tests {
             session: sid('a').to_string(),
             workspace: "proje".into(),
             stage: Some(idle),
+            ..Default::default()
         }]);
         assert!(app.on_mouse(right(30, 6), AREA).is_empty());
         assert_eq!(menu(&app).items[0].action, Action::Paste(sid('a')));

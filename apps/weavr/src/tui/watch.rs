@@ -2,25 +2,34 @@
 //! second to "it finished" and "it needs you", each said once.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
-use weavr_adapter::Stage;
+use weavr_adapter::{Child, Stage};
 
 /// Samples in a row that must agree before the owner is told: a screen being redrawn can look
 /// idle for a moment.
 const SURE: u8 = 2;
 
 /// One agent's stage as the service saw it; `None` when its screen was empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sample {
     pub session: String,
-    /// The workspace's key.
+    /// The workspace's key, and its folder: it may be one that was never opened.
     pub workspace: String,
+    pub folder: PathBuf,
+    /// The terminal's name, and the tool's.
+    pub alias: String,
+    pub agent: String,
     pub stage: Option<Stage>,
+    /// Its work in the background; `None` when the screen did not tell.
+    pub background: Option<Vec<Child>>,
 }
 
 /// What the interface shows next to a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mark {
+    /// Its turn is over, but shells or subagents it started still run.
+    Background,
     Working,
     Tool,
     Thinking,
@@ -32,6 +41,7 @@ pub enum Mark {
 impl Mark {
     pub fn symbol(self) -> char {
         match self {
+            Mark::Background => '&',
             Mark::Working | Mark::Tool | Mark::Thinking => '…',
             Mark::Done => '✓',
             Mark::Waiting => '!',
@@ -41,6 +51,7 @@ impl Mark {
     /// Its words in the message catalog.
     pub fn key(self) -> &'static str {
         match self {
+            Mark::Background => "tui.stage.background",
             Mark::Working => "tui.stage.working",
             Mark::Tool => "tui.stage.tool",
             Mark::Thinking => "tui.stage.thinking",
@@ -61,42 +72,66 @@ pub struct Watch {
     seen: HashMap<String, Seen>,
 }
 
+/// An open agent.
 #[derive(Debug)]
-struct Seen {
-    workspace: String,
-    mark: Option<Mark>,
+pub struct Seen {
+    pub session: String,
+    /// The workspace's key, and its folder.
+    pub workspace: String,
+    pub folder: PathBuf,
+    pub alias: String,
+    pub agent: String,
+    /// Its work in the background, as last told.
+    pub children: Vec<Child>,
+    pub mark: Option<Mark>,
     /// It worked since the last news, so becoming idle means it finished.
     worked: bool,
     /// Samples in a row with the same quiet stage (idle or waiting).
     same: u8,
-    last: Stage,
+    /// The last stage, and whether anything ran in the background then.
+    last: (Stage, bool),
 }
 
 impl Seen {
     /// The first sample is how things already were, not news.
-    fn first(workspace: String, stage: Stage) -> Seen {
+    fn first(sample: Sample, stage: Stage) -> Seen {
         let mut seen = Seen {
-            workspace,
+            session: sample.session,
+            workspace: sample.workspace,
+            folder: sample.folder,
+            alias: sample.alias,
+            agent: sample.agent,
+            children: sample.background.unwrap_or_default(),
             mark: None,
             worked: false,
             same: SURE,
-            last: stage,
+            last: (stage, false),
         };
-        if stage == Stage::Waiting {
-            seen.mark = Some(Mark::Waiting);
-        } else {
-            seen.next(stage);
+        seen.last.1 = !seen.children.is_empty();
+        match stage {
+            Stage::Waiting => seen.mark = Some(Mark::Waiting),
+            Stage::Idle if seen.last.1 => seen.goes_on(),
+            _ => {
+                seen.next(stage);
+            }
         }
         seen
     }
 
+    /// Idle, with work in the background: it finishes when that ends.
+    fn goes_on(&mut self) {
+        self.mark = Some(Mark::Background);
+        self.worked = true;
+    }
+
     fn next(&mut self, stage: Stage) -> Option<News> {
-        self.same = if stage == self.last {
+        let now = (stage, !self.children.is_empty());
+        self.same = if now == self.last {
             self.same.saturating_add(1)
         } else {
             1
         };
-        self.last = stage;
+        self.last = now;
         match stage {
             Stage::Thinking => self.mark = Some(Mark::Thinking),
             Stage::Tool => self.mark = Some(Mark::Tool),
@@ -106,6 +141,10 @@ impl Seen {
                 self.mark = Some(Mark::Waiting);
                 self.worked = false;
                 return Some(News::NeedsYou);
+            }
+            Stage::Idle if now.1 => {
+                self.goes_on();
+                return None;
             }
             Stage::Idle => {
                 let finished = std::mem::take(&mut self.worked);
@@ -128,13 +167,18 @@ impl Watch {
             let Some(stage) = sample.stage else { continue };
             match self.seen.get_mut(&sample.session) {
                 Some(seen) => {
+                    seen.alias = sample.alias;
+                    // Untold, as while a menu covers the screen, it is as it was.
+                    if let Some(children) = sample.background {
+                        seen.children = children;
+                    }
                     if let Some(told) = seen.next(stage) {
                         news.push((sample.session, told));
                     }
                 }
                 None => {
-                    let seen = Seen::first(sample.workspace, stage);
-                    self.seen.insert(sample.session, seen);
+                    let session = sample.session.clone();
+                    self.seen.insert(session, Seen::first(sample, stage));
                 }
             }
         }
@@ -144,6 +188,15 @@ impl Watch {
     /// Whether a known agent runs in the session.
     pub fn follows(&self, session: &str) -> bool {
         self.seen.contains_key(session)
+    }
+
+    /// The open agents by workspace and name; without those a service of an earlier version
+    /// sent no names for.
+    pub fn agents(&self) -> Vec<&Seen> {
+        let named = self.seen.values().filter(|s| !s.alias.is_empty());
+        let mut all: Vec<&Seen> = named.collect();
+        all.sort_by_key(|s| (&s.workspace, &s.alias, &s.session));
+        all
     }
 
     pub fn mark(&self, session: &str) -> Option<Mark> {
@@ -175,8 +228,112 @@ mod tests {
         Sample {
             session: session.into(),
             workspace: "proje".into(),
+            alias: session.into(),
             stage: Some(stage),
+            background: Some(Vec::new()),
+            ..Sample::default()
         }
+    }
+
+    /// An idle agent with `number` shells, or one whose screen does not tell.
+    fn idle(number: Option<usize>) -> Sample {
+        let shell = Child {
+            kind: weavr_adapter::Kind::Shell,
+            name: None,
+        };
+        Sample {
+            background: number.map(|n| vec![shell; n]),
+            ..sample("a", Stage::Idle)
+        }
+    }
+
+    fn told(watch: &mut Watch, samples: &[Sample]) -> Vec<News> {
+        let news = samples.iter().flat_map(|s| watch.observe(vec![s.clone()]));
+        news.map(|(_, news)| news).collect()
+    }
+
+    #[test]
+    fn an_agent_has_not_finished_while_its_background_work_runs() {
+        let mut watch = Watch::default();
+        let start = [
+            sample("a", Stage::Tool),
+            idle(Some(2)),
+            idle(Some(2)),
+            idle(Some(1)),
+        ];
+        assert_eq!(told(&mut watch, &start), []);
+        assert_eq!(watch.mark("a"), Some(Mark::Background));
+        assert_eq!(told(&mut watch, &[idle(Some(1)), idle(Some(0))]), []);
+        assert_eq!(
+            watch.mark("a"),
+            Some(Mark::Background),
+            "one look is not enough"
+        );
+        let end = [idle(Some(0)), idle(Some(0)), idle(Some(0))];
+        assert_eq!(told(&mut watch, &end), [News::Finished], "once");
+        assert_eq!(watch.mark("a"), Some(Mark::Done));
+    }
+
+    #[test]
+    fn a_turn_that_the_background_work_wakes_finishes_once() {
+        let mut watch = Watch::default();
+        let all = [
+            sample("a", Stage::Working),
+            idle(Some(1)),
+            idle(Some(1)),
+            idle(Some(0)),
+            sample("a", Stage::Thinking),
+            idle(Some(0)),
+            idle(Some(0)),
+        ];
+        assert_eq!(told(&mut watch, &all), [News::Finished]);
+    }
+
+    #[test]
+    fn a_menu_over_the_screen_does_not_end_the_background_work() {
+        let mut watch = Watch::default();
+        let seen = [sample("a", Stage::Tool), idle(Some(1)), idle(Some(1))];
+        assert_eq!(told(&mut watch, &seen), []);
+        assert_eq!(told(&mut watch, &[idle(None), idle(None), idle(None)]), []);
+        assert_eq!(watch.mark("a"), Some(Mark::Background));
+        assert_eq!(watch.agents()[0].children.len(), 1);
+        // A tool that never tells finishes as it always did.
+        let mut watch = Watch::default();
+        let never = [sample("a", Stage::Tool), idle(None), idle(None)];
+        assert_eq!(told(&mut watch, &never), [News::Finished]);
+    }
+
+    #[test]
+    fn background_work_that_ran_before_the_interface_opened_is_followed_to_its_end() {
+        let mut watch = Watch::default();
+        assert_eq!(told(&mut watch, &[idle(Some(1))]), []);
+        assert_eq!(watch.mark("a"), Some(Mark::Background));
+        let end = [idle(Some(0)), idle(Some(0))];
+        assert_eq!(told(&mut watch, &end), [News::Finished]);
+    }
+
+    #[test]
+    fn open_agents_are_listed_by_workspace_and_name() {
+        let mut watch = Watch::default();
+        let named = |session: &str, workspace: &str, alias: &str| Sample {
+            workspace: workspace.into(),
+            alias: alias.into(),
+            ..sample(session, Stage::Idle)
+        };
+        let all = [
+            named("1", "b", "x"),
+            named("2", "a", "web"),
+            named("3", "a", "api"),
+        ];
+        watch.observe(all.to_vec());
+        let listed: Vec<&str> = watch.agents().iter().map(|a| a.alias.as_str()).collect();
+        assert_eq!(listed, ["api", "web", "x"]);
+        // A renamed terminal keeps its place in the count and shows its new name.
+        watch.observe(vec![named("3", "a", "yeni")]);
+        assert_eq!(watch.agents()[0].alias, "yeni");
+        // A service of an earlier version sends no names; an empty row would say nothing.
+        watch.observe(vec![named("3", "a", "")]);
+        assert_eq!(watch.agents().len(), 0);
     }
 
     /// Feeds one session's stages; returns the news of each step.

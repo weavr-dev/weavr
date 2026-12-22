@@ -5,6 +5,14 @@
   "rows": 40,
   "input": { "prompt": "┃", "hint": "#808080" },
   "answer": { "skip": ["tok/s"], "skip_starts": ["┃", "→ "], "edge": "╹" },
+  "background": {
+    "edge": "╹",
+    "counts": { "subagent": "subagent", "shell": "shell" },
+    "names": [
+      { "kind": "subagent", "name": "{spinner} {skip} Subagent — {name}" },
+      { "kind": "shell", "name": "┃  {spinner} {name}" }
+    ]
+  },
   "rules": [
     { "stage": "waiting", "all": ["allow once", "reject"] },
     { "stage": "waiting", "all": ["permission required"] },

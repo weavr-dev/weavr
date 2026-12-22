@@ -6,6 +6,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::background::{Background, BackgroundRows};
+
 /// What the screen says the agent is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,7 +39,7 @@ struct Rule {
     all: Vec<String>,
     #[serde(default)]
     any: Vec<String>,
-    /// `{spinner}` stands for the braille dots many tools turn while they work.
+    /// Patterns, see [`read_row`].
     #[serde(default)]
     row_starts: Vec<String>,
 }
@@ -60,6 +62,9 @@ pub struct Template {
     /// How many of the last non-empty rows are read.
     #[serde(default = "default_rows")]
     rows: usize,
+    /// How it shows work that goes on after its turn ended.
+    #[serde(default)]
+    background: Option<BackgroundRows>,
     /// The first match wins. Without rules the general ones below are used.
     #[serde(default)]
     rules: Vec<Rule>,
@@ -99,19 +104,53 @@ pub struct Templates {
     pub broken: Vec<String>,
 }
 
+/// Longer names are cut; no list has room for more.
+const NAME_LENGTH: usize = 80;
+
+/// A name read from a screen or a record, on one row and fit to be shown.
+pub(crate) fn plain_name(text: &str) -> Option<String> {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let row = text.trim().lines().next()?;
+    let kept = row.chars().filter(|c| !c.is_control() && !turns(*c));
+    let name: String = kept.take(NAME_LENGTH).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// The dots (U+2800–U+28FF) that turn while a tool works.
 fn is_spinner(c: char) -> bool {
     ('\u{2801}'..='\u{28ff}').contains(&c)
 }
 
-fn row_starts_with(row: &str, pattern: &str) -> bool {
-    match pattern.split_once("{spinner}") {
-        Some((before, after)) => row.strip_prefix(before).is_some_and(|rest| {
-            let mut chars = rest.chars();
-            chars.next().is_some_and(is_spinner) && chars.as_str().starts_with(after)
-        }),
-        None => row.starts_with(pattern),
+/// Whether `row` starts like `pattern`, and the name in it. `{name}` is the name, `{skip}` any
+/// other text, `{spinner}` one of the dots that turn and `{star}` one of Claude Code's turning
+/// stars. A text goes on until what follows it in the pattern; at the pattern's end until a
+/// gap, after which another column begins.
+pub(crate) fn read_row(mut pattern: &str, mut row: &str) -> Option<Option<String>> {
+    let mut name = None;
+    while let Some((before, (what, next))) = pattern
+        .split_once('{')
+        .and_then(|(before, rest)| Some((before, rest.split_once('}')?)))
+    {
+        row = row.strip_prefix(before)?;
+        pattern = next;
+        match what {
+            "spinner" => row = row.strip_prefix(is_spinner)?,
+            "star" => row = row.strip_prefix(['·', '*', '✢', '✳', '✶', '✻', '✽'])?,
+            _ => {
+                row = row.trim_start();
+                let end = match next.split('{').next() {
+                    Some("") | None => row.find("  ").unwrap_or(row.len()),
+                    Some(until) => row.find(until)?,
+                };
+                if what == "name" {
+                    name = plain_name(&row[..end]);
+                }
+                row = &row[end..];
+            }
+        }
     }
+    row.starts_with(pattern).then_some(name)
 }
 
 impl Rule {
@@ -119,7 +158,7 @@ impl Rule {
         let has = |s: &String| text.contains(&s.to_lowercase());
         let starts = |pattern: &String| {
             let pattern = pattern.to_lowercase();
-            rows.iter().any(|row| row_starts_with(row, &pattern))
+            rows.iter().any(|row| read_row(&pattern, row).is_some())
         };
         self.all.iter().all(has)
             && (self.any.is_empty() || self.any.iter().any(has))
@@ -256,6 +295,18 @@ impl Template {
         let rule = self.rules.iter().find(|r| r.matches(rows, &text));
         Some(rule.map_or(Stage::Idle, |r| r.stage))
     }
+
+    /// The work `screen` shows in the background; `None` when it cannot be told now, as while a
+    /// menu covers the place. A tool without a known way to show it has none.
+    pub fn background(&self, screen: &str) -> Option<Background> {
+        let Some(shown) = &self.background else {
+            return Some(Background::default());
+        };
+        let rows: Vec<&str> = screen.lines().map(str::trim).collect();
+        let rows: Vec<&str> = rows.into_iter().filter(|r| !r.is_empty()).collect();
+        let prompt = self.input.as_ref().map_or("", |i| i.prompt.as_str());
+        shown.read(&rows, prompt)
+    }
 }
 
 const BUILT_IN: [&str; 4] = [
@@ -353,6 +404,27 @@ mod tests {
         assert_eq!(stage("claude", asks), Some(Stage::Waiting));
         let trust = " Trust this folder?\n ❯ No, exit\n   Yes, I trust this folder\n enter to confirm · esc to cancel";
         assert_eq!(stage("claude", trust), Some(Stage::Waiting));
+    }
+
+    /// Work in the background takes the footer's room, and "esc to interrupt" is cut away first.
+    #[test]
+    fn a_working_claude_code_in_a_narrow_pane_is_not_idle() {
+        let at = |row: &str| {
+            let footer = "  ⏵⏵ auto mode on · 7 background tasks · /tasks to see …";
+            stage("claude", &format!("● OK\n{row}\n────\n❯\n────\n{footer}"))
+        };
+        for row in [
+            "* Perusing… (5s · ↓ 471 tokens)",
+            "✶ Reading the files… (running PostToolUse hook · 28s)",
+        ] {
+            assert_eq!(at(row), Some(Stage::Working), "{row}");
+        }
+        for row in [
+            "✻ Cooked for 2m 58s · done 18:09 · 1 shell still running",
+            "- Bir… (iki)",
+        ] {
+            assert_eq!(at(row), Some(Stage::Idle), "{row}");
+        }
     }
 
     #[test]
@@ -481,6 +553,8 @@ mod tests {
         assert_eq!(stage("agy", idle), Some(Stage::Idle));
         let trust = "Do you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navigate · enter Confirm";
         assert_eq!(stage("agy", trust), Some(Stage::Waiting));
+        let asks = "● Ran 2 commands (ping ×2)\nCommand\n────\nRequesting permission for:\n   ping\nRun this command?\n> 1. Yes, run command\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel      auto · high · ⚑ 1 needs you";
+        assert_eq!(stage("agy", asks), Some(Stage::Waiting));
     }
 
     #[test]

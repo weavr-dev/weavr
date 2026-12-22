@@ -19,6 +19,8 @@ pub enum TuiCommand {
     Help,
     /// The list of workspaces.
     Workspaces,
+    /// The list of open agents and what they still run.
+    Agents,
     /// The focused pane's menu, as a right click opens it.
     Menu,
     RenameTab,
@@ -261,6 +263,7 @@ fn command_for_key(key: u8) -> Option<TuiCommand> {
         b'X' => TuiCommand::TerminatePane,
         b'?' => TuiCommand::Help,
         b'w' => TuiCommand::Workspaces,
+        b'a' => TuiCommand::Agents,
         b'm' => TuiCommand::Menu,
         b',' => TuiCommand::RenameTab,
         b'&' => TuiCommand::CloseTab,
@@ -314,7 +317,8 @@ mod tests {
     #[test]
     fn prefix_commands_map_to_k9_keys() {
         let mut p = KeyParser::default();
-        let cases: [(&[u8], TuiCommand); 10] = [
+        let cases: [(&[u8], TuiCommand); 11] = [
+            (b"a", Agents),
             (b"d", Detach),
             (b"%", SplitSideBySide),
             (b"\"", SplitStacked),

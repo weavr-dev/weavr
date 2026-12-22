@@ -5,12 +5,19 @@
   "rows": 14,
   "input": { "prompt": "❯", "hint": "dim" },
   "answer": { "skip": ["(ctrl+o to expand)"], "skip_starts": ["✻ ", "⎿"] },
+  "background": {
+    "footer": ["⏵⏵", "⏸", "? for shortcuts"],
+    "hidden": ["◯ main"],
+    "counts": { "shell": "shell", "monitor": "monitor", "background task": "task" },
+    "rows": [{ "kind": "subagent", "starts": "◯ ", "name": "◯ {skip}  {name}  " }]
+  },
   "rules": [
     { "stage": "waiting", "all": ["enter to confirm", "esc to cancel"] },
     { "stage": "waiting", "all": ["enter to select", "esc to cancel"] },
     { "stage": "waiting", "all": ["do you want to", "1. yes"] },
     { "stage": "thinking", "all": ["esc to interrupt"], "any": ["thinking)", "thinking…"] },
     { "stage": "tool", "all": ["esc to interrupt", "⎿"] },
-    { "stage": "working", "any": ["esc to interrupt", "ctrl+c to interrupt"] }
+    { "stage": "working", "any": ["esc to interrupt", "ctrl+c to interrupt"] },
+    { "stage": "working", "row_starts": ["{star} {skip}… ("] }
   ]
 }

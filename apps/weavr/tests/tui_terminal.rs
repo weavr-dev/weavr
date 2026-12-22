@@ -914,3 +914,93 @@ fn an_agents_stage_is_followed_on_screen_and_the_bell_rings_when_it_finishes() {
     assert!(rang, "the terminal's bell was never rung");
     view.write_input(b"\x02d").unwrap();
 }
+
+/// A turn that left a shell running has not finished until the shell ends.
+#[test]
+fn an_agent_whose_shell_still_runs_has_not_finished() {
+    let home = TestHome::new();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let agent = home.path().join("claude.exe");
+    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
+        .with_file_name("examples")
+        .join("fake_provider.exe");
+    std::fs::copy(fake, &agent).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let sees = |wanted: &str| {
+        assert!(
+            wait_until(Duration::from_secs(20), || view
+                .screen_text()
+                .contains(wanted)),
+            "never {wanted}:\n{}",
+            view.screen_text()
+        );
+    };
+    sees("1 running");
+    let mut output = view.subscribe();
+    let mut rang = || {
+        let mut rings = 0;
+        while let Ok(bytes) = output.try_recv() {
+            rings += bytes.iter().filter(|b| **b == 7).count();
+        }
+        rings
+    };
+    let row = "────────|❯~|────────|~~⏵⏵~auto~mode~on";
+    let shell = format!("Bitti.|{row}~·~1~shell~·~↓~to~manage");
+    let command = format!(
+        "\"{}\" --fake-stages \"*~Pondering~(1s)|esc~to~interrupt\" \"{shell}\" \"{shell}\" \"Bitti.|{row}\"\r",
+        agent.display()
+    );
+    view.write_input(command.as_bytes()).unwrap();
+    sees("· background work");
+    sees("└─ $ shell");
+    assert_eq!(rang(), 0, "it has not finished yet");
+    assert!(!view.screen_text().contains("· finished"));
+    sees("· finished");
+    assert!(!view.screen_text().contains("$ shell"));
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(rang(), 1, "it finished once");
+    view.write_input(b"\x02d").unwrap();
+}
+
+/// The way to an agent leads through its workspace, from the keyboard alone.
+#[test]
+fn the_list_of_agents_leads_to_one_in_another_workspace() {
+    let home = TestHome::new();
+    let [here, there] = ["proje", "sunucu"].map(|name| {
+        let folder = home.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    });
+    let agent = home.path().join("claude.exe");
+    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
+        .with_file_name("examples")
+        .join("fake_provider.exe");
+    std::fs::copy(fake, &agent).unwrap();
+    let screen = "BURADAYIM|────────|❯~|────────|~~⏵⏵~auto~mode~on~·~2~shells";
+    let program = agent.display().to_string();
+    let start = ["session", "start", "--name", "api", "--"];
+    let start = [&start[..], &[&program, "--fake-stages", screen]].concat();
+    let out = home.command(&start).current_dir(&there).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let view = open_in_terminal(&home, &here);
+    let sees = |wanted: &str| {
+        assert!(
+            wait_until(Duration::from_secs(20), || view
+                .screen_text()
+                .contains(wanted)),
+            "never {wanted}:\n{}",
+            view.screen_text()
+        );
+    };
+    sees("& api");
+    sees("▸ proje");
+    assert!(!view.screen_text().contains("BURADAYIM"));
+    view.write_input(b"\x02a").unwrap();
+    sees("api · Claude Code · background work running · sunucu");
+    view.write_input(b"\r").unwrap();
+    sees("▸ sunucu");
+    sees("BURADAYIM");
+    sees("┏ api · background work");
+    view.write_input(b"\x02d").unwrap();
+}
