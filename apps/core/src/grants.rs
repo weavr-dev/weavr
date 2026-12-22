@@ -388,14 +388,17 @@ mod tests {
         let (program, args) = if cfg!(windows) {
             ("cmd.exe", ["/d", "/c", "pause"])
         } else {
-            ("sh", ["-c", "read line", ""])
+            ("sh", ["-c", "echo ready; read line", ""])
         };
         let mut child = std::process::Command::new(program)
             .args(args)
             .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        // It runs once it says something. Before that its environment may not be there to read.
+        let mut said = [0];
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut said).unwrap();
         let caller = Caller::of(Some(child.id()));
         assert_eq!(person_check(&caller, &[]), Err("refused_from_session"));
         child.kill().unwrap();
