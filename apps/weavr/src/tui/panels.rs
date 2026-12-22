@@ -178,7 +178,7 @@ impl App {
                 let items = THEMES.iter().map(|t| Item {
                     label: self.texts.get(&format!("tui.theme.{}", t.id)),
                     action: Action::SetTheme(t.id),
-                    marked: *t == self.theme,
+                    marked: t.id == self.chosen_theme(),
                 });
                 ("tui.page.theme", Vec::new(), self.with_back(items))
             }
@@ -260,7 +260,9 @@ impl App {
                 Action::OpenPage(page),
             )
         };
-        let theme = self.texts.get(&format!("tui.theme.{}", self.theme.id));
+        let theme = self
+            .texts
+            .get(&format!("tui.theme.{}", self.chosen_theme()));
         let language = LANGUAGES
             .iter()
             .find(|(id, _)| *id == self.texts.language())

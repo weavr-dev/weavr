@@ -73,12 +73,15 @@ impl Marker {
     pub fn draw(&self, frame: &mut Frame<'_>, theme: &Theme) {
         // Nothing drawn before shows through.
         frame.render_widget(Clear, self.row);
-        let bold = Modifier::BOLD;
-        let light = theme.shared().add_modifier(bold | Modifier::REVERSED);
+        frame.buffer_mut().set_style(self.row, theme.raised());
+        let light = theme.danger_fill();
         let line = Line::from(vec![
             Span::styled(self.what.as_str(), light),
             Span::raw(" "),
-            Span::styled(self.which.as_str(), Style::default().add_modifier(bold)),
+            Span::styled(
+                self.which.as_str(),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
         ]);
         frame.render_widget(Paragraph::new(line), self.row);
         frame.render_widget(Paragraph::new(self.cut.as_str()).style(light), self.button);

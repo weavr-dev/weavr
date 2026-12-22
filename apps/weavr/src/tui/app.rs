@@ -22,7 +22,7 @@ use super::panels::TeamState;
 use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::sharing::ShareForm;
-use super::theme::Theme;
+use super::theme::{Colours, Theme};
 use super::watch::{Mark, Watch};
 use weavr_policy::Scope;
 
@@ -257,7 +257,9 @@ pub struct App {
     pub help: bool,
     /// The menu or window over the panes; it gets every key and click (W-7).
     pub overlay: Option<Overlay>,
+    /// How it is drawn; what was chosen is in the settings.
     pub theme: Theme,
+    pub colours: Colours,
     pub texts: Messages,
     pub settings: Settings,
     pub team: TeamState,
@@ -510,6 +512,7 @@ impl App {
             help: false,
             overlay: None,
             theme: Theme::default(),
+            colours: Colours::Full,
             settings: Settings::default(),
             team: TeamState::default(),
             agents: Watch::default(),
@@ -542,6 +545,19 @@ impl App {
         };
         app.set_workspaces(Vec::new());
         app
+    }
+
+    /// Draws with the theme from the settings, as far as the terminal can show it.
+    pub fn colour(&mut self) {
+        self.theme = match self.colours {
+            Colours::Full => Theme::named(self.chosen_theme()),
+            Colours::Few | Colours::None => Theme::default(),
+        };
+    }
+
+    /// The id of the theme in the settings, whether the terminal can show it or not.
+    pub(super) fn chosen_theme(&self) -> &'static str {
+        Theme::named(self.settings.theme.as_deref().unwrap_or_default()).id
     }
 
     /// Uses `texts` for everything the interface says.
@@ -1306,8 +1322,8 @@ impl App {
             Action::AskInvite => self.ask_text("invite", Purpose::InviteLogin, "@"),
             Action::OpenInvite => effects.push(Effect::ChangeTeam(Change::Invite(None))),
             Action::SetTheme(id) => {
-                self.theme = Theme::named(id);
                 self.settings.theme = Some(id.to_owned());
+                self.colour();
                 effects.push(Effect::SaveSettings);
             }
             Action::Decide(id, decision) => {

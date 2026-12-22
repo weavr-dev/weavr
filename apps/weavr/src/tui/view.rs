@@ -3,7 +3,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use weavr_session::pane_rects;
@@ -11,7 +11,7 @@ use weavr_session::pane_rects;
 use super::app::{App, model_rect, view_rect};
 use super::hits::{self, Target, clip};
 use super::pane_widget::draw_screen;
-use super::theme::Theme;
+use super::theme::{Colours, Theme};
 use super::watch::Mark;
 use crate::messages::Messages;
 
@@ -52,6 +52,7 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     let banner = !app.lost.is_empty();
     let panes = app.panes(area);
     let windows = app.window_area(area);
+    frame.buffer_mut().set_style(area, app.theme.base());
     render_sidebar(app, frame, area);
     render_tabs(app, frame, area);
     if banner {
@@ -79,25 +80,29 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     if let Some(marker) = app.marker(area) {
         marker.draw(frame, &app.theme);
     }
+    if app.colours == Colours::None {
+        // The terminal library writes a change of colour as `ESC [ ; m` then, which would also
+        // take bold and reversed away; so there is none to write.
+        for cell in &mut frame.buffer_mut().content {
+            cell.set_fg(Color::Reset).set_bg(Color::Reset);
+        }
+    }
 }
 
 /// A teammate's question over the panes (`conversation-2`).
 fn render_card(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let Some(card) = app.card(area) else { return };
     frame.render_widget(Clear, card.outer);
-    let border = app.theme.warning().add_modifier(Modifier::BOLD);
+    let title = Line::styled(format!(" {} ", card.title), app.theme.warning());
     let block = Block::bordered()
         .border_type(BorderType::Double)
-        .title(format!(" {} ", card.title))
-        .border_style(border);
-    frame.render_widget(block, card.outer);
+        .title(title)
+        .border_style(app.theme.warning_line());
+    frame.render_widget(block.style(app.theme.raised()), card.outer);
     for (rect, text) in card.rows {
         frame.render_widget(Paragraph::new(text), rect);
     }
-    let button = app
-        .theme
-        .accent()
-        .add_modifier(Modifier::REVERSED | Modifier::BOLD);
+    let button = app.theme.accent_fill();
     for (rect, label, _) in card.buttons {
         frame.render_widget(Paragraph::new(label).style(button), rect);
     }
@@ -106,9 +111,10 @@ fn render_card(app: &App, frame: &mut Frame<'_>, area: Rect) {
 /// How a stage's sign is coloured; the sign itself tells it too (WR-UI-02).
 pub(super) fn stage_style(stage: Option<Mark>, theme: &Theme) -> Style {
     match stage {
-        Some(Mark::Waiting) => theme.warning().add_modifier(Modifier::BOLD),
-        Some(Mark::Done) => theme.accent().add_modifier(Modifier::BOLD),
-        _ => Style::default(),
+        Some(Mark::Waiting) => theme.warning_sign(),
+        Some(Mark::Done) => theme.done_sign(),
+        Some(_) => theme.working_sign(),
+        None => Style::default(),
     }
 }
 
@@ -215,11 +221,7 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
                 let label = clip(&app.tab_label(index), rect.width.saturating_sub(2));
                 let line = Line::from(format!(" {label} "));
                 if index == app.layout.active_tab {
-                    line.style(
-                        app.theme
-                            .accent()
-                            .add_modifier(Modifier::REVERSED | Modifier::BOLD),
-                    )
+                    line.style(app.theme.accent_fill())
                 } else {
                     line
                 }
@@ -273,16 +275,14 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         };
         // The focused pane is told apart by its thick border too, not by colour alone.
         let (border, kind) = if focused {
-            (app.theme.accent(), BorderType::Thick)
+            (app.theme.focus(), BorderType::Thick)
         } else {
-            (app.theme.muted(), BorderType::Plain)
+            (app.theme.border(), BorderType::Plain)
         };
         // Only a session waiting for its owner stands out; the rest stay calm.
         let title = match stage {
-            Some(Mark::Waiting) => {
-                Line::styled(title, app.theme.warning().add_modifier(Modifier::BOLD))
-            }
-            _ => Line::from(title),
+            Some(Mark::Waiting) => Line::styled(title, app.theme.warning()),
+            _ => Line::styled(title, Style::default().fg(app.theme.text)),
         };
         let shared = app
             .session_in(pane)
@@ -323,10 +323,15 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
                 Target::PaneMenu(_) => &app.labels.menu,
                 _ => &app.labels.close,
             };
-            frame.render_widget(Paragraph::new(label.as_str()).style(border), button);
+            frame.render_widget(
+                Paragraph::new(label.as_str()).style(app.theme.accent()),
+                button,
+            );
         }
         match session {
             Some(s) => {
+                // The program's own ground, whatever the interface paints around it.
+                frame.render_widget(Clear, inner);
                 draw_screen(s.parser.screen(), inner, frame.buffer_mut());
                 if let Some(selection) = app
                     .selection
@@ -396,7 +401,8 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages, theme: &T
         Paragraph::new(Text::from(lines)).block(
             Block::bordered()
                 .title(format!(" {} ", messages.get("tui.help_title")))
-                .border_style(theme.accent()),
+                .border_style(theme.focus())
+                .style(theme.raised()),
         ),
         rect,
     );
@@ -663,6 +669,49 @@ mod tests {
         let after = colours(&app);
         assert_ne!(before.0, after.0, "the focused border follows the theme");
         assert_eq!((before.1, before.2), (after.1, after.2));
+    }
+
+    #[test]
+    fn what_a_program_draws_looks_the_same_in_every_theme() {
+        let mut app = one_session_app();
+        app.fit_sessions(WHOLE);
+        app.on_output(&sid('a'), b"plain \x1b[1;33;44mcoloured\x1b[0m\r\n\r\nx");
+        let panes = view_rect(
+            pane_rects(
+                app.layout.active().unwrap(),
+                model_rect(panes_area(WHOLE, false)),
+            )[0]
+            .1,
+        );
+        let inside = |app: &App| {
+            let buf = buffer(app);
+            let rows = panes.y + 1..panes.y + panes.height - 1;
+            let cells =
+                rows.flat_map(|y| (panes.x + 1..panes.x + panes.width - 1).map(move |x| (x, y)));
+            cells.map(|at| buf[at].clone()).collect::<Vec<_>>()
+        };
+        let first = inside(&app);
+        for theme in crate::tui::theme::THEMES {
+            app.theme = theme;
+            assert!(inside(&app) == first, "{}", theme.id);
+            assert_eq!(buffer(&app)[(1, 5)].bg, theme.base, "beside it: ours");
+        }
+    }
+
+    #[test]
+    fn few_colours_are_drawn_without_changing_what_was_chosen() {
+        let mut app = one_session_app();
+        app.settings.theme = Some("night".into());
+        app.colours = Colours::Few;
+        app.colour();
+        assert_eq!(app.theme.id, "terminal");
+        let chosen = super::super::overlay::Action::SetTheme("light");
+        app.act(chosen, WHOLE, &mut Vec::new());
+        assert_eq!(app.theme.id, "terminal");
+        assert_eq!(app.settings.theme.as_deref(), Some("light"));
+        app.colours = Colours::Full;
+        app.colour();
+        assert_eq!(app.theme.id, "light");
     }
 
     #[test]

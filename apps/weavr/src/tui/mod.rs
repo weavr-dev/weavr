@@ -50,7 +50,6 @@ use app::{App, Effect, Notice, Workspace};
 use panels::{Login, TeamState};
 use questions::Decision;
 use shares::Shares;
-use theme::Theme;
 use watch::Sample;
 
 /// How often the interface checks the terminal size (K-11).
@@ -107,7 +106,8 @@ pub(crate) async fn run(
     let mut app = App::new(path, *layout, lost);
     app.speak(m.clone());
     app.settings = Settings::load(paths);
-    app.theme = Theme::named(app.settings.theme.as_deref().unwrap_or_default());
+    app.colours = theme::Colours::of(cfg!(windows), |name| std::env::var(name).ok());
+    app.colour();
     app.team.server = login::default_server();
     let (events_tx, events) = mpsc::channel(1024);
     let (reports_tx, reports) = mpsc::unbounded_channel();

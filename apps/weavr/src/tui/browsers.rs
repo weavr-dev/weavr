@@ -194,7 +194,8 @@ impl App {
             return;
         };
         frame.render_widget(Clear, outer);
-        frame.render_widget(Block::bordered().border_style(theme.warning()), outer);
+        let block = Block::bordered().border_style(theme.warning_line());
+        frame.render_widget(block.style(theme.raised()), outer);
         for (y, line) in (outer.y + 1..).zip(lines) {
             let row = Rect::new(outer.x + 2, y, outer.width - 4, 1);
             frame.render_widget(Paragraph::new(line), row);

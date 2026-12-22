@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 use weavr_session::{PaneId, SessionId};
@@ -327,6 +327,23 @@ pub(super) fn wrap(text: &str, limit: u16) -> Vec<String> {
     rows
 }
 
+fn title(text: &str, theme: &Theme) -> Line<'static> {
+    let style = Style::default().fg(theme.text);
+    Line::styled(format!(" {text} "), style.add_modifier(Modifier::BOLD))
+}
+
+/// A row of a list; the chosen one has `›` before it, not only another colour.
+fn draw_row(frame: &mut Frame<'_>, rect: Rect, label: &str, chosen: bool, theme: &Theme) {
+    let sign = if chosen { '›' } else { ' ' };
+    let mut line = Line::from(format!("{sign}{label}"));
+    let fill = usize::from(rect.width).saturating_sub(line.width());
+    line.push_span(" ".repeat(fill));
+    if chosen {
+        line = line.style(theme.selected());
+    }
+    frame.render_widget(Paragraph::new(line), rect);
+}
+
 impl Panel {
     pub fn rects(&self, area: Rect) -> PanelRects {
         let widest = self
@@ -639,34 +656,29 @@ impl Overlay {
             Overlay::Panel(panel) => {
                 let rects = panel.rects(area);
                 frame.render_widget(Clear, rects.outer);
-                let mut block = Block::bordered().border_style(theme.accent());
+                let mut block = Block::bordered().border_style(theme.focus());
                 if !panel.title.is_empty() {
-                    block = block.title(format!(" {} ", panel.title));
+                    block = block.title(title(&panel.title, theme));
                 }
-                frame.render_widget(block, rects.outer);
+                frame.render_widget(block.style(theme.raised()), rects.outer);
                 for (rect, line) in rects.lines {
                     frame.render_widget(Paragraph::new(format!(" {line}")), rect);
                 }
                 for (rect, index) in rects.items {
                     let item = &panel.items[index];
                     let mark = if item.marked { '•' } else { ' ' };
-                    let mut line = Line::from(format!("{mark} {}", item.label));
-                    if index == panel.selected {
-                        line = line.style(theme.accent().add_modifier(Modifier::REVERSED));
-                    }
-                    let fill = usize::from(rect.width).saturating_sub(line.width());
-                    line.push_span(" ".repeat(fill));
-                    frame.render_widget(Paragraph::new(line), rect);
+                    let label = format!("{mark}{}", item.label);
+                    draw_row(frame, rect, &label, index == panel.selected, theme);
                 }
             }
             Overlay::Input(input) => {
                 let rect = input.rect(area);
                 frame.render_widget(Clear, rect);
                 let block = Block::bordered()
-                    .title(format!(" {} ", input.title))
-                    .border_style(theme.accent());
+                    .title(title(&input.title, theme))
+                    .border_style(theme.focus());
                 let inner = block.inner(rect);
-                frame.render_widget(block, rect);
+                frame.render_widget(block.style(theme.raised()), rect);
                 let row = |y: u16| Rect {
                     x: inner.x + 1,
                     y: inner.y + y,
@@ -685,7 +697,7 @@ impl Overlay {
                 let shown: String = input.text[start..].iter().collect();
                 frame.render_widget(
                     Paragraph::new(shown)
-                        .style(ratatui::style::Style::default().add_modifier(Modifier::UNDERLINED)),
+                        .style(Style::default().add_modifier(Modifier::UNDERLINED)),
                     field,
                 );
                 frame.set_cursor_position(Position::new(field.x + before(start), field.y));
@@ -710,13 +722,8 @@ impl Overlay {
                         );
                     }
                     for (rect, index) in input.rows(area) {
-                        let mut line = Line::from(format!(" {}", picker.rows[index].label));
-                        if picker.selected == Some(index) {
-                            line = line.style(theme.accent().add_modifier(Modifier::REVERSED));
-                        }
-                        let fill = usize::from(rect.width).saturating_sub(line.width());
-                        line.push_span(" ".repeat(fill));
-                        frame.render_widget(Paragraph::new(line), rect);
+                        let label = &picker.rows[index].label;
+                        draw_row(frame, rect, label, picker.selected == Some(index), theme);
                     }
                 }
             }

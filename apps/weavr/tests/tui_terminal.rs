@@ -254,7 +254,7 @@ fn right_click_pastes_the_clipboard_into_the_pane() {
     };
     set("echo SAGTIK-YAPISTIR\r\n");
     view.write_input(&right_click_at(60, 15)).unwrap();
-    let menu = wait_until(Duration::from_secs(5), || screen().contains("  Paste"));
+    let menu = wait_until(Duration::from_secs(5), || screen().contains("Paste"));
     assert!(menu, "{}", screen());
     click_text(&view, "Paste");
     let pasted = wait_until(Duration::from_secs(15), || {
@@ -862,6 +862,52 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
     turkish(&again);
     again.write_input(b"\x02d").unwrap();
     assert!(again.wait_exit(Duration::from_secs(10)).is_some());
+}
+
+/// Nothing is told by colour alone: without any, bold, reversed and signs are left.
+#[test]
+fn no_color_draws_no_colour_and_keeps_everything_apart() {
+    let home = TestHome::new();
+    let work = home.path().join("renksiz");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(home.path().join("settings.json"), r#"{"theme":"night"}"#).unwrap();
+    let view = run_in_terminal(&home, &work, &[], &[("NO_COLOR", "1")]);
+    let screen = || view.screen_text();
+    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
+    view.write_input(b"\x02w").unwrap();
+    assert!(
+        wait_until(Duration::from_secs(10), || screen().contains("› renksiz")
+            || screen().contains("›•renksiz")),
+        "{}",
+        screen()
+    );
+    let size = |n| std::num::NonZeroU16::new(n).unwrap();
+    let mut parser = vt100::Parser::new(size(32), size(120), 0);
+    parser.process(&view.snapshot());
+    let drawn = parser.screen();
+    let cell = |(col, row): (u16, u16)| drawn.cell(row, col).unwrap().clone();
+    for row in 0..32 {
+        for col in 0..120 {
+            let cell = cell((col, row));
+            let plain = vt100::Color::Default;
+            assert_eq!(
+                (cell.fgcolor(), cell.bgcolor()),
+                (plain, plain),
+                "{col},{row}"
+            );
+        }
+    }
+    let chosen = cell(find(&screen(), "›").unwrap());
+    let tab = cell(find(&screen(), " 1 cmd ").unwrap());
+    assert!(chosen.inverse() && chosen.bold(), "the selected row");
+    assert!(tab.inverse() && tab.bold(), "the open tab");
+    assert!(screen().contains('┏'), "the focused pane");
+    let saved = std::fs::read_to_string(home.path().join("settings.json")).unwrap();
+    assert!(saved.contains("night"), "{saved}");
+    view.write_input(b"\x1b").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
 
 #[test]
