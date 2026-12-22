@@ -17,7 +17,7 @@ use crate::messages::Messages;
 /// Widest the shortcut list gets, border included.
 const HELP_WIDTH: u16 = 64;
 
-const HELP_KEYS: [&str; 19] = [
+const HELP_KEYS: [&str; 20] = [
     "tui.help.detach",
     "tui.help.split_side",
     "tui.help.focus",
@@ -27,6 +27,7 @@ const HELP_KEYS: [&str; 19] = [
     "tui.help.close",
     "tui.help.workspaces",
     "tui.help.menu",
+    "tui.help.team",
     "tui.help.prefix",
     "",
     "tui.help.mouse_click",
@@ -121,6 +122,12 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
                 let alias = hidden.get(index).and_then(|id| app.alias_of(id));
                 let room = rect.width.saturating_sub(3);
                 Line::from(format!(" · {}", clip(alias.unwrap_or_default(), room)))
+            }
+            Some(Target::Team) => {
+                Line::styled(clip(&app.team_label(), rect.width), app.theme.accent())
+            }
+            Some(Target::Settings) => {
+                Line::styled(app.labels.settings.as_str(), app.theme.accent())
             }
             _ => Line::styled(app.labels.background.as_str(), app.theme.muted()),
         };

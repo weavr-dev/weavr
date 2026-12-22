@@ -23,6 +23,8 @@ pub enum TuiCommand {
     Menu,
     RenameTab,
     CloseTab,
+    Team,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +262,8 @@ fn command_for_key(key: u8) -> Option<TuiCommand> {
         b'm' => TuiCommand::Menu,
         b',' => TuiCommand::RenameTab,
         b'&' => TuiCommand::CloseTab,
+        b't' => TuiCommand::Team,
+        b's' => TuiCommand::Settings,
         _ => return None,
     })
 }

@@ -1,0 +1,59 @@
+//! What a person chose for the interface on this computer (session-4 W-12).
+
+use std::io;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::paths::StatePaths;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// `en` or `tr`; `WEAVR_LANG` comes before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+fn file(paths: &StatePaths) -> PathBuf {
+    paths.root.join("settings.json")
+}
+
+impl Settings {
+    /// The saved settings; the defaults when there are none or they cannot be read.
+    pub fn load(paths: &StatePaths) -> Settings {
+        std::fs::read(file(paths))
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, paths: &StatePaths) -> io::Result<()> {
+        paths.ensure_root()?;
+        let text = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        std::fs::write(file(paths), text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn settings_are_kept_and_a_broken_file_gives_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        assert_eq!(Settings::load(&paths), Settings::default());
+        let chosen = Settings {
+            theme: Some("night".into()),
+            language: None,
+        };
+        chosen.save(&paths).unwrap();
+        assert_eq!(Settings::load(&paths), chosen);
+        std::fs::write(file(&paths), "{bozuk").unwrap();
+        assert_eq!(Settings::load(&paths), Settings::default());
+    }
+}

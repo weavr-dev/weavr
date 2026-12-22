@@ -10,6 +10,7 @@ use crate::account::{self, Account};
 use crate::agents::{self, AgentJson, AnswerJson, CoreError};
 use crate::client;
 use crate::ipc::{self, ConnectError, Connection, Request, Response, SessionView};
+use crate::login;
 use crate::messages::Messages;
 use crate::output::{SessionJson, iso8601_utc, sessions_table};
 use crate::paths::StatePaths;
@@ -23,7 +24,7 @@ pub(crate) const EXIT_UNEXPECTED: u8 = 1;
 pub(crate) const EXIT_USAGE: u8 = 2;
 pub(crate) const EXIT_REFUSED: u8 = 3;
 pub(crate) const EXIT_UNREACHABLE: u8 = 4;
-const EXIT_TIMED_OUT: u8 = 5;
+pub(crate) const EXIT_TIMED_OUT: u8 = 5;
 
 /// How long `daemon stop` waits for the service process to end.
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -249,7 +250,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => {
-            login(&mut conn, &paths, m, server, name, dev).await
+            log_in(&mut conn, &paths, m, server, name, dev).await
         }
         Command::Logout => logout(&mut conn, &paths, m).await,
         Command::Whoami => whoami(&paths, m).await,
@@ -789,15 +790,9 @@ pub(crate) fn remote_failure(m: &Messages, server: &str, e: RemoteError) -> Fail
     }
 }
 
-fn computer_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "computer".to_owned())
-}
-
 /// The address to open in a browser, if it is safe: `https://`, or `http://` on this computer.
 /// A relay could otherwise make the CLI start any protocol handler (B3 review).
-fn browser_url(url: &str) -> Option<&str> {
+pub(crate) fn browser_url(url: &str) -> Option<&str> {
     if url.chars().any(char::is_control) {
         return None;
     }
@@ -817,7 +812,7 @@ pub(crate) fn printable(text: &str) -> String {
 }
 
 /// Opens `url` in the default browser; nothing happens if that fails (the address is printed).
-fn open_browser(url: &str) {
+pub(crate) fn open_browser(url: &str) {
     let program = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
@@ -841,7 +836,7 @@ pub(crate) fn text_field(value: &serde_json::Value, key: &str) -> String {
         .to_owned()
 }
 
-async fn login(
+async fn log_in(
     conn: &mut Connection,
     paths: &StatePaths,
     m: &Messages,
@@ -861,19 +856,13 @@ async fn login(
         // The credential is gone from the secure store: this login replaces the stale account.
         account::forget(paths);
     }
-    let server = server
-        .or_else(|| std::env::var("WEAVR_SERVER").ok())
-        .ok_or_else(|| failure(EXIT_USAGE, m.get("error.server_needed")))?;
-    let name = name.unwrap_or_else(computer_name);
-    let remote = Remote::new(&server);
-    let start = remote
-        .login_start(&name, std::env::consts::OS, dev.as_deref())
-        .await
-        .map_err(|e| remote_failure(m, &server, e))?;
+    let server = server.unwrap_or_else(login::default_server);
+    let name = name.unwrap_or_else(login::computer_name);
+    let pending = login::begin(m, server, name, dev.as_deref()).await?;
     if dev.is_none() {
         let (url, code) = (
-            printable(&start.verification_uri),
-            printable(&start.user_code),
+            printable(&pending.start.verification_uri),
+            printable(&pending.start.user_code),
         );
         println!(
             "{}",
@@ -882,46 +871,11 @@ async fn login(
                 &[("url", url.as_str()), ("code", code.as_str())]
             )
         );
-        if let Some(safe) = browser_url(&start.verification_uri) {
+        if let Some(safe) = browser_url(&pending.start.verification_uri) {
             open_browser(safe);
         }
     }
-    let deadline =
-        std::time::Instant::now() + std::time::Duration::from_secs(start.expires_in.max(1));
-    let mut interval = std::time::Duration::from_secs(start.interval);
-    let done = loop {
-        if std::time::Instant::now() > deadline {
-            return Err(failure(EXIT_TIMED_OUT, m.get("error.login_expired")));
-        }
-        let reply = remote
-            .login_poll(&start.login_id)
-            .await
-            .map_err(|e| remote_failure(m, &server, e))?;
-        match reply.get("status").and_then(|s| s.as_str()) {
-            Some("done") => break reply,
-            Some("pending") => {}
-            Some("slow_down") => interval += std::time::Duration::from_secs(5),
-            _ => {
-                let reason = text_field(&reply, "reason");
-                return Err(failure(
-                    EXIT_REFUSED,
-                    m.fmt("error.login_failed", &[("reason", &reason)]),
-                ));
-            }
-        }
-        tokio::time::sleep(interval.max(std::time::Duration::from_millis(200))).await;
-    };
-    let new = Account {
-        server,
-        account_id: text_field(&done, "account_id"),
-        login: text_field(&done, "login"),
-        device_id: text_field(&done, "device_id"),
-        device_name: name,
-        team: None,
-    };
-    account::store_credential(&new, &text_field(&done, "credential"))
-        .map_err(|e| unexpected(m, e))?;
-    account::save(paths, &new).map_err(|e| unexpected(m, e))?;
+    let new = pending.finish(m, paths).await?;
     let args = [
         ("login", new.login.as_str()),
         ("name", new.device_name.as_str()),

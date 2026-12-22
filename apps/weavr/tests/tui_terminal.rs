@@ -13,22 +13,27 @@ use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 
 fn open_in_terminal(home: &TestHome, work: &Path) -> PtyProcess {
     let work = work.display().to_string();
-    run_in_terminal(home, home.path(), &["workspace", "open", &work], false)
+    run_in_terminal(home, home.path(), &["workspace", "open", &work], &[])
 }
 
-/// Runs `weavr` with `command` in `cwd` on a terminal of its own; `inside` leaves the mark of
-/// a Weavr session in place, which this pseudo terminal otherwise sets.
-fn run_in_terminal(home: &TestHome, cwd: &Path, command: &[&str], inside: bool) -> PtyProcess {
-    let mark = format!(
-        "{}={}&&",
-        weavr_session::SESSION_MARKER_ENV,
-        if inside { "1" } else { "" }
-    );
-    let mut args: Vec<String> = ["/d", "/c", "set", "WEAVR_LANG=en&&", "set"]
-        .map(str::to_owned)
-        .to_vec();
-    args.push(format!("WEAVR_HOME={}&&", home.path().display()));
-    args.extend(["set".to_owned(), mark]);
+/// Runs `weavr` with `command` in `cwd` on a terminal of its own. This pseudo terminal marks
+/// its program as inside a Weavr session; the mark is taken off unless `env` sets it.
+fn run_in_terminal(
+    home: &TestHome,
+    cwd: &Path,
+    command: &[&str],
+    env: &[(&str, &str)],
+) -> PtyProcess {
+    let root = home.path().display().to_string();
+    let base = [
+        ("WEAVR_LANG", "en"),
+        ("WEAVR_HOME", root.as_str()),
+        (weavr_session::SESSION_MARKER_ENV, ""),
+    ];
+    let mut args = vec!["/d".to_owned(), "/c".to_owned()];
+    for (name, value) in base.iter().chain(env) {
+        args.extend(["set".to_owned(), format!("{name}={value}&&")]);
+    }
     args.push(env!("CARGO_BIN_EXE_weavr").to_owned());
     args.extend(command.iter().map(|s| (*s).to_owned()));
     let spec = CommandSpec {
@@ -538,7 +543,7 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
     let second = home.path().join("ikinci");
     std::fs::create_dir_all(&first).unwrap();
     std::fs::create_dir_all(&second).unwrap();
-    let view = run_in_terminal(&home, &first, &[], false);
+    let view = run_in_terminal(&home, &first, &[], &[]);
     let screen = || view.screen_text();
     let shows = |text: &str| {
         assert!(
@@ -602,7 +607,12 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
 #[test]
 fn a_plain_weavr_inside_a_session_does_not_nest() {
     let home = TestHome::new();
-    let view = run_in_terminal(&home, home.path(), &[], true);
+    let view = run_in_terminal(
+        &home,
+        home.path(),
+        &[],
+        &[(weavr_session::SESSION_MARKER_ENV, "1")],
+    );
     assert!(matches!(
         view.wait_exit(Duration::from_secs(10)),
         Some(ProcessStatus::Exited { code: Some(2) })
@@ -621,4 +631,164 @@ fn a_plain_weavr_without_a_terminal_prints_the_help() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: weavr"));
     assert!(!home.path().join("daemon.json").exists(), "nothing started");
+}
+
+/// A relay that knows one account: its login is confirmed once `confirmed` is set. The
+/// address it gives has no scheme, so no browser opens.
+async fn small_relay(confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+    use axum::Json;
+    use axum::routing::{get, post};
+    use serde_json::json;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+    let teams = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let (listed, made) = (teams.clone(), teams);
+    let app = axum::Router::new()
+        .route(
+            "/api/login/start",
+            post(|| async {
+                Json(json!({"login_id": "l1", "user_code": "ABCD-1234",
+                    "verification_uri": "ornek.test/cihaz", "interval": 0, "expires_in": 60}))
+            }),
+        )
+        .route(
+            "/api/login/poll",
+            post(move || async move {
+                Json(if confirmed.load(Ordering::SeqCst) {
+                    json!({"status": "done", "account_id": "acc_1", "login": "elif",
+                        "device_id": "dev_1", "credential": "deneme"})
+                } else {
+                    json!({"status": "pending"})
+                })
+            }),
+        )
+        .route(
+            "/api/teams",
+            get(move || async move { Json(listed.lock().unwrap().clone()) }).post(
+                move |Json(body): Json<serde_json::Value>| async move {
+                    let team = json!({"id": "t1", "name": body["name"], "role": "owner"});
+                    made.lock().unwrap().push(team.clone());
+                    Json(team)
+                },
+            ),
+        )
+        .route(
+            "/api/teams/t1/members",
+            get(|| async { Json(json!([{"login": "elif", "role": "owner"}])) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    format!("http://{address}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_team_is_connected_and_created_without_leaving_the_interface() {
+    let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server = small_relay(confirmed.clone()).await;
+    let steps = tokio::task::spawn_blocking(move || {
+        let home = TestHome::new();
+        let work = home.path().join("ekip");
+        std::fs::create_dir_all(&work).unwrap();
+        let credential = home.path().join("credential.test").display().to_string();
+        let env = [
+            ("WEAVR_SERVER", server.as_str()),
+            ("WEAVR_CREDENTIAL_FILE", credential.as_str()),
+        ];
+        let view = run_in_terminal(&home, &work, &[], &env);
+        let screen = || view.screen_text();
+        let shows = |text: &str| {
+            assert!(
+                wait_until(Duration::from_secs(20), || screen().contains(text)),
+                "no {text:?} in:\n{}",
+                screen()
+            );
+        };
+        shows("1 running");
+        std::thread::sleep(Duration::from_secs(1));
+        click_text(&view, "Connect a team");
+        click_text_when(&view, "Connect with GitHub");
+        shows("ABCD-1234");
+        // The wait goes on with the window closed, and the shell still answers meanwhile.
+        view.write_input(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        view.write_input(b"echo beklerken-calisir\r").unwrap();
+        assert!(
+            wait_until(Duration::from_secs(10), || screen()
+                .matches("beklerken-calisir")
+                .count()
+                >= 2),
+            "{}",
+            screen()
+        );
+        shows("Waiting for you");
+        view.write_input(b"\x02t").unwrap();
+        shows("ABCD-1234");
+        confirmed.store(true, std::sync::atomic::Ordering::SeqCst);
+        // The open window moves on by itself.
+        click_text_when(&view, "Create a team");
+        shows("Team name");
+        view.write_input("Ödeme ekibi\r".as_bytes()).unwrap();
+        shows("Ödeme ekibi");
+        shows("@elif");
+        shows("Invite a teammate");
+        view.write_input(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        view.write_input(b"\x02d").unwrap();
+        assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    });
+    steps.await.unwrap();
+}
+
+/// Clicks `text` once it is on the screen.
+fn click_text_when(view: &PtyProcess, text: &str) {
+    assert!(
+        wait_until(Duration::from_secs(20), || view
+            .screen_text()
+            .contains(text)),
+        "no {text:?} in:\n{}",
+        view.screen_text()
+    );
+    click_text(view, text);
+}
+
+#[test]
+fn theme_and_language_are_chosen_in_settings_and_kept() {
+    let home = TestHome::new();
+    let work = home.path().join("ayar");
+    std::fs::create_dir_all(&work).unwrap();
+    // No language from the environment: the settings decide.
+    let view = run_in_terminal(&home, &work, &[], &[("WEAVR_LANG", "")]);
+    assert!(wait_until(Duration::from_secs(20), || {
+        view.screen_text().contains("1 running")
+    }));
+    click_text(&view, "[Settings]");
+    click_text_when(&view, "Integrations");
+    click_text_when(&view, "claude mcp add weavr -- weavr mcp");
+    click_text_when(&view, "Back");
+    click_text_when(&view, "Theme");
+    click_text_when(&view, "Night");
+    click_text_when(&view, "Back");
+    click_text_when(&view, "Language");
+    click_text_when(&view, "Türkçe");
+    let turkish = |view: &PtyProcess| {
+        assert!(
+            wait_until(Duration::from_secs(20), || view
+                .screen_text()
+                .contains("Çalışma alanları")),
+            "{}",
+            view.screen_text()
+        );
+    };
+    turkish(&view);
+    view.write_input(b"\x1b").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    let saved = std::fs::read_to_string(home.path().join("settings.json")).unwrap();
+    assert!(saved.contains("night") && saved.contains("tr"), "{saved}");
+    let again = run_in_terminal(&home, &work, &[], &[("WEAVR_LANG", "")]);
+    turkish(&again);
+    again.write_input(b"\x02d").unwrap();
+    assert!(again.wait_exit(Duration::from_secs(10)).is_some());
 }

@@ -113,6 +113,22 @@ pub(crate) fn home() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
 }
 
+/// Whether `provider`'s program is on the PATH.
+pub(crate) fn installed(provider: Provider) -> bool {
+    let endings: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            endings
+                .iter()
+                .any(|end| dir.join(format!("{}{end}", provider.program())).is_file())
+        })
+    })
+}
+
 fn modified_within(path: &Path, window: Duration) -> bool {
     std::fs::metadata(path)
         .and_then(|m| m.modified())

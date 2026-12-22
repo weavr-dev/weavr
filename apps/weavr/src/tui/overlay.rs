@@ -73,10 +73,35 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
     keys
 }
 
+/// A window whose content follows the interface's state (`panels`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Team,
+    Settings,
+    Theme,
+    Language,
+    Integrations,
+}
+
 /// What a chosen menu item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Dismiss,
+    OpenPage(Page),
+    Copy(String),
+    /// Open an address in the browser.
+    Browse(String),
+    Connect,
+    CancelLogin,
+    AskServer,
+    LoadTeam,
+    UseTeam(String),
+    AskTeamName,
+    AskJoinCode,
+    AskInvite,
+    OpenInvite,
+    SetTheme(&'static str),
+    SetLanguage(&'static str),
     Paste(SessionId),
     SplitSide(PaneId),
     SplitStacked(PaneId),
@@ -102,6 +127,10 @@ pub enum Purpose {
     TabName(usize),
     WorkspaceName(PathBuf),
     Folder,
+    Server,
+    TeamName,
+    JoinCode,
+    InviteLogin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +154,7 @@ impl Item {
 /// A menu at the mouse, or a centred window with text and choices.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Panel {
+    pub page: Option<Page>,
     /// Where the menu was asked for; centred without one.
     pub at: Option<(u16, u16)>,
     pub title: String,

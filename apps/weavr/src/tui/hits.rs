@@ -20,6 +20,7 @@ pub struct Labels {
     pub split_stacked: String,
     pub close: String,
     pub background: String,
+    pub settings: String,
 }
 
 impl Labels {
@@ -35,6 +36,7 @@ impl Labels {
             split_stacked: m.get("tui.button.split_stacked"),
             close: m.get("tui.button.close"),
             background: m.get("tui.background"),
+            settings: m.get("tui.button.settings"),
         }
     }
 }
@@ -56,6 +58,9 @@ pub enum Target {
     SplitSide(PaneId),
     SplitStacked(PaneId),
     ClosePane(PaneId),
+    /// The team window, and the settings.
+    Team,
+    Settings,
     /// A running session shown in no pane, by its place in the sidebar's background list.
     Hidden(usize),
 }
@@ -127,14 +132,21 @@ pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Tar
 }
 
 /// Rows of the sidebar at `sidebar`: the workspaces (around the open one when they do not all
-/// fit), the new-workspace button, then under a heading (`None`) the background sessions.
+/// fit), the new-workspace button, then under a heading (`None`) the background sessions. The
+/// team and the settings are at the bottom when there is room.
 pub fn sidebar_rows(
     sidebar: Rect,
     workspaces: usize,
     open: usize,
     hidden: usize,
 ) -> Vec<(Rect, Option<Target>)> {
-    let rows = usize::from(sidebar.height.saturating_sub(2));
+    let all_rows = usize::from(sidebar.height.saturating_sub(2));
+    let bottom = if all_rows >= 6 {
+        [Some(Target::Team), Some(Target::Settings)].as_slice()
+    } else {
+        &[]
+    };
+    let rows = all_rows - bottom.len();
     let hidden_rows = if hidden == 0 {
         0
     } else {
@@ -160,6 +172,7 @@ pub fn sidebar_rows(
         .into_iter()
         .take(rows)
         .enumerate()
+        .chain((rows..).zip(bottom.iter().copied()))
         .map(|(i, target)| {
             let y = sidebar.y + 1 + u16::try_from(i).unwrap_or(u16::MAX);
             let width = sidebar.width.saturating_sub(2);
@@ -229,7 +242,12 @@ mod tests {
         assert!(targets.contains(&Some(Target::Workspace(20))));
         assert!(targets.contains(&Some(Target::AllWorkspaces)));
         assert!(targets.contains(&Some(Target::NewWorkspace)));
-        assert_eq!(targets.last(), Some(&Some(Target::Hidden(1))));
+        assert!(targets.ends_with(&[
+            Some(Target::Hidden(1)),
+            Some(Target::Team),
+            Some(Target::Settings)
+        ]));
+        assert_eq!(rows.last().map(|(r, _)| r.y), Some(10), "at the bottom");
         assert!(rows.iter().all(|(r, _)| r.y >= 1 && r.y < 11));
     }
 

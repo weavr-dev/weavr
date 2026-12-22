@@ -244,11 +244,7 @@ pub async fn run(
     }
     match action {
         TeamAction::Create { name, json } => {
-            api.teams(m).await?;
-            let team = api
-                .call(m, Method::POST, "/api/teams", json!({"name": name}))
-                .await?;
-            remember(paths, m, &api.account, &text_field(&team, "id"))?;
+            let team = create_team(&api, paths, m, &name).await?;
             if json {
                 return print_json(&team, m);
             }
@@ -380,16 +376,7 @@ pub async fn run(
             Ok(())
         }
         TeamAction::Join { code } => {
-            api.teams(m).await?;
-            let joined = api
-                .call(
-                    m,
-                    Method::POST,
-                    "/api/invites/accept",
-                    json!({"code": invite_code(&code)}),
-                )
-                .await?;
-            remember(paths, m, &api.account, &text_field(&joined, "team_id"))?;
+            let joined = join_team(&api, paths, m, &code).await?;
             let name = printable(&text_field(&joined, "team_name"));
             println!("{}", m.fmt("team.joined", &[("team", &name)]));
             Ok(())
@@ -529,6 +516,156 @@ pub async fn run(
     }
 }
 
+/// Creates a team and makes it the active one.
+async fn create_team(
+    api: &Api,
+    paths: &StatePaths,
+    m: &Messages,
+    name: &str,
+) -> Result<Value, Failure> {
+    // First, so that a relay without teams is named as such.
+    api.teams(m).await?;
+    let team = api
+        .call(m, Method::POST, "/api/teams", json!({"name": name}))
+        .await?;
+    remember(paths, m, &api.account, &text_field(&team, "id"))?;
+    Ok(team)
+}
+
+/// Joins the team of an invite `code` (or link) and makes it the active one.
+async fn join_team(
+    api: &Api,
+    paths: &StatePaths,
+    m: &Messages,
+    code: &str,
+) -> Result<Value, Failure> {
+    api.teams(m).await?;
+    let body = json!({"code": invite_code(code)});
+    let joined = api
+        .call(m, Method::POST, "/api/invites/accept", body)
+        .await?;
+    remember(paths, m, &api.account, &text_field(&joined, "team_id"))?;
+    Ok(joined)
+}
+
+/// Creates an invite for `login`, or an open one, and gives it with its link.
+async fn create_invite(
+    api: &Api,
+    m: &Messages,
+    team: &Value,
+    login: Option<&str>,
+    expires_in_secs: Option<i64>,
+) -> Result<(Value, String), Failure> {
+    let id = text_field(team, "id");
+    let login = login.map(|l| l.trim_start_matches('@'));
+    let created = api
+        .call(
+            m,
+            Method::POST,
+            &format!("/api/teams/{id}/invites"),
+            json!({"login": login, "expires_in_secs": expires_in_secs}),
+        )
+        .await?;
+    let code = text_field(&created, "code");
+    let link = format!("{}/join/{code}", api.account.server.trim_end_matches('/'));
+    Ok((created, link))
+}
+
+/// The account's team as the interface shows it. Names come from the relay and are made safe
+/// to print here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Overview {
+    /// In no team yet.
+    None,
+    /// In several, none of them active.
+    Choose { teams: Vec<(String, String)> },
+    Team {
+        name: String,
+        /// The person's role lets them invite; the relay has the last word.
+        invites: bool,
+        /// Login and role of each member.
+        members: Vec<(String, String)>,
+        /// The person's other teams, by id and name.
+        others: Vec<(String, String)>,
+    },
+}
+
+pub(crate) async fn overview(paths: &StatePaths, m: &Messages) -> Result<Overview, Failure> {
+    let api = Api::new(paths, m)?;
+    let teams = api.teams(m).await?;
+    let named = |t: &Value| (text_field(t, "id"), printable(&text_field(t, "name")));
+    let active = match (&api.account.team, teams.as_slice()) {
+        (_, []) => return Ok(Overview::None),
+        (_, [one]) => Some(one),
+        (active, _) => teams
+            .iter()
+            .find(|t| active.as_deref() == Some(text_field(t, "id").as_str())),
+    };
+    let Some(team) = active else {
+        return Ok(Overview::Choose {
+            teams: teams.iter().map(named).collect(),
+        });
+    };
+    let (id, name) = named(team);
+    let path = format!("/api/teams/{id}/members");
+    let members = api.call(m, Method::GET, &path, Value::Null).await?;
+    Ok(Overview::Team {
+        name,
+        invites: matches!(text_field(team, "role").as_str(), "owner" | "admin"),
+        members: members
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                (
+                    printable(&text_field(p, "login")),
+                    printable(&text_field(p, "role")),
+                )
+            })
+            .collect(),
+        others: teams.iter().map(named).filter(|t| t.0 != id).collect(),
+    })
+}
+
+/// A change to a team asked for in the interface. The caller has checked that a person asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Create(String),
+    Join(String),
+    /// For one login, or open to anyone with the code.
+    Invite(Option<String>),
+    Use(String),
+}
+
+/// What a change led to: a sentence for the person, and an invite's link.
+pub(crate) async fn change(
+    paths: &StatePaths,
+    m: &Messages,
+    change: Change,
+) -> Result<(Option<String>, Option<String>), Failure> {
+    let api = Api::new(paths, m)?;
+    match change {
+        Change::Create(name) => {
+            create_team(&api, paths, m, &name).await?;
+            Ok((None, None))
+        }
+        Change::Join(code) => {
+            let joined = join_team(&api, paths, m, &code).await?;
+            let name = printable(&text_field(&joined, "team_name"));
+            Ok((Some(m.fmt("team.joined", &[("team", &name)])), None))
+        }
+        Change::Invite(login) => {
+            let team = api.team(m, None).await?;
+            let (_, link) = create_invite(&api, m, &team, login.as_deref(), None).await?;
+            Ok((None, Some(printable(&link))))
+        }
+        Change::Use(id) => {
+            remember(paths, m, &api.account, &id)?;
+            Ok((None, None))
+        }
+    }
+}
+
 async fn invite(
     api: &Api,
     m: &Messages,
@@ -552,17 +689,8 @@ async fn invite(
         })?),
     };
     let team = api.team(m, team.as_deref()).await?;
-    let id = text_field(&team, "id");
-    let created = api
-        .call(
-            m,
-            Method::POST,
-            &format!("/api/teams/{id}/invites"),
-            json!({"login": login.as_deref().map(|l| l.trim_start_matches('@')), "expires_in_secs": expires_in_secs}),
-        )
-        .await?;
+    let (created, link) = create_invite(api, m, &team, login.as_deref(), expires_in_secs).await?;
     let code = text_field(&created, "code");
-    let link = format!("{}/join/{code}", api.account.server.trim_end_matches('/'));
     if json {
         let mut out = created.clone();
         out["link"] = Value::String(link);

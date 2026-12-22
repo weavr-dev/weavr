@@ -6,6 +6,7 @@ pub mod hits;
 pub mod keys;
 pub mod overlay;
 pub mod pane_widget;
+pub mod panels;
 pub mod theme;
 pub mod view;
 
@@ -20,12 +21,21 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use weavr_session::{PaneNode, SessionId, SessionState};
 
+use crate::account;
 use crate::attach::terminal::{self, RawTerminal};
-use crate::commands::{Outcome, interactive, unexpected};
+use crate::commands::{
+    Failure, Outcome, browser_url, interactive, open_browser, printable, remote_failure, unexpected,
+};
 use crate::ipc::{self, AttachEvent, AttachWriter, Connection, Request, Response, SessionView};
+use crate::login;
 use crate::messages::Messages;
 use crate::paths::StatePaths;
+use crate::remote::RemoteError;
+use crate::settings::Settings;
+use crate::team::{Change, Overview};
 use app::{App, Effect, Workspace};
+use panels::{Login, TeamState};
+use theme::Theme;
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
@@ -80,12 +90,19 @@ pub(crate) async fn run(
 
     let mut app = App::new(path, layout, lost);
     app.speak(m.clone());
+    app.settings = Settings::load(paths);
+    app.theme = Theme::named(app.settings.theme.as_deref().unwrap_or_default());
+    app.team.server = login::default_server();
     let (events_tx, events) = mpsc::channel(1024);
+    let (reports_tx, reports) = mpsc::unbounded_channel();
     let mut service = Service {
         conn,
         paths,
         events: events_tx,
         views: HashMap::new(),
+        reports: reports_tx,
+        login: None,
+        round: 0,
     };
     service.attach_all(&mut app, &sessions).await;
     service.refresh(&mut app).await;
@@ -93,7 +110,7 @@ pub(crate) async fn run(
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
         mouse(MOUSE_ON);
-        let result = event_loop(&mut app, &mut service, events).await;
+        let result = event_loop(&mut app, &mut service, events, reports).await;
         mouse(MOUSE_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
@@ -155,6 +172,7 @@ async fn event_loop(
     app: &mut App,
     service: &mut Service<'_>,
     mut events: mpsc::Receiver<(SessionId, Option<AttachEvent>)>,
+    mut reports: mpsc::UnboundedReceiver<Report>,
 ) -> std::io::Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     terminal.clear()?;
@@ -198,6 +216,10 @@ async fn event_loop(
                 app.on_keys_at(&bytes, area, at)
             }
             () = escape_due(app), if app.escape_due().is_some() => app.on_idle(area),
+            Some(report) = reports.recv() => {
+                service.on_report(app, report).await;
+                Vec::new()
+            }
             _ = refresh.tick() => {
                 service.refresh(app).await;
                 Vec::new()
@@ -224,6 +246,8 @@ fn refusal(reply: &Response, texts: &Messages) -> Option<String> {
             // The running service is from before this request existed.
             "invalid_request" => texts.get("error.older_service"),
             "workspace_in_use" => texts.get("tui.workspace_in_use"),
+            "refused_from_session" => texts.get("error.refused_from_session"),
+            "caller_unverified" => texts.get("error.caller_unverified"),
             _ => texts.fmt("error.unexpected", &[("detail", code)]),
         }),
         Response::NotFound => Some(texts.get("tui.not_found")),
@@ -243,9 +267,165 @@ struct Service<'a> {
     paths: &'a StatePaths,
     events: Events,
     views: HashMap<SessionId, View>,
+    reports: mpsc::UnboundedSender<Report>,
+    /// The login waiting for its owner, if any.
+    login: Option<tokio::task::JoinHandle<()>>,
+    /// Counts logins, so that a report of a cancelled one is told apart.
+    round: u64,
+}
+
+/// How long the team window waits for the relay.
+const RELAY_WAIT: Duration = Duration::from_secs(20);
+
+/// News from work that runs beside the interface. Nothing that waits for the network runs in
+/// the event loop, so drawing and typing go on (W-10).
+enum Report {
+    LoginStarted {
+        round: u64,
+        url: String,
+        code: String,
+    },
+    LoginEnded {
+        round: u64,
+        result: Result<(), String>,
+    },
+    Team(Result<Overview, String>),
+    /// A sentence about the change, and an invite's link.
+    Changed(Result<(Option<String>, Option<String>), String>),
 }
 
 impl Service<'_> {
+    /// Runs `work` beside the interface and reports its result; the relay gets `RELAY_WAIT`.
+    fn beside<T: Send + 'static>(
+        &self,
+        app: &App,
+        work: impl Future<Output = Result<T, Failure>> + Send + 'static,
+        report: fn(Result<T, String>) -> Report,
+    ) {
+        let reports = self.reports.clone();
+        let texts = app.texts.clone();
+        let server = app.team.account.clone().map(|(_, s)| s).unwrap_or_default();
+        tokio::spawn(async move {
+            let result = tokio::time::timeout(RELAY_WAIT, work).await;
+            let result = result.unwrap_or_else(|_| {
+                let late = RemoteError::Unreachable("timeout".to_owned());
+                Err(remote_failure(&texts, &server, late))
+            });
+            let _ = reports.send(report(result.map_err(|f| f.message)));
+        });
+    }
+
+    fn load_team(&self, app: &mut App) {
+        app.team.busy = true;
+        app.team.error = None;
+        let (paths, texts) = (self.paths.clone(), app.texts.clone());
+        let work = async move { crate::team::overview(&paths, &texts).await };
+        self.beside(app, work, Report::Team);
+        app.refresh_page();
+    }
+
+    async fn cancel_login(&mut self, app: &mut App) {
+        if let Some(login) = self.login.take() {
+            login.abort();
+            let _ = login.await;
+        }
+        self.round += 1;
+        app.team.login = None;
+    }
+
+    async fn connect(&mut self, app: &mut App, server: String) {
+        self.cancel_login(app).await;
+        // Only offered when there is no account, or when the relay no longer takes this one.
+        if let Some(stale) = account::load(self.paths) {
+            account::delete_credential(&stale);
+            account::forget(self.paths);
+        }
+        app.team = TeamState {
+            server: server.clone(),
+            login: Some(Login::Starting),
+            ..TeamState::default()
+        };
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        let round = self.round;
+        self.login = Some(tokio::spawn(async move {
+            let work = async {
+                let name = login::computer_name();
+                let pending = login::begin(&texts, server, name, None).await?;
+                let _ = reports.send(Report::LoginStarted {
+                    round,
+                    url: printable(&pending.start.verification_uri),
+                    code: printable(&pending.start.user_code),
+                });
+                pending.finish(&texts, &paths).await.map(|_| ())
+            };
+            let result = work.await.map_err(|f: Failure| f.message);
+            let _ = reports.send(Report::LoginEnded { round, result });
+        }));
+    }
+
+    async fn on_report(&mut self, app: &mut App, report: Report) {
+        match report {
+            Report::LoginStarted { round, url, code } if round == self.round => {
+                if let Some(safe) = browser_url(&url) {
+                    open_browser(safe);
+                }
+                app.team.login = Some(Login::Waiting { url, code });
+            }
+            // Confirmed and stored, even if it was cancelled in the same moment.
+            Report::LoginEnded { result: Ok(()), .. } => {
+                app.team.login = None;
+                let _ = self.conn.call(Request::ReloadAccount).await;
+                self.refresh(app).await;
+            }
+            Report::LoginEnded {
+                round,
+                result: Err(reason),
+            } if round == self.round => {
+                app.team.login = None;
+                app.team.error = Some(reason);
+            }
+            Report::LoginStarted { .. } | Report::LoginEnded { .. } => {}
+            Report::Team(result) => {
+                app.team.busy = false;
+                match result {
+                    Ok(overview) => app.team.overview = Some(overview),
+                    Err(reason) => app.team.error = Some(reason),
+                }
+            }
+            Report::Changed(Ok((note, invite))) => {
+                app.team.note = note;
+                app.team.invite = invite;
+                self.load_team(app);
+            }
+            Report::Changed(Err(reason)) => {
+                app.team.busy = false;
+                app.team.error = Some(reason);
+            }
+        }
+        app.refresh_page();
+    }
+
+    /// Reads the account and its link; the team is asked for once after a login, also one made
+    /// with `weavr login`. Without an account nothing here reaches the network (WR-PRD-01).
+    async fn refresh_team(&mut self, app: &mut App) {
+        let account = account::load(self.paths).map(|a| (printable(&a.login), a.server));
+        if account != app.team.account {
+            app.team.overview = None;
+            app.team.invite = None;
+            app.team.note = None;
+            app.team.error = None;
+            app.team.account = account;
+        }
+        if let Ok(Response::Link { state }) = self.conn.call(Request::LinkStatus).await {
+            app.team.link = Some(state);
+        }
+        let team = &app.team;
+        if team.account.is_some() && team.overview.is_none() && !team.busy && team.error.is_none() {
+            self.load_team(app);
+        }
+        app.refresh_page();
+    }
+
     /// Sends a request a person asked for. A refusal is shown in a window and gives `None`:
     /// the interface stays open (W-13).
     async fn ask(&mut self, app: &mut App, request: Request) -> std::io::Result<Option<Response>> {
@@ -395,6 +575,7 @@ impl Service<'_> {
                     .count()
             });
         }
+        self.refresh_team(app).await;
     }
 
     async fn send(&mut self, session: &SessionId, bytes: &[u8]) {
@@ -514,6 +695,50 @@ impl Service<'_> {
                     // Not awaited: starting the copier takes a moment, and the interface keeps
                     // drawing and reading clicks meanwhile. A failed copy only loses that copy.
                     drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
+                }
+                Effect::Connect { server } => {
+                    self.connect(app, server).await;
+                    app.refresh_page();
+                }
+                Effect::CancelLogin => {
+                    self.cancel_login(app).await;
+                    app.refresh_page();
+                }
+                Effect::Browse { url } => {
+                    if let Some(safe) = browser_url(&url) {
+                        open_browser(safe);
+                    }
+                }
+                Effect::LoadTeam => self.load_team(app),
+                Effect::ChangeTeam(change) => {
+                    // Team changes are a person's decision (OQ-19): not from inside a session.
+                    // Choosing the active team only changes this computer.
+                    if !matches!(change, Change::Use(_))
+                        && self.ask(app, Request::PersonCheck).await?.is_none()
+                    {
+                        app.team.busy = false;
+                        continue;
+                    }
+                    app.team.busy = true;
+                    app.team.note = None;
+                    app.team.error = None;
+                    let (paths, texts) = (self.paths.clone(), app.texts.clone());
+                    let work = async move { crate::team::change(&paths, &texts, change).await };
+                    self.beside(app, work, Report::Changed);
+                    app.refresh_page();
+                }
+                Effect::SaveSettings => {
+                    if let Err(e) = app.settings.save(self.paths) {
+                        let detail = e.to_string();
+                        app.tell(app.texts.fmt("error.unexpected", &[("detail", &detail)]));
+                    }
+                }
+                Effect::FindAgents => {
+                    let found = weavr_adapter::Provider::ALL
+                        .into_iter()
+                        .filter(|p| crate::agents::installed(*p));
+                    app.installed = Some(found.collect());
+                    app.refresh_page();
                 }
                 Effect::Quit => return Ok(true),
             }

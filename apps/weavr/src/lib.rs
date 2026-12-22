@@ -12,12 +12,14 @@ mod grants;
 mod inbox;
 pub mod ipc;
 mod link;
+mod login;
 mod mcp;
 pub mod messages;
 pub mod output;
 pub mod paths;
 mod platform;
 mod remote;
+pub mod settings;
 mod team;
 pub mod tui;
 

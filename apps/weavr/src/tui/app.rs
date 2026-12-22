@@ -14,9 +14,13 @@ use weavr_session::{
 
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
+use super::overlay::Page;
 use super::overlay::{self, Action, Input, Item, Outcome, Overlay, Panel, Purpose};
+use super::panels::TeamState;
 use super::theme::Theme;
 use crate::messages::Messages;
+use crate::settings::Settings;
+use crate::team::Change;
 
 /// Width of the left column with the workspaces.
 pub const SIDEBAR_WIDTH: u16 = 22;
@@ -94,6 +98,19 @@ pub enum Effect {
     ForgetWorkspace {
         path: PathBuf,
     },
+    /// Log in to the relay at `server`; the interface goes on meanwhile (W-10).
+    Connect {
+        server: String,
+    },
+    CancelLogin,
+    Browse {
+        url: String,
+    },
+    LoadTeam,
+    ChangeTeam(Change),
+    SaveSettings,
+    /// See which AI tools are installed.
+    FindAgents,
     Quit,
 }
 
@@ -188,6 +205,10 @@ pub struct App {
     pub overlay: Option<Overlay>,
     pub theme: Theme,
     pub texts: Messages,
+    pub settings: Settings,
+    pub team: TeamState,
+    /// AI tools found on this computer, once looked for.
+    pub installed: Option<Vec<weavr_adapter::Provider>>,
     pub labels: Labels,
     pub selection: Option<Selection>,
     pub notice: Option<Notice>,
@@ -402,6 +423,9 @@ impl App {
             help: false,
             overlay: None,
             theme: Theme::default(),
+            settings: Settings::default(),
+            team: TeamState::default(),
+            installed: None,
             labels: Labels::from_messages(&texts),
             texts,
             selection: None,
@@ -731,10 +755,12 @@ impl App {
                 }
             }
             TuiCommand::Help => self.help = true,
+            TuiCommand::Team => self.open_page(Page::Team, effects),
+            TuiCommand::Settings => self.open_page(Page::Settings, effects),
         }
     }
 
-    fn item(&self, key: &str, action: Action) -> Item {
+    pub(super) fn item(&self, key: &str, action: Action) -> Item {
         Item::new(self.texts.get(key), action)
     }
 
@@ -860,16 +886,13 @@ impl App {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.overlay = None,
-            Outcome::Run(action) => {
-                self.overlay = None;
-                self.act(action, area, effects);
-            }
+            Outcome::Run(action) => self.run(action, area, effects),
             Outcome::Submit(purpose, text) => self.submit(purpose, text, effects),
         }
     }
 
     /// Does what a menu item says.
-    fn act(&mut self, action: Action, area: Rect, effects: &mut Vec<Effect>) {
+    pub(super) fn act(&mut self, action: Action, area: Rect, effects: &mut Vec<Effect>) {
         let mut on_pane = |app: &mut App, pane, command| {
             app.focus(pane);
             app.command(command, area, effects);
@@ -935,7 +958,44 @@ impl App {
                 self.ask_text("workspace", Purpose::WorkspaceName(path), &name);
             }
             Action::ForgetWorkspace(path) => effects.push(Effect::ForgetWorkspace { path }),
+            Action::OpenPage(page) => self.open_page(page, effects),
+            Action::Copy(text) => {
+                self.notice = Some(Notice::Copied(text.chars().count()));
+                effects.push(Effect::Copy { text });
+            }
+            Action::Browse(url) => effects.push(Effect::Browse { url }),
+            Action::Connect => effects.push(Effect::Connect {
+                server: self.team.server.clone(),
+            }),
+            Action::CancelLogin => effects.push(Effect::CancelLogin),
+            Action::AskServer => {
+                let server = self.team.server.clone();
+                self.ask_text("server", Purpose::Server, &server);
+            }
+            Action::LoadTeam => effects.push(Effect::LoadTeam),
+            Action::UseTeam(id) => effects.push(Effect::ChangeTeam(Change::Use(id))),
+            Action::AskTeamName => self.ask_text("team", Purpose::TeamName, ""),
+            Action::AskJoinCode => self.ask_text("join", Purpose::JoinCode, ""),
+            Action::AskInvite => self.ask_text("invite", Purpose::InviteLogin, "@"),
+            Action::OpenInvite => effects.push(Effect::ChangeTeam(Change::Invite(None))),
+            Action::SetTheme(id) => {
+                self.theme = Theme::named(id);
+                self.settings.theme = Some(id.to_owned());
+                effects.push(Effect::SaveSettings);
+            }
+            Action::SetLanguage(id) => {
+                self.speak(Messages::for_language(id));
+                self.settings.language = Some(id.to_owned());
+                effects.push(Effect::SaveSettings);
+            }
         }
+    }
+
+    /// Asks for a change to the team and goes back to its window, which shows the result.
+    fn change_team(&mut self, change: Change, effects: &mut Vec<Effect>) {
+        self.team.busy = true;
+        self.open_page(Page::Team, effects);
+        effects.push(Effect::ChangeTeam(change));
     }
 
     /// Takes the value of a text field; a value that cannot be used keeps the field open.
@@ -970,6 +1030,26 @@ impl App {
                     text
                 };
                 effects.push(Effect::RenameWorkspace { path, title });
+            }
+            Purpose::Server | Purpose::TeamName | Purpose::JoinCode | Purpose::InviteLogin
+                if text.trim_start_matches('@').is_empty() =>
+            {
+                self.input_error(self.texts.get("tui.input.empty"));
+                return;
+            }
+            Purpose::Server => {
+                self.team.server = if text.contains("://") {
+                    text
+                } else {
+                    format!("https://{text}")
+                };
+                self.open_page(Page::Team, effects);
+                return;
+            }
+            Purpose::TeamName => return self.change_team(Change::Create(text), effects),
+            Purpose::JoinCode => return self.change_team(Change::Join(text), effects),
+            Purpose::InviteLogin => {
+                return self.change_team(Change::Invite(Some(text)), effects);
             }
         }
         self.overlay = None;
@@ -1453,6 +1533,8 @@ impl App {
                 return;
             }
             Target::AllWorkspaces => (None, TuiCommand::Workspaces),
+            Target::Team => (None, TuiCommand::Team),
+            Target::Settings => (None, TuiCommand::Settings),
             Target::Hidden(index) => {
                 if let Some(id) = self.hidden_sessions().into_iter().nth(index) {
                     self.bring_back(id, effects);

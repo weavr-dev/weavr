@@ -1,0 +1,493 @@
+//! The team window and the settings windows (session-4 W-10–W-12): what they say and offer.
+//! They are rebuilt from the state each time it changes, so an open one moves on by itself.
+
+use weavr_adapter::{Provider, can_answer};
+
+use super::app::{App, Effect};
+use super::overlay::{Action, Item, Overlay, Page, Panel};
+use super::theme::THEMES;
+use crate::commands::browser_url;
+use crate::ipc::LinkState;
+use crate::messages::LANGUAGES;
+use crate::team::Overview;
+
+/// Members listed by name in the team window.
+const MEMBERS_SHOWN: usize = 8;
+/// Gives an AI tool Weavr's own tools (`adapter-1`).
+const MCP_COMMAND: &str = "claude mcp add weavr -- weavr mcp";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Login {
+    /// Asking the relay for a code.
+    Starting,
+    /// The person confirms `code` at `url`.
+    Waiting { url: String, code: String },
+}
+
+/// The account, its link and its team, as far as the interface knows them.
+#[derive(Debug, Default)]
+pub struct TeamState {
+    /// Login name and server.
+    pub account: Option<(String, String)>,
+    pub link: Option<LinkState>,
+    pub login: Option<Login>,
+    /// The relay to connect to.
+    pub server: String,
+    /// `None` until the relay answered.
+    pub overview: Option<Overview>,
+    pub busy: bool,
+    /// The result of the last change.
+    pub note: Option<String>,
+    pub error: Option<String>,
+    /// The link of the invite made last.
+    pub invite: Option<String>,
+}
+
+impl TeamState {
+    /// The account is known here but the relay will not take it: connecting starts over.
+    fn lost(&self) -> bool {
+        matches!(
+            self.link,
+            Some(LinkState::Removed | LinkState::CredentialMissing)
+        )
+    }
+}
+
+/// Items after which their window stays open.
+fn keeps_page(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Connect
+            | Action::CancelLogin
+            | Action::Copy(_)
+            | Action::Browse(_)
+            | Action::LoadTeam
+            | Action::UseTeam(_)
+            | Action::OpenInvite
+            | Action::SetTheme(_)
+            | Action::SetLanguage(_)
+    )
+}
+
+impl App {
+    /// The team line of the left column.
+    pub fn team_label(&self) -> String {
+        let team = &self.team;
+        if team.login.is_some() {
+            return format!("… {}", self.texts.get("tui.team.waiting"));
+        }
+        let Some((login, _)) = team.account.as_ref().filter(|_| !team.lost()) else {
+            return format!("○ {}", self.texts.get("tui.team.connect"));
+        };
+        let mark = match team.link {
+            Some(LinkState::Connected { .. }) => '●',
+            _ => '○',
+        };
+        match &team.overview {
+            Some(Overview::Team { name, .. }) => format!("{mark} {name}"),
+            _ => format!("{mark} @{login}"),
+        }
+    }
+
+    fn page(&self) -> Option<(Page, usize)> {
+        match &self.overlay {
+            Some(Overlay::Panel(panel)) => Some((panel.page?, panel.selected)),
+            _ => None,
+        }
+    }
+
+    pub fn open_page(&mut self, page: Page, effects: &mut Vec<Effect>) {
+        match page {
+            Page::Team if self.team.account.is_some() && !self.team.busy => {
+                effects.push(Effect::LoadTeam);
+            }
+            Page::Integrations => effects.push(Effect::FindAgents),
+            _ => {}
+        }
+        let panel = self.panel(page);
+        let selected = panel.items.iter().position(|i| i.marked).unwrap_or(0);
+        self.overlay = Some(Overlay::Panel(Panel { selected, ..panel }));
+    }
+
+    /// Brings the open window up to date, keeping the chosen item where it still exists.
+    pub fn refresh_page(&mut self) {
+        let Some((page, selected)) = self.page() else {
+            return;
+        };
+        let chosen = match &self.overlay {
+            Some(Overlay::Panel(old)) => old.items.get(selected).map(|i| i.action.clone()),
+            _ => None,
+        };
+        let panel = self.panel(page);
+        let selected = panel
+            .items
+            .iter()
+            .position(|i| Some(&i.action) == chosen.as_ref())
+            .unwrap_or(0);
+        self.overlay = Some(Overlay::Panel(Panel { selected, ..panel }));
+    }
+
+    /// Does a menu item; windows whose item only changes what they show stay open.
+    pub(super) fn run(
+        &mut self,
+        action: Action,
+        area: ratatui::layout::Rect,
+        effects: &mut Vec<Effect>,
+    ) {
+        let open = self.overlay.take();
+        let stays = keeps_page(&action);
+        self.act(action, area, effects);
+        if stays && self.overlay.is_none() {
+            self.overlay = open;
+            self.refresh_page();
+        }
+    }
+
+    fn panel(&self, page: Page) -> Panel {
+        let (title, lines, items) = match page {
+            Page::Team => ("tui.page.team", self.team_lines(), self.team_items()),
+            Page::Settings => ("tui.page.settings", Vec::new(), self.settings_items()),
+            Page::Theme => {
+                let items = THEMES.iter().map(|t| Item {
+                    label: self.texts.get(&format!("tui.theme.{}", t.id)),
+                    action: Action::SetTheme(t.id),
+                    marked: *t == self.theme,
+                });
+                ("tui.page.theme", Vec::new(), self.with_back(items))
+            }
+            Page::Language => {
+                let items = LANGUAGES.iter().map(|(id, name)| Item {
+                    label: (*name).to_owned(),
+                    action: Action::SetLanguage(id),
+                    marked: *id == self.texts.language(),
+                });
+                ("tui.page.language", Vec::new(), self.with_back(items))
+            }
+            Page::Integrations => {
+                let copy = self.item("tui.integrations.copy", Action::Copy(MCP_COMMAND.into()));
+                (
+                    "tui.page.integrations",
+                    self.integration_lines(),
+                    self.with_back(std::iter::once(copy)),
+                )
+            }
+        };
+        Panel {
+            page: Some(page),
+            title: self.texts.get(title),
+            lines,
+            items,
+            ..Panel::default()
+        }
+    }
+
+    fn with_back(&self, items: impl Iterator<Item = Item>) -> Vec<Item> {
+        let back = self.item("tui.menu.back", Action::OpenPage(Page::Settings));
+        items.chain(std::iter::once(back)).collect()
+    }
+
+    fn settings_items(&self) -> Vec<Item> {
+        let row = |key: &str, value: String, page| {
+            Item::new(
+                format!("{}: {value}", self.texts.get(key)),
+                Action::OpenPage(page),
+            )
+        };
+        let theme = self.texts.get(&format!("tui.theme.{}", self.theme.id));
+        let language = LANGUAGES
+            .iter()
+            .find(|(id, _)| *id == self.texts.language())
+            .map_or_else(String::new, |(_, name)| (*name).to_owned());
+        vec![
+            row("tui.page.theme", theme, Page::Theme),
+            row("tui.page.language", language, Page::Language),
+            self.item(
+                "tui.page.integrations",
+                Action::OpenPage(Page::Integrations),
+            ),
+            self.item("tui.page.team", Action::OpenPage(Page::Team)),
+            self.item("tui.menu.close", Action::Dismiss),
+        ]
+    }
+
+    fn integration_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = Provider::ALL
+            .into_iter()
+            .map(|provider| {
+                let installed = match &self.installed {
+                    None => "…".to_owned(),
+                    Some(found) if found.contains(&provider) => {
+                        self.texts.get("tui.integrations.installed")
+                    }
+                    Some(_) => self.texts.get("tui.integrations.missing"),
+                };
+                let answers = self.texts.get(if can_answer(provider).is_ok() {
+                    "tui.integrations.answers"
+                } else {
+                    "tui.integrations.unverified"
+                });
+                format!("{}: {installed}, {answers}", provider.name())
+            })
+            .collect();
+        lines.extend([
+            String::new(),
+            self.texts.get("tui.integrations.mcp"),
+            MCP_COMMAND.to_owned(),
+        ]);
+        lines
+    }
+
+    fn team_lines(&self) -> Vec<String> {
+        let team = &self.team;
+        let mut lines: Vec<String> = team.note.iter().chain(&team.error).cloned().collect();
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        match (&team.login, &team.account) {
+            (Some(Login::Starting), _) => lines.push(
+                self.texts
+                    .fmt("status.connecting", &[("server", &team.server)]),
+            ),
+            (Some(Login::Waiting { url, code }), _) => lines.extend([
+                self.texts.get("tui.team.confirm"),
+                String::new(),
+                url.clone(),
+                code.clone(),
+                String::new(),
+                self.texts.get("tui.team.waiting_long"),
+            ]),
+            (None, Some((login, server))) if !team.lost() => {
+                lines.push(format!("@{login} · {server}"));
+                if let Some(LinkState::Disconnected {
+                    retry_in_secs,
+                    detail,
+                }) = &team.link
+                {
+                    lines.push(self.texts.fmt(
+                        "status.disconnected",
+                        &[
+                            ("server", server),
+                            ("detail", detail),
+                            ("seconds", &retry_in_secs.to_string()),
+                        ],
+                    ));
+                }
+                lines.extend(self.overview_lines());
+            }
+            _ => {
+                if team.lost() {
+                    lines.push(self.texts.get("tui.team.lost"));
+                }
+                lines.extend([
+                    self.texts.get("tui.team.about"),
+                    String::new(),
+                    self.texts
+                        .fmt("tui.team.server", &[("server", &team.server)]),
+                ]);
+            }
+        }
+        lines
+    }
+
+    fn overview_lines(&self) -> Vec<String> {
+        let mut lines = vec![String::new()];
+        match &self.team.overview {
+            None if self.team.busy => lines.push(self.texts.get("tui.team.loading")),
+            None => {}
+            Some(Overview::None) => lines.push(self.texts.get("tui.team.none")),
+            Some(Overview::Choose { .. }) => lines.push(self.texts.get("tui.team.choose")),
+            Some(Overview::Team { name, members, .. }) => {
+                let count = members.len().to_string();
+                lines.push(
+                    self.texts
+                        .fmt("tui.team.members", &[("team", name), ("count", &count)]),
+                );
+                lines.extend(members.iter().take(MEMBERS_SHOWN).map(|(login, role)| {
+                    let role = self.texts.get(&format!("team.role.{role}"));
+                    format!("  @{login} · {role}")
+                }));
+                if members.len() > MEMBERS_SHOWN {
+                    lines.push(format!("  +{}", members.len() - MEMBERS_SHOWN));
+                }
+            }
+        }
+        if let Some(link) = &self.team.invite {
+            lines.extend([
+                String::new(),
+                self.texts.get("tui.team.invited"),
+                link.clone(),
+            ]);
+        }
+        lines
+    }
+
+    fn team_items(&self) -> Vec<Item> {
+        let team = &self.team;
+        let mut items = Vec::new();
+        match (&team.login, &team.account) {
+            (Some(login), _) => {
+                if let Login::Waiting { url, code } = login {
+                    if browser_url(url).is_some() {
+                        items.push(self.item("tui.team.browse", Action::Browse(url.clone())));
+                    }
+                    items.push(self.item("tui.team.copy_code", Action::Copy(code.clone())));
+                }
+                items.push(self.item("tui.team.cancel", Action::CancelLogin));
+            }
+            (None, Some(_)) if !team.lost() => {
+                if let Some(link) = &team.invite {
+                    items.push(self.item("tui.team.copy_link", Action::Copy(link.clone())));
+                }
+                if let Some(Overview::Team { invites: true, .. }) = &team.overview {
+                    items.push(self.item("tui.team.invite", Action::AskInvite));
+                    items.push(self.item("tui.team.invite_open", Action::OpenInvite));
+                }
+                if let Some(Overview::Team { others, .. } | Overview::Choose { teams: others }) =
+                    &team.overview
+                {
+                    items.extend(others.iter().map(|(id, name)| {
+                        let label = self.texts.fmt("tui.team.use", &[("team", name)]);
+                        Item::new(label, Action::UseTeam(id.clone()))
+                    }));
+                }
+                if team.overview.is_some() {
+                    items.push(self.item("tui.team.create", Action::AskTeamName));
+                    items.push(self.item("tui.team.join", Action::AskJoinCode));
+                }
+                items.push(self.item("tui.team.reload", Action::LoadTeam));
+            }
+            _ => {
+                items.push(self.item("tui.team.github", Action::Connect));
+                items.push(self.item("tui.team.other_server", Action::AskServer));
+            }
+        }
+        items.push(self.item("tui.menu.close", Action::Dismiss));
+        items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use ratatui::layout::Rect;
+    use weavr_session::Layout;
+
+    use super::*;
+
+    const AREA: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 30,
+    };
+
+    fn app() -> App {
+        let mut app = App::new("C:/proje".into(), Layout::new(None), Vec::new());
+        app.team.server = "https://ornek.test".into();
+        app
+    }
+
+    fn offers(app: &App) -> Vec<Action> {
+        app.team_items().into_iter().map(|i| i.action).collect()
+    }
+
+    #[test]
+    fn without_an_account_the_team_window_offers_to_connect() {
+        let mut app = app();
+        assert!(app.on_keys(b"\x02t", AREA).is_empty(), "no network yet");
+        assert_eq!(
+            app.on_keys(b"\r", AREA),
+            vec![Effect::Connect {
+                server: "https://ornek.test".into()
+            }]
+        );
+        assert!(app.overlay.is_some(), "the window waits with the person");
+    }
+
+    #[test]
+    fn the_open_window_moves_on_when_the_state_changes() {
+        let mut app = app();
+        app.open_page(Page::Team, &mut Vec::new());
+        app.team.login = Some(Login::Waiting {
+            url: "file:///c:/kotu.exe".into(),
+            code: "AB-12".into(),
+        });
+        app.refresh_page();
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!()
+        };
+        assert!(panel.lines.contains(&"AB-12".to_owned()));
+        assert!(
+            !panel
+                .items
+                .iter()
+                .any(|i| matches!(i.action, Action::Browse(_))),
+            "only a safe address can be opened"
+        );
+        app.overlay = None;
+        app.refresh_page();
+        assert!(app.overlay.is_none(), "a closed window stays closed");
+    }
+
+    #[test]
+    fn only_those_who_may_invite_are_offered_it() {
+        let mut app = app();
+        app.team.account = Some(("elif".into(), "https://ornek.test".into()));
+        let team = |invites| Overview::Team {
+            name: "Ödeme".into(),
+            invites,
+            members: vec![("elif".into(), "member".into())],
+            others: vec![("t2".into(), "Öteki".into())],
+        };
+        app.team.overview = Some(team(false));
+        assert!(!offers(&app).contains(&Action::AskInvite));
+        assert!(offers(&app).contains(&Action::UseTeam("t2".into())));
+        assert_eq!(app.team_label(), "○ Ödeme");
+        app.team.link = Some(LinkState::Connected { since_ms: 0 });
+        app.team.overview = Some(team(true));
+        assert!(offers(&app).contains(&Action::AskInvite));
+        assert_eq!(app.team_label(), "● Ödeme");
+        app.team.link = Some(LinkState::Removed);
+        assert_eq!(offers(&app)[0], Action::Connect, "removed: connect again");
+    }
+
+    #[test]
+    fn a_theme_applies_at_once_and_its_window_stays() {
+        let mut app = app();
+        app.open_page(Page::Theme, &mut Vec::new());
+        let effects = app.on_keys(b"\x1b[B\x1b[B\r", AREA);
+        assert_eq!(effects, vec![Effect::SaveSettings]);
+        assert_eq!(app.theme.id, "night");
+        assert_eq!(app.settings.theme.as_deref(), Some("night"));
+        assert_eq!(app.page(), Some((Page::Theme, 2)));
+    }
+
+    #[test]
+    fn every_window_has_its_texts_in_both_languages() {
+        for (language, _) in LANGUAGES {
+            let mut app = app();
+            app.speak(crate::messages::Messages::for_language(language));
+            for page in [
+                Page::Team,
+                Page::Settings,
+                Page::Theme,
+                Page::Language,
+                Page::Integrations,
+            ] {
+                let panel = app.panel(page);
+                for text in panel
+                    .items
+                    .iter()
+                    .map(|i| &i.label)
+                    .chain(&panel.lines)
+                    .chain([&panel.title])
+                {
+                    assert!(
+                        !text.contains("tui.") && !text.contains("team.role"),
+                        "{language}: {text}"
+                    );
+                }
+            }
+        }
+    }
+}
