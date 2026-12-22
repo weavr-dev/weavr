@@ -436,3 +436,64 @@ fn running_sessions_report_their_process_id() {
     let pid = sessions[0]["pid"].as_u64().expect("pid in --json");
     assert!(pid > 0);
 }
+
+fn image_of(pid: u32) -> String {
+    let filter = format!("PID eq {pid}");
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &filter, "/NH"])
+        .output()
+        .unwrap();
+    text(&out.stdout)
+}
+
+#[test]
+fn the_service_is_a_program_of_its_own() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    let image = image_of(home.daemon_pid());
+    assert!(image.contains("weavr-core.exe"), "{image}");
+}
+
+/// `weavr daemon run` keeps the service in the foreground: it lasts as long as the command.
+#[test]
+fn a_service_in_the_foreground_ends_with_its_command() {
+    let home = TestHome::new();
+    let mut command = home.command(&["daemon", "run"]).spawn().unwrap();
+    let file = home.path().join("daemon.json");
+    assert!(wait_until(Duration::from_secs(20), || file.exists()));
+    ok(&home, &["sessions"]);
+    let service = home.daemon_pid();
+    assert_ne!(service, command.id());
+    command.kill().unwrap();
+    command.wait().unwrap();
+    assert!(wait_until(Duration::from_secs(20), || !process_alive(
+        service
+    )));
+
+    let mut command = home.command(&["daemon", "run"]).spawn().unwrap();
+    assert!(wait_until(Duration::from_secs(20), || {
+        home.weavr(&["daemon", "stop", "--yes"]);
+        command.try_wait().unwrap().is_some()
+    }));
+    assert!(command.wait().unwrap().success());
+}
+
+/// Half an installation says what is missing.
+#[test]
+fn without_the_services_program_the_command_says_so() {
+    let home = TestHome::new();
+    let alone = home.path().join("weavr.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_weavr"), &alone).unwrap();
+    for args in [&["sessions"][..], &["daemon", "run"]] {
+        let out = std::process::Command::new(&alone)
+            .args(args)
+            .env("WEAVR_HOME", home.path().join("home"))
+            .env("WEAVR_LANG", "en")
+            .env_remove("WEAVR_CORE")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(4), "{args:?}");
+        let said = text(&out.stderr);
+        assert!(said.contains("weavr-core"), "{said}");
+    }
+}

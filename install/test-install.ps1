@@ -1,6 +1,7 @@
 # Tests install/install.ps1 the way people run it ("irm ... | iex") against a local web server.
 # Never touches the user's PATH or %LOCALAPPDATA%: everything happens in a temporary folder.
 #   powershell -NoProfile -File install\test-install.ps1 -Exe target\release\weavr.exe
+# weavr-core.exe, the local service, is taken from the same folder.
 # Needs Python (for its built-in web server). Uses .NET for zips and hashes, like the
 # installer, so it also works when PowerShell 7 starts Windows PowerShell 5.1.
 param([Parameter(Mandatory = $true)][string]$Exe)
@@ -11,6 +12,8 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ("weavr-install-test-" + [Guid]::Ne
 $serve = Join-Path $root "serve"
 $installDir = Join-Path $root "bin"
 $weavrHome = Join-Path $root "home"
+$coreExe = Join-Path (Split-Path -Parent (Resolve-Path $Exe)) "weavr-core.exe"
+if (-not (Test-Path $coreExe)) { throw "weavr-core.exe is not next to $Exe" }
 $failures = 0
 
 function Get-Sha256($path) {
@@ -19,12 +22,13 @@ function Get-Sha256($path) {
 }
 
 # A release: the zip under files/ and its manifest <name>.json.
-function Write-Release($name, $sha256, $url) {
+function Write-Release($name, $sha256, $url, [switch]$WithoutCore) {
     $files = Join-Path $serve "releases\files"
     New-Item -ItemType Directory -Force $files | Out-Null
     $stage = Join-Path $root "stage-$name"
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item $Exe (Join-Path $stage "weavr.exe")
+    if (-not $WithoutCore) { Copy-Item $coreExe (Join-Path $stage "weavr-core.exe") }
     $zip = Join-Path $files "weavr-$name-windows-x86_64.zip"
     if (Test-Path $zip) { Remove-Item $zip }
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
@@ -48,6 +52,15 @@ function Invoke-Installer($vars) {
     return $out
 }
 
+# weavr as a person runs it, with the test's own state.
+function Invoke-Weavr([string[]]$words) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $env:WEAVR_HOME = $weavrHome
+    try { return (& (Join-Path $installDir "weavr.exe") @words 2>&1 | Out-String) }
+    finally { Remove-Item Env:WEAVR_HOME; $ErrorActionPreference = $saved }
+}
+
 function Check($name, $ok, $detail) {
     if ($ok) { Write-Host "PASS $name" } else { Write-Host "FAIL $name`n$detail"; $script:failures++ }
 }
@@ -59,6 +72,7 @@ Copy-Item (Join-Path $PSScriptRoot "install.ps1") (Join-Path $serve "install.ps1
 Write-Release "latest" $null $null
 Write-Release "9.9.9" ("0" * 64) $null
 Write-Release "9.9.8" $null "http://example.com/weavr.zip"
+Write-Release "0.0.1" $null $null -WithoutCore
 
 $server = Start-Process -FilePath python -ArgumentList @("-m", "http.server", $port, "--bind", "127.0.0.1", "--directory", $serve) -PassThru -WindowStyle Hidden
 $daemon = $null
@@ -76,7 +90,8 @@ try {
     $exePath = Join-Path $installDir "weavr.exe"
 
     $out = Invoke-Installer $common
-    Check "fresh install" ((Test-Path $exePath) -and $out -match "weavr \d+\.\d+\.\d+") $out
+    $corePath = Join-Path $installDir "weavr-core.exe"
+    Check "fresh install" ((Test-Path $exePath) -and (Test-Path $corePath) -and $out -match "weavr \d+\.\d+\.\d+") $out
 
     # Update while the installed weavr runs as a local service: it keeps running.
     New-Item -ItemType Directory -Force $weavrHome | Out-Null
@@ -85,15 +100,24 @@ try {
     Remove-Item Env:WEAVR_HOME
     Start-Sleep -Seconds 2
     $out = Invoke-Installer $common
-    $renamed = @(Get-ChildItem $installDir -Filter "weavr.old-*.exe").Count -ge 1
-    Check "update while running" ((Test-Path $exePath) -and $renamed -and -not $daemon.HasExited -and $out -match "weavr \d") $out
+    $renamed = @(Get-ChildItem $installDir -Filter "weavr.old-*.exe").Count -ge 1 -and @(Get-ChildItem $installDir -Filter "weavr-core.old-*.exe").Count -ge 1
+    Check "update while running" ((Test-Path $exePath) -and (Test-Path $corePath) -and $renamed -and -not $daemon.HasExited -and $out -match "weavr \d") $out
+    # The two may come from different builds for a while: the new weavr uses the old service.
+    $servicePid = (Get-Content -Raw (Join-Path $weavrHome "daemon.json") | ConvertFrom-Json).pid
+    $listed = Invoke-Weavr @("session", "start", "--name", "deneme")
+    $service = Get-Process -Id $servicePid -ErrorAction SilentlyContinue
+    Check "the running service answers the new weavr" ($listed -match "deneme" -and $service.ProcessName -like "weavr-core*") "$listed $($service.ProcessName)"
 
-    $before = Get-Sha256 $exePath
+    # A release from before the split has no service of its own; it goes in beside this one.
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "0.0.1" })
+    Check "an earlier release with one program installs" ((Test-Path $exePath) -and (Test-Path $corePath) -and $out -match "weavr \d") $out
+
+    $before = (Get-Sha256 $exePath) + (Get-Sha256 $corePath)
     $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.9" })
-    Check "checksum mismatch installs nothing" ($out -match "checksum|toplam" -and (Get-Sha256 $exePath) -eq $before) $out
+    Check "checksum mismatch installs nothing" ($out -match "checksum|toplam" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
 
     $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.8" })
-    Check "a manifest pointing to plain HTTP is refused" ($out -match "HTTPS" -and (Get-Sha256 $exePath) -eq $before) $out
+    Check "a manifest pointing to plain HTTP is refused" ($out -match "HTTPS" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
 
     $out = Invoke-Installer @{ WEAVR_RELEASES_URL = "http://example.com/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_NO_MODIFY_PATH = "1" }
     Check "plain HTTP releases are refused" ($out -match "HTTPS") $out

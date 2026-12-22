@@ -11,7 +11,7 @@
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let paths = StatePaths::resolve()?;
-//! // The service is looked for next to the running program, and started if none runs.
+//! // `weavr-core` is looked for next to the running program, and started if none runs.
 //! let program = std::env::current_exe()?;
 //! let mut service = connect_or_start(&paths, &program).await?;
 //!
@@ -68,7 +68,7 @@ pub use messages::{
     Response, SessionView, ShareWhat, WorkspaceView,
 };
 pub use paths::StatePaths;
-pub use start::connect_or_start;
+pub use start::{WITH_PARENT, connect_or_start, run_service};
 
 /// How long the service lets the relay take over one call. A surface that stops waiting for the
 /// service waits longer than that, to hear what came of it.

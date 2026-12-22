@@ -6,6 +6,7 @@ members = [
     "crates/adapter",
     "crates/protocol",
     "crates/policy",
+    "apps/core",
     "apps/weavr",
 ]
 resolver = "3"
@@ -44,7 +45,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [workspace.lints.rust]
 # "deny", not "forbid": ADR-0007, ADR-0008 and ADR-0010 allow a few calls, in
-# crates/session/src/console.rs, crates/client/src/platform.rs and apps/weavr/src/platform.rs.
+# crates/session/src/console.rs, crates/client/src/platform.rs and apps/core/src/platform.rs.
 # apps/weavr/tests/standards.rs fails if unsafe code appears anywhere else.
 unsafe_code = "deny"
 

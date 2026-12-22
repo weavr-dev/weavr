@@ -21,7 +21,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
-use weavr_cli::remote_access::noise::{DeviceKey, psk_from_code};
+use weavr_core::remote_access::noise::{DeviceKey, psk_from_code};
 use weavr_protocol::RELAY_ACCOUNT;
 use weavr_protocol::remote::{
     ControlReader, FrameKind, MAX_CONTROL_DOWN, Purpose, Record, SUBPROTOCOL, parse_pair_code,

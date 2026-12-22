@@ -11,7 +11,7 @@ use weavr_protocol::remote::{Invalid, MAX_RECORD, Record, VIEW_RESUME, VIEW_WIND
 use weavr_session::{ProcessStatus, PtyProcess};
 
 use super::stream::Event;
-use crate::attach::filter::Stripper;
+use crate::filter::Stripper;
 
 /// Most output in one record: the kind and the view take three bytes.
 const PIECE: usize = MAX_RECORD - 3;

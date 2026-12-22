@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 const UNSAFE_ALLOWED_IN: &[&str] = &[
     "crates/session/src/console.rs",
     "crates/client/src/platform.rs",
-    "apps/weavr/src/platform.rs",
+    "apps/core/src/platform.rs",
 ];
 
 fn workspace_root() -> PathBuf {

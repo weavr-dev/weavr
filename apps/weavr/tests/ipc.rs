@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::Notify;
-use weavr_cli::ipc::{
+use weavr_core::ipc::{
     self, ConnectError, DaemonFile, Handler, PROTOCOL, Request, Response, SessionView, frame,
     transport,
 };
-use weavr_cli::paths::StatePaths;
+use weavr_core::paths::StatePaths;
 
 struct Stub;
 

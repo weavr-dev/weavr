@@ -3,12 +3,13 @@
 #
 #   curl -fsSL https://weavr.dev/install.sh | sh
 #
-# Into ~/.local/bin (WEAVR_INSTALL_DIR to choose). No root. The download is checked against
+# weavr and weavr-core, the local service that keeps your sessions, go into ~/.local/bin
+# (WEAVR_INSTALL_DIR to choose). No root. The download is checked against
 # the SHA-256 in the release manifest before anything changes. Running it again updates weavr;
 # a running local service keeps the old version until it restarts.
 #
 #   WEAVR_VERSION        a release (default: latest)
-#   WEAVR_INSTALL_DIR    where weavr goes
+#   WEAVR_INSTALL_DIR    where the two programs go
 #   WEAVR_RELEASES_URL   where releases come from (tests)
 
 set -eu
@@ -111,10 +112,15 @@ tar -xzf "$tmp/weavr.tar.gz" -C "$tmp/unpacked"
 [ -f "$tmp/unpacked/weavr" ] || fail "the download holds no weavr" "indirilen dosyada weavr yok"
 
 mkdir -p "$dir"
-# A rename replaces the file even while a weavr runs; the running one keeps its old copy.
-cp "$tmp/unpacked/weavr" "$dir/.weavr.new"
-chmod 755 "$dir/.weavr.new"
-mv -f "$dir/.weavr.new" "$dir/weavr"
+# A rename replaces the file even while a weavr runs; the running one keeps its old copy. The
+# service first: if this stops halfway, a weavr is still there and finds a service it can
+# start. Releases from before the two were split have only weavr.
+for name in weavr-core weavr; do
+    [ -f "$tmp/unpacked/$name" ] || continue
+    cp "$tmp/unpacked/$name" "$dir/.$name.new"
+    chmod 755 "$dir/.$name.new"
+    mv -f "$dir/.$name.new" "$dir/$name"
+done
 
 installed="$("$dir/weavr" --version)"
 say "installed $installed at $dir/weavr" "$installed kuruldu: $dir/weavr"

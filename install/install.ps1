@@ -2,14 +2,15 @@
 #
 #   powershell -c "irm https://weavr.dev/install.ps1 | iex"
 #
-# Into %LOCALAPPDATA%\Programs\weavr, added to your PATH. No administrator rights, no change
+# weavr.exe and weavr-core.exe, the local service that keeps your sessions, go
+# into %LOCALAPPDATA%\Programs\weavr, added to your PATH. No administrator rights, no change
 # to the execution policy. The download is checked against the SHA-256 in the release
 # manifest before anything changes. Running it again updates weavr; a running local service
 # (your sessions) keeps going on the old version until it restarts.
 #
 # "irm | iex" passes no arguments, so options come from the environment:
 #   WEAVR_VERSION         a release (default: latest)
-#   WEAVR_INSTALL_DIR     where weavr.exe goes
+#   WEAVR_INSTALL_DIR     where the two programs go
 #   WEAVR_NO_MODIFY_PATH  1 leaves the user's PATH alone
 #   WEAVR_RELEASES_URL    where releases come from (tests)
 #   WEAVR_TEST_ENV_KEY    a registry key under HKCU used instead of Environment (tests)
@@ -88,10 +89,23 @@ try {
     # A running weavr (the local service keeps your sessions) cannot be replaced but can be
     # renamed: the update never stops sessions. Old copies go once nothing runs them.
     New-Item -ItemType Directory -Force $dir | Out-Null
-    Get-ChildItem -Path $dir -Filter "weavr.old-*.exe" -ErrorAction SilentlyContinue |
+    Get-ChildItem -Path $dir -Filter "weavr*.old-*.exe" -ErrorAction SilentlyContinue |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-    if (Test-Path $exe) { Rename-Item -LiteralPath $exe -NewName ("weavr.old-" + [DateTime]::UtcNow.ToString("yyyyMMddHHmmssfff") + ".exe") }
-    Move-Item -LiteralPath "$tmp\unpacked\weavr.exe" -Destination $exe
+    # The service first: if this stops halfway, a weavr is still there and finds a service it
+    # can start. Releases from before the two were split have only weavr.exe.
+    $stamp = [DateTime]::UtcNow.ToString("yyyyMMddHHmmssfff")
+    foreach ($name in "weavr-core", "weavr") {
+        $new = "$tmp\unpacked\$name.exe"
+        if (-not (Test-Path $new)) { continue }
+        $place = Join-Path $dir "$name.exe"
+        $aside = Join-Path $dir "$name.old-$stamp.exe"
+        if (Test-Path $place) { Rename-Item -LiteralPath $place -NewName "$name.old-$stamp.exe" }
+        try { Move-Item -LiteralPath $new -Destination $place }
+        catch {
+            if ((Test-Path $aside) -and -not (Test-Path $place)) { Rename-Item -LiteralPath $aside -NewName "$name.exe" }
+            throw
+        }
+    }
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
@@ -126,7 +140,7 @@ $first = Get-Command weavr -CommandType Application -ErrorAction SilentlyContinu
 if ($first -and $first.Source -ne $exe) {
     Say "note: another weavr comes first on your PATH and was not changed: $($first.Source)" "not: PATH'te \u00f6nce ba\u015fka bir weavr var ve de\u011fi\u015ftirilmedi: $($first.Source)"
 }
-if (Get-ChildItem -Path $dir -Filter "weavr.old-*.exe" -ErrorAction SilentlyContinue) {
+if (Get-ChildItem -Path $dir -Filter "weavr*.old-*.exe" -ErrorAction SilentlyContinue) {
     Say "your running sessions keep the previous version until the local service restarts." "\u00e7al\u0131\u015fan oturumlar\u0131n yerel servis yeniden ba\u015flayana kadar \u00f6nceki s\u00fcr\u00fcmle s\u00fcr\u00fcyor."
 }
 Say "done. Open a new terminal and run: weavr" "tamam. Yeni bir terminal a\u00e7 ve \u00e7al\u0131\u015ft\u0131r: weavr"

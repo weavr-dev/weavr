@@ -1,6 +1,5 @@
 //! Attaching a view to a running session (`weavr session attach`, K-10).
 
-pub mod filter;
 pub mod prefix;
 pub mod terminal;
 

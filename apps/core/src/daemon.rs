@@ -2,6 +2,7 @@
 
 mod account;
 mod agents;
+mod background;
 mod person;
 mod streams;
 
@@ -25,7 +26,7 @@ use crate::remote_access::RemoteLimits;
 use crate::remote_access::access::RemoteAccess;
 use crate::sizes::SizeHub;
 
-/// Runs the service until `weavr daemon stop`. Returns at once if another instance holds the lock (K-2).
+/// Runs the service until it is told to stop (`weavr daemon stop`). Returns at once if another instance holds the lock (K-2).
 pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
     paths
         .ensure_root()
@@ -94,10 +95,7 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
         let runtime = tokio::runtime::Handle::current();
         let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
         let handler = DaemonHandler::new(paths, registry, Arc::clone(&shutdown), &link, runtime);
-        handler.follow_shares();
-        link.begin(Arc::new(Hooks {
-            handler: Arc::downgrade(&handler),
-        }));
+        background::start(&handler);
         ipc::serve(listener, daemon, handler, shutdown)
             .await
             .context("serving the local endpoint")
@@ -233,9 +231,6 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long one look at the shared sessions may take.
 const TELLING_WAIT: Duration = Duration::from_secs(30);
-
-/// How often the shared sessions are looked at for a changed agent state.
-const SHARES_LOOK: Duration = Duration::from_secs(2);
 
 /// How long work that is not done yet may hold up the end of the service.
 const LEAVE_WITHIN: Duration = Duration::from_secs(2);
@@ -388,37 +383,6 @@ impl DaemonHandler {
     }
 }
 
-/// What the relay link hands the service.
-struct Hooks {
-    handler: std::sync::Weak<DaemonHandler>,
-}
-
-impl crate::link::LinkHooks for Hooks {
-    fn envelope(&self, envelope: weavr_protocol::Envelope) {
-        if let Some(h) = self.handler.upgrade() {
-            if envelope.kind == weavr_protocol::Kind::RemoteOpen {
-                return h.called(envelope);
-            }
-            let running = h.running_views();
-            h.conversations.on_envelope(envelope, &running);
-        }
-    }
-
-    fn linked(&self) {
-        let Some(h) = self.handler.upgrade() else {
-            return;
-        };
-        h.conversations.retry_ready();
-        h.publish();
-    }
-
-    fn removed(&self) {
-        if let Some(h) = self.handler.upgrade() {
-            h.drop_key(h.remote.removed());
-        }
-    }
-}
-
 /// R-7: the shared sessions this device runs (those with a grant it made), with their agent's
 /// provider and state; and the shared ones that ended, whose grants are then void.
 fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) -> SessionsBody {
@@ -565,37 +529,6 @@ impl DaemonHandler {
 
     fn sharing(&self) -> bool {
         !crate::grants::local_copy(&self.paths).is_empty()
-    }
-
-    /// Keeps teammates' lists right between the link's beats: a shared session that ended is
-    /// told at once, however it ended, and a changed agent state soon after.
-    fn follow_shares(&self) {
-        let (me, mut events) = (self.me.clone(), self.registry.events());
-        self.runtime.spawn(async move {
-            use tokio::sync::broadcast::error::RecvError;
-            loop {
-                match events.recv().await {
-                    Ok(weavr_session::SessionEvent::Started(_)) => continue,
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => return,
-                }
-                let Some(h) = me.upgrade() else { return };
-                if h.sharing() {
-                    h.publish();
-                }
-            }
-        });
-        let me = self.me.clone();
-        self.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(SHARES_LOOK).await;
-                let Some(h) = me.upgrade() else { return };
-                let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
-                if linked && h.sharing() {
-                    let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;
-                }
-            }
-        });
     }
 
     /// Starts a session, for this computer's surfaces and for its owner's browsers alike.

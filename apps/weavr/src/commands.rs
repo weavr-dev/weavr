@@ -46,19 +46,24 @@ pub(crate) fn failure(code: u8, message: String) -> Failure {
 
 pub(crate) type Outcome = Result<(), Failure>;
 
-/// Runs one command. `program` is the `weavr` executable started as the local service when
-/// none runs; callers other than `main` must pass the real binary, never a test runner.
+/// Runs one command. `program` is the running `weavr`: the local service's program is looked for
+/// next to it when none runs.
 pub fn run(cli: Cli, program: &std::path::Path) -> ExitCode {
     let messages = Messages::load();
     if let Some(Command::Daemon {
         action: DaemonAction::Run,
     }) = cli.command
     {
-        return match StatePaths::resolve()
-            .map_err(anyhow::Error::from)
-            .and_then(|paths| crate::daemon::run(&paths))
-        {
-            Ok(()) => ExitCode::SUCCESS,
+        let ran = StatePaths::resolve()
+            .map_err(ConnectError::from)
+            .and_then(|paths| ipc::run_service(&paths, program));
+        return match ran {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(EXIT_UNEXPECTED),
+            Err(ConnectError::ServiceMissing) => {
+                eprintln!("{}", messages.get("error.core_missing"));
+                ExitCode::from(EXIT_UNREACHABLE)
+            }
             Err(_) => ExitCode::from(EXIT_UNEXPECTED),
         };
     }
@@ -118,6 +123,7 @@ pub(crate) fn connect_failure(m: &Messages, paths: &StatePaths, e: ConnectError)
             EXIT_UNEXPECTED,
             m.fmt("error.incompatible", &[("version", &daemon_version)]),
         ),
+        ConnectError::ServiceMissing => failure(EXIT_UNREACHABLE, m.get("error.core_missing")),
         _ => failure(
             EXIT_UNREACHABLE,
             m.fmt(

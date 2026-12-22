@@ -291,7 +291,7 @@ async fn write_output<W: AsyncWrite + Unpin>(w: &mut W, chunk: &[u8]) -> io::Res
     frame::write_frame(
         w,
         frame::FrameKind::Output,
-        &crate::attach::filter::strip_for_terminal(chunk),
+        &crate::filter::strip_for_terminal(chunk),
     )
     .await
 }

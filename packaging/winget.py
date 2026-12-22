@@ -30,6 +30,8 @@ NestedInstallerType: portable
 NestedInstallerFiles:
 - RelativeFilePath: weavr.exe
   PortableCommandAlias: weavr
+- RelativeFilePath: weavr-core.exe
+  PortableCommandAlias: weavr-core
 Commands:
 - weavr
 ReleaseDate: {release["date"][:10]}

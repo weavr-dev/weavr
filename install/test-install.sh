@@ -2,10 +2,13 @@
 # Tests install/install.sh the way people run it ("curl … | sh") against a local web server.
 # Never touches $HOME/.local/bin: everything happens in a temporary folder.
 #   sh install/test-install.sh path/to/weavr      (built for this machine: Linux or macOS)
+# weavr-core, the local service, is taken from the same folder.
 # Needs python3 (for its built-in web server), curl and tar.
 set -eu
 
 exe="$1"
+core="$(dirname "$1")/weavr-core"
+[ -x "$core" ] || { echo "weavr-core is not next to $exe"; exit 1; }
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(mktemp -d)"
 serve="$root/serve"
@@ -22,12 +25,15 @@ cp "$here/install.sh" "$serve/install.sh"
 port=$(( 20000 + $$ % 20000 ))
 base="http://127.0.0.1:$port"
 
-release() { # name sha-or-empty url-or-empty
+release() { # name sha-or-empty url-or-empty [a release from before weavr-core]
     stage="$root/stage-$1"
     mkdir -p "$stage"
     cp "$exe" "$stage/weavr"
+    programs=weavr
+    [ -n "${4:-}" ] || { cp "$core" "$stage/weavr-core"; programs="weavr weavr-core"; }
     tarball="$serve/releases/files/weavr-$1-$target.tar.gz"
-    tar -czf "$tarball" -C "$stage" weavr
+    # shellcheck disable=SC2086
+    tar -czf "$tarball" -C "$stage" $programs
     sha="${2:-$(sha256 "$tarball")}"
     url="${3:-$base/releases/files/weavr-$1-$target.tar.gz}"
     cat > "$serve/releases/$1.json" <<EOF
@@ -52,6 +58,7 @@ EOF
 release latest "" ""
 release 9.9.9 "0000000000000000000000000000000000000000000000000000000000000000" ""
 release 9.9.8 "" "http://example.com/weavr.tar.gz"
+release 0.0.1 "" "" single
 
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" >/dev/null 2>&1 &
 server=$!
@@ -76,7 +83,7 @@ check() { # name condition-result output
 }
 
 out="$(install)"
-echo "$out" | grep -q "installed weavr " && [ -x "$bin/weavr" ]
+echo "$out" | grep -q "installed weavr " && [ -x "$bin/weavr" ] && [ -x "$bin/weavr-core" ]
 check "fresh install" $? "$out"
 echo "$out" | grep -q "installing weavr 0.1.0-latest ($target)"
 check "this machine's build and its own version are named" $? "$out"
@@ -88,10 +95,17 @@ sleep 1
 out="$(install)"
 kill -0 "$daemon" 2>/dev/null && echo "$out" | grep -q "installed weavr "
 check "update while running" $? "$out"
+out="$(WEAVR_HOME="$root/home" "$bin/weavr" sessions 2>&1)" && kill -0 "$daemon" 2>/dev/null
+check "the running service answers the new weavr" $? "$out"
 
-before="$(sha256 "$bin/weavr")"
+# A release from before the split has no service of its own; it goes in beside this one.
+out="$(install WEAVR_VERSION=0.0.1)"
+echo "$out" | grep -q "installed weavr " && [ -x "$bin/weavr-core" ]
+check "an earlier release with one program installs" $? "$out"
+
+before="$(sha256 "$bin/weavr") $(sha256 "$bin/weavr-core")"
 out="$(install WEAVR_VERSION=9.9.9)"
-after="$(sha256 "$bin/weavr")"
+after="$(sha256 "$bin/weavr") $(sha256 "$bin/weavr-core")"
 echo "$out" | grep -q "checksum" && [ "$before" = "$after" ]
 check "checksum mismatch installs nothing" $? "$out"
 

@@ -1,37 +1,22 @@
-//! Weavr command line, terminal interface and local service.
+//! Weavr command line and terminal interface: surfaces of the local service, `weavr-core`.
 
 mod access;
 pub mod agents;
 pub mod attach;
 mod browsers;
 pub mod commands;
-mod conversation;
-mod credentials;
-pub mod daemon;
-mod desk;
-mod devices;
-mod grants;
 mod inbox;
-pub mod ipc;
-mod link;
-mod live;
 mod login;
-mod logins;
 mod mcp;
 pub mod messages;
 pub mod output;
-mod own_agents;
-mod platform;
-mod relay;
-pub mod remote_access;
 pub mod settings;
-pub mod sizes;
 mod skill;
 mod team;
-mod teams;
 pub mod tui;
 
-/// Starting the local service, and where it keeps its state (`weavr-client`).
+/// The local contract: speaking to the service, starting it, and where it keeps its state.
+pub use weavr_client as ipc;
 pub mod client {
     pub use weavr_client::connect_or_start;
 }

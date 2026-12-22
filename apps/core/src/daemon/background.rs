@@ -1,0 +1,86 @@
+//! Work that starts with the service and goes on beside its requests. [`start`] is the one place
+//! where it begins: something new gets a line there and holds only a `Weak` handle, so that it
+//! ends with the service.
+
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use super::DaemonHandler;
+use crate::ipc;
+use crate::link::LinkHooks;
+
+/// How often the shared sessions are looked at for a changed agent state.
+const SHARES_LOOK: Duration = Duration::from_secs(2);
+
+/// Starts all of it; called once, inside the runtime.
+pub(super) fn start(handler: &Arc<DaemonHandler>) {
+    handler.follow_shares();
+    // Links only while this computer is logged in (WR-ARC-03).
+    handler.link.begin(Arc::new(Hooks {
+        handler: Arc::downgrade(handler),
+    }));
+}
+
+impl DaemonHandler {
+    /// Keeps teammates' lists right between the link's beats: a shared session that ended is
+    /// told at once, however it ended, and a changed agent state soon after.
+    fn follow_shares(&self) {
+        let (me, mut events) = (self.me.clone(), self.registry.events());
+        self.runtime.spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match events.recv().await {
+                    Ok(weavr_session::SessionEvent::Started(_)) => continue,
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
+                }
+                let Some(h) = me.upgrade() else { return };
+                if h.sharing() {
+                    h.publish();
+                }
+            }
+        });
+        let me = self.me.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(SHARES_LOOK).await;
+                let Some(h) = me.upgrade() else { return };
+                let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
+                if linked && h.sharing() {
+                    let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;
+                }
+            }
+        });
+    }
+}
+
+/// What the relay link hands the service.
+struct Hooks {
+    handler: Weak<DaemonHandler>,
+}
+
+impl LinkHooks for Hooks {
+    fn envelope(&self, envelope: weavr_protocol::Envelope) {
+        if let Some(h) = self.handler.upgrade() {
+            if envelope.kind == weavr_protocol::Kind::RemoteOpen {
+                return h.called(envelope);
+            }
+            let running = h.running_views();
+            h.conversations.on_envelope(envelope, &running);
+        }
+    }
+
+    fn linked(&self) {
+        let Some(h) = self.handler.upgrade() else {
+            return;
+        };
+        h.conversations.retry_ready();
+        h.publish();
+    }
+
+    fn removed(&self) {
+        if let Some(h) = self.handler.upgrade() {
+            h.drop_key(h.remote.removed());
+        }
+    }
+}

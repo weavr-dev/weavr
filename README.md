@@ -42,15 +42,17 @@ No administrator rights. The download is checked against its SHA-256 before anyt
 For macOS on Apple silicon, or to try a change. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
 
 ```sh
-cargo build --release --locked -p weavr-cli
+cargo build --release --locked -p weavr-cli -p weavr-core
 target/release/weavr --version
 ```
+
+`weavr-core` is the local service that keeps the sessions; `weavr` starts it and looks for it in its own folder, so keep the two together.
 
 To package it on macOS as `target/weavr-<version>-macos-aarch64.tar.gz`, the name releases use (the [release workflow](.github/workflows/publish.yml) packages it the same way):
 
 ```sh
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-tar -czf "target/weavr-$version-macos-aarch64.tar.gz" -C target/release weavr
+tar -czf "target/weavr-$version-macos-aarch64.tar.gz" -C target/release weavr weavr-core
 ```
 
 The macOS binary is only ad-hoc signed, not notarized, so Gatekeeper may warn about a copy downloaded from elsewhere.

@@ -1,7 +1,7 @@
-//! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. Since B3 the `weavr` tool can log
-//! in and link to a relay, but only from its account modules and only when logged in (the
-//! behaviour is tested in `account.rs`). These tests keep network crates out of the local core
-//! crates, network code inside those modules, and socket types out of the sources.
+//! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. Since B3 the service can log in and
+//! link to a relay, but only from its account modules and only when logged in (the behaviour is
+//! tested in `account.rs`). These tests keep network crates out of the local crates, network
+//! code inside those modules, and socket types out of the sources.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
@@ -61,16 +61,21 @@ fn ac2_local_core_crates_have_no_network_dependencies() {
     }
 }
 
-/// The only modules of the `weavr` tool that may use network crates (account and relay link).
-const NETWORK_MODULES: &[&str] = &["relay.rs", "link.rs"];
+/// The only modules of the service that may use network crates (account and relay link). The
+/// `weavr` tool has none.
+const NETWORK_MODULES: &[&str] = &["apps/core/src/relay.rs", "apps/core/src/link.rs"];
 
 #[test]
 fn network_code_lives_only_in_the_account_modules() {
+    let root = workspace_root();
     let mut files = Vec::new();
-    rust_files(&workspace_root().join("apps/weavr/src"), &mut files);
+    for dir in SOURCES {
+        rust_files(&root.join(dir), &mut files);
+    }
+    let allowed: Vec<PathBuf> = NETWORK_MODULES.iter().map(|m| root.join(m)).collect();
+    assert!(allowed.iter().all(|m| files.contains(m)), "they moved");
     for file in files {
-        let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        if NETWORK_MODULES.contains(&name.as_str()) {
+        if allowed.contains(&file) {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
@@ -83,6 +88,9 @@ fn network_code_lives_only_in_the_account_modules() {
         }
     }
 }
+
+/// Everything that runs on a person's computer.
+const SOURCES: &[&str] = &["apps/core/src", "apps/weavr/src", "crates/session/src"];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -99,7 +107,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn ac2_no_socket_types_in_sources() {
     let root = workspace_root();
     let mut files = Vec::new();
-    for dir in ["apps/weavr/src", "crates/session/src"] {
+    for dir in SOURCES {
         rust_files(&root.join(dir), &mut files);
     }
     assert!(!files.is_empty());

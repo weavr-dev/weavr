@@ -1,6 +1,6 @@
 [package]
 name = "weavr-cli"
-description = "Weavr command line, terminal interface and local service"
+description = "Weavr command line and terminal interface"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,38 +16,29 @@ name = "weavr"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
 clap.workspace = true
 crossterm.workspace = true
-directories.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 vt100.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time"] }
-tracing.workspace = true
-tracing-subscriber.workspace = true
 weavr-client.workspace = true
 weavr-types.workspace = true
-weavr-session.workspace = true
-weavr-policy.workspace = true
-weavr-adapter.workspace = true
-weavr-protocol = { path = "../../crates/protocol" }
-getrandom.workspace = true
-snow = { version = "0.10.3", default-features = false, features = ["use-curve25519", "use-aes-gcm", "use-sha2", "use-getrandom"] }
 sha2 = "0.11"
-reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "native-tls"] }
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
-keyring = { version = "3.6", features = ["windows-native", "apple-native", "linux-native"] }
 
 [target.'cfg(windows)'.dependencies]
 crossterm_winapi.workspace = true
-windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+weavr-core = { path = "../core" }
+weavr-session.workspace = true
+weavr-protocol = { path = "../../crates/protocol" }
+snow = { version = "0.10.3", default-features = false, features = ["use-curve25519", "use-aes-gcm", "use-sha2", "use-getrandom"] }
+getrandom.workspace = true
+tokio-tungstenite = { version = "0.30", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-postgres = "0.7"
 axum = "0.8"
 tokio = { workspace = true, features = ["test-util"] }

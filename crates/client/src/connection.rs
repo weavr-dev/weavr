@@ -24,6 +24,9 @@ pub enum ConnectError {
     NotRunning,
     #[error("the running local service has an incompatible version ({daemon_version})")]
     Incompatible { daemon_version: String },
+    /// `weavr-core` is neither next to the running program nor where `WEAVR_CORE` says.
+    #[error("the program of the local service was not found")]
+    ServiceMissing,
     #[error("the local service refused the connection")]
     Rejected,
     #[error("local service connection failed: {0}")]

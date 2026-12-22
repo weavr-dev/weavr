@@ -3492,36 +3492,27 @@ dependencies = [
 name = "weavr-cli"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "axum",
  "clap",
  "crossterm",
  "crossterm_winapi",
- "directories",
  "futures-util",
  "getrandom 0.4.4",
- "keyring",
  "ratatui",
- "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "snow",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-postgres",
  "tokio-tungstenite 0.30.0",
- "tracing",
- "tracing-subscriber",
  "vt100",
- "weavr-adapter",
  "weavr-client",
- "weavr-policy",
+ "weavr-core",
  "weavr-protocol",
  "weavr-session",
  "weavr-types",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3534,6 +3525,35 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "weavr-types",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "weavr-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "getrandom 0.4.4",
+ "keyring",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "snow",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tracing",
+ "tracing-subscriber",
+ "vt100",
+ "weavr-adapter",
+ "weavr-client",
+ "weavr-policy",
+ "weavr-protocol",
+ "weavr-session",
  "weavr-types",
  "windows-sys 0.61.2",
 ]
