@@ -6,11 +6,11 @@ mod conversation;
 mod features;
 mod procs;
 mod provider;
-mod screen;
+mod template;
 
 pub use ask::{Answer, AnswerSource, AskError, Question, ask, command_for, parse_output};
 pub use conversation::{claude_conversation, claude_project_dir, conversation_from_args};
 pub use features::{Feature, Refusal, Support, can_answer, support};
-pub use procs::{ProcInfo, find_agent, process_table};
+pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use provider::Provider;
-pub use screen::{ScreenState, screen_state};
+pub use template::{Stage, Template, Templates};

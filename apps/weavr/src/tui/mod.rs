@@ -9,6 +9,7 @@ pub mod pane_widget;
 pub mod panels;
 pub mod theme;
 pub mod view;
+pub mod watch;
 
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
@@ -36,6 +37,7 @@ use crate::team::{Change, Overview};
 use app::{App, Effect, Workspace};
 use panels::{Login, TeamState};
 use theme::Theme;
+use watch::Sample;
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
@@ -104,6 +106,7 @@ pub(crate) async fn run(
         login: None,
         round: 0,
     };
+    let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
     service.attach_all(&mut app, &sessions).await;
     service.refresh(&mut app).await;
     let result = {
@@ -115,6 +118,7 @@ pub(crate) async fn run(
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
     };
+    watcher.abort();
     let _ = service.save(&app).await;
     result.map_err(|e| unexpected(m, e))?;
     println!(
@@ -144,6 +148,53 @@ fn typed_folder(text: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf>
         _ => base.join(text),
     };
     std::path::absolute(path).ok().filter(|p| p.is_dir())
+}
+
+/// How often agents' screens are looked at (`adapter-2` D-1).
+const AGENT_SAMPLE: Duration = Duration::from_secs(1);
+
+/// Asks the service what the agents are doing, on a connection of its own, and reports it.
+/// Ends when the interface does, or when the service is too old to know the request.
+async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>) {
+    let mut open = None;
+    loop {
+        tokio::time::sleep(AGENT_SAMPLE).await;
+        if open.is_none() {
+            open = ipc::connect(&paths).await.ok();
+        }
+        let Some(conn) = &mut open else { continue };
+        let samples = match conn.call(Request::AgentStages).await {
+            Ok(Response::Json { value }) => samples_in(&value),
+            Ok(Response::Error { code }) if code == "invalid_request" => return,
+            Ok(_) => continue,
+            Err(_) => {
+                open = None;
+                continue;
+            }
+        };
+        if reports.send(Report::Agents(samples)).is_err() {
+            return;
+        }
+    }
+}
+
+fn samples_in(value: &serde_json::Value) -> Vec<Sample> {
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+    let list = value.as_array().into_iter().flatten();
+    list.map(|s| Sample {
+        session: text(&s["session_id"]),
+        workspace: weavr_session::workspace_key(Path::new(&text(&s["workspace"]))),
+        stage: serde_json::from_value(s["stage"].clone()).ok(),
+    })
+    .collect()
+}
+
+/// Rings the terminal's bell; most terminals also flash their window or taskbar button.
+fn ring() {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(b"\x07");
+    let _ = out.flush();
 }
 
 /// Switches mouse reporting in the user's terminal on or off.
@@ -290,6 +341,7 @@ enum Report {
         result: Result<(), String>,
     },
     Team(Result<Overview, String>),
+    Agents(Vec<Sample>),
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
 }
@@ -396,6 +448,12 @@ impl Service<'_> {
                 app.team.error = Some(reason);
             }
             Report::LoginStarted { .. } | Report::LoginEnded { .. } => {}
+            Report::Agents(samples) => {
+                if !app.agents.observe(samples).is_empty() && !app.settings.quiet {
+                    ring();
+                }
+                return;
+            }
             Report::Team(result) => {
                 app.team.busy = false;
                 match result {
@@ -747,6 +805,14 @@ impl Service<'_> {
                         .into_iter()
                         .filter(|p| crate::agents::installed(*p));
                     app.installed = Some(found.collect());
+                    let known = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
+                    let added = known
+                        .list
+                        .iter()
+                        .filter(|t| !weavr_adapter::Provider::ALL.iter().any(|p| p.id() == t.id));
+                    let names = added.map(|t| printable(&t.name)).collect();
+                    let broken = known.broken.iter().map(|f| printable(f)).collect();
+                    app.added_agents = (names, broken);
                     app.refresh_page();
                 }
                 Effect::Quit => return Ok(true),

@@ -205,6 +205,36 @@ impl DaemonHandler {
             .collect()
     }
 
+    /// A-1: the stage of each running session whose program has a template.
+    fn agent_stages(&self) -> Response {
+        let Ok(table) = crate::platform::processes() else {
+            return Response::Error {
+                code: "processes_unreadable".into(),
+            };
+        };
+        let templates = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
+        let stages: Vec<serde_json::Value> = self
+            .registry
+            .list()
+            .iter()
+            .filter(|s| s.state == SessionState::Running)
+            .filter_map(|s| {
+                let process = self.registry.process(&s.id)?;
+                let known = |name: &str| templates.of_program(name);
+                let (template, _) = weavr_adapter::find_program(&table, process.pid()?, known)?;
+                Some(serde_json::json!({
+                    "session_id": s.id.to_string(),
+                    "workspace": SessionView::from(s).workspace,
+                    "agent": template.id,
+                    "stage": template.stage(&process.screen_rows().join("\n")),
+                }))
+            })
+            .collect();
+        Response::Json {
+            value: stages.into(),
+        }
+    }
+
     fn target(&self, target: &str) -> Result<SessionInfo, Response> {
         let sessions = self.registry.list();
         match resolve(&sessions, target) {
@@ -460,21 +490,7 @@ impl Handler for DaemonHandler {
                 text,
             } => self.conversations.ask(&owner, &alias, &session_id, &text),
             Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
-            Request::ScreenTail { target } => match self.target(&target) {
-                Ok(info) => {
-                    let text = self
-                        .registry
-                        .process(&info.id)
-                        .map(|p| p.screen_text())
-                        .unwrap_or_default();
-                    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-                    let tail = lines[lines.len().saturating_sub(15)..].join("\n");
-                    Response::Json {
-                        value: serde_json::json!({ "text": tail }),
-                    }
-                }
-                Err(reply) => reply,
-            },
+            Request::AgentStages => self.agent_stages(),
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
             Request::Inbox => self.conversations.list_inbox(),

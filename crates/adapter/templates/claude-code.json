@@ -1,0 +1,14 @@
+{
+  "id": "claude-code",
+  "name": "Claude Code",
+  "programs": ["claude"],
+  "rows": 14,
+  "rules": [
+    { "stage": "waiting", "all": ["enter to confirm", "esc to cancel"] },
+    { "stage": "waiting", "all": ["enter to select", "esc to cancel"] },
+    { "stage": "waiting", "all": ["do you want to", "1. yes"] },
+    { "stage": "thinking", "all": ["esc to interrupt"], "any": ["thinking)", "thinking…"] },
+    { "stage": "tool", "all": ["esc to interrupt", "⎿"] },
+    { "stage": "working", "any": ["esc to interrupt", "ctrl+c to interrupt"] }
+  ]
+}

@@ -14,12 +14,18 @@ pub struct ProcInfo {
 
 /// The provider program running under `root` (the session's own process), nearest first.
 pub fn find_agent(table: &[ProcInfo], root: u32) -> Option<(Provider, ProcInfo)> {
+    find_program(table, root, Provider::from_program)
+}
+
+/// The nearest program under `root`, itself included, whose name `known` recognises.
+pub fn find_program<T>(
+    table: &[ProcInfo],
+    root: u32,
+    known: impl Fn(&str) -> Option<T>,
+) -> Option<(T, ProcInfo)> {
+    let recognise = |p: &ProcInfo| known(&p.name).map(|found| (found, p.clone()));
     // `weavr session start -- claude` makes the agent the session's own process.
-    if let Some(found) = table
-        .iter()
-        .find(|p| p.pid == root)
-        .and_then(|p| Provider::from_program(&p.name).map(|provider| (provider, p.clone())))
-    {
+    if let Some(found) = table.iter().find(|p| p.pid == root).and_then(recognise) {
         return Some(found);
     }
     let mut seen = vec![root];
@@ -29,10 +35,7 @@ pub fn find_agent(table: &[ProcInfo], root: u32) -> Option<(Provider, ProcInfo)>
             .iter()
             .filter(|p| level.contains(&p.parent) && !seen.contains(&p.pid))
             .collect();
-        if let Some(found) = children
-            .iter()
-            .find_map(|p| Provider::from_program(&p.name).map(|provider| (provider, (*p).clone())))
-        {
+        if let Some(found) = children.iter().find_map(|p| recognise(p)) {
             return Some(found);
         }
         level = children.iter().map(|p| p.pid).collect();

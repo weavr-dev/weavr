@@ -20,6 +20,20 @@ fn ac7_turkish_text_round_trips_through_pty() {
     p.kill().unwrap();
 }
 
+/// Some tools fill every row to its end; the rows must not run into one line (`adapter-2` A-1).
+#[test]
+fn rows_filled_to_the_edge_stay_apart() {
+    let script = "[Console]::Write('ust'.PadRight(80)+'alt'.PadRight(80)); Start-Sleep 30";
+    let p = PtyProcess::spawn(&powershell(script), size80x24()).unwrap();
+    let rows = || -> Vec<String> {
+        let rows = p.screen_rows();
+        rows.iter().map(|r| r.trim().to_owned()).collect()
+    };
+    let ok = wait_until(secs(20), || rows().windows(2).any(|w| w == ["ust", "alt"]));
+    assert!(ok, "rows:\n{:?}", rows());
+    p.kill().unwrap();
+}
+
 #[test]
 fn ac7_resize_keeps_process_alive_and_reports_new_width() {
     let script = "while($true){[Console]::WindowWidth; Start-Sleep -Milliseconds 300}";

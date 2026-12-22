@@ -33,6 +33,20 @@ fn main() {
             }
             let _ = out.flush();
         }
+        // `--fake-stages <a> <b> …`: a screen every three seconds; the last one stays. `~` is
+        // a space, so that the typed command itself does not look like an agent's screen.
+        if let Some(i) = args.iter().position(|a| a == "--fake-stages") {
+            for screen in &args[i + 1..] {
+                let mut out = std::io::stdout();
+                let _ = write!(
+                    out,
+                    "\x1b[2J\x1b[H{}",
+                    screen.replace('|', "\r\n").replace('~', " ")
+                );
+                let _ = out.flush();
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        }
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }

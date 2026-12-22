@@ -349,5 +349,15 @@
   "tui.input.join": "Ekibe katıl",
   "tui.input.join_hint": "Davet bağlantısını ya da kodunu yapıştır, Enter'a bas.",
   "tui.input.invite": "Ekip arkadaşı davet et",
-  "tui.input.invite_hint": "GitHub adı. Daveti yalnızca o kullanabilir."
+  "tui.input.invite_hint": "GitHub adı. Daveti yalnızca o kullanabilir.",
+  "tui.stage.working": "çalışıyor",
+  "tui.stage.tool": "araç çalıştırıyor",
+  "tui.stage.thinking": "düşünüyor",
+  "tui.stage.done": "bitti",
+  "tui.stage.waiting": "seni bekliyor",
+  "tui.sound": "Ses",
+  "tui.sound.on": "açık",
+  "tui.sound.off": "kapalı",
+  "tui.integrations.followed": "ekrandan izleniyor",
+  "tui.integrations.broken": "okunamadı"
 }

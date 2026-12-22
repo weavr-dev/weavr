@@ -349,5 +349,15 @@
   "tui.input.join": "Join a team",
   "tui.input.join_hint": "Paste the invite link or its code, then press Enter.",
   "tui.input.invite": "Invite a teammate",
-  "tui.input.invite_hint": "Their GitHub name. Only they can use the invite."
+  "tui.input.invite_hint": "Their GitHub name. Only they can use the invite.",
+  "tui.stage.working": "working",
+  "tui.stage.tool": "running a tool",
+  "tui.stage.thinking": "thinking",
+  "tui.stage.done": "finished",
+  "tui.stage.waiting": "waiting for you",
+  "tui.sound": "Sound",
+  "tui.sound.on": "on",
+  "tui.sound.off": "off",
+  "tui.integrations.followed": "followed on screen",
+  "tui.integrations.broken": "cannot be read"
 }

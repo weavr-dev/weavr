@@ -1,0 +1,13 @@
+{
+  "id": "antigravity",
+  "name": "Antigravity",
+  "programs": ["agy"],
+  "rows": 14,
+  "rules": [
+    { "stage": "waiting", "all": ["navigate", "enter confirm"] },
+    { "stage": "waiting", "any": ["do you want to proceed", "action required", "waiting for your approval"] },
+    { "stage": "tool", "all": ["esc to cancel"], "any": ["running command", "reading file", "editing file", "writing file", "searching"] },
+    { "stage": "thinking", "all": ["esc to cancel"], "any": ["generating...", "thinking"] },
+    { "stage": "working", "any": ["esc to cancel", "esc to interrupt"] }
+  ]
+}

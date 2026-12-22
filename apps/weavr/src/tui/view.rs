@@ -3,8 +3,8 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::Modifier;
-use ratatui::text::{Line, Text};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use weavr_session::pane_rects;
 
@@ -12,6 +12,7 @@ use super::app::{App, Notice, model_rect, panes_area, view_rect};
 use super::hits::{self, Target, clip};
 use super::pane_widget::draw_screen;
 use super::theme::Theme;
+use super::watch::Mark;
 use crate::messages::Messages;
 
 /// Widest the shortcut list gets, border included.
@@ -80,6 +81,15 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
+/// How a stage's sign is coloured; the sign itself tells it too (WR-UI-02).
+fn stage_style(stage: Option<Mark>, theme: &Theme) -> Style {
+    match stage {
+        Some(Mark::Waiting) => theme.warning().add_modifier(Modifier::BOLD),
+        Some(Mark::Done) => theme.accent().add_modifier(Modifier::BOLD),
+        _ => Style::default(),
+    }
+}
+
 /// The workspaces, then the running sessions no pane shows.
 fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let Some(sidebar) = app.sidebar_area(area) else {
@@ -101,11 +111,19 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
                     0 => String::new(),
                     n => format!(" {n}"),
                 };
-                let room = rect.width.saturating_sub(2 + hits::width(&count));
+                let stage = app.workspace_mark(index);
+                let symbol = stage.map_or_else(String::new, |s| format!(" {}", s.symbol()));
+                let room = rect
+                    .width
+                    .saturating_sub(2 + hits::width(&count) + hits::width(&symbol));
                 let name = clip(&app.workspace_name(index), room);
                 let gap = usize::from(room.saturating_sub(hits::width(&name)));
                 let mark = if open { '▸' } else { ' ' };
-                let line = Line::from(format!("{mark} {name}{}{count}", " ".repeat(gap)));
+                let line = Line::from(vec![
+                    format!("{mark} {name}{}", " ".repeat(gap)).into(),
+                    Span::styled(symbol, stage_style(stage, &app.theme)),
+                    count.into(),
+                ]);
                 if open {
                     line.style(app.theme.accent().add_modifier(Modifier::BOLD))
                 } else {
@@ -121,7 +139,14 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
             Some(Target::Hidden(index)) => {
                 let alias = hidden.get(index).and_then(|id| app.alias_of(id));
                 let room = rect.width.saturating_sub(3);
-                Line::from(format!(" · {}", clip(alias.unwrap_or_default(), room)))
+                let stage = hidden
+                    .get(index)
+                    .and_then(|id| app.agents.mark(id.as_str()));
+                let symbol = stage.map_or('·', Mark::symbol);
+                Line::from(vec![
+                    Span::styled(format!(" {symbol} "), stage_style(stage, &app.theme)),
+                    clip(alias.unwrap_or_default(), room).into(),
+                ])
             }
             Some(Target::Team) => {
                 Line::styled(clip(&app.team_label(), rect.width), app.theme.accent())
@@ -172,6 +197,9 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         let rect = view_rect(rect);
         let focused = pane == tab.focus;
         let session = app.session_in(pane).and_then(|id| app.sessions.get(id));
+        let stage = app
+            .session_in(pane)
+            .and_then(|id| app.agents.mark(id.as_str()));
         let title = match session {
             Some(s) => match s.ended {
                 Some(code) => {
@@ -183,7 +211,10 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
                     )
                 }
                 None => match s.parser.screen().scrollback() {
-                    0 => format!(" {} ", s.alias),
+                    0 => match stage {
+                        Some(stage) => format!(" {} · {} ", s.alias, messages.get(stage.key())),
+                        None => format!(" {} ", s.alias),
+                    },
                     lines => format!(
                         " {} — {} ",
                         s.alias,
@@ -198,6 +229,13 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             (app.theme.accent(), BorderType::Thick)
         } else {
             (app.theme.muted(), BorderType::Plain)
+        };
+        // Only a session waiting for its owner stands out; the rest stay calm.
+        let title = match stage {
+            Some(Mark::Waiting) => {
+                Line::styled(title, app.theme.warning().add_modifier(Modifier::BOLD))
+            }
+            _ => Line::from(title),
         };
         let block = Block::bordered()
             .title(title)
@@ -572,6 +610,39 @@ mod tests {
         assert!(find("ön-yüz").contains("▸") && find("ön-yüz").contains(" 1"));
         assert!(!find("sunucu").contains("▸") && find("sunucu").contains(" 3"));
         assert!(!find("[+ Workspace]").is_empty());
+    }
+
+    #[test]
+    fn an_agents_stage_is_in_its_panes_title_and_on_its_workspace() {
+        use crate::tui::watch::Sample;
+        use weavr_adapter::Stage;
+        let mut app = one_session_app();
+        let key = weavr_session::workspace_key(&app.workspace);
+        let mut at = |stage| {
+            app.agents.observe(vec![Sample {
+                session: sid('a').to_string(),
+                workspace: key.clone(),
+                stage: Some(stage),
+            }]);
+            let text = screen_text(&app);
+            let row = text.lines().find(|l| l.contains("ön-yüz")).unwrap();
+            let side: String = row.chars().take(22).collect();
+            (text, side)
+        };
+        let (text, side) = at(Stage::Thinking);
+        assert!(text.contains(" api · thinking "), "{text}");
+        assert!(side.contains("… 1"), "{side}");
+        at(Stage::Idle);
+        let (text, side) = at(Stage::Idle);
+        assert!(text.contains(" api · finished "), "{text}");
+        assert!(side.contains("✓ 1"), "{side}");
+        // Typing into the session means its owner has seen it.
+        app.on_keys(b"x", WHOLE);
+        let text = screen_text(&app);
+        assert!(
+            text.contains(" api ") && !text.contains("finished"),
+            "{text}"
+        );
     }
 
     #[test]

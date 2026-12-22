@@ -141,6 +141,50 @@ mod session_job {
     }
 }
 
+/// This computer's processes: ids, parents and names, without command lines. Cheap enough to
+/// ask for every second.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn processes() -> std::io::Result<Vec<weavr_adapter::ProcInfo>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    // SAFETY: a snapshot of all processes has no preconditions; failure is checked below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the structure is plain data for which all zeroes is a valid value.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = u32::try_from(std::mem::size_of::<PROCESSENTRY32W>()).unwrap_or(0);
+    let mut found = Vec::new();
+    // SAFETY: `snapshot` is valid until closed below and `entry` has its size set.
+    let mut more = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
+    while more {
+        let name = &entry.szExeFile;
+        let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+        found.push(weavr_adapter::ProcInfo {
+            pid: entry.th32ProcessID,
+            parent: entry.th32ParentProcessID,
+            name: String::from_utf16_lossy(&name[..end]),
+            command_line: String::new(),
+        });
+        // SAFETY: as for the first call.
+        more = unsafe { Process32NextW(snapshot, &raw mut entry) } != 0;
+    }
+    // SAFETY: opened above and not used after this.
+    unsafe { CloseHandle(snapshot) };
+    Ok(found)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn processes() -> std::io::Result<Vec<weavr_adapter::ProcInfo>> {
+    weavr_adapter::process_table()
+}
+
 /// Marks a session's process so that it and everything it starts count as "from a session";
 /// `false` when it could not be marked (the caller then stops the session).
 pub(crate) fn mark_session_process(pid: u32) -> bool {

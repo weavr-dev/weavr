@@ -18,6 +18,7 @@ use super::overlay::Page;
 use super::overlay::{self, Action, Input, Item, Outcome, Overlay, Panel, Purpose};
 use super::panels::TeamState;
 use super::theme::Theme;
+use super::watch::{Mark, Watch};
 use crate::messages::Messages;
 use crate::settings::Settings;
 use crate::team::Change;
@@ -207,8 +208,11 @@ pub struct App {
     pub texts: Messages,
     pub settings: Settings,
     pub team: TeamState,
+    pub agents: Watch,
     /// AI tools found on this computer, once looked for.
     pub installed: Option<Vec<weavr_adapter::Provider>>,
+    /// Tools followed through templates the person added, and files that cannot be read (A-3).
+    pub added_agents: (Vec<String>, Vec<String>),
     pub labels: Labels,
     pub selection: Option<Selection>,
     pub notice: Option<Notice>,
@@ -425,7 +429,9 @@ impl App {
             theme: Theme::default(),
             settings: Settings::default(),
             team: TeamState::default(),
+            agents: Watch::default(),
             installed: None,
+            added_agents: Default::default(),
             labels: Labels::from_messages(&texts),
             texts,
             selection: None,
@@ -507,6 +513,12 @@ impl App {
             Some(w) => w.running,
             None => 0,
         }
+    }
+
+    /// The most pressing stage among the agents of the workspace at `index`.
+    pub fn workspace_mark(&self, index: usize) -> Option<Mark> {
+        let workspace = self.workspaces.get(index)?;
+        self.agents.workspace_mark(&workspace_key(&workspace.path))
     }
 
     /// The name in the list; two alike are told apart by their parent folder (W-2).
@@ -666,6 +678,7 @@ impl App {
                                 if let Some(s) = self.sessions.get_mut(&session) {
                                     s.parser.screen_mut().set_scrollback(0);
                                 }
+                                self.agents.looked_at(session.as_str());
                                 effects.push(Effect::Input { session, bytes });
                             }
                         }
@@ -981,6 +994,10 @@ impl App {
             Action::SetTheme(id) => {
                 self.theme = Theme::named(id);
                 self.settings.theme = Some(id.to_owned());
+                effects.push(Effect::SaveSettings);
+            }
+            Action::ToggleSound => {
+                self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);
             }
             Action::SetLanguage(id) => {
@@ -1316,6 +1333,9 @@ impl App {
     }
 
     fn focus(&mut self, pane: PaneId) {
+        if let Some(session) = self.session_in(pane).cloned() {
+            self.agents.looked_at(session.as_str());
+        }
         if let Some(tab) = self.layout.tabs.get_mut(self.layout.active_tab) {
             tab.focus = pane;
         }

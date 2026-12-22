@@ -102,6 +102,7 @@ pub enum Action {
     OpenInvite,
     SetTheme(&'static str),
     SetLanguage(&'static str),
+    ToggleSound,
     Paste(SessionId),
     SplitSide(PaneId),
     SplitStacked(PaneId),

@@ -205,6 +205,14 @@ impl PtyProcess {
         lock(&self.inner.parser).screen().contents()
     }
 
+    /// The visible screen's rows. A program that fills whole rows with spaces gives one long
+    /// line in `screen_text`; here each row stays apart.
+    pub fn screen_rows(&self) -> Vec<String> {
+        let parser = lock(&self.inner.parser);
+        let (_, cols) = parser.screen().size();
+        parser.screen().rows(0, cols.get()).collect()
+    }
+
     /// Number of lines that scrolled off the visible screen and are still kept.
     pub fn scrollback_len(&self) -> usize {
         lock(&self.inner.parser).screen().scrollback_len()

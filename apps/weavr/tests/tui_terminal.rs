@@ -946,3 +946,40 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
     again.write_input(b"\x02d").unwrap();
     assert!(again.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+#[test]
+fn an_agents_stage_is_followed_on_screen_and_the_bell_rings_when_it_finishes() {
+    let home = TestHome::new();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let agent = home.path().join("claude.exe");
+    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
+        .with_file_name("examples")
+        .join("fake_provider.exe");
+    std::fs::copy(fake, &agent).unwrap();
+    let view = open_in_terminal(&home, &work);
+    assert!(wait_until(Duration::from_secs(20), || {
+        view.screen_text().contains("1 running")
+    }));
+    let mut output = view.subscribe();
+    let command = format!(
+        "\"{}\" --fake-stages \"*~Pondering~(1s~-~thinking)|esc~to~interrupt\" \"~~⎿~okuyor|esc~to~interrupt\" \"Bitti.\"\r",
+        agent.display()
+    );
+    view.write_input(command.as_bytes()).unwrap();
+    for stage in ["· thinking", "· running a tool", "· finished"] {
+        assert!(
+            wait_until(Duration::from_secs(20), || view
+                .screen_text()
+                .contains(stage)),
+            "never {stage}:\n{}",
+            view.screen_text()
+        );
+    }
+    let mut rang = false;
+    while let Ok(bytes) = output.try_recv() {
+        rang |= bytes.contains(&7);
+    }
+    assert!(rang, "the terminal's bell was never rung");
+    view.write_input(b"\x02d").unwrap();
+}

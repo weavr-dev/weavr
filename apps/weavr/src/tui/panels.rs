@@ -66,6 +66,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::OpenInvite
             | Action::SetTheme(_)
             | Action::SetLanguage(_)
+            | Action::ToggleSound
     )
 }
 
@@ -198,9 +199,18 @@ impl App {
             .iter()
             .find(|(id, _)| *id == self.texts.language())
             .map_or_else(String::new, |(_, name)| (*name).to_owned());
+        let sound = self.texts.get(if self.settings.quiet {
+            "tui.sound.off"
+        } else {
+            "tui.sound.on"
+        });
         vec![
             row("tui.page.theme", theme, Page::Theme),
             row("tui.page.language", language, Page::Language),
+            Item::new(
+                format!("{}: {sound}", self.texts.get("tui.sound")),
+                Action::ToggleSound,
+            ),
             self.item(
                 "tui.page.integrations",
                 Action::OpenPage(Page::Integrations),
@@ -229,6 +239,14 @@ impl App {
                 format!("{}: {installed}, {answers}", provider.name())
             })
             .collect();
+        let (followed, broken) = &self.added_agents;
+        for (names, key) in [
+            (followed, "tui.integrations.followed"),
+            (broken, "tui.integrations.broken"),
+        ] {
+            let text = self.texts.get(key);
+            lines.extend(names.iter().map(|name| format!("{name}: {text}")));
+        }
         lines.extend([
             String::new(),
             self.texts.get("tui.integrations.mcp"),
@@ -464,6 +482,31 @@ mod tests {
         assert_eq!(app.team_label(), "● Ödeme");
         app.team.link = Some(LinkState::Removed);
         assert_eq!(offers(&app)[0], Action::Connect, "removed: connect again");
+    }
+
+    #[test]
+    fn the_sound_row_turns_the_bell_off_and_on() {
+        let mut app = app();
+        for (before, quiet) in [("Sound: on", true), ("Sound: off", false)] {
+            let row = app
+                .settings_items()
+                .into_iter()
+                .find(|i| i.label == before)
+                .unwrap_or_else(|| panic!("no row {before:?}"));
+            let mut effects = Vec::new();
+            app.act(row.action, AREA, &mut effects);
+            assert_eq!(app.settings.quiet, quiet);
+            assert!(matches!(effects[..], [Effect::SaveSettings]));
+        }
+    }
+
+    #[test]
+    fn tools_added_by_a_file_are_listed_and_a_broken_file_is_named() {
+        let mut app = app();
+        app.added_agents = (vec!["Yeni CLI".into()], vec!["bozuk.json".into()]);
+        let lines = app.integration_lines();
+        assert!(lines.contains(&"Yeni CLI: followed on screen".to_owned()));
+        assert!(lines.contains(&"bozuk.json: cannot be read".to_owned()));
     }
 
     #[test]

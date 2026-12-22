@@ -1,0 +1,12 @@
+{
+  "id": "opencode",
+  "name": "OpenCode",
+  "programs": ["opencode"],
+  "rows": 40,
+  "rules": [
+    { "stage": "waiting", "all": ["allow once", "reject"] },
+    { "stage": "waiting", "all": ["permission required"] },
+    { "stage": "tool", "all": ["esc interrupt"], "row_starts": ["┃  {spinner}"] },
+    { "stage": "working", "all": ["esc interrupt"] }
+  ]
+}

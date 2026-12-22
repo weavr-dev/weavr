@@ -15,6 +15,9 @@ pub struct Settings {
     /// `en` or `tr`; `WEAVR_LANG` comes before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// No bell when an agent finishes or waits for its owner (`adapter-2` A-6).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 fn file(paths: &StatePaths) -> PathBuf {
@@ -50,6 +53,7 @@ mod tests {
         let chosen = Settings {
             theme: Some("night".into()),
             language: None,
+            quiet: true,
         };
         chosen.save(&paths).unwrap();
         assert_eq!(Settings::load(&paths), chosen);

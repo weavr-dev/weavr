@@ -1,0 +1,11 @@
+{
+  "id": "codex",
+  "name": "Codex",
+  "programs": ["codex"],
+  "rows": 14,
+  "rules": [
+    { "stage": "waiting", "any": ["allow command?", "approval required"] },
+    { "stage": "tool", "all": ["esc to interrupt", "• running"] },
+    { "stage": "working", "any": ["esc to interrupt", "working ("] }
+  ]
+}
