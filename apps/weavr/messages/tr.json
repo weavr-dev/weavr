@@ -11,6 +11,7 @@
   "error.confirm_terminate": "{alias} hâlâ çalışıyor. Sonlandırmak için komutu --yes ile yeniden çalıştırın.",
   "notice.lost": "Yerel servis beklenmedik biçimde durdu. Kaybolan oturumlar: {aliases}",
   "error.daemon_unreachable": "Yerel servise ulaşılamadı. Ayrıntılar {log} dosyasında.",
+  "error.older_service": "Yerel servis daha eski bir Weavr ile başlatılmış ve bu komutu tanımıyor. Oturumları bitince `weavr daemon stop` ile durdurun; sonraki komut yenisini başlatır.",
   "error.incompatible": "Başka sürümde bir yerel servis çalışıyor ({version}). Oturumları bitince `weavr daemon stop` ile durdurun ve komutu yeniden çalıştırın.",
   "daemon.stopped": "Yerel servis durduruldu.",
   "daemon.not_running": "Yerel servis çalışmıyor.",

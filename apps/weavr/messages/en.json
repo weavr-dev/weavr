@@ -11,6 +11,7 @@
   "error.confirm_terminate": "{alias} is still running. Run the command again with --yes to terminate it.",
   "notice.lost": "The local service stopped unexpectedly. These sessions were lost: {aliases}",
   "error.daemon_unreachable": "Could not reach the local service. Details are in {log}.",
+  "error.older_service": "The local service was started by an older Weavr and does not know this command. When its sessions are done, stop it with `weavr daemon stop`; the next command starts the new one.",
   "error.incompatible": "A local service of another version ({version}) is running. When its sessions are done, stop it with `weavr daemon stop` and run the command again.",
   "daemon.stopped": "Local service stopped.",
   "daemon.not_running": "The local service is not running.",

@@ -22,6 +22,10 @@ impl Handler for Stub {
             Request::ListSessions => Response::Sessions {
                 sessions: Vec::new(),
             },
+            // What a service answers to a request that a later `weavr` added.
+            Request::ListWorkspaces => Response::Error {
+                code: "invalid_request".into(),
+            },
             _ => Response::Error {
                 code: "unsupported".into(),
             },
@@ -195,4 +199,26 @@ async fn ac6_state_files_are_owner_only() {
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&server.paths.daemon_file), 0o600);
     assert_eq!(mode(&server.paths.root), 0o700);
+}
+
+/// The running service may be older than the command: updating keeps it, and its sessions,
+/// alive. The person must hear that, not a guess about who asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_an_older_service_does_not_know_names_the_older_service() {
+    let server = start_server().await;
+    let home = server.paths.root.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_weavr"))
+            .args(["workspace", "list"])
+            .env("WEAVR_HOME", home)
+            .env("WEAVR_LANG", "en")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("older Weavr"), "{said}");
+    assert!(said.contains("weavr daemon stop"), "{said}");
 }

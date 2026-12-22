@@ -123,7 +123,14 @@ pub(crate) async fn call(
     m: &Messages,
     request: Request,
 ) -> Result<Response, Failure> {
-    conn.call(request).await.map_err(|e| unexpected(m, e))
+    match conn.call(request).await {
+        // The service could not read the request, so it was started by a `weavr` from before
+        // that request existed: an update leaves the running service, and its sessions, alone.
+        Ok(Response::Error { code }) if code == "invalid_request" => {
+            Err(failure(EXIT_UNEXPECTED, m.get("error.older_service")))
+        }
+        reply => reply.map_err(|e| unexpected(m, e)),
+    }
 }
 
 fn print_lost_notice(conn: &Connection, m: &Messages) {
@@ -876,13 +883,12 @@ async fn login(
     account::store_credential(&new, &text_field(&done, "credential"))
         .map_err(|e| unexpected(m, e))?;
     account::save(paths, &new).map_err(|e| unexpected(m, e))?;
-    call(conn, m, Request::ReloadAccount).await?;
     let args = [
         ("login", new.login.as_str()),
         ("name", new.device_name.as_str()),
     ];
     println!("{}", m.fmt("login.done", &args));
-    Ok(())
+    call(conn, m, Request::ReloadAccount).await.map(|_| ())
 }
 
 /// Forgets the account here and tells the service to drop its link.
