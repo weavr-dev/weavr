@@ -131,6 +131,10 @@ pub struct PublishedSession {
     pub provider: Option<String>,
     /// `busy`, `idle` or `unknown`.
     pub state: String,
+    /// The shared workspace it is in: an id that says nothing about the folder. Only for a
+    /// session a workspace grant reaches (`policy-2` P-6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

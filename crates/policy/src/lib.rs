@@ -51,13 +51,22 @@ impl Capability {
         )
     }
 
-    /// The longest grant the catalog allows (§5, OQ-15).
+    /// The longest grant with an end the catalog allows (§5, `policy-2` P-2).
     pub fn catalog_max_secs(self) -> i64 {
         match self {
-            Capability::Discover | Capability::Status | Capability::Ask => 24 * 3600,
+            Capability::Discover | Capability::Status | Capability::Ask => LONGEST_SECS,
             Capability::Task => 8 * 3600,
             Capability::View | Capability::Control => 3600,
         }
+    }
+
+    /// Whether a grant for it may have no end (P-2): never what changes files or shows a
+    /// terminal live.
+    pub fn may_be_unlimited(self) -> bool {
+        matches!(
+            self,
+            Capability::Discover | Capability::Status | Capability::Ask
+        )
     }
 
     /// Questions use the request limits; seeing a session in the list or its state does not.
@@ -67,19 +76,40 @@ impl Capability {
 }
 
 /// How a capability's gates are passed (§3.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalMode {
+    #[default]
     Manual,
     AutoAccept,
     Auto,
 }
 
-/// The modes a capability may use in this release. Ask is manual only in B4 (D-6); `auto` is
-/// allowed nowhere (§12).
+impl ApprovalMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApprovalMode::Manual => "manual",
+            ApprovalMode::AutoAccept => "auto-accept",
+            ApprovalMode::Auto => "auto",
+        }
+    }
+
+    /// Anything unknown asks the owner.
+    pub fn parse(text: &str) -> ApprovalMode {
+        match text {
+            "auto-accept" => ApprovalMode::AutoAccept,
+            "auto" => ApprovalMode::Auto,
+            _ => ApprovalMode::Manual,
+        }
+    }
+}
+
+/// The modes a capability may use in this release (`policy-2` P-4); `auto` is allowed nowhere
+/// (§12).
 pub fn allowed_modes(capability: Capability) -> &'static [ApprovalMode] {
     match capability {
         Capability::Discover | Capability::Status => &[],
+        Capability::Ask => &[ApprovalMode::Manual, ApprovalMode::AutoAccept],
         _ => &[ApprovalMode::Manual],
     }
 }
@@ -93,14 +123,16 @@ pub enum Gate {
     Auto,
 }
 
-/// Which gates want a human for a capability (`Policy.gate_plan`).
+/// Which gates want a human for a capability under a grant's mode (`Policy.gate_plan`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GatePlan {
     pub intake: Gate,
     pub release: Gate,
 }
 
-pub fn gate_plan(capability: Capability) -> GatePlan {
+pub fn gate_plan(capability: Capability, mode: ApprovalMode) -> GatePlan {
+    // A mode the capability does not allow asks the owner.
+    let accepts = mode == ApprovalMode::AutoAccept && allowed_modes(capability).contains(&mode);
     match capability {
         Capability::Discover | Capability::Status => GatePlan {
             intake: Gate::None,
@@ -112,7 +144,7 @@ pub fn gate_plan(capability: Capability) -> GatePlan {
             release: Gate::None,
         },
         Capability::Ask | Capability::Task => GatePlan {
-            intake: Gate::Human,
+            intake: if accepts { Gate::Auto } else { Gate::Human },
             release: Gate::Human,
         },
     }
@@ -176,12 +208,20 @@ impl TeamPolicy {
             .fold(capability.catalog_max_secs(), i64::min)
     }
 
+    /// Whether the capability may be granted without an end: a team maximum ends that.
+    fn allows_unlimited(&self, capability: Capability) -> bool {
+        capability.may_be_unlimited() && !self.max_secs.iter().any(|(c, _)| *c == capability)
+    }
+
     /// Whether a grant still fits under this policy (a narrowed policy revokes the rest).
     pub fn admits(&self, grant: &Grant, now: i64) -> bool {
-        grant
-            .capabilities
-            .iter()
-            .all(|c| !self.disabled.contains(c) && grant.expires_at - now <= self.max_for(*c))
+        grant.capabilities.iter().all(|c| {
+            !self.disabled.contains(c)
+                && match grant.expires_at {
+                    Some(end) => end - now <= self.max_for(*c),
+                    None => self.allows_unlimited(*c),
+                }
+        })
     }
 }
 
@@ -208,6 +248,37 @@ pub struct Usage {
     pub last_hour: u32,
 }
 
+/// The longest grant that has an end: a year.
+pub const LONGEST_SECS: i64 = 365 * 24 * 3600;
+
+/// How long a new grant is asked to last. No end is said, never read from a missing value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Length {
+    Secs(i64),
+    Unlimited,
+}
+
+/// What a grant reaches (`policy-2` P-1). The wide scopes also reach sessions opened later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Scope {
+    /// One session, by its process's id, not its name (WR-SEC-02).
+    Session(String),
+    /// Every session of a workspace on the owner's device.
+    Workspace(String),
+    /// Every session on the owner's device.
+    Device,
+}
+
+/// Where a session is. The workspace and device come from the device that runs it; a session
+/// no device shows is reached only by a grant for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place<'a> {
+    pub session_id: &'a str,
+    pub workspace_id: Option<&'a str>,
+    pub device_id: Option<&'a str>,
+}
+
 /// A grant as the decision sees it (§4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
@@ -215,11 +286,13 @@ pub struct Grant {
     pub team_id: String,
     pub owner_account_id: String,
     pub owner_device_id: String,
-    pub grantee_account_id: String,
-    pub target_session_id: String,
+    /// `None`: everyone on the team, whoever that is at the moment (P-3).
+    pub grantee_account_id: Option<String>,
+    pub scope: Scope,
     pub capabilities: Vec<Capability>,
-    /// Unix seconds; the grant is valid strictly before this moment (AC-3).
-    pub expires_at: i64,
+    pub mode: ApprovalMode,
+    /// Unix seconds; the grant is valid strictly before this moment (AC-3). `None`: no end.
+    pub expires_at: Option<i64>,
     pub revoked: bool,
     pub voided: bool,
 }
@@ -234,12 +307,31 @@ pub enum GrantState {
 }
 
 impl Grant {
+    /// Whether the grant is for this person and reaches this session: the one rule the relay,
+    /// the device and the sharing mark use (WR-ARC-02). Being on the team is K2's question.
+    pub fn covers(&self, account: &str, place: &Place<'_>) -> bool {
+        let person = self
+            .grantee_account_id
+            .as_deref()
+            .is_none_or(|g| g == account);
+        person && self.reaches(place)
+    }
+
+    pub fn reaches(&self, place: &Place<'_>) -> bool {
+        let here = place.device_id == Some(self.owner_device_id.as_str());
+        match &self.scope {
+            Scope::Session(id) => id == place.session_id,
+            Scope::Workspace(id) => here && place.workspace_id == Some(id.as_str()),
+            Scope::Device => here,
+        }
+    }
+
     pub fn state(&self, now: i64) -> GrantState {
         if self.voided {
             GrantState::Voided
         } else if self.revoked {
             GrantState::Revoked
-        } else if now >= self.expires_at {
+        } else if self.expires_at.is_some_and(|end| now >= end) {
             GrantState::Expired
         } else {
             GrantState::Active
@@ -263,7 +355,7 @@ pub struct Request<'a> {
     pub authenticated: bool,
     pub relation: Relation,
     pub capability: Capability,
-    pub target_session_id: &'a str,
+    pub place: Place<'a>,
     pub grantee_account_id: &'a str,
     pub now: i64,
     /// The grant the request rests on, if any was found.
@@ -366,9 +458,7 @@ pub fn decide(r: &Request<'_>) -> Decision {
     }
     // K4: a grant counts only for this person, this session and this capability.
     let Some(grant) = r.grant.filter(|g| {
-        g.grantee_account_id == r.grantee_account_id
-            && g.target_session_id == r.target_session_id
-            && g.capabilities.contains(&r.capability)
+        g.covers(r.grantee_account_id, &r.place) && g.capabilities.contains(&r.capability)
     }) else {
         return deny(Reason::NoGrant, Checkpoint::K4);
     };
@@ -404,7 +494,7 @@ pub enum GrantError {
 /// within the narrowest maximum (§5, AC-8, AC-11).
 pub fn check_new_grant(
     capabilities: &[Capability],
-    duration_secs: i64,
+    length: Length,
     team: Option<&TeamPolicy>,
     _limits: &Limits,
 ) -> Result<(), GrantError> {
@@ -426,7 +516,11 @@ pub fn check_new_grant(
         .map(|c| team.max_for(*c))
         .min()
         .unwrap_or(0);
-    if duration_secs <= 0 || duration_secs > max_secs {
+    let fits = match length {
+        Length::Secs(secs) => secs > 0 && secs <= max_secs,
+        Length::Unlimited => capabilities.iter().all(|c| team.allows_unlimited(*c)),
+    };
+    if !fits {
         return Err(GrantError::Duration { max_secs });
     }
     Ok(())

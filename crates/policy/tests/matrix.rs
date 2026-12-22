@@ -6,16 +6,23 @@ use weavr_policy::*;
 
 const NOW: i64 = 1_800_000_000;
 
+const FRONTEND: Place<'static> = Place {
+    session_id: "ses_frontend",
+    workspace_id: Some("wsp_site"),
+    device_id: Some("dev_deniz"),
+};
+
 fn grant(caps: &[Capability], expires_at: i64) -> Grant {
     Grant {
         id: "grt_1".into(),
         team_id: "team_1".into(),
         owner_account_id: "acc_deniz".into(),
         owner_device_id: "dev_deniz".into(),
-        grantee_account_id: "acc_elif".into(),
-        target_session_id: "ses_frontend".into(),
+        grantee_account_id: Some("acc_elif".into()),
+        scope: Scope::Session("ses_frontend".into()),
         capabilities: caps.to_vec(),
-        expires_at,
+        mode: ApprovalMode::Manual,
+        expires_at: Some(expires_at),
         revoked: false,
         voided: false,
     }
@@ -26,7 +33,7 @@ fn request(capability: Capability, g: Option<&Grant>) -> Request<'_> {
         authenticated: true,
         relation: Relation::Teammate,
         capability,
-        target_session_id: "ses_frontend",
+        place: FRONTEND,
         grantee_account_id: "acc_elif",
         now: NOW,
         grant: g,
@@ -92,13 +99,13 @@ fn decide_matrix() {
 
     // A grant for someone else or for another session is no grant at all.
     let mut other = ask.clone();
-    other.grantee_account_id = "acc_mert".into();
+    other.grantee_account_id = Some("acc_mert".into());
     assert_eq!(
         denied(decide(&request(Capability::Ask, Some(&other)))),
         Reason::NoGrant
     );
     let mut other = ask.clone();
-    other.target_session_id = "ses_backend".into();
+    other.scope = Scope::Session("ses_backend".into());
     assert_eq!(
         denied(decide(&request(Capability::Ask, Some(&other)))),
         Reason::NoGrant
@@ -187,32 +194,137 @@ fn decide_matrix() {
     assert!(matches!(decide(&r), Decision::Allow { .. }));
 }
 
+/// `policy-2` AC-1: every scope, for one person and for the whole team, with and without an
+/// end, against sessions inside and outside it.
+#[test]
+fn scopes_cover_exactly_their_sessions() {
+    let places = [
+        FRONTEND,
+        // Opened later in the same workspace.
+        Place {
+            session_id: "ses_later",
+            ..FRONTEND
+        },
+        Place {
+            session_id: "ses_other",
+            workspace_id: Some("wsp_other"),
+            ..FRONTEND
+        },
+        // Another device that names the same workspace.
+        Place {
+            session_id: "ses_theirs",
+            device_id: Some("dev_mert"),
+            ..FRONTEND
+        },
+        // Not shown by any device: only a grant for the session itself can reach it.
+        Place {
+            session_id: "ses_frontend",
+            workspace_id: None,
+            device_id: None,
+        },
+    ];
+    let cases = [
+        (
+            Scope::Session("ses_frontend".into()),
+            [true, false, false, false, true],
+        ),
+        (
+            Scope::Workspace("wsp_site".into()),
+            [true, true, false, false, false],
+        ),
+        (Scope::Device, [true, true, true, false, false]),
+    ];
+    for (scope, covered) in cases {
+        for whole_team in [false, true] {
+            for end in [Some(NOW + 60), None] {
+                let g = Grant {
+                    scope: scope.clone(),
+                    grantee_account_id: (!whole_team).then(|| "acc_elif".into()),
+                    expires_at: end,
+                    ..grant(&[Capability::Discover, Capability::Ask], 0)
+                };
+                for (place, covered) in places.iter().zip(covered) {
+                    for who in ["acc_elif", "acc_mert"] {
+                        let expected = covered && (whole_team || who == "acc_elif");
+                        let mut r = request(Capability::Ask, Some(&g));
+                        r.place = *place;
+                        r.grantee_account_id = who;
+                        let allowed = matches!(decide(&r), Decision::Allow { .. });
+                        assert_eq!(allowed, expected, "{who} {place:?} {g:?}");
+                        // What was not granted stays closed in every scope.
+                        r.capability = Capability::Status;
+                        assert!(matches!(decide(&r), Decision::Deny { .. }));
+                    }
+                }
+                // Taken back, or no longer on the team: nothing is left.
+                let gone = Grant {
+                    revoked: true,
+                    ..g.clone()
+                };
+                assert!(matches!(
+                    decide(&request(Capability::Ask, Some(&gone))),
+                    Decision::Deny { .. }
+                ));
+                let mut left = request(Capability::Ask, Some(&g));
+                left.relation = Relation::Outsider;
+                assert_eq!(denied(decide(&left)), Reason::NotMember);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_grant_without_an_end_lasts_until_it_is_taken_back() {
+    let mut g = grant(&[Capability::Ask], 0);
+    g.expires_at = None;
+    assert_eq!(g.state(i64::MAX), GrantState::Active);
+    assert!(TeamPolicy::default().admits(&g, NOW));
+    let capped = TeamPolicy {
+        max_secs: vec![(Capability::Ask, 3600)],
+        ..TeamPolicy::default()
+    };
+    assert!(!capped.admits(&g, NOW), "a new team maximum ends it");
+    // Only what the catalog lets run on: a live terminal never stays open for good.
+    for c in Capability::ALL {
+        assert_eq!(c.may_be_unlimited(), c.is_open(), "{c:?}");
+    }
+}
+
 #[test]
 fn granting_is_checked_before_anything_is_saved() {
     let limits = Limits::default();
     // AC-11: closed capabilities cannot be granted.
     for c in [Capability::Task, Capability::View, Capability::Control] {
         assert_eq!(
-            check_new_grant(&[c], 3600, None, &limits),
+            check_new_grant(&[c], Length::Secs(3600), None, &limits),
             Err(GrantError::CapabilityUnavailable(c))
         );
     }
     assert_eq!(
-        check_new_grant(&[], 3600, None, &limits),
+        check_new_grant(&[], Length::Secs(3600), None, &limits),
         Err(GrantError::Empty)
     );
     assert_eq!(
-        check_new_grant(&[Capability::Ask], 0, None, &limits),
-        Err(GrantError::Duration { max_secs: 86_400 })
+        check_new_grant(&[Capability::Ask], Length::Secs(0), None, &limits),
+        Err(GrantError::Duration {
+            max_secs: LONGEST_SECS
+        })
     );
     assert_eq!(
-        check_new_grant(&[Capability::Ask], 86_401, None, &limits),
-        Err(GrantError::Duration { max_secs: 86_400 })
+        check_new_grant(
+            &[Capability::Ask],
+            Length::Secs(LONGEST_SECS + 1),
+            None,
+            &limits
+        ),
+        Err(GrantError::Duration {
+            max_secs: LONGEST_SECS
+        })
     );
     assert_eq!(
         check_new_grant(
             &[Capability::Ask, Capability::Status],
-            86_400,
+            Length::Unlimited,
             None,
             &limits
         ),
@@ -224,16 +336,31 @@ fn granting_is_checked_before_anything_is_saved() {
         max_secs: vec![(Capability::Ask, 4 * 3600)],
     };
     assert_eq!(
-        check_new_grant(&[Capability::Status], 60, Some(&team), &limits),
+        check_new_grant(
+            &[Capability::Status],
+            Length::Secs(60),
+            Some(&team),
+            &limits
+        ),
         Err(GrantError::TeamPolicy(Capability::Status))
     );
     assert_eq!(
-        check_new_grant(&[Capability::Ask], 5 * 3600, Some(&team), &limits),
+        check_new_grant(
+            &[Capability::Ask],
+            Length::Secs(5 * 3600),
+            Some(&team),
+            &limits
+        ),
         Err(GrantError::Duration { max_secs: 4 * 3600 })
     );
     assert_eq!(
-        check_new_grant(&[Capability::Ask], 3600, Some(&team), &limits),
+        check_new_grant(&[Capability::Ask], Length::Secs(3600), Some(&team), &limits),
         Ok(())
+    );
+    // P-2: a team maximum leaves no room for a grant without an end.
+    assert_eq!(
+        check_new_grant(&[Capability::Ask], Length::Unlimited, Some(&team), &limits),
+        Err(GrantError::Duration { max_secs: 4 * 3600 })
     );
 }
 
@@ -301,22 +428,43 @@ fn the_preview_says_what_will_and_will_not_be_possible() {
 
 #[test]
 fn gates_follow_the_capability() {
-    // Ask: the owner accepts the question and approves the answer (manual only in B4, D-6).
+    // Ask: the owner accepts the question and approves the answer.
     assert_eq!(
-        gate_plan(Capability::Ask),
+        gate_plan(Capability::Ask, ApprovalMode::Manual),
         GatePlan {
             intake: Gate::Human,
             release: Gate::Human
         }
     );
     assert_eq!(
-        gate_plan(Capability::Discover),
+        gate_plan(Capability::Discover, ApprovalMode::Manual),
         GatePlan {
             intake: Gate::None,
             release: Gate::None
         }
     );
-    assert_eq!(allowed_modes(Capability::Ask), &[ApprovalMode::Manual]);
+    // P-4: accepting by itself opens the way in only; what leaves still needs the owner.
+    assert_eq!(
+        gate_plan(Capability::Ask, ApprovalMode::AutoAccept),
+        GatePlan {
+            intake: Gate::Auto,
+            release: Gate::Human
+        }
+    );
+    assert_eq!(
+        allowed_modes(Capability::Ask),
+        &[ApprovalMode::Manual, ApprovalMode::AutoAccept]
+    );
+    // A mode the capability does not allow falls back to asking.
+    for c in [Capability::Task, Capability::View, Capability::Control] {
+        for mode in [ApprovalMode::AutoAccept, ApprovalMode::Auto] {
+            assert_eq!(gate_plan(c, mode).intake, Gate::Human, "{c:?} {mode:?}");
+        }
+    }
+    assert_eq!(
+        gate_plan(Capability::Ask, ApprovalMode::Auto).release,
+        Gate::Human
+    );
 }
 
 #[test]
