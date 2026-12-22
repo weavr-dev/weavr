@@ -36,12 +36,12 @@ impl StatePaths {
         }
     }
 
-    /// Creates the state directory, readable only by the current user on Unix (K-1).
     /// Screen templates a person added (`adapter-2` A-3).
     pub fn agents_dir(&self) -> PathBuf {
         self.root.join("agents")
     }
 
+    /// Creates the state directory, readable only by the current user on Unix (K-1).
     pub fn ensure_root(&self) -> io::Result<()> {
         std::fs::create_dir_all(&self.root)?;
         #[cfg(unix)]

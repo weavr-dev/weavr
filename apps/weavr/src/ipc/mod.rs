@@ -1,7 +1,5 @@
 //! Local IPC between surfaces (CLI, TUI) and the local service.
 
-pub mod frame;
-pub mod messages;
 pub mod transport;
 
 use std::io;
@@ -15,16 +13,31 @@ use weavr_session::{Change, IdSource, Owner, ProcessStatus, PtyProcess, RandomId
 
 use crate::paths::StatePaths;
 use crate::sizes::{Seat, SizeHub};
-pub use messages::{
-    DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RemoteBrowser, RemoteConnected,
-    RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat, WorkspaceView,
+pub use weavr_client::{
+    AttachError, AttachEvent, AttachReader, AttachWriter, Attached, BUILD, ConnectError,
+    Connection, DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RemoteBrowser,
+    RemoteConnected, RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat,
+    WorkspaceView, connect, frame, messages, other_build, read_control, send_control, shutdown,
 };
-pub use transport::ClientStream;
 
 /// Who is at the other end of a connection, as the operating system tells it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Caller {
     pub pid: Option<u32>,
+}
+
+/// A session as surfaces see it, without its process id.
+pub(crate) fn view(info: &weavr_session::SessionInfo) -> SessionView {
+    SessionView {
+        id: info.id.to_string(),
+        alias: info.alias.to_string(),
+        workspace: info.workspace.clone(),
+        state: info.state,
+        started_at_ms: info.started_at_ms,
+        exit_code: info.exit_code,
+        pid: None,
+        description: info.description.clone().map(String::from),
+    }
 }
 
 /// What the service answers. Calls may block (they run on a blocking thread).
@@ -393,262 +406,6 @@ async fn stream_session<S>(
     reader.abort();
 }
 
-/// This build: the version, and in a release also the commit it was made from.
-pub const BUILD: &str = env!("WEAVR_BUILD");
-
-/// Whether the service runs another build than the release `ours`: an update replaces the
-/// program and leaves the running service, and its sessions, alone. A build made by hand does
-/// not know its commit and never says so.
-pub fn other_build(ours: &str, service: &str) -> bool {
-    ours.contains('+') && ours != service
-}
-
-/// Why no connection to the service could be made.
-#[derive(Debug, thiserror::Error)]
-pub enum ConnectError {
-    #[error("the local service is not running")]
-    NotRunning,
-    #[error("the running local service has an incompatible version ({daemon_version})")]
-    Incompatible { daemon_version: String },
-    #[error("the local service refused the connection")]
-    Rejected,
-    #[error("local service connection failed: {0}")]
-    Io(#[from] io::Error),
-}
-
-/// An authenticated connection to the service.
-pub struct Connection {
-    stream: ClientStream,
-    pub daemon_version: String,
-    /// Sessions lost in an earlier crash; shown once (K-13).
-    pub lost: Vec<SessionView>,
-}
-
-pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
-    if !paths.daemon_file.exists() || !paths.service_alive() {
-        return Err(ConnectError::NotRunning);
-    }
-    let text = std::fs::read(&paths.daemon_file).map_err(|_| ConnectError::NotRunning)?;
-    let daemon: DaemonFile = serde_json::from_slice(&text).map_err(|_| ConnectError::NotRunning)?;
-    let mut stream = transport::connect_raw(&daemon.endpoint)
-        .await
-        .map_err(|_| ConnectError::NotRunning)?;
-    let hello = Request::Hello {
-        protocol: PROTOCOL,
-        client_version: BUILD.to_owned(),
-        cookie: daemon.cookie.clone(),
-    };
-    send_control(&mut stream, &hello)
-        .await
-        .map_err(|_| ConnectError::NotRunning)?;
-    match read_control::<_, Response>(&mut stream).await {
-        Ok(Response::Welcome {
-            daemon_version,
-            lost,
-        }) => Ok(Connection {
-            stream,
-            daemon_version,
-            lost,
-        }),
-        Ok(Response::Rejected { daemon_version, .. }) => {
-            Err(ConnectError::Incompatible { daemon_version })
-        }
-        Ok(other) => Err(ConnectError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("unexpected {other:?}"),
-        ))),
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Err(ConnectError::Rejected),
-        Err(e) => Err(ConnectError::Io(e)),
-    }
-}
-
-/// What an attached view receives.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttachEvent {
-    /// Redraws the whole screen; comes first, and again after the view fell behind.
-    Snapshot(Vec<u8>),
-    Output(Vec<u8>),
-    /// The terminal has another size than this view asked for, or this view's again. The
-    /// screen in the new size follows.
-    Resized {
-        cols: u16,
-        rows: u16,
-        by_browser: bool,
-    },
-    Ended {
-        exit_code: Option<i32>,
-    },
-}
-
-/// The service did not attach the view.
-#[derive(Debug, thiserror::Error)]
-pub enum AttachError {
-    #[error("the service refused to attach: {0:?}")]
-    Refused(Response),
-    #[error("attach failed: {0}")]
-    Io(#[from] io::Error),
-}
-
-/// A view attached to one session.
-pub struct Attached {
-    pub session: SessionView,
-    reader: AttachReader,
-    writer: AttachWriter,
-}
-
-pub struct AttachReader {
-    inner: tokio::io::ReadHalf<ClientStream>,
-}
-
-pub struct AttachWriter {
-    inner: tokio::io::WriteHalf<ClientStream>,
-}
-
-impl Attached {
-    pub fn into_split(self) -> (SessionView, AttachReader, AttachWriter) {
-        (self.session, self.reader, self.writer)
-    }
-
-    pub async fn next_event(&mut self) -> io::Result<AttachEvent> {
-        self.reader.next_event().await
-    }
-
-    pub async fn send_input(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.writer.send_input(bytes).await
-    }
-
-    pub async fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        self.writer.resize(cols, rows).await
-    }
-}
-
-impl AttachReader {
-    /// Not cancel-safe: run it in its own task rather than in a `select!` branch.
-    pub async fn next_event(&mut self) -> io::Result<AttachEvent> {
-        loop {
-            match frame::read_frame(&mut self.inner).await? {
-                (frame::FrameKind::Snapshot, bytes) => return Ok(AttachEvent::Snapshot(bytes)),
-                (frame::FrameKind::Output, bytes) => return Ok(AttachEvent::Output(bytes)),
-                (frame::FrameKind::Control, payload) => match serde_json::from_slice(&payload) {
-                    Ok(Response::Ended { exit_code }) => {
-                        return Ok(AttachEvent::Ended { exit_code });
-                    }
-                    Ok(Response::Resized {
-                        cols,
-                        rows,
-                        by_browser,
-                    }) => {
-                        return Ok(AttachEvent::Resized {
-                            cols,
-                            rows,
-                            by_browser,
-                        });
-                    }
-                    _ => {}
-                },
-                (frame::FrameKind::Input, _) => {}
-            }
-        }
-    }
-}
-
-impl AttachWriter {
-    pub async fn send_input(&mut self, bytes: &[u8]) -> io::Result<()> {
-        for piece in bytes.chunks(frame::MAX_PAYLOAD) {
-            frame::write_frame(&mut self.inner, frame::FrameKind::Input, piece).await?;
-        }
-        Ok(())
-    }
-
-    pub async fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        send_control(&mut self.inner, &Request::Resize { cols, rows }).await
-    }
-}
-
-/// Stops the running service with the version-independent `Shutdown` message.
-pub async fn shutdown(paths: &StatePaths) -> Result<(), ConnectError> {
-    if !paths.daemon_file.exists() || !paths.service_alive() {
-        return Ok(());
-    }
-    let text = std::fs::read(&paths.daemon_file).map_err(|_| ConnectError::NotRunning)?;
-    let daemon: DaemonFile = serde_json::from_slice(&text).map_err(|_| ConnectError::NotRunning)?;
-    let mut stream = transport::connect_raw(&daemon.endpoint).await?;
-    send_control(
-        &mut stream,
-        &Request::Shutdown {
-            cookie: daemon.cookie,
-        },
-    )
-    .await?;
-    // The service may close the connection right after replying.
-    match read_control::<_, Response>(&mut stream).await {
-        Ok(Response::Stopped) | Err(_) => Ok(()),
-        Ok(other) => Err(ConnectError::Io(io::Error::other(format!(
-            "unexpected {other:?}"
-        )))),
-    }
-}
-
-impl Connection {
-    /// Turns this connection into a view of `target`; size of the view in cells.
-    pub async fn attach(
-        mut self,
-        target: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<Attached, AttachError> {
-        send_control(
-            &mut self.stream,
-            &Request::Attach {
-                target: target.to_owned(),
-                cols,
-                rows,
-            },
-        )
-        .await?;
-        match read_control::<_, Response>(&mut self.stream).await? {
-            Response::Session { session } => {
-                let (reader, writer) = tokio::io::split(self.stream);
-                Ok(Attached {
-                    session: *session,
-                    reader: AttachReader { inner: reader },
-                    writer: AttachWriter { inner: writer },
-                })
-            }
-            other => Err(AttachError::Refused(other)),
-        }
-    }
-
-    pub async fn call(&mut self, request: Request) -> Result<Response, ConnectError> {
-        send_control(&mut self.stream, &request).await?;
-        Ok(read_control(&mut self.stream).await?)
-    }
-}
-
-/// Sends one control message.
-pub async fn send_control<S: tokio::io::AsyncWrite + Unpin>(
-    stream: &mut S,
-    message: &impl serde::Serialize,
-) -> io::Result<()> {
-    let payload =
-        serde_json::to_vec(message).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    frame::write_frame(stream, frame::FrameKind::Control, &payload).await
-}
-
-/// Reads one control message.
-pub async fn read_control<S: tokio::io::AsyncRead + Unpin, T: serde::de::DeserializeOwned>(
-    stream: &mut S,
-) -> io::Result<T> {
-    match frame::read_frame(stream).await? {
-        (frame::FrameKind::Control, payload) => serde_json::from_slice(&payload)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected a control frame",
-        )),
-    }
-}
-
 #[cfg(all(test, windows))]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -800,16 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn a_release_notices_a_service_of_another_build() {
-        assert!(super::other_build("0.1.0+7c1b31b", "0.1.0+9c7c432"));
-        assert!(
-            other_build("0.1.0+7c1b31b", "0.1.0"),
-            "from before builds were noted"
-        );
-        assert!(!super::other_build("0.1.0+7c1b31b", "0.1.0+7c1b31b"));
-        assert!(
-            !other_build("0.1.0", "0.1.0+7c1b31b"),
-            "a build made by hand"
-        );
+    fn a_session_snapshot_always_fits_one_frame() {
+        const { assert!(weavr_session::SNAPSHOT_MAX_BYTES < frame::MAX_PAYLOAD) };
     }
 }

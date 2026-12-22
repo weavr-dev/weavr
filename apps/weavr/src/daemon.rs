@@ -230,7 +230,7 @@ const SHARES_LOOK: Duration = Duration::from_secs(2);
 const STOP_GRACE: Duration = Duration::from_millis(200);
 
 fn views(sessions: &[SessionInfo]) -> Vec<SessionView> {
-    sessions.iter().map(SessionView::from).collect()
+    sessions.iter().map(ipc::view).collect()
 }
 
 /// Views of running sessions with their process ids.
@@ -238,7 +238,7 @@ fn views_with_pids(registry: &SessionRegistry, sessions: &[SessionInfo]) -> Vec<
     sessions
         .iter()
         .map(|info| {
-            let mut view = SessionView::from(info);
+            let mut view = ipc::view(info);
             view.pid = registry.process(&info.id).and_then(|p| p.pid());
             view
         })
@@ -248,7 +248,7 @@ fn views_with_pids(registry: &SessionRegistry, sessions: &[SessionInfo]) -> Vec<
 fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Response {
     match result {
         Ok(info) => Response::Session {
-            session: Box::new(SessionView::from(&info)),
+            session: Box::new(ipc::view(&info)),
         },
         Err(SessionError::NotFound) => Response::NotFound,
         Err(e) => {
@@ -292,7 +292,7 @@ impl DaemonHandler {
             .list()
             .iter()
             .filter(|s| s.state == SessionState::Running && ids.contains(&s.id))
-            .map(SessionView::from)
+            .map(ipc::view)
             .collect()
     }
 
@@ -350,7 +350,7 @@ impl DaemonHandler {
                     weavr_adapter::find_program(&table, process.pid()?, known)?;
                 let screen = process.screen_rows().join("\n");
                 Some(SeenAgent {
-                    session: SessionView::from(s),
+                    session: ipc::view(s),
                     agent: template.id.clone(),
                     name: template.name.clone(),
                     pid: program.pid,
@@ -367,7 +367,7 @@ impl DaemonHandler {
         match resolve(&sessions, target) {
             Resolution::Found(info) => Ok(info.clone()),
             Resolution::Ambiguous(found) => Err(Response::Ambiguous {
-                candidates: found.into_iter().map(SessionView::from).collect(),
+                candidates: found.into_iter().map(ipc::view).collect(),
             }),
             Resolution::NotFound => Err(Response::NotFound),
         }
@@ -505,7 +505,7 @@ impl DaemonHandler {
             .list()
             .iter()
             .filter(|s| s.state == SessionState::Running)
-            .map(SessionView::from)
+            .map(ipc::view)
             .collect()
     }
 
@@ -841,7 +841,7 @@ impl Handler for DaemonHandler {
     ) -> Result<(SessionView, Arc<weavr_session::PtyProcess>), Response> {
         let info = self.target(target)?;
         let process = self.registry.process(&info.id).ok_or(Response::NotFound)?;
-        Ok((SessionView::from(&info), process))
+        Ok((ipc::view(&info), process))
     }
 
     fn handle(&self, request: Request) -> Response {
@@ -905,7 +905,7 @@ impl Handler for DaemonHandler {
             },
             Request::Resolve { target } => match self.target(&target) {
                 Ok(info) => Response::Session {
-                    session: Box::new(SessionView::from(&info)),
+                    session: Box::new(ipc::view(&info)),
                 },
                 Err(reply) => reply,
             },

@@ -7,17 +7,18 @@ use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::Instant;
 use weavr_policy::{Capability, Decision, OwnLocal, OwnRequest, decide_own};
 use weavr_protocol::remote::{ByeReason, RefuseReason, RemoteOpenBody};
 
 use super::RemoteLimits;
-use super::pair::{PairCode, PairSlot, PairState};
+use super::pair::PairSlot;
 use super::store::{Browser, Owner, Store};
 use crate::account::{self, Account};
 use crate::conversation::now_ms;
+pub use crate::ipc::RemoteConnected as Connected;
+use crate::ipc::{PairCode, PairState};
 use crate::paths::StatePaths;
 use crate::sizes::SizeHub;
 
@@ -56,14 +57,6 @@ pub enum Which<'a> {
     All,
     /// By the browser's id.
     Browser(&'a str),
-}
-
-/// A browser that is connected now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Connected {
-    pub browser_id: String,
-    pub label: String,
-    pub since_ms: i64,
 }
 
 /// Why a finished pairing was not kept.

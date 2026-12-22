@@ -1,4 +1,4 @@
-//! Notes which build this is, and puts weavr.ico into weavr.exe. A Windows resource file is a plain list of records, so it is
+//! Puts weavr.ico into weavr.exe. A Windows resource file is a plain list of records, so it is
 //! written here and handed to the linker: no resource compiler and no extra crate, which also
 //! makes it work when the release is cross-compiled on Linux.
 
@@ -11,16 +11,6 @@ const RT_GROUP_ICON: u16 = 14;
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=weavr.ico");
-    // Which build this is: releases between two version numbers differ only in their commit.
-    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
-    let version = std::env::var("CARGO_PKG_VERSION")?;
-    let build = match std::env::var("GITHUB_SHA") {
-        Ok(commit) if commit.len() >= 7 && commit.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            format!("{version}+{}", &commit[..7])
-        }
-        _ => version,
-    };
-    println!("cargo:rustc-env=WEAVR_BUILD={build}");
     // The target, not the machine this runs on.
     if std::env::var("CARGO_CFG_TARGET_OS")? != "windows"
         || std::env::var("CARGO_CFG_TARGET_ENV")? != "msvc"

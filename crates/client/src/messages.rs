@@ -1,13 +1,10 @@
 //! Control messages between surfaces and the local service (K-4).
 
+use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use weavr_session::{Layout, SessionInfo, SessionState};
-
-pub use crate::remote_access::access::Connected as RemoteConnected;
-pub use crate::remote_access::pair::{PairCode, PairState};
-use crate::remote_access::store::Browser;
+use weavr_types::{ApprovalMode, Capability, Layout, SessionState};
 
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
@@ -104,10 +101,10 @@ pub enum Request {
         /// Login; `None`: everyone on the team.
         grantee: Option<String>,
         what: ShareWhat,
-        capabilities: Vec<weavr_policy::Capability>,
+        capabilities: Vec<Capability>,
         /// `None`: no end.
         duration_secs: Option<i64>,
-        mode: weavr_policy::ApprovalMode,
+        mode: ApprovalMode,
         team: Option<String>,
     },
     /// Takes a grant back, or one capability of it.
@@ -198,21 +195,6 @@ pub struct SessionView {
     pub description: Option<String>,
 }
 
-impl From<&SessionInfo> for SessionView {
-    fn from(info: &SessionInfo) -> SessionView {
-        SessionView {
-            id: info.id.to_string(),
-            alias: info.alias.to_string(),
-            workspace: info.workspace.clone(),
-            state: info.state,
-            started_at_ms: info.started_at_ms,
-            exit_code: info.exit_code,
-            pid: None,
-            description: info.description.clone().map(String::from),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Response {
@@ -247,7 +229,7 @@ pub enum Response {
         workspaces: Vec<WorkspaceView>,
     },
     Saved,
-    /// During an attach: the session\'s process ended.
+    /// During an attach: the session's process ended.
     Ended {
         exit_code: Option<i32>,
     },
@@ -305,6 +287,48 @@ pub struct RemoteStatus {
     pub last_arrival: i64,
 }
 
+/// A browser that is connected now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteConnected {
+    pub browser_id: String,
+    pub label: String,
+    pub since_ms: i64,
+}
+
+/// A code as it is shown: `7K3M-Q2XV-9TBD-H4NE`. It never gets into a log or an error text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PairCode(pub String);
+
+impl fmt::Debug for PairCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PairCode(..)")
+    }
+}
+
+/// What came of the last code, for the surface that shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PairState {
+    /// No code was asked for yet.
+    #[default]
+    None,
+    Waiting {
+        expires_in_secs: u32,
+    },
+    Paired {
+        browser_id: String,
+        label: String,
+    },
+    Expired,
+    /// Wrong codes used up its attempts.
+    UsedUp,
+    /// Remote access was turned off, or this computer left its account.
+    Withdrawn,
+    /// The browser knew the code, but could not be saved.
+    NotSaved,
+}
+
 /// A paired browser, without its key. Times are milliseconds since the Unix epoch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteBrowser {
@@ -312,17 +336,6 @@ pub struct RemoteBrowser {
     pub label: String,
     pub paired_at_ms: i64,
     pub last_used_at_ms: i64,
-}
-
-impl From<Browser> for RemoteBrowser {
-    fn from(browser: Browser) -> RemoteBrowser {
-        RemoteBrowser {
-            id: browser.id,
-            label: browser.label,
-            paired_at_ms: browser.paired_at,
-            last_used_at_ms: browser.last_used_at,
-        }
-    }
 }
 
 /// What a grant is asked for (`policy-2` P-1).

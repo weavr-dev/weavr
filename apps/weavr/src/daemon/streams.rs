@@ -13,12 +13,13 @@ use weavr_session::{
 
 use super::{DaemonHandler, to_relay};
 use crate::account::{self, Account};
-use crate::ipc::{RemoteCut, RemoteStatus, Response};
+use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::Local;
 use crate::remote_access::state;
+use crate::remote_access::store::Browser;
 use crate::remote_access::stream::{self, Frames};
 
 /// How long what browsers are shown may be passed on again: all of them ask once a second.
@@ -78,7 +79,12 @@ impl DaemonHandler {
         Response::Remote(Box::new(RemoteStatus {
             on: self.remote.is_on(),
             connected: self.remote.connected(),
-            browsers: self.remote.browsers().into_iter().map(Into::into).collect(),
+            browsers: self
+                .remote
+                .browsers()
+                .into_iter()
+                .map(browser_view)
+                .collect(),
             offer,
             pairing,
             last_arrival: self.remote.last_arrival(),
@@ -464,5 +470,15 @@ mod tests {
         assert_eq!(service.handler.state(), before);
         tokio::time::sleep(LISTED).await;
         assert_eq!(service.handler.state().sessions.len(), 1);
+    }
+}
+
+/// A browser as surfaces see it, without its key.
+fn browser_view(browser: Browser) -> RemoteBrowser {
+    RemoteBrowser {
+        id: browser.id,
+        label: browser.label,
+        paired_at_ms: browser.paired_at,
+        last_used_at_ms: browser.last_used_at,
     }
 }

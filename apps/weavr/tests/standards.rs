@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// WR-RS-08: the only files allowed to contain unsafe code (ADR-0007, ADR-0008).
+/// WR-RS-08: the only files allowed to contain unsafe code (ADR-0007, ADR-0008, ADR-0010).
 const UNSAFE_ALLOWED_IN: &[&str] = &[
     "crates/session/src/console.rs",
+    "crates/client/src/platform.rs",
     "apps/weavr/src/platform.rs",
 ];
 

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/types",
+    "crates/client",
     "crates/session",
     "crates/adapter",
     "crates/protocol",
@@ -18,6 +19,7 @@ repository = "https://github.com/weavr-dev/weavr"
 
 [workspace.dependencies]
 anyhow = "1"
+weavr-client = { path = "crates/client" }
 weavr-types = { path = "crates/types" }
 weavr-session = { path = "crates/session" }
 weavr-adapter = { path = "crates/adapter" }
@@ -42,7 +44,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [workspace.lints.rust]
 # "deny", not "forbid": ADR-0007, ADR-0008 and ADR-0010 allow a few calls, in
-# crates/session/src/console.rs and apps/weavr/src/platform.rs.
+# crates/session/src/console.rs, crates/client/src/platform.rs and apps/weavr/src/platform.rs.
 # apps/weavr/tests/standards.rs fails if unsafe code appears anywhere else.
 unsafe_code = "deny"
 

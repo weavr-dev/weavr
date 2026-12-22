@@ -1,50 +1,14 @@
 //! The one-time code that introduces a browser to this computer (`remote-1` §3.2).
 
-use std::fmt;
 use std::io;
 use std::time::Instant;
 
-use serde::{Deserialize, Serialize};
-
 use super::RemoteLimits;
 use super::noise::psk_from_code;
+use crate::ipc::{PairCode, PairState};
 
 /// Crockford's base 32: digits and capital letters without I, L, O and U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/// A code as it is shown: `7K3M-Q2XV-9TBD-H4NE`. It never gets into a log or an error text.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PairCode(pub String);
-
-impl fmt::Debug for PairCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("PairCode(..)")
-    }
-}
-
-/// What came of the last code, for the surface that shows it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum PairState {
-    /// No code was asked for yet.
-    #[default]
-    None,
-    Waiting {
-        expires_in_secs: u32,
-    },
-    Paired {
-        browser_id: String,
-        label: String,
-    },
-    Expired,
-    /// Wrong codes used up its attempts.
-    UsedUp,
-    /// Remote access was turned off, or this computer left its account.
-    Withdrawn,
-    /// The browser knew the code, but could not be saved.
-    NotSaved,
-}
 
 /// The code on offer; there is one at most. It has no `Debug`, and keeps no copy of the code
 /// itself, only the key made of it.

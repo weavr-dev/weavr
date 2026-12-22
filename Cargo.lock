@@ -3516,9 +3516,24 @@ dependencies = [
  "tracing-subscriber",
  "vt100",
  "weavr-adapter",
+ "weavr-client",
  "weavr-policy",
  "weavr-protocol",
  "weavr-session",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "weavr-client"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "weavr-types",
  "windows-sys 0.61.2",
 ]
 

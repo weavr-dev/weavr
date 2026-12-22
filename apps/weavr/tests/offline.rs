@@ -28,7 +28,13 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Crates of local use; none of them may reach the network.
-const LOCAL_CRATES: &[&str] = &["weavr-session", "weavr-adapter", "weavr-protocol"];
+const LOCAL_CRATES: &[&str] = &[
+    "weavr-types",
+    "weavr-client",
+    "weavr-session",
+    "weavr-adapter",
+    "weavr-protocol",
+];
 
 #[test]
 fn ac2_local_core_crates_have_no_network_dependencies() {

@@ -5,7 +5,6 @@ pub mod account;
 pub mod agents;
 pub mod attach;
 mod browsers;
-pub mod client;
 pub mod commands;
 mod conversation;
 pub mod daemon;
@@ -18,7 +17,6 @@ mod login;
 mod mcp;
 pub mod messages;
 pub mod output;
-pub mod paths;
 mod platform;
 mod remote;
 pub mod remote_access;
@@ -27,6 +25,14 @@ pub mod sizes;
 mod skill;
 mod team;
 pub mod tui;
+
+/// Starting the local service, and where it keeps its state (`weavr-client`).
+pub mod client {
+    pub use weavr_client::connect_or_start;
+}
+pub mod paths {
+    pub use weavr_client::StatePaths;
+}
 
 use std::path::PathBuf;
 
