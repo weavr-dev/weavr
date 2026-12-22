@@ -519,14 +519,14 @@ mod tests {
                     screen.lines().nth(22).unwrap().to_owned()
                 };
                 assert!(!row(&app).contains(says));
-                app.browsers_told(Some(connected(&["Chrome · Android"])));
+                let _ = app.browsers_told(Some(connected(&["Chrome · Android"])));
                 let shown = row(&app);
                 for part in [says, "Chrome · Android", time, cut] {
                     assert!(shown.contains(part), "{part}: {shown}");
                 }
                 assert!(shown.trim_end().ends_with(cut), "{shown}");
                 // Gone with the browser.
-                app.browsers_told(Some(connected(&[])));
+                let _ = app.browsers_told(Some(connected(&[])));
                 assert!(!row(&app).contains(says));
             }
         }

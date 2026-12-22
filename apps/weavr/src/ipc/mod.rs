@@ -17,7 +17,7 @@ use crate::paths::StatePaths;
 use crate::sizes::{Seat, SizeHub};
 pub use messages::{
     DaemonFile, LinkState, PROTOCOL, PairCode, PairState, RemoteBrowser, RemoteConnected,
-    RemoteStatus, Request, Response, SessionView, ShareWhat, WorkspaceView,
+    RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat, WorkspaceView,
 };
 pub use transport::ClientStream;
 

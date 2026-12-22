@@ -12,10 +12,10 @@ use ratatui::widgets::{Paragraph, Wrap};
 use tokio::sync::mpsc;
 
 use crate::attach::terminal::RawTerminal;
-use crate::browsers;
+use crate::browsers::{self, Arrivals, FEW};
 use crate::commands::{Outcome, unexpected};
 use crate::conversation::now_ms;
-use crate::ipc::{self, Connection, RemoteConnected, Request, Response};
+use crate::ipc::{self, Connection, RemoteConnected, RemoteStatus, Request, Response};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::settings::Settings;
@@ -33,6 +33,8 @@ const FAREWELL: Duration = Duration::from_secs(30);
 /// this long without one.
 const QUIET: Duration = Duration::from_secs(1);
 const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+/// A warning: it rings whatever the settings say about sounds.
+const BELL: &[u8] = b"\x07";
 const SIZE: (u16, u16) = (80, 12);
 
 /// What it shows.
@@ -85,6 +87,8 @@ pub(crate) async fn run(paths: &StatePaths, m: &Messages) -> Outcome {
         crossterm::cursor::Hide,
     );
     screen.write_all(MOUSE_ON).map_err(failed)?;
+    screen.write_all(BELL).map_err(failed)?;
+    screen.flush().map_err(failed)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(screen)).map_err(failed)?;
     terminal.clear().map_err(failed)?;
     let mut keys = read_keys(keyboard);
@@ -94,6 +98,7 @@ pub(crate) async fn run(paths: &StatePaths, m: &Messages) -> Outcome {
     };
     let mut shown = Shown::Browsers(Vec::new());
     let mut left = Instant::now();
+    let mut arrivals = Arrivals::default();
     let mut tick = tokio::time::interval(POLL);
     loop {
         let mut button = None;
@@ -102,9 +107,13 @@ pub(crate) async fn run(paths: &StatePaths, m: &Messages) -> Outcome {
         tokio::select! {
             _ = tick.tick() => match &shown {
                 Shown::Browsers(_) => {
-                    let Some(connected) = connected(&mut conn).await else {
+                    let Some(status) = needed(&mut conn).await else {
                         return Ok(());
                     };
+                    if arrivals.news(status.last_arrival) {
+                        terminal.backend_mut().write_all(BELL).map_err(failed)?;
+                    }
+                    let connected = status.connected;
                     if !connected.is_empty() {
                         left = Instant::now();
                     } else if left.elapsed() >= LINGER {
@@ -124,11 +133,11 @@ pub(crate) async fn run(paths: &StatePaths, m: &Messages) -> Outcome {
                     }
                 } else if quiet.asks_to_cut(&bytes, Instant::now(), button) {
                     let reply = conn.call(Request::RemoteSet { on: false }).await;
-                    let Ok(Response::RemoteOff { saved, typed_in }) = reply else {
+                    let Ok(Response::RemoteOff(done)) = reply else {
                         // Ends as if it was closed: the service cuts then.
                         return Err(unexpected(m, "the service did not answer"));
                     };
-                    shown = Shown::Farewell(browsers::cut(m, paths, &typed_in, saved));
+                    shown = Shown::Farewell(browsers::cut(m, paths, &done, FEW));
                     left = Instant::now();
                 }
             }
@@ -136,14 +145,14 @@ pub(crate) async fn run(paths: &StatePaths, m: &Messages) -> Outcome {
     }
 }
 
-/// Who is connected; `None` once this window is not needed.
-async fn connected(conn: &mut Connection) -> Option<Vec<RemoteConnected>> {
+/// How it is; `None` once this window is not needed.
+async fn needed(conn: &mut Connection) -> Option<RemoteStatus> {
     let request = Request::RemoteStatus {
         shows_sign: true,
         window: true,
     };
     match conn.call(request).await {
-        Ok(Response::Remote(status)) if status.on && !status.interface => Some(status.connected),
+        Ok(Response::Remote(status)) if status.on && !status.interface => Some(*status),
         _ => None,
     }
 }

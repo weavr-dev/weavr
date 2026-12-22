@@ -2,7 +2,7 @@
 //! Every surface and every stream asks here (WR-ARC-02); the rule itself is
 //! [`weavr_policy::decide_own`].
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -23,7 +23,8 @@ use crate::conversation::now_ms;
 use crate::paths::StatePaths;
 use crate::sizes::SizeHub;
 
-/// The time [`RemoteLimits::handshakes_per_minute`] is about.
+/// The time [`RemoteLimits::handshakes_per_minute`] is about, and how long a browser may be away
+/// before it counts as a new arrival.
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// The marker on this computer that a browser is connected (`remote-1` §3.1).
@@ -108,16 +109,43 @@ struct Inner {
     /// The handshakes of the last minute, and the relay's calls.
     shakes: VecDeque<Instant>,
     calls: VecDeque<Instant>,
+    /// By the browser's id: who was here since remote access was turned on.
+    visits: BTreeMap<String, Visit>,
+    /// [`RemoteAccess::last_arrival`].
+    arrival: i64,
 }
 
 struct Open {
     cut: watch::Sender<Option<ByeReason>>,
     /// Set once the browser proved that it is there.
-    browser: Option<(Connected, [u8; 32])>,
+    browser: Option<There>,
     /// An attempt with the pairing code is going on.
     pairing: bool,
-    /// The sessions it typed in.
+}
+
+/// The browser at the other end of a stream.
+struct There {
+    shown: Connected,
+    key: [u8; 32],
+    since: Instant,
+}
+
+/// What stays of a browser when its streams are over.
+#[derive(Default)]
+struct Visit {
+    /// The sessions it typed in; what it started there may go on.
     typed_in: BTreeSet<String>,
+    /// When its last stream was over.
+    left: Option<Instant>,
+}
+
+/// What a cut leaves behind.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Left {
+    /// Whether a browser was here at all.
+    pub used: bool,
+    /// The sessions it typed in, also such that ended a moment ago.
+    pub typed_in: BTreeSet<String>,
 }
 
 /// A code and how to follow it.
@@ -142,7 +170,7 @@ impl Inner {
                 Which::All => true,
                 Which::Browser(id) => {
                     let browser = stream.browser.as_ref();
-                    browser.is_some_and(|(c, _)| c.browser_id == id)
+                    browser.is_some_and(|b| b.shown.browser_id == id)
                 }
             };
             if meant && stream.lives() {
@@ -155,6 +183,7 @@ impl Inner {
     fn leave(&mut self, next: Option<Account>) -> Option<Account> {
         self.cut(Which::All, ByeReason::NotPaired);
         self.slot.withdraw();
+        self.visits.clear();
         forgotten(self.store.clear(next.as_ref().map(Owner::of)));
         std::mem::replace(&mut self.account, next)
     }
@@ -196,6 +225,8 @@ impl RemoteAccess {
                 next: 0,
                 shakes: VecDeque::new(),
                 calls: VecDeque::new(),
+                visits: BTreeMap::new(),
+                arrival: 0,
             }),
         })
     }
@@ -236,10 +267,39 @@ impl RemoteAccess {
         let inner = self.inner();
         let open = inner.streams.values().filter(|s| s.lives());
         let mut found: Vec<_> = open
-            .filter_map(|s| s.browser.as_ref().map(|(c, _)| c.clone()))
+            .filter_map(|s| s.browser.as_ref().map(|b| b.shown.clone()))
             .collect();
         found.sort_by_key(|c| c.since_ms);
         found
+    }
+
+    /// Whether one of them is there since `then` or longer.
+    pub fn connected_since(&self, then: Instant) -> bool {
+        let inner = self.inner();
+        let mut open = inner.streams.values().filter(|s| s.lives());
+        open.any(|s| s.browser.as_ref().is_some_and(|b| b.since <= then))
+    }
+
+    /// Stands for the last browser that came: another number is another arrival, 0 is none
+    /// yet. One that was away for less than a minute did not come anew.
+    pub fn last_arrival(&self) -> i64 {
+        self.inner().arrival
+    }
+
+    /// Drops ended sessions from what browsers typed in; `runs` says which go on. To be called
+    /// while browsers are connected: that bounds the list by the sessions that run.
+    pub fn drop_ended(&self, runs: impl Fn(&str) -> bool) {
+        let visits = |inner: &Inner| -> BTreeSet<String> {
+            let all = inner.visits.values().flat_map(|v| &v.typed_in);
+            all.cloned().collect()
+        };
+        let known = visits(&self.inner());
+        let ended: Vec<String> = known.into_iter().filter(|id| !runs(id)).collect();
+        if !ended.is_empty() {
+            for visit in self.inner().visits.values_mut() {
+                visit.typed_in.retain(|id| !ended.contains(id));
+            }
+        }
     }
 
     /// Turning it off ends every stream first, and holds even if it cannot be saved; the error
@@ -253,18 +313,25 @@ impl RemoteAccess {
             drop(inner);
             return self.turn_off().1;
         }
+        if !inner.store.is_on() {
+            inner.visits.clear();
+        }
         inner.store.set_on(true)
     }
 
-    /// [`RemoteAccess::set_on`] with `false`; gives also the sessions in which the browsers it
-    /// cut had typed: what they started there may go on.
-    pub fn turn_off(&self) -> (BTreeSet<String>, io::Result<()>) {
+    /// [`RemoteAccess::set_on`] with `false`; gives also what the browsers leave behind that
+    /// were here since it was turned on, connected or not. That is kept until it is turned on
+    /// again: a cut by closing the window tells nobody.
+    pub fn turn_off(&self) -> (Left, io::Result<()>) {
         let mut inner = self.inner();
-        let cut = inner.streams.values().filter(|s| s.lives());
-        let typed_in = cut.flat_map(|s| s.typed_in.iter().cloned()).collect();
         inner.cut(Which::All, ByeReason::EndedByOwner);
         inner.slot.withdraw();
-        (typed_in, inner.store.set_on(false))
+        let typed_in = inner.visits.values().flat_map(|v| v.typed_in.clone());
+        let left = Left {
+            typed_in: typed_in.collect(),
+            used: !inner.visits.is_empty(),
+        };
+        (left, inner.store.set_on(false))
     }
 
     /// A code for one browser. Works only while remote access is on.
@@ -289,12 +356,17 @@ impl RemoteAccess {
         (inner.slot.number(), state)
     }
 
-    /// Ends the browser's streams, then forgets it. An error says that it would be known again
-    /// after a restart.
-    pub fn forget(&self, id: &str) -> io::Result<Option<Browser>> {
+    /// Ends the browser's streams, then forgets it; gives also what it leaves behind. An error
+    /// says that it would be known again after a restart.
+    pub fn forget(&self, id: &str) -> (Left, io::Result<Option<Browser>>) {
         let mut inner = self.inner();
         inner.cut(Which::Browser(id), ByeReason::NotPaired);
-        inner.store.forget(id)
+        let visit = inner.visits.remove(id);
+        let left = Left {
+            used: visit.is_some(),
+            typed_in: visit.unwrap_or_default().typed_in,
+        };
+        (left, inner.store.forget(id))
     }
 
     /// Ends streams. From here on nothing more of them is carried out.
@@ -370,7 +442,6 @@ impl RemoteAccess {
             cut,
             browser: None,
             pairing: false,
-            typed_in: BTreeSet::new(),
         };
         inner.streams.insert(stream, open);
         drop(inner);
@@ -395,7 +466,7 @@ impl RemoteAccess {
             device_active: inner.account.is_some(),
             local: Some(OwnLocal {
                 remote_on: inner.store.is_on() && open.is_some_and(Open::lives),
-                paired: browser.is_some_and(|(_, key)| inner.store.find(key).is_some()),
+                paired: browser.is_some_and(|b| inner.store.find(&b.key).is_some()),
                 sign_shown,
             }),
             capability,
@@ -511,14 +582,30 @@ impl Ticket {
         if let Err(e) = inner.store.touch(key, now) {
             tracing::warn!(kind = ?e.kind(), "could not save the remote access settings");
         }
-        let connected = Connected {
-            browser_id: browser.id,
-            label: browser.label,
-            since_ms: now,
+        let id = browser.id.clone();
+        let there = There {
+            shown: Connected {
+                browser_id: browser.id,
+                label: browser.label,
+                since_ms: now,
+            },
+            key: *key,
+            since: Instant::now(),
         };
-        match inner.streams.get_mut(&self.gate.stream) {
-            Some(open) => open.browser = Some((connected, *key)),
-            None => return false,
+        let others = inner.streams.values().filter(|s| s.lives());
+        let mut others = others.filter_map(|s| s.browser.as_ref());
+        let here = others.any(|b| b.shown.browser_id == id);
+        let Some(open) = inner.streams.get_mut(&self.gate.stream) else {
+            return false;
+        };
+        let since = there.since;
+        open.browser = Some(there);
+        if open.lives() {
+            let left = inner.visits.entry(id).or_default().left;
+            let back = left.is_some_and(|at| since.duration_since(at) < MINUTE);
+            if !here && !back {
+                inner.arrival = now.max(inner.arrival + 1);
+            }
         }
         true
     }
@@ -534,15 +621,25 @@ impl Ticket {
     /// The browser types in this session from now on.
     pub fn types_in(&self, session: &str) {
         let mut inner = self.access().inner();
-        if let Some(open) = inner.streams.get_mut(&self.gate.stream) {
-            open.typed_in.insert(session.to_owned());
-        }
+        let open = inner.streams.get(&self.gate.stream);
+        let browser = open.filter(|s| s.lives()).and_then(|s| s.browser.as_ref());
+        let Some(id) = browser.map(|b| b.shown.browser_id.clone()) else {
+            return;
+        };
+        let visit = inner.visits.entry(id).or_default();
+        visit.typed_in.insert(session.to_owned());
     }
 }
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        self.gate.access.inner().streams.remove(&self.gate.stream);
+        let mut inner = self.gate.access.inner();
+        let over = inner.streams.remove(&self.gate.stream);
+        if let Some(browser) = over.and_then(|s| s.browser)
+            && let Some(visit) = inner.visits.get_mut(&browser.shown.browser_id)
+        {
+            visit.left = Some(Instant::now());
+        }
     }
 }
 
@@ -618,6 +715,12 @@ pub(crate) mod tests {
     }
 
     impl Home {
+        /// A browser that is there.
+        pub fn connected(&self) -> Ticket {
+            self.paired([1; 32]);
+            self.stream([1; 32])
+        }
+
         fn paired(&self, key: [u8; 32]) -> Browser {
             let mut inner = self.access.inner();
             inner.store.add(key, "Chrome", now_ms()).unwrap()
@@ -686,14 +789,14 @@ pub(crate) mod tests {
         assert_eq!(h.access.connected().len(), 2);
         assert_eq!(h.access.connected()[0].label, "Chrome");
 
-        let gone = h.access.forget(&phone.id).unwrap().unwrap();
+        let gone = h.access.forget(&phone.id).1.unwrap().unwrap();
         assert_eq!(gone.id, phone.id);
         assert_eq!(*a.cut().borrow(), Some(ByeReason::NotPaired));
         assert!(!a.gate().allows(Capability::Control));
         assert_eq!(*b.cut().borrow(), None);
         assert!(b.gate().allows(Capability::Control));
         assert_eq!(h.access.connected().len(), 1);
-        assert_eq!(h.access.forget("rbr_yok").unwrap(), None);
+        assert_eq!(h.access.forget("rbr_yok").1.unwrap(), None);
 
         h.access.set_on(false).unwrap();
         assert_eq!(*b.cut().borrow(), Some(ByeReason::EndedByOwner));
@@ -702,6 +805,85 @@ pub(crate) mod tests {
         h.access.set_on(true).unwrap();
         assert!(!b.gate().allows(Capability::Control));
         assert_eq!(h.access.browsers().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_arrives_once_however_often_its_line_breaks() {
+        let h = home_with(RemoteLimits::default());
+        h.paired([1; 32]);
+        h.paired([2; 32]);
+        assert_eq!(h.access.last_arrival(), 0);
+        let mut last = 0;
+        let mut came = |h: &Home| {
+            let before = std::mem::replace(&mut last, h.access.last_arrival());
+            before != last
+        };
+        let phone = h.stream([1; 32]);
+        assert!(came(&h));
+        assert!(!came(&h));
+        // Back before the old stream was given up.
+        let again = h.stream([1; 32]);
+        assert!(!came(&h));
+        drop(phone);
+        drop(again);
+        for _ in 0..5 {
+            tokio::time::advance(MINUTE - Duration::from_millis(1)).await;
+            drop(h.stream([1; 32]));
+            assert!(!came(&h), "a bad line");
+        }
+        // Another browser is another matter, also beside the first.
+        let phone = h.stream([1; 32]);
+        let desk = h.stream([2; 32]);
+        assert!(came(&h));
+        drop((phone, desk));
+        tokio::time::advance(MINUTE).await;
+        let phone = h.stream([1; 32]);
+        assert!(came(&h));
+        // The owner cut it: that is no bad line, also while the old stream is still ending.
+        h.access.set_on(false).unwrap();
+        h.access.set_on(true).unwrap();
+        let _again = h.stream([1; 32]);
+        assert!(came(&h));
+        drop(phone);
+    }
+
+    /// Kept by browser, and no longer than the sessions run.
+    #[test]
+    fn what_browsers_typed_in_outlives_their_streams() {
+        let h = home_with(RemoteLimits::default());
+        let (phone, _desk) = (h.paired([1; 32]), h.paired([2; 32]));
+        let left = |used, sessions: &[&str]| Left {
+            used,
+            typed_in: sessions.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        assert_eq!(h.access.turn_off().0, left(false, &[]));
+        h.access.set_on(true).unwrap();
+        for (key, session) in [
+            ([1; 32], "a"),
+            ([1; 32], "b"),
+            ([2; 32], "b"),
+            ([2; 32], "c"),
+        ] {
+            h.stream(key).types_in(session);
+        }
+        assert!(h.access.connected().is_empty());
+        h.access.drop_ended(|id| id != "a");
+        // Turned on while it is on: nothing starts anew.
+        h.access.set_on(true).unwrap();
+        assert_eq!(h.access.forget(&phone.id).0, left(true, &["b"]));
+        assert_eq!(h.access.forget(&phone.id).0, left(false, &[]));
+        let desk = h.stream([2; 32]);
+        assert_eq!(h.access.turn_off().0, left(true, &["b", "c"]));
+        desk.types_in("d");
+        assert_eq!(h.access.turn_off().0, left(true, &["b", "c"]), "said again");
+        drop(desk);
+        h.access.set_on(true).unwrap();
+        assert_eq!(h.access.turn_off().0, left(false, &[]));
+        // The next account hears nothing of it.
+        h.access.set_on(true).unwrap();
+        h.stream([2; 32]).types_in("e");
+        h.access.removed();
+        assert_eq!(h.access.turn_off().0, left(false, &[]));
     }
 
     /// WR-SEC-05: what cannot be written is said, and holds all the same.
@@ -716,7 +898,7 @@ pub(crate) mod tests {
         let file = h.paths.root.join("remote.json");
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir_all(file.join("x")).unwrap();
-        assert!(h.access.forget(&phone.id).is_err());
+        assert!(h.access.forget(&phone.id).1.is_err());
         assert_eq!(*stream.cut().borrow(), Some(ByeReason::NotPaired));
         assert!(!stream.gate().allows(Capability::Control));
         assert_eq!(h.access.browsers().len(), 1);

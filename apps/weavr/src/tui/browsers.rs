@@ -12,7 +12,7 @@ use super::hits;
 use super::marker::Marker;
 use super::overlay::{Action, Item, Overlay, Page, Panel, wrap};
 use super::theme::Theme;
-use crate::browsers::{lasted, shown};
+use crate::browsers::{Arrivals, lasted, shown};
 use crate::conversation::now_ms;
 use crate::ipc::{PairCode, PairState, RemoteConnected, RemoteStatus};
 use crate::output::iso8601_utc;
@@ -43,6 +43,9 @@ pub struct Browsers {
     pub code: Option<Code>,
     pub busy: bool,
     pub error: Option<String>,
+    arrivals: Arrivals,
+    /// The browser being forgotten, as the person sees it.
+    pub forgetting: String,
     /// What cutting did, and since when that is shown.
     note: Option<(Instant, String)>,
 }
@@ -140,9 +143,18 @@ impl App {
         false
     }
 
-    /// The service's word on remote access; `None` when it gives none.
-    pub fn browsers_told(&mut self, status: Option<RemoteStatus>) {
+    /// The service's word on remote access; `None` when it gives none. `true` if a browser came
+    /// since the last time: that rings, also with the sounds turned off, as it is a warning.
+    #[must_use]
+    pub fn browsers_told(&mut self, status: Option<RemoteStatus>) -> bool {
+        let last = status.as_ref().map(|s| s.last_arrival);
         self.browsers.status = status;
+        last.is_some_and(|last| self.browsers.arrivals.news(last))
+    }
+
+    /// A browser was forgotten here; `text` says what that did.
+    pub fn browser_forgotten(&mut self, text: String) {
+        self.browsers.note = Some((Instant::now(), text));
     }
 
     /// Remote access was turned off here; `text` says what that did.
@@ -164,15 +176,17 @@ impl App {
         let text = self.browsers.note().filter(|_| !on_page)?;
         let panes = self.panes(area);
         let width = NOTE_WIDTH.min(panes.width.saturating_sub(2));
-        let lines = wrap(text, width.saturating_sub(4));
-        let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+        let mut lines = wrap(text, width.saturating_sub(4));
         // At the top, as people type further down; a question's card has that place first.
         let top = self
             .card(area)
             .map_or(panes.y + 1, |card| card.outer.y + card.outer.height);
-        let fits = top.checked_add(height)? < panes.y + panes.height;
+        // Cut short where there is little room: its beginning still says what happened.
+        let room = (panes.y + panes.height).checked_sub(top + 3)?;
+        lines.truncate(usize::from(room));
+        let height = u16::try_from(lines.len()).ok()?.checked_add(2)?;
         let x = panes.x + panes.width - width - 1;
-        fits.then(|| (Rect::new(x, top, width, height), lines))
+        (!lines.is_empty()).then(|| (Rect::new(x, top, width, height), lines))
     }
 
     pub(super) fn render_note(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
@@ -360,6 +374,10 @@ impl App {
                 }));
             }
             Action::ForgetBrowser(id) => {
+                let mut known = self.browsers.status.iter().flat_map(|s| &s.browsers);
+                let name = known.find(|b| b.id == id).map(|b| shown(&b.label, &b.id));
+                self.browsers.forgetting = name.unwrap_or_else(|| id.clone());
+                self.browsers.note = None;
                 effects.push(Effect::ForgetBrowser { id });
                 self.open_page(Page::Browsers, effects);
             }
@@ -426,7 +444,7 @@ mod tests {
         app.speak(Messages::for_language("tr"));
         app.add_session(sid('a'), "api".into(), 56, 20);
         app.team.account = Some(("elif".into(), "https://weavr.example.org".into()));
-        app.browsers_told(Some(status(&[])));
+        let _ = app.browsers_told(Some(status(&[])));
         app.fit_sessions(AREA);
         app
     }
@@ -448,7 +466,7 @@ mod tests {
 
     fn with_browser() -> App {
         let mut app = app();
-        app.browsers_told(Some(status(&["Chrome · Android"])));
+        let _ = app.browsers_told(Some(status(&["Chrome · Android"])));
         app
     }
 
@@ -480,7 +498,7 @@ mod tests {
             ),
         ] {
             let mut app = app();
-            app.browsers_told(Some(status(&labels)));
+            let _ = app.browsers_told(Some(status(&labels)));
             let row = marker_row(&app);
             for part in parts {
                 assert!(row.contains(part), "{part}: {row}");
@@ -526,9 +544,9 @@ mod tests {
         let imitation = " ● Tarayıcı bağlı  Chrome [ Kes: Ctrl+B k ]";
         app.on_output(&sid('a'), format!("\x1b[2J\x1b[1;1H{imitation}").as_bytes());
         same(&app, "imitation");
-        app.browsers_told(Some(status(&[])));
+        let _ = app.browsers_told(Some(status(&[])));
         assert!(!marker_row(&app).contains("Kes"), "only in its pane");
-        app.browsers_told(Some(status(&["Chrome · Android"])));
+        let _ = app.browsers_told(Some(status(&["Chrome · Android"])));
 
         for keys in ["\x02?", "\x02s", "\x02w", "\x02m", "\x02t", "\x02,"] {
             app.on_keys(keys.as_bytes(), AREA);
@@ -607,7 +625,7 @@ mod tests {
     #[test]
     fn ac_4_the_settings_turn_it_on_pair_and_forget_by_mouse() {
         let mut app = app();
-        app.browsers_told(Some(RemoteStatus::default()));
+        let _ = app.browsers_told(Some(RemoteStatus::default()));
         click(&mut app, "Ayarlar");
         assert!(click(&mut app, "Uzaktan erişim: kapalı").is_empty());
         assert!(
@@ -616,7 +634,7 @@ mod tests {
         );
         assert_eq!(click(&mut app, " Aç "), [Effect::TurnBrowsersOn]);
         app.browsers.busy = false;
-        app.browsers_told(Some(status(&[])));
+        let _ = app.browsers_told(Some(status(&[])));
         app.refresh_page();
         assert!(said(&app).contains("Sıradaki adım: tarayıcı eşleştir"));
 
@@ -625,7 +643,7 @@ mod tests {
         for part in [
             "onlara yazar",
             "90 gün",
-            "Yetki veremez",
+            "senin yapabildiğin her şeyi yapabilir",
             "kendi tarayıcına",
         ] {
             assert!(said(&app).contains(part), "{part}: {}", said(&app));
@@ -664,13 +682,18 @@ mod tests {
             paired_at_ms: 1_766_400_000_000,
             last_used_at_ms: 1_766_400_000_000,
         }];
-        app.browsers_told(Some(now));
+        let _ = app.browsers_told(Some(now));
         click(&mut app, "Geri");
         assert!(app.browsers.code.is_none(), "it is over");
 
         assert!(click(&mut app, "Unut: Chrome").is_empty(), "asks first");
         assert!(said(&app).contains("Chrome · Android unutulsun mu?"));
         assert_eq!(click(&mut app, " Unut "), [Effect::ForgetBrowser { id }]);
+        assert_eq!(app.browsers.forgetting, "Chrome · Android");
+        // What that did is said on the page it goes back to.
+        app.browser_forgotten("Unutuldu: Chrome".into());
+        app.refresh_page();
+        assert!(said(&app).contains("Unutuldu: Chrome"), "{}", said(&app));
         assert_eq!(click(&mut app, "Kapat ve bağlı"), CUT);
     }
 
@@ -682,7 +705,7 @@ mod tests {
             server: "https://weavr.example.org".into(),
             computer: "İş bilgisayarı".into(),
         });
-        app.browsers_told(Some(RemoteStatus {
+        let _ = app.browsers_told(Some(RemoteStatus {
             offer: 3,
             pairing,
             ..status(&[])
@@ -693,12 +716,12 @@ mod tests {
     #[test]
     fn ac_4_the_same_by_keyboard() {
         let mut app = app();
-        app.browsers_told(Some(RemoteStatus::default()));
+        let _ = app.browsers_told(Some(RemoteStatus::default()));
         app.on_keys(b"\x02s", AREA);
         app.on_keys(b"\x1b[B\x1b[B\x1b[B\x1b[B\r", AREA);
         assert_eq!(app.on_keys(b"\r", AREA), [Effect::TurnBrowsersOn]);
         app.browsers.busy = false;
-        app.browsers_told(Some(status(&[])));
+        let _ = app.browsers_told(Some(status(&[])));
         app.refresh_page();
         assert!(app.on_keys(b"\r", AREA).is_empty());
         assert_eq!(app.on_keys(b"\r", AREA), [Effect::PairBrowser]);
@@ -758,13 +781,18 @@ mod tests {
         let mut app = with_browser();
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::paths::StatePaths::at(dir.path());
-        let names = ["api".to_owned(), "derleme".to_owned()];
-        let text = crate::browsers::cut(&app.texts, &paths, &names, true);
+        let done = crate::ipc::RemoteCut {
+            saved: true,
+            used: true,
+            typed_in: vec!["api".into(), "derleme".into()],
+        };
+        let text = crate::browsers::cut(&app.texts, &paths, &done, crate::browsers::FEW);
         app.browsers_cut(text);
         for part in [
             "Uzaktan erişim kapatıldı",
             "hâlâ çalışıyor olabilir",
             "sonlandır: api, derleme",
+            "ele geçirilmiş say",
         ] {
             assert!(said(&app).contains(part), "{part}: {}", said(&app));
         }
@@ -777,8 +805,35 @@ mod tests {
         clicked.browsers_cut("bitti".into());
         assert!(click(&mut clicked, "bitti").is_empty());
         assert!(!said(&clicked).contains("bitti"));
+        // Little room: at least how it begins.
+        app.fit_sessions(Rect::new(0, 0, 80, 9));
+        let small = rows(&app, Rect::new(0, 0, 80, 9)).join(" ");
+        assert!(small.contains("Uzaktan erişim kapatıldı"), "{small}");
         app.browsers.note.as_mut().unwrap().0 -= NOTE;
         assert!(!said(&app).contains("hâlâ çalışıyor"));
+    }
+
+    #[test]
+    fn a_browser_that_comes_rings_once() {
+        let mut app = app();
+        let said = |last_arrival, labels: &[&str]| {
+            Some(RemoteStatus {
+                last_arrival,
+                ..status(labels)
+            })
+        };
+        assert!(app.browsers_told(said(7, &["Chrome"])));
+        assert!(!app.browsers_told(said(7, &["Chrome"])));
+        assert!(!app.browsers_told(None));
+        assert!(!app.browsers_told(said(7, &[])));
+        // Gone again before this interface asked.
+        assert!(app.browsers_told(said(9, &[])));
+        // The service started anew.
+        assert!(!app.browsers_told(said(0, &[])));
+        assert!(app.browsers_told(said(12, &["Chrome"])));
+        // The first word an interface hears.
+        let mut opened = App::new("C:/proje".into(), Layout::new(None), Vec::new());
+        assert!(!opened.browsers_told(said(12, &["Chrome"])));
     }
 
     /// §3.7 item 2, AC-12.
@@ -857,10 +912,10 @@ mod tests {
                     paired_at_ms: 1_766_400_000_000,
                     last_used_at_ms: 1_766_400_000_000,
                 }];
-                app.browsers_told(Some(on));
+                let _ = app.browsers_told(Some(on));
                 app.open_page(Page::Browsers, &mut Vec::new());
                 show(&app, "browsers");
-                app.browsers_told(Some(RemoteStatus::default()));
+                let _ = app.browsers_told(Some(RemoteStatus::default()));
                 app.refresh_page();
                 show(&app, "browsers off");
                 app.open_page(Page::PairBrowser, &mut Vec::new());
@@ -875,11 +930,28 @@ mod tests {
                 app.overlay = None;
                 let paths = crate::paths::StatePaths::at(std::path::Path::new("C:/weavr"));
                 let names = ["api".to_owned()];
-                app.browsers_cut(crate::browsers::cut(&app.texts, &paths, &names, true));
+                let done = crate::ipc::RemoteCut {
+                    saved: true,
+                    used: true,
+                    typed_in: names.to_vec(),
+                };
+                let few = crate::browsers::FEW;
+                app.browsers_cut(crate::browsers::cut(&app.texts, &paths, &done, few));
                 app.on_resized(&sid('a'), (45, 30), true);
                 show(&app, "cut, and a pane with the browser's size");
                 app.browsers.note = None;
-                app.browsers_told(Some(status(&["Chrome"])));
+                let done = crate::ipc::RemoteCut {
+                    typed_in: vec!["api".into()],
+                    ..done
+                };
+                let text = crate::browsers::forgotten(&app.texts, &paths, "Chrome", &done, few);
+                app.browser_forgotten(text);
+                let _ = app.browsers_told(Some(status(&[])));
+                app.open_page(Page::Browsers, &mut Vec::new());
+                show(&app, "forgotten");
+                app.overlay = None;
+                app.browsers.note = None;
+                let _ = app.browsers_told(Some(status(&["Chrome"])));
                 app.help = true;
                 show(&app, "help");
             }

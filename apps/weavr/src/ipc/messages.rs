@@ -252,20 +252,17 @@ pub enum Response {
     Json {
         value: serde_json::Value,
     },
-    Remote(RemoteStatus),
+    Remote(Box<RemoteStatus>),
     RemoteCode {
         code: PairCode,
         /// [`RemoteStatus::offer`] while the status is about this code.
         offer: u64,
         expires_in_secs: u32,
     },
-    /// Remote access was turned off. Every browser is cut; the error of `saved: false` is that
-    /// it may be on again after a restart of the service.
-    RemoteOff {
-        saved: bool,
-        /// Names of the running sessions in which the browsers it cut had typed.
-        typed_in: Vec<String>,
-    },
+    /// Remote access was turned off; every browser is cut.
+    RemoteOff(RemoteCut),
+    /// A browser was forgotten, and cut if it was connected.
+    RemoteForgotten(RemoteCut),
     /// During an attach: a browser took the terminal's size, or gave it back. Views from
     /// before this message existed pass it over.
     Resized {
@@ -273,6 +270,17 @@ pub enum Response {
         rows: u16,
         by_browser: bool,
     },
+}
+
+/// What cutting browsers off did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteCut {
+    /// If not, it may be undone after a restart of the service.
+    pub saved: bool,
+    /// Whether such a browser was here at all since remote access was turned on.
+    pub used: bool,
+    /// Names of the running sessions in which it had typed.
+    pub typed_in: Vec<String>,
 }
 
 /// Remote access as this computer's surfaces show it.
@@ -288,6 +296,10 @@ pub struct RemoteStatus {
     /// An interface shows the marker, so the window that would is not needed.
     #[serde(default)]
     pub interface: bool,
+    /// Another number than before says that a browser came, 0 that none did yet: the surfaces
+    /// ring then.
+    #[serde(default)]
+    pub last_arrival: i64,
 }
 
 /// A paired browser, without its key. Times are milliseconds since the Unix epoch.

@@ -13,10 +13,10 @@ use weavr_session::{
 
 use super::{DaemonHandler, to_relay};
 use crate::account::{self, Account};
-use crate::ipc::{RemoteStatus, Response};
+use crate::ipc::{RemoteCut, RemoteStatus, Response};
 use crate::link;
 use crate::paths::StatePaths;
-use crate::remote_access::access::{Ticket, is_stream_id};
+use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::Local;
 use crate::remote_access::sign::Signs;
@@ -110,25 +110,27 @@ impl DaemonHandler {
     /// The status for a surface that shows the marker; its caller was checked.
     pub(super) fn remote_shown(&self, window: bool) -> Response {
         let interface = self.signs.seen(window);
+        self.remote.drop_ended(|id| self.running(id).is_ok());
         match self.remote_status() {
-            Response::Remote(status) => Response::Remote(RemoteStatus {
-                interface,
-                ..status
-            }),
+            Response::Remote(mut status) => {
+                status.interface = interface;
+                Response::Remote(status)
+            }
             other => other,
         }
     }
 
     pub(super) fn remote_status(&self) -> Response {
         let (offer, pairing) = self.remote.pairing();
-        Response::Remote(RemoteStatus {
+        Response::Remote(Box::new(RemoteStatus {
             on: self.remote.is_on(),
             connected: self.remote.connected(),
             browsers: self.remote.browsers().into_iter().map(Into::into).collect(),
             offer,
             pairing,
             interface: false,
-        })
+            last_arrival: self.remote.last_arrival(),
+        }))
     }
 
     pub(super) fn remote_set(&self, on: bool) -> Response {
@@ -139,14 +141,19 @@ impl DaemonHandler {
             let turned = self.remote.set_on(true).map(|()| Response::Saved);
             return saved(turned, "remote_on_failed");
         }
-        let (typed_in, kept) = self.remote.turn_off();
+        let (left, kept) = self.remote.turn_off();
         if let Err(e) = &kept {
             tracing::warn!(kind = ?e.kind(), "remote access is off, but that was not saved");
         }
-        let names = typed_in.iter().filter_map(|id| self.running(id).ok());
-        Response::RemoteOff {
-            saved: kept.is_ok(),
-            typed_in: names.map(|s| s.alias.to_string()).collect(),
+        Response::RemoteOff(self.cut(&left, kept.is_ok()))
+    }
+
+    fn cut(&self, left: &Left, saved: bool) -> RemoteCut {
+        let running = left.typed_in.iter().filter_map(|id| self.running(id).ok());
+        RemoteCut {
+            saved,
+            used: left.used,
+            typed_in: running.map(|s| s.alias.to_string()).collect(),
         }
     }
 
@@ -163,9 +170,13 @@ impl DaemonHandler {
     }
 
     pub(super) fn remote_forget(&self, id: &str) -> Response {
-        let forgotten = self.remote.forget(id);
-        let reply = forgotten.map(|b| b.map_or(Response::NotFound, |_| Response::Saved));
-        saved(reply, "remote_forget_unsaved")
+        let (left, forgotten) = self.remote.forget(id);
+        match forgotten {
+            Ok(None) => return Response::NotFound,
+            Ok(Some(_)) => {}
+            Err(ref e) => tracing::warn!(kind = ?e.kind(), "a browser may be known again"),
+        }
+        Response::RemoteForgotten(self.cut(&left, forgotten.is_ok()))
     }
 
     /// The running session with this id. A browser never names one by its alias.
@@ -470,7 +481,10 @@ mod tests {
         assert!(!Sign::shown(&*service.handler.signs));
         let less = |request| service.handler.handle_from(request, Caller { pid });
         let off = less(Request::RemoteSet { on: false });
-        assert!(matches!(off, Response::RemoteOff { saved: true, .. }));
+        assert!(matches!(
+            off,
+            Response::RemoteOff(RemoteCut { saved: true, .. })
+        ));
         let browser = "rbr_1".to_owned();
         assert_eq!(less(Request::RemoteForget { browser }), Response::NotFound);
         // Looking is free, and is never taken for showing, whatever else it says.

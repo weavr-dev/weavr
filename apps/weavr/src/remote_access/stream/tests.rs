@@ -737,7 +737,7 @@ async fn ac_9_no_key_reaches_the_terminal_after_forgetting_or_turning_off() {
         let start = std::time::Instant::now();
         if forget {
             let id = home.access.browsers()[0].id.clone();
-            home.access.forget(&id).unwrap().unwrap();
+            home.access.forget(&id).1.unwrap().unwrap();
         } else {
             home.access.set_on(false).unwrap();
         }

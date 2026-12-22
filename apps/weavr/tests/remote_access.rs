@@ -312,12 +312,35 @@ async fn browser(relay: &mut Relay, link: &mut Socket, number: u32) -> Page {
     Page::open(relay.next().await).await
 }
 
+/// How many bells are in `output` so far; those that end a window's title do not count.
+fn bells(output: &mut tokio::sync::broadcast::Receiver<Arc<[u8]>>, seen: &mut Vec<u8>) -> usize {
+    while let Ok(bytes) = output.try_recv() {
+        seen.extend_from_slice(&bytes);
+    }
+    let text = String::from_utf8_lossy(seen);
+    let mut parts = text.split("\x1b]");
+    let first = parts.next().unwrap_or_default().matches('\x07').count();
+    let after = |part: &str| part.matches('\x07').count().saturating_sub(1);
+    first + parts.map(after).sum::<usize>()
+}
+
+/// Until the service knows of no connected browser.
+fn nobody_connected(home: &TestHome) {
+    let left = || json(home, &["remote", "--json"])["connected"] == json!([]);
+    assert!(wait_until(SOON, left));
+}
+
+/// The list of what may go on belongs to the browser and not to its connection.
 #[tokio::test(flavor = "multi_thread")]
 async fn off_names_the_terminals_the_browser_typed_in() {
     let mut relay = Relay::start().await;
     let home = computer(&relay.server, true);
     let (_, mut link) = relay.link().await;
     let _surface = Surface::new(&home).await;
+    let said = ok(&home, &["remote", "off"]);
+    assert!(!said.contains("compromised"), "nobody was here: {said}");
+    ok(&home, &["remote", "on"]);
+
     let session = home.start_shell("derleme", None);
     home.start_shell("dokunulmadi", None);
     let mut page = browser(&mut relay, &mut link, 1).await;
@@ -327,14 +350,81 @@ async fn off_names_the_terminals_the_browser_typed_in() {
     page.ask(json!({"type": "rename", "session_id": session, "name": "testler"}))
         .await;
     page.until("ok").await;
+    drop(page);
+    let mut again = browser(&mut relay, &mut link, 2).await;
+    again.until("state").await;
+    // The second time as after a cut that nobody read.
+    for _ in 0..2 {
+        let said = ok(&home, &["remote", "off"]);
+        assert!(said.contains("may still be running"), "{said}");
+        assert!(said.contains("treat this computer as compromised"));
+        assert!(
+            said.contains("testler") && !said.contains("dokunulmadi"),
+            "{said}"
+        );
+    }
+    ok(&home, &["remote", "on"]);
     let said = ok(&home, &["remote", "off"]);
+    assert!(!said.contains("running"), "nobody was here since: {said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forget_names_the_running_terminals_of_a_browser_that_left() {
+    let mut relay = Relay::start().await;
+    let home = computer(&relay.server, true);
+    let (_, mut link) = relay.link().await;
+    let _surface = Surface::new(&home).await;
+    let running = home.start_shell("derleme", None);
+    let ended = home.start_shell("bitti", None);
+    for (number, session) in [(1, &running), (2, &ended)] {
+        let mut page = browser(&mut relay, &mut link, number).await;
+        page.until("state").await;
+        page.types(session).await;
+        page.ask(json!({"type": "detach", "view": 1})).await;
+        let name = json!({"type": "rename", "session_id": session, "name": format!("is-{number}")});
+        page.ask(name).await;
+        page.until("ok").await;
+    }
+    ok(&home, &["session", "terminate", &ended, "--yes"]);
+    nobody_connected(&home);
+    let said = ok(&home, &["remote", "forget", "brw_1"]);
     assert!(said.contains("may still be running"), "{said}");
-    assert!(
-        said.contains("testler") && !said.contains("dokunulmadi"),
-        "{said}"
-    );
-    let said = ok(&home, &["remote", "off"]);
-    assert!(!said.contains("running"), "nobody was connected: {said}");
+    assert!(said.contains("is-1") && !said.contains("is-2"), "{said}");
+    assert!(said.contains("treat this computer as compromised"));
+    assert!(!said.contains("code"), "no promise about coming back");
+}
+
+/// A warning, so also with the sounds turned off; a bad line does not ring again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_interface_rings_once_when_a_browser_comes() {
+    let mut relay = Relay::start().await;
+    let home = computer(&relay.server, true);
+    let (_, mut link) = relay.link().await;
+    std::fs::write(home.path().join("settings.json"), r#"{"quiet":true}"#).unwrap();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let open = ["workspace", "open", &work.display().to_string()];
+    let view = screen::run_in_terminal(&home, home.path(), &open, &[]);
+    let mut output = view.subscribe();
+    let mut seen = Vec::new();
+    let shows = |text: &str| {
+        let seen = wait_until(SOON, || view.screen_text().contains(text));
+        assert!(seen, "{text}:\n{}", view.screen_text());
+    };
+    shows("1 running");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(bells(&mut output, &mut seen), 0);
+    for number in 1..=2 {
+        let mut page = browser(&mut relay, &mut link, number).await;
+        page.until("state").await;
+        shows("● Browser connected");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(bells(&mut output, &mut seen), 1, "connection {number}");
+        drop(page);
+        nobody_connected(&home);
+    }
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(SOON).is_some());
 }
 
 /// Says that it shows the marker, as an open interface does, until it is dropped.
@@ -424,12 +514,14 @@ async fn ac_10_the_window_shows_the_browser_and_its_key_cuts() {
     let (_, mut link) = relay.link().await;
     let session = home.start_shell("derleme", None);
     let window = screen::run_in_terminal(&home, home.path(), &["remote", "sign"], &[]);
+    let (mut output, mut seen) = (window.subscribe(), Vec::new());
     let shows = |text: &str| {
         let words = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let seen = wait_until(SOON, || words(window.screen_text()).contains(text));
         assert!(seen, "{text}:\n{}", window.screen_text());
     };
     shows("No browser is connected");
+    assert_eq!(bells(&mut output, &mut seen), 1, "it rings when it opens");
     let mut page = browser(&mut relay, &mut link, 1).await;
     assert_eq!(page.next().await["type"], "welcome");
     shows("● Browser connected Chrome · for less than a minute");
@@ -597,7 +689,7 @@ async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     // Refused before anything else, also before the question whether to turn it on.
     assert_eq!(from_a_session(&home, &["remote", "pair"]), 3);
 
-    assert!(ok(&home, &["remote", "on"]).contains("see all terminals"));
+    assert!(ok(&home, &["remote", "on"]).contains("can do on this computer what you can do"));
     assert_eq!(json(&home, &["remote", "--json"])["on"], true);
     assert_eq!(from_a_session(&home, &["remote", "pair"]), 3);
     // Taking away is free to everyone (`remote-1` §3.1 item 2); this browser does not exist.
@@ -789,7 +881,9 @@ async fn pairing_shows_what_it_allows_and_a_code_and_waits_for_the_browser() {
     let mut pairing = Pairing::start(&home);
     let code = pairing.code();
     assert!(
-        pairing.said.contains("see all terminals"),
+        pairing
+            .said
+            .contains("can do on this computer what you can do"),
         "before the code"
     );
     assert!(pairing.said.contains(&relay.server), "where to type it");

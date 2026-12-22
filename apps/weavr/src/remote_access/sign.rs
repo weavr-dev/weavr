@@ -20,6 +20,16 @@ const SILENT: Duration = Duration::from_millis(2500);
 /// How long the window has to appear.
 const OPENING: Duration = Duration::from_secs(5);
 
+/// How the window ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// It was closed, or its process was.
+    Closed,
+    /// It ended as if nobody needed it, having asked last at this time. Any program of this
+    /// user can end it so.
+    Unneeded(Instant),
+}
+
 /// Starts the window; an error where there is none.
 pub type Opener = Box<dyn Fn() -> io::Result<Child> + Send + Sync>;
 
@@ -29,7 +39,7 @@ pub struct Signs {
     me: Weak<Signs>,
     open: Opener,
     /// What closing the window does.
-    closed: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    closed: OnceLock<Box<dyn Fn(End) + Send + Sync>>,
     inner: Mutex<Inner>,
     news: Notify,
 }
@@ -60,19 +70,27 @@ impl Signs {
         })
     }
 
-    /// Closing the window cuts, as the key in it does (`remote-1` §3.1 items 5 and 6).
+    /// Closing the window cuts, as the key in it does (`remote-1` §3.1 items 5 and 6). That it
+    /// was not needed is believed unless it knew of a browser that is still connected.
     pub fn cut_when_closed(&self, remote: &std::sync::Arc<RemoteAccess>) {
         let remote = std::sync::Arc::downgrade(remote);
-        self.on_closed(move || {
-            if let Some(remote) = remote.upgrade()
-                && let Err(e) = remote.set_on(false)
+        self.on_closed(move |end| {
+            let Some(remote) = remote.upgrade() else {
+                return;
+            };
+            if let End::Unneeded(asked) = end
+                && !remote.connected_since(asked)
             {
+                return;
+            }
+            tracing::info!("the window with the remote access marker was closed");
+            if let Err(e) = remote.set_on(false) {
                 tracing::warn!(kind = ?e.kind(), "remote access is off, but that was not saved");
             }
         });
     }
 
-    fn on_closed(&self, then: impl Fn() + Send + Sync + 'static) {
+    fn on_closed(&self, then: impl Fn(End) + Send + Sync + 'static) {
         let _ = self.closed.set(Box::new(then));
     }
 
@@ -124,20 +142,25 @@ impl Signs {
         true
     }
 
-    /// The window is gone. It says so itself when it is no longer needed; otherwise somebody
-    /// closed it.
+    /// The window is gone; `as_planned` is its own word that it is not needed any more.
     fn ended(&self, as_planned: bool) {
-        let was_shown = {
+        let (asked, interface) = {
             let mut inner = self.inner();
             let opened = inner.opened.take();
-            opened.is_some_and(|opened| inner.window.take() >= Some(opened))
+            let asked = inner.window.take().filter(|at| Some(*at) >= opened);
+            (
+                asked,
+                inner.interface.is_some_and(|at| at.elapsed() < FRESH),
+            )
         };
-        if !as_planned
-            && was_shown
-            && let Some(closed) = self.closed.get()
-        {
-            tracing::info!("the window with the remote access marker was closed");
-            closed();
+        // One that never asked showed nothing.
+        let (Some(asked), Some(closed)) = (asked, self.closed.get()) else {
+            return;
+        };
+        match as_planned {
+            true if interface => {}
+            true => closed(End::Unneeded(asked)),
+            false => closed(End::Closed),
         }
     }
 }
@@ -252,8 +275,10 @@ mod tests {
     impl Computer {
         fn counting(self) -> Computer {
             let cut = Arc::clone(&self.cuts);
-            self.signs.on_closed(move || {
-                cut.fetch_add(1, Ordering::SeqCst);
+            self.signs.on_closed(move |end| {
+                if end == End::Closed {
+                    cut.fetch_add(1, Ordering::SeqCst);
+                }
             });
             self
         }
@@ -384,6 +409,49 @@ mod tests {
         c.gone();
         assert!(!home.access.is_on(), "off, and it stays off");
         assert_eq!(*stream.cut().borrow(), Some(ByeReason::EndedByOwner));
+    }
+
+    /// Whatever ends with success is believed only if nobody needs the window: any program of
+    /// this user can end it so.
+    #[test]
+    fn ac_10_the_window_cannot_leave_a_connected_browser_unshown() {
+        for (connected, interface, stays_on) in [
+            (true, false, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            let c = computer(true);
+            let home = home_with(RemoteLimits::default());
+            let stream = connected.then(|| home.connected());
+            c.signs.cut_when_closed(&home.access);
+            c.signs.keep();
+            c.signs.seen(WINDOW);
+            if interface {
+                c.signs.seen(INTERFACE);
+            }
+            c.end(0);
+            let case = format!("browser {connected}, interface {interface}");
+            assert_eq!(home.access.is_on(), stays_on, "{case}");
+            if let Some(stream) = stream {
+                assert_eq!(stream.cut().borrow().is_none(), stays_on, "{case}");
+            }
+        }
+        // One that came after the window last asked was never shown to it: it gets a new one.
+        let c = computer(true);
+        let home = home_with(RemoteLimits::default());
+        c.signs.cut_when_closed(&home.access);
+        c.signs.keep();
+        c.signs.seen(WINDOW);
+        std::thread::sleep(Duration::from_millis(20));
+        let _late = home.connected();
+        c.end(0);
+        assert!(home.access.is_on());
+        assert!(
+            !c.signs
+                .inner()
+                .last()
+                .is_some_and(|at| at.elapsed() < SILENT)
+        );
     }
 
     /// The interface was closed while a browser is connected.

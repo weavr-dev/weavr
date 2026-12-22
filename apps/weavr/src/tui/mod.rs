@@ -32,6 +32,7 @@ use weavr_session::{PaneNode, SessionId, SessionState};
 
 use crate::account;
 use crate::attach::terminal::{self, RawTerminal};
+use crate::browsers::FEW;
 use crate::commands::{
     Failure, Outcome, browser_url, interactive, open_browser, printable, remote_failure, unexpected,
 };
@@ -248,7 +249,7 @@ async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report
                 })
                 .await
             {
-                Ok(Response::Remote(status)) => said = Some(status),
+                Ok(Response::Remote(status)) => said = Some(*status),
                 Ok(Response::Error { code }) if code == "invalid_request" => {
                     let _ = reports.send(Report::NoBrowsers);
                     return;
@@ -563,7 +564,7 @@ impl Service<'_> {
                     window: false,
                 };
                 let status = match conn.call(request).await {
-                    Ok(Response::Remote(status)) => Some(status),
+                    Ok(Response::Remote(status)) => Some(*status),
                     _ => None,
                 };
                 let refused = |r| crate::browsers::reply_failure(&texts, &paths, r).message;
@@ -579,9 +580,13 @@ impl Service<'_> {
     fn browsers_changed(&self, app: &mut App, reply: Result<Response, String>) {
         app.browsers.busy = false;
         match reply {
-            Ok(Response::RemoteOff { saved, typed_in }) => {
-                let text = crate::browsers::cut(&app.texts, self.paths, &typed_in, saved);
-                app.browsers_cut(text);
+            Ok(Response::RemoteOff(done)) => {
+                app.browsers_cut(crate::browsers::cut(&app.texts, self.paths, &done, FEW));
+            }
+            Ok(Response::RemoteForgotten(done)) => {
+                let name = std::mem::take(&mut app.browsers.forgetting);
+                let text = crate::browsers::forgotten(&app.texts, self.paths, &name, &done, FEW);
+                app.browser_forgotten(text);
             }
             Ok(Response::RemoteCode { code, offer, .. }) => {
                 let account = account::load(self.paths);
@@ -720,11 +725,15 @@ impl Service<'_> {
                 app.shared(&about, result);
                 self.refresh(app).await;
             }
-            Report::Browsers(status) => app.browsers_told(status),
+            Report::Browsers(status) => {
+                if app.browsers_told(status) {
+                    ring();
+                }
+            }
             Report::NoBrowsers => app.browsers.old_service = true,
             Report::BrowsersChanged(reply, status) => {
-                if status.is_some() {
-                    app.browsers_told(status);
+                if status.is_some() && app.browsers_told(status) {
+                    ring();
                 }
                 self.browsers_changed(app, reply);
             }

@@ -10,7 +10,7 @@ use crate::commands::{
     call, confirmed, failure, interactive, logged_in, print_json, printable, unexpected,
 };
 use crate::conversation::now_ms;
-use crate::ipc::{Connection, PairState, RemoteStatus, Request, Response};
+use crate::ipc::{Connection, PairState, RemoteCut, RemoteStatus, Request, Response};
 use crate::messages::Messages;
 use crate::output::iso8601_utc;
 use crate::paths::StatePaths;
@@ -25,6 +25,19 @@ pub(crate) fn shown(label: &str, id: &str) -> String {
         printable(id)
     } else {
         name
+    }
+}
+
+/// Tells a surface when to ring.
+#[derive(Default)]
+pub(crate) struct Arrivals(Option<i64>);
+
+impl Arrivals {
+    /// Whether a browser came since the last time; `last` is [`RemoteStatus::last_arrival`].
+    /// One that is there when a surface opens is on its screen at once.
+    pub(crate) fn news(&mut self, last: i64) -> bool {
+        let before = self.0.replace(last);
+        last != 0 && before.is_some_and(|before| before != last)
     }
 }
 
@@ -61,7 +74,6 @@ pub(crate) fn reply_failure(m: &Messages, paths: &StatePaths, reply: Response) -
         "not_logged_in" => (EXIT_USAGE, "error.login_needed"),
         "remote_off" => (EXIT_USAGE, "error.remote_off"),
         "remote_on_failed" => (EXIT_UNEXPECTED, "error.remote_on_failed"),
-        "remote_forget_unsaved" => (EXIT_UNEXPECTED, "error.remote_forget_unsaved"),
         _ => return unexpected(m, code),
     };
     failure(exit, m.fmt(key, &[("file", &settings_file(paths))]))
@@ -78,7 +90,7 @@ async fn status_now(
         window: false,
     };
     match call(conn, m, request).await? {
-        Response::Remote(status) => Ok(status),
+        Response::Remote(status) => Ok(*status),
         other => Err(reply_failure(m, paths, other)),
     }
 }
@@ -182,31 +194,62 @@ pub(crate) async fn set(
         return Ok(());
     }
     match call(conn, m, Request::RemoteSet { on }).await? {
-        Response::RemoteOff { saved, typed_in } => {
-            let text = cut(m, paths, &typed_in, saved);
-            if !saved {
-                return Err(failure(EXIT_UNEXPECTED, text));
-            }
-            println!("{text}");
-            Ok(())
-        }
+        Response::RemoteOff(done) => say_cut(cut(m, paths, &done, usize::MAX), done.saved),
         other => Err(reply_failure(m, paths, other)),
     }
 }
 
-/// What turning remote access off did, for the person who did it. What a browser had typed is
-/// with the terminals already, so it may go on (`remote-1` §3.1 item 7).
-pub(crate) fn cut(m: &Messages, paths: &StatePaths, typed_in: &[String], saved: bool) -> String {
-    let mut text = if saved {
+/// How many names a text for a small window holds.
+pub(crate) const FEW: usize = 6;
+
+/// What turning remote access off did, for the person who did it, with at most `most` names.
+pub(crate) fn cut(m: &Messages, paths: &StatePaths, cut: &RemoteCut, most: usize) -> String {
+    let done = if cut.saved {
         m.get("remote.turned_off")
     } else {
         let file = settings_file(paths);
         m.fmt("error.remote_off_unsaved", &[("file", &file)])
     };
-    if !typed_in.is_empty() {
-        let names: Vec<String> = typed_in.iter().map(|name| printable(name)).collect();
+    with_rest(m, done, cut, most)
+}
+
+/// The same for a browser that was forgotten.
+pub(crate) fn forgotten(
+    m: &Messages,
+    paths: &StatePaths,
+    browser: &str,
+    cut: &RemoteCut,
+    most: usize,
+) -> String {
+    let done = if cut.saved {
+        m.fmt("remote.forgotten", &[("browser", browser)])
+    } else {
+        let file = settings_file(paths);
+        m.fmt("error.remote_forget_unsaved", &[("file", &file)])
+    };
+    // Its last visit may be from before this service started.
+    let used = RemoteCut {
+        used: true,
+        ..cut.clone()
+    };
+    with_rest(m, done, &used, most)
+}
+
+/// What a browser had typed is with the terminals already, so it may go on (`remote-1` §3.1
+/// item 7); and who could type could do anything.
+fn with_rest(m: &Messages, mut text: String, cut: &RemoteCut, most: usize) -> String {
+    let names = cut.typed_in.iter().take(most);
+    let mut names = names.map(|n| printable(n)).collect::<Vec<_>>().join(", ");
+    if let Some(more) = cut.typed_in.len().checked_sub(most).filter(|n| *n > 0) {
+        names += &format!(" … +{more}");
+    }
+    if !names.is_empty() {
         text.push(' ');
-        text += &m.fmt("remote.may_go_on", &[("names", &names.join(", "))]);
+        text += &m.fmt("remote.may_go_on", &[("names", &names)]);
+    }
+    if cut.used {
+        text.push(' ');
+        text += &m.get("remote.if_not_you");
     }
     text
 }
@@ -309,9 +352,21 @@ pub(crate) async fn forget(
     let request = Request::RemoteForget {
         browser: browser.id.clone(),
     };
-    change(conn, paths, m, request).await?;
-    let name = shown(&browser.label, &browser.id);
-    println!("{}", m.fmt("remote.forgotten", &[("browser", &name)]));
+    match call(conn, m, request).await? {
+        Response::RemoteForgotten(done) => {
+            let name = shown(&browser.label, &browser.id);
+            let text = forgotten(m, paths, &name, &done, usize::MAX);
+            say_cut(text, done.saved)
+        }
+        other => Err(reply_failure(m, paths, other)),
+    }
+}
+
+fn say_cut(text: String, saved: bool) -> Outcome {
+    if !saved {
+        return Err(failure(EXIT_UNEXPECTED, text));
+    }
+    println!("{text}");
     Ok(())
 }
 
@@ -339,6 +394,41 @@ mod tests {
         ] {
             assert_eq!(lasted(&en, ms), english);
             assert_eq!(lasted(&tr, ms), turkish);
+        }
+    }
+
+    /// Who can type here can do anything here, so nothing else is promised.
+    #[test]
+    fn a_cut_names_what_goes_on_and_promises_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        let done = RemoteCut {
+            saved: true,
+            used: true,
+            typed_in: (1..=8).map(|n| format!("is-{n}")).collect(),
+        };
+        for (language, yours, code) in [
+            ("en", "treat this computer as compromised", "code"),
+            ("tr", "bu bilgisayarı ele geçirilmiş say", "kod"),
+        ] {
+            let m = Messages::for_language(language);
+            let all = [
+                cut(&m, &paths, &done, FEW),
+                forgotten(&m, &paths, "Chrome", &done, FEW),
+                forgotten(&m, &paths, "Chrome", &RemoteCut::default(), FEW),
+                m.fmt("tui.browsers.ask", &[("browser", "Chrome")]),
+            ];
+            for text in &all {
+                assert!(text.contains(yours), "{text}");
+                assert!(!text.contains(code), "{text}");
+            }
+            assert!(all[0].contains("is-6 … +2") && !all[0].contains("is-7"));
+            assert!(cut(&m, &paths, &done, usize::MAX).contains("is-8"));
+            let nobody = RemoteCut {
+                saved: true,
+                ..RemoteCut::default()
+            };
+            assert_eq!(cut(&m, &paths, &nobody, FEW), m.get("remote.turned_off"));
         }
     }
 
