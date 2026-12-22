@@ -1,0 +1,190 @@
+//! Keeps this copy of Weavr current (`update-1`, ADR-0017). The service does it for every
+//! surface, and goes on with the version it runs until it is started again.
+
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use weavr_client::{BUILD, StatePaths, UpdateView};
+use weavr_update::{Outcome, Place, Release, Source, State, Store, UpdateError};
+
+use crate::ipc::Response;
+
+/// Not while a person waits for the service they just started.
+pub(crate) const FIRST_LOOK: Duration = Duration::from_secs(3 * 60);
+/// How often it is asked whether a look is due. Short, for computers that sleep a lot.
+pub(crate) const TURN: Duration = Duration::from_secs(60 * 60);
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// In the order they are replaced; those that are not here stay away.
+const PROGRAMS: [&str; 2] = ["weavr-core", "weavr"];
+
+pub(crate) struct Updates {
+    store: Store,
+    /// Where this program was started from. Asked for once: after an update the system may
+    /// name the old, moved file.
+    place: Option<Place>,
+}
+
+impl Updates {
+    pub(crate) fn new(paths: &StatePaths) -> Updates {
+        let program = std::env::current_exe().ok();
+        let store = Store::new(&paths.root);
+        if let Err(e) = store.started() {
+            tracing::warn!(error = %e, "the state of updates could not be written");
+        }
+        Updates {
+            store,
+            place: program.as_deref().and_then(Path::parent).map(place),
+        }
+    }
+
+    fn place(&self) -> Result<&Place, UpdateError> {
+        self.place.as_ref().ok_or(UpdateError::NotARelease)
+    }
+
+    /// Installs what is newer if it is time to and nobody turned it off.
+    pub(crate) async fn turn(&self) {
+        let ours = self.place().and_then(Place::updates_itself);
+        if ours.is_err() || !due(&self.store.load(), now_ms()) {
+            return;
+        }
+        match self.install().await {
+            Ok(Outcome::Updated(release)) => {
+                tracing::info!(build = %build(&release), "a new version is installed");
+            }
+            Ok(Outcome::UpToDate) => {}
+            Err(e) => tracing::warn!(code = e.code(), "no update"),
+        }
+    }
+
+    async fn install(&self) -> Result<Outcome, UpdateError> {
+        weavr_update::update(&Source::from_env()?, &self.store, self.place()?).await
+    }
+
+    async fn look(&self) -> Result<Option<Release>, UpdateError> {
+        let place = self.place()?;
+        place.updates_itself()?;
+        weavr_update::look(&Source::from_env()?, &self.store, place).await
+    }
+
+    pub(crate) async fn status(&self, look: bool) -> Response {
+        let mut view = self.view();
+        if look {
+            let found = self.look().await;
+            view.problem = found.as_ref().err().map(|e| e.code().to_owned());
+            view.available = found.ok().flatten().map(|r| build(&r));
+        }
+        Response::Update(Box::new(view))
+    }
+
+    pub(crate) async fn now(&self) -> Response {
+        let done = self.install().await;
+        let mut view = self.view();
+        // Also what is not written down: that this copy never updates itself.
+        view.problem = done.err().map(|e| e.code().to_owned());
+        Response::Update(Box::new(view))
+    }
+
+    pub(crate) fn automatic(&self, on: bool) -> Response {
+        match self.store.set_off(!on) {
+            Ok(()) => Response::Update(Box::new(self.view())),
+            Err(e) => {
+                tracing::warn!(error = %e, "the choice about updates could not be written");
+                Response::Error {
+                    code: "update_not_saved".into(),
+                }
+            }
+        }
+    }
+
+    fn view(&self) -> UpdateView {
+        let state = self.store.load();
+        let installed = state.installed.filter(|_| state.waiting);
+        UpdateView {
+            automatic: !state.off,
+            running: BUILD.to_owned(),
+            installed: installed.map(|i| format!("{}+{}", i.version, i.commit)),
+            available: None,
+            checked_at_ms: state.checked_at_ms,
+            problem: state.problem,
+        }
+    }
+}
+
+fn place(folder: &Path) -> Place {
+    let here = |name: &&str| {
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        folder.join(file).is_file()
+    };
+    Place {
+        build: BUILD.to_owned(),
+        folder: folder.to_owned(),
+        programs: PROGRAMS
+            .iter()
+            .filter(|n| here(n))
+            .map(|n| (*n).to_owned())
+            .collect(),
+    }
+}
+
+fn build(release: &Release) -> String {
+    format!("{}+{}", release.version, release.commit)
+}
+
+fn now_ms() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Once a day; without a connection the next turn tries again. A clock that was set back does
+/// not put it off.
+fn due(state: &State, now_ms: i64) -> bool {
+    let since = now_ms.saturating_sub(state.checked_at_ms);
+    let unreached = state.problem.as_deref() == Some("update_unreachable");
+    !state.off && (unreached || !(0..DAY_MS).contains(&since))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn it_looks_once_a_day_unless_turned_off() {
+        let day = |state: State, passed: i64| {
+            let state = State {
+                checked_at_ms: 1_000_000,
+                ..state
+            };
+            due(&state, 1_000_000 + passed)
+        };
+        let failed = |code: &str| State {
+            problem: Some(code.into()),
+            ..State::default()
+        };
+        assert!(due(&State::default(), 1_800_000_000_000), "never looked");
+        assert!(!day(State::default(), DAY_MS - 1));
+        assert!(day(State::default(), DAY_MS));
+        assert!(day(State::default(), -5), "the clock was set back");
+        assert!(day(failed("update_unreachable"), 1));
+        assert!(!day(failed("update_checksum"), 1));
+        let off = State {
+            off: true,
+            ..failed("update_unreachable")
+        };
+        assert!(!day(off, DAY_MS * 9));
+    }
+
+    #[test]
+    fn only_programs_that_are_here_are_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            dir.path()
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+        };
+        std::fs::write(file("weavr-core"), "").unwrap();
+        assert_eq!(place(dir.path()).programs, ["weavr-core"]);
+        std::fs::write(file("weavr"), "").unwrap();
+        assert_eq!(place(dir.path()).programs, ["weavr-core", "weavr"]);
+    }
+}

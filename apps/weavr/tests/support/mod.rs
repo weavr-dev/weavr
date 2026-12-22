@@ -34,6 +34,8 @@ impl TestHome {
             // The service keeps the credential, whichever command starts it: never in the real
             // secure store of who runs the tests.
             .env("WEAVR_CREDENTIAL_FILE", self.path().join("credential.test"))
+            // No test looks for releases on the internet, or replaces the programs under test.
+            .env("WEAVR_RELEASES_URL", "http://127.0.0.1:9")
             // A test's service opens no window on the screen of who runs it.
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

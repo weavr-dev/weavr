@@ -15,6 +15,7 @@ const SHARES_LOOK: Duration = Duration::from_secs(2);
 /// Starts all of it; called once, inside the runtime.
 pub(super) fn start(handler: &Arc<DaemonHandler>) {
     handler.follow_shares();
+    handler.follow_releases();
     // Links only while this computer is logged in (WR-ARC-03).
     handler.link.begin(Arc::new(Hooks {
         handler: Arc::downgrade(handler),
@@ -22,6 +23,22 @@ pub(super) fn start(handler: &Arc<DaemonHandler>) {
 }
 
 impl DaemonHandler {
+    /// Newer versions of Weavr come by themselves (`update-1`).
+    fn follow_releases(&self) {
+        let updates = Arc::downgrade(&self.updates);
+        self.runtime.spawn(async move {
+            tokio::time::sleep(crate::updates::FIRST_LOOK).await;
+            loop {
+                let Some(updates) = updates.upgrade() else {
+                    return;
+                };
+                updates.turn().await;
+                drop(updates);
+                tokio::time::sleep(crate::updates::TURN).await;
+            }
+        });
+    }
+
     /// Keeps teammates' lists right between the link's beats: a shared session that ended is
     /// told at once, however it ended, and a changed agent state soon after.
     fn follow_shares(&self) {

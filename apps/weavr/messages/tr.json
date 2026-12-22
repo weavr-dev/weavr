@@ -609,5 +609,21 @@
   "tui.cmd.help": "Yardım: bütün tuşlar",
   "tui.cmd.question": "Seni bekleyen soru",
   "tui.cmd.commands": "Bütün komutlar",
-  "tui.menu.go_there": "Oraya git"
+  "tui.menu.go_there": "Oraya git",
+  "update.looking": "Daha yeni bir Weavr aranıyor…",
+  "update.current": "Weavr güncel ({build}).",
+  "update.available": "Daha yeni bir Weavr var: {build}. Kurmak için: `weavr update`.",
+  "update.installed": "Weavr {build} kuruldu. Şu an çalışanlar eldeki sürümle sürer. `weavr` komutunu yeniden açtığında yerel servisi yeni sürümle başlatmayı önerir.",
+  "update.on": "Weavr'ın yeni sürümleri artık kendiliğinden kurulur. Hiçbir terminali kapatmaz.",
+  "update.off": "Weavr'ın yeni sürümleri yalnızca sen isteyince kurulur: `weavr update`.",
+  "error.update_not_a_release": "Bu Weavr elle derlenmiş, bu yüzden kendini güncellemez. Yeni kaynaktan yeniden derle.",
+  "error.update_managed": "Bu Weavr'ı bir paket yöneticisi kurmuş. Oradan güncelle.",
+  "error.update_busy": "Bu bilgisayarda başka bir güncelleme sürüyor. Bir dakika sonra yeniden dene.",
+  "error.update_unreachable": "weavr.dev'e ulaşılamadı. Bağlantıyı kontrol edip yeniden dene; bu bilgisayardaki her şey çalışmayı sürdürür.",
+  "error.update_list_unreadable": "weavr.dev sürüm listesi yerine başka bir şey gönderdi. Hiçbir şey değişmedi. Daha sonra yeniden dene.",
+  "error.update_no_build": "Bu sistem için hazır bir Weavr henüz yok. Kaynaktan derlemek gerekir.",
+  "error.update_checksum": "İndirilen dosya bozulmuş ya da yolda değiştirilmiş. Atıldı, hiçbir şey değişmedi. Yeniden dene.",
+  "error.update_broken": "Yeni sürüm bu bilgisayarda çalışmıyor. Eldeki sürüm olduğu gibi kaldı. Bir virüs tarayıcısı durdurmuş olabilir.",
+  "error.update_not_writable": "Yeni sürüm yerine konamadı. Eldeki sürüm sürüyor. Weavr'ın klasörüne yazabildiğini ve diskte yer olduğunu kontrol et.",
+  "error.update_not_saved": "Seçimin kaydedilemedi. Diskte yer olduğunu kontrol edip yeniden dene."
 }

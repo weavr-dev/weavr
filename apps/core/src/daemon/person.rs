@@ -35,7 +35,9 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TeamLeave { .. }
         | Request::TeamTransfer { .. }
         | Request::TeamRename { .. }
-        | Request::TeamDelete { .. } => true,
+        | Request::TeamDelete { .. }
+        | Request::UpdateNow
+        | Request::UpdateAutomatic { .. } => true,
         Request::LinkStatus
         | Request::Shutdown { .. }
         | Request::Hello { .. }
@@ -77,6 +79,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::Agents
         | Request::AgentFeatures { .. }
         | Request::AskAgent { .. }
-        | Request::AgentTools => false,
+        | Request::AgentTools
+        | Request::UpdateStatus { .. } => false,
     }
 }

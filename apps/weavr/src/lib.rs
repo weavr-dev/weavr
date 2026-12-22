@@ -14,6 +14,7 @@ pub mod settings;
 mod skill;
 mod team;
 pub mod tui;
+mod update;
 
 /// The local contract: speaking to the service, starting it, and where it keeps its state.
 pub use weavr_client as ipc;
@@ -205,6 +206,20 @@ pub enum Command {
     Team {
         #[command(subcommand)]
         action: TeamAction,
+    },
+    /// Install the newest Weavr now. It also comes by itself, unless you turn that off.
+    Update {
+        /// Only say whether there is a newer one.
+        #[arg(long, conflicts_with_all = ["on", "off"])]
+        check: bool,
+        /// Let new versions come by themselves.
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        /// Install new versions only when you ask.
+        #[arg(long)]
+        off: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Login and relay link state.
     Status {

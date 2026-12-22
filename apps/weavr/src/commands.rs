@@ -365,6 +365,20 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             } // Handled above: it must not start the service.
         },
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
+        Command::Update {
+            check,
+            on,
+            off,
+            json,
+        } => {
+            let ask = match (check, on, off) {
+                (true, ..) => crate::update::Ask::Look,
+                (_, true, _) => crate::update::Ask::Automatic(true),
+                (_, _, true) => crate::update::Ask::Automatic(false),
+                _ => crate::update::Ask::Now,
+            };
+            crate::update::run(&mut conn, m, ask, json).await
+        }
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => log_in(&paths, m, server, name, dev).await,
         Command::Logout => logout(&mut conn, &paths, m).await,

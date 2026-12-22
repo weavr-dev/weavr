@@ -609,5 +609,21 @@
   "tui.cmd.help": "Help: all keys",
   "tui.cmd.question": "The question waiting for you",
   "tui.cmd.commands": "All commands",
-  "tui.menu.go_there": "Go there"
+  "tui.menu.go_there": "Go there",
+  "update.looking": "Looking for a newer Weavr…",
+  "update.current": "Weavr is up to date ({build}).",
+  "update.available": "There is a newer Weavr: {build}. `weavr update` installs it.",
+  "update.installed": "Weavr {build} is installed. What runs now goes on with the version it has. When you open `weavr` again, it offers to restart the local service with the new one.",
+  "update.on": "New versions of Weavr come by themselves now. They never end a terminal.",
+  "update.off": "New versions of Weavr come only when you ask: `weavr update`.",
+  "error.update_not_a_release": "This Weavr was built by hand, so it does not update itself. Build it again from the newer source.",
+  "error.update_managed": "A package manager installed this Weavr. Update it there.",
+  "error.update_busy": "Another update is running on this computer. Try again in a minute.",
+  "error.update_unreachable": "weavr.dev could not be reached. Check the connection and try again; everything on this computer goes on working.",
+  "error.update_list_unreadable": "weavr.dev answered with something that is not a list of releases. Nothing was changed. Try again later.",
+  "error.update_no_build": "There is no finished Weavr for this system yet. It has to be built from source.",
+  "error.update_checksum": "The download was damaged or changed on the way. It was thrown away and nothing was changed. Try again.",
+  "error.update_broken": "The new version does not start on this computer. The one you have was left as it is. A virus scanner may have stopped it.",
+  "error.update_not_writable": "The new version could not be put in place. The one you have goes on. Check that you may write to Weavr's folder and that the disk has room.",
+  "error.update_not_saved": "The choice could not be written down. Check that the disk has room, then try again."
 }

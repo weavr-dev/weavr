@@ -19,6 +19,7 @@ mod relay;
 pub mod remote_access;
 pub mod sizes;
 mod teams;
+mod updates;
 
 /// Where the service keeps its state (`weavr-client`).
 pub mod paths {

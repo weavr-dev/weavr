@@ -35,7 +35,7 @@ Linux (x86_64 and ARM64, preview):
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. Running the same line again updates Weavr without ending a terminal. `weavr.exe` is not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
+No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. `weavr.exe` is not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
 
 ### Build from source
 

@@ -65,7 +65,7 @@ pub use grants::{Held, grants_file, held_grants};
 pub use messages::{
     AgentAnswer, AgentView, Asker, DaemonFile, FeatureView, LinkState, PROTOCOL, PairCode,
     PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus, Request,
-    Response, SessionView, ShareWhat, WorkspaceView,
+    Response, SessionView, ShareWhat, UpdateView, WorkspaceView,
 };
 pub use paths::StatePaths;
 pub use start::{WITH_PARENT, connect_or_start, installed_service, run_service};

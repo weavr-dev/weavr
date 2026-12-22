@@ -86,6 +86,15 @@ fn changes() -> Vec<Request> {
     ]
 }
 
+/// What changes the installed programs (`update-1` D-4).
+fn updates() -> Vec<Request> {
+    vec![
+        Request::UpdateNow,
+        Request::UpdateAutomatic { on: false },
+        Request::UpdateAutomatic { on: true },
+    ]
+}
+
 fn reads() -> Vec<Request> {
     let team = || "team_1".to_owned();
     vec![
@@ -114,7 +123,7 @@ async fn speaks_from_inside_a_session() {
     let home = std::env::var_os("WEAVR_HOME").unwrap();
     let mut conn = connected(Path::new(&home)).await;
     let mut said = Vec::new();
-    for request in changes().into_iter().chain(reads()) {
+    for request in changes().into_iter().chain(updates()).chain(reads()) {
         said.push(code(&conn.call(request).await.unwrap()).to_owned());
     }
     let file = Path::new(&home).join("said.txt");
@@ -140,7 +149,7 @@ fn a_program_in_a_session_changes_nothing_over_the_pipe() {
     assert!(wait_until(Duration::from_secs(60), || file.exists()));
     let said = std::fs::read_to_string(&file).unwrap();
     let mut said = said.lines();
-    for request in changes() {
+    for request in changes().into_iter().chain(updates()) {
         assert_eq!(said.next(), Some("refused_from_session"), "{request:?}");
     }
     // Reading stays open; here there is only nothing to read.

@@ -31,6 +31,7 @@ weavr-session.workspace = true
 weavr-policy.workspace = true
 weavr-adapter.workspace = true
 weavr-protocol = { path = "../../crates/protocol" }
+weavr-update = { path = "../../crates/update" }
 getrandom.workspace = true
 snow = { version = "0.10.3", default-features = false, features = ["use-curve25519", "use-aes-gcm", "use-sha2", "use-getrandom"] }
 sha2 = "0.11"

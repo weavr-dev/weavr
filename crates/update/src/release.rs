@@ -1,0 +1,301 @@
+//! The list of releases, and getting one.
+
+use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{Installed, UpdateError};
+
+const RELEASES: &str = "https://weavr.dev/releases";
+/// Far above any build; stops a wrong address from filling the disk.
+const LARGEST: u64 = 300 * 1024 * 1024;
+const LONGEST_LIST: usize = 256 * 1024;
+const CONNECT: Duration = Duration::from_secs(20);
+/// Without a byte for this long, a download is given up.
+const SILENCE: Duration = Duration::from_secs(60);
+
+/// A build for this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    pub version: String,
+    pub commit: String,
+    /// `YYYY-MM-DDTHH:MM:SSZ`, when it was published.
+    pub date: String,
+    pub url: String,
+    pub sha256: String,
+}
+
+#[derive(Deserialize)]
+struct List {
+    version: String,
+    commit: String,
+    date: String,
+    targets: std::collections::BTreeMap<String, Target>,
+}
+
+#[derive(Deserialize)]
+struct Target {
+    /// A system may carry an older build than the others.
+    version: Option<String>,
+    url: String,
+    sha256: String,
+}
+
+/// The commit of a released build; `None` for one built by hand.
+fn commit_of(build: &str) -> Option<&str> {
+    build.split_once('+').map(|(_, commit)| commit)
+}
+
+pub(crate) fn is_release(build: &str) -> bool {
+    commit_of(build).is_some_and(|c| !c.is_empty())
+}
+
+impl Release {
+    /// Releases between two version numbers differ in their commit only, so the date decides
+    /// what is newer once an update has been installed here: a list served from an old copy
+    /// must not bring an older build back.
+    pub(crate) fn newer_than(&self, build: &str, installed: Option<&Installed>) -> bool {
+        let Some(running) = commit_of(build) else {
+            return false;
+        };
+        if self.commit == running {
+            return false;
+        }
+        installed.is_none_or(|i| i.commit != self.commit && i.date < self.date)
+    }
+}
+
+/// Where releases come from, and for which system.
+#[derive(Debug, Clone)]
+pub struct Source {
+    base: String,
+    target: String,
+}
+
+fn may_use(address: &str) -> bool {
+    let local = |host: &str| {
+        address
+            .strip_prefix(host)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+    };
+    address.starts_with("https://") || local("http://127.0.0.1") || local("http://localhost")
+}
+
+impl Source {
+    /// weavr.dev, for the system this program was built for; `WEAVR_RELEASES_URL` as in the
+    /// installers.
+    pub fn from_env() -> Result<Source, UpdateError> {
+        let base = std::env::var("WEAVR_RELEASES_URL").ok();
+        let base = base.filter(|b| !b.is_empty());
+        let system = std::env::consts::OS;
+        let target = format!("{system}-{}", std::env::consts::ARCH);
+        Source::new(base.as_deref().unwrap_or(RELEASES), &target)
+    }
+
+    pub fn new(base: &str, target: &str) -> Result<Source, UpdateError> {
+        if !may_use(base) {
+            return Err(UpdateError::Address(base.to_owned()));
+        }
+        Ok(Source {
+            base: base.trim_end_matches('/').to_owned(),
+            target: target.to_owned(),
+        })
+    }
+
+    pub(crate) fn archive_name(&self) -> &'static str {
+        match self.target.starts_with("windows-") {
+            true => "weavr.zip",
+            false => "weavr.tar.gz",
+        }
+    }
+
+    async fn get(&self, url: &str) -> Result<reqwest::Response, UpdateError> {
+        let away = |e: reqwest::Error| UpdateError::Unreachable(e.without_url().to_string());
+        // Not to an unprotected address, whatever the first one answers.
+        let hops = reqwest::redirect::Policy::custom(|hop| {
+            if hop.previous().len() > 5 || !may_use(hop.url().as_str()) {
+                hop.error("redirected to an address that is not allowed")
+            } else {
+                hop.follow()
+            }
+        });
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT)
+            .read_timeout(SILENCE)
+            .redirect(hops)
+            .build()
+            .map_err(away)?;
+        let reply = http.get(url).send().await.map_err(away)?;
+        reply.error_for_status().map_err(away)
+    }
+
+    /// The newest release for this system.
+    pub async fn latest(&self) -> Result<Release, UpdateError> {
+        // The query passes caches on the way, which may hold yesterday's list.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut reply = self
+            .get(&format!("{}/latest.json?v={now}", self.base))
+            .await?;
+        let mut text = Vec::new();
+        while let Some(part) = chunk(&mut reply).await? {
+            text.extend_from_slice(&part);
+            if text.len() > LONGEST_LIST {
+                return Err(UpdateError::List("too long".into()));
+            }
+        }
+        self.read_list(&text)
+    }
+
+    fn read_list(&self, text: &[u8]) -> Result<Release, UpdateError> {
+        let mut list: List =
+            serde_json::from_slice(text).map_err(|e| UpdateError::List(e.to_string()))?;
+        let Some(ours) = list.targets.remove(&self.target) else {
+            return Err(UpdateError::NoBuild(self.target.clone()));
+        };
+        if !may_use(&ours.url) {
+            return Err(UpdateError::Address(ours.url));
+        }
+        let hash = ours.sha256.to_ascii_lowercase();
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(UpdateError::List("no SHA-256".into()));
+        }
+        if list.date.len() != 20 || !list.date.ends_with('Z') {
+            return Err(UpdateError::List("no date".into()));
+        }
+        Ok(Release {
+            version: ours.version.unwrap_or(list.version),
+            commit: list.commit,
+            date: list.date,
+            url: ours.url,
+            sha256: hash,
+        })
+    }
+
+    /// Writes the build to `file`; if its SHA-256 is another one, the file is gone again.
+    pub(crate) async fn download(&self, release: &Release, file: &Path) -> Result<(), UpdateError> {
+        let mut reply = self.get(&release.url).await?;
+        let mut out = std::fs::File::create(file)?;
+        let (mut hash, mut length) = (Sha256::new(), 0);
+        while let Some(part) = chunk(&mut reply).await? {
+            length += part.len() as u64;
+            if length > LARGEST {
+                break;
+            }
+            hash.update(&part);
+            out.write_all(&part)?;
+        }
+        out.sync_all()?;
+        drop(out);
+        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if length > LARGEST || got != release.sha256 {
+            std::fs::remove_file(file)?;
+            return Err(UpdateError::Checksum);
+        }
+        Ok(())
+    }
+}
+
+async fn chunk(reply: &mut reqwest::Response) -> Result<Option<Vec<u8>>, UpdateError> {
+    let part = reply.chunk().await;
+    part.map(|p| p.map(|bytes| bytes.to_vec()))
+        .map_err(|e| UpdateError::Unreachable(e.without_url().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn release(commit: &str, date: &str) -> Release {
+        Release {
+            version: "0.1.0".into(),
+            commit: commit.into(),
+            date: date.into(),
+            url: "https://weavr.dev/x".into(),
+            sha256: "0".repeat(64),
+        }
+    }
+
+    #[test]
+    fn a_copy_built_by_hand_has_nothing_newer() {
+        let new = release("bbbbbbb", "2026-12-23T10:00:00Z");
+        assert!(!new.newer_than("0.1.0", None));
+        assert!(new.newer_than("0.1.0+aaaaaaa", None));
+        assert!(!new.newer_than("0.1.0+bbbbbbb", None));
+    }
+
+    #[test]
+    fn an_old_copy_of_the_list_brings_no_older_build_back() {
+        let installed = Installed {
+            version: "0.1.0".into(),
+            commit: "bbbbbbb".into(),
+            date: "2026-12-23T10:00:00Z".into(),
+        };
+        let old = release("aaaaaaa", "2026-12-23T09:00:00Z");
+        let same = release("bbbbbbb", "2026-12-23T10:00:00Z");
+        let next = release("ccccccc", "2026-12-23T11:00:00Z");
+        // The running program may still be the one from before the installed update.
+        for (release, newer) in [(old, false), (same, false), (next, true)] {
+            assert_eq!(release.newer_than("0.1.0+9999999", Some(&installed)), newer);
+        }
+    }
+
+    #[test]
+    fn only_protected_addresses_are_used() {
+        for good in [
+            "https://weavr.dev/releases",
+            "http://127.0.0.1:81/r",
+            "http://localhost",
+        ] {
+            assert!(may_use(good), "{good}");
+        }
+        for bad in [
+            "http://weavr.dev",
+            "http://127.0.0.1.evil.example/",
+            "http://localhost.evil.example",
+            "file:///x",
+            "",
+        ] {
+            assert!(!may_use(bad), "{bad}");
+            assert!(Source::new(bad, "linux-x86_64").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_list_is_read_strictly() {
+        let source = Source::new("https://weavr.dev/releases/", "windows-x86_64").unwrap();
+        let list = |url: &str, sha: &str| {
+            format!(
+                r#"{{"version":"0.1.0","commit":"abc1234","date":"2026-12-23T10:00:00Z","new":1,
+                "targets":{{"windows-x86_64":{{"version":"0.0.9","url":"{url}","sha256":"{sha}"}}}}}}"#
+            )
+        };
+        let hash = "AB".repeat(32);
+        let read = source.read_list(list("https://weavr.dev/a.zip", &hash).as_bytes());
+        let read = read.unwrap();
+        assert_eq!(
+            (read.version.as_str(), read.commit.as_str()),
+            ("0.0.9", "abc1234")
+        );
+        assert_eq!(read.sha256, "ab".repeat(32));
+        let code = |text: &str| source.read_list(text.as_bytes()).unwrap_err().code();
+        assert_eq!(
+            code(&list("http://weavr.dev/a", &hash)),
+            "update_list_unreadable"
+        );
+        assert_eq!(
+            code(&list("https://weavr.dev/a", "short")),
+            "update_list_unreadable"
+        );
+        assert_eq!(code("<html>"), "update_list_unreadable");
+        let other = Source::new("https://weavr.dev", "plan9-mips").unwrap();
+        let text = list("https://weavr.dev/a", &hash);
+        let none = other.read_list(text.as_bytes()).unwrap_err();
+        assert_eq!(none.code(), "update_no_build");
+    }
+}

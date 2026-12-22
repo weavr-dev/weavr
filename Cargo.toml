@@ -5,6 +5,7 @@ members = [
     "crates/session",
     "crates/adapter",
     "crates/protocol",
+    "crates/update",
     "crates/policy",
     "apps/core",
     "apps/weavr",

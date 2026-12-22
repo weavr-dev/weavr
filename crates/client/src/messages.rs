@@ -182,6 +182,17 @@ pub enum Request {
         /// Its id.
         browser: String,
     },
+    /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
+    /// the two below. `look`: asks weavr.dev now, and installs nothing.
+    UpdateStatus {
+        look: bool,
+    },
+    /// Installs a newer version if there is one; takes as long as the download. A person's.
+    UpdateNow,
+    /// Whether newer versions are installed without being asked for. A person's.
+    UpdateAutomatic {
+        on: bool,
+    },
     /// Starts logging this computer in; [`Response::LoginStarted`] has what to show. A person's,
     /// like everything that changes the account, its devices and its teams (OQ-19).
     LoginStart {
@@ -419,6 +430,7 @@ pub enum Response {
         value: serde_json::Value,
     },
     Remote(Box<RemoteStatus>),
+    Update(Box<UpdateView>),
     RemoteCode {
         code: PairCode,
         /// [`RemoteStatus::offer`] while the status is about this code.
@@ -526,6 +538,22 @@ pub struct RemoteCut {
     pub used: bool,
     /// Names of the running sessions in which it had typed.
     pub typed_in: Vec<String>,
+}
+
+/// Newer versions of Weavr as the surfaces show them. A build is `<version>+<commit>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateView {
+    pub automatic: bool,
+    /// The build of the running service.
+    pub running: String,
+    /// An installed one that is used once the service starts again.
+    pub installed: Option<String>,
+    /// One that could be installed; only known after a look.
+    pub available: Option<String>,
+    /// Milliseconds since the Unix epoch; 0: never.
+    pub checked_at_ms: i64,
+    /// Why the last look or installation came to nothing: a code.
+    pub problem: Option<String>,
 }
 
 /// Remote access as this computer's surfaces show it.

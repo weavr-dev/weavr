@@ -3555,6 +3555,7 @@ dependencies = [
  "weavr-protocol",
  "weavr-session",
  "weavr-types",
+ "weavr-update",
  "windows-sys 0.61.2",
 ]
 
@@ -3598,6 +3599,19 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "weavr-update"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

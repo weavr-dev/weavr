@@ -1,0 +1,287 @@
+//! A whole update against releases served on this computer.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use weavr_update::{Outcome, Place, Source, Store, UpdateError, look, update};
+
+const TARGET: &str = if cfg!(windows) {
+    "windows-x86_64"
+} else {
+    "linux-x86_64"
+};
+
+type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+
+/// Answers GET requests from `files`.
+async fn serve() -> (String, Files) {
+    let files = Files::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let shared = Arc::clone(&files);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"\r\n\r\n") {
+                match stream.read_u8().await {
+                    Ok(byte) => asked.push(byte),
+                    Err(_) => break,
+                }
+            }
+            let asked = String::from_utf8_lossy(&asked).into_owned();
+            let path = asked.split_whitespace().nth(1).unwrap_or_default();
+            let path = path.split('?').next().unwrap_or_default().to_owned();
+            let found = shared.lock().unwrap().get(&path).cloned();
+            let (status, body) = found.map_or(("404 Not Found", Vec::new()), |b| ("200 OK", b));
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    (base, files)
+}
+
+fn exe(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// A small program that runs here and is not ours.
+fn working_program() -> PathBuf {
+    if cfg!(windows) {
+        // curl knows `--version` and needs nothing beside it.
+        PathBuf::from(std::env::var("SystemRoot").unwrap()).join(r"System32\curl.exe")
+    } else {
+        "/bin/true".into()
+    }
+}
+
+/// An archive as the release job makes it.
+fn pack(programs: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let inside = dir.path().join("in");
+    std::fs::create_dir(&inside).unwrap();
+    for (name, bytes) in programs {
+        let file = inside.join(exe(name));
+        std::fs::write(&file, bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let (tar, out, how) = if cfg!(windows) {
+        let root = PathBuf::from(std::env::var("SystemRoot").unwrap());
+        (root.join(r"System32\tar.exe"), "a.zip", "-acf")
+    } else {
+        ("tar".into(), "a.tar.gz", "-czf")
+    };
+    let out = dir.path().join(out);
+    let mut command = Command::new(tar);
+    command.arg(how).arg(&out).arg("-C").arg(&inside);
+    command.args(programs.iter().map(|(name, _)| exe(name)));
+    assert!(command.status().unwrap().success());
+    std::fs::read(out).unwrap()
+}
+
+fn hash(bytes: &[u8]) -> String {
+    let sum = Sha256::digest(bytes);
+    sum.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn offer(files: &Files, base: &str, commit: &str, date: &str, archive: Vec<u8>, sha: &str) {
+    let list = serde_json::json!({
+        "version": "0.1.0", "commit": commit, "date": date,
+        "targets": {TARGET: {"url": format!("{base}/files/{commit}"), "sha256": sha}},
+    });
+    let mut files = files.lock().unwrap();
+    files.insert("/latest.json".into(), list.to_string().into_bytes());
+    files.insert(format!("/files/{commit}"), archive);
+}
+
+struct Home {
+    dir: tempfile::TempDir,
+    place: Place,
+    store: Store,
+}
+
+fn home(build: &str) -> Home {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("programs");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join(exe("weavr")), "old").unwrap();
+    std::fs::write(folder.join(exe("weavr-core")), "old core").unwrap();
+    Home {
+        place: Place {
+            build: build.into(),
+            folder,
+            programs: vec!["weavr-core".into(), "weavr".into()],
+        },
+        store: Store::new(&dir.path().join("state")),
+        dir,
+    }
+}
+
+fn installed(home: &Home, name: &str) -> Vec<u8> {
+    std::fs::read(home.place.folder.join(exe(name))).unwrap()
+}
+
+fn files_in(folder: &Path) -> usize {
+    std::fs::read_dir(folder).unwrap().count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_release_is_installed_once() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let program = std::fs::read(working_program()).unwrap();
+    let archive = pack(&[("weavr-core", program.clone()), ("weavr", program.clone())]);
+    let sha = hash(&archive);
+    offer(
+        &files,
+        &base,
+        "bbbbbbb",
+        "2026-12-23T10:00:00Z",
+        archive,
+        &sha,
+    );
+
+    let found = look(&source, &home.store, &home.place).await.unwrap();
+    assert_eq!(found.unwrap().commit, "bbbbbbb");
+    assert_eq!(installed(&home, "weavr"), b"old", "looking changes nothing");
+
+    let done = update(&source, &home.store, &home.place).await.unwrap();
+    assert!(matches!(done, Outcome::Updated(r) if r.commit == "bbbbbbb"));
+    assert_eq!(installed(&home, "weavr"), program);
+    assert_eq!(installed(&home, "weavr-core"), program);
+    assert_eq!(files_in(&home.place.folder), 2, "nothing is left behind");
+    let state = home.store.load();
+    assert_eq!(state.installed.unwrap().commit, "bbbbbbb");
+    assert_eq!(state.problem, None);
+    assert!(state.checked_at_ms > 0);
+
+    // The old program still runs; it does not install the same release again.
+    let again = update(&source, &home.store, &home.place).await.unwrap();
+    assert_eq!(again, Outcome::UpToDate);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_download_installs_nothing() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let program = std::fs::read(working_program()).unwrap();
+    let archive = pack(&[("weavr", program)]);
+    let other = hash(b"another file");
+    offer(
+        &files,
+        &base,
+        "bbbbbbb",
+        "2026-12-23T10:00:00Z",
+        archive,
+        &other,
+    );
+    let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+    assert_eq!(failed.code(), "update_checksum");
+    assert_eq!(installed(&home, "weavr"), b"old");
+    assert_eq!(files_in(&home.place.folder), 2);
+    let state = home.store.load();
+    assert_eq!(state.problem.as_deref(), Some("update_checksum"));
+    assert_eq!(state.installed, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_does_not_run_here_installs_nothing() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let program = std::fs::read(working_program()).unwrap();
+    let archive = pack(&[("weavr-core", program), ("weavr", b"no program".to_vec())]);
+    let sha = hash(&archive);
+    offer(
+        &files,
+        &base,
+        "bbbbbbb",
+        "2026-12-23T10:00:00Z",
+        archive,
+        &sha,
+    );
+    let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+    assert_eq!(failed.code(), "update_broken", "{failed}");
+    assert_eq!(installed(&home, "weavr-core"), b"old core");
+    assert_eq!(installed(&home, "weavr"), b"old");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_an_answer_everything_stays_and_the_reason_is_kept() {
+    let (base, _files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+    assert_eq!(failed.code(), "update_unreachable");
+    let kept = home.store.load().problem;
+    assert_eq!(kept.as_deref(), Some("update_unreachable"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_built_by_hand_is_left_alone() {
+    let (base, _files) = serve().await;
+    let home = home("0.1.0");
+    let source = Source::new(&base, TARGET).unwrap();
+    let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+    assert!(matches!(failed, UpdateError::NotARelease));
+    assert!(!home.dir.path().join("state").exists());
+}
+
+#[test]
+fn turning_updates_off_is_kept() {
+    let home = home("0.1.0+aaaaaaa");
+    assert!(!home.store.load().off, "on unless turned off");
+    std::fs::create_dir(home.dir.path().join("state")).unwrap();
+    home.store.set_off(true).unwrap();
+    assert!(home.store.load().off);
+}
+
+/// A program that runs is replaced and goes on.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_program_is_replaced_and_goes_on() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let place = home.place.folder.join(exe("weavr"));
+    let ping = PathBuf::from(std::env::var("SystemRoot").unwrap()).join(r"System32\ping.exe");
+    std::fs::copy(ping, &place).unwrap();
+    let mut running = Command::new(&place)
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let program = std::fs::read(working_program()).unwrap();
+    let archive = pack(&[("weavr", program.clone())]);
+    let sha = hash(&archive);
+    offer(
+        &files,
+        &base,
+        "bbbbbbb",
+        "2026-12-23T10:00:00Z",
+        archive,
+        &sha,
+    );
+    let done = update(&source, &home.store, &home.place).await;
+    let alive = running.try_wait().unwrap().is_none();
+    running.kill().unwrap();
+    running.wait().unwrap();
+    done.unwrap();
+    assert!(alive, "it was ended by the update");
+    assert_eq!(installed(&home, "weavr"), program);
+}

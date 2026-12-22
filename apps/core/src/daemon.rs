@@ -181,6 +181,7 @@ struct DaemonHandler {
     sizes: Arc<SizeHub>,
     remote: Arc<RemoteAccess>,
     logins: crate::logins::Logins,
+    updates: Arc<crate::updates::Updates>,
     /// What browsers were last shown, and when it was put together.
     listed: Mutex<Option<(std::time::Instant, StateBody)>>,
     /// For relay calls made from request handlers (they run on blocking threads).
@@ -220,6 +221,7 @@ impl DaemonHandler {
             sizes,
             remote,
             logins: crate::logins::Logins::default(),
+            updates: Arc::new(crate::updates::Updates::new(paths)),
             listed: Mutex::default(),
             runtime,
         })
@@ -656,6 +658,8 @@ impl DaemonHandler {
     /// The requests only a person may make ([`person::only`]); the caller was checked.
     fn person_request(&self, request: Request) -> Response {
         match request {
+            Request::UpdateNow => self.runtime.block_on(self.updates.now()),
+            Request::UpdateAutomatic { on } => self.updates.automatic(on),
             Request::Grant {
                 grantee,
                 what,
@@ -790,6 +794,7 @@ impl Handler for DaemonHandler {
                 code: "not_first_message".into(),
             },
             Request::RemoteStatus {} => self.remote_status(),
+            Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             // Refused in `handle_from` when it may not.
