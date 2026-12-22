@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests site/install.sh the way people run it ("curl … | sh") against a local web server.
 # Never touches $HOME/.local/bin: everything happens in a temporary folder.
-#   sh site/test-install.sh path/to/linux/weavr
+#   sh site/test-install.sh path/to/weavr      (built for this machine: Linux or macOS)
 # Needs python3 (for its built-in web server), curl and tar.
 set -eu
 
@@ -12,6 +12,11 @@ serve="$root/serve"
 bin="$root/bin"
 failures=0
 mkdir -p "$serve/releases/files" "$bin"
+case "$(uname -s)" in Darwin) target=macos ;; *) target=linux ;; esac
+case "$(uname -m)" in aarch64 | arm64) target="$target-aarch64" ;; *) target="$target-x86_64" ;; esac
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
 cp "$here/install.sh" "$serve/install.sh"
 
 port=$(( 20000 + $$ % 20000 ))
@@ -21,10 +26,10 @@ release() { # name sha-or-empty url-or-empty
     stage="$root/stage-$1"
     mkdir -p "$stage"
     cp "$exe" "$stage/weavr"
-    tarball="$serve/releases/files/weavr-$1-linux-x86_64.tar.gz"
+    tarball="$serve/releases/files/weavr-$1-$target.tar.gz"
     tar -czf "$tarball" -C "$stage" weavr
-    sha="${2:-$(sha256sum "$tarball" | cut -d' ' -f1)}"
-    url="${3:-$base/releases/files/weavr-$1-linux-x86_64.tar.gz}"
+    sha="${2:-$(sha256 "$tarball")}"
+    url="${3:-$base/releases/files/weavr-$1-$target.tar.gz}"
     cat > "$serve/releases/$1.json" <<EOF
 {
   "version": "0.1.0",
@@ -34,7 +39,8 @@ release() { # name sha-or-empty url-or-empty
       "url": "$base/releases/files/not-this-one.zip",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
     },
-    "linux-x86_64": {
+    "$target": {
+      "version": "0.1.0-$1",
       "url": "$url",
       "sha256": "$sha"
     }
@@ -70,6 +76,8 @@ check() { # name condition-result output
 out="$(install)"
 echo "$out" | grep -q "installed weavr " && [ -x "$bin/weavr" ]
 check "fresh install" $? "$out"
+echo "$out" | grep -q "installing weavr 0.1.0-latest ($target)"
+check "this machine's build and its own version are named" $? "$out"
 
 # Update while the installed weavr runs as a local service: it keeps running.
 WEAVR_HOME="$root/home" "$bin/weavr" daemon run >/dev/null 2>&1 &
@@ -79,9 +87,9 @@ out="$(install)"
 kill -0 "$daemon" 2>/dev/null && echo "$out" | grep -q "installed weavr "
 check "update while running" $? "$out"
 
-before="$(sha256sum "$bin/weavr" | cut -d' ' -f1)"
+before="$(sha256 "$bin/weavr")"
 out="$(install WEAVR_VERSION=9.9.9)"
-after="$(sha256sum "$bin/weavr" | cut -d' ' -f1)"
+after="$(sha256 "$bin/weavr")"
 echo "$out" | grep -q "checksum" && [ "$before" = "$after" ]
 check "checksum mismatch installs nothing" $? "$out"
 

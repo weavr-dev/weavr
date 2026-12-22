@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the weavr command on Linux:
+# Installs the weavr command on Linux and macOS (x86_64 and ARM64):
 #
 #   curl -fsSL https://weavr.dev/install.sh | sh
 #
@@ -36,14 +36,20 @@ esac
 os="$(uname -s)"
 arch="$(uname -m)"
 case "$os" in
-    Linux) ;;
-    Darwin) fail "no macOS build yet; it comes later" "macOS için henüz derleme yok; sonra gelecek" ;;
+    Linux) system="linux" ;;
+    Darwin) system="macos" ;;
     *) fail "no build for $os yet" "$os için henüz derleme yok" ;;
 esac
 case "$arch" in
-    x86_64 | amd64) target="linux-x86_64" ;;
-    *) fail "no build for $arch Linux yet (x86_64 only)" "$arch Linux için henüz derleme yok (yalnızca x86_64)" ;;
+    x86_64 | amd64) cpu="x86_64" ;;
+    aarch64 | arm64) cpu="aarch64" ;;
+    *) fail "no build for $arch yet (x86_64 and ARM64 only)" "$arch için henüz derleme yok (yalnızca x86_64 ve ARM64)" ;;
 esac
+# A shell running under Rosetta says x86_64 on an Apple silicon Mac.
+if [ "$system" = macos ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+    cpu="aarch64"
+fi
+target="$system-$cpu"
 
 dir="${WEAVR_INSTALL_DIR:-$HOME/.local/bin}"
 dir="${dir%/}"
@@ -81,7 +87,9 @@ field() {
 }
 url="$(field url)"
 expected="$(field sha256)"
-release_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$tmp/manifest.json" | head -n 1)"
+# A target may still carry an older build than the release: macOS is built for tagged ones only.
+release_version="$(field version)"
+[ -n "$release_version" ] || release_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$tmp/manifest.json" | head -n 1)"
 if [ -z "$url" ] || [ -z "$expected" ]; then
     fail "no build for $target in release $version" "$version sürümünde $target için derleme yok"
 fi

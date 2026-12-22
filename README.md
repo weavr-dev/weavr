@@ -10,7 +10,13 @@ Weavr runs your terminal sessions and the coding agents in them, and lets teamma
 powershell -c "irm https://weavr.dev/install.ps1 | iex"
 ```
 
-No administrator rights. The download is checked against its SHA-256 before anything changes. Linux and macOS installers come later.
+No administrator rights. The download is checked against its SHA-256 before anything changes.
+
+On Linux or macOS (x86_64 and ARM64, preview):
+
+```sh
+curl -fsSL https://weavr.dev/install.sh | sh
+```
 
 ## What works today
 
