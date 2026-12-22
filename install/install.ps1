@@ -129,5 +129,5 @@ if ($first -and $first.Source -ne $exe) {
 if (Get-ChildItem -Path $dir -Filter "weavr.old-*.exe" -ErrorAction SilentlyContinue) {
     Say "your running sessions keep the previous version until the local service restarts." "\u00e7al\u0131\u015fan oturumlar\u0131n yerel servis yeniden ba\u015flayana kadar \u00f6nceki s\u00fcr\u00fcmle s\u00fcr\u00fcyor."
 }
-Say "done. Open a new terminal and run: weavr workspace open ." "tamam. Yeni bir terminal a\u00e7 ve \u00e7al\u0131\u015ft\u0131r: weavr workspace open ."
+Say "done. Open a new terminal and run: weavr" "tamam. Yeni bir terminal a\u00e7 ve \u00e7al\u0131\u015ft\u0131r: weavr"
 }

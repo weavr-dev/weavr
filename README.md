@@ -24,9 +24,9 @@ curl -fsSL https://weavr.dev/install.sh | sh
 
 ## What works today
 
-- **Local workspaces, no account.** Sessions in tabs and panes, mouse or keyboard (`weavr workspace open .`). Closing the view leaves the processes running; reattach any time.
+- **Local workspaces, no account.** Sessions in tabs and panes, mouse or keyboard (just run `weavr` in a project folder). Workspaces are on the left, their tabs on top, a menu under the right button. Closing the view leaves the processes running; reattach any time.
 - **Agents.** `weavr agents` finds Claude Code, Codex, OpenCode and Antigravity in your sessions and tells whether each is working, waiting for you or idle. `weavr ask <session> "…"` asks one read-only; `weavr mcp` gives your own agent the same tools.
-- **Account (optional).** `weavr login` with GitHub; your computers in one account.
+- **Account (optional).** `weavr login` with GitHub, or "Connect a team" inside the interface; your computers in one account.
 - **Teams.** `weavr team create`, invite by name, roles that manage the team and never open anyone's session.
 - **Permissioned questions.** `weavr grant @teammate <session> --ask --duration 2h` shows what will and will not be possible before it saves. Their question lands in your `weavr inbox`; your agent answers read-only into a draft; nothing leaves until you release it. Grants expire, can be taken back at once, and cannot be given or approved from inside a Weavr session.
 

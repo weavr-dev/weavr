@@ -634,8 +634,11 @@ fn a_plain_weavr_without_a_terminal_prints_the_help() {
 }
 
 /// A relay that knows one account: its login is confirmed once `confirmed` is set. The
-/// address it gives has no scheme, so no browser opens.
-async fn small_relay(confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+/// address it gives has no scheme, so no browser opens. `hits` counts every request.
+async fn small_relay(
+    confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> String {
     use axum::Json;
     use axum::routing::{get, post};
     use serde_json::json;
@@ -675,7 +678,13 @@ async fn small_relay(confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>) -
         .route(
             "/api/teams/t1/members",
             get(|| async { Json(json!([{"login": "elif", "role": "owner"}])) }),
-        );
+        )
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                hits.fetch_add(1, Ordering::SeqCst);
+                next.run(request)
+            },
+        ));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -685,7 +694,8 @@ async fn small_relay(confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>) -
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_is_connected_and_created_without_leaving_the_interface() {
     let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let server = small_relay(confirmed.clone()).await;
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let server = small_relay(confirmed.clone(), hits.clone()).await;
     let steps = tokio::task::spawn_blocking(move || {
         let home = TestHome::new();
         let work = home.path().join("ekip");
@@ -706,7 +716,23 @@ async fn a_team_is_connected_and_created_without_leaving_the_interface() {
         };
         shows("1 running");
         std::thread::sleep(Duration::from_secs(1));
+        // Looking around, longer than the interface's own refresh, reaches no server
+        // (WR-PRD-01).
+        click_text(&view, "[Settings]");
+        click_text_when(&view, "Integrations");
+        std::thread::sleep(Duration::from_millis(2500));
+        view.write_input(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
         click_text(&view, "Connect a team");
+        shows("Connect with GitHub");
+        std::thread::sleep(Duration::from_millis(2500));
+        let seen = || hits.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(seen(), 0, "local use asked the server for something");
+        click_text(&view, "Connect with GitHub");
+        shows("ABCD-1234");
+        assert!(seen() > 0);
+        // Giving up goes back to the start, and one can begin again.
+        click_text(&view, "Stop waiting");
         click_text_when(&view, "Connect with GitHub");
         shows("ABCD-1234");
         // The wait goes on with the window closed, and the shell still answers meanwhile.
@@ -736,6 +762,134 @@ async fn a_team_is_connected_and_created_without_leaving_the_interface() {
         std::thread::sleep(Duration::from_millis(300));
         view.write_input(b"\x02d").unwrap();
         assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    });
+    steps.await.unwrap();
+}
+
+/// Logging in from a pane while the team window still offers to connect must not cost the new
+/// account.
+#[tokio::test(flavor = "multi_thread")]
+async fn connecting_never_replaces_an_account_that_works() {
+    let server = small_relay(Default::default(), Default::default()).await;
+    let steps = tokio::task::spawn_blocking(move || {
+        let home = TestHome::new();
+        let work = home.path().join("hesap");
+        std::fs::create_dir_all(&work).unwrap();
+        let credential = home.path().join("credential.test");
+        let credential_text = credential.display().to_string();
+        let env = [
+            ("WEAVR_SERVER", server.as_str()),
+            ("WEAVR_CREDENTIAL_FILE", credential_text.as_str()),
+        ];
+        let view = run_in_terminal(&home, &work, &[], &env);
+        click_text_when(&view, "Connect a team");
+        assert!(wait_until(Duration::from_secs(20), || {
+            view.screen_text().contains("Connect with GitHub")
+        }));
+        let account = serde_json::json!({"server": server, "account_id": "acc_1",
+            "login": "elif", "device_id": "dev_1", "device_name": "pc"});
+        std::fs::write(&credential, "deneme").unwrap();
+        std::fs::write(home.path().join("account.json"), account.to_string()).unwrap();
+        view.write_input(b"\r").unwrap();
+        assert!(
+            wait_until(Duration::from_secs(20), || view
+                .screen_text()
+                .contains("@elif ·")),
+            "{}",
+            view.screen_text()
+        );
+        assert_eq!(std::fs::read_to_string(&credential).unwrap(), "deneme");
+        assert!(home.path().join("account.json").exists());
+        view.write_input(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        view.write_input(b"\x02d").unwrap();
+        assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    });
+    steps.await.unwrap();
+}
+
+/// The whole team flow of the interface against the real relay, for two people.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_people_meet_in_a_team_through_the_interface() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let open = |account: &str| {
+            let home = TestHome::new();
+            login(&home, &server, account);
+            let work = home.path().join("is");
+            std::fs::create_dir_all(&work).unwrap();
+            let credential = home.path().join("credential.test").display().to_string();
+            let env = [("WEAVR_CREDENTIAL_FILE", credential.as_str())];
+            let view = run_in_terminal(&home, &work, &[], &env);
+            assert!(wait_until(Duration::from_secs(20), || {
+                view.screen_text().contains("1 running")
+            }));
+            view.write_input(b"\x02t").unwrap();
+            (home, view)
+        };
+        let shows = |view: &PtyProcess, text: &str| {
+            assert!(
+                wait_until(Duration::from_secs(20), || view
+                    .screen_text()
+                    .contains(text)),
+                "no {text:?} in:\n{}",
+                view.screen_text()
+            );
+        };
+        let (_elif_home, elif) = open("elif");
+        shows(&elif, "not in a team yet");
+        click_text(&elif, "Create a team");
+        shows(&elif, "Team name");
+        elif.write_input("Ödeme ekibi\r".as_bytes()).unwrap();
+        shows(&elif, "Ödeme ekibi · members: 1");
+        click_text(&elif, "Make a link anyone can use once");
+        shows(&elif, "/join/wvi_");
+        let screen = elif.screen_text();
+        let row = rows(&screen)
+            .into_iter()
+            .find(|r| r.contains("/join/wvi_"))
+            .unwrap();
+        let link = row[row.find("http").unwrap()..]
+            .split([' ', '│'])
+            .next()
+            .unwrap()
+            .to_owned();
+
+        let (_deniz_home, deniz) = open("deniz");
+        shows(&deniz, "not in a team yet");
+        click_text(&deniz, "Join with an invite");
+        shows(&deniz, "Join a team");
+        deniz.write_input(format!("{link}\r").as_bytes()).unwrap();
+        shows(&deniz, "You joined Ödeme ekibi");
+        shows(&deniz, "members: 2");
+        shows(&deniz, "@elif · owner");
+        assert!(
+            !deniz.screen_text().contains("Invite a teammate"),
+            "a member cannot invite"
+        );
+        // A second team becomes the active one; switching goes back.
+        click_text(&deniz, "Create a team");
+        shows(&deniz, "Team name");
+        deniz.write_input(b"Deneme\r").unwrap();
+        shows(&deniz, "Deneme · members: 1");
+        click_text(&deniz, "Switch to Ödeme ekibi");
+        shows(&deniz, "Ödeme ekibi · members: 2");
+
+        // A named invite, and a relay's refusal said in words.
+        click_text_when(&elif, "Refresh");
+        shows(&elif, "@deniz · member");
+        click_text(&elif, "Join with an invite");
+        shows(&elif, "Join a team");
+        elif.write_input(b"wvi_yok\r").unwrap();
+        shows(&elif, "invite");
+        for view in [&elif, &deniz] {
+            view.write_input(b"\x1b").unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            view.write_input(b"\x02d").unwrap();
+            assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+        }
     });
     steps.await.unwrap();
 }

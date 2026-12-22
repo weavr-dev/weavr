@@ -45,7 +45,7 @@ pub struct TeamState {
 
 impl TeamState {
     /// The account is known here but the relay will not take it: connecting starts over.
-    fn lost(&self) -> bool {
+    pub(super) fn lost(&self) -> bool {
         matches!(
             self.link,
             Some(LinkState::Removed | LinkState::CredentialMissing)
@@ -402,6 +402,21 @@ mod tests {
             }]
         );
         assert!(app.overlay.is_some(), "the window waits with the person");
+    }
+
+    #[test]
+    fn another_server_can_be_named_without_its_scheme() {
+        let mut app = app();
+        app.team.server.clear();
+        app.on_keys(b"\x02t\x1b[B\r", AREA);
+        app.on_keys(b"weavr.ornek.test\r", AREA);
+        assert_eq!(app.team.server, "https://weavr.ornek.test");
+        assert_eq!(
+            app.on_keys(b"\r", AREA),
+            vec![Effect::Connect {
+                server: "https://weavr.ornek.test".into()
+            }]
+        );
     }
 
     #[test]

@@ -511,6 +511,29 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_colours_the_frame_and_leaves_session_text_alone() {
+        let mut app = one_session_app();
+        app.on_output(&sid('a'), b"\x1b[31mkirmizi");
+        let area = pane_rects(
+            app.layout.active().unwrap(),
+            model_rect(panes_area(WHOLE, false)),
+        )[0]
+        .1;
+        let frame = view_rect(area);
+        let colours = |app: &App| {
+            let buf = buffer(app);
+            let inside = &buf[(frame.x + 1, frame.y + 1)];
+            assert_eq!(inside.symbol(), "k");
+            (buf[(frame.x, frame.y + 1)].fg, inside.fg, inside.bg)
+        };
+        let before = colours(&app);
+        app.theme = crate::tui::theme::Theme::named("night");
+        let after = colours(&app);
+        assert_ne!(before.0, after.0, "the focused border follows the theme");
+        assert_eq!((before.1, before.2), (after.1, after.2));
+    }
+
+    #[test]
     fn buttons_are_drawn_where_clicks_find_them() {
         let app = one_session_app();
         let buf = buffer(&app);

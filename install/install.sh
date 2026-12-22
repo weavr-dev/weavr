@@ -131,4 +131,4 @@ if [ -n "$first" ] && [ "$first" != "$dir/weavr" ]; then
     say "note: another weavr comes first on your PATH and was not changed: $first" \
         "not: PATH'te önce başka bir weavr var ve değiştirilmedi: $first"
 fi
-say "done. Run: weavr workspace open ." "tamam. Çalıştır: weavr workspace open ."
+say "done. Run: weavr" "tamam. Çalıştır: weavr"

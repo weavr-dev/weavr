@@ -335,9 +335,14 @@ impl Service<'_> {
 
     async fn connect(&mut self, app: &mut App, server: String) {
         self.cancel_login(app).await;
-        // Only offered when there is no account, or when the relay no longer takes this one.
-        if let Some(stale) = account::load(self.paths) {
-            account::delete_credential(&stale);
+        if let Some(known) = account::load(self.paths) {
+            self.read_link(app).await;
+            if !app.team.lost() && account::credential(&known).is_some() {
+                // Logged in elsewhere since the window was drawn, for example in a pane.
+                return self.refresh_team(app).await;
+            }
+            // The relay or the secure store no longer has this one: the login replaces it.
+            account::delete_credential(&known);
             account::forget(self.paths);
         }
         app.team = TeamState {
@@ -361,6 +366,12 @@ impl Service<'_> {
             let result = work.await.map_err(|f: Failure| f.message);
             let _ = reports.send(Report::LoginEnded { round, result });
         }));
+    }
+
+    async fn read_link(&mut self, app: &mut App) {
+        if let Ok(Response::Link { state }) = self.conn.call(Request::LinkStatus).await {
+            app.team.link = Some(state);
+        }
     }
 
     async fn on_report(&mut self, app: &mut App, report: Report) {
@@ -416,9 +427,7 @@ impl Service<'_> {
             app.team.error = None;
             app.team.account = account;
         }
-        if let Ok(Response::Link { state }) = self.conn.call(Request::LinkStatus).await {
-            app.team.link = Some(state);
-        }
+        self.read_link(app).await;
         let team = &app.team;
         if team.account.is_some() && team.overview.is_none() && !team.busy && team.error.is_none() {
             self.load_team(app);
