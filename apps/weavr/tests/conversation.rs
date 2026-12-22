@@ -28,7 +28,7 @@ fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::proce
     home.command(args)
         .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
         .env("WEAVR_PROVIDER_CLAUDE_CODE", claude)
-        .env("WEAVR_LINK_IDLE_SECS", "3")
+        .env("WEAVR_LINK_TICK_SECS", "1")
         .env("FAKE_PROVIDER_LOG", home.path().join("provider.log"))
         .env("CLAUDE_CONFIG_DIR", home.path().join("claude"))
         .env("FAKE_PROVIDER_WEAVR", env!("CARGO_BIN_EXE_weavr"))

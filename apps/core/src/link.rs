@@ -31,11 +31,14 @@ const WELCOME_WAIT: Duration = Duration::from_secs(10);
 /// `WEAVR_LINK_IDLE_SECS` changes it, for tests.
 const IDLE: Duration = Duration::from_secs(75);
 
-fn idle_limit() -> Duration {
-    std::env::var("WEAVR_LINK_IDLE_SECS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .map_or(IDLE, Duration::from_secs)
+/// How long the link may be silent, and how often it is asked for a sign of life.
+/// `WEAVR_LINK_TICK_SECS` changes the second alone: a test that wants to be quick must not cut
+/// the link of a busy computer.
+fn limits() -> (Duration, Duration) {
+    let secs = |name: &str| std::env::var(name).ok()?.parse().ok();
+    let idle = secs("WEAVR_LINK_IDLE_SECS").map_or(IDLE, Duration::from_secs);
+    let tick = secs("WEAVR_LINK_TICK_SECS").filter(|s| *s > 0);
+    (idle, tick.map_or(idle / 3, Duration::from_secs))
 }
 
 /// What the local service does with the link: envelopes routed to this device, and a regular
@@ -250,8 +253,8 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
     if let Some(h) = &hooks {
         h.linked();
     }
-    let idle = idle_limit();
-    let mut ping = tokio::time::interval(idle / 3);
+    let (idle, tick) = limits();
+    let mut ping = tokio::time::interval(tick);
     ping.tick().await;
     let mut last_heard = tokio::time::Instant::now();
     loop {
