@@ -336,3 +336,19 @@ fn an_older_hello_still_reads_and_writes_the_same() {
     assert!(hello.features.is_empty());
     assert_eq!(serde_json::to_value(hello).unwrap(), old["body"]);
 }
+
+/// Git may change line ends on Windows; everything else has to be the same, byte for byte.
+#[test]
+fn ac_1_both_copies_of_the_examples_are_equal() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let read = |path: String| {
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{path}: {e}"))
+            .replace("\r\n", "\n")
+    };
+    for name in ["vectors.json", "messages.json"] {
+        let contract = read(format!("{root}/contract/remote-1/{name}"));
+        let web = read(format!("{root}/../../apps/web/src/remote/{name}"));
+        assert!(contract == web, "the web's {name} is not the contract's");
+    }
+}
