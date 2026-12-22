@@ -683,16 +683,21 @@ impl DaemonHandler {
             .collect()
     }
 
-    /// Whether `caller` runs in a session that answers a teammate's question now. That teammate
-    /// is not to reach further with the owner's rights (`adapter-3` K-8).
+    /// Whether `caller` answers a teammate's question now: in the session that has it, or in the
+    /// separate run this service started for it. That teammate is not to reach further with the
+    /// owner's rights (`adapter-3` K-8).
     fn is_answering(&self, caller: Caller) -> bool {
+        let (Some(pid), Ok(table)) = (caller.pid, crate::platform::processes()) else {
+            return true;
+        };
+        let in_session = crate::grants::descends_from(&table, pid, &self.session_pids());
+        if !in_session && crate::grants::descends_from(&table, pid, &[std::process::id()]) {
+            return true;
+        }
         let answering = self.conversations.answering();
         if answering.is_empty() {
             return false;
         }
-        let (Some(pid), Ok(table)) = (caller.pid, crate::platform::processes()) else {
-            return true;
-        };
         let pid_of = |id: &str| {
             let id = weavr_session::SessionId::parse(id).ok()?;
             self.registry.process(&id)?.pid()
@@ -702,8 +707,7 @@ impl DaemonHandler {
             return true;
         }
         // From some session, but no longer below any: it could be that one.
-        !crate::grants::descends_from(&table, pid, &self.session_pids())
-            && crate::platform::started_from_session(pid) != Some(false)
+        !in_session && crate::platform::started_from_session(pid) != Some(false)
     }
 
     /// Requests only a person may make (OQ-19): grants now, gates later.

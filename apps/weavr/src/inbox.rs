@@ -182,7 +182,8 @@ pub async fn ask_remote(
         .await?;
     }
     if json {
-        return print_json(&current, m);
+        print_json(&current, m)?;
+        return ending(m, &current).map_or(Ok(()), Err);
     }
     if let Some(f) = ending(m, &current) {
         return Err(f);

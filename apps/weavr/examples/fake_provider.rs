@@ -107,7 +107,16 @@ fn main() {
 fn asked_onward(question: &str) -> String {
     let target = question.replace("[asks]", "");
     let weavr = std::env::var_os("FAKE_PROVIDER_WEAVR").unwrap_or_default();
-    let done = std::process::Command::new(weavr)
+    let mut command = std::process::Command::new(weavr);
+    // `[asks] unmarked <target>`: a program that hides what it was started for.
+    let target = match target.trim().strip_prefix("unmarked ") {
+        Some(target) => {
+            command.env_remove("WEAVR_ANSWERING");
+            target.to_owned()
+        }
+        None => target,
+    };
+    let done = command
         .args(["ask", target.trim(), "Ya sen?"])
         .stdin(std::process::Stdio::null())
         .output();

@@ -241,6 +241,56 @@ async fn a_session_answering_a_question_asks_nobody() {
     assert_eq!(separate_runs(&p.deniz), 0, "nothing was asked");
 }
 
+/// Nor does the separate run that drafts an answer, even one that hides what it is: the service
+/// knows what it started itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_drafting_an_answer_asks_nobody() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_drafts(&server);
+    for target in ["@elif/ci", "unmarked @elif/ci"] {
+        let id = ask(&p, &format!("[asks] {target}"));
+        let item = wait_status(&p.deniz, &id, "draft", true);
+        let draft = item["draft"].as_str().unwrap_or_default();
+        assert!(draft.contains("exit 3 "), "{target}: {item}");
+        assert!(draft.contains("answering a question"), "{item}");
+    }
+}
+
+/// Scripts and agents that read `--json` learn from the exit code, too, that no answer came.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_question_fails_with_json_as_without() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup(&server);
+    let asking = std::thread::scope(|s| {
+        let asker = s.spawn(|| {
+            let ask = [
+                "ask",
+                "@deniz/frontend",
+                "Soru?",
+                "--json",
+                "--timeout",
+                "60",
+            ];
+            weavr(&p.elif, &ask)
+        });
+        let mut id = String::new();
+        assert!(wait_until(Duration::from_secs(20), || {
+            let list = shown(&p.deniz, &["inbox", "--json"]);
+            id = list[0]["request_id"].as_str().unwrap_or_default().into();
+            !id.is_empty()
+        }));
+        ok(&p.deniz, &["inbox", "decline", &id]);
+        asker.join().unwrap()
+    });
+    let said: Value = serde_json::from_slice(&asking.stdout).unwrap();
+    assert_eq!(said["status"], "declined");
+    assert_eq!(asking.status.code(), Some(3), "{}", text(&asking.stderr));
+}
+
 /// An agent whose turn is over takes a question while its shell still runs, and
 /// teammates see it as idle, without the shell.
 #[tokio::test(flavor = "multi_thread")]
