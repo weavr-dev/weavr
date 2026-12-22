@@ -11,6 +11,9 @@ use crate::messages::Messages;
 #[derive(Debug, Clone, Default)]
 pub struct Labels {
     pub new_tab: String,
+    pub new_workspace: String,
+    pub workspaces: String,
+    pub all_workspaces: String,
     pub help: String,
     pub quit: String,
     pub split_side: String,
@@ -23,6 +26,9 @@ impl Labels {
     pub fn from_messages(m: &Messages) -> Labels {
         Labels {
             new_tab: m.get("tui.button.new_tab"),
+            new_workspace: m.get("tui.button.new_workspace"),
+            workspaces: m.get("tui.workspaces"),
+            all_workspaces: m.get("tui.all_workspaces"),
             help: m.get("tui.button.help"),
             quit: m.get("tui.button.quit"),
             split_side: m.get("tui.button.split_side"),
@@ -36,7 +42,14 @@ impl Labels {
 /// What a click lands on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
+    /// A workspace by its place in the sorted list.
+    Workspace(usize),
+    AllWorkspaces,
+    NewWorkspace,
     Tab(usize),
+    /// Tabs left out of the tab row on either side.
+    EarlierTab,
+    LaterTab,
     NewTab,
     Help,
     Quit,
@@ -47,8 +60,28 @@ pub enum Target {
     Hidden(usize),
 }
 
-fn width(text: &str) -> u16 {
+/// Columns `text` takes on the screen.
+pub fn width(text: &str) -> u16 {
     u16::try_from(Line::from(text).width()).unwrap_or(u16::MAX)
+}
+
+/// `text` in at most `limit` columns; what does not fit is replaced by an ellipsis.
+pub fn clip(text: &str, limit: u16) -> String {
+    if width(text) <= limit {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        out.push(c);
+        if width(&out) >= limit {
+            out.pop();
+            break;
+        }
+    }
+    if limit > 0 {
+        out.push('…');
+    }
+    out
 }
 
 /// Right-aligned buttons in the status bar, the last row of `area`.
@@ -93,30 +126,141 @@ pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Tar
         .collect()
 }
 
-/// Rows of the sidebar at `sidebar`: one per tab, the new-tab button, then (after a heading
-/// row) one per background session.
-pub fn sidebar_targets(sidebar: Rect, tabs: usize, hidden: usize) -> Vec<(Rect, Target)> {
-    let inner_width = sidebar.width.saturating_sub(2);
-    let bottom = sidebar.y + sidebar.height.saturating_sub(1);
-    let rows = (0..=tabs)
-        .map(|i| {
-            (
-                i,
-                if i < tabs {
-                    Target::Tab(i)
-                } else {
-                    Target::NewTab
-                },
-            )
+/// Rows of the sidebar at `sidebar`: the workspaces (around the open one when they do not all
+/// fit), the new-workspace button, then under a heading (`None`) the background sessions.
+pub fn sidebar_rows(
+    sidebar: Rect,
+    workspaces: usize,
+    open: usize,
+    hidden: usize,
+) -> Vec<(Rect, Option<Target>)> {
+    let rows = usize::from(sidebar.height.saturating_sub(2));
+    let hidden_rows = if hidden == 0 {
+        0
+    } else {
+        1 + hidden.min((rows / 3).max(1))
+    };
+    let room = rows.saturating_sub(1 + hidden_rows).max(1);
+    let mut targets = Vec::new();
+    if workspaces <= room {
+        targets.extend((0..workspaces).map(|i| Some(Target::Workspace(i))));
+    } else {
+        // The last row opens the full list.
+        let shown = room.saturating_sub(1).max(1);
+        let first = (open + 1).saturating_sub(shown);
+        targets.extend((first..first + shown).map(|i| Some(Target::Workspace(i))));
+        targets.push(Some(Target::AllWorkspaces));
+    }
+    targets.push(Some(Target::NewWorkspace));
+    if hidden > 0 {
+        targets.push(None);
+        targets.extend((0..hidden_rows - 1).map(|i| Some(Target::Hidden(i))));
+    }
+    targets
+        .into_iter()
+        .take(rows)
+        .enumerate()
+        .map(|(i, target)| {
+            let y = sidebar.y + 1 + u16::try_from(i).unwrap_or(u16::MAX);
+            let width = sidebar.width.saturating_sub(2);
+            (Rect::new(sidebar.x + 1, y, width, 1), target)
         })
-        .chain((0..hidden).map(|i| (tabs + 2 + i, Target::Hidden(i))));
-    rows.map_while(|(offset, target)| {
-        let y = sidebar.y + 1 + u16::try_from(offset).ok()?;
-        (y < bottom).then(|| (Rect::new(sidebar.x + 1, y, inner_width, 1), target))
-    })
-    .collect()
+        .collect()
+}
+
+/// Widest one tab's text gets in the tab row.
+const TAB_WIDTH: u16 = 24;
+
+/// The tab row at `row`: tabs from the left, then the new-tab button. When they do not all fit,
+/// the active one is among those shown and an arrow stands for the rest on each side.
+pub fn tab_bar(row: Rect, tabs: &[String], active: usize, new_tab: &str) -> Vec<(Rect, Target)> {
+    let end = row.x + row.width;
+    let size = |i: usize| width(&tabs[i]).min(TAB_WIDTH) + 2;
+    let button = width(new_tab);
+    let total: u16 = (0..tabs.len()).map(|i| size(i) + 1).sum();
+    let fits = total + button <= row.width;
+    // Room for both arrows when some tabs are left out.
+    let room = row.width.saturating_sub(button + if fits { 0 } else { 4 });
+    let mut first = 0;
+    if !fits {
+        while first < active && (first..=active).map(|i| size(i) + 1).sum::<u16>() > room {
+            first += 1;
+        }
+    }
+    let mut out = Vec::new();
+    let mut x = row.x;
+    let mut put = |x: &mut u16, w: u16, target: Target| {
+        let w = w.min(end.saturating_sub(*x));
+        if w > 0 {
+            out.push((Rect::new(*x, row.y, w, 1), target));
+        }
+        *x = (*x + w + 1).min(end);
+    };
+    if first > 0 {
+        put(&mut x, 1, Target::EarlierTab);
+    }
+    let limit = x + room;
+    let mut next = first;
+    while next < tabs.len() && (next == first || x + size(next) <= limit) {
+        put(&mut x, size(next), Target::Tab(next));
+        next += 1;
+    }
+    if next < tabs.len() {
+        put(&mut x, 1, Target::LaterTab);
+    }
+    put(&mut x, button, Target::NewTab);
+    out
 }
 
 pub fn contains(r: Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn the_open_workspace_is_shown_when_the_list_is_long() {
+        let sidebar = Rect::new(0, 0, 22, 12);
+        let rows = sidebar_rows(sidebar, 30, 20, 2);
+        let targets: Vec<Option<Target>> = rows.iter().map(|(_, t)| *t).collect();
+        assert!(targets.contains(&Some(Target::Workspace(20))));
+        assert!(targets.contains(&Some(Target::AllWorkspaces)));
+        assert!(targets.contains(&Some(Target::NewWorkspace)));
+        assert_eq!(targets.last(), Some(&Some(Target::Hidden(1))));
+        assert!(rows.iter().all(|(r, _)| r.y >= 1 && r.y < 11));
+    }
+
+    #[test]
+    fn long_text_is_cut_to_its_place() {
+        assert_eq!(clip("kısa", 4), "kısa");
+        assert_eq!(clip("uzun ad", 5), "uzun…");
+        assert_eq!(clip("\u{4e2d}\u{6587}\u{4e2d}", 4), "\u{4e2d}…");
+        assert_eq!(clip("ab", 0), "");
+    }
+
+    #[test]
+    fn the_active_tab_stays_in_a_full_tab_row() {
+        let tabs: Vec<String> = (1..=20).map(|i| format!("{i} oturum")).collect();
+        let row = Rect::new(22, 0, 60, 1);
+        for active in [0, 9, 19] {
+            let hits = tab_bar(row, &tabs, active, "[+]");
+            assert!(hits.iter().any(|(_, t)| *t == Target::Tab(active)));
+            assert_eq!(hits.last().unwrap().1, Target::NewTab);
+            for pair in hits.windows(2) {
+                assert!(pair[0].0.x + pair[0].0.width <= pair[1].0.x);
+            }
+            let (last, _) = hits.last().unwrap();
+            assert!(last.x + last.width <= 82);
+            assert_eq!(last.width, 3, "the new-tab button is whole");
+        }
+        let few = tab_bar(row, &tabs[..2], 0, "[+]");
+        let targets: Vec<Target> = few.iter().map(|(_, t)| *t).collect();
+        assert_eq!(
+            targets,
+            vec![Target::Tab(0), Target::Tab(1), Target::NewTab]
+        );
+    }
 }

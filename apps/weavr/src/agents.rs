@@ -109,7 +109,7 @@ async fn call(conn: &mut Connection, request: Request) -> Result<Response, CoreE
         .map_err(|e| CoreError::Unexpected(e.to_string()))
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
 }
 

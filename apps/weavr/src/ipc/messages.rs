@@ -76,6 +76,15 @@ pub enum Request {
         rows: u16,
     },
     ListWorkspaces,
+    /// Names a stored workspace; an empty title returns it to its folder's name.
+    RenameWorkspace {
+        path: PathBuf,
+        title: String,
+    },
+    /// Takes a workspace off the list; refused while sessions run in it.
+    ForgetWorkspace {
+        path: PathBuf,
+    },
     SaveLayout {
         path: PathBuf,
         layout: Layout,
@@ -221,6 +230,9 @@ pub enum Response {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceView {
     pub path: PathBuf,
+    /// The name its owner gave it, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub tabs: usize,
     pub sessions_running: usize,
     pub updated_at_ms: i64,

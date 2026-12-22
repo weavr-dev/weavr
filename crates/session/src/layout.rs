@@ -45,12 +45,18 @@ pub enum PaneNode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {
     pub name: String,
+    /// The name its owner gave it; without one it is shown by its session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub root: PaneNode,
     pub focus: PaneId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
+    /// The workspace's name, when its owner gave it one other than the folder's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
     next_pane: u32,
@@ -225,8 +231,10 @@ impl Layout {
     pub fn new(session: Option<SessionId>) -> Layout {
         let pane = PaneId(0);
         Layout {
+            title: None,
             tabs: vec![Tab {
                 name: "1".to_owned(),
+                title: None,
                 root: PaneNode::Leaf { pane, session },
                 focus: pane,
             }],
@@ -270,15 +278,23 @@ impl Layout {
         };
         let tab = &mut self.tabs[index];
         if matches!(tab.root, PaneNode::Leaf { .. }) {
-            self.tabs.remove(index);
-            if index < self.active_tab || self.active_tab >= self.tabs.len() {
-                self.active_tab = self.active_tab.saturating_sub(1);
-            }
+            self.close_tab(index);
             return;
         }
         remove_leaf(&mut tab.root, pane);
         if tab.focus == pane {
             tab.focus = first_leaf(&tab.root);
+        }
+    }
+
+    /// Removes the tab at `index`; the sessions its panes show keep running.
+    pub fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(index);
+        if index < self.active_tab || self.active_tab >= self.tabs.len() {
+            self.active_tab = self.active_tab.saturating_sub(1);
         }
     }
 
@@ -330,6 +346,7 @@ impl Layout {
         let pane = self.fresh_pane();
         self.tabs.push(Tab {
             name: name.to_owned(),
+            title: None,
             root: PaneNode::Leaf {
                 pane,
                 session: None,
@@ -622,6 +639,33 @@ mod tests {
             leaves(&layout.active().unwrap().root),
             vec![(first, None), (second, Some(sid('b')))]
         );
+    }
+
+    #[test]
+    fn a_layout_saved_before_titles_existed_still_opens() {
+        let old = r#"{"tabs":[{"name":"1","root":{"Leaf":{"pane":0,"session":null}},"focus":0}],"active_tab":0,"next_pane":1}"#;
+        let layout: Layout = serde_json::from_str(old).unwrap();
+        assert_eq!(layout, Layout::new(None));
+        assert_eq!(
+            serde_json::to_string(&layout).unwrap(),
+            old,
+            "and an older service can read what is written without a title"
+        );
+    }
+
+    #[test]
+    fn closing_a_tab_keeps_the_right_one_active() {
+        let mut layout = Layout::new(Some(sid('a')));
+        layout.new_tab("2");
+        layout.new_tab("3");
+        layout.active_tab = 1;
+        layout.close_tab(0);
+        assert_eq!((layout.tabs.len(), layout.active_tab), (2, 0));
+        assert_eq!(layout.active().unwrap().name, "2");
+        layout.close_tab(0);
+        layout.close_tab(0);
+        assert!(layout.active().is_none());
+        layout.close_tab(5);
     }
 
     #[test]

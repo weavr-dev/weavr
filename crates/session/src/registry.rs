@@ -279,6 +279,35 @@ impl SessionRegistry {
             .save_layout(&workspace_key(path), path, layout, now)?)
     }
 
+    /// Names a stored workspace; an empty `title` returns it to its folder's name. `false` if
+    /// it is not stored.
+    pub fn rename_workspace(&self, path: &Path, title: &str) -> Result<bool, SessionError> {
+        let store = &self.inner.store;
+        let key = workspace_key(path);
+        let Some((stored_path, mut layout)) = store.load_layout(&key)? else {
+            return Ok(false);
+        };
+        let title = title.trim();
+        layout.title = (!title.is_empty()).then(|| title.to_owned());
+        store.save_layout(&key, &stored_path, &layout, self.inner.clock.now_ms())?;
+        Ok(true)
+    }
+
+    /// Takes a workspace off the list and returns how many sessions still run in its folder;
+    /// with any running it stays, so none is left out of sight.
+    pub fn forget_workspace(&self, path: &Path) -> Result<usize, SessionError> {
+        let key = workspace_key(path);
+        let running = self
+            .list()
+            .iter()
+            .filter(|s| s.state == SessionState::Running && workspace_key(&s.workspace) == key)
+            .count();
+        if running == 0 {
+            self.inner.store.delete_workspace(&key)?;
+        }
+        Ok(running)
+    }
+
     /// Stored workspaces and when each last changed, most recent first.
     pub fn workspaces(&self) -> Result<Vec<(PathBuf, i64)>, SessionError> {
         Ok(self.inner.store.list_workspaces()?)

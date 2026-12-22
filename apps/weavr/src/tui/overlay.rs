@@ -1,0 +1,551 @@
+//! Windows drawn over the panes: menus, lists and one-line text fields (session-4 W-5, W-7).
+//! While one is open it gets every key and click, and nothing reaches a session.
+
+use std::path::PathBuf;
+
+use ratatui::Frame;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::Modifier;
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Clear, Paragraph};
+use weavr_session::{PaneId, SessionId};
+
+use super::hits::{contains, width};
+use super::theme::Theme;
+
+/// Widest a centred window gets, border included.
+const MAX_WIDTH: u16 = 72;
+const MIN_WIDTH: u16 = 44;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    Enter,
+    Esc,
+    Tab,
+    Backspace,
+    Delete,
+    Char(char),
+}
+
+/// The keys in terminal input. Escape sequences this interface does not use are dropped whole.
+pub fn decode(bytes: &[u8]) -> Vec<Key> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut chars = text.chars().peekable();
+    let mut keys = Vec::new();
+    while let Some(c) = chars.next() {
+        let key = match c {
+            '\r' | '\n' => Key::Enter,
+            '\t' => Key::Tab,
+            '\u{8}' | '\u{7f}' => Key::Backspace,
+            '\u{1b}' => match chars.next_if(|c| *c == '[' || *c == 'O') {
+                None => Key::Esc,
+                Some(_) => {
+                    let mut number = String::new();
+                    let end = loop {
+                        match chars.next() {
+                            Some(c) if c.is_ascii_digit() || c == ';' => number.push(c),
+                            other => break other,
+                        }
+                    };
+                    match (end, number.as_str()) {
+                        (Some('A'), _) => Key::Up,
+                        (Some('B'), _) => Key::Down,
+                        (Some('C'), _) => Key::Right,
+                        (Some('D'), _) => Key::Left,
+                        (Some('H'), _) | (Some('~'), "1") => Key::Home,
+                        (Some('F'), _) | (Some('~'), "4") => Key::End,
+                        (Some('~'), "3") => Key::Delete,
+                        _ => continue,
+                    }
+                }
+            },
+            c if c.is_control() => continue,
+            c => Key::Char(c),
+        };
+        keys.push(key);
+    }
+    keys
+}
+
+/// What a chosen menu item does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Dismiss,
+    Paste(SessionId),
+    SplitSide(PaneId),
+    SplitStacked(PaneId),
+    ClosePane(PaneId),
+    NewTab,
+    RenameTab(usize),
+    CloseTab(usize),
+    ShowSession(SessionId),
+    RenameSession(SessionId),
+    /// Asks first (W-6).
+    AskTerminate(SessionId),
+    Terminate(SessionId),
+    OpenWorkspace(PathBuf),
+    NewWorkspace,
+    RenameWorkspace(PathBuf),
+    ForgetWorkspace(PathBuf),
+}
+
+/// What a text field's value is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Purpose {
+    SessionName(SessionId),
+    TabName(usize),
+    WorkspaceName(PathBuf),
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub label: String,
+    pub action: Action,
+    /// The current choice, for example the open workspace.
+    pub marked: bool,
+}
+
+impl Item {
+    pub fn new(label: String, action: Action) -> Item {
+        Item {
+            label,
+            action,
+            marked: false,
+        }
+    }
+}
+
+/// A menu at the mouse, or a centred window with text and choices.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Panel {
+    /// Where the menu was asked for; centred without one.
+    pub at: Option<(u16, u16)>,
+    pub title: String,
+    pub lines: Vec<String>,
+    pub items: Vec<Item>,
+    pub selected: usize,
+}
+
+/// A one-line text field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub title: String,
+    pub hint: String,
+    pub purpose: Purpose,
+    /// Why the last value was not accepted.
+    pub error: Option<String>,
+    text: Vec<char>,
+    cursor: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Overlay {
+    Panel(Panel),
+    Input(Input),
+}
+
+/// What a key or click did to a window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Stay,
+    Close,
+    Run(Action),
+    Submit(Purpose, String),
+}
+
+/// Where a panel's parts are; the view and the mouse both read it.
+pub struct PanelRects {
+    pub outer: Rect,
+    /// Wrapped text and its rows.
+    pub lines: Vec<(Rect, String)>,
+    /// Visible items by index.
+    pub items: Vec<(Rect, usize)>,
+}
+
+fn centred(area: Rect, width: u16, height: u16) -> Rect {
+    let (width, height) = (width.min(area.width), height.min(area.height));
+    Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    }
+}
+
+/// `text` in rows of at most `limit` columns, broken at spaces; a longer word is cut.
+fn wrap(text: &str, limit: u16) -> Vec<String> {
+    let limit = limit.max(1);
+    let mut rows = vec![String::new()];
+    let fits = |s: &str| width(s) <= limit;
+    for word in text.split(' ') {
+        let row = rows.last_mut().map(std::mem::take).unwrap_or_default();
+        let joined = if row.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{row} {word}")
+        };
+        if fits(&joined) {
+            if let Some(last) = rows.last_mut() {
+                *last = joined;
+            }
+            continue;
+        }
+        if row.is_empty() {
+            rows.pop();
+        } else if let Some(last) = rows.last_mut() {
+            *last = row;
+        }
+        let mut part = String::new();
+        for c in word.chars() {
+            part.push(c);
+            if !fits(&part) {
+                part.pop();
+                rows.push(std::mem::take(&mut part));
+                part.push(c);
+            }
+        }
+        rows.push(part);
+    }
+    rows
+}
+
+impl Panel {
+    pub fn rects(&self, area: Rect) -> PanelRects {
+        let widest = self
+            .items
+            .iter()
+            .map(|i| width(&i.label) + 3)
+            .chain([width(&self.title) + 2])
+            .max()
+            .unwrap_or(0);
+        let wanted = if self.at.is_some() {
+            widest + 2
+        } else {
+            let text = self.lines.iter().map(|l| width(l)).max().unwrap_or(0);
+            (widest.max(text + 2) + 2).clamp(MIN_WIDTH, MAX_WIDTH)
+        };
+        let outer_width = wanted.min(area.width);
+        let inner_width = outer_width.saturating_sub(2);
+        let mut lines: Vec<String> = self
+            .lines
+            .iter()
+            .flat_map(|l| wrap(l, inner_width.saturating_sub(2)))
+            .collect();
+        if !lines.is_empty() && !self.items.is_empty() {
+            lines.push(String::new());
+        }
+        let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let height = count(lines.len() + self.items.len()).saturating_add(2);
+        let outer = match self.at {
+            None => centred(area, outer_width, height),
+            Some((col, row)) => {
+                let height = height.min(area.height);
+                Rect {
+                    x: col.min(area.x + area.width - outer_width),
+                    y: row.min(area.y + area.height - height),
+                    width: outer_width,
+                    height,
+                }
+            }
+        };
+        let rows = usize::from(outer.height.saturating_sub(2));
+        // The choices matter more than the text when the terminal is short.
+        let item_rows = self.items.len().min(rows);
+        let line_rows = lines.len().min(rows - item_rows);
+        let first = (self.selected + 1).saturating_sub(item_rows);
+        let row_at = |offset: usize| Rect {
+            x: outer.x + 1,
+            y: outer.y + 1 + count(offset),
+            width: inner_width,
+            height: 1,
+        };
+        PanelRects {
+            outer,
+            lines: lines
+                .into_iter()
+                .take(line_rows)
+                .enumerate()
+                .map(|(i, l)| (row_at(i), l))
+                .collect(),
+            items: (first..self.items.len())
+                .take(item_rows)
+                .enumerate()
+                .map(|(i, item)| (row_at(line_rows + i), item))
+                .collect(),
+        }
+    }
+
+    fn step(&mut self, down: bool) {
+        let count = self.items.len();
+        if count > 0 {
+            self.selected = (self.selected + if down { 1 } else { count - 1 }) % count;
+        }
+    }
+
+    fn choose(&self, index: usize) -> Outcome {
+        self.items
+            .get(index)
+            .map_or(Outcome::Close, |i| Outcome::Run(i.action.clone()))
+    }
+}
+
+impl Input {
+    pub fn new(title: String, hint: String, purpose: Purpose, text: &str) -> Input {
+        let text: Vec<char> = text.chars().collect();
+        Input {
+            title,
+            hint,
+            purpose,
+            error: None,
+            cursor: text.len(),
+            text,
+        }
+    }
+
+    pub fn value(&self) -> String {
+        self.text.iter().collect()
+    }
+
+    /// Inserts at the cursor; line breaks and other controls are left out.
+    pub fn insert(&mut self, text: &str) {
+        for c in text.chars().filter(|c| !c.is_control()) {
+            self.text.insert(self.cursor, c);
+            self.cursor += 1;
+        }
+        self.error = None;
+    }
+
+    fn rect(&self, area: Rect) -> Rect {
+        centred(area, MAX_WIDTH, 5)
+    }
+}
+
+impl Overlay {
+    pub fn key(&mut self, key: Key) -> Outcome {
+        match self {
+            Overlay::Panel(panel) => match key {
+                Key::Up => panel.step(false),
+                Key::Down | Key::Tab => panel.step(true),
+                Key::Enter => return panel.choose(panel.selected),
+                Key::Esc => return Outcome::Close,
+                _ => {}
+            },
+            Overlay::Input(input) => match key {
+                Key::Esc => return Outcome::Close,
+                Key::Enter => return Outcome::Submit(input.purpose.clone(), input.value()),
+                Key::Char(c) => input.insert(c.encode_utf8(&mut [0; 4])),
+                Key::Left => input.cursor = input.cursor.saturating_sub(1),
+                Key::Right => input.cursor = (input.cursor + 1).min(input.text.len()),
+                Key::Home => input.cursor = 0,
+                Key::End => input.cursor = input.text.len(),
+                Key::Backspace if input.cursor > 0 => {
+                    input.cursor -= 1;
+                    input.text.remove(input.cursor);
+                }
+                Key::Delete if input.cursor < input.text.len() => {
+                    input.text.remove(input.cursor);
+                }
+                _ => {}
+            },
+        }
+        Outcome::Stay
+    }
+
+    pub fn wheel(&mut self, up: bool) {
+        if let Overlay::Panel(panel) = self {
+            panel.step(!up);
+        }
+    }
+
+    pub fn click(&mut self, area: Rect, col: u16, row: u16) -> Outcome {
+        match self {
+            Overlay::Panel(panel) => {
+                let rects = panel.rects(area);
+                let hit = rects.items.iter().find(|(r, _)| contains(*r, col, row));
+                match hit {
+                    Some((_, index)) => panel.choose(*index),
+                    None if contains(rects.outer, col, row) => Outcome::Stay,
+                    None => Outcome::Close,
+                }
+            }
+            Overlay::Input(input) if contains(input.rect(area), col, row) => Outcome::Stay,
+            Overlay::Input(_) => Outcome::Close,
+        }
+    }
+
+    pub fn render(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
+        match self {
+            Overlay::Panel(panel) => {
+                let rects = panel.rects(area);
+                frame.render_widget(Clear, rects.outer);
+                let mut block = Block::bordered().border_style(theme.accent());
+                if !panel.title.is_empty() {
+                    block = block.title(format!(" {} ", panel.title));
+                }
+                frame.render_widget(block, rects.outer);
+                for (rect, line) in rects.lines {
+                    frame.render_widget(Paragraph::new(format!(" {line}")), rect);
+                }
+                for (rect, index) in rects.items {
+                    let item = &panel.items[index];
+                    let mark = if item.marked { '•' } else { ' ' };
+                    let mut line = Line::from(format!("{mark} {}", item.label));
+                    if index == panel.selected {
+                        line = line.style(theme.accent().add_modifier(Modifier::REVERSED));
+                    }
+                    let fill = usize::from(rect.width).saturating_sub(line.width());
+                    line.push_span(" ".repeat(fill));
+                    frame.render_widget(Paragraph::new(line), rect);
+                }
+            }
+            Overlay::Input(input) => {
+                let rect = input.rect(area);
+                frame.render_widget(Clear, rect);
+                let block = Block::bordered()
+                    .title(format!(" {} ", input.title))
+                    .border_style(theme.accent());
+                let inner = block.inner(rect);
+                frame.render_widget(block, rect);
+                let row = |y: u16| Rect {
+                    x: inner.x + 1,
+                    y: inner.y + y,
+                    width: inner.width.saturating_sub(2),
+                    height: u16::from(y < inner.height),
+                };
+                // A long value scrolls so the cursor stays in sight.
+                let field = row(0);
+                let mut start = 0;
+                let before = |from: usize| -> u16 {
+                    width(&input.text[from..input.cursor].iter().collect::<String>())
+                };
+                while start < input.cursor && before(start) >= field.width {
+                    start += 1;
+                }
+                let shown: String = input.text[start..].iter().collect();
+                frame.render_widget(
+                    Paragraph::new(shown)
+                        .style(ratatui::style::Style::default().add_modifier(Modifier::UNDERLINED)),
+                    field,
+                );
+                frame.set_cursor_position(Position::new(field.x + before(start), field.y));
+                let (text, style) = match &input.error {
+                    Some(error) => (error, theme.warning()),
+                    None => (&input.hint, theme.muted()),
+                };
+                frame.render_widget(
+                    Paragraph::new(text.as_str())
+                        .wrap(ratatui::widgets::Wrap { trim: true })
+                        .style(style),
+                    Rect {
+                        height: inner.height.saturating_sub(1),
+                        ..row(1)
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    const AREA: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 24,
+    };
+
+    fn menu(at: Option<(u16, u16)>, count: usize) -> Panel {
+        Panel {
+            at,
+            items: (0..count)
+                .map(|i| Item::new(format!("item {i}"), Action::CloseTab(i)))
+                .collect(),
+            ..Panel::default()
+        }
+    }
+
+    #[test]
+    fn keys_are_told_apart_from_text() {
+        assert_eq!(
+            decode("ş\x1b[A\x1bOB\x1b[3~\x1b[5~\x7f\r\x1b".as_bytes()),
+            vec![
+                Key::Char('ş'),
+                Key::Up,
+                Key::Down,
+                Key::Delete,
+                Key::Backspace,
+                Key::Enter,
+                Key::Esc
+            ]
+        );
+    }
+
+    #[test]
+    fn a_menu_near_the_corner_stays_on_the_screen() {
+        let rects = menu(Some((79, 23)), 4).rects(AREA);
+        assert_eq!(rects.outer.x + rects.outer.width, 80);
+        assert_eq!(rects.outer.y + rects.outer.height, 24);
+        assert_eq!(rects.items.len(), 4);
+    }
+
+    #[test]
+    fn a_long_list_scrolls_to_the_selected_item() {
+        let mut overlay = Overlay::Panel(menu(None, 40));
+        overlay.key(Key::Up);
+        let Overlay::Panel(panel) = &overlay else {
+            panic!()
+        };
+        let rects = panel.rects(AREA);
+        let (rect, index) = *rects.items.last().unwrap();
+        assert_eq!(index, 39);
+        assert_eq!(
+            overlay.click(AREA, rect.x, rect.y),
+            Outcome::Run(Action::CloseTab(39))
+        );
+        assert_eq!(overlay.click(AREA, 0, 0), Outcome::Close);
+    }
+
+    #[test]
+    fn a_text_field_edits_at_the_cursor() {
+        let mut overlay =
+            Overlay::Input(Input::new("t".into(), "h".into(), Purpose::Folder, "öab"));
+        for key in decode("\x1b[D\x7fç\x1b[Hx\x1b[3~".as_bytes()) {
+            assert_eq!(overlay.key(key), Outcome::Stay);
+        }
+        assert_eq!(
+            overlay.key(Key::Enter),
+            Outcome::Submit(Purpose::Folder, "xçb".into())
+        );
+    }
+
+    #[test]
+    fn text_wraps_at_spaces_and_long_words_are_cut() {
+        assert_eq!(wrap("bir iki uc", 7), vec!["bir iki", "uc"]);
+        assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);
+        assert_eq!(wrap("a bcdef", 3), vec!["a", "bcd", "ef"]);
+        assert_eq!(wrap("", 3), vec![""]);
+    }
+
+    #[test]
+    fn windows_survive_a_tiny_terminal() {
+        for (w, h) in [(1, 1), (3, 2), (10, 4)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut panel = menu(Some((5, 5)), 6);
+            panel.lines = vec!["uzun bir metin".into()];
+            assert!(panel.rects(area).outer.width <= w);
+            panel.at = None;
+            assert!(panel.rects(area).outer.height <= h);
+        }
+    }
+}

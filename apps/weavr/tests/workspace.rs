@@ -177,3 +177,42 @@ fn open_without_tty_prints_layout_summary() {
     );
     assert_eq!(home.sessions_json().len(), 1);
 }
+
+#[test]
+fn workspaces_are_named_and_forgotten_but_not_while_sessions_run_in_them() {
+    let home = TestHome::new();
+    let work = home.path().join("ön-yüz");
+    std::fs::create_dir_all(&work).unwrap();
+    runtime().block_on(async {
+        let mut conn = connect(&home).await;
+        let (_, sessions) = open(&mut conn, &work).await;
+        let titles = |reply: Response| match reply {
+            Response::Workspaces { workspaces } => {
+                workspaces.into_iter().map(|w| w.title).collect::<Vec<_>>()
+            }
+            other => panic!("{other:?}"),
+        };
+        let rename = |title: &str| Request::RenameWorkspace {
+            path: work.clone(),
+            title: title.into(),
+        };
+        let forget = Request::ForgetWorkspace { path: work.clone() };
+
+        assert_eq!(conn.call(rename(" Panel ")).await.unwrap(), Response::Saved);
+        assert_eq!(
+            titles(conn.call(Request::ListWorkspaces).await.unwrap()),
+            vec![Some("Panel".to_owned())]
+        );
+        assert_eq!(
+            conn.call(forget.clone()).await.unwrap(),
+            Response::Error {
+                code: "workspace_in_use".into()
+            }
+        );
+        let target = sessions[0].clone();
+        conn.call(Request::Terminate { target }).await.unwrap();
+        assert_eq!(conn.call(forget).await.unwrap(), Response::Saved);
+        assert!(titles(conn.call(Request::ListWorkspaces).await.unwrap()).is_empty());
+        assert_eq!(conn.call(rename("x")).await.unwrap(), Response::NotFound);
+    });
+}

@@ -17,6 +17,12 @@ pub enum TuiCommand {
     ClosePane,
     TerminatePane,
     Help,
+    /// The list of workspaces.
+    Workspaces,
+    /// The focused pane's menu, as a right click opens it.
+    Menu,
+    RenameTab,
+    CloseTab,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +256,10 @@ fn command_for_key(key: u8) -> Option<TuiCommand> {
         b'x' => TuiCommand::ClosePane,
         b'X' => TuiCommand::TerminatePane,
         b'?' => TuiCommand::Help,
+        b'w' => TuiCommand::Workspaces,
+        b'm' => TuiCommand::Menu,
+        b',' => TuiCommand::RenameTab,
+        b'&' => TuiCommand::CloseTab,
         _ => return None,
     })
 }

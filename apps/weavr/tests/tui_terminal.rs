@@ -12,22 +12,29 @@ use support::*;
 use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 
 fn open_in_terminal(home: &TestHome, work: &Path) -> PtyProcess {
-    let args = vec![
-        "/d".to_owned(),
-        "/c".to_owned(),
-        "set".to_owned(),
-        "WEAVR_LANG=en&&".to_owned(),
-        "set".to_owned(),
-        format!("WEAVR_HOME={}&&", home.path().display()),
-        env!("CARGO_BIN_EXE_weavr").to_owned(),
-        "workspace".to_owned(),
-        "open".to_owned(),
-        work.display().to_string(),
-    ];
+    let work = work.display().to_string();
+    run_in_terminal(home, home.path(), &["workspace", "open", &work], false)
+}
+
+/// Runs `weavr` with `command` in `cwd` on a terminal of its own; `inside` leaves the mark of
+/// a Weavr session in place, which this pseudo terminal otherwise sets.
+fn run_in_terminal(home: &TestHome, cwd: &Path, command: &[&str], inside: bool) -> PtyProcess {
+    let mark = format!(
+        "{}={}&&",
+        weavr_session::SESSION_MARKER_ENV,
+        if inside { "1" } else { "" }
+    );
+    let mut args: Vec<String> = ["/d", "/c", "set", "WEAVR_LANG=en&&", "set"]
+        .map(str::to_owned)
+        .to_vec();
+    args.push(format!("WEAVR_HOME={}&&", home.path().display()));
+    args.extend(["set".to_owned(), mark]);
+    args.push(env!("CARGO_BIN_EXE_weavr").to_owned());
+    args.extend(command.iter().map(|s| (*s).to_owned()));
     let spec = CommandSpec {
         program: Some("cmd.exe".into()),
         args,
-        cwd: home.path().to_path_buf(),
+        cwd: cwd.to_path_buf(),
     };
     PtyProcess::spawn(
         &spec,
@@ -98,6 +105,38 @@ fn tui_in_a_real_terminal_types_splits_detaches_and_reopens() {
     assert!(again.wait_exit(Duration::from_secs(10)).is_some());
 }
 
+/// The rows of the 120-column screen. Its text has a line break only after a row that is not
+/// full; full rows follow each other without one.
+fn rows(screen: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    for line in screen.split('\n') {
+        let cells: Vec<char> = line.chars().collect();
+        if cells.is_empty() {
+            rows.push(String::new());
+        }
+        rows.extend(cells.chunks(120).map(|r| r.iter().collect::<String>()));
+    }
+    rows
+}
+
+/// Where `text` is on the screen, as (col, row).
+fn find(screen: &str, text: &str) -> Option<(u16, u16)> {
+    rows(screen).iter().enumerate().find_map(|(row, line)| {
+        let col = line[..line.find(text)?].chars().count();
+        Some((u16::try_from(col).ok()?, u16::try_from(row).ok()?))
+    })
+}
+
+fn click_text(view: &PtyProcess, text: &str) {
+    let (col, row) = find(&view.screen_text(), text)
+        .unwrap_or_else(|| panic!("no {text:?} in:\n{}", view.screen_text()));
+    view.write_input(&click_at(col + 1, row)).unwrap();
+}
+
+fn right_click_at(col: u16, row: u16) -> Vec<u8> {
+    format!("\x1b[<2;{c};{r}M\x1b[<2;{c};{r}m", c = col + 1, r = row + 1).into_bytes()
+}
+
 /// SGR mouse report for a left click at 0-based (`col`, `row`), as Windows Terminal sends it.
 fn click_at(col: u16, row: u16) -> Vec<u8> {
     format!("\x1b[<0;{c};{r}M\x1b[<0;{c};{r}m", c = col + 1, r = row + 1).into_bytes()
@@ -107,9 +146,7 @@ fn click_at(col: u16, row: u16) -> Vec<u8> {
 fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
     use ratatui::layout::Rect;
     use weavr_cli::messages::Messages;
-    use weavr_cli::tui::hits::{
-        Labels, Target, pane_buttons, sidebar_targets, status_button_rects,
-    };
+    use weavr_cli::tui::hits::{Labels, Target, pane_buttons, status_button_rects};
 
     let home = TestHome::new();
     let work = home.path().join("fare");
@@ -124,10 +161,11 @@ fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
     assert!(screen().contains("[Leave]"), "screen:\n{}", screen());
     std::thread::sleep(Duration::from_secs(1));
 
-    // The terminal is 120x32; the only pane fills the area right of the 22-column sidebar.
+    // The terminal is 120x32; the only pane is right of the 22-column
+    // sidebar and under the tab row.
     let labels = Labels::from_messages(&Messages::for_language("en"));
     let whole = Rect::new(0, 0, 120, 32);
-    let pane = Rect::new(22, 0, 98, 31);
+    let pane = Rect::new(22, 1, 98, 30);
     let split = pane_buttons(pane, weavr_session::PaneId(0), &labels)
         .into_iter()
         .find(|(_, t)| matches!(t, Target::SplitSide(_)))
@@ -140,13 +178,7 @@ fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
         screen()
     );
 
-    let new_tab = sidebar_targets(Rect::new(0, 0, 22, 31), 1, 0)
-        .into_iter()
-        .find(|(_, t)| *t == Target::NewTab)
-        .unwrap()
-        .0;
-    view.write_input(&click_at(new_tab.x + 2, new_tab.y))
-        .unwrap();
+    click_text(&view, "[+ New tab]");
     assert!(
         wait_until(Duration::from_secs(20), || screen().contains("3 running")),
         "clicking the new-tab button opens a tab:\n{}",
@@ -214,15 +246,12 @@ fn dragging_across_panes_copies_only_the_pane_where_it_started() {
     view.write_input(b"\x02%").unwrap();
     assert!(wait_until(Duration::from_secs(20), || screen().contains("2 running")));
     std::thread::sleep(Duration::from_secs(1));
-    // Left pane (22,0,49,31): click inside it, then type there.
+    // Left pane (22,1,49,30): click inside it, then type there.
     view.write_input(&click_at(40, 15)).unwrap();
     view.write_input(b"echo SOLPANEL-METNI\r").unwrap();
-    // Every row of the interface is full, so the screen text has no line breaks: cut it
-    // into rows of the terminal's 120 columns.
     let row_of_output = || {
-        let chars: Vec<char> = screen().chars().filter(|c| *c != '\n').collect();
-        chars.chunks(120).position(|row| {
-            row.iter()
+        rows(&screen()).iter().position(|row| {
+            row.chars()
                 .skip(23)
                 .collect::<String>()
                 .starts_with("SOLPANEL-METNI ")
@@ -248,9 +277,8 @@ fn dragging_across_panes_copies_only_the_pane_where_it_started() {
         screen().contains("Copied 14 characters.")
     });
     if !copied {
-        let chars: Vec<char> = screen().chars().filter(|c| *c != '\n').collect();
-        for (i, r) in chars.chunks(120).enumerate() {
-            eprintln!("DBG {i:02} {}", r.iter().collect::<String>());
+        for (i, r) in rows(&screen()).iter().enumerate() {
+            eprintln!("DBG {i:02} {r}");
         }
         eprintln!("DBG row={row} clipboard={:?}", read_clipboard());
     }
@@ -295,7 +323,10 @@ fn right_click_pastes_the_clipboard_into_the_pane() {
         clip.wait().unwrap();
     };
     set("echo SAGTIK-YAPISTIR\r\n");
-    view.write_input(b"\x1b[<2;60;15M\x1b[<2;60;15m").unwrap();
+    view.write_input(&right_click_at(60, 15)).unwrap();
+    let menu = wait_until(Duration::from_secs(5), || screen().contains("  Paste"));
+    assert!(menu, "{}", screen());
+    click_text(&view, "Paste");
     let pasted = wait_until(Duration::from_secs(15), || {
         screen().matches("SAGTIK-YAPISTIR").count() >= 2
     });
@@ -331,8 +362,9 @@ fn a_closed_pane_can_be_brought_back_from_the_sidebar() {
         screen()
     );
     assert_eq!(screen().matches("arka-plan-oturumu").count(), 0);
-    // Sidebar rows: tab (1), new tab (2), heading (3), the background session (4).
-    view.write_input(&click_at(4, 4)).unwrap();
+    // The session is on the row under the heading.
+    let (_, heading) = find(&screen(), "Background:").unwrap();
+    view.write_input(&click_at(4, heading + 1)).unwrap();
     assert!(
         wait_until(Duration::from_secs(10), || screen().contains("2 running")
             && screen().matches("arka-plan-oturumu").count() >= 2),
@@ -383,8 +415,9 @@ fn sessions_started_elsewhere_in_the_folder_are_listed_as_background() {
         "only this folder's sessions:\n{}",
         screen()
     );
-    // Sidebar rows: tab (1), new tab (2), heading (3), the background session (4).
-    view.write_input(&click_at(4, 4)).unwrap();
+    // The session is on the row under the heading.
+    let (_, heading) = find(&screen(), "Background:").unwrap();
+    view.write_input(&click_at(4, heading + 1)).unwrap();
     assert!(
         wait_until(Duration::from_secs(15), || screen().contains("2 running")
             && screen().contains(" cli-oturumu ")),
@@ -440,11 +473,10 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
         .write_input(b"\x1b[<64;60;15M\x1b[<64;60;15M\x1b[<64;60;15M")
         .unwrap();
     std::thread::sleep(Duration::from_millis(500));
-    let chars: Vec<char> = screen().chars().filter(|c| *c != '\n').collect();
-    let pane: Vec<String> = chars
-        .chunks(120)
+    let pane: Vec<String> = rows(&screen())
+        .iter()
         .map(|row| {
-            row.iter()
+            row.chars()
                 .skip(23)
                 .take(90)
                 .collect::<String>()
@@ -497,4 +529,96 @@ fn a_session_started_while_the_interface_is_open_appears_in_the_background_list(
     );
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
+#[test]
+fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse() {
+    let home = TestHome::new();
+    let first = home.path().join("birinci");
+    let second = home.path().join("ikinci");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let view = run_in_terminal(&home, &first, &[], false);
+    let screen = || view.screen_text();
+    let shows = |text: &str| {
+        assert!(
+            wait_until(Duration::from_secs(20), || screen().contains(text)),
+            "no {text:?} in:\n{}",
+            screen()
+        );
+    };
+    shows("1 running");
+    shows("▸ birinci");
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"echo birinci-alan\r").unwrap();
+    shows("birinci-alan");
+
+    // A folder that is not there keeps the window open and says so.
+    click_text(&view, "[+ Workspace]");
+    shows("New workspace");
+    view.write_input(b"yok\r").unwrap();
+    shows("There is no such folder.");
+    view.write_input(b"\x7f\x7f\x7fikinci\r").unwrap();
+    shows("▸ ikinci");
+    assert!(
+        wait_until(Duration::from_secs(20), || home.sessions_json().len() == 2
+            && screen().contains("1 running")),
+        "{}",
+        screen()
+    );
+    std::thread::sleep(Duration::from_secs(1));
+
+    // Nothing typed into a menu reaches the shell; the tab gets the name typed in the window.
+    let (col, row) = find(&screen(), "[+ New tab]").unwrap();
+    view.write_input(&right_click_at(col - 4, row)).unwrap();
+    shows("Rename the tab");
+    view.write_input(b"exit\r").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    view.write_input(&right_click_at(col - 4, row)).unwrap();
+    shows("Rename the tab");
+    click_text(&view, "Rename the tab");
+    shows("Tab name");
+    view.write_input("sunucu günlüğü\r".as_bytes()).unwrap();
+    shows("sunucu günlüğü ");
+
+    // Back to the first: its session never stopped and its screen comes back.
+    click_text(&view, "  birinci");
+    shows("▸ birinci");
+    shows("birinci-alan");
+    let running = |v: &serde_json::Value| v["state"] == "running";
+    assert!(home.sessions_json().iter().filter(|s| running(s)).count() >= 2);
+
+    // A workspace whose sessions run stays on the list, with the reason.
+    let (col, row) = find(&screen(), "  ikinci").unwrap();
+    view.write_input(&right_click_at(col + 3, row)).unwrap();
+    shows("Take off the list");
+    click_text(&view, "Take off the list");
+    shows("Sessions still run in this workspace.");
+    view.write_input(b"\r").unwrap();
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
+#[test]
+fn a_plain_weavr_inside_a_session_does_not_nest() {
+    let home = TestHome::new();
+    let view = run_in_terminal(&home, home.path(), &[], true);
+    assert!(matches!(
+        view.wait_exit(Duration::from_secs(10)),
+        Some(ProcessStatus::Exited { code: Some(2) })
+    ));
+    assert!(
+        view.screen_text().contains("already inside Weavr"),
+        "{}",
+        view.screen_text()
+    );
+}
+
+#[test]
+fn a_plain_weavr_without_a_terminal_prints_the_help() {
+    let home = TestHome::new();
+    let out = home.weavr(&[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: weavr"));
+    assert!(!home.path().join("daemon.json").exists(), "nothing started");
 }

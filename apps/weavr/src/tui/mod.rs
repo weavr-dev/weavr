@@ -1,10 +1,12 @@
-//! The terminal interface of a workspace (§4, K-9): tabs, panes and a status bar.
+//! The terminal interface (§4, K-9; session-4): workspaces, tabs, panes and a status bar.
 
 pub mod app;
 pub mod clipboard;
 pub mod hits;
 pub mod keys;
+pub mod overlay;
 pub mod pane_widget;
+pub mod theme;
 pub mod view;
 
 use std::collections::HashMap;
@@ -20,10 +22,10 @@ use weavr_session::{PaneNode, SessionId, SessionState};
 
 use crate::attach::terminal::{self, RawTerminal};
 use crate::commands::{Outcome, interactive, unexpected};
-use crate::ipc::{self, AttachEvent, AttachWriter, Connection, Request, Response};
+use crate::ipc::{self, AttachEvent, AttachWriter, Connection, Request, Response, SessionView};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
-use app::{App, Effect};
+use app::{App, Effect, Workspace};
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
@@ -76,97 +78,55 @@ pub(crate) async fn run(
         return Ok(());
     }
 
-    let mut app = App::new(path.clone(), layout, lost);
-    app.labels = hits::Labels::from_messages(m);
+    let mut app = App::new(path, layout, lost);
+    app.speak(m.clone());
     let (events_tx, events) = mpsc::channel(1024);
-    let mut writers = HashMap::new();
-    // Each view attaches at its pane's size, so the snapshot it gets replays without gaps.
-    let whole = Rect::new(0, 0, cols, rows);
-    for session in &sessions {
-        let size = SessionId::parse(&session.id)
-            .ok()
-            .and_then(|id| app.view_size(&id, whole))
-            .unwrap_or((cols, rows));
-        open_view(
-            &mut app,
-            paths,
-            (&session.id, &session.alias),
-            size,
-            &events_tx,
-            &mut writers,
-        )
-        .await;
-    }
-    // Sessions started in this folder from another terminal are shown under "Background"
-    // (session-3 F-15), so nothing running here is out of sight.
-    if let Some(running) = running_here(&mut conn, &path).await {
-        app.sync_unattached(running);
-    }
+    let mut service = Service {
+        conn,
+        paths,
+        events: events_tx,
+        views: HashMap::new(),
+    };
+    service.attach_all(&mut app, &sessions).await;
+    service.refresh(&mut app).await;
     let result = {
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
         mouse(MOUSE_ON);
-        let result = event_loop(
-            &mut app,
-            &mut conn,
-            paths,
-            m,
-            events_tx,
-            events,
-            &mut writers,
-        )
-        .await;
+        let result = event_loop(&mut app, &mut service, events).await;
         mouse(MOUSE_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
     };
-    let _ = conn
-        .call(Request::SaveLayout {
-            path: path.clone(),
-            layout: app.layout.clone(),
-        })
-        .await;
+    let _ = service.save(&app).await;
     result.map_err(|e| unexpected(m, e))?;
     println!(
         "{}",
-        m.fmt("tui.left", &[("path", &path.display().to_string())])
+        app.texts.fmt(
+            "tui.left",
+            &[("path", &app.workspace.display().to_string())]
+        )
     );
     Ok(())
 }
 
-/// How often the interface asks the service which sessions run in its folder.
+/// How often the interface asks the service which sessions and workspaces there are.
 const BACKGROUND_REFRESH: Duration = Duration::from_secs(2);
 
-/// Teammates' questions and drafts waiting for the owner.
-async fn inbox_waiting(conn: &mut Connection) -> usize {
-    match conn.call(Request::Inbox).await {
-        Ok(Response::Json { value }) => value.as_array().map_or(0, |items| {
-            items
-                .iter()
-                .filter(|i| matches!(i["status"].as_str(), Some("delivered" | "draft")))
-                .count()
-        }),
-        _ => 0,
-    }
-}
-
-/// Running sessions of the workspace at `path`, by id and name; `None` if the service did
-/// not answer.
-async fn running_here(conn: &mut Connection, path: &Path) -> Option<Vec<(SessionId, String)>> {
-    let Ok(Response::Sessions { sessions }) = conn.call(Request::ListSessions).await else {
+/// The folder a person typed: quotes around it are dropped, `~` is their home folder, and a
+/// relative one starts from `base`.
+fn typed_folder(text: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let text = text.trim().trim_matches('"');
+    if text.is_empty() {
         return None;
+    }
+    let path = match (text.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => base.join(text),
     };
-    let here = weavr_session::workspace_key(path);
-    Some(
-        sessions
-            .into_iter()
-            .filter(|s| {
-                s.state == SessionState::Running
-                    && weavr_session::workspace_key(&s.workspace) == here
-            })
-            .filter_map(|s| SessionId::parse(&s.id).ok().map(|id| (id, s.alias)))
-            .collect(),
-    )
+    std::path::absolute(path).ok().filter(|p| p.is_dir())
 }
 
 /// Switches mouse reporting in the user's terminal on or off.
@@ -184,49 +144,6 @@ fn count_panes(node: &PaneNode) -> usize {
     }
 }
 
-/// Attaches a view to `session` and feeds its events into the interface.
-async fn open_view(
-    app: &mut App,
-    paths: &StatePaths,
-    session: (&str, &str),
-    (cols, rows): (u16, u16),
-    events: &Events,
-    writers: &mut HashMap<SessionId, AttachWriter>,
-) {
-    let (session_id, alias) = session;
-    let Ok(id) = SessionId::parse(session_id) else {
-        return;
-    };
-    if !app.sessions.contains_key(&id) {
-        app.add_session(id.clone(), alias.to_owned(), cols, rows);
-    }
-    let Ok(conn) = ipc::connect(paths).await else {
-        return;
-    };
-    let Ok(attached) = conn.attach(session_id, cols, rows).await else {
-        return;
-    };
-    let (_, mut reader, writer) = attached.into_split();
-    writers.insert(id.clone(), writer);
-    let events = events.clone();
-    tokio::spawn(async move {
-        loop {
-            match reader.next_event().await {
-                Ok(event) => {
-                    let last = matches!(event, AttachEvent::Ended { .. });
-                    if events.send((id.clone(), Some(event))).await.is_err() || last {
-                        return;
-                    }
-                }
-                Err(_) => {
-                    let _ = events.send((id, None)).await;
-                    return;
-                }
-            }
-        }
-    });
-}
-
 fn whole(terminal: &Terminal<CrosstermBackend<std::io::Stdout>>) -> Rect {
     terminal
         .size()
@@ -234,15 +151,10 @@ fn whole(terminal: &Terminal<CrosstermBackend<std::io::Stdout>>) -> Rect {
         .unwrap_or_default()
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn event_loop(
     app: &mut App,
-    conn: &mut Connection,
-    paths: &StatePaths,
-    m: &Messages,
-    events_tx: Events,
+    service: &mut Service<'_>,
     mut events: mpsc::Receiver<(SessionId, Option<AttachEvent>)>,
-    writers: &mut HashMap<SessionId, AttachWriter>,
 ) -> std::io::Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     terminal.clear()?;
@@ -264,40 +176,36 @@ async fn event_loop(
     loop {
         let area = whole(&terminal);
         let fitted = app.fit_sessions(area);
-        if apply(app, conn, paths, fitted, &events_tx, writers).await? {
+        if service.apply(app, fitted).await? {
             return Ok(());
         }
-        terminal.draw(|frame| view::render(app, frame, m))?;
-        tokio::select! {
-            event = events.recv() => match event {
-                Some((id, Some(AttachEvent::Snapshot(bytes)))) => app.on_snapshot(&id, &bytes),
-                Some((id, Some(AttachEvent::Output(bytes)))) => app.on_output(&id, &bytes),
-                Some((id, Some(AttachEvent::Ended { exit_code }))) => app.on_ended(&id, exit_code),
-                Some((id, None)) => app.on_ended(&id, None),
-                None => return Ok(()),
-            },
+        terminal.draw(|frame| view::render(app, frame))?;
+        let effects = tokio::select! {
+            event = events.recv() => {
+                match event {
+                    Some((id, Some(AttachEvent::Snapshot(bytes)))) => app.on_snapshot(&id, &bytes),
+                    Some((id, Some(AttachEvent::Output(bytes)))) => app.on_output(&id, &bytes),
+                    Some((id, Some(AttachEvent::Ended { exit_code }))) => {
+                        app.on_ended(&id, exit_code);
+                    }
+                    Some((id, None)) => app.on_ended(&id, None),
+                    None => return Ok(()),
+                }
+                Vec::new()
+            }
             pressed = keys.recv() => {
                 let Some((at, bytes)) = pressed else { return Ok(()) };
-                let effects = app.on_keys_at(&bytes, area, at);
-                if apply(app, conn, paths, effects, &events_tx, writers).await? {
-                    return Ok(());
-                }
+                app.on_keys_at(&bytes, area, at)
             }
-            () = escape_due(app), if app.escape_due().is_some() => {
-                let effects = app.on_idle(area);
-                if apply(app, conn, paths, effects, &events_tx, writers).await? {
-                    return Ok(());
-                }
-            }
+            () = escape_due(app), if app.escape_due().is_some() => app.on_idle(area),
             _ = refresh.tick() => {
-                // Sessions started or ended elsewhere show up in the background list.
-                let path = app.workspace.clone();
-                if let Some(running) = running_here(conn, &path).await {
-                    app.sync_unattached(running);
-                }
-                app.inbox_waiting = inbox_waiting(conn).await;
+                service.refresh(app).await;
+                Vec::new()
             }
-            _ = tick.tick() => {}
+            _ = tick.tick() => Vec::new(),
+        };
+        if service.apply(app, effects).await? {
+            return Ok(());
         }
     }
 }
@@ -309,102 +217,338 @@ async fn escape_due(app: &App) {
     }
 }
 
-/// Carries out the interface's effects; returns `true` when it should close.
-async fn apply(
-    app: &mut App,
-    conn: &mut Connection,
-    paths: &StatePaths,
-    effects: Vec<Effect>,
-    events: &Events,
-    writers: &mut HashMap<SessionId, AttachWriter>,
-) -> std::io::Result<bool> {
-    let io = |e: ipc::ConnectError| std::io::Error::other(e.to_string());
-    for effect in effects {
-        match effect {
-            Effect::Input { session, bytes } => {
-                if let Some(writer) = writers.get_mut(&session) {
-                    let _ = writer.send_input(&bytes).await;
-                }
-            }
-            Effect::Resize {
-                session,
-                cols,
-                rows,
-            } => {
-                if let Some(writer) = writers.get_mut(&session) {
-                    let _ = writer.resize(cols, rows).await;
-                }
-            }
-            Effect::StartShell { pane } => {
-                let (cols, rows) = terminal::size();
-                let request = Request::StartSession {
-                    alias: None,
-                    program: None,
-                    args: Vec::new(),
-                    cwd: app.workspace.clone(),
-                    cols,
-                    rows,
-                };
-                if let Response::Session { session } = conn.call(request).await.map_err(io)?
-                    && let Ok(id) = SessionId::parse(&session.id)
-                {
-                    app.assign(pane, id, session.alias.clone(), cols, rows);
-                    open_view(
-                        app,
-                        paths,
-                        (&session.id, &session.alias),
-                        (cols, rows),
-                        events,
-                        writers,
-                    )
-                    .await;
-                    save(app, conn).await.map_err(io)?;
-                }
-            }
-            Effect::Terminate { session } => {
-                conn.call(Request::Terminate {
-                    target: session.to_string(),
-                })
-                .await
-                .map_err(io)?;
-            }
-            Effect::SaveLayout => save(app, conn).await.map_err(io)?,
-            Effect::Attach { session, alias } => {
-                let (cols, rows) = terminal::size();
-                let size = app
-                    .view_size(&session, Rect::new(0, 0, cols, rows))
-                    .unwrap_or((cols, rows));
-                let id = session.to_string();
-                open_view(app, paths, (&id, &alias), size, events, writers).await;
-            }
-            Effect::Paste { session } => {
-                let text = tokio::task::spawn_blocking(clipboard::paste).await;
-                if let Ok(Ok(text)) = text
-                    && !text.is_empty()
-                {
-                    let bytes = app.paste(&session, &text);
-                    if let Some(writer) = writers.get_mut(&session) {
-                        let _ = writer.send_input(&bytes).await;
+/// Why the service did not do what was asked, for the person who asked.
+fn refusal(reply: &Response, texts: &Messages) -> Option<String> {
+    match reply {
+        Response::Error { code } => Some(match code.as_str() {
+            // The running service is from before this request existed.
+            "invalid_request" => texts.get("error.older_service"),
+            "workspace_in_use" => texts.get("tui.workspace_in_use"),
+            _ => texts.fmt("error.unexpected", &[("detail", code)]),
+        }),
+        Response::NotFound => Some(texts.get("tui.not_found")),
+        _ => None,
+    }
+}
+
+/// An open view on a session: where its input goes and the task that reads its output.
+struct View {
+    writer: AttachWriter,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+/// The interface's side of the local service.
+struct Service<'a> {
+    conn: Connection,
+    paths: &'a StatePaths,
+    events: Events,
+    views: HashMap<SessionId, View>,
+}
+
+impl Service<'_> {
+    /// Sends a request a person asked for. A refusal is shown in a window and gives `None`:
+    /// the interface stays open (W-13).
+    async fn ask(&mut self, app: &mut App, request: Request) -> std::io::Result<Option<Response>> {
+        let reply = self.conn.call(request).await;
+        let reply = reply.map_err(|e| std::io::Error::other(e.to_string()))?;
+        if let Some(reason) = refusal(&reply, &app.texts) {
+            app.tell(reason);
+            return Ok(None);
+        }
+        Ok(Some(reply))
+    }
+
+    async fn save(&mut self, app: &App) -> std::io::Result<()> {
+        let request = Request::SaveLayout {
+            path: app.workspace.clone(),
+            layout: app.layout.clone(),
+        };
+        let reply = self.conn.call(request).await;
+        reply
+            .map(|_| ())
+            .map_err(|e| std::io::Error::other(e.to_string()))
+    }
+
+    /// Attaches a view to a session and feeds its events into the interface.
+    async fn open_view(
+        &mut self,
+        app: &mut App,
+        (session, alias): (&str, &str),
+        (cols, rows): (u16, u16),
+    ) {
+        let Ok(id) = SessionId::parse(session) else {
+            return;
+        };
+        if !app.sessions.contains_key(&id) {
+            app.add_session(id.clone(), alias.to_owned(), cols, rows);
+        }
+        let Ok(conn) = ipc::connect(self.paths).await else {
+            return;
+        };
+        let Ok(attached) = conn.attach(session, cols, rows).await else {
+            return;
+        };
+        let (_, mut reader, writer) = attached.into_split();
+        let events = self.events.clone();
+        let from = id.clone();
+        let reader = tokio::spawn(async move {
+            loop {
+                match reader.next_event().await {
+                    Ok(event) => {
+                        let last = matches!(event, AttachEvent::Ended { .. });
+                        if events.send((from.clone(), Some(event))).await.is_err() || last {
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        let _ = events.send((from, None)).await;
+                        return;
                     }
                 }
             }
-            Effect::Copy { text } => {
-                // Not awaited: starting the copier takes a moment, and the interface keeps
-                // drawing and reading clicks meanwhile. A failed copy only loses that copy.
-                drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
-            }
-            Effect::Quit => return Ok(true),
+        });
+        self.views.insert(id, View { writer, reader });
+    }
+
+    /// Opens a view on each session at the size of its pane, so the snapshot it gets replays
+    /// without gaps.
+    async fn attach_all(&mut self, app: &mut App, sessions: &[SessionView]) {
+        let (cols, rows) = terminal::size();
+        let whole = Rect::new(0, 0, cols, rows);
+        for session in sessions {
+            let size = SessionId::parse(&session.id)
+                .ok()
+                .and_then(|id| app.view_size(&id, whole))
+                .unwrap_or((cols, rows));
+            self.open_view(app, (&session.id, &session.alias), size)
+                .await;
         }
     }
-    Ok(false)
+
+    /// Leaves the open workspace without saving it and shows the one at `path`.
+    async fn show(&mut self, app: &mut App, path: PathBuf) -> std::io::Result<()> {
+        let (cols, rows) = terminal::size();
+        let request = Request::OpenWorkspace { path, cols, rows };
+        let Some(Response::Workspace {
+            path,
+            layout,
+            sessions,
+        }) = self.ask(app, request).await?
+        else {
+            return Ok(());
+        };
+        for (_, view) in self.views.drain() {
+            view.reader.abort();
+            // Waited for, so nothing of the old view arrives after the new one opens.
+            let _ = view.reader.await;
+        }
+        app.switch(path, layout);
+        self.attach_all(app, &sessions).await;
+        self.refresh(app).await;
+        // Makes it the most recent one, which a plain `weavr` opens (W-1).
+        self.save(app).await
+    }
+
+    /// Brings the lists up to date: workspaces, sessions started or ended elsewhere (listed as
+    /// background, so nothing running is out of sight) and the inbox.
+    async fn refresh(&mut self, app: &mut App) {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        if let Ok(Response::Sessions { sessions }) = self.conn.call(Request::ListSessions).await {
+            let here = weavr_session::workspace_key(&app.workspace);
+            let mut running = Vec::new();
+            for session in sessions {
+                if session.state != SessionState::Running {
+                    continue;
+                }
+                let key = weavr_session::workspace_key(&session.workspace);
+                if key == here
+                    && let Ok(id) = SessionId::parse(&session.id)
+                {
+                    running.push((id, session.alias));
+                }
+                *counts.entry(key).or_default() += 1;
+            }
+            app.sync_unattached(running);
+        }
+        let reply = self.conn.call(Request::ListWorkspaces).await;
+        if let Ok(Response::Workspaces { workspaces }) = reply {
+            app.set_workspaces(
+                workspaces
+                    .into_iter()
+                    .map(|w| Workspace {
+                        running: counts
+                            .get(&weavr_session::workspace_key(&w.path))
+                            .copied()
+                            .unwrap_or(0),
+                        path: w.path,
+                        title: w.title,
+                    })
+                    .collect(),
+            );
+        }
+        // Teammates' questions and drafts waiting for the owner.
+        if let Ok(Response::Json { value }) = self.conn.call(Request::Inbox).await {
+            app.inbox_waiting = value.as_array().map_or(0, |items| {
+                items
+                    .iter()
+                    .filter(|i| matches!(i["status"].as_str(), Some("delivered" | "draft")))
+                    .count()
+            });
+        }
+    }
+
+    async fn send(&mut self, session: &SessionId, bytes: &[u8]) {
+        if let Some(view) = self.views.get_mut(session) {
+            let _ = view.writer.send_input(bytes).await;
+        }
+    }
+
+    /// Carries out the interface's effects; returns `true` when it should close.
+    async fn apply(&mut self, app: &mut App, effects: Vec<Effect>) -> std::io::Result<bool> {
+        for effect in effects {
+            match effect {
+                Effect::Input { session, bytes } => self.send(&session, &bytes).await,
+                Effect::Resize {
+                    session,
+                    cols,
+                    rows,
+                } => {
+                    if let Some(view) = self.views.get_mut(&session) {
+                        let _ = view.writer.resize(cols, rows).await;
+                    }
+                }
+                Effect::StartShell { pane } => {
+                    let (cols, rows) = terminal::size();
+                    let request = Request::StartSession {
+                        alias: None,
+                        program: None,
+                        args: Vec::new(),
+                        cwd: app.workspace.clone(),
+                        cols,
+                        rows,
+                    };
+                    if let Some(Response::Session { session }) = self.ask(app, request).await?
+                        && let Ok(id) = SessionId::parse(&session.id)
+                    {
+                        app.assign(pane, id, session.alias.clone(), cols, rows);
+                        self.open_view(app, (&session.id, &session.alias), (cols, rows))
+                            .await;
+                        self.save(app).await?;
+                    }
+                }
+                Effect::Terminate { session } => {
+                    let target = session.to_string();
+                    self.ask(app, Request::Terminate { target }).await?;
+                }
+                Effect::RenameSession { session, alias } => {
+                    let target = session.to_string();
+                    let request = Request::Rename { target, alias };
+                    if self.ask(app, request).await?.is_some() {
+                        self.refresh(app).await;
+                    }
+                }
+                Effect::SaveLayout => self.save(app).await?,
+                Effect::Attach { session, alias } => {
+                    let (cols, rows) = terminal::size();
+                    let size = app
+                        .view_size(&session, Rect::new(0, 0, cols, rows))
+                        .unwrap_or((cols, rows));
+                    self.open_view(app, (&session.to_string(), &alias), size)
+                        .await;
+                }
+                Effect::OpenWorkspace { path } => {
+                    self.save(app).await?;
+                    self.show(app, path).await?;
+                }
+                Effect::OpenFolder { text } => {
+                    let home = crate::agents::home();
+                    match typed_folder(&text, &app.workspace, home.as_deref()) {
+                        None => app.input_error(app.texts.get("tui.folder_missing")),
+                        Some(path) => {
+                            app.overlay = None;
+                            if !app.is_open(&path) {
+                                self.save(app).await?;
+                                self.show(app, path).await?;
+                            }
+                        }
+                    }
+                }
+                Effect::RenameWorkspace { path, title } => {
+                    let open = app.is_open(&path);
+                    let request = Request::RenameWorkspace {
+                        path,
+                        title: title.clone(),
+                    };
+                    if self.ask(app, request).await?.is_some() {
+                        if open {
+                            app.layout.title = (!title.is_empty()).then_some(title);
+                        }
+                        self.refresh(app).await;
+                    }
+                }
+                Effect::ForgetWorkspace { path } => {
+                    let open = app.is_open(&path);
+                    if self
+                        .ask(app, Request::ForgetWorkspace { path })
+                        .await?
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    let next = app.workspaces().iter().find(|w| !app.is_open(&w.path));
+                    match next.map(|w| w.path.clone()).filter(|_| open) {
+                        Some(next) => self.show(app, next).await?,
+                        None => self.refresh(app).await,
+                    }
+                }
+                Effect::Paste { session } => {
+                    let text = tokio::task::spawn_blocking(clipboard::paste).await;
+                    if let Ok(Ok(text)) = text
+                        && !text.is_empty()
+                    {
+                        let bytes = app.paste(&session, &text);
+                        self.send(&session, &bytes).await;
+                    }
+                }
+                Effect::Copy { text } => {
+                    // Not awaited: starting the copier takes a moment, and the interface keeps
+                    // drawing and reading clicks meanwhile. A failed copy only loses that copy.
+                    drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
+                }
+                Effect::Quit => return Ok(true),
+            }
+        }
+        Ok(false)
+    }
 }
 
-async fn save(app: &App, conn: &mut Connection) -> Result<(), ipc::ConnectError> {
-    let path: &Path = &app.workspace;
-    conn.call(Request::SaveLayout {
-        path: path.to_path_buf(),
-        layout: app.layout.clone(),
-    })
-    .await
-    .map(|_| ())
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn a_service_too_old_for_a_request_is_named_as_the_reason() {
+        let texts = Messages::for_language("en");
+        let code = "invalid_request".to_owned();
+        let said = refusal(&Response::Error { code }, &texts).unwrap();
+        assert!(said.contains("weavr daemon stop"), "{said}");
+        assert_eq!(refusal(&Response::Saved, &texts), None);
+    }
+
+    #[test]
+    fn a_typed_folder_may_be_quoted_relative_or_under_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("bir iki");
+        std::fs::create_dir_all(base.join("alt")).unwrap();
+        let typed = |text: &str| typed_folder(text, &base, Some(dir.path()));
+        assert_eq!(typed("alt"), Some(base.join("alt")));
+        assert_eq!(typed("~/bir iki"), Some(base.clone()));
+        assert_eq!(
+            typed(&format!(" \"{}\" ", base.display())),
+            Some(base.clone())
+        );
+        assert_eq!(typed("yok"), None);
+        assert_eq!(typed(" "), None);
+    }
 }

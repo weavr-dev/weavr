@@ -1,16 +1,17 @@
-//! Draws the terminal interface (§4): workspace and tabs on the left, panes in the middle,
-//! a status bar at the bottom.
+//! Draws the terminal interface (§4): workspaces on the left, the open one's tabs above its
+//! panes, a status bar at the bottom.
 
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Text};
-use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use weavr_session::pane_rects;
 
-use super::app::{App, Notice, SIDEBAR_WIDTH, model_rect, panes_area, view_rect};
-use super::hits;
+use super::app::{App, Notice, model_rect, panes_area, view_rect};
+use super::hits::{self, Target, clip};
 use super::pane_widget::draw_screen;
+use super::theme::Theme;
 use crate::messages::Messages;
 
 /// Widest the shortcut list gets, border included.
@@ -19,13 +20,13 @@ const HELP_WIDTH: u16 = 64;
 const HELP_KEYS: [&str; 19] = [
     "tui.help.detach",
     "tui.help.split_side",
-    "tui.help.split_stacked",
     "tui.help.focus",
     "tui.help.grow",
     "tui.help.new_tab",
     "tui.help.switch_tab",
     "tui.help.close",
-    "tui.help.terminate",
+    "tui.help.workspaces",
+    "tui.help.menu",
     "tui.help.prefix",
     "",
     "tui.help.mouse_click",
@@ -38,28 +39,20 @@ const HELP_KEYS: [&str; 19] = [
     "tui.help.close_help",
 ];
 
-pub fn render(app: &App, frame: &mut Frame<'_>, messages: &Messages) {
+pub fn render(app: &App, frame: &mut Frame<'_>) {
+    let messages = &app.texts;
     let area = frame.area();
     if area.height < 3 {
         return;
     }
     let banner = !app.lost.is_empty();
     let panes = panes_area(area, banner);
-    if panes.x > area.x {
-        render_sidebar(
-            app,
-            frame,
-            Rect {
-                width: SIDEBAR_WIDTH,
-                height: area.height - 1,
-                ..area
-            },
-        );
-    }
+    render_sidebar(app, frame, area);
+    render_tabs(app, frame, area);
     if banner {
         let text = messages.fmt("tui.banner_lost", &[("aliases", &app.lost.join(", "))]);
         frame.render_widget(
-            Paragraph::new(text).style(Style::default().fg(Color::Yellow)),
+            Paragraph::new(text).style(app.theme.warning()),
             Rect {
                 y: area.y,
                 height: 1,
@@ -79,47 +72,85 @@ pub fn render(app: &App, frame: &mut Frame<'_>, messages: &Messages) {
         messages,
     );
     if app.help {
-        render_help(frame, area, messages);
+        render_help(frame, area, messages, &app.theme);
+    }
+    if let Some(overlay) = &app.overlay {
+        overlay.render(frame, area, &app.theme);
     }
 }
 
+/// The workspaces, then the running sessions no pane shows.
 fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
-    let name = app.workspace.file_name().map_or_else(
-        || app.workspace.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let mut lines: Vec<Line<'_>> = (0..app.layout.tabs.len())
-        .map(|i| {
-            let style = if i == app.layout.active_tab {
-                Style::default().add_modifier(Modifier::REVERSED)
-            } else {
-                Style::default()
-            };
-            Line::styled(format!(" {}", app.tab_label(i)), style)
-        })
-        .collect();
-    // The new-tab button sits right under the tabs (F-4); hits::sidebar_targets finds it there.
-    lines.push(Line::styled(
-        app.labels.new_tab.clone(),
-        Style::default().fg(Color::Cyan),
-    ));
-    // Running sessions no pane shows; a click brings one back (hits::sidebar_targets).
-    let hidden = app.hidden_sessions();
-    if !hidden.is_empty() {
-        lines.push(Line::styled(
-            app.labels.background.clone(),
-            Style::default().fg(Color::DarkGray),
-        ));
-        for id in hidden {
-            if let Some(alias) = app.alias_of(&id) {
-                lines.push(Line::from(format!(" · {alias}")));
-            }
-        }
-    }
+    let Some(sidebar) = app.sidebar_area(area) else {
+        return;
+    };
+    let title = clip(&app.labels.workspaces, sidebar.width.saturating_sub(4));
     frame.render_widget(
-        Paragraph::new(Text::from(lines)).block(Block::bordered().title(name)),
-        area,
+        Block::bordered()
+            .title(format!(" {title} "))
+            .border_style(app.theme.muted()),
+        sidebar,
     );
+    let hidden = app.hidden_sessions();
+    for (rect, target) in app.sidebar_rows(area) {
+        let line = match target {
+            Some(Target::Workspace(index)) => {
+                let open = index == app.open_workspace();
+                let count = match app.workspace_running(index) {
+                    0 => String::new(),
+                    n => format!(" {n}"),
+                };
+                let room = rect.width.saturating_sub(2 + hits::width(&count));
+                let name = clip(&app.workspace_name(index), room);
+                let gap = usize::from(room.saturating_sub(hits::width(&name)));
+                let mark = if open { '▸' } else { ' ' };
+                let line = Line::from(format!("{mark} {name}{}{count}", " ".repeat(gap)));
+                if open {
+                    line.style(app.theme.accent().add_modifier(Modifier::BOLD))
+                } else {
+                    line
+                }
+            }
+            Some(Target::NewWorkspace) => {
+                Line::styled(app.labels.new_workspace.as_str(), app.theme.accent())
+            }
+            Some(Target::AllWorkspaces) => {
+                Line::styled(app.labels.all_workspaces.as_str(), app.theme.muted())
+            }
+            Some(Target::Hidden(index)) => {
+                let alias = hidden.get(index).and_then(|id| app.alias_of(id));
+                let room = rect.width.saturating_sub(3);
+                Line::from(format!(" · {}", clip(alias.unwrap_or_default(), room)))
+            }
+            _ => Line::styled(app.labels.background.as_str(), app.theme.muted()),
+        };
+        frame.render_widget(Paragraph::new(line), rect);
+    }
+}
+
+/// The open workspace's tabs, above its panes (W-3).
+fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
+    for (rect, target) in app.tab_bar(area) {
+        let line = match target {
+            Target::Tab(index) => {
+                let label = clip(&app.tab_label(index), rect.width.saturating_sub(2));
+                let line = Line::from(format!(" {label} "));
+                if index == app.layout.active_tab {
+                    line.style(
+                        app.theme
+                            .accent()
+                            .add_modifier(Modifier::REVERSED | Modifier::BOLD),
+                    )
+                } else {
+                    line
+                }
+            }
+            Target::EarlierTab => Line::styled("‹", app.theme.accent()),
+            Target::LaterTab => Line::styled("›", app.theme.accent()),
+            _ => Line::styled(app.labels.new_tab.as_str(), app.theme.accent()),
+        };
+        frame.render_widget(Paragraph::new(line), rect);
+    }
 }
 
 fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
@@ -155,12 +186,16 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             },
             None => " — ".to_owned(),
         };
-        let border = if focused {
-            Style::default().fg(Color::Cyan)
+        // The focused pane is told apart by its thick border too, not by colour alone.
+        let (border, kind) = if focused {
+            (app.theme.accent(), BorderType::Thick)
         } else {
-            Style::default().fg(Color::DarkGray)
+            (app.theme.muted(), BorderType::Plain)
         };
-        let block = Block::bordered().title(title).border_style(border);
+        let block = Block::bordered()
+            .title(title)
+            .border_type(kind)
+            .border_style(border);
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
         for (button, target) in hits::pane_buttons(rect, pane, &app.labels) {
@@ -181,7 +216,7 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
                 {
                     highlight(selection, inner, frame);
                 }
-                if focused && s.ended.is_none() {
+                if focused && s.ended.is_none() && app.overlay.is_none() {
                     let (row, col) = s.parser.screen().cursor_position();
                     if row < inner.height && col < inner.width {
                         frame.set_cursor_position(Position::new(inner.x + col, inner.y + row));
@@ -197,18 +232,10 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
 }
 
 fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
-    let text = match (
-        app.confirm_terminate
-            .as_ref()
-            .and_then(|id| app.sessions.get(id)),
-        &app.notice,
-    ) {
-        (Some(s), _) => messages.fmt("tui.confirm_terminate", &[("alias", &s.alias)]),
-        (None, _) if app.prefix_armed() => messages.get("tui.prefix_armed"),
-        (None, Some(Notice::Copied(count))) => {
-            messages.fmt("tui.copied", &[("count", &count.to_string())])
-        }
-        (None, None) => messages.fmt(
+    let text = match &app.notice {
+        _ if app.prefix_armed() => messages.get("tui.prefix_armed"),
+        Some(Notice::Copied(count)) => messages.fmt("tui.copied", &[("count", &count.to_string())]),
+        None => messages.fmt(
             if app.inbox_waiting > 0 {
                 "tui.status_inbox"
             } else {
@@ -221,7 +248,7 @@ fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messag
             ],
         ),
     };
-    let style = Style::default().add_modifier(Modifier::REVERSED);
+    let style = app.theme.bar();
     frame.render_widget(Paragraph::new(text).style(style), area);
     // Buttons are placed against the whole terminal, whose last row this bar is.
     let whole = Rect {
@@ -262,7 +289,7 @@ fn highlight(selection: &super::app::Selection, inner: Rect, frame: &mut Frame<'
     }
 }
 
-fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
+fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages, theme: &Theme) {
     let lines: Vec<Line<'_>> = HELP_KEYS
         .iter()
         .map(|key| {
@@ -276,7 +303,6 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
     let width = area.width.saturating_sub(4).min(HELP_WIDTH);
     let height = area
         .height
-        .saturating_sub(2)
         .min(u16::try_from(lines.len()).unwrap_or(u16::MAX) + 2);
     let rect = Rect {
         x: area.x + (area.width - width) / 2,
@@ -286,8 +312,11 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
     };
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        Paragraph::new(Text::from(lines))
-            .block(Block::bordered().title(messages.get("tui.help_title"))),
+        Paragraph::new(Text::from(lines)).block(
+            Block::bordered()
+                .title(format!(" {} ", messages.get("tui.help_title")))
+                .border_style(theme.accent()),
+        ),
         rect,
     );
 }
@@ -308,9 +337,8 @@ mod tests {
     }
 
     fn screen_text(app: &App) -> String {
-        let messages = Messages::for_language("en");
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        terminal.draw(|f| render(app, f, &messages)).unwrap();
+        terminal.draw(|f| render(app, f)).unwrap();
         let buf = terminal.backend().buffer().clone();
         let mut out = String::new();
         for y in 0..buf.area.height {
@@ -430,32 +458,30 @@ mod tests {
         for key in [
             "Ctrl+B d",
             "Ctrl+B %",
-            "Ctrl+B \"",
+            "/ \"   split",
             "Ctrl+B c",
             "Ctrl+B x",
-            "Ctrl+B X",
+            "/ X   close",
+            "Ctrl+B w",
+            "Ctrl+B m",
         ] {
             assert!(text.contains(key), "missing {key}:\n{text}");
         }
     }
 
     #[test]
-    fn terminate_confirmation_is_shown_in_the_status_bar() {
+    fn terminate_confirmation_is_shown_over_the_panes() {
         let mut app = one_session_app();
-        app.confirm_terminate = Some(sid('a'));
-        assert!(
-            screen_text(&app)
-                .lines()
-                .last()
-                .unwrap()
-                .contains("Terminate api?")
-        );
+        app.on_keys(b"\x02X", WHOLE);
+        let text = screen_text(&app);
+        assert!(text.contains("Terminate api?"), "{text}");
+        assert!(text.contains("Keep it running"), "{text}");
     }
 
     // --- mouse (session-3) ---
 
     use super::super::app::Notice;
-    use super::super::hits::{Labels, pane_buttons, status_button_rects};
+    use super::super::hits::{pane_buttons, status_button_rects};
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
 
     const WHOLE: Rect = Rect {
@@ -466,9 +492,8 @@ mod tests {
     };
 
     fn buffer(app: &App) -> ratatui::buffer::Buffer {
-        let messages = Messages::for_language("en");
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        terminal.draw(|f| render(app, f, &messages)).unwrap();
+        terminal.draw(|f| render(app, f)).unwrap();
         terminal.backend().buffer().clone()
     }
 
@@ -478,15 +503,9 @@ mod tests {
             .collect()
     }
 
-    fn labeled_app() -> App {
-        let mut app = one_session_app();
-        app.labels = Labels::from_messages(&Messages::for_language("en"));
-        app
-    }
-
     #[test]
     fn buttons_are_drawn_where_clicks_find_them() {
-        let app = labeled_app();
+        let app = one_session_app();
         let buf = buffer(&app);
         let pane = app.focused_pane().unwrap();
         let rect = view_rect(
@@ -507,16 +526,40 @@ mod tests {
     }
 
     #[test]
-    fn tab_list_shows_numbers_with_session_names_and_a_new_tab_button() {
-        let text = screen_text(&labeled_app());
-        let sidebar: Vec<&str> = text.lines().map(|l| l.get(..20).unwrap_or(l)).collect();
-        assert!(sidebar[1].contains("1 api"), "{text}");
-        assert!(sidebar[2].contains("[+ New tab]"), "{text}");
+    fn workspaces_are_on_the_left_and_tabs_above_the_panes() {
+        let mut app = one_session_app();
+        app.set_workspaces(vec![super::super::app::Workspace {
+            path: r"C:\proje\sunucu".into(),
+            title: None,
+            running: 3,
+        }]);
+        let text = screen_text(&app);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains(" 1 api ") && lines[0].contains("[+ New tab]"));
+        assert!(lines[0].contains("Workspaces"), "{text}");
+        let left = |i: usize| lines[i].chars().take(22).collect::<String>();
+        let find = |name: &str| (0..24).map(left).find(|l| l.contains(name)).unwrap();
+        assert!(find("ön-yüz").contains("▸") && find("ön-yüz").contains(" 1"));
+        assert!(!find("sunucu").contains("▸") && find("sunucu").contains(" 3"));
+        assert!(!find("[+ Workspace]").is_empty());
+    }
+
+    #[test]
+    fn a_menu_is_drawn_where_clicks_find_its_items() {
+        let mut app = one_session_app();
+        app.on_keys(b"\x02m", WHOLE);
+        let buf = buffer(&app);
+        let Some(super::super::overlay::Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no menu")
+        };
+        for (rect, index) in panel.rects(WHOLE).items {
+            assert!(text_at(&buf, rect).contains(&panel.items[index].label));
+        }
     }
 
     #[test]
     fn selection_is_highlighted_inside_its_pane_only() {
-        let mut app = labeled_app();
+        let mut app = one_session_app();
         app.fit_sessions(WHOLE);
         app.on_output(&sid('a'), b"secilecek metin");
         let at = |kind, col, row| MouseEvent {
@@ -525,16 +568,16 @@ mod tests {
             row,
             mods: 0,
         };
-        app.on_mouse(at(MouseKind::Press(MouseButton::Left), 23, 1), WHOLE);
-        app.on_mouse(at(MouseKind::Release(MouseButton::Left), 30, 1), WHOLE);
+        app.on_mouse(at(MouseKind::Press(MouseButton::Left), 23, 2), WHOLE);
+        app.on_mouse(at(MouseKind::Release(MouseButton::Left), 30, 2), WHOLE);
         let buf = buffer(&app);
         let reversed = |x: u16, y: u16| buf[(x, y)].modifier.contains(Modifier::REVERSED);
         assert!(
-            (23..=30).all(|x| reversed(x, 1)),
+            (23..=30).all(|x| reversed(x, 2)),
             "the selected cells are highlighted"
         );
         assert!(
-            !reversed(31, 1) && !reversed(10, 1),
+            !reversed(31, 2) && !reversed(10, 2),
             "nothing outside the selection is"
         );
         assert!(matches!(app.notice, Some(Notice::Copied(8))));
@@ -549,7 +592,7 @@ mod tests {
 
     #[test]
     fn a_scrolled_pane_says_it_shows_history() {
-        let mut app = labeled_app();
+        let mut app = one_session_app();
         app.fit_sessions(WHOLE);
         let lines: String = (0..60).map(|i| format!("satir {i}\r\n")).collect();
         app.on_output(&sid('a'), lines.as_bytes());
@@ -565,20 +608,20 @@ mod tests {
         let text = screen_text(&app);
         assert!(text.contains("history: 3 lines up"), "{text}");
         assert!(
-            text.contains("satir 37"),
+            text.contains("satir 38"),
             "the pane shows older lines:\n{text}"
         );
     }
 
     #[test]
     fn help_lists_the_mouse_too() {
-        let mut app = labeled_app();
+        let mut app = one_session_app();
         app.help = true;
         let text = screen_text(&app);
         for line in [
             "Drag a border",
             "Double click",
-            "Right click pastes",
+            "Right click opens a menu",
             "Shift+drag",
         ] {
             assert!(text.contains(line), "missing {line}:\n{text}");
@@ -587,7 +630,7 @@ mod tests {
 
     #[test]
     fn status_bar_says_when_ctrl_b_waits_for_a_command() {
-        let mut app = labeled_app();
+        let mut app = one_session_app();
         app.on_keys(b"\x02", WHOLE);
         let text = screen_text(&app);
         assert!(
@@ -601,7 +644,7 @@ mod tests {
 
     #[test]
     fn background_sessions_are_listed_in_the_sidebar() {
-        let mut app = labeled_app();
+        let mut app = one_session_app();
         let pane = app.focused_pane().unwrap();
         let other = app.layout.split(pane, SplitDir::SideBySide).unwrap();
         app.layout.tabs[0].focus = pane;
@@ -609,8 +652,8 @@ mod tests {
         assert_eq!(app.focused_pane(), Some(other));
         let text = screen_text(&app);
         let sidebar: Vec<String> = text.lines().map(|l| l.chars().take(21).collect()).collect();
-        assert!(sidebar[3].contains("Background"), "{text}");
-        assert!(sidebar[4].contains("api"), "{text}");
+        let heading = sidebar.iter().position(|l| l.contains("Background"));
+        assert!(sidebar[heading.unwrap() + 1].contains("api"), "{text}");
     }
 
     #[test]

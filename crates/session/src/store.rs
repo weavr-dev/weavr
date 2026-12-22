@@ -252,6 +252,13 @@ impl Store {
         .transpose()
     }
 
+    /// Forgets a workspace; nothing happens if it is not stored.
+    pub fn delete_workspace(&self, key: &str) -> Result<(), StoreError> {
+        self.conn()
+            .execute("DELETE FROM workspaces WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
     /// Stored workspaces with the time they last changed, most recent first.
     pub fn list_workspaces(&self) -> Result<Vec<(PathBuf, i64)>, StoreError> {
         let conn = self.conn();

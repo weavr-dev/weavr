@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 const EN: &str = include_str!("../messages/en.json");
 const TR: &str = include_str!("../messages/tr.json");
 
+#[derive(Debug, Clone)]
 pub struct Messages {
     map: BTreeMap<String, String>,
 }

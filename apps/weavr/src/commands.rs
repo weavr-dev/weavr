@@ -1,6 +1,7 @@
 //! Command dispatch, prompts and exit codes (`30` CLI rules 4–6).
 
 use std::io::{BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use weavr_session::SessionState;
@@ -45,9 +46,9 @@ pub(crate) type Outcome = Result<(), Failure>;
 /// none runs; callers other than `main` must pass the real binary, never a test runner.
 pub fn run(cli: Cli, program: &std::path::Path) -> ExitCode {
     let messages = Messages::load();
-    if let Command::Daemon {
+    if let Some(Command::Daemon {
         action: DaemonAction::Run,
-    } = cli.command
+    }) = cli.command
     {
         return match StatePaths::resolve()
             .map_err(anyhow::Error::from)
@@ -56,6 +57,11 @@ pub fn run(cli: Cli, program: &std::path::Path) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::from(EXIT_UNEXPECTED),
         };
+    }
+    // A script that runs `weavr` alone gets the help, as before; a person gets the interface.
+    if cli.command.is_none() && !(interactive() && std::io::stdout().is_terminal()) {
+        eprintln!("{}", <Cli as clap::CommandFactory>::command().render_help());
+        return ExitCode::from(EXIT_USAGE);
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -143,8 +149,41 @@ fn print_lost_notice(conn: &Connection, m: &Messages) {
     }
 }
 
-async fn execute(command: Command, m: &Messages, program: &std::path::Path) -> Outcome {
+/// The folder a plain `weavr` opens: the current one, unless that is the home folder, where a
+/// new terminal starts; there it is the workspace used last (W-1).
+fn start_folder(current: PathBuf, home: Option<&Path>, last: Option<PathBuf>) -> PathBuf {
+    let key = weavr_session::workspace_key;
+    match last {
+        Some(last) if home.is_some_and(|h| key(h) == key(&current)) => last,
+        _ => current,
+    }
+}
+
+/// `weavr` without a command.
+async fn open_interface(paths: &StatePaths, m: &Messages, program: &Path) -> Outcome {
+    if std::env::var_os(weavr_session::SESSION_MARKER_ENV).is_some_and(|v| !v.is_empty()) {
+        return Err(failure(EXIT_USAGE, m.get("error.nested")));
+    }
+    let mut conn = client::connect_or_start(paths, program)
+        .await
+        .map_err(|e| connect_failure(m, paths, e))?;
+    let current = std::env::current_dir().map_err(|e| unexpected(m, e))?;
+    let last = match call(&mut conn, m, Request::ListWorkspaces).await? {
+        // Most recent first; a folder deleted since is passed over.
+        Response::Workspaces { workspaces } => {
+            workspaces.into_iter().map(|w| w.path).find(|p| p.is_dir())
+        }
+        _ => None,
+    };
+    let folder = start_folder(current, agents::home().as_deref(), last);
+    crate::tui::run(conn, paths, m, Some(folder)).await
+}
+
+async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outcome {
     let paths = StatePaths::resolve().map_err(|e| unexpected(m, e))?;
+    let Some(command) = command else {
+        return open_interface(&paths, m, program).await;
+    };
     if let Command::Daemon {
         action: DaemonAction::Stop { yes },
     } = command
@@ -1156,5 +1195,20 @@ mod safety_tests {
     fn server_text_loses_control_characters_before_printing() {
         assert_eq!(printable("AB\u{1b}[31mCD\u{7}\r\n"), "AB[31mCD");
         assert_eq!(printable("çğü İ 1234-ABCD"), "çğü İ 1234-ABCD");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_weavr_opens_this_folder_or_the_last_one_from_home() {
+        let home = Path::new("/home/ornek");
+        let last = || Some(PathBuf::from("/isler/web"));
+        let open = |at: &str, last| start_folder(at.into(), Some(home), last);
+        assert_eq!(open("/isler/api", last()), PathBuf::from("/isler/api"));
+        assert_eq!(open("/home/ornek", last()), PathBuf::from("/isler/web"));
+        assert_eq!(open("/home/ornek", None), PathBuf::from("/home/ornek"));
     }
 }

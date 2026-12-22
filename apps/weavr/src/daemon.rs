@@ -575,6 +575,7 @@ impl Handler for DaemonHandler {
                                 layout.as_ref().map_or(0, |l| self.sessions_in(l).len());
                             WorkspaceView {
                                 path,
+                                title: layout.and_then(|l| l.title),
                                 tabs,
                                 sessions_running,
                                 updated_at_ms,
@@ -584,6 +585,24 @@ impl Handler for DaemonHandler {
                 },
                 Err(e) => Response::Error {
                     code: format!("list_workspaces_failed: {e}"),
+                },
+            },
+            Request::RenameWorkspace { path, title } => {
+                match self.registry.rename_workspace(&path, &title) {
+                    Ok(true) => Response::Saved,
+                    Ok(false) => Response::NotFound,
+                    Err(e) => Response::Error {
+                        code: format!("rename_workspace_failed: {e}"),
+                    },
+                }
+            }
+            Request::ForgetWorkspace { path } => match self.registry.forget_workspace(&path) {
+                Ok(0) => Response::Saved,
+                Ok(_) => Response::Error {
+                    code: "workspace_in_use".into(),
+                },
+                Err(e) => Response::Error {
+                    code: format!("forget_workspace_failed: {e}"),
                 },
             },
             Request::SaveLayout { path, layout } => match self.registry.save_layout(&path, &layout)

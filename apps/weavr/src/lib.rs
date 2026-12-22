@@ -27,10 +27,11 @@ use clap::{Parser, Subcommand};
 
 /// Top-level command line of `weavr`.
 #[derive(Debug, Parser)]
-#[command(name = "weavr", version, about, arg_required_else_help = true)]
+#[command(name = "weavr", version, about)]
+#[command(after_help = "Without a command, weavr opens its interface in this folder.")]
 pub struct Cli {
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
