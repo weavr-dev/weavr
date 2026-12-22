@@ -92,10 +92,13 @@ pub enum Request {
     /// Gives a teammate capabilities on one of this computer's sessions (`policy-1`). Refused
     /// when it comes from inside a session (OQ-19).
     Grant {
-        grantee: String,
-        target: String,
-        capabilities: Vec<String>,
-        duration_secs: i64,
+        /// Login; `None`: everyone on the team.
+        grantee: Option<String>,
+        what: ShareWhat,
+        capabilities: Vec<weavr_policy::Capability>,
+        /// `None`: no end.
+        duration_secs: Option<i64>,
+        mode: weavr_policy::ApprovalMode,
         team: Option<String>,
     },
     /// Takes a grant back, or one capability of it.
@@ -226,6 +229,18 @@ pub enum Response {
     Json {
         value: serde_json::Value,
     },
+}
+
+/// What a grant is asked for (`policy-2` P-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareWhat {
+    /// A running session, by name or id.
+    Session(String),
+    /// Every session in the workspace's folder.
+    Workspace(PathBuf),
+    /// Every session on this computer.
+    Device,
 }
 
 /// A stored workspace as listed to users and scripts.

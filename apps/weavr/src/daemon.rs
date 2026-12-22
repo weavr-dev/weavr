@@ -12,7 +12,7 @@ use weavr_session::{
 };
 use weavr_session::{Layout, PaneNode, SessionId};
 
-use crate::ipc::{self, Caller, Handler, Request, Response, SessionView, WorkspaceView};
+use crate::ipc::{self, Caller, Handler, Request, Response, SessionView, ShareWhat, WorkspaceView};
 use crate::paths::StatePaths;
 
 /// Runs the service until `weavr daemon stop`. Returns at once if another instance holds the lock (K-2).
@@ -88,12 +88,14 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
             runtime.clone(),
             Arc::clone(&link),
         ));
-        let handler = Arc::new(DaemonHandler {
+        let handler = Arc::new_cyclic(|me| DaemonHandler {
             registry,
             shutdown: Arc::clone(&shutdown),
             link: Arc::clone(&link),
             conversations,
             paths: paths.clone(),
+            me: me.clone(),
+            telling: Mutex::default(),
             runtime,
         });
         link.begin(Arc::new(Hooks {
@@ -142,6 +144,29 @@ fn another_service_published(paths: &StatePaths) -> bool {
         .is_some_and(|file| file.pid != std::process::id())
 }
 
+/// One listing of the shared sessions goes to the relay at a time. Looking at the agents can
+/// take longer than a beat of the link; side by side an older look would overwrite a newer
+/// one. What is asked for meanwhile is one more look at the end.
+#[derive(Debug, Default)]
+struct Telling {
+    busy: bool,
+    asked: bool,
+}
+
+impl Telling {
+    /// Whether the caller is to start; otherwise the one at work looks again.
+    fn begin(&mut self) -> bool {
+        self.asked = self.busy;
+        !std::mem::replace(&mut self.busy, true)
+    }
+
+    /// Whether the one at work has another round to do.
+    fn again(&mut self) -> bool {
+        self.busy = std::mem::take(&mut self.asked);
+        self.busy
+    }
+}
+
 struct DaemonHandler {
     registry: SessionRegistry,
     shutdown: Arc<Notify>,
@@ -149,6 +174,9 @@ struct DaemonHandler {
     link: Arc<crate::link::Link>,
     conversations: Arc<crate::conversation::Conversations>,
     paths: StatePaths,
+    /// Itself, for work that goes on after a request.
+    me: std::sync::Weak<DaemonHandler>,
+    telling: Mutex<Telling>,
     /// For relay calls made from request handlers (they run on blocking threads).
     runtime: tokio::runtime::Handle,
 }
@@ -265,11 +293,7 @@ impl crate::link::LinkHooks for Hooks {
             return;
         };
         h.conversations.retry_ready();
-        let paths = h.paths.clone();
-        let link = Arc::clone(&h.link);
-        let running = h.running_views();
-        h.runtime
-            .spawn(async move { publish_directory(&paths, &link, running).await });
+        h.publish();
     }
 }
 
@@ -280,19 +304,35 @@ async fn publish_directory(
     link: &crate::link::Link,
     running: Vec<SessionView>,
 ) {
-    let copy = crate::grants::local_copy(paths);
+    let now = crate::grants::now();
+    let mut copy = crate::grants::local_copy(paths);
+    copy.retain(|g| g.holds(&now));
+    // A session that ended takes only the grants for itself along, never a wider one.
     let shared: Vec<String> = copy
         .iter()
-        .filter_map(|g| g["session_id"].as_str().map(str::to_owned))
+        .filter_map(|g| match g.scope() {
+            Some(weavr_policy::Scope::Session(id)) => Some(id),
+            _ => None,
+        })
         .collect();
+    let reaching = |s: &SessionView| {
+        let key = weavr_session::workspace_key(&s.workspace);
+        let reach: Vec<_> = copy.iter().filter(|g| g.reaches(&s.id, &key)).collect();
+        // The shared workspace's id goes along only where a workspace is shared (P-6).
+        let workspace = reach.iter().find_map(|g| match g.scope() {
+            Some(weavr_policy::Scope::Workspace(id)) => Some(id),
+            _ => None,
+        });
+        (!reach.is_empty()).then_some(workspace)
+    };
     let agents = match ipc::connect(paths).await {
         Ok(mut conn) => crate::agents::list(&mut conn).await.unwrap_or_default(),
         Err(_) => Vec::new(),
     };
     let sessions: Vec<weavr_protocol::PublishedSession> = running
         .iter()
-        .filter(|s| shared.contains(&s.id))
-        .map(|s| {
+        .filter_map(|s| Some((s, reaching(s)?)))
+        .map(|(s, workspace_id)| {
             let agent = agents.iter().find(|a| a.session.id == s.id);
             weavr_protocol::PublishedSession {
                 session_id: s.id.clone(),
@@ -309,7 +349,7 @@ async fn publish_directory(
                             .and_then(|v| v.as_str().map(str::to_owned))
                     })
                     .unwrap_or_else(|| "unknown".into()),
-                workspace_id: None,
+                workspace_id,
             }
         })
         .collect();
@@ -343,6 +383,16 @@ async fn publish_directory(
     }
 }
 
+/// A name fit to show to others: no control characters, at most 64, never empty.
+fn short_name(text: &str) -> String {
+    let name: String = text.chars().filter(|c| !c.is_control()).take(64).collect();
+    if name.trim().is_empty() {
+        "weavr".into()
+    } else {
+        name
+    }
+}
+
 impl DaemonHandler {
     /// Running sessions as surfaces see them.
     fn running_views(&self) -> Vec<SessionView> {
@@ -352,6 +402,68 @@ impl DaemonHandler {
             .filter(|s| s.state == SessionState::Running)
             .map(SessionView::from)
             .collect()
+    }
+
+    /// Tells the relay which sessions are shared, now instead of at the link's next beat.
+    fn publish(&self) {
+        if !self.telling().begin() {
+            return;
+        }
+        let me = self.me.clone();
+        self.runtime.spawn(async move {
+            while let Some(h) = me.upgrade() {
+                let running = h.running_views();
+                publish_directory(&h.paths, &h.link, running).await;
+                if !h.telling().again() {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn telling(&self) -> std::sync::MutexGuard<'_, Telling> {
+        self.telling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// What a share request names: its scope, the workspace's key, and the name people see.
+    fn share_scope(
+        &self,
+        what: &ShareWhat,
+    ) -> Result<(weavr_policy::Scope, Option<String>, String), Response> {
+        use weavr_policy::Scope;
+        match what {
+            ShareWhat::Session(target) => match self.target(target)? {
+                info if info.state == SessionState::Running => Ok((
+                    Scope::Session(info.id.to_string()),
+                    None,
+                    info.alias.to_string(),
+                )),
+                _ => Err(Response::NotFound),
+            },
+            ShareWhat::Workspace(path) => {
+                let key = weavr_session::workspace_key(path);
+                let same = |p: &std::path::Path| weavr_session::workspace_key(p) == key;
+                let stored = self.registry.workspaces().unwrap_or_default();
+                let stored = stored.into_iter().map(|(p, _)| p).find(|p| same(p));
+                let running = || self.running_views().into_iter().map(|s| s.workspace);
+                let Some(found) = stored.or_else(|| running().find(|p| same(p))) else {
+                    return Err(Response::NotFound);
+                };
+                let title = self.registry.layout_of(&found).ok().flatten();
+                let folder = found.file_name().map(|n| n.to_string_lossy().into_owned());
+                let name = title.and_then(|l| l.title).or(folder);
+                // The name goes out; the path it comes from does not (P-6).
+                let name = short_name(&name.unwrap_or_default());
+                let scope = crate::grants::workspace_scope(&self.paths, &key);
+                Ok((scope, Some(key), name))
+            }
+            ShareWhat::Device => {
+                let name = crate::account::load(&self.paths).map(|a| a.device_name);
+                Ok((Scope::Device, None, short_name(&name.unwrap_or_default())))
+            }
+        }
     }
 
     /// Process ids of the sessions this service runs.
@@ -369,35 +481,39 @@ impl DaemonHandler {
         match request {
             Request::Grant {
                 grantee,
-                target,
+                what,
                 capabilities,
                 duration_secs,
+                mode,
                 team,
             } => {
-                let info = match self.target(&target) {
-                    Ok(info) if info.state == SessionState::Running => info,
-                    Ok(_) => return Response::NotFound,
+                let (scope, workspace, alias) = match self.share_scope(&what) {
+                    Ok(found) => found,
                     Err(reply) => return reply,
                 };
-                let (id, alias) = (info.id.to_string(), info.alias.to_string());
-                crate::grants::create(
-                    &self.paths,
-                    &self.runtime,
-                    &crate::grants::NewGrant {
-                        grantee: &grantee,
-                        session_id: &id,
-                        session_alias: &alias,
-                        capabilities: &capabilities,
-                        duration_secs,
-                        team: team.as_deref(),
-                    },
-                )
+                let grant = crate::grants::NewGrant {
+                    grantee,
+                    scope,
+                    workspace,
+                    alias,
+                    capabilities,
+                    length: duration_secs
+                        .map_or(weavr_policy::Length::Unlimited, weavr_policy::Length::Secs),
+                    mode,
+                    team,
+                };
+                let reply = crate::grants::create(&self.paths, &self.runtime, &grant);
+                self.publish();
+                reply
             }
             Request::Revoke {
                 grant_id,
                 capability,
             } => {
-                crate::grants::revoke(&self.paths, &self.runtime, &grant_id, capability.as_deref())
+                let taken = capability.as_deref();
+                let reply = crate::grants::revoke(&self.paths, &self.runtime, &grant_id, taken);
+                self.publish();
+                reply
             }
             Request::RevokeSession { target } => {
                 // A session that already ended can still have its grants taken back by id.
@@ -406,7 +522,9 @@ impl DaemonHandler {
                     Err(_) if target.starts_with("ses_") => target,
                     Err(reply) => return reply,
                 };
-                crate::grants::revoke_session(&self.paths, &self.runtime, &id)
+                let reply = crate::grants::revoke_session(&self.paths, &self.runtime, &id);
+                self.publish();
+                reply
             }
             Request::PersonCheck => Response::Json {
                 value: serde_json::Value::Null,
@@ -548,6 +666,10 @@ impl Handler for DaemonHandler {
                         };
                     }
                 }
+                // A shared workspace or computer has it at once, not at the link's next beat.
+                if started.is_ok() && !crate::grants::local_copy(&self.paths).is_empty() {
+                    self.publish();
+                }
                 session_reply(started, "start_failed")
             }
             Request::Terminate { target } => match self.target(&target) {
@@ -647,5 +769,21 @@ impl Handler for DaemonHandler {
                 Response::Stopped
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Telling;
+
+    #[test]
+    fn one_listing_at_a_time_and_the_last_request_is_never_lost() {
+        let mut t = Telling::default();
+        assert!(t.begin());
+        assert!(!t.begin() && !t.begin(), "the one at work takes it");
+        assert!(t.again(), "once more for both");
+        assert!(!t.again(), "then it is done");
+        assert!(t.begin(), "and the next one starts");
+        assert!(!t.again());
     }
 }

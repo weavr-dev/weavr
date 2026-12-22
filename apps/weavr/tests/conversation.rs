@@ -500,11 +500,97 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         view.write_input(&right_click_at(col, row)).unwrap();
         until("Stop sharing with @elif", true);
         click_text(&view, "Stop sharing with @elif");
-        until("frontend is no longer shared", true);
+        until("Sharing ended: frontend (@elif)", true);
         until("frontend ●", false);
         let grants = json(&p.deniz, &["grants", "--json"]);
         assert!(!grants.to_string().contains("frontend"), "{grants}");
         view.write_input(b"\x02d").unwrap();
+    });
+    steps.await.unwrap();
+}
+
+/// `policy-2` AC-2, AC-6: a workspace shared with the whole team, without an end, reaches a
+/// session opened later; its question starts by itself and its answer still waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_workspace_reaches_later_sessions_and_accepts_by_itself() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let p = setup(&server);
+        ok(&p.deniz, &["revoke", "@elif", "frontend"]);
+        let first = p.deniz.sessions_json()[0].clone();
+        let work = first["workspace"].as_str().unwrap().to_owned();
+        let out = ok(
+            &p.deniz,
+            &[
+                "grant",
+                "everyone",
+                "--workspace",
+                &work,
+                "--ask",
+                "--duration",
+                "unlimited",
+                "--auto-accept",
+                "--yes",
+            ],
+        );
+        for line in ["everyone on Ödeme", "no end"] {
+            assert!(out.contains(line), "{line}: {out}");
+        }
+        let program = p._bin.path().join("claude.exe").display().to_string();
+        ok(
+            &p.deniz,
+            &[
+                "session", "start", "--name", "later", "--", &program, "--resume", "conv-43",
+            ],
+        );
+        let names = || -> Vec<String> {
+            let list = json(&p.elif, &["team", "sessions", "--json"]);
+            let list = list.as_array().cloned().unwrap_or_default();
+            list.iter()
+                .map(|s| s["alias"].as_str().unwrap_or_default().to_owned())
+                .collect()
+        };
+        assert!(
+            wait_until(Duration::from_secs(40), || names()
+                .contains(&"later".into())),
+            "{:?}\n{}\n{}\n{:?}\n{}",
+            names(),
+            json(&p.elif, &["grants", "--json"]),
+            std::fs::read_to_string(p.deniz.path().join("grants.json")).unwrap(),
+            p.deniz.sessions_json(),
+            std::fs::read_to_string(p.deniz.path().join("daemon.log")).unwrap_or_default()
+        );
+        assert!(names().contains(&"frontend".into()), "{:?}", names());
+        // The folder's path never leaves the computer (P-6).
+        let received = json(&p.elif, &["grants", "--json"]).to_string();
+        assert!(
+            !received.contains(&work.replace('\\', "\\\\")),
+            "{received}"
+        );
+
+        let id = ask(&p, "Form hazır mı?");
+        let item = wait_status(&p.deniz, &id, "draft", true);
+        assert!(item["draft"].as_str().unwrap().contains("FAKE ANSWER"));
+        assert_ne!(
+            sent(&p.elif, &id)["status"],
+            "answered",
+            "not without a release"
+        );
+        ok(&p.deniz, &["inbox", "release", &id, "--yes"]);
+        wait_status(&p.elif, &id, "answered", false);
+
+        // The session's own grants are gone, and it is said that the workspace still shares it.
+        let out = ok(&p.deniz, &["revoke", "--all", "frontend"]);
+        assert!(out.contains("Still shared through its workspace"), "{out}");
+        ok(&p.deniz, &["revoke", "everyone", "--workspace", &work]);
+        let out = weavr(
+            &p.elif,
+            &["ask", "@deniz/frontend", "Hâlâ?", "--timeout", "1"],
+        );
+        assert!(!text(&out.stderr).contains("req_"), "{}", text(&out.stderr));
+        assert!(wait_until(Duration::from_secs(10), || names().is_empty()));
     });
     steps.await.unwrap();
 }

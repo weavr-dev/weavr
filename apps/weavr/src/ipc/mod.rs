@@ -15,7 +15,7 @@ use weavr_session::{IdSource, ProcessStatus, PtyProcess, RandomIds, TermSize};
 
 use crate::paths::StatePaths;
 pub use messages::{
-    DaemonFile, LinkState, PROTOCOL, Request, Response, SessionView, WorkspaceView,
+    DaemonFile, LinkState, PROTOCOL, Request, Response, SessionView, ShareWhat, WorkspaceView,
 };
 pub use transport::ClientStream;
 

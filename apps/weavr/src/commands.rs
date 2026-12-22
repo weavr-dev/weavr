@@ -267,19 +267,23 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         Command::Grant {
             grantee,
             session,
+            workspace,
+            everything: _,
             ask,
             capabilities,
             duration,
+            auto_accept,
             team,
             yes,
             json,
         } => {
             let wanted = crate::access::Wanted {
                 grantee,
-                session,
+                what: crate::access::what(session, workspace),
                 ask,
                 capabilities,
                 duration,
+                auto_accept,
                 team,
                 yes,
                 json,
@@ -289,9 +293,23 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         Command::Grants { json } => crate::access::list(&paths, m, json).await,
         Command::Revoke {
             targets,
+            workspace,
+            everything,
             capability,
             all,
-        } => crate::access::revoke(&mut conn, &paths, m, &targets, capability, all).await,
+        } => {
+            let wide = match (workspace, everything) {
+                (None, false) => None,
+                (folder, _) => Some(crate::access::what(None, folder)),
+            };
+            let taken = crate::access::Taken {
+                targets,
+                wide,
+                capability,
+                all,
+            };
+            crate::access::revoke(&mut conn, &paths, m, taken).await
+        }
         Command::Daemon { .. } | Command::Teams { .. } | Command::Team { .. } => Ok(()),
     }
 }

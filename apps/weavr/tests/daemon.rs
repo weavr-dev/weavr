@@ -76,7 +76,8 @@ fn sessions_do_not_inherit_the_service_marker() {
         "--",
         "cmd.exe",
         "/d",
-        "/c",
+        // It stays open: a program that ends before it is marked is refused.
+        "/k",
         "set",
         "WEAVR",
         ">",

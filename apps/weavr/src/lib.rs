@@ -96,12 +96,20 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Let a teammate see one of your sessions and ask its agent (needs an account).
+    /// Let teammates see your sessions and ask their agents (needs an account): one session,
+    /// a workspace, or everything on this computer.
+    #[command(group = clap::ArgGroup::new("what").required(true).args(["session", "workspace", "everything"]))]
     Grant {
-        /// Who: @login.
+        /// Who: @login, or `everyone` for the whole team.
         grantee: String,
         /// Which session: its name or id.
-        session: String,
+        session: Option<String>,
+        /// Every session in a workspace, later ones too; the current folder by default.
+        #[arg(long, value_name = "FOLDER", num_args = 0..=1, default_missing_value = ".")]
+        workspace: Option<PathBuf>,
+        /// Every session on this computer, later ones too.
+        #[arg(long)]
+        everything: bool,
         /// See it in the team list, see its state, and ask its agent; every question and
         /// every answer passes your approval.
         #[arg(long)]
@@ -109,9 +117,13 @@ pub enum Command {
         /// One capability at a time instead of the bundle: discover, status or ask.
         #[arg(long = "capability", value_name = "NAME")]
         capabilities: Vec<String>,
-        /// How long, for example 30m or 4h; 1h by default.
+        /// How long, for example 30m, 4h or 7d, or `unlimited`; 1h by default.
         #[arg(long)]
         duration: Option<String>,
+        /// Let questions reach the agent without asking you; every answer still waits for
+        /// your approval.
+        #[arg(long)]
+        auto_accept: bool,
         #[arg(long)]
         team: Option<String>,
         /// Save without asking.
@@ -125,13 +137,20 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Take a grant back: `@login session`, one capability of it, or `--all session`.
+    /// Take a grant back: `@login session`, one capability of it, or `--all session`. With
+    /// --workspace or --everything the session is left out.
     Revoke {
-        #[arg(num_args = 1..=2, value_name = "@LOGIN SESSION")]
+        #[arg(num_args = 0..=2, value_name = "@LOGIN SESSION")]
         targets: Vec<String>,
+        /// What was shared as a workspace; the current folder by default.
+        #[arg(long, value_name = "FOLDER", num_args = 0..=1, default_missing_value = ".")]
+        workspace: Option<PathBuf>,
+        /// What was shared as everything on this computer.
+        #[arg(long, conflicts_with = "workspace")]
+        everything: bool,
         #[arg(long)]
         capability: Option<String>,
-        /// Every grant of the session.
+        /// Everyone's grants of it.
         #[arg(long)]
         all: bool,
     },

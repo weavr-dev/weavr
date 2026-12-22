@@ -365,7 +365,7 @@ enum Report {
         result: Result<Value, String>,
     },
     Unshared {
-        alias: String,
+        about: String,
         result: Result<(), String>,
     },
     /// A sentence about the change, and an invite's link.
@@ -536,9 +536,9 @@ impl Service<'_> {
                     app.notice = Some(Notice::Text(text));
                 }
             }
-            Report::Unshared { alias, result } => {
+            Report::Unshared { about, result } => {
                 let said = match result {
-                    Ok(()) => app.texts.fmt("tui.sharing_stopped", &[("alias", &alias)]),
+                    Ok(()) => app.texts.fmt("tui.sharing_stopped", &[("about", &about)]),
                     Err(reason) => reason,
                 };
                 app.notice = Some(Notice::Text(said));
@@ -892,12 +892,13 @@ impl Service<'_> {
                         result,
                     });
                 }
-                Effect::StopSharing { session } => {
-                    let alias = app.alias_of(&session).unwrap_or_default().to_owned();
-                    let target = session.to_string();
-                    let request = Request::RevokeSession { target };
-                    self.person_asks(app, alias.clone(), request, |result| Report::Unshared {
-                        alias,
+                Effect::StopSharing { grant, about } => {
+                    let request = Request::Revoke {
+                        grant_id: grant,
+                        capability: None,
+                    };
+                    self.person_asks(app, about.clone(), request, |result| Report::Unshared {
+                        about,
                         result: result.map(|_| ()),
                     });
                 }

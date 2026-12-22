@@ -2,14 +2,17 @@
 //! goes through the local service, which owns the sessions and checks that a person asks
 //! (OQ-19); listing reads the relay directly.
 
+use std::path::PathBuf;
+
 use serde_json::Value;
-use weavr_policy::Capability;
+use weavr_policy::{ApprovalMode, Capability, Scope};
 
 use crate::commands::{
     EXIT_REFUSED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, call, confirmed, failure,
     interactive, logged_in, print_json, printable, remote_failure, text_field, unexpected,
 };
-use crate::ipc::{Connection, Request, Response};
+use crate::grants::{Held, local_copy};
+use crate::ipc::{Connection, Request, Response, ShareWhat};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::{Method, Remote};
@@ -17,12 +20,28 @@ use crate::remote::{Method, Remote};
 /// Default grant length when none is given (`policy-1` §5).
 const DEFAULT_SECS: i64 = 3600;
 
+/// Stands for the whole team where a login goes; the login itself is written `@everyone`.
+const EVERYONE: &str = "everyone";
+
+/// What a command names: a session, a workspace's folder, or with neither the whole computer.
+pub(crate) fn what(session: Option<String>, workspace: Option<PathBuf>) -> ShareWhat {
+    match (session, workspace) {
+        (Some(session), _) => ShareWhat::Session(session),
+        (None, Some(folder)) => {
+            ShareWhat::Workspace(std::path::absolute(&folder).unwrap_or(folder))
+        }
+        (None, None) => ShareWhat::Device,
+    }
+}
+
 pub(crate) struct Wanted {
+    /// `@login`, or [`EVERYONE`].
     pub grantee: String,
-    pub session: String,
+    pub what: ShareWhat,
     pub ask: bool,
     pub capabilities: Vec<String>,
     pub duration: Option<String>,
+    pub auto_accept: bool,
     pub team: Option<String>,
     pub yes: bool,
     pub json: bool,
@@ -54,6 +73,8 @@ fn service_failure(m: &Messages, target: &str, reply: Response) -> Failure {
         "server:invalid_duration" => (EXIT_USAGE, "error.grant_duration"),
         "server:not_found" => (EXIT_UNREACHABLE, "error.grant_not_found"),
         "server:unauthenticated" | "server:device_only" => (EXIT_REFUSED, "error.device_removed"),
+        "server:unsupported" => (EXIT_USAGE, "error.grant_server_old"),
+        "earlier_grant_kept" => (EXIT_UNREACHABLE, "error.grant_earlier_kept"),
         "server:unreachable" => (EXIT_UNREACHABLE, "error.grant_unreachable"),
         "server:invalid_request" => (EXIT_USAGE, "error.grant_invalid"),
         _ => return unexpected(m, code),
@@ -97,37 +118,88 @@ fn human_duration(secs: i64) -> String {
     }
 }
 
+/// What a wide or lasting grant means, said before it is saved (P-5): sessions and people that
+/// come later, no end, and questions that no longer ask first.
+pub(crate) fn consequences(
+    m: &Messages,
+    everyone: bool,
+    what: &ShareWhat,
+    unlimited: bool,
+    auto_accept: bool,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    match what {
+        ShareWhat::Session(_) => {}
+        ShareWhat::Workspace(_) => lines.push(m.get("grant.means_workspace")),
+        ShareWhat::Device => lines.push(m.get("grant.means_device")),
+    }
+    if everyone {
+        lines.push(m.get("grant.means_everyone"));
+    }
+    if unlimited {
+        lines.push(m.get("grant.means_unlimited"));
+    }
+    if auto_accept {
+        lines.push(m.get("grant.means_auto_accept"));
+    }
+    lines
+}
+
 pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: Wanted) -> Outcome {
     logged_in(paths, m)?;
     let capabilities = wanted_capabilities(m, &w)?;
     let duration_secs = match w.duration.as_deref() {
-        None => DEFAULT_SECS,
-        Some(text) => crate::team::duration_secs(text).ok_or_else(|| {
+        None => Some(DEFAULT_SECS),
+        Some("unlimited") => None,
+        Some(text) => Some(crate::team::duration_secs(text).ok_or_else(|| {
             failure(
                 EXIT_USAGE,
                 m.fmt("error.duration", &[("value", &printable(text))]),
             )
-        })?,
+        })?),
     };
-    let session = match call(
-        conn,
-        m,
-        Request::Resolve {
-            target: w.session.clone(),
-        },
-    )
-    .await?
-    {
-        Response::Session { session } => session,
-        other => return Err(service_failure(m, &w.session, other)),
+    // What it names, as the preview says it; the service looks it up again when it saves.
+    let (what, name) = match &w.what {
+        ShareWhat::Session(target) => {
+            let target = target.clone();
+            match call(
+                conn,
+                m,
+                Request::Resolve {
+                    target: target.clone(),
+                },
+            )
+            .await?
+            {
+                Response::Session { session } => {
+                    let name = format!("\"{}\"", printable(&session.alias));
+                    (ShareWhat::Session(session.id), name)
+                }
+                other => return Err(service_failure(m, &target, other)),
+            }
+        }
+        ShareWhat::Workspace(folder) => {
+            let folder = printable(&folder.display().to_string());
+            (
+                w.what.clone(),
+                m.fmt("grant.workspace", &[("name", &folder)]),
+            )
+        }
+        ShareWhat::Device => (ShareWhat::Device, m.get("grant.device")),
     };
-    let who = format!("@{}", printable(w.grantee.trim_start_matches('@')));
+    let everyone = w.grantee == EVERYONE;
+    // A whole team is named before it is let in; for a person the relay finds the team.
+    let team = match (&w.team, everyone) {
+        (None, false) => None,
+        (wanted, _) => Some(crate::team::chosen(paths, m, wanted.as_deref()).await?),
+    };
+    let who = match &team {
+        Some((_, name)) if everyone => m.fmt("grant.everyone", &[("team", &printable(name))]),
+        _ => format!("@{}", printable(w.grantee.trim_start_matches('@'))),
+    };
     // The preview says what will and will not be possible before anything is saved (AC-10).
     let preview = weavr_policy::preview(&capabilities);
-    let mut lines = vec![m.fmt(
-        "grant.preview_can",
-        &[("login", &who), ("alias", &printable(&session.alias))],
-    )];
+    let mut lines = vec![m.fmt("grant.preview_can", &[("login", &who), ("alias", &name)])];
     for c in &preview.can {
         lines.push(format!("  ✓ {}", capability_text(m, *c)));
     }
@@ -135,10 +207,12 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
     for c in &preview.cannot {
         lines.push(format!("  ✗ {}", capability_text(m, *c)));
     }
-    lines.push(m.fmt(
-        "grant.preview_until",
-        &[("duration", &human_duration(duration_secs))],
-    ));
+    let means = consequences(m, everyone, &what, duration_secs.is_none(), w.auto_accept);
+    lines.extend(means);
+    if let Some(secs) = duration_secs {
+        let duration = human_duration(secs);
+        lines.push(m.fmt("grant.preview_until", &[("duration", &duration)]));
+    }
     let preview_text = lines.join("\n");
     if !w.yes {
         if !interactive() {
@@ -151,11 +225,16 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
         }
     }
     let request = Request::Grant {
-        grantee: w.grantee.trim_start_matches('@').to_owned(),
-        target: session.id.clone(),
-        capabilities: capabilities.iter().map(|c| c.as_str().to_owned()).collect(),
+        grantee: (!everyone).then(|| w.grantee.trim_start_matches('@').to_owned()),
+        what: what.clone(),
+        capabilities,
         duration_secs,
-        team: w.team.clone(),
+        mode: if w.auto_accept {
+            ApprovalMode::AutoAccept
+        } else {
+            ApprovalMode::Manual
+        },
+        team: team.map(|(id, _)| id),
     };
     match call(conn, m, request).await? {
         // Making a grant never answers "not found" on a relay that has grants: an older one.
@@ -168,24 +247,42 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
                 m.fmt("error.server_unsupported", &[("server", &server)]),
             ))
         }
+        Response::NotFound if matches!(what, ShareWhat::Workspace(_)) => Err(failure(
+            EXIT_UNREACHABLE,
+            m.fmt("error.workspace_unknown", &[("name", &name)]),
+        )),
         Response::Json { value } => {
             if w.json {
                 return print_json(&value, m);
             }
+            let until = until(m, &value);
             println!(
                 "{}",
                 m.fmt(
                     "grant.saved",
-                    &[
-                        ("login", &who),
-                        ("alias", &printable(&session.alias)),
-                        ("until", &printable(&text_field(&value, "expires_at"))),
-                    ]
+                    &[("login", &who), ("alias", &name), ("until", &until)]
                 )
             );
             Ok(())
         }
         other => Err(service_failure(m, &who, other)),
+    }
+}
+
+fn until(m: &Messages, grant: &Value) -> String {
+    match grant["expires_at"].as_str() {
+        Some(end) => m.fmt("grant.until", &[("time", &printable(end))]),
+        None => m.get("grant.no_end"),
+    }
+}
+
+/// The shared session, workspace or computer of a listed grant.
+fn place(m: &Messages, grant: &Value) -> String {
+    let name = printable(&text_field(grant, "session_alias"));
+    match grant["scope"]["kind"].as_str() {
+        Some("workspace") => m.fmt("grant.workspace", &[("name", &name)]),
+        Some("device") => m.get("grant.device"),
+        _ => name,
     }
 }
 
@@ -227,39 +324,82 @@ pub async fn list(paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
         println!("  {}", m.get("grants.none"));
     }
     for g in &given {
-        println!(
-            "  @{}\t{}\t{}\t{}",
-            printable(&text_field(g, "grantee")),
-            printable(&text_field(g, "session_alias")),
-            caps_of(m, g),
-            printable(&text_field(g, "expires_at"))
-        );
+        let who = match g["grantee"].as_str() {
+            Some(login) => format!("@{}", printable(login)),
+            None => m.fmt(
+                "grant.everyone",
+                &[("team", &printable(&text_field(g, "team")))],
+            ),
+        };
+        let auto = match g["approval_mode"].as_str() {
+            Some("auto-accept") => format!("\t{}", m.get("grant.auto_accept")),
+            _ => String::new(),
+        };
+        let (place, caps, until) = (place(m, g), caps_of(m, g), until(m, g));
+        println!("  {who}\t{place}\t{caps}\t{until}{auto}");
     }
     println!("{}", m.get("grants.received"));
     if received.is_empty() {
         println!("  {}", m.get("grants.none"));
     }
     for g in &received {
-        println!(
-            "  @{}/{}\t{}\t{}\t{}",
-            printable(&text_field(g, "owner")),
-            printable(&text_field(g, "session_alias")),
-            printable(&text_field(g, "owner_device")),
-            caps_of(m, g),
-            printable(&text_field(g, "expires_at"))
-        );
+        // `@login/session` is how the session is asked; a wider grant has no such name.
+        let gap = match g["scope"]["kind"].as_str() {
+            Some("workspace" | "device") => "\t",
+            _ => "/",
+        };
+        let owner = printable(&text_field(g, "owner"));
+        let device = printable(&text_field(g, "owner_device"));
+        let (place, caps, until) = (place(m, g), caps_of(m, g), until(m, g));
+        println!("  @{owner}{gap}{place}\t{device}\t{caps}\t{until}");
     }
     Ok(())
+}
+
+/// What `weavr revoke` takes back.
+pub(crate) struct Taken {
+    pub targets: Vec<String>,
+    /// A workspace or the whole computer instead of a session.
+    pub wide: Option<ShareWhat>,
+    pub capability: Option<String>,
+    pub all: bool,
+}
+
+/// This device's grants for exactly that workspace, or for the whole computer.
+fn wide_grants(paths: &StatePaths, what: &ShareWhat) -> Vec<Held> {
+    let mut copy = local_copy(paths);
+    copy.retain(|g| match (what, g.scope()) {
+        (ShareWhat::Device, Some(Scope::Device)) => true,
+        (ShareWhat::Workspace(folder), Some(Scope::Workspace(_))) => {
+            g.workspace.as_deref() == Some(weavr_session::workspace_key(folder).as_str())
+        }
+        _ => false,
+    });
+    copy
+}
+
+/// Whom a grant is for, as `weavr revoke` names them.
+fn is_for(grantee: Option<&str>, wanted: &str) -> bool {
+    match grantee {
+        None => wanted == EVERYONE,
+        Some(login) => {
+            wanted != EVERYONE && login.eq_ignore_ascii_case(wanted.trim_start_matches('@'))
+        }
+    }
 }
 
 pub async fn revoke(
     conn: &mut Connection,
     paths: &StatePaths,
     m: &Messages,
-    targets: &[String],
-    capability: Option<String>,
-    all: bool,
+    taken: Taken,
 ) -> Outcome {
+    let Taken {
+        targets,
+        wide,
+        capability,
+        all,
+    } = taken;
     if let Some(c) = capability.as_deref()
         && Capability::parse(c).is_none()
     {
@@ -268,79 +408,113 @@ pub async fn revoke(
             m.fmt("error.capability_unknown", &[("name", &printable(c))]),
         ));
     }
-    match (all, targets) {
-        (true, [session]) => {
-            match call(
-                conn,
-                m,
-                Request::RevokeSession {
+    let (who, what, ids): (Option<&str>, String, Vec<String>) =
+        match (all, targets.as_slice(), &wide) {
+            (true, [session], None) => {
+                let request = Request::RevokeSession {
                     target: session.clone(),
-                },
-            )
-            .await?
-            {
-                Response::Json { .. } => {
-                    println!(
-                        "{}",
-                        m.fmt("revoke.session", &[("alias", &printable(session))])
-                    );
-                    Ok(())
-                }
-                other => Err(service_failure(m, session, other)),
-            }
-        }
-        (false, [grantee, session]) => {
-            let login = grantee.trim_start_matches('@').to_lowercase();
-            let grants = fetch(paths, m).await?;
-            let matching: Vec<String> = grants["given"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|g| text_field(g, "grantee").to_lowercase() == login)
-                .filter(|g| {
-                    text_field(g, "session_alias") == *session
-                        || text_field(g, "session_id") == *session
-                })
-                .map(|g| text_field(g, "id"))
-                .collect();
-            if matching.is_empty() {
-                return Err(failure(EXIT_UNREACHABLE, m.get("error.grant_not_found")));
-            }
-            for id in matching {
-                let request = Request::Revoke {
-                    grant_id: id,
-                    capability: capability.clone(),
                 };
-                match call(conn, m, request).await? {
-                    Response::Json { .. } => {}
-                    other => return Err(service_failure(m, grantee, other)),
-                }
+                return match call(conn, m, request).await? {
+                    Response::Json { .. } => {
+                        let alias = printable(session);
+                        println!("{}", m.fmt("revoke.session", &[("alias", &alias)]));
+                        say_what_still_reaches(conn, paths, m, session).await
+                    }
+                    other => Err(service_failure(m, session, other)),
+                };
             }
-            let key = if capability.is_some() {
-                "revoke.capability"
-            } else {
-                "revoke.grant"
-            };
-            println!(
-                "{}",
-                m.fmt(
-                    key,
-                    &[
-                        ("login", &format!("@{}", printable(&login))),
-                        ("alias", &printable(session)),
-                        (
-                            "capability",
-                            &capability
-                                .as_deref()
-                                .and_then(Capability::parse)
-                                .map(|c| capability_text(m, c))
-                                .unwrap_or_default()
-                        ),
-                    ]
-                )
-            );
-            Ok(())
-        }
-        _ => Err(failure(EXIT_USAGE, m.get("error.revoke_usage"))),
+            (false, [who, session], None) => {
+                let grants = fetch(paths, m).await?;
+                let given = grants["given"].as_array().cloned().unwrap_or_default();
+                let named = |g: &&Value| {
+                    is_for(g["grantee"].as_str(), who)
+                        && g["session_id"].is_string()
+                        && [text_field(g, "session_alias"), text_field(g, "session_id")]
+                            .contains(session)
+                };
+                let ids = given.iter().filter(named).map(|g| text_field(g, "id"));
+                (Some(who), printable(session), ids.collect())
+            }
+            (true, [], Some(wide)) | (false, [_], Some(wide)) => {
+                let who = targets.first().map(String::as_str);
+                let mut held = wide_grants(paths, wide);
+                held.retain(|g| who.is_none_or(|w| is_for(g.grantee.as_deref(), w)));
+                let name = match (wide, held.first()) {
+                    (ShareWhat::Device, _) => m.get("grant.device"),
+                    (_, Some(g)) => {
+                        m.fmt("grant.workspace", &[("name", &printable(&g.session_alias))])
+                    }
+                    _ => String::new(),
+                };
+                (who, name, held.into_iter().map(|g| g.id).collect())
+            }
+            _ => return Err(failure(EXIT_USAGE, m.get("error.revoke_usage"))),
+        };
+    if ids.is_empty() {
+        return Err(failure(EXIT_UNREACHABLE, m.get("error.grant_not_found")));
     }
+    for id in ids {
+        let request = Request::Revoke {
+            grant_id: id,
+            capability: capability.clone(),
+        };
+        match call(conn, m, request).await? {
+            Response::Json { .. } => {}
+            other => return Err(service_failure(m, who.unwrap_or_default(), other)),
+        }
+    }
+    let login = match who {
+        Some(EVERYONE) | None => m.get("grant.everyone_short"),
+        Some(login) => format!("@{}", printable(login.trim_start_matches('@'))),
+    };
+    let gone = capability.as_deref().and_then(Capability::parse);
+    let (key, gone) = match gone {
+        Some(c) => ("revoke.capability", capability_text(m, c)),
+        None => ("revoke.grant", String::new()),
+    };
+    let values = [
+        ("login", login.as_str()),
+        ("alias", &what),
+        ("capability", &gone),
+    ];
+    println!("{}", m.fmt(key, &values));
+    match targets.as_slice() {
+        [_, session] => say_what_still_reaches(conn, paths, m, session).await,
+        _ => Ok(()),
+    }
+}
+
+/// After a session's own grants are gone, a workspace's or the computer's may still reach it:
+/// said, so that nobody takes it for private.
+async fn say_what_still_reaches(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    session: &str,
+) -> Outcome {
+    let target = session.to_owned();
+    let Response::Session { session } = call(conn, m, Request::Resolve { target }).await? else {
+        return Ok(());
+    };
+    let key = weavr_session::workspace_key(&session.workspace);
+    let now = crate::grants::now();
+    for g in local_copy(paths) {
+        let line = match g.scope() {
+            Some(Scope::Workspace(_)) => "revoke.still_workspace",
+            Some(Scope::Device) => "revoke.still_device",
+            _ => continue,
+        };
+        if g.holds(&now) && g.reaches(&session.id, &key) {
+            let who = match &g.grantee {
+                Some(login) => format!("@{}", printable(login)),
+                None => m.fmt("grant.everyone", &[("team", &printable(&g.team))]),
+            };
+            let typed = g
+                .grantee
+                .as_ref()
+                .map_or(EVERYONE.to_owned(), |_| who.clone());
+            println!("{}", m.fmt(line, &[("login", &who), ("typed", &typed)]));
+        }
+    }
+    Ok(())
 }

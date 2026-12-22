@@ -115,8 +115,11 @@ pub enum Action {
     OwnAnswer(String),
     /// Puts a question aside until something new happens.
     Later(String),
-    /// Takes back every grant of a session.
-    StopSharing(SessionId),
+    /// Takes a grant back; `about` says which one.
+    StopSharing {
+        grant: String,
+        about: String,
+    },
     Paste(SessionId),
     SplitSide(PaneId),
     SplitStacked(PaneId),

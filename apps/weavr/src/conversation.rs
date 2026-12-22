@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
-use weavr_session::{IdSource, RandomIds};
+use weavr_session::{IdSource, RandomIds, workspace_key};
 
 use crate::ipc::{Request, Response, SessionView};
 use crate::link::Link;
@@ -61,6 +61,9 @@ pub struct Incoming {
     /// When the request ends unanswered (R-12); 0 in records from before it was kept.
     #[serde(default)]
     pub expires_ms: i64,
+    /// The grant let it in without asking (`auto-accept`); the answer still waits for the owner.
+    #[serde(default)]
+    pub automatic: bool,
     /// The draft was cut off by a stop of the service, and the relay has not heard of it yet.
     #[serde(default)]
     pub failure_untold: bool,
@@ -94,7 +97,7 @@ pub(crate) fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-fn new_id(prefix: &str) -> String {
+pub(crate) fn new_id(prefix: &str) -> String {
     let hex = RandomIds
         .hex128()
         .unwrap_or_else(|_| format!("{:x}", now_ms()));
@@ -645,11 +648,17 @@ impl Conversations {
             device: "?".into(),
         });
         let session = sessions.iter().find(|s| s.id == session_id);
-        let reason = match session {
-            None => Some("session_changed"),
-            Some(_) if !grant_still_held(&self.paths, &grant, &session_id) => Some("unverified"),
-            Some(_) => None,
+        let held = asking_grant(&self.paths, &grant);
+        let reason = match (session, &held) {
+            (None, _) => Some("session_changed"),
+            (Some(s), Some(g)) if g.reaches(&s.id, &workspace_key(&s.workspace)) => None,
+            _ => Some("unverified"),
         };
+        let opens = |g: crate::grants::Held| {
+            let plan = weavr_policy::gate_plan(weavr_policy::Capability::Ask, g.approval_mode);
+            plan.intake == weavr_policy::Gate::Auto
+        };
+        let opens = reason.is_none() && held.is_some_and(opens);
         let item = Incoming {
             request_id: request.into(),
             conversation_id: e.conversation_id.clone(),
@@ -670,9 +679,15 @@ impl Conversations {
             created_ms: now_ms(),
             updated_ms: now_ms(),
             expires_ms: now_ms() + REQUEST_TTL_MS,
+            automatic: false,
             failure_untold: false,
         };
-        self.update(|s| s.inbox.push(item));
+        // Counted and added at once. Past the limit it is not refused: the owner is asked.
+        let automatic = self.update(|s| {
+            let automatic = opens && room_for_automatic(&s.inbox, now_ms());
+            s.inbox.push(Incoming { automatic, ..item });
+            automatic
+        });
         match reason {
             Some(r) => {
                 self.decline_to_relay(request, r);
@@ -682,6 +697,13 @@ impl Conversations {
                     envelope(Kind::Receipt, request, json!({"state": "pending_approval"}));
                 note.in_reply_to = Some(e.message_id);
                 self.link.send(&note);
+                if automatic {
+                    // Every check of a person's yes runs here too; when the relay cannot
+                    // confirm the grant, the question keeps waiting for the owner.
+                    let this = Arc::clone(self);
+                    let id = request.to_owned();
+                    self.runtime.spawn_blocking(move || this.accept(&id));
+                }
             }
         }
     }
@@ -745,18 +767,30 @@ async fn relay_holds(paths: &StatePaths, grant: &str) -> Option<bool> {
     )
 }
 
-/// The device's copy of a grant: present, for this session, with `ask`, and not past its end.
+/// Whether the grants accepted by themselves leave room for one more: the owner pays for the
+/// model calls (`policy-2` P-8), whatever the relay let through.
+fn room_for_automatic(inbox: &[Incoming], now: i64) -> bool {
+    let limits = weavr_policy::Limits::default();
+    let mine = || inbox.iter().filter(|i| i.automatic);
+    let running = mine().filter(|i| matches!(i.status.as_str(), "delivered" | "running"));
+    let lately = mine().filter(|i| i.created_ms > now - 3_600_000);
+    running.count() < limits.concurrent as usize && lately.count() < limits.per_hour as usize
+}
+
+/// The device's copy of a grant: present, with `ask`, and not past its end.
+fn asking_grant(paths: &StatePaths, grant: &str) -> Option<crate::grants::Held> {
+    let now = crate::grants::now();
+    crate::grants::local_copy(paths)
+        .into_iter()
+        .find(|g| g.id == grant && g.holds(&now) && g.allows(weavr_policy::Capability::Ask))
+}
+
+/// Whether the grant a question came in by still stands. That it reaches the session was
+/// settled then; neither the grant's scope nor the session's workspace ever changes.
 pub fn grant_still_held(paths: &StatePaths, grant: &str, session: &str) -> bool {
-    let now = crate::output::iso8601_utc(now_ms());
-    crate::grants::local_copy(paths).iter().any(|g| {
-        g["id"] == grant
-            && g["session_id"] == session
-            && g["capabilities"]
-                .as_array()
-                .is_some_and(|c| c.iter().any(|x| x == "ask"))
-            && g["expires_at"]
-                .as_str()
-                .is_some_and(|end| end > now.as_str())
+    asking_grant(paths, grant).is_some_and(|g| match g.scope() {
+        Some(weavr_policy::Scope::Session(id)) => id == session,
+        wide => wide.is_some(),
     })
 }
 
@@ -806,6 +840,7 @@ mod tests {
             created_ms: now_ms(),
             updated_ms: now_ms(),
             expires_ms: now_ms() + 3_600_000,
+            automatic: false,
             failure_untold: false,
         }
     }
@@ -871,6 +906,22 @@ mod tests {
         let reply = f.c.accept("req_1");
         assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
         assert_eq!(status(&f.c), "revoked");
+    }
+
+    /// `policy-2` P-8: two at once and thirty an hour, counting only what nobody clicked.
+    #[test]
+    fn questions_accepted_by_themselves_are_limited_here_too() {
+        let of = |status: &str, automatic: bool, age_min: i64| Incoming {
+            automatic,
+            created_ms: now_ms() - age_min * 60_000,
+            ..item(status, "grt_1")
+        };
+        let room = |inbox: &[Incoming]| room_for_automatic(inbox, now_ms());
+        assert!(room(&[of("running", true, 1), of("running", false, 1)]));
+        assert!(!room(&[of("running", true, 1), of("delivered", true, 1)]));
+        let hour = |age| -> Vec<Incoming> { (0..30).map(|_| of("released", true, age)).collect() };
+        assert!(!room(&hour(59)));
+        assert!(room(&hour(61)) && room(&hour(59)[1..]));
     }
 
     #[test]

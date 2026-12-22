@@ -204,3 +204,91 @@ async fn an_orphaned_grant_from_inside_a_session_is_refused_too() {
     let granted = wait_until(Duration::from_secs(20), || !received(&elif).is_empty());
     assert!(!granted, "an orphaned process from a session made a grant");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wide_grant_says_what_it_means_and_the_narrower_one_said_last_holds() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+    // The preview says what is easy to miss; nothing is saved without a yes.
+    let out = weavr(
+        &deniz,
+        &[
+            "grant",
+            "@elif",
+            "--everything",
+            "--ask",
+            "--duration",
+            "unlimited",
+            "--auto-accept",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let preview = text(&out.stdout);
+    for line in [
+        "everything on this computer",
+        "also ones you open later",
+        "until you take it back",
+        "without asking you",
+    ] {
+        assert!(preview.contains(line), "{line}: {preview}");
+    }
+    assert!(received(&elif).is_empty());
+
+    let grant = |more: &[&str]| {
+        let mut args = vec!["grant", "@elif", "--everything", "--ask", "--yes"];
+        args.extend(more);
+        ok(&deniz, &args);
+    };
+    grant(&["--duration", "unlimited", "--auto-accept"]);
+    let got = received(&elif);
+    assert_eq!(got[0]["scope"]["kind"], "device");
+    assert_eq!(got[0]["approval_mode"], "auto-accept");
+    assert!(got[0]["expires_at"].is_null());
+    // The same people and place with less: the earlier grant does not stay beside it.
+    grant(&["--duration", "2h"]);
+    let got = received(&elif);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["approval_mode"], "manual");
+    assert!(got[0]["expires_at"].is_string());
+
+    let out = ok(&deniz, &["revoke", "--all", "frontend"]);
+    assert!(out.contains("weavr revoke @elif --everything"), "{out}");
+    ok(&deniz, &["revoke", "@elif", "--everything"]);
+    assert!(received(&elif).is_empty());
+
+    // What is named must be one thing, and known here.
+    let out = weavr(&deniz, &["grant", "@elif", "--ask", "--yes"]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = weavr(
+        &deniz,
+        &[
+            "grant",
+            "@elif",
+            "--workspace",
+            "C:/no/such/folder",
+            "--ask",
+            "--yes",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    // Longer than a year is not a length; no end has to be said.
+    let out = weavr(
+        &deniz,
+        &[
+            "grant",
+            "@elif",
+            "frontend",
+            "--ask",
+            "--duration",
+            "366d",
+            "--yes",
+        ],
+    );
+    assert!(
+        text(&out.stderr).contains("365 days"),
+        "{}",
+        text(&out.stderr)
+    );
+}

@@ -21,6 +21,10 @@ use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::theme::Theme;
 use super::watch::{Mark, Watch};
+use weavr_policy::Scope;
+
+use crate::commands::printable;
+use crate::grants::Held;
 use crate::messages::Messages;
 use crate::settings::Settings;
 use crate::team::Change;
@@ -118,7 +122,8 @@ pub enum Effect {
         decision: Decision,
     },
     StopSharing {
-        session: SessionId,
+        grant: String,
+        about: String,
     },
     /// See which AI tools are installed.
     FindAgents,
@@ -528,7 +533,7 @@ impl App {
         }
     }
 
-    /// Whether a running session of the workspace at `index` is shared with a teammate.
+    /// Whether the workspace at `index`, or a session running in it, is shared.
     pub fn workspace_shared(&self, index: usize) -> bool {
         self.workspaces
             .get(index)
@@ -823,7 +828,7 @@ impl App {
         }
         items.push(self.item("tui.menu.close_pane", Action::ClosePane(pane)));
         if let Some(id) = &session {
-            items.extend(self.stop_sharing(id));
+            items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
             items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
         items.push(self.item("tui.menu.new_tab", Action::NewTab));
@@ -831,14 +836,32 @@ impl App {
         App::menu(at, title.unwrap_or_default(), items)
     }
 
-    /// The menu's way to end sharing, naming with whom (C-6).
-    fn stop_sharing(&self, id: &SessionId) -> Option<Item> {
-        let who = self.shares.with(id.as_str())?;
-        let who: Vec<String> = who.iter().map(|w| format!("@{w}")).collect();
-        let label = self
-            .texts
-            .fmt("tui.menu.stop_sharing", &[("who", &who.join(", "))]);
-        Some(Item::new(label, Action::StopSharing(id.clone())))
+    /// The menu's ways to end sharing (C-6): each grant that reaches the place, with whom it
+    /// is and how far it goes, since ending a wide one ends it everywhere.
+    fn stop_sharing(&self, grants: Vec<&Held>) -> Vec<Item> {
+        let item = |g: &Held| {
+            let who = match &g.grantee {
+                Some(login) => format!("@{}", printable(login)),
+                None => self
+                    .texts
+                    .fmt("grant.everyone", &[("team", &printable(&g.team))]),
+            };
+            let name = printable(&g.session_alias);
+            let (key, place) = match g.scope() {
+                Some(Scope::Workspace(_)) => (
+                    "tui.menu.stop_workspace",
+                    self.texts.fmt("grant.workspace", &[("name", &name)]),
+                ),
+                Some(Scope::Device) => ("tui.menu.stop_device", self.texts.get("grant.device")),
+                _ => ("tui.menu.stop_sharing", name),
+            };
+            let action = Action::StopSharing {
+                grant: g.id.clone(),
+                about: format!("{place} ({who})"),
+            };
+            Item::new(self.texts.fmt(key, &[("who", &who)]), action)
+        };
+        grants.into_iter().map(item).collect()
     }
 
     fn tab_menu(&self, index: usize, at: (u16, u16)) -> Overlay {
@@ -864,6 +887,7 @@ impl App {
             "tui.menu.rename_workspace",
             Action::RenameWorkspace(path.clone()),
         ));
+        items.extend(self.stop_sharing(self.shares.of_workspace(&workspace_key(&path))));
         // Taking the open one off the list shows another, so there must be another.
         if !open || self.workspaces.len() > 1 {
             items.push(self.item("tui.menu.forget_workspace", Action::ForgetWorkspace(path)));
@@ -878,7 +902,7 @@ impl App {
             self.item("tui.menu.show_session", Action::ShowSession(id.clone())),
             self.item("tui.menu.rename_session", Action::RenameSession(id.clone())),
         ];
-        items.extend(self.stop_sharing(&id));
+        items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
         items.push(self.item("tui.menu.terminate", Action::AskTerminate(id)));
         App::menu(at, title, items)
     }
@@ -1035,7 +1059,9 @@ impl App {
             }
             Action::OwnAnswer(id) => self.ask_text("answer", Purpose::OwnAnswer(id), ""),
             Action::Later(id) => self.questions.put_aside(&id, self.event_time),
-            Action::StopSharing(session) => effects.push(Effect::StopSharing { session }),
+            Action::StopSharing { grant, about } => {
+                effects.push(Effect::StopSharing { grant, about });
+            }
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);

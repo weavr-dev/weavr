@@ -41,6 +41,7 @@ pub fn save(paths: &StatePaths, account: &Account) -> io::Result<()> {
 }
 
 pub fn forget(paths: &StatePaths) {
+    crate::grants::forget_all(paths);
     let _ = std::fs::remove_file(file(paths));
 }
 

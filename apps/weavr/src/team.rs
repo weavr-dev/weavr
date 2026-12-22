@@ -109,6 +109,16 @@ impl Api {
     }
 }
 
+/// The id and name of the team `wanted` names, or of the active or only one.
+pub(crate) async fn chosen(
+    paths: &StatePaths,
+    m: &Messages,
+    wanted: Option<&str>,
+) -> Result<(String, String), Failure> {
+    let team = Api::new(paths, m)?.team(m, wanted).await?;
+    Ok((text_field(&team, "id"), text_field(&team, "name")))
+}
+
 /// The relay's stable codes as this surface says them (`team-1`, WR-CODE-17).
 fn team_failure(m: &Messages, server: &str, e: RemoteError) -> Failure {
     match e {

@@ -171,9 +171,9 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
                 let alias = hidden.get(index).and_then(|id| app.alias_of(id));
                 let id = hidden.get(index);
                 let stage = id.and_then(|id| app.agents.mark(id.as_str()));
-                let shared = match id.and_then(|id| app.shares.with(id.as_str())) {
-                    Some(_) => " ●",
-                    None => "",
+                let shared = match id {
+                    Some(id) if app.shares.shared(id.as_str()) => " ●",
+                    _ => "",
                 };
                 let room = rect.width.saturating_sub(3 + hits::width(shared));
                 let symbol = stage.map_or('·', Mark::symbol);
@@ -275,16 +275,16 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         let shared = app
             .session_in(pane)
             .filter(|_| session.is_some_and(|s| s.ended.is_none()))
-            .and_then(|id| app.shares.with(id.as_str()));
+            .is_some_and(|id| app.shares.shared(id.as_str()));
         let title = match shared {
-            Some(_) => {
+            true => {
                 let mark = format!(" [● {}]", messages.get("tui.shared"));
                 let mut spans = vec![Span::styled(mark, app.theme.shared())];
                 let style = title.style;
                 spans.extend(title.spans.into_iter().map(|s| s.patch_style(style)));
                 Line::from(spans)
             }
-            None => title,
+            false => title,
         };
         let block = Block::bordered()
             .title(title)
@@ -703,8 +703,11 @@ mod tests {
         let mut app = one_session_app();
         assert!(!screen_text(&app).contains('●'));
         let key = weavr_session::workspace_key(&app.workspace);
-        let grant = serde_json::json!({"session_id": sid('a').to_string(), "grantee": "elif",
-            "expires_at": "2026-12-22T15:00:00Z"});
+        let grant = serde_json::from_value(serde_json::json!({"id": "grt_1",
+            "session_alias": "api",
+            "session_id": sid('a').to_string(), "grantee": "elif", "capabilities": ["ask"],
+            "expires_at": "2026-12-22T15:00:00Z"}))
+        .unwrap();
         app.shares = super::super::shares::Shares::new(
             &[grant],
             &[(sid('a').to_string(), key)],
@@ -718,7 +721,10 @@ mod tests {
         let Some(super::super::overlay::Overlay::Panel(menu)) = &app.overlay else {
             panic!("no menu")
         };
-        let stop = super::super::overlay::Action::StopSharing(sid('a'));
+        let stop = super::super::overlay::Action::StopSharing {
+            grant: "grt_1".into(),
+            about: "api (@elif)".into(),
+        };
         let item = menu.items.iter().find(|i| i.action == stop).unwrap();
         assert!(item.label.contains("@elif"), "{}", item.label);
     }
