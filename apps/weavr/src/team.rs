@@ -590,6 +590,7 @@ pub enum Overview {
     /// In several, none of them active.
     Choose { teams: Vec<(String, String)> },
     Team {
+        id: String,
         name: String,
         /// The person's role lets them invite; the relay has the last word.
         invites: bool,
@@ -619,7 +620,9 @@ pub(crate) async fn overview(paths: &StatePaths, m: &Messages) -> Result<Overvie
     let (id, name) = named(team);
     let path = format!("/api/teams/{id}/members");
     let members = api.call(m, Method::GET, &path, Value::Null).await?;
+    let others = teams.iter().map(named).filter(|t| t.0 != id).collect();
     Ok(Overview::Team {
+        id,
         name,
         invites: matches!(text_field(team, "role").as_str(), "owner" | "admin"),
         members: members
@@ -633,8 +636,39 @@ pub(crate) async fn overview(paths: &StatePaths, m: &Messages) -> Result<Overvie
                 )
             })
             .collect(),
-        others: teams.iter().map(named).filter(|t| t.0 != id).collect(),
+        others,
     })
+}
+
+/// A session a teammate shares with this person, ready to print.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamShare {
+    pub owner: String,
+    pub alias: String,
+    pub device: String,
+    /// As in `session_state.…`.
+    pub state: String,
+}
+
+pub(crate) async fn shared_with_me(
+    paths: &StatePaths,
+    m: &Messages,
+) -> Result<Vec<TeamShare>, Failure> {
+    let list = Api::new(paths, m)?
+        .call(m, Method::GET, "/api/sessions", Value::Null)
+        .await?;
+    let known = ["busy", "idle", "blocked", "offline", "hidden"];
+    let share = |s: &Value| {
+        let field = |key: &str| printable(&text_field(s, key));
+        let state = known.into_iter().find(|k| *k == field("state"));
+        TeamShare {
+            owner: field("owner"),
+            alias: field("alias"),
+            device: field("device"),
+            state: state.unwrap_or("unknown").to_owned(),
+        }
+    };
+    Ok(list.as_array().into_iter().flatten().map(share).collect())
 }
 
 /// A change to a team asked for in the interface. The caller has checked that a person asks.

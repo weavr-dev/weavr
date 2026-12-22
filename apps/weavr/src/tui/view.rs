@@ -183,6 +183,16 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
                     Span::styled(shared, app.theme.shared()),
                 ])
             }
+            Some(Target::TeamShares) => {
+                let count = format!(" {}", app.team_shares.len());
+                let room = rect.width.saturating_sub(hits::width(&count));
+                let name = clip(&app.labels.team_shares, room);
+                Line::styled(format!("{name}{count}"), app.theme.muted())
+            }
+            Some(Target::TeamShare(index)) => {
+                let label = app.team_shares.get(index).map(App::team_share_label);
+                clip(&label.unwrap_or_default(), rect.width).into()
+            }
             Some(Target::Team) => {
                 Line::styled(clip(&app.team_label(), rect.width), app.theme.accent())
             }

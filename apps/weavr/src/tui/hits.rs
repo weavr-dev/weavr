@@ -22,6 +22,7 @@ pub struct Labels {
     pub close: String,
     pub background: String,
     pub settings: String,
+    pub team_shares: String,
 }
 
 impl Labels {
@@ -38,6 +39,7 @@ impl Labels {
             close: m.get("tui.button.close"),
             background: m.get("tui.background"),
             settings: m.get("tui.button.settings"),
+            team_shares: m.get("tui.shares"),
         }
     }
 }
@@ -62,6 +64,10 @@ pub enum Target {
     /// The team window, and the settings.
     Team,
     Settings,
+    /// The heading of what teammates share, and one of them by its place in the list. Both
+    /// open the whole list.
+    TeamShares,
+    TeamShare(usize),
     /// A button of the question card.
     Question(CardButton),
     /// A running session shown in no pane, by its place in the sidebar's background list.
@@ -136,19 +142,25 @@ pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Tar
 
 /// Rows of the sidebar at `sidebar`: the workspaces (around the open one when they do not all
 /// fit), the new-workspace button, then under a heading (`None`) the background sessions. The
-/// team and the settings are at the bottom when there is room.
+/// team and the settings are at the bottom when there is room; above them a heading for what
+/// teammates share, with the first of them as far as a quarter of the column goes.
 pub fn sidebar_rows(
     sidebar: Rect,
     workspaces: usize,
     open: usize,
     hidden: usize,
+    shared: usize,
 ) -> Vec<(Rect, Option<Target>)> {
     let all_rows = usize::from(sidebar.height.saturating_sub(2));
-    let bottom = if all_rows >= 6 {
-        [Some(Target::Team), Some(Target::Settings)].as_slice()
-    } else {
-        &[]
-    };
+    let mut bottom = Vec::new();
+    if shared > 0 && all_rows >= 9 {
+        bottom.push(Some(Target::TeamShares));
+        let shown = shared.min(all_rows / 4 - 1);
+        bottom.extend((0..shown).map(|i| Some(Target::TeamShare(i))));
+    }
+    if all_rows >= 6 {
+        bottom.extend([Some(Target::Team), Some(Target::Settings)]);
+    }
     let rows = all_rows - bottom.len();
     let hidden_rows = if hidden == 0 {
         0
@@ -240,7 +252,7 @@ mod tests {
     #[test]
     fn the_open_workspace_is_shown_when_the_list_is_long() {
         let sidebar = Rect::new(0, 0, 22, 12);
-        let rows = sidebar_rows(sidebar, 30, 20, 2);
+        let rows = sidebar_rows(sidebar, 30, 20, 2, 0);
         let targets: Vec<Option<Target>> = rows.iter().map(|(_, t)| *t).collect();
         assert!(targets.contains(&Some(Target::Workspace(20))));
         assert!(targets.contains(&Some(Target::AllWorkspaces)));
@@ -252,6 +264,24 @@ mod tests {
         ]));
         assert_eq!(rows.last().map(|(r, _)| r.y), Some(10), "at the bottom");
         assert!(rows.iter().all(|(r, _)| r.y >= 1 && r.y < 11));
+    }
+
+    #[test]
+    fn what_teammates_share_takes_a_quarter_at_most() {
+        let shared = |height, count| -> Vec<Target> {
+            let rows = sidebar_rows(Rect::new(0, 0, 22, height), 30, 20, 2, count);
+            assert!(rows.windows(2).all(|p| p[0].0.y < p[1].0.y), "no overlap");
+            assert!(rows.iter().any(|(_, t)| *t == Some(Target::Workspace(20))));
+            let targets = rows.into_iter().filter_map(|(_, t)| t);
+            targets
+                .filter(|t| matches!(t, Target::TeamShares | Target::TeamShare(_)))
+                .collect()
+        };
+        assert_eq!(shared(32, 40).len(), 7, "a heading and six");
+        assert_eq!(shared(32, 2).len(), 3);
+        assert_eq!(shared(11, 40), [Target::TeamShares, Target::TeamShare(0)]);
+        assert!(shared(10, 40).is_empty(), "no room");
+        assert!(shared(32, 0).is_empty());
     }
 
     #[test]

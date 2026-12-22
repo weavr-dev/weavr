@@ -504,6 +504,32 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         until("frontend ●", false);
         let grants = json(&p.deniz, &["grants", "--json"]);
         assert!(!grants.to_string().contains("frontend"), "{grants}");
+
+        // And shared again from the same menu; Elif's own column then shows it.
+        let elif_credential = p.elif.path().join("credential.test").display().to_string();
+        let elif_view = run_in_terminal(
+            &p.elif,
+            p.elif.path(),
+            &["workspace", "open", &p.elif.path().display().to_string()],
+            &[("WEAVR_CREDENTIAL_FILE", &elif_credential)],
+        );
+        let (col, row) = find(&view.screen_text(), "frontend").unwrap();
+        view.write_input(&right_click_at(col, row)).unwrap();
+        until("Share…", true);
+        click_text(&view, "Share…");
+        until("With: @elif", true);
+        until("What: frontend", true);
+        let (col, row) = find(&view.screen_text(), "Questions: ask me each time").unwrap();
+        view.write_input(&click_at(col + 1, row + 1)).unwrap();
+        until("Now shared: frontend (@elif)", true);
+        until("frontend ●", true);
+        assert!(
+            wait_until(Duration::from_secs(40), || elif_view
+                .screen_text()
+                .contains("@deniz/front")),
+            "{}",
+            elif_view.screen_text()
+        );
         view.write_input(b"\x02d").unwrap();
     });
     steps.await.unwrap();

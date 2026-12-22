@@ -67,6 +67,8 @@ fn keeps_page(action: &Action) -> bool {
             | Action::SetTheme(_)
             | Action::SetLanguage(_)
             | Action::ToggleSound
+            | Action::Choose(_)
+            | Action::ShareNow
     )
 }
 
@@ -97,9 +99,19 @@ impl App {
         }
     }
 
+    pub(super) fn on_share_page(&self) -> bool {
+        let shares = [
+            Page::Share,
+            Page::SharePlace,
+            Page::ShareWho,
+            Page::ShareLength,
+        ];
+        self.page().is_some_and(|(page, _)| shares.contains(&page))
+    }
+
     pub fn open_page(&mut self, page: Page, effects: &mut Vec<Effect>) {
         match page {
-            Page::Team if self.team.account.is_some() && !self.team.busy => {
+            Page::Team | Page::Share if self.team.account.is_some() && !self.team.busy => {
                 effects.push(Effect::LoadTeam);
             }
             Page::Integrations => effects.push(Effect::FindAgents),
@@ -181,6 +193,30 @@ impl App {
                     ..Panel::default()
                 };
             }
+            Page::Share => {
+                return Panel {
+                    page: Some(page),
+                    title: self.share_title(),
+                    lines: self.share_lines(),
+                    items: self.share_items(),
+                    ..Panel::default()
+                };
+            }
+            Page::SharePlace | Page::ShareWho | Page::ShareLength => {
+                let title = match page {
+                    Page::SharePlace => "tui.share.what",
+                    Page::ShareWho => "tui.share.who",
+                    _ => "tui.share.length",
+                };
+                let mut items = self.share_choices(page);
+                items.push(self.item("tui.menu.back", Action::OpenPage(Page::Share)));
+                (title, Vec::new(), items)
+            }
+            Page::TeamShares => (
+                "tui.shares",
+                self.team_shares_lines(),
+                self.team_shares_items(),
+            ),
             Page::Integrations => {
                 let copy = self.item("tui.integrations.copy", Action::Copy(MCP_COMMAND.into()));
                 (
@@ -484,6 +520,7 @@ mod tests {
         let mut app = app();
         app.team.account = Some(("elif".into(), "https://ornek.test".into()));
         let team = |invites| Overview::Team {
+            id: "t1".into(),
             name: "Ödeme".into(),
             invites,
             members: vec![("elif".into(), "member".into())],

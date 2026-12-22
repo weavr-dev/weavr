@@ -19,15 +19,16 @@ use super::overlay::{self, Action, Input, Item, Outcome, Overlay, Panel, Purpose
 use super::panels::TeamState;
 use super::questions::{Decision, Questions};
 use super::shares::Shares;
+use super::sharing::ShareForm;
 use super::theme::Theme;
 use super::watch::{Mark, Watch};
 use weavr_policy::Scope;
 
-use crate::commands::printable;
 use crate::grants::Held;
+use crate::ipc::{Request, ShareWhat};
 use crate::messages::Messages;
 use crate::settings::Settings;
-use crate::team::Change;
+use crate::team::{Change, TeamShare};
 
 /// Width of the left column with the workspaces.
 pub const SIDEBAR_WIDTH: u16 = 22;
@@ -123,6 +124,11 @@ pub enum Effect {
     },
     StopSharing {
         grant: String,
+        about: String,
+    },
+    /// Ask the service for a grant the person chose in the share window.
+    Share {
+        request: Box<Request>,
         about: String,
     },
     /// See which AI tools are installed.
@@ -235,6 +241,10 @@ pub struct App {
     /// Teammates' questions (`conversation-2`).
     pub questions: Questions,
     pub shares: Shares,
+    /// The choices of the share window.
+    pub share: Option<ShareForm>,
+    /// What teammates share with this person, by owner and name.
+    pub team_shares: Vec<TeamShare>,
     keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
     drag: Option<Drag>,
@@ -455,6 +465,8 @@ impl App {
             notice: None,
             questions: Questions::default(),
             shares: Shares::default(),
+            share: None,
+            team_shares: Vec::new(),
             keys: KeyParser::default(),
             sizes: HashMap::new(),
             drag: None,
@@ -828,6 +840,7 @@ impl App {
         }
         items.push(self.item("tui.menu.close_pane", Action::ClosePane(pane)));
         if let Some(id) = &session {
+            items.push(self.share_item(Some(id), &self.workspace));
             items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
             items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
@@ -836,24 +849,34 @@ impl App {
         App::menu(at, title.unwrap_or_default(), items)
     }
 
+    /// "Share…" for a session or a workspace; the window can also widen it from there.
+    fn share_item(&self, session: Option<&SessionId>, folder: &Path) -> Item {
+        let key = workspace_key(folder);
+        let known = self.workspaces.iter();
+        let mut known = known.enumerate().map(|(i, w)| (i, workspace_key(&w.path)));
+        let name = known
+            .find(|(_, k)| *k == key)
+            .map_or_else(|| folder_name(folder), |(i, _)| self.workspace_name(i));
+        let workspace = self.texts.fmt("grant.workspace", &[("name", &name)]);
+        let mut places = Vec::new();
+        if let Some(id) = session {
+            let alias = self.alias_of(id).unwrap_or_default().to_owned();
+            places.push((ShareWhat::Session(id.to_string()), alias));
+        }
+        places.push((ShareWhat::Workspace(folder.to_path_buf()), workspace));
+        places.push((ShareWhat::Device, self.texts.get("grant.device")));
+        self.item("tui.menu.share", Action::OpenShare(places))
+    }
+
     /// The menu's ways to end sharing (C-6): each grant that reaches the place, with whom it
     /// is and how far it goes, since ending a wide one ends it everywhere.
     fn stop_sharing(&self, grants: Vec<&Held>) -> Vec<Item> {
         let item = |g: &Held| {
-            let who = match &g.grantee {
-                Some(login) => format!("@{}", printable(login)),
-                None => self
-                    .texts
-                    .fmt("grant.everyone", &[("team", &printable(&g.team))]),
-            };
-            let name = printable(&g.session_alias);
-            let (key, place) = match g.scope() {
-                Some(Scope::Workspace(_)) => (
-                    "tui.menu.stop_workspace",
-                    self.texts.fmt("grant.workspace", &[("name", &name)]),
-                ),
-                Some(Scope::Device) => ("tui.menu.stop_device", self.texts.get("grant.device")),
-                _ => ("tui.menu.stop_sharing", name),
+            let (who, place) = self.grant_words(g);
+            let key = match g.scope() {
+                Some(Scope::Workspace(_)) => "tui.menu.stop_workspace",
+                Some(Scope::Device) => "tui.menu.stop_device",
+                _ => "tui.menu.stop_sharing",
             };
             let action = Action::StopSharing {
                 grant: g.id.clone(),
@@ -887,6 +910,7 @@ impl App {
             "tui.menu.rename_workspace",
             Action::RenameWorkspace(path.clone()),
         ));
+        items.push(self.share_item(None, &path));
         items.extend(self.stop_sharing(self.shares.of_workspace(&workspace_key(&path))));
         // Taking the open one off the list shows another, so there must be another.
         if !open || self.workspaces.len() > 1 {
@@ -902,6 +926,7 @@ impl App {
             self.item("tui.menu.show_session", Action::ShowSession(id.clone())),
             self.item("tui.menu.rename_session", Action::RenameSession(id.clone())),
         ];
+        items.push(self.share_item(Some(&id), &self.workspace));
         items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
         items.push(self.item("tui.menu.terminate", Action::AskTerminate(id)));
         App::menu(at, title, items)
@@ -1059,6 +1084,9 @@ impl App {
             }
             Action::OwnAnswer(id) => self.ask_text("answer", Purpose::OwnAnswer(id), ""),
             Action::Later(id) => self.questions.put_aside(&id, self.event_time),
+            Action::OpenShare(places) => self.open_share(places, effects),
+            Action::Choose(choice) => self.share_choose(choice, effects),
+            Action::ShareNow => self.share_now(effects),
             Action::StopSharing { grant, about } => {
                 effects.push(Effect::StopSharing { grant, about });
             }
@@ -1351,6 +1379,7 @@ impl App {
                 self.workspaces.len(),
                 self.open_workspace(),
                 self.hidden_sessions().len(),
+                self.team_shares.len(),
             )
         })
     }
@@ -1643,6 +1672,10 @@ impl App {
                 if let Some(action) = self.on_card_button(button) {
                     self.act(action, area, effects);
                 }
+                return;
+            }
+            Target::TeamShares | Target::TeamShare(_) => {
+                self.open_page(Page::TeamShares, effects);
                 return;
             }
             Target::AllWorkspaces => (None, TuiCommand::Workspaces),

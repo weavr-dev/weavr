@@ -48,7 +48,7 @@ pub(crate) struct Wanted {
 }
 
 /// The service's refusal codes as this surface says them.
-fn service_failure(m: &Messages, target: &str, reply: Response) -> Failure {
+pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Failure {
     let code = match reply {
         Response::NotFound => {
             return failure(

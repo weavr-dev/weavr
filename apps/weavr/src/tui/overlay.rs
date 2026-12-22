@@ -12,7 +12,9 @@ use weavr_session::{PaneId, SessionId};
 
 use super::hits::{contains, width};
 use super::questions::Decision;
+use super::sharing::Choice;
 use super::theme::Theme;
+use crate::ipc::ShareWhat;
 
 /// Widest a centred window gets, border included.
 const MAX_WIDTH: u16 = 72;
@@ -87,6 +89,13 @@ pub enum Page {
     Language,
     Integrations,
     Question,
+    /// Sharing: the window, and the lists behind its rows.
+    Share,
+    SharePlace,
+    ShareWho,
+    ShareLength,
+    /// What is shared in the team.
+    TeamShares,
 }
 
 /// What a chosen menu item does.
@@ -115,6 +124,10 @@ pub enum Action {
     OwnAnswer(String),
     /// Puts a question aside until something new happens.
     Later(String),
+    /// The share window for these places, narrowest first.
+    OpenShare(Vec<(ShareWhat, String)>),
+    Choose(Choice),
+    ShareNow,
     /// Takes a grant back; `about` says which one.
     StopSharing {
         grant: String,

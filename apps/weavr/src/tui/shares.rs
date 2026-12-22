@@ -23,6 +23,11 @@ impl Shares {
         }
     }
 
+    /// Every grant in force.
+    pub fn all(&self) -> &[Held] {
+        &self.held
+    }
+
     /// The grants that reach a running session.
     pub fn of_session(&self, session: &str) -> Vec<&Held> {
         let Some((id, key)) = self.sessions.iter().find(|(id, _)| id == session) else {

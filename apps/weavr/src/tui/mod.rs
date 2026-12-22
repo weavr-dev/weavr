@@ -9,6 +9,7 @@ pub mod pane_widget;
 pub mod panels;
 pub mod questions;
 pub mod shares;
+pub mod sharing;
 pub mod theme;
 pub mod view;
 pub mod watch;
@@ -36,7 +37,7 @@ use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::settings::Settings;
-use crate::team::{Change, Overview};
+use crate::team::{Change, Overview, TeamShare};
 use app::{App, Effect, Notice, Workspace};
 use panels::{Login, TeamState};
 use questions::Decision;
@@ -110,6 +111,8 @@ pub(crate) async fn run(
         reports: reports_tx,
         login: None,
         round: 0,
+        shares_asked: None,
+        asking_shares: false,
     };
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
     service.attach_all(&mut app, &sessions).await;
@@ -138,6 +141,9 @@ pub(crate) async fn run(
 
 /// How often the interface asks the service which sessions and workspaces there are.
 const BACKGROUND_REFRESH: Duration = Duration::from_secs(2);
+
+/// How often the relay is asked what teammates share.
+const TEAM_SHARES_EVERY: Duration = Duration::from_secs(15);
 
 /// The folder a person typed: quotes around it are dropped, `~` is their home folder, and a
 /// relative one starts from `base`.
@@ -338,6 +344,9 @@ struct Service<'a> {
     login: Option<tokio::task::JoinHandle<()>>,
     /// Counts logins, so that a report of a cancelled one is told apart.
     round: u64,
+    /// When the relay was last asked what teammates share, and whether that is still going on.
+    shares_asked: Option<std::time::Instant>,
+    asking_shares: bool,
 }
 
 /// How long the team window waits for the relay.
@@ -368,6 +377,11 @@ enum Report {
         about: String,
         result: Result<(), String>,
     },
+    Shared {
+        about: String,
+        result: Result<(), String>,
+    },
+    TeamShares(Result<Vec<TeamShare>, String>),
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
 }
@@ -403,6 +417,10 @@ impl Service<'_> {
         report: impl FnOnce(Result<Value, String>) -> Report + Send + 'static,
     ) {
         let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        let refused = match &request {
+            Request::Grant { .. } | Request::Revoke { .. } => crate::access::service_failure,
+            _ => crate::inbox::reply_failure,
+        };
         tokio::spawn(async move {
             let work = async {
                 let failed = |e: String| unexpected(&texts, e).message;
@@ -411,7 +429,7 @@ impl Service<'_> {
                     .map_err(|e| failed(e.to_string()))?;
                 match conn.call(request).await {
                     Ok(Response::Json { value }) => Ok(value),
-                    Ok(other) => Err(crate::inbox::reply_failure(&texts, &about, other).message),
+                    Ok(other) => Err(refused(&texts, &about, other).message),
                     Err(e) => Err(failed(e.to_string())),
                 }
             };
@@ -536,6 +554,17 @@ impl Service<'_> {
                     app.notice = Some(Notice::Text(text));
                 }
             }
+            Report::Shared { about, result } => {
+                app.shared(&about, result);
+                self.refresh(app).await;
+            }
+            // A list that cannot be read leaves the last one; the team line says the link is down.
+            Report::TeamShares(result) => {
+                self.asking_shares = false;
+                if let Ok(list) = result {
+                    app.team_shares = list;
+                }
+            }
             Report::Unshared { about, result } => {
                 let said = match result {
                     Ok(()) => app.texts.fmt("tui.sharing_stopped", &[("about", &about)]),
@@ -580,7 +609,26 @@ impl Service<'_> {
         if team.account.is_some() && team.overview.is_none() && !team.busy && team.error.is_none() {
             self.load_team(app);
         }
+        self.load_team_shares(app);
         app.refresh_page();
+    }
+
+    /// Asks the relay what teammates share, now and then and one question at a time.
+    fn load_team_shares(&mut self, app: &mut App) {
+        if app.team.account.is_none() || app.team.lost() {
+            app.team_shares.clear();
+            self.shares_asked = None;
+            return;
+        }
+        let recent = |t: std::time::Instant| t.elapsed() < TEAM_SHARES_EVERY;
+        if self.asking_shares || self.shares_asked.is_some_and(recent) {
+            return;
+        }
+        self.asking_shares = true;
+        self.shares_asked = Some(std::time::Instant::now());
+        let (paths, texts) = (self.paths.clone(), app.texts.clone());
+        let work = async move { crate::team::shared_with_me(&paths, &texts).await };
+        self.beside(app, work, Report::TeamShares);
     }
 
     /// Sends a request a person asked for. A refusal is shown in a window and gives `None`:
@@ -890,6 +938,12 @@ impl Service<'_> {
                     self.person_asks(app, id.clone(), request, |result| Report::Decided {
                         id,
                         result,
+                    });
+                }
+                Effect::Share { request, about } => {
+                    self.person_asks(app, about.clone(), *request, |result| Report::Shared {
+                        about,
+                        result: result.map(|_| ()),
                     });
                 }
                 Effect::StopSharing { grant, about } => {
