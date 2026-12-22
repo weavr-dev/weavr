@@ -18,7 +18,8 @@ const TAIL_BYTES: u64 = 8 * 1024 * 1024;
 pub enum Turn {
     /// The question is not there (yet).
     Unseen,
-    Going,
+    /// It works on it; how many entries the turn has so far.
+    Going(usize),
     /// The turn's last message.
     Done(String),
     /// Its owner stopped it or wrote something else before it ended.
@@ -237,7 +238,8 @@ fn opencode(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event>> {
             "assistant" => Some(Event::Reply {
                 id: seq.to_string(),
                 text: texts(&data["content"]),
-                last: data["finish"] == "stop",
+                // Only `idle` says that nothing follows.
+                last: false,
             }),
             "idle" => Some(Event::Over(data["outcome"] == "succeeded")),
             _ => None,
@@ -257,7 +259,9 @@ fn turn_in(events: impl Iterator<Item = Event>, id: &str) -> Turn {
     let mut message = String::new();
     let mut answer: Vec<String> = Vec::new();
     let mut ended = false;
+    let mut entries = 0;
     for event in events {
+        entries += 1;
         match event {
             Event::Reply { id, text, last } => {
                 if id != message {
@@ -270,13 +274,17 @@ fn turn_in(events: impl Iterator<Item = Event>, id: &str) -> Turn {
                 ended = last;
             }
             // Whatever comes next is not about the question any more.
-            Event::Said(_) | Event::Over(true) if ended && !answer.is_empty() => break,
+            Event::Said(_) if ended && !answer.is_empty() => break,
+            Event::Over(true) if !answer.is_empty() => {
+                ended = true;
+                break;
+            }
             Event::Said(_) | Event::Over(_) => return Turn::Broken,
         }
     }
     match ended && !answer.is_empty() {
         true => Turn::Done(answer.join("\n\n")),
-        false => Turn::Going,
+        false => Turn::Going(entries),
     }
 }
 
@@ -325,7 +333,8 @@ mod tests {
         let steps = [person(ASK), first, tool, result, thinking, done];
         assert_eq!(turn(&[]), Turn::Unseen);
         for n in 1..steps.len() {
-            assert_eq!(turn(&steps[..n]), Turn::Going, "after {n} records");
+            let now = turn(&steps[..n]);
+            assert!(matches!(now, Turn::Going(_)), "after {n} records: {now:?}");
         }
         assert_eq!(turn(&steps), Turn::Done("Port **8080**.".into()));
         // What comes later is the owner's own.
@@ -372,7 +381,7 @@ mod tests {
         let before = lines(&[person("önceki"), text("m0", "eski", "end_turn")]);
         let asked = before + &lines(&[person(ASK)]);
         std::fs::write(&file, &asked).unwrap();
-        assert_eq!(one.turn(), Turn::Going);
+        assert_eq!(one.turn(), Turn::Going(0));
         let answered = asked + &lines(&[text("m1", "8080", "end_turn")]);
         // Half of the next line is there already.
         std::fs::write(&file, answered + "{\"type\": \"us").unwrap();
@@ -401,7 +410,8 @@ mod tests {
             std::fs::write(logs.join("transcript_full.jsonl"), lines(&steps[..n])).unwrap();
             let wanted = match n {
                 4 => Turn::Done("Port 8080.".into()),
-                _ => Turn::Going,
+                2 | 3 => Turn::Going(1),
+                _ => Turn::Going(0),
             };
             assert_eq!(record.turn(), wanted, "after {n} steps");
         }
@@ -433,17 +443,18 @@ mod tests {
         };
         assert_eq!(turn(), Turn::Unseen);
         add(4, "user", json!({"text": ASK}));
-        assert_eq!(turn(), Turn::Going);
+        assert_eq!(turn(), Turn::Going(0));
         let tool = json!([{"type": "tool", "name": "read"}]);
         add(
             5,
             "assistant",
             json!({"content": tool, "finish": "tool-calls"}),
         );
-        assert_eq!(turn(), Turn::Going);
+        assert_eq!(turn(), Turn::Going(1));
         let words =
             json!([{"type": "reasoning", "text": "gizli"}, {"type": "text", "text": "8080"}]);
         add(9, "assistant", json!({"content": words, "finish": "stop"}));
+        assert_eq!(turn(), Turn::Going(2), "it has not said that it is done");
         add(12, "idle", json!({"outcome": "succeeded"}));
         assert_eq!(turn(), Turn::Done("8080".into()));
         add(13, "user", json!({"text": "sahibinin kendi sorusu"}));

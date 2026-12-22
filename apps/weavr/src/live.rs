@@ -224,6 +224,10 @@ impl Panes {
                     Turn::Done(text) if now == turn => return Outcome::Answer(text.clone()),
                     _ => {}
                 }
+                // A record that grows is work, also when the screen is not understood.
+                if now != turn {
+                    quiet = quiet.min(1);
+                }
                 turn = now;
             }
             taken |= turn != Turn::Unseen;
