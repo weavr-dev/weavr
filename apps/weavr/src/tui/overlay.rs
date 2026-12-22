@@ -10,6 +10,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 use weavr_session::{PaneId, SessionId};
 
+use super::folders::{Completion, Picker};
 use super::hits::{contains, width};
 use super::questions::Decision;
 use super::sharing::Choice;
@@ -19,6 +20,8 @@ use crate::ipc::ShareWhat;
 /// Widest a centred window gets, border included.
 const MAX_WIDTH: u16 = 72;
 const MIN_WIDTH: u16 = 44;
+/// Rows of the list under the folder field.
+const LIST_ROWS: u16 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -244,6 +247,8 @@ pub struct Input {
     pub error: Option<String>,
     text: Vec<char>,
     cursor: usize,
+    /// The list under a folder field, and what it says while it is looked for.
+    picker: Option<(Picker, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +264,8 @@ pub enum Outcome {
     Close,
     Run(Action),
     Submit(Purpose, String),
+    /// Tab in the folder field, which holds this.
+    Complete(String),
 }
 
 /// Where a panel's parts are; the view and the mouse both read it.
@@ -438,6 +445,7 @@ impl Input {
             error: None,
             cursor: text.len(),
             text,
+            picker: None,
         }
     }
 
@@ -452,10 +460,84 @@ impl Input {
             self.cursor += 1;
         }
         self.error = None;
+        self.changed();
+    }
+
+    /// Gives the field a list of folders under it; `looking` is shown until it arrives.
+    pub fn offer_folders(&mut self, looking: String) {
+        self.picker = Some((Picker::new(&self.value()), looking));
+    }
+
+    pub fn projects_found(&mut self, list: Vec<PathBuf>, home: Option<PathBuf>) {
+        let typed = self.value();
+        if let Some((picker, _)) = &mut self.picker {
+            picker.found(list, home, &typed);
+        }
+    }
+
+    pub fn completed(&mut self, done: Completion) {
+        if done.text != self.value() {
+            self.text = done.text.chars().collect();
+            self.cursor = self.text.len();
+            self.error = None;
+            self.changed();
+        }
+        if let Some((picker, _)) = &mut self.picker
+            && !done.candidates.is_empty()
+        {
+            picker.candidates(done.candidates);
+        }
+    }
+
+    fn changed(&mut self) {
+        let typed = self.value();
+        if let Some((picker, _)) = &mut self.picker {
+            picker.filter(&typed);
+        }
+    }
+
+    /// Tab: a picked row goes into the field; otherwise the typed path is completed.
+    fn tab(&mut self) -> Outcome {
+        let Some((picker, _)) = &self.picker else {
+            return Outcome::Stay;
+        };
+        let Some(value) = picker.picked().map(str::to_owned) else {
+            return Outcome::Complete(self.value());
+        };
+        self.completed(Completion {
+            text: value,
+            candidates: Vec::new(),
+        });
+        Outcome::Stay
+    }
+
+    /// What Enter gives: the picked row, or else what is typed.
+    fn submitted(&self) -> String {
+        let picked = self.picker.as_ref().and_then(|(p, _)| p.picked());
+        picked.map_or_else(|| self.value(), str::to_owned)
     }
 
     fn rect(&self, area: Rect) -> Rect {
-        centred(area, MAX_WIDTH, 5)
+        let list = if self.picker.is_some() { LIST_ROWS } else { 0 };
+        centred(area, MAX_WIDTH, 5 + list)
+    }
+
+    /// The visible rows of the list by index, under the field and the two rows of the hint.
+    fn rows(&self, area: Rect) -> Vec<(Rect, usize)> {
+        let Some((picker, _)) = &self.picker else {
+            return Vec::new();
+        };
+        let outer = self.rect(area);
+        let shown = usize::from(outer.height.saturating_sub(5));
+        let first = picker.selected.map_or(0, |i| (i + 1).saturating_sub(shown));
+        (first..picker.rows.len())
+            .take(shown)
+            .zip(outer.y + 4..)
+            .map(|(row, y)| {
+                let rect = Rect::new(outer.x + 1, y, outer.width.saturating_sub(2), 1);
+                (rect, row)
+            })
+            .collect()
     }
 }
 
@@ -474,7 +556,16 @@ impl Overlay {
             },
             Overlay::Input(input) => match key {
                 Key::Esc => return Outcome::Close,
-                Key::Enter => return Outcome::Submit(input.purpose.clone(), input.value()),
+                Key::Enter => return Outcome::Submit(input.purpose.clone(), input.submitted()),
+                Key::Tab => return input.tab(),
+                Key::Up | Key::Down => {
+                    // No row is picked that a short terminal cannot show.
+                    let listed = input.rect(area).height > 5;
+                    if let Some((picker, _)) = input.picker.as_mut().filter(|_| listed) {
+                        picker.step(key == Key::Down);
+                        input.error = None;
+                    }
+                }
                 Key::Char(c) => input.insert(c.encode_utf8(&mut [0; 4])),
                 Key::Left => input.cursor = input.cursor.saturating_sub(1),
                 Key::Right => input.cursor = (input.cursor + 1).min(input.text.len()),
@@ -483,9 +574,11 @@ impl Overlay {
                 Key::Backspace if input.cursor > 0 => {
                     input.cursor -= 1;
                     input.text.remove(input.cursor);
+                    input.changed();
                 }
                 Key::Delete if input.cursor < input.text.len() => {
                     input.text.remove(input.cursor);
+                    input.changed();
                 }
                 _ => {}
             },
@@ -495,6 +588,7 @@ impl Overlay {
 
     /// Scrolls text that does not fit; otherwise moves the choice.
     pub fn wheel(&mut self, area: Rect, up: bool) {
+        // Not in a text field: a touch of the wheel must not change what Enter opens.
         if let Overlay::Panel(panel) = self
             && !panel.scroll(area, !up, Some(3))
         {
@@ -513,7 +607,14 @@ impl Overlay {
                     None => Outcome::Close,
                 }
             }
-            Overlay::Input(input) if contains(input.rect(area), col, row) => Outcome::Stay,
+            Overlay::Input(input) if contains(input.rect(area), col, row) => {
+                let rows = input.rows(area);
+                let hit = rows.iter().find(|(r, _)| contains(*r, col, row));
+                let picked = hit.and_then(|(_, i)| input.picker.as_ref()?.0.rows.get(*i));
+                picked.map_or(Outcome::Stay, |r| {
+                    Outcome::Submit(input.purpose.clone(), r.value.clone())
+                })
+            }
             Overlay::Input(_) => Outcome::Close,
         }
     }
@@ -582,10 +683,27 @@ impl Overlay {
                         .wrap(ratatui::widgets::Wrap { trim: true })
                         .style(style),
                     Rect {
-                        height: inner.height.saturating_sub(1),
+                        height: inner.height.saturating_sub(1).min(2),
                         ..row(1)
                     },
                 );
+                if let Some((picker, looking)) = &input.picker {
+                    if picker.looking() && picker.rows.is_empty() {
+                        frame.render_widget(
+                            Paragraph::new(looking.as_str()).style(theme.muted()),
+                            row(3),
+                        );
+                    }
+                    for (rect, index) in input.rows(area) {
+                        let mut line = Line::from(format!(" {}", picker.rows[index].label));
+                        if picker.selected == Some(index) {
+                            line = line.style(theme.accent().add_modifier(Modifier::REVERSED));
+                        }
+                        let fill = usize::from(rect.width).saturating_sub(line.width());
+                        line.push_span(" ".repeat(fill));
+                        frame.render_widget(Paragraph::new(line), rect);
+                    }
+                }
             }
         }
     }
@@ -694,6 +812,32 @@ mod tests {
             overlay.key(Key::Enter, AREA),
             Outcome::Submit(Purpose::Folder, "xçb".into())
         );
+    }
+
+    #[test]
+    fn a_folder_field_fits_any_terminal_and_keeps_the_chosen_row_in_sight() {
+        let mut input = Input::new("t".into(), "h".into(), Purpose::Folder, "");
+        input.offer_folders("…".into());
+        input.projects_found((0..30).map(|i| format!("/p/{i}").into()).collect(), None);
+        let mut overlay = Overlay::Input(input);
+        overlay.key(Key::Up, AREA);
+        let before = overlay.clone();
+        overlay.wheel(AREA, false);
+        assert_eq!(overlay, before, "the wheel does not move the choice");
+        for (w, h) in [(1, 1), (10, 4), (44, 6), (80, 24)] {
+            let area = Rect::new(0, 0, w, h);
+            let backend = ratatui::backend::TestBackend::new(w, h);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal
+                .draw(|f| overlay.render(f, area, &Theme::named("")))
+                .unwrap();
+            let Overlay::Input(input) = &overlay else {
+                panic!("not a field")
+            };
+            let rows = input.rows(area);
+            assert!(rows.iter().all(|(r, _)| r.bottom() < h), "{w}x{h}");
+            assert!(rows.is_empty() || rows.iter().any(|(_, i)| *i == 29));
+        }
     }
 
     #[test]

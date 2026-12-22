@@ -13,6 +13,7 @@ use weavr_session::{
 };
 
 use super::browsers::Browsers;
+use super::folders::Completion;
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
 use super::overlay::Page;
@@ -104,6 +105,12 @@ pub enum Effect {
     OpenFolder {
         text: String,
     },
+    /// Tab in the folder field.
+    CompleteFolder {
+        text: String,
+    },
+    /// Look for the folders to offer under the folder field.
+    FindProjects,
     /// An empty `title` returns the workspace to its folder's name.
     RenameWorkspace {
         path: PathBuf,
@@ -288,6 +295,8 @@ pub struct App {
     unattached: Vec<(SessionId, String)>,
     /// By name; the open one is always among them.
     workspaces: Vec<Workspace>,
+    /// Workspace folders, the latest used first.
+    pub recent: Vec<PathBuf>,
     /// The session to go to once its workspace is open.
     pub(super) going_to: Option<SessionId>,
 }
@@ -519,6 +528,7 @@ impl App {
             escape_since: None,
             unattached: Vec::new(),
             workspaces: Vec::new(),
+            recent: Vec::new(),
             going_to: None,
         };
         app.set_workspaces(Vec::new());
@@ -770,6 +780,11 @@ impl App {
                     for key in overlay::decode(&bytes) {
                         // Keys typed after the window closed are dropped, not sent on.
                         let Some(open) = &mut self.overlay else { break };
+                        // Enter read together with Tab would open the path not yet completed.
+                        let completing = |e: &Effect| matches!(e, Effect::CompleteFolder { .. });
+                        if key == overlay::Key::Enter && effects.iter().any(completing) {
+                            continue;
+                        }
                         let outcome = open.key(key, windows);
                         self.on_outcome(outcome, area, &mut effects);
                     }
@@ -1109,6 +1124,23 @@ impl App {
         }
     }
 
+    /// Lists the folders offered for a new workspace, if its field is still open.
+    pub fn projects_found(&mut self, mut list: Vec<PathBuf>, home: Option<PathBuf>) {
+        list.retain(|path| !self.is_open(path));
+        if let Some(Overlay::Input(input)) = &mut self.overlay {
+            input.projects_found(list, home);
+        }
+    }
+
+    /// Puts what Tab made of `typed` in the folder field, unless it changed meanwhile.
+    pub fn folder_completed(&mut self, typed: &str, done: Completion) {
+        if let Some(Overlay::Input(input)) = &mut self.overlay
+            && input.value() == typed
+        {
+            input.completed(done);
+        }
+    }
+
     fn ask_text(&mut self, kind: &str, purpose: Purpose, value: &str) {
         self.overlay = Some(Overlay::Input(Input::new(
             self.texts.get(&format!("tui.input.{kind}")),
@@ -1122,6 +1154,7 @@ impl App {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.overlay = None,
+            Outcome::Complete(text) => effects.push(Effect::CompleteFolder { text }),
             Outcome::Run(action) => self.run(action, area, effects),
             Outcome::Submit(purpose, text) => self.submit(purpose, text, effects),
         }
@@ -1221,6 +1254,10 @@ impl App {
                 let parent = self.workspace.parent().unwrap_or(&self.workspace);
                 let folder = parent.join("").display().to_string();
                 self.ask_text("folder", Purpose::Folder, &folder);
+                if let Some(Overlay::Input(input)) = &mut self.overlay {
+                    input.offer_folders(self.texts.get("tui.input.folder_looking"));
+                }
+                effects.push(Effect::FindProjects);
             }
             Action::RenameWorkspace(path) => {
                 let named = self.workspaces.iter().find(|w| w.path == path);
@@ -3028,6 +3065,86 @@ mod tests {
             &app.overlay,
             Some(Overlay::Input(i)) if i.error.as_deref() == Some("no such folder")
         ));
+    }
+
+    fn folder_field(app: &App) -> &Input {
+        let Some(Overlay::Input(input)) = &app.overlay else {
+            panic!("{:?}", app.overlay)
+        };
+        input
+    }
+
+    fn open_folder_field(app: &mut App) {
+        let effects = click_on(app, Target::NewWorkspace);
+        assert!(effects.contains(&Effect::FindProjects), "{effects:?}");
+        let projects = ["C:/kod/api", "C:/kod/web", "C:/proje"];
+        app.projects_found(projects.map(PathBuf::from).to_vec(), None);
+    }
+
+    #[test]
+    fn a_typed_path_still_opens_with_projects_listed() {
+        let (mut app, _, _) = split_app();
+        open_folder_field(&mut app);
+        let effects = app.on_keys(b"api\r", AREA);
+        let [Effect::OpenFolder { text }] = effects.as_slice() else {
+            panic!("{effects:?}")
+        };
+        assert!(text.ends_with("api") && text != "C:/kod/api", "{text}");
+        app.on_keys(b"\x1b", AREA);
+        app.on_idle(AREA);
+        assert_eq!(app.overlay, None);
+        // A search that ends after the window closed opens nothing.
+        app.projects_found(vec!["C:/kod/api".into()], None);
+        assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    fn a_project_is_opened_with_the_arrows_or_a_click() {
+        let (mut app, _, _) = split_app();
+        open_folder_field(&mut app);
+        let open = |path: &str| vec![Effect::OpenFolder { text: path.into() }];
+        // The open workspace is not offered: the second row down is the other project.
+        assert_eq!(app.on_keys(b"\x1b[B\x1b[B\r", AREA), open("C:/kod/web"));
+
+        let screen = drawn(&app);
+        let row = screen.iter().position(|l| l.contains("web  ")).unwrap();
+        let col = screen[row].split("web  ").next().unwrap().chars().count();
+        let at = (col as u16, row as u16);
+        let effects = app.on_mouse(ev(MouseKind::Press(MouseButton::Left), at.0, at.1), AREA);
+        assert_eq!(effects, open("C:/kod/web"));
+    }
+
+    fn drawn(app: &App) -> Vec<String> {
+        let backend = ratatui::backend::TestBackend::new(AREA.width, AREA.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let overlay = app.overlay.as_ref().unwrap();
+        terminal
+            .draw(|f| overlay.render(f, AREA, &app.theme))
+            .unwrap();
+        let cells = terminal.backend().buffer().content();
+        cells
+            .chunks(usize::from(AREA.width))
+            .map(|row| row.iter().map(|c| c.symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn tab_asks_for_completion_and_a_late_answer_is_dropped() {
+        let (mut app, _, _) = split_app();
+        open_folder_field(&mut app);
+        let effects = app.on_keys(b"we\t\r", AREA);
+        let [Effect::CompleteFolder { text }] = effects.as_slice() else {
+            panic!("{effects:?}")
+        };
+        let typed = text.clone();
+        let done = |text: &str| Completion {
+            text: text.into(),
+            candidates: Vec::new(),
+        };
+        app.folder_completed("something else", done("C:/yanlis/"));
+        assert_eq!(folder_field(&app).value(), typed);
+        app.folder_completed(&typed, done("C:/dogru/"));
+        assert_eq!(folder_field(&app).value(), "C:/dogru/");
     }
 
     #[test]

@@ -4,6 +4,7 @@ mod agent_list;
 pub mod app;
 pub mod browsers;
 pub mod clipboard;
+pub mod folders;
 pub mod hits;
 pub mod keys;
 pub(crate) mod marker;
@@ -160,19 +161,9 @@ const BACKGROUND_REFRESH: Duration = Duration::from_secs(2);
 /// shared, renamed or ended on another computer shows within a moment.
 const TEAM_SHARES_EVERY: Duration = Duration::from_secs(1);
 
-/// The folder a person typed: quotes around it are dropped, `~` is their home folder, and a
-/// relative one starts from `base`.
+/// The folder a person typed (see `folders::expand`), if there is one.
 fn typed_folder(text: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    let text = text.trim().trim_matches('"');
-    if text.is_empty() {
-        return None;
-    }
-    let path = match (text.strip_prefix('~'), home) {
-        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
-            home.join(rest.trim_start_matches(['/', '\\']))
-        }
-        _ => base.join(text),
-    };
+    let path = folders::expand(text, base, home)?;
     std::path::absolute(path).ok().filter(|p| p.is_dir())
 }
 
@@ -472,6 +463,11 @@ enum Report {
     BrowsersChanged(Result<Response, String>, Option<RemoteStatus>),
     /// A session was asked to end; the reason when it did not.
     Terminated(Option<String>),
+    /// The folders offered for a new workspace.
+    Projects {
+        list: Vec<PathBuf>,
+        home: Option<PathBuf>,
+    },
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
 }
@@ -744,6 +740,7 @@ impl Service<'_> {
                     app.team_shares = list;
                 }
             }
+            Report::Projects { list, home } => app.projects_found(list, home),
             Report::Terminated(refused) => {
                 if let Some(reason) = refused {
                     app.tell(reason);
@@ -950,6 +947,8 @@ impl Service<'_> {
         }
         let reply = self.conn.call(Request::ListWorkspaces).await;
         if let Ok(Response::Workspaces { workspaces }) = reply {
+            // The service lists the latest first; the column shows them by name.
+            app.recent = workspaces.iter().map(|w| w.path.clone()).collect();
             app.set_workspaces(
                 workspaces
                     .into_iter()
@@ -1067,6 +1066,21 @@ impl Service<'_> {
                             }
                         }
                     }
+                }
+                Effect::CompleteFolder { text } => {
+                    let home = crate::agents::home();
+                    let done = folders::complete(&text, &app.workspace, home.as_deref());
+                    app.folder_completed(&text, done);
+                }
+                Effect::FindProjects => {
+                    let (recent, reports) = (app.recent.clone(), self.reports.clone());
+                    // A thread of its own: the interface neither waits for the search while it
+                    // runs nor when it closes.
+                    std::thread::spawn(move || {
+                        let home = crate::agents::home();
+                        let list = folders::projects(home.as_deref(), &recent);
+                        let _ = reports.send(Report::Projects { list, home });
+                    });
                 }
                 Effect::RenameWorkspace { path, title } => {
                     let open = app.is_open(&path);
