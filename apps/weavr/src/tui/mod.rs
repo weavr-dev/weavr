@@ -7,6 +7,8 @@ pub mod keys;
 pub mod overlay;
 pub mod pane_widget;
 pub mod panels;
+pub mod questions;
+pub mod shares;
 pub mod theme;
 pub mod view;
 pub mod watch;
@@ -19,6 +21,7 @@ use std::time::Duration;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
+use serde_json::Value;
 use tokio::sync::mpsc;
 use weavr_session::{PaneNode, SessionId, SessionState};
 
@@ -34,8 +37,10 @@ use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::settings::Settings;
 use crate::team::{Change, Overview};
-use app::{App, Effect, Workspace};
+use app::{App, Effect, Notice, Workspace};
 use panels::{Login, TeamState};
+use questions::Decision;
+use shares::Shares;
 use theme::Theme;
 use watch::Sample;
 
@@ -150,11 +155,12 @@ fn typed_folder(text: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf>
     std::path::absolute(path).ok().filter(|p| p.is_dir())
 }
 
-/// How often agents' screens are looked at (`adapter-2` D-1).
+/// How often agents' screens and teammates' questions are looked at (`adapter-2` D-1).
 const AGENT_SAMPLE: Duration = Duration::from_secs(1);
 
-/// Asks the service what the agents are doing, on a connection of its own, and reports it.
-/// Ends when the interface does, or when the service is too old to know the request.
+/// Asks the service what the agents are doing and which questions are open, on a connection of
+/// its own, and reports it. Ends when the interface does, or when the service is too old to
+/// know these requests.
 async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>) {
     let mut open = None;
     loop {
@@ -163,23 +169,32 @@ async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>)
             open = ipc::connect(&paths).await.ok();
         }
         let Some(conn) = &mut open else { continue };
-        let samples = match conn.call(Request::AgentStages).await {
-            Ok(Response::Json { value }) => samples_in(&value),
-            Ok(Response::Error { code }) if code == "invalid_request" => return,
-            Ok(_) => continue,
-            Err(_) => {
-                open = None;
-                continue;
+        for (request, report) in [
+            (
+                Request::AgentStages,
+                (|v| Report::Agents(samples_in(&v))) as fn(Value) -> Report,
+            ),
+            (Request::OpenQuestions, Report::Questions),
+        ] {
+            match conn.call(request).await {
+                Ok(Response::Json { value }) => {
+                    if reports.send(report(value)).is_err() {
+                        return;
+                    }
+                }
+                Ok(Response::Error { code }) if code == "invalid_request" => return,
+                Ok(_) => {}
+                Err(_) => {
+                    open = None;
+                    break;
+                }
             }
-        };
-        if reports.send(Report::Agents(samples)).is_err() {
-            return;
         }
     }
 }
 
-fn samples_in(value: &serde_json::Value) -> Vec<Sample> {
-    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+fn samples_in(value: &Value) -> Vec<Sample> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let list = value.as_array().into_iter().flatten();
     list.map(|s| Sample {
         session: text(&s["session_id"]),
@@ -342,6 +357,17 @@ enum Report {
     },
     Team(Result<Overview, String>),
     Agents(Vec<Sample>),
+    /// The open questions, as the service lists them.
+    Questions(Value),
+    /// What came of the owner's decision: the question's new state, or why it was not taken.
+    Decided {
+        id: String,
+        result: Result<Value, String>,
+    },
+    Unshared {
+        alias: String,
+        result: Result<(), String>,
+    },
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
 }
@@ -364,6 +390,34 @@ impl Service<'_> {
                 Err(remote_failure(&texts, &server, late))
             });
             let _ = reports.send(report(result.map_err(|f| f.message)));
+        });
+    }
+
+    /// Sends a request that only a person may make, beside the interface: checking who asks and
+    /// reaching the relay both take a moment.
+    fn person_asks(
+        &self,
+        app: &App,
+        about: String,
+        request: Request,
+        report: impl FnOnce(Result<Value, String>) -> Report + Send + 'static,
+    ) {
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let work = async {
+                let failed = |e: String| unexpected(&texts, e).message;
+                let mut conn = ipc::connect(&paths)
+                    .await
+                    .map_err(|e| failed(e.to_string()))?;
+                match conn.call(request).await {
+                    Ok(Response::Json { value }) => Ok(value),
+                    Ok(other) => Err(crate::inbox::reply_failure(&texts, &about, other).message),
+                    Err(e) => Err(failed(e.to_string())),
+                }
+            };
+            let result = tokio::time::timeout(RELAY_WAIT, work).await;
+            let late = |_| Err(unexpected(&texts, "timeout").message);
+            let _ = reports.send(report(result.unwrap_or_else(late)));
         });
     }
 
@@ -453,6 +507,42 @@ impl Service<'_> {
                     ring();
                 }
                 return;
+            }
+            Report::Questions(list) => {
+                let news = app.questions.update(&list, std::time::Instant::now());
+                if news && !app.settings.quiet {
+                    ring();
+                }
+            }
+            Report::Decided { id, result } => {
+                let from = app.questions.get(&id).map(|q| q.from.clone());
+                let from = from.unwrap_or_default();
+                let (error, said) = match result {
+                    Err(reason) => (Some(reason), None),
+                    Ok(item) => match item["status"].as_str() {
+                        Some("sending" | "ready" | "answered") => {
+                            let sent = app.texts.fmt("tui.question.sent", &[("login", &from)]);
+                            (None, Some(sent))
+                        }
+                        Some("declined" | "discarded") => {
+                            (None, Some(app.texts.get("tui.question.declined")))
+                        }
+                        Some("revoked") => (None, Some(app.texts.get("inbox.release_revoked"))),
+                        _ => (None, None),
+                    },
+                };
+                app.questions.decided(&id, error);
+                if let Some(text) = said {
+                    app.notice = Some(Notice::Text(text));
+                }
+            }
+            Report::Unshared { alias, result } => {
+                let said = match result {
+                    Ok(()) => app.texts.fmt("tui.sharing_stopped", &[("alias", &alias)]),
+                    Err(reason) => reason,
+                };
+                app.notice = Some(Notice::Text(said));
+                self.refresh(app).await;
             }
             Report::Team(result) => {
                 app.team.busy = false;
@@ -600,6 +690,7 @@ impl Service<'_> {
     /// background, so nothing running is out of sight) and the inbox.
     async fn refresh(&mut self, app: &mut App) {
         let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut places = Vec::new();
         if let Ok(Response::Sessions { sessions }) = self.conn.call(Request::ListSessions).await {
             let here = weavr_session::workspace_key(&app.workspace);
             let mut running = Vec::new();
@@ -613,8 +704,11 @@ impl Service<'_> {
                 {
                     running.push((id, session.alias));
                 }
-                *counts.entry(key).or_default() += 1;
+                *counts.entry(key.clone()).or_default() += 1;
+                places.push((session.id, key));
             }
+            let now = crate::output::iso8601_utc(crate::conversation::now_ms());
+            app.shares = Shares::new(&crate::grants::local_copy(self.paths), &places, &now);
             app.sync_unattached(running);
         }
         let reply = self.conn.call(Request::ListWorkspaces).await;
@@ -632,15 +726,6 @@ impl Service<'_> {
                     })
                     .collect(),
             );
-        }
-        // Teammates' questions and drafts waiting for the owner.
-        if let Ok(Response::Json { value }) = self.conn.call(Request::Inbox).await {
-            app.inbox_waiting = value.as_array().map_or(0, |items| {
-                items
-                    .iter()
-                    .filter(|i| matches!(i["status"].as_str(), Some("delivered" | "draft")))
-                    .count()
-            });
         }
         self.refresh_team(app).await;
     }
@@ -793,6 +878,28 @@ impl Service<'_> {
                     let work = async move { crate::team::change(&paths, &texts, change).await };
                     self.beside(app, work, Report::Changed);
                     app.refresh_page();
+                }
+                Effect::Decide { id, decision } => {
+                    let request_id = id.clone();
+                    let request = match decision {
+                        Decision::Accept => Request::InboxAccept { request_id },
+                        Decision::Decline => Request::InboxDecline { request_id },
+                        Decision::Discard => Request::InboxDiscard { request_id },
+                        Decision::Release(text) => Request::InboxRelease { request_id, text },
+                    };
+                    self.person_asks(app, id.clone(), request, |result| Report::Decided {
+                        id,
+                        result,
+                    });
+                }
+                Effect::StopSharing { session } => {
+                    let alias = app.alias_of(&session).unwrap_or_default().to_owned();
+                    let target = session.to_string();
+                    let request = Request::RevokeSession { target };
+                    self.person_asks(app, alias.clone(), request, |result| Report::Unshared {
+                        alias,
+                        result: result.map(|_| ()),
+                    });
                 }
                 Effect::SaveSettings => {
                     if let Err(e) = app.settings.save(self.paths) {

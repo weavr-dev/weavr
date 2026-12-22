@@ -455,6 +455,7 @@ async fn ask_agent(
         question,
         ASKED_FROM_CLI,
         std::time::Duration::from_secs(timeout),
+        |_| {},
     )
     .await
     .map_err(|e| core_failure(m, target, e))?;

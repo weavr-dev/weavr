@@ -18,7 +18,7 @@ use crate::messages::Messages;
 /// Widest the shortcut list gets, border included.
 const HELP_WIDTH: u16 = 64;
 
-const HELP_KEYS: [&str; 20] = [
+const HELP_KEYS: [&str; 21] = [
     "tui.help.detach",
     "tui.help.split_side",
     "tui.help.focus",
@@ -29,6 +29,7 @@ const HELP_KEYS: [&str; 20] = [
     "tui.help.workspaces",
     "tui.help.menu",
     "tui.help.team",
+    "tui.help.question",
     "tui.help.prefix",
     "",
     "tui.help.mouse_click",
@@ -73,11 +74,34 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
         },
         messages,
     );
+    render_card(app, frame, area);
     if app.help {
         render_help(frame, area, messages, &app.theme);
     }
     if let Some(overlay) = &app.overlay {
         overlay.render(frame, area, &app.theme);
+    }
+}
+
+/// A teammate's question over the panes (`conversation-2`).
+fn render_card(app: &App, frame: &mut Frame<'_>, area: Rect) {
+    let Some(card) = app.card(area) else { return };
+    frame.render_widget(Clear, card.outer);
+    let border = app.theme.warning().add_modifier(Modifier::BOLD);
+    let block = Block::bordered()
+        .border_type(BorderType::Double)
+        .title(format!(" {} ", card.title))
+        .border_style(border);
+    frame.render_widget(block, card.outer);
+    for (rect, text) in card.rows {
+        frame.render_widget(Paragraph::new(text), rect);
+    }
+    let button = app
+        .theme
+        .accent()
+        .add_modifier(Modifier::REVERSED | Modifier::BOLD);
+    for (rect, label, _) in card.buttons {
+        frame.render_widget(Paragraph::new(label).style(button), rect);
     }
 }
 
@@ -113,14 +137,21 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
                 };
                 let stage = app.workspace_mark(index);
                 let symbol = stage.map_or_else(String::new, |s| format!(" {}", s.symbol()));
+                let shared = if app.workspace_shared(index) {
+                    " ●"
+                } else {
+                    ""
+                };
                 let room = rect
                     .width
-                    .saturating_sub(2 + hits::width(&count) + hits::width(&symbol));
+                    .saturating_sub(2 + hits::width(&count) + hits::width(&symbol))
+                    .saturating_sub(hits::width(shared));
                 let name = clip(&app.workspace_name(index), room);
                 let gap = usize::from(room.saturating_sub(hits::width(&name)));
                 let mark = if open { '▸' } else { ' ' };
                 let line = Line::from(vec![
                     format!("{mark} {name}{}", " ".repeat(gap)).into(),
+                    Span::styled(shared, app.theme.shared()),
                     Span::styled(symbol, stage_style(stage, &app.theme)),
                     count.into(),
                 ]);
@@ -138,14 +169,18 @@ fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
             }
             Some(Target::Hidden(index)) => {
                 let alias = hidden.get(index).and_then(|id| app.alias_of(id));
-                let room = rect.width.saturating_sub(3);
-                let stage = hidden
-                    .get(index)
-                    .and_then(|id| app.agents.mark(id.as_str()));
+                let id = hidden.get(index);
+                let stage = id.and_then(|id| app.agents.mark(id.as_str()));
+                let shared = match id.and_then(|id| app.shares.with(id.as_str())) {
+                    Some(_) => " ●",
+                    None => "",
+                };
+                let room = rect.width.saturating_sub(3 + hits::width(shared));
                 let symbol = stage.map_or('·', Mark::symbol);
                 Line::from(vec![
                     Span::styled(format!(" {symbol} "), stage_style(stage, &app.theme)),
                     clip(alias.unwrap_or_default(), room).into(),
+                    Span::styled(shared, app.theme.shared()),
                 ])
             }
             Some(Target::Team) => {
@@ -237,6 +272,20 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             }
             _ => Line::from(title),
         };
+        let shared = app
+            .session_in(pane)
+            .filter(|_| session.is_some_and(|s| s.ended.is_none()))
+            .and_then(|id| app.shares.with(id.as_str()));
+        let title = match shared {
+            Some(_) => {
+                let mark = format!(" [● {}]", messages.get("tui.shared"));
+                let mut spans = vec![Span::styled(mark, app.theme.shared())];
+                let style = title.style;
+                spans.extend(title.spans.into_iter().map(|s| s.patch_style(style)));
+                Line::from(spans)
+            }
+            None => title,
+        };
         let block = Block::bordered()
             .title(title)
             .border_type(kind)
@@ -279,9 +328,10 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
 fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
     let text = match &app.notice {
         _ if app.prefix_armed() => messages.get("tui.prefix_armed"),
+        Some(Notice::Text(text)) => text.clone(),
         Some(Notice::Copied(count)) => messages.fmt("tui.copied", &[("count", &count.to_string())]),
         None => messages.fmt(
-            if app.inbox_waiting > 0 {
+            if app.questions.waiting() > 0 {
                 "tui.status_inbox"
             } else {
                 "tui.status"
@@ -289,7 +339,7 @@ fn render_status(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messag
             &[
                 ("workspace", &app.workspace.display().to_string()),
                 ("running", &app.running_count().to_string()),
-                ("waiting", &app.inbox_waiting.to_string()),
+                ("waiting", &app.questions.waiting().to_string()),
             ],
         ),
     };
@@ -469,16 +519,19 @@ mod tests {
     #[test]
     fn status_bar_says_when_teammates_questions_wait() {
         let mut app = one_session_app();
-        app.inbox_waiting = 2;
+        let asked = |id: &str| serde_json::json!({"request_id": id, "status": "delivered"});
+        let now = std::time::Instant::now();
+        app.questions
+            .update(&serde_json::json!([asked("r1"), asked("r2")]), now);
         let text = screen_text(&app);
         let status = text.lines().last().unwrap();
         assert!(
-            status.contains("2 questions wait") && status.contains("weavr inbox"),
+            status.contains("2 questions wait") && status.contains("Ctrl+B q"),
             "{status}"
         );
-        app.inbox_waiting = 0;
+        app.questions.update(&serde_json::json!([]), now);
         let text = screen_text(&app);
-        assert!(!text.lines().last().unwrap().contains("weavr inbox"));
+        assert!(!text.lines().last().unwrap().contains("Ctrl+B q"));
     }
 
     #[test]
@@ -643,6 +696,46 @@ mod tests {
             text.contains(" api ") && !text.contains("finished"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_shared_session_is_marked_and_its_menu_ends_the_sharing() {
+        let mut app = one_session_app();
+        assert!(!screen_text(&app).contains('●'));
+        let key = weavr_session::workspace_key(&app.workspace);
+        let grant = serde_json::json!({"session_id": sid('a').to_string(), "grantee": "elif",
+            "expires_at": "2026-12-22T15:00:00Z"});
+        app.shares = super::super::shares::Shares::new(
+            &[grant],
+            &[(sid('a').to_string(), key)],
+            "2026-12-22T14:00:00Z",
+        );
+        let text = screen_text(&app);
+        assert!(text.contains(" [● shared] api "), "{text}");
+        let row = text.lines().find(|l| l.contains("ön-yüz")).unwrap();
+        assert!(row.contains("● 1"), "the workspace too: {row}");
+        app.on_keys(b"\x02m", WHOLE);
+        let Some(super::super::overlay::Overlay::Panel(menu)) = &app.overlay else {
+            panic!("no menu")
+        };
+        let stop = super::super::overlay::Action::StopSharing(sid('a'));
+        let item = menu.items.iter().find(|i| i.action == stop).unwrap();
+        assert!(item.label.contains("@elif"), "{}", item.label);
+    }
+
+    #[test]
+    fn the_question_card_is_drawn_where_clicks_find_its_buttons() {
+        let mut app = one_session_app();
+        let question = serde_json::json!([{"request_id": "r1", "status": "delivered",
+            "from": "elif", "from_device": "elif-pc", "alias": "api", "question": "Hazır mı?"}]);
+        app.questions.update(&question, std::time::Instant::now());
+        let buf = buffer(&app);
+        let card = app.card(WHOLE).unwrap();
+        assert_eq!(card.buttons.len(), 3);
+        for (rect, label, _) in card.buttons {
+            assert_eq!(text_at(&buf, rect), label);
+        }
+        assert!(screen_text(&app).contains("Hazır mı?"));
     }
 
     #[test]

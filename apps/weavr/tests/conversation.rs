@@ -5,11 +5,14 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/screen.rs"]
+mod screen;
 mod support;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use screen::*;
 use serde_json::Value;
 use support::*;
 
@@ -439,4 +442,69 @@ async fn a_draft_cut_off_by_a_crash_fails_and_the_asker_is_told() {
     wait_status(&p.elif, &id, "failed", false);
     assert_eq!(inbox_item(&p.deniz, &id)["status"], "failed");
     assert_eq!(model_calls(), 1, "no second model call");
+}
+
+/// `conversation-2` AC-1, AC-2 and AC-4: the whole way of a question on the owner's own screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let p = setup(&server);
+        let work = p.deniz.sessions_json()[0]["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let credential = p.deniz.path().join("credential.test").display().to_string();
+        let view = run_in_terminal(
+            &p.deniz,
+            p.deniz.path(),
+            &["workspace", "open", &work],
+            &[("WEAVR_CREDENTIAL_FILE", &credential)],
+        );
+        let until = |what: &str, there: bool| {
+            assert!(
+                wait_until(Duration::from_secs(30), || view
+                    .screen_text()
+                    .contains(what)
+                    == there),
+                "{what:?} there={there}:\n{}",
+                view.screen_text()
+            );
+        };
+        until("frontend ●", true);
+        let id = ask(&p, "[stages] Form hazır mı?");
+        until("Question from @elif", true);
+        until("Form hazır mı?", true);
+        // What is typed goes to the session; the card stays as it is.
+        view.write_input(b"y\r").unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(inbox_item(&p.deniz, &id)["status"], "delivered");
+        click_text(&view, "[Yes]");
+        for stage in ["thinking", "reading files", "writing the answer"] {
+            until(&format!("Your agent is {stage}"), true);
+        }
+        assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
+        assert!(sent(&p.elif, &id).get("stage").is_none(), "C-7");
+        until("The answer is ready.", true);
+        std::thread::sleep(Duration::from_millis(700));
+        click_text(&view, "[Read and send]");
+        until("FAKE ANSWER", true);
+        click_text(&view, "Send this answer");
+        until("Sent to @elif", true);
+        let answered = wait_status(&p.elif, &id, "answered", false);
+        assert!(answered["answer"].as_str().unwrap().contains("FAKE ANSWER"));
+
+        let (col, row) = find(&view.screen_text(), "frontend ●").unwrap();
+        view.write_input(&right_click_at(col, row)).unwrap();
+        until("Stop sharing with @elif", true);
+        click_text(&view, "Stop sharing with @elif");
+        until("frontend is no longer shared", true);
+        until("frontend ●", false);
+        let grants = json(&p.deniz, &["grants", "--json"]);
+        assert!(!grants.to_string().contains("frontend"), "{grants}");
+        view.write_input(b"\x02d").unwrap();
+    });
+    steps.await.unwrap();
 }

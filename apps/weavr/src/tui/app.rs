@@ -17,6 +17,8 @@ use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCo
 use super::overlay::Page;
 use super::overlay::{self, Action, Input, Item, Outcome, Overlay, Panel, Purpose};
 use super::panels::TeamState;
+use super::questions::{Decision, Questions};
+use super::shares::Shares;
 use super::theme::Theme;
 use super::watch::{Mark, Watch};
 use crate::messages::Messages;
@@ -110,6 +112,14 @@ pub enum Effect {
     LoadTeam,
     ChangeTeam(Change),
     SaveSettings,
+    /// Tell the service what the owner decided about a question.
+    Decide {
+        id: String,
+        decision: Decision,
+    },
+    StopSharing {
+        session: SessionId,
+    },
     /// See which AI tools are installed.
     FindAgents,
     Quit,
@@ -146,6 +156,7 @@ fn folder_name(path: &Path) -> String {
 pub enum Notice {
     /// Characters copied to the clipboard.
     Copied(usize),
+    Text(String),
 }
 
 /// Text selected with the mouse inside one pane (F-7). Positions are (row, col) on the
@@ -216,8 +227,9 @@ pub struct App {
     pub labels: Labels,
     pub selection: Option<Selection>,
     pub notice: Option<Notice>,
-    /// Teammates' questions waiting for the owner (inbox, `conversation-1`).
-    pub inbox_waiting: usize,
+    /// Teammates' questions (`conversation-2`).
+    pub questions: Questions,
+    pub shares: Shares,
     keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
     drag: Option<Drag>,
@@ -436,7 +448,8 @@ impl App {
             texts,
             selection: None,
             notice: None,
-            inbox_waiting: 0,
+            questions: Questions::default(),
+            shares: Shares::default(),
             keys: KeyParser::default(),
             sizes: HashMap::new(),
             drag: None,
@@ -513,6 +526,13 @@ impl App {
             Some(w) => w.running,
             None => 0,
         }
+    }
+
+    /// Whether a running session of the workspace at `index` is shared with a teammate.
+    pub fn workspace_shared(&self, index: usize) -> bool {
+        self.workspaces
+            .get(index)
+            .is_some_and(|w| self.shares.in_workspace(&workspace_key(&w.path)))
     }
 
     /// The most pressing stage among the agents of the workspace at `index`.
@@ -658,7 +678,7 @@ impl App {
                     for key in overlay::decode(&bytes) {
                         // Keys typed after the window closed are dropped, not sent on.
                         let Some(open) = &mut self.overlay else { break };
-                        let outcome = open.key(key);
+                        let outcome = open.key(key, area);
                         self.on_outcome(outcome, area, &mut effects);
                     }
                 }
@@ -770,6 +790,7 @@ impl App {
             TuiCommand::Help => self.help = true,
             TuiCommand::Team => self.open_page(Page::Team, effects),
             TuiCommand::Settings => self.open_page(Page::Settings, effects),
+            TuiCommand::Question => self.read_question(None),
         }
     }
 
@@ -802,11 +823,22 @@ impl App {
         }
         items.push(self.item("tui.menu.close_pane", Action::ClosePane(pane)));
         if let Some(id) = &session {
+            items.extend(self.stop_sharing(id));
             items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
         items.push(self.item("tui.menu.new_tab", Action::NewTab));
         let title = session.and_then(|id| self.alias_of(&id).map(str::to_owned));
         App::menu(at, title.unwrap_or_default(), items)
+    }
+
+    /// The menu's way to end sharing, naming with whom (C-6).
+    fn stop_sharing(&self, id: &SessionId) -> Option<Item> {
+        let who = self.shares.with(id.as_str())?;
+        let who: Vec<String> = who.iter().map(|w| format!("@{w}")).collect();
+        let label = self
+            .texts
+            .fmt("tui.menu.stop_sharing", &[("who", &who.join(", "))]);
+        Some(Item::new(label, Action::StopSharing(id.clone())))
     }
 
     fn tab_menu(&self, index: usize, at: (u16, u16)) -> Overlay {
@@ -842,11 +874,12 @@ impl App {
 
     fn hidden_menu(&self, id: SessionId, at: (u16, u16)) -> Overlay {
         let title = self.alias_of(&id).unwrap_or_default().to_owned();
-        let items = vec![
+        let mut items = vec![
             self.item("tui.menu.show_session", Action::ShowSession(id.clone())),
             self.item("tui.menu.rename_session", Action::RenameSession(id.clone())),
-            self.item("tui.menu.terminate", Action::AskTerminate(id)),
         ];
+        items.extend(self.stop_sharing(&id));
+        items.push(self.item("tui.menu.terminate", Action::AskTerminate(id)));
         App::menu(at, title, items)
     }
 
@@ -996,6 +1029,13 @@ impl App {
                 self.settings.theme = Some(id.to_owned());
                 effects.push(Effect::SaveSettings);
             }
+            Action::Decide(id, decision) => {
+                self.questions.decide(&id);
+                effects.push(Effect::Decide { id, decision });
+            }
+            Action::OwnAnswer(id) => self.ask_text("answer", Purpose::OwnAnswer(id), ""),
+            Action::Later(id) => self.questions.put_aside(&id, self.event_time),
+            Action::StopSharing(session) => effects.push(Effect::StopSharing { session }),
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);
@@ -1048,7 +1088,11 @@ impl App {
                 };
                 effects.push(Effect::RenameWorkspace { path, title });
             }
-            Purpose::Server | Purpose::TeamName | Purpose::JoinCode | Purpose::InviteLogin
+            Purpose::Server
+            | Purpose::TeamName
+            | Purpose::JoinCode
+            | Purpose::InviteLogin
+            | Purpose::OwnAnswer(_)
                 if text.trim_start_matches('@').is_empty() =>
             {
                 self.input_error(self.texts.get("tui.input.empty"));
@@ -1062,6 +1106,11 @@ impl App {
                 };
                 self.open_page(Page::Team, effects);
                 return;
+            }
+            Purpose::OwnAnswer(id) => {
+                self.questions.decide(&id);
+                let decision = Decision::Release(Some(text));
+                effects.push(Effect::Decide { id, decision });
             }
             Purpose::TeamName => return self.change_team(Change::Create(text), effects),
             Purpose::JoinCode => return self.change_team(Change::Join(text), effects),
@@ -1366,8 +1415,8 @@ impl App {
                     let outcome = open.click(area, event.col, event.row);
                     self.on_outcome(outcome, area, &mut effects);
                 }
-                MouseKind::WheelUp => open.wheel(true),
-                MouseKind::WheelDown => open.wheel(false),
+                MouseKind::WheelUp => open.wheel(area, true),
+                MouseKind::WheelDown => open.wheel(area, false),
                 MouseKind::Drag(_) | MouseKind::Release(_) => {}
             }
             return effects;
@@ -1389,6 +1438,18 @@ impl App {
         effects: &mut Vec<Effect>,
     ) {
         let (col, row) = (event.col, event.row);
+        if let Some(card) = self.card(area)
+            && hits::contains(card.outer, col, row)
+        {
+            let hit = card.buttons.iter().find(|b| hits::contains(b.0, col, row));
+            if button == MouseButton::Left
+                && self.questions.settled(self.event_time)
+                && let Some((_, _, target)) = hit
+            {
+                self.on_target(*target, area, effects);
+            }
+            return;
+        }
         // Right click copies a selection, like Windows Terminal does (F-14).
         if button == MouseButton::Right
             && self
@@ -1550,6 +1611,12 @@ impl App {
             }
             Target::NewWorkspace => {
                 self.act(Action::NewWorkspace, area, effects);
+                return;
+            }
+            Target::Question(button) => {
+                if let Some(action) = self.on_card_button(button) {
+                    self.act(action, area, effects);
+                }
                 return;
             }
             Target::AllWorkspaces => (None, TuiCommand::Workspaces),

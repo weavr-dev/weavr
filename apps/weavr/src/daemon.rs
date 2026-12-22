@@ -491,6 +491,7 @@ impl Handler for DaemonHandler {
             } => self.conversations.ask(&owner, &alias, &session_id, &text),
             Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
             Request::AgentStages => self.agent_stages(),
+            Request::OpenQuestions => self.conversations.open_questions(),
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
             Request::Inbox => self.conversations.list_inbox(),

@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use weavr_session::PaneId;
 
+use super::questions::CardButton;
 use crate::messages::Messages;
 
 /// Button texts, from the message catalog (WR-UI-08).
@@ -61,6 +62,8 @@ pub enum Target {
     /// The team window, and the settings.
     Team,
     Settings,
+    /// A button of the question card.
+    Question(CardButton),
     /// A running session shown in no pane, by its place in the sidebar's background list.
     Hidden(usize),
 }

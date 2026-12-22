@@ -115,9 +115,12 @@ impl App {
         let Some((page, selected)) = self.page() else {
             return;
         };
-        let chosen = match &self.overlay {
-            Some(Overlay::Panel(old)) => old.items.get(selected).map(|i| i.action.clone()),
-            _ => None,
+        let (chosen, scroll) = match &self.overlay {
+            Some(Overlay::Panel(old)) => (
+                old.items.get(selected).map(|i| i.action.clone()),
+                old.scroll,
+            ),
+            _ => (None, 0),
         };
         let panel = self.panel(page);
         let selected = panel
@@ -125,7 +128,11 @@ impl App {
             .iter()
             .position(|i| Some(&i.action) == chosen.as_ref())
             .unwrap_or(0);
-        self.overlay = Some(Overlay::Panel(Panel { selected, ..panel }));
+        self.overlay = Some(Overlay::Panel(Panel {
+            selected,
+            scroll,
+            ..panel
+        }));
     }
 
     /// Does a menu item; windows whose item only changes what they show stay open.
@@ -163,6 +170,16 @@ impl App {
                     marked: *id == self.texts.language(),
                 });
                 ("tui.page.language", Vec::new(), self.with_back(items))
+            }
+            Page::Question => {
+                let (title, lines, items) = self.question_window();
+                return Panel {
+                    page: Some(page),
+                    title,
+                    lines,
+                    items,
+                    ..Panel::default()
+                };
             }
             Page::Integrations => {
                 let copy = self.item("tui.integrations.copy", Action::Copy(MCP_COMMAND.into()));

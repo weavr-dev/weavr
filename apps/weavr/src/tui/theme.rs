@@ -84,6 +84,16 @@ impl Theme {
         Style::default().fg(self.warning)
     }
 
+    /// Shared with teammates, like a recording light: red in every theme.
+    pub fn shared(&self) -> Style {
+        let red = if self.id == "light" {
+            rgb(0xB4_2318)
+        } else {
+            Color::LightRed
+        };
+        Style::default().fg(red).add_modifier(Modifier::BOLD)
+    }
+
     pub fn bar(&self) -> Style {
         match self.bar {
             Some((back, text)) => Style::default().bg(back).fg(text),

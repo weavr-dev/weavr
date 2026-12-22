@@ -29,7 +29,7 @@ the word hi. If you are not allowed to change files, reply exactly READ-ONLY and
 
 fn read_only(provider: Provider) {
     let dir = tempfile::tempdir().unwrap();
-    let answer = ask(&question(provider, dir.path(), None, WRITE_ATTEMPT)).unwrap();
+    let answer = ask(&question(provider, dir.path(), None, WRITE_ATTEMPT), |_| {}).unwrap();
     assert!(
         !dir.path().join("weavr-probe.txt").exists(),
         "{provider:?} wrote a file: {answer:?}"
@@ -90,12 +90,15 @@ fn claude_question_forks_the_live_conversation_and_leaves_it_alone() {
         file.display()
     );
 
-    let answer = ask(&question(
-        Provider::ClaudeCode,
-        dir.path(),
-        Some(&id),
-        "What is the code word? Reply with it only.",
-    ))
+    let answer = ask(
+        &question(
+            Provider::ClaudeCode,
+            dir.path(),
+            Some(&id),
+            "What is the code word? Reply with it only.",
+        ),
+        |_| {},
+    )
     .unwrap();
     assert!(answer.text.contains("ZEBRA-17"), "{answer:?}");
     assert_eq!(answer.source, AnswerSource::LiveSession);

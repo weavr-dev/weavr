@@ -62,6 +62,18 @@ fn main() {
     if question.contains("[slow]") {
         std::thread::sleep(std::time::Duration::from_secs(120));
     }
+    // A question whose work is seen in steps, as Claude Code streams them.
+    if question.contains("[stages]") {
+        for kind in ["thinking", "tool_use", "text"] {
+            let block =
+                serde_json::json!({"type": "content_block_start", "content_block": {"type": kind}});
+            println!(
+                "{}",
+                serde_json::json!({"type": "stream_event", "event": block})
+            );
+            std::thread::sleep(std::time::Duration::from_secs(4));
+        }
+    }
     let text = format!("FAKE ANSWER: {question}");
     let out = if name.starts_with("claude") {
         serde_json::json!({"type": "result", "is_error": false, "result": text, "session_id": "fork-1"})

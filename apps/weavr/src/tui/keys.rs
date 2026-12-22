@@ -25,6 +25,8 @@ pub enum TuiCommand {
     CloseTab,
     Team,
     Settings,
+    /// The teammate's question that waits longest.
+    Question,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,6 +265,7 @@ fn command_for_key(key: u8) -> Option<TuiCommand> {
         b',' => TuiCommand::RenameTab,
         b'&' => TuiCommand::CloseTab,
         b't' => TuiCommand::Team,
+        b'q' => TuiCommand::Question,
         b's' => TuiCommand::Settings,
         _ => return None,
     })

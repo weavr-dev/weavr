@@ -11,6 +11,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use weavr_session::{PaneId, SessionId};
 
 use super::hits::{contains, width};
+use super::questions::Decision;
 use super::theme::Theme;
 
 /// Widest a centred window gets, border included.
@@ -30,6 +31,8 @@ pub enum Key {
     Tab,
     Backspace,
     Delete,
+    PageUp,
+    PageDown,
     Char(char),
 }
 
@@ -61,6 +64,8 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
                         (Some('H'), _) | (Some('~'), "1") => Key::Home,
                         (Some('F'), _) | (Some('~'), "4") => Key::End,
                         (Some('~'), "3") => Key::Delete,
+                        (Some('~'), "5") => Key::PageUp,
+                        (Some('~'), "6") => Key::PageDown,
                         _ => continue,
                     }
                 }
@@ -81,6 +86,7 @@ pub enum Page {
     Theme,
     Language,
     Integrations,
+    Question,
 }
 
 /// What a chosen menu item does.
@@ -103,6 +109,14 @@ pub enum Action {
     SetTheme(&'static str),
     SetLanguage(&'static str),
     ToggleSound,
+    /// What the owner decided about a teammate's question.
+    Decide(String, Decision),
+    /// The owner writes the answer to this question.
+    OwnAnswer(String),
+    /// Puts a question aside until something new happens.
+    Later(String),
+    /// Takes back every grant of a session.
+    StopSharing(SessionId),
     Paste(SessionId),
     SplitSide(PaneId),
     SplitStacked(PaneId),
@@ -132,6 +146,7 @@ pub enum Purpose {
     TeamName,
     JoinCode,
     InviteLogin,
+    OwnAnswer(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +177,8 @@ pub struct Panel {
     pub lines: Vec<String>,
     pub items: Vec<Item>,
     pub selected: usize,
+    /// Rows of the text scrolled past, when it does not fit.
+    pub scroll: usize,
 }
 
 /// A one-line text field.
@@ -198,6 +215,9 @@ pub struct PanelRects {
     pub lines: Vec<(Rect, String)>,
     /// Visible items by index.
     pub items: Vec<(Rect, usize)>,
+    /// Rows of text shown at once, and how far they can scroll.
+    page: usize,
+    furthest: usize,
 }
 
 fn centred(area: Rect, width: u16, height: u16) -> Rect {
@@ -211,7 +231,7 @@ fn centred(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 /// `text` in rows of at most `limit` columns, broken at spaces; a longer word is cut.
-fn wrap(text: &str, limit: u16) -> Vec<String> {
+pub(super) fn wrap(text: &str, limit: u16) -> Vec<String> {
     let limit = limit.max(1);
     let mut rows = vec![String::new()];
     let fits = |s: &str| width(s) <= limit;
@@ -290,6 +310,19 @@ impl Panel {
         // The choices matter more than the text when the terminal is short.
         let item_rows = self.items.len().min(rows);
         let line_rows = lines.len().min(rows - item_rows);
+        // Text that does not fit scrolls; its last row says how much more there is.
+        let page = if lines.len() > line_rows {
+            line_rows.saturating_sub(1)
+        } else {
+            line_rows
+        };
+        let furthest = lines.len() - page.min(lines.len());
+        let scroll = self.scroll.min(furthest);
+        if furthest > 0 {
+            let more = format!("↑ {scroll}  ↓ {}  PgUp/PgDn", furthest - scroll);
+            lines = lines.into_iter().skip(scroll).take(page).collect();
+            lines.push(more);
+        }
         let first = (self.selected + 1).saturating_sub(item_rows);
         let row_at = |offset: usize| Rect {
             x: outer.x + 1,
@@ -310,7 +343,22 @@ impl Panel {
                 .enumerate()
                 .map(|(i, item)| (row_at(line_rows + i), item))
                 .collect(),
+            page,
+            furthest,
         }
+    }
+
+    /// Moves the text by `rows`; `false` when all of it is shown.
+    fn scroll(&mut self, area: Rect, down: bool, rows: Option<usize>) -> bool {
+        let shown = self.rects(area);
+        let rows = rows.unwrap_or(shown.page.max(1));
+        let from = self.scroll.min(shown.furthest);
+        self.scroll = if down {
+            (from + rows).min(shown.furthest)
+        } else {
+            from.saturating_sub(rows)
+        };
+        shown.furthest > 0
     }
 
     fn step(&mut self, down: bool) {
@@ -359,11 +407,14 @@ impl Input {
 }
 
 impl Overlay {
-    pub fn key(&mut self, key: Key) -> Outcome {
+    pub fn key(&mut self, key: Key, area: Rect) -> Outcome {
         match self {
             Overlay::Panel(panel) => match key {
                 Key::Up => panel.step(false),
                 Key::Down | Key::Tab => panel.step(true),
+                Key::PageUp | Key::PageDown => {
+                    panel.scroll(area, key == Key::PageDown, None);
+                }
                 Key::Enter => return panel.choose(panel.selected),
                 Key::Esc => return Outcome::Close,
                 _ => {}
@@ -389,8 +440,11 @@ impl Overlay {
         Outcome::Stay
     }
 
-    pub fn wheel(&mut self, up: bool) {
-        if let Overlay::Panel(panel) = self {
+    /// Scrolls text that does not fit; otherwise moves the choice.
+    pub fn wheel(&mut self, area: Rect, up: bool) {
+        if let Overlay::Panel(panel) = self
+            && !panel.scroll(area, !up, Some(3))
+        {
             panel.step(!up);
         }
     }
@@ -507,14 +561,43 @@ mod tests {
     }
 
     #[test]
+    fn text_that_does_not_fit_scrolls_to_its_last_row() {
+        let mut overlay = Overlay::Panel(Panel {
+            lines: (1..=60).map(|i| format!("satır {i}")).collect(),
+            ..menu(None, 2)
+        });
+        let shown = |overlay: &Overlay| -> Vec<String> {
+            let Overlay::Panel(panel) = overlay else {
+                panic!("not a panel")
+            };
+            let rects = panel.rects(AREA);
+            assert_eq!(rects.items.len(), 2, "the choices stay in sight");
+            rects.lines.into_iter().map(|(_, l)| l).collect()
+        };
+        let first = shown(&overlay);
+        assert_eq!(first[0], "satır 1");
+        assert!(first.last().unwrap().contains("PgDn"), "says there is more");
+        overlay.wheel(AREA, false);
+        assert_eq!(shown(&overlay)[0], "satır 4");
+        for _ in 0..9 {
+            overlay.key(Key::PageDown, AREA);
+        }
+        assert!(shown(&overlay).contains(&"satır 60".to_owned()));
+        overlay.key(Key::PageUp, AREA);
+        assert_ne!(shown(&overlay), first, "one page back, not to the start");
+        assert!(!shown(&overlay).contains(&"satır 60".to_owned()));
+    }
+
+    #[test]
     fn keys_are_told_apart_from_text() {
         assert_eq!(
-            decode("ş\x1b[A\x1bOB\x1b[3~\x1b[5~\x7f\r\x1b".as_bytes()),
+            decode("ş\x1b[A\x1bOB\x1b[3~\x1b[2~\x1b[6~\x7f\r\x1b".as_bytes()),
             vec![
                 Key::Char('ş'),
                 Key::Up,
                 Key::Down,
                 Key::Delete,
+                Key::PageDown,
                 Key::Backspace,
                 Key::Enter,
                 Key::Esc
@@ -533,7 +616,7 @@ mod tests {
     #[test]
     fn a_long_list_scrolls_to_the_selected_item() {
         let mut overlay = Overlay::Panel(menu(None, 40));
-        overlay.key(Key::Up);
+        overlay.key(Key::Up, AREA);
         let Overlay::Panel(panel) = &overlay else {
             panic!()
         };
@@ -552,10 +635,10 @@ mod tests {
         let mut overlay =
             Overlay::Input(Input::new("t".into(), "h".into(), Purpose::Folder, "öab"));
         for key in decode("\x1b[D\x7fç\x1b[Hx\x1b[3~".as_bytes()) {
-            assert_eq!(overlay.key(key), Outcome::Stay);
+            assert_eq!(overlay.key(key, AREA), Outcome::Stay);
         }
         assert_eq!(
-            overlay.key(Key::Enter),
+            overlay.key(Key::Enter, AREA),
             Outcome::Submit(Purpose::Folder, "xçb".into())
         );
     }

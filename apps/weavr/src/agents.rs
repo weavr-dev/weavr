@@ -263,6 +263,7 @@ pub async fn ask(
     question: &str,
     from: &str,
     timeout: Duration,
+    progress: impl Fn(Stage) + Send + 'static,
 ) -> Result<(Agent, Answer), CoreError> {
     let agent = agent_in(conn, session).await?;
     if let Err(refusal) = weavr_adapter::can_answer(agent.provider) {
@@ -282,14 +283,15 @@ pub async fn ask(
     let conversation = agent.conversation.clone();
     let (question, from) = (question.to_owned(), from.to_owned());
     let result = tokio::task::spawn_blocking(move || {
-        weavr_adapter::ask(&Question {
+        let question = Question {
             provider,
             cwd: &cwd,
             conversation: conversation.as_deref(),
             text: &question,
             from: &from,
             timeout,
-        })
+        };
+        weavr_adapter::ask(&question, progress)
     })
     .await
     .map_err(|e| CoreError::Unexpected(e.to_string()))?;

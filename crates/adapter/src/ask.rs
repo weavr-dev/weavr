@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::{Provider, Refusal};
+use crate::{Provider, Refusal, Stage};
 
 /// How the answer was produced (§3.3); becomes `answer_source` in `conversation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -93,8 +93,11 @@ pub fn command_for(q: &Question<'_>) -> (PathBuf, Vec<String>) {
                 "plan",
                 "--tools",
                 CLAUDE_READ_TOOLS,
+                // Events while it works, then the same result line as plain `json`.
                 "--output-format",
-                "json",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
             ]));
             if q.conversation.is_none() {
                 args.push("--no-session-persistence".to_owned());
@@ -252,6 +255,48 @@ pub fn parse_output(q: &Question<'_>, stdout: &str) -> Result<Answer, AskError> 
     }
 }
 
+/// What a line of the provider's output says it is doing now.
+fn stage_in(provider: Provider, line: &serde_json::Value) -> Option<Stage> {
+    if provider != Provider::ClaudeCode
+        || line.pointer("/event/type")?.as_str() != Some("content_block_start")
+    {
+        return None;
+    }
+    match line.pointer("/event/content_block/type")?.as_str()? {
+        "thinking" => Some(Stage::Thinking),
+        "tool_use" => Some(Stage::Tool),
+        "text" => Some(Stage::Working),
+        _ => None,
+    }
+}
+
+/// Reads the provider's output to its end, telling `progress` what it says it is doing.
+/// Partial events are not kept: the result line has the whole answer.
+fn read_events(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+    provider: Provider,
+    progress: impl Fn(Stage) + Send + 'static,
+) -> std::thread::JoinHandle<String> {
+    use std::io::BufRead;
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let Some(pipe) = pipe else { return text };
+        let mut pipe = std::io::BufReader::new(pipe);
+        let mut line = Vec::new();
+        while pipe.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            let event = serde_json::from_slice::<serde_json::Value>(&line).ok();
+            if let Some(stage) = event.as_ref().and_then(|e| stage_in(provider, e)) {
+                progress(stage);
+            }
+            if event.as_ref().and_then(kind) != Some("stream_event") {
+                text.push_str(&String::from_utf8_lossy(&line));
+            }
+            line.clear();
+        }
+        text
+    })
+}
+
 fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut text = String::new();
@@ -262,8 +307,12 @@ fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::J
     })
 }
 
-/// Asks `q` and waits for the answer, at most `q.timeout`.
-pub fn ask(q: &Question<'_>) -> Result<Answer, AskError> {
+/// Asks `q` and waits for the answer, at most `q.timeout`; `progress` hears what the provider
+/// is doing meanwhile, when it says so.
+pub fn ask(
+    q: &Question<'_>,
+    progress: impl Fn(Stage) + Send + 'static,
+) -> Result<Answer, AskError> {
     crate::can_answer(q.provider).map_err(AskError::Refused)?;
     let (program, args) = command_for(q);
     let mut command = std::process::Command::new(&program);
@@ -286,7 +335,7 @@ pub fn ask(q: &Question<'_>) -> Result<Answer, AskError> {
             failed("provider_error", e.to_string())
         }
     })?;
-    let stdout = read_all(child.stdout.take());
+    let stdout = read_events(child.stdout.take(), q.provider, progress);
     let stderr = read_all(child.stderr.take());
     let started = std::time::Instant::now();
     let status = loop {
@@ -346,6 +395,38 @@ mod tests {
         assert!(prompt.to_lowercase().contains("do not change"));
     }
 
+    /// Lines as Claude Code 2.1.355 prints them, shortened.
+    #[test]
+    fn streamed_events_tell_the_stage_and_are_not_kept() {
+        let start = |kind: &str| {
+            format!(
+                r#"{{"type":"stream_event","event":{{"type":"content_block_start","index":0,"content_block":{{"type":"{kind}"}}}}}}"#
+            )
+        };
+        let out = [
+            r#"{"type":"system","subtype":"init"}"#.to_owned(),
+            start("thinking"),
+            r#"{"type":"stream_event","event":{"type":"content_block_delta"}}"#.to_owned(),
+            start("tool_use"),
+            start("text"),
+            r#"{"type":"result","is_error":false,"result":"Üç alan.","session_id":"s"}"#.to_owned(),
+        ]
+        .join("\n");
+        let (told, heard) = std::sync::mpsc::channel();
+        let text = read_events(
+            Some(std::io::Cursor::new(out.into_bytes())),
+            Provider::ClaudeCode,
+            move |stage| told.send(stage).unwrap(),
+        )
+        .join()
+        .unwrap();
+        let stages: Vec<Stage> = heard.iter().collect();
+        assert_eq!(stages, [Stage::Thinking, Stage::Tool, Stage::Working]);
+        assert!(!text.contains("stream_event"));
+        let answer = parse_output(&q(Provider::ClaudeCode, None), &text).unwrap();
+        assert_eq!(answer.text, "Üç alan.");
+    }
+
     #[test]
     fn claude_question_forks_the_conversation_in_plan_mode() {
         let a = args(Provider::ClaudeCode, Some("conv-1"));
@@ -361,7 +442,9 @@ mod tests {
                 "--tools",
                 "Read,Grep,Glob",
                 "--output-format",
-                "json"
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages"
             ]
         );
         let a = args(Provider::ClaudeCode, None);
@@ -373,7 +456,9 @@ mod tests {
                 "--tools",
                 "Read,Grep,Glob",
                 "--output-format",
-                "json",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
                 "--no-session-persistence"
             ]
         );
@@ -489,7 +574,7 @@ mod tests {
     #[test]
     fn unverified_providers_are_refused_before_running_anything() {
         assert!(matches!(
-            ask(&q(Provider::Codex, None)),
+            ask(&q(Provider::Codex, None), |_| {}),
             Err(AskError::Refused(Refusal {
                 code: "read_only_unverified",
                 ..

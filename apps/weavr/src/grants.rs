@@ -28,7 +28,7 @@ pub fn person_check(caller: Caller, session_pids: &[u32]) -> Result<(), &'static
         // means something is off (fails closed).
         None => return Err("caller_unverified"),
     }
-    let table = weavr_adapter::process_table().map_err(|_| "caller_unverified")?;
+    let table = crate::platform::processes().map_err(|_| "caller_unverified")?;
     if descends_from(&table, pid, session_pids) {
         Err("refused_from_session")
     } else {

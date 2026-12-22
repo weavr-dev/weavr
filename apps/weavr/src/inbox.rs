@@ -18,7 +18,7 @@ use crate::{ConversationAction, InboxAction};
 /// How often a waiting `weavr ask` looks at its request.
 const POLL: Duration = Duration::from_millis(500);
 
-fn reply_failure(m: &Messages, id: &str, reply: Response) -> Failure {
+pub(crate) fn reply_failure(m: &Messages, id: &str, reply: Response) -> Failure {
     match reply {
         Response::NotFound => failure(
             EXIT_UNREACHABLE,
@@ -32,6 +32,8 @@ fn reply_failure(m: &Messages, id: &str, reply: Response) -> Failure {
                 "not_waiting" => (EXIT_USAGE, "error.inbox_not_waiting"),
                 "no_draft" => (EXIT_USAGE, "error.inbox_no_draft"),
                 "already_ended" => (EXIT_USAGE, "error.inbox_ended"),
+                "expired" | "revoked" => (EXIT_REFUSED, "error.inbox_gone"),
+                "unverified" => (EXIT_UNREACHABLE, "error.inbox_unverified"),
                 "empty_question" => (EXIT_USAGE, "error.empty_question"),
                 _ => return unexpected(m, code),
             };

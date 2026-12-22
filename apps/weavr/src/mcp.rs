@@ -195,7 +195,15 @@ async fn call_tool(
                 .unwrap_or_default();
             let asked = match agents::resolve(conn, &target).await {
                 Ok(session) => {
-                    agents::ask(conn, &session, question, ASKED_FROM_MCP, ASK_TIMEOUT).await
+                    agents::ask(
+                        conn,
+                        &session,
+                        question,
+                        ASKED_FROM_MCP,
+                        ASK_TIMEOUT,
+                        |_| {},
+                    )
+                    .await
                 }
                 Err(e) => Err(e),
             };

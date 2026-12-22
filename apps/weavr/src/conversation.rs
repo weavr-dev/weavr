@@ -4,6 +4,7 @@
 //! before the owner releases it (WR-SEC-08). Kept in `conversations.json`, readable only by
 //! its user.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -67,6 +68,8 @@ pub struct Incoming {
 
 /// How long a question lives (R-12), as the relay keeps it.
 const REQUEST_TTL_MS: i64 = 24 * 3600 * 1000;
+/// How long an ended question is still told to the interface, so that it can say how it went.
+const JUST_ENDED_MS: i64 = 60_000;
 /// A send not confirmed by the relay within this time is tried again (review minor).
 const RESEND_AFTER_MS: i64 = 30_000;
 
@@ -81,6 +84,8 @@ pub struct Conversations {
     runtime: tokio::runtime::Handle,
     link: Arc<Link>,
     store: Mutex<Store>,
+    /// What the agent answering a question is doing; never written or sent anywhere (C-7).
+    stages: Mutex<HashMap<String, weavr_adapter::Stage>>,
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -144,6 +149,7 @@ impl Conversations {
             runtime,
             link,
             store: Mutex::new(store),
+            stages: Mutex::default(),
         };
         // A draft being made when the service stopped has no result to wait for (AC-7): it
         // failed, and no second model call is started for it.
@@ -352,7 +358,40 @@ impl Conversations {
         shown
     }
 
-    async fn make_draft(&self, id: &str, item: Incoming) {
+    fn stages(&self) -> std::sync::MutexGuard<'_, HashMap<String, weavr_adapter::Stage>> {
+        self.stages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The questions the interface shows: open ones, and those that ended just now.
+    pub fn open_questions(&self) -> Response {
+        let fresh = now_ms() - JUST_ENDED_MS;
+        let mut list = self.read(|s| {
+            let shown = s.inbox.iter().filter(|i| {
+                matches!(i.status.as_str(), "delivered" | "running" | "draft")
+                    || i.updated_ms >= fresh
+            });
+            shown.cloned().collect::<Vec<_>>()
+        });
+        list.sort_by_key(|i| i.created_ms);
+        let stages = self.stages();
+        let list = list.into_iter().map(|i| {
+            let mut item = json!(i);
+            item["stage"] = json!(stages.get(&i.request_id));
+            item
+        });
+        Response::Json {
+            value: list.collect(),
+        }
+    }
+
+    async fn make_draft(self: &Arc<Self>, id: &str, item: Incoming) {
+        self.draft(id, item).await;
+        self.stages().remove(id);
+    }
+
+    async fn draft(self: &Arc<Self>, id: &str, item: Incoming) {
         let result = async {
             let mut conn = crate::ipc::connect(&self.paths)
                 .await
@@ -368,13 +407,25 @@ impl Conversations {
                 _ => return Err("session_changed".to_owned()),
             };
             let from = format!("@{} (a teammate, through Weavr)", item.from);
-            crate::agents::ask(&mut conn, &session, &item.question, &from, ANSWER_TIMEOUT)
-                .await
-                .map(|(_, answer)| answer)
-                .map_err(|e| match e {
-                    crate::agents::CoreError::Refused { code, .. } => code.to_owned(),
-                    other => format!("{other:?}").chars().take(80).collect(),
-                })
+            let (this, request) = (Arc::clone(self), id.to_owned());
+            let progress = move |stage| {
+                this.stages().insert(request.clone(), stage);
+            };
+            let question = &item.question;
+            crate::agents::ask(
+                &mut conn,
+                &session,
+                question,
+                &from,
+                ANSWER_TIMEOUT,
+                progress,
+            )
+            .await
+            .map(|(_, answer)| answer)
+            .map_err(|e| match e {
+                crate::agents::CoreError::Refused { code, .. } => code.to_owned(),
+                other => format!("{other:?}").chars().take(80).collect(),
+            })
         }
         .await;
         match result {
@@ -711,7 +762,7 @@ pub fn grant_still_held(paths: &StatePaths, grant: &str, session: &str) -> bool 
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     struct Fixture {
@@ -757,6 +808,40 @@ mod tests {
             expires_ms: now_ms() + 3_600_000,
             failure_untold: false,
         }
+    }
+
+    #[test]
+    fn the_interface_gets_open_questions_with_their_stage_and_fresh_endings() {
+        let f = fixture();
+        let named = |id: &str, status: &str, age: i64| Incoming {
+            request_id: id.into(),
+            updated_ms: now_ms() - age,
+            created_ms: now_ms() - age,
+            ..item(status, "grt_1")
+        };
+        f.c.update(|s| {
+            s.inbox = vec![
+                named("eski", "answered", 3_600_000),
+                named("yeni", "delivered", 0),
+                named("bitti", "failed", 1_000),
+                named("calisan", "running", 5_000),
+            ];
+        });
+        f.c.stages()
+            .insert("calisan".into(), weavr_adapter::Stage::Tool);
+        let Response::Json { value } = f.c.open_questions() else {
+            panic!("no list")
+        };
+        let seen: Vec<(&str, Option<&str>)> = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| (q["request_id"].as_str().unwrap(), q["stage"].as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("calisan", Some("tool")), ("bitti", None), ("yeni", None)]
+        );
     }
 
     fn status(c: &Conversations) -> String {
