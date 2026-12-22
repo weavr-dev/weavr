@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::{Provider, Refusal, Stage};
+use crate::{ANSWERING_ENV, Provider, Refusal, Stage};
 
 /// How the answer was produced (§3.3); becomes `answer_source` in `conversation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -48,10 +48,6 @@ pub enum AskError {
     #[error("{code}: {detail}")]
     Failed { code: &'static str, detail: String },
 }
-
-/// Set for the separate run that answers a question, so that it cannot put one to another
-/// session itself (`adapter-3` K-8).
-pub const ANSWERING_ENV: &str = "WEAVR_ANSWERING";
 
 /// What the provider is told: the question is data from someone else, to be answered without
 /// changing anything (WR-SEC-06). For the agent, not for the user, so not in the catalog.

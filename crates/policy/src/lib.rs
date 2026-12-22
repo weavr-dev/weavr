@@ -4,105 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What someone may do in a session (§3.2). Capabilities never contain one another
-/// (WR-SEC-03).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Capability {
-    Discover,
-    Status,
-    Ask,
-    Task,
-    View,
-    Control,
-}
-
-impl Capability {
-    pub const ALL: [Capability; 6] = [
-        Capability::Discover,
-        Capability::Status,
-        Capability::Ask,
-        Capability::Task,
-        Capability::View,
-        Capability::Control,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Capability::Discover => "discover",
-            Capability::Status => "status",
-            Capability::Ask => "ask",
-            Capability::Task => "task",
-            Capability::View => "view",
-            Capability::Control => "control",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Capability> {
-        Capability::ALL.into_iter().find(|c| c.as_str() == text)
-    }
-
-    /// Open in this release (B4): discover, status and ask. The others are catalogued and
-    /// refused with `capability_unavailable` until their step (§3.2 rule 4).
-    pub fn is_open(self) -> bool {
-        matches!(
-            self,
-            Capability::Discover | Capability::Status | Capability::Ask
-        )
-    }
-
-    /// The longest grant with an end the catalog allows (§5, `policy-2` P-2).
-    pub fn catalog_max_secs(self) -> i64 {
-        match self {
-            Capability::Discover | Capability::Status | Capability::Ask => LONGEST_SECS,
-            Capability::Task => 8 * 3600,
-            Capability::View | Capability::Control => 3600,
-        }
-    }
-
-    /// Whether a grant for it may have no end (P-2): never what changes files or shows a
-    /// terminal live.
-    pub fn may_be_unlimited(self) -> bool {
-        matches!(
-            self,
-            Capability::Discover | Capability::Status | Capability::Ask
-        )
-    }
-
-    /// Questions use the request limits; seeing a session in the list or its state does not.
-    fn is_counted(self) -> bool {
-        !matches!(self, Capability::Discover | Capability::Status)
-    }
-}
-
-/// How a capability's gates are passed (§3.3).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ApprovalMode {
-    #[default]
-    Manual,
-    AutoAccept,
-    Auto,
-}
-
-impl ApprovalMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ApprovalMode::Manual => "manual",
-            ApprovalMode::AutoAccept => "auto-accept",
-            ApprovalMode::Auto => "auto",
-        }
-    }
-
-    /// Anything unknown asks the owner.
-    pub fn parse(text: &str) -> ApprovalMode {
-        match text {
-            "auto-accept" => ApprovalMode::AutoAccept,
-            "auto" => ApprovalMode::Auto,
-            _ => ApprovalMode::Manual,
-        }
-    }
-}
+pub use weavr_types::{
+    ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
+};
 
 /// The modes a capability may use in this release (`policy-2` P-4); `auto` is allowed nowhere
 /// (§12).
@@ -148,45 +52,6 @@ pub fn gate_plan(capability: Capability, mode: ApprovalMode) -> GatePlan {
             release: Gate::Human,
         },
     }
-}
-
-/// The catalog's bundles (§3.2 rule 2): shortcuts that list each capability they hold.
-pub fn bundle(name: &str) -> Option<Vec<Capability>> {
-    use Capability::*;
-    match name {
-        "ask" => Some(vec![Discover, Status, Ask]),
-        "task" => Some(vec![Discover, Status, Ask, Task]),
-        "view" => Some(vec![Discover, Status, View]),
-        "control" => Some(vec![Discover, Status, View, Control]),
-        _ => None,
-    }
-}
-
-/// Sorted, without repeats, and with `view` beside `control` (rule 3: no control unseen).
-pub fn normalize(capabilities: &[Capability]) -> Vec<Capability> {
-    let mut out = capabilities.to_vec();
-    if out.contains(&Capability::Control) {
-        out.push(Capability::View);
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// What a grant will and will not allow, both said before it is saved (AC-10, WR-UI-04).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Preview {
-    pub can: Vec<Capability>,
-    pub cannot: Vec<Capability>,
-}
-
-pub fn preview(capabilities: &[Capability]) -> Preview {
-    let can = normalize(capabilities);
-    let cannot = Capability::ALL
-        .into_iter()
-        .filter(|c| !can.contains(c))
-        .collect();
-    Preview { can, cannot }
 }
 
 /// A team's ceiling (§5): it only narrows.
@@ -248,26 +113,11 @@ pub struct Usage {
     pub last_hour: u32,
 }
 
-/// The longest grant that has an end: a year.
-pub const LONGEST_SECS: i64 = 365 * 24 * 3600;
-
 /// How long a new grant is asked to last. No end is said, never read from a missing value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Length {
     Secs(i64),
     Unlimited,
-}
-
-/// What a grant reaches (`policy-2` P-1). The wide scopes also reach sessions opened later.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
-pub enum Scope {
-    /// One session, by its process's id, not its name (WR-SEC-02).
-    Session(String),
-    /// Every session of a workspace on the owner's device.
-    Workspace(String),
-    /// Every session on the owner's device.
-    Device,
 }
 
 /// Where a session is. The workspace and device come from the device that runs it; a session
@@ -446,6 +296,11 @@ fn deny(reason: Reason, checkpoint: Checkpoint) -> Decision {
     Decision::Deny { reason, checkpoint }
 }
 
+/// Questions use the request limits; seeing a session in the list or its state does not.
+fn is_counted(capability: Capability) -> bool {
+    !matches!(capability, Capability::Discover | Capability::Status)
+}
+
 /// `Policy.decide`: K1–K5 in order; the first refusal ends it (§6).
 pub fn decide(r: &Request<'_>) -> Decision {
     if !r.authenticated {
@@ -476,7 +331,7 @@ pub fn decide(r: &Request<'_>) -> Decision {
         GrantState::Revoked => return deny(Reason::Revoked, Checkpoint::K4),
         GrantState::Voided => return deny(Reason::Voided, Checkpoint::K4),
     }
-    if r.capability.is_counted()
+    if is_counted(r.capability)
         && (r.usage.concurrent >= r.limits.concurrent || r.usage.last_hour >= r.limits.per_hour)
     {
         return deny(Reason::LimitExceeded, Checkpoint::K5);

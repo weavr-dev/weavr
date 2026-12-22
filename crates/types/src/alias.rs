@@ -1,10 +1,9 @@
-//! Session aliases and target resolution (§3.2 item 2, AC-5).
+//! Session aliases (§3.2 item 2).
 
 use std::fmt;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-
-use crate::{SessionId, SessionInfo, SessionState};
 
 const MAX_CHARS: usize = 64;
 
@@ -14,15 +13,26 @@ const MAX_CHARS: usize = 64;
 pub struct Alias(String);
 
 /// The text cannot be used as an alias.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum AliasError {
-    #[error("an alias cannot be empty")]
     Empty,
-    #[error("an alias can have at most 64 characters")]
     TooLong,
-    #[error("an alias cannot contain spaces, invisible characters, '@' or '/'")]
     InvalidCharacter,
 }
+
+impl fmt::Display for AliasError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AliasError::Empty => "an alias cannot be empty",
+            AliasError::TooLong => "an alias can have at most 64 characters",
+            AliasError::InvalidCharacter => {
+                "an alias cannot contain spaces, invisible characters, '@' or '/'"
+            }
+        })
+    }
+}
+
+impl std::error::Error for AliasError {}
 
 /// Whether `c` is seen where it stands. Not so control characters, separators of lines, and
 /// Unicode's format characters (category Cf), which turn, join or hide the letters around them.
@@ -34,6 +44,11 @@ pub fn is_shown(c: char) -> bool {
             | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
             | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}'
             | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// The name a terminal with the default shell gets when nobody names it.
+pub fn default_name() -> Alias {
+    Alias::of_program(None)
 }
 
 /// Whether an alias may contain `c`.
@@ -64,7 +79,7 @@ impl Alias {
     }
 
     /// A name saved by an earlier version, whose rules allowed more.
-    pub(crate) fn from_saved(text: &str) -> Alias {
+    pub fn from_saved(text: &str) -> Alias {
         Alias::new(text)
             .ok()
             .or_else(|| Alias::from_text(text))
@@ -97,8 +112,22 @@ impl Alias {
         &self.0
     }
 
+    /// The name of a session that nobody named (K-5): its program's file name (`cmd`, `bash`),
+    /// or the default shell's.
+    pub fn of_program(program: Option<&str>) -> Alias {
+        let program = program.map(str::to_owned).or_else(|| {
+            let var = if cfg!(windows) { "COMSPEC" } else { "SHELL" };
+            std::env::var(var).ok()
+        });
+        program
+            .as_deref()
+            .and_then(|p| Path::new(p).file_stem())
+            .and_then(|stem| Alias::new(&stem.to_string_lossy()).ok())
+            .unwrap_or_else(Alias::fallback)
+    }
+
     /// `shell`: used when no other name can be derived. A valid alias by construction.
-    pub(crate) fn fallback() -> Alias {
+    pub fn fallback() -> Alias {
         Alias("shell".to_owned())
     }
 }
@@ -122,50 +151,10 @@ impl From<Alias> for String {
     }
 }
 
-/// Outcome of looking up a target the user typed.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Resolution<'a> {
-    Found(&'a SessionInfo),
-    /// More than one running session has this alias; the caller must ask, never guess.
-    Ambiguous(Vec<&'a SessionInfo>),
-    NotFound,
-}
-
-/// Resolves `query` among running sessions: an exact id first, then the alias (case-sensitive).
-pub fn resolve<'a>(sessions: &'a [SessionInfo], query: &str) -> Resolution<'a> {
-    let running = || sessions.iter().filter(|s| s.state == SessionState::Running);
-    if let Ok(id) = SessionId::parse(query)
-        && let Some(found) = running().find(|s| s.id == id)
-    {
-        return Resolution::Found(found);
-    }
-    let mut matches: Vec<&SessionInfo> = running().filter(|s| s.alias.as_str() == query).collect();
-    match matches.len() {
-        0 => Resolution::NotFound,
-        1 => Resolution::Found(matches.remove(0)),
-        _ => Resolution::Ambiguous(matches),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use std::path::PathBuf;
-
+    #![allow(clippy::unwrap_used)]
     use super::*;
-
-    fn session(id_hex: char, alias: &str, state: SessionState) -> SessionInfo {
-        SessionInfo {
-            id: SessionId::parse(&format!("ses_{}", id_hex.to_string().repeat(32))).unwrap(),
-            alias: Alias::new(alias).unwrap(),
-            workspace: PathBuf::from(format!("C:/work/{id_hex}")),
-            state,
-            started_at_ms: 0,
-            ended_at_ms: None,
-            exit_code: None,
-            description: None,
-        }
-    }
 
     #[test]
     fn alias_accepts_turkish_letters() {
@@ -197,46 +186,5 @@ mod tests {
         }
         assert_eq!(Alias::from_saved("\u{202e}").as_str(), "shell");
         assert_eq!(Alias::from_saved("ön-yüz").as_str(), "ön-yüz");
-    }
-
-    #[test]
-    fn ac5_ambiguous_alias_is_not_guessed() {
-        let sessions = [
-            session('a', "api", SessionState::Running),
-            session('b', "api", SessionState::Running),
-            session('c', "web", SessionState::Running),
-        ];
-        match resolve(&sessions, "api") {
-            Resolution::Ambiguous(found) => {
-                assert_eq!(found, vec![&sessions[0], &sessions[1]]);
-            }
-            other => panic!("expected Ambiguous, got {other:?}"),
-        }
-        assert_eq!(resolve(&sessions, "web"), Resolution::Found(&sessions[2]));
-    }
-
-    #[test]
-    fn exact_id_wins_over_alias() {
-        let first = session('a', "api", SessionState::Running);
-        let id_text = first.id.as_str().to_owned();
-        let second = SessionInfo {
-            alias: Alias::new(&id_text).unwrap(),
-            ..session('b', "x", SessionState::Running)
-        };
-        let sessions = [first, second];
-        assert_eq!(
-            resolve(&sessions, &id_text),
-            Resolution::Found(&sessions[0])
-        );
-    }
-
-    #[test]
-    fn exited_sessions_are_not_targets() {
-        let sessions = [session('a', "api", SessionState::Exited)];
-        assert_eq!(resolve(&sessions, "api"), Resolution::NotFound);
-        assert_eq!(
-            resolve(&sessions, sessions[0].id.as_str()),
-            Resolution::NotFound
-        );
     }
 }

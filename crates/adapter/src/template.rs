@@ -4,30 +4,10 @@
 
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use weavr_types::Stage;
 
 use crate::background::{Background, BackgroundRows};
-
-/// What the screen says the agent is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    Thinking,
-    /// Running a tool: a command, a file read, an edit.
-    Tool,
-    /// Busy with something the screen does not name, usually writing its answer.
-    Working,
-    /// A permission or another question for its owner.
-    Waiting,
-    /// No rule matched. Never means "safe to type into".
-    Idle,
-}
-
-impl Stage {
-    pub fn busy(self) -> bool {
-        matches!(self, Stage::Thinking | Stage::Tool | Stage::Working)
-    }
-}
 
 /// Matches when every text of `all`, one of `any` and a row starting with one of `row_starts`
 /// are there; an empty list asks for nothing. Texts are compared in lower case.

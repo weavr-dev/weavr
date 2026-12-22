@@ -3485,6 +3485,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "weavr-types",
 ]
 
 [[package]]
@@ -3527,6 +3528,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "weavr-types",
 ]
 
 [[package]]
@@ -3550,7 +3552,16 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "vt100",
+ "weavr-types",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "weavr-types"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

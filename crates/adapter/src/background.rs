@@ -4,30 +4,13 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use weavr_types::{Child, Kind};
 
 use crate::template::read_row;
 
 /// More than anyone runs; a number above it on the screen is not a count.
 const MOST: usize = 99;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Shell,
-    Monitor,
-    Subagent,
-    /// The screen counts it but does not say what it is.
-    Task,
-}
-
-/// One piece of background work.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Child {
-    pub kind: Kind,
-    /// What it was started for, or its command; `None` when only its number is known.
-    pub name: Option<String>,
-}
 
 /// What the screen says runs in the background.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

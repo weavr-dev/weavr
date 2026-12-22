@@ -12,24 +12,10 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-/// Set by the CLI on the local service it starts (see `weavr-cli`'s client). Sessions never
-/// inherit it, so a `weavr` command typed in a session behaves like one typed anywhere else.
-pub const SERVICE_MARKER_ENV: &str = "WEAVR_SPAWNED_DAEMON";
-
-/// Set in every session, and so in all it starts, even programs that outlive their parent.
-/// Where the system has no better mark (Linux, macOS), the local service reads it to tell a
-/// person from a program inside a session (OQ-19).
-pub const SESSION_MARKER_ENV: &str = "WEAVR_IN_SESSION";
+use crate::{SERVICE_MARKER_ENV, SESSION_MARKER_ENV, TermSize};
 
 /// Lines of history kept per session (K-8).
 pub const SCROLLBACK_LINES: usize = 10_000;
-
-/// Terminal size in character cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TermSize {
-    pub cols: u16,
-    pub rows: u16,
-}
 
 /// What to run. `program: None` starts the operating system's default shell (K-5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

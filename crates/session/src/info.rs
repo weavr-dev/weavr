@@ -4,17 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Alias, Description, SessionId};
-
-/// Lifecycle state of a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionState {
-    Running,
-    Exited,
-    /// The service stopped unexpectedly while the session was running.
-    Lost,
-}
+use crate::{Alias, Description, SessionId, SessionState};
 
 /// A session as seen by other modules and surfaces.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

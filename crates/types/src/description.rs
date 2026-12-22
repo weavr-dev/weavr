@@ -15,15 +15,29 @@ pub const DESCRIPTION_MAX_CHARS: usize = 160;
 pub struct Description(String);
 
 /// The text cannot be used as a description.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum DescriptionError {
-    #[error("a description cannot be empty")]
     Empty,
-    #[error("a description can have at most {DESCRIPTION_MAX_CHARS} characters")]
     TooLong,
-    #[error("a description is one line without invisible characters")]
     InvalidCharacter,
 }
+
+impl fmt::Display for DescriptionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DescriptionError::Empty => f.write_str("a description cannot be empty"),
+            DescriptionError::TooLong => write!(
+                f,
+                "a description can have at most {DESCRIPTION_MAX_CHARS} characters"
+            ),
+            DescriptionError::InvalidCharacter => {
+                f.write_str("a description is one line without invisible characters")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DescriptionError {}
 
 impl Description {
     pub fn new(text: &str) -> Result<Description, DescriptionError> {
