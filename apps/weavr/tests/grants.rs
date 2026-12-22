@@ -362,3 +362,17 @@ async fn a_new_name_and_an_end_reach_teammates_at_once() {
         .all(|s| s["state"] != "running")));
     assert!(wait_until(soon, || seen(&elif).is_empty()));
 }
+
+#[test]
+fn the_help_names_the_person_before_the_session() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_weavr"))
+        .args(["grant", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8_lossy(&out.stdout).into_owned();
+    let usage = help.lines().find(|l| l.starts_with("Usage:")).unwrap();
+    assert!(
+        usage.contains("<GRANTEE> <SESSION|--workspace [<FOLDER>]|--everything>"),
+        "{usage}"
+    );
+}

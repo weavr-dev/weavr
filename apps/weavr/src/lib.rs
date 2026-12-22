@@ -117,7 +117,10 @@ pub enum Command {
     },
     /// Let teammates see your sessions and ask their agents (needs an account): one session,
     /// a workspace, or everything on this computer.
-    #[command(group = clap::ArgGroup::new("what").required(true).args(["session", "workspace", "everything"]))]
+    #[command(
+        group = clap::ArgGroup::new("what").required(true).args(["session", "workspace", "everything"]),
+        override_usage = "weavr grant [OPTIONS] <GRANTEE> <SESSION|--workspace [<FOLDER>]|--everything>"
+    )]
     Grant {
         /// Who: @login, or `everyone` for the whole team.
         grantee: String,
