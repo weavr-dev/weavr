@@ -60,6 +60,9 @@ pub struct Incoming {
     /// When the request ends unanswered (R-12); 0 in records from before it was kept.
     #[serde(default)]
     pub expires_ms: i64,
+    /// The draft was cut off by a stop of the service, and the relay has not heard of it yet.
+    #[serde(default)]
+    pub failure_untold: bool,
 }
 
 /// How long a question lives (R-12), as the relay keeps it.
@@ -148,6 +151,7 @@ impl Conversations {
             for i in s.inbox.iter_mut().filter(|i| i.status == "running") {
                 i.status = "failed".into();
                 i.detail = Some("interrupted".into());
+                i.failure_untold = true;
             }
         });
         conversations
@@ -615,6 +619,7 @@ impl Conversations {
             created_ms: now_ms(),
             updated_ms: now_ms(),
             expires_ms: now_ms() + REQUEST_TTL_MS,
+            failure_untold: false,
         };
         self.update(|s| s.inbox.push(item));
         match reason {
@@ -630,8 +635,25 @@ impl Conversations {
         }
     }
 
-    /// While linked: answers waiting for an offline asker are sent again (R-9).
+    /// While linked: answers waiting for an offline asker are sent again (R-9), and askers of
+    /// drafts cut off by a stop of the service hear that they failed (AC-7).
     pub fn retry_ready(&self) {
+        let untold: Vec<String> = self.read(|s| {
+            s.inbox
+                .iter()
+                .filter(|i| i.failure_untold)
+                .map(|i| i.request_id.clone())
+                .collect()
+        });
+        for id in untold {
+            if self.decline_to_relay(&id, "failed") {
+                self.update(|s| {
+                    if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
+                        i.failure_untold = false;
+                    }
+                });
+            }
+        }
         let stale = now_ms() - RESEND_AFTER_MS;
         let ready: Vec<Incoming> = self.read(|s| {
             s.inbox
@@ -733,6 +755,7 @@ mod tests {
             created_ms: now_ms(),
             updated_ms: now_ms(),
             expires_ms: now_ms() + 3_600_000,
+            failure_untold: false,
         }
     }
 

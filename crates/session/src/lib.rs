@@ -22,7 +22,7 @@ pub use layout::{
 };
 pub use pty::{
     CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES, SERVICE_MARKER_ENV,
-    TermSize,
+    SESSION_MARKER_ENV, TermSize,
 };
 pub use registry::{SessionError, SessionEvent, SessionRegistry};
 pub use store::{Store, StoreError};

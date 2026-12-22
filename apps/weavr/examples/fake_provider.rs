@@ -44,6 +44,10 @@ fn main() {
         .cloned()
         .unwrap_or_default();
     let question = prompt.lines().last().unwrap_or_default();
+    // A question the "model" is still working on, for tests that interrupt it.
+    if question.contains("[slow]") {
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
     let text = format!("FAKE ANSWER: {question}");
     let out = if name.starts_with("claude") {
         serde_json::json!({"type": "result", "is_error": false, "result": text, "session_id": "fork-1"})

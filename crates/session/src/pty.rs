@@ -16,6 +16,11 @@ use tokio::sync::broadcast;
 /// inherit it, so a `weavr` command typed in a session behaves like one typed anywhere else.
 pub const SERVICE_MARKER_ENV: &str = "WEAVR_SPAWNED_DAEMON";
 
+/// Set in every session, and so in all it starts, even programs that outlive their parent.
+/// Where the system has no better mark (Linux, macOS), the local service reads it to tell a
+/// person from a program inside a session (OQ-19).
+pub const SESSION_MARKER_ENV: &str = "WEAVR_IN_SESSION";
+
 /// Lines of history kept per session (K-8).
 pub const SCROLLBACK_LINES: usize = 10_000;
 
@@ -110,6 +115,7 @@ impl PtyProcess {
         };
         command.cwd(&spec.cwd);
         command.env_remove(SERVICE_MARKER_ENV);
+        command.env(SESSION_MARKER_ENV, "1");
         let mut child = pair
             .slave
             .spawn_command(command)

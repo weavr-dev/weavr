@@ -19,17 +19,26 @@ fn fake_provider() -> PathBuf {
         .join("fake_provider.exe")
 }
 
-/// Logs in with a local service that uses `claude` as Claude Code and links often.
-fn login_with(home: &TestHome, server: &str, account: &str, claude: &Path) {
-    let out = home
-        .command(&[
-            "login", "--server", server, "--dev", account, "--name", account,
-        ])
+/// Runs `weavr` with what its local service needs, in case this command starts the service.
+fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::process::Output {
+    home.command(args)
         .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
         .env("WEAVR_PROVIDER_CLAUDE_CODE", claude)
         .env("WEAVR_LINK_IDLE_SECS", "3")
+        .env("FAKE_PROVIDER_LOG", home.path().join("provider.log"))
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+/// Logs in with a local service that uses `claude` as Claude Code and links often.
+fn login_with(home: &TestHome, server: &str, account: &str, claude: &Path) {
+    let out = with_service_env(
+        home,
+        claude,
+        &[
+            "login", "--server", server, "--dev", account, "--name", account,
+        ],
+    );
     assert!(out.status.success(), "{}", text(&out.stderr));
 }
 
@@ -393,4 +402,41 @@ async fn an_answer_cannot_steer_the_askers_terminal() {
         "{shown:?}"
     );
     assert!(shown.contains("expiresAt"), "{shown}");
+}
+
+/// AC-7: the service dies while the agent works on a draft. The question fails, the asker hears
+/// it once the service is back, and the agent is not asked a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_cut_off_by_a_crash_fails_and_the_asker_is_told() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup(&server);
+    let id = ask(&p, "Hangi alan? [slow]");
+    wait_status(&p.deniz, &id, "delivered", true);
+    ok(&p.deniz, &["inbox", "accept", &id]);
+    let model_calls = || {
+        std::fs::read_to_string(p.deniz.path().join("provider.log"))
+            .unwrap_or_default()
+            .split('\u{1e}')
+            .filter(|call| call.contains("[slow]"))
+            .count()
+    };
+    assert!(wait_until(Duration::from_secs(20), || model_calls() == 1));
+    assert_eq!(inbox_item(&p.deniz, &id)["status"], "running");
+
+    let pid = p.deniz.daemon_pid();
+    let killed = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .output()
+        .unwrap();
+    assert!(killed.status.success(), "{}", text(&killed.stderr));
+    assert!(wait_until(Duration::from_secs(10), || !process_alive(pid)));
+    let claude = p._bin.path().join("claude.exe");
+    let back = with_service_env(&p.deniz, &claude, &["sessions"]);
+    assert!(back.status.success(), "{}", text(&back.stderr));
+
+    wait_status(&p.elif, &id, "failed", false);
+    assert_eq!(inbox_item(&p.deniz, &id)["status"], "failed");
+    assert_eq!(model_calls(), 1, "no second model call");
 }

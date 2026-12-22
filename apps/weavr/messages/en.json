@@ -128,6 +128,7 @@
   "error.team_not_found": "That team or member was not found (it may have been deleted, or you are no longer in it).",
   "error.invite_invalid": "This invite cannot be used: it is wrong, used, cancelled, expired, or written to someone else.",
   "error.last_owner": "You are the team's only owner. Hand it over first with weavr team transfer @login, or delete the team.",
+  "error.too_many_attempts": "You tried too many invites that cannot be used. Wait an hour, then try again.",
   "error.team_full": "This team is full. Ask an owner or admin to make room.",
   "error.team_name_mismatch": "The name you typed does not match the team's name. Nothing was deleted.",
   "error.team_invalid": "The server did not accept that: check names (1 to 64 characters) and the role.",

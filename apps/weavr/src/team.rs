@@ -119,6 +119,7 @@ fn team_failure(m: &Messages, server: &str, e: RemoteError) -> Failure {
                 "invite_invalid" => (EXIT_REFUSED, "error.invite_invalid"),
                 "last_owner" => (EXIT_REFUSED, "error.last_owner"),
                 "team_full" => (EXIT_REFUSED, "error.team_full"),
+                "too_many_attempts" => (EXIT_REFUSED, "error.too_many_attempts"),
                 "confirm_name_mismatch" => (EXIT_USAGE, "error.team_name_mismatch"),
                 "invalid_request" => (EXIT_USAGE, "error.team_invalid"),
                 _ => return unexpected(m, code),

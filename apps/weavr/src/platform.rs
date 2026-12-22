@@ -154,13 +154,38 @@ pub(crate) fn mark_session_process(pid: u32) -> bool {
 }
 
 /// Whether `pid` was started from one of this service's sessions, as far as the system knows;
-/// `None` when it cannot tell (outside Windows the process tree is all there is).
+/// `None` when it cannot tell.
+///
+/// Outside Windows it is the mark every session's environment carries: it survives `setsid`,
+/// `nohup` and a parent that exits, which the process tree does not. A program that clears its
+/// environment on purpose and leaves the tree is still missed; there is no session job here.
 pub(crate) fn started_from_session(pid: u32) -> Option<bool> {
     #[cfg(windows)]
     return session_job::contains(pid);
     #[cfg(not(windows))]
     {
-        let _ = pid;
-        None
+        let mark = format!("{}=1", weavr_session::SESSION_MARKER_ENV);
+        let environment = environment_of(pid)?;
+        Some(
+            environment
+                .split(|b| *b == 0 || b.is_ascii_whitespace())
+                .any(|entry| entry == mark.as_bytes()),
+        )
     }
+}
+
+/// The environment `pid` was started with; entries end with a zero byte.
+#[cfg(target_os = "linux")]
+fn environment_of(pid: u32) -> Option<Vec<u8>> {
+    std::fs::read(format!("/proc/{pid}/environ")).ok()
+}
+
+/// Without `/proc`, `ps` prints the environment after the command, separated by spaces.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn environment_of(pid: u32) -> Option<Vec<u8>> {
+    let out = std::process::Command::new("ps")
+        .args(["-E", "-ww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
 }

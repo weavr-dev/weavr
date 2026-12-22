@@ -128,6 +128,7 @@
   "error.team_not_found": "Ekip ya da üye bulunamadı (silinmiş olabilir ya da artık o ekipte değilsin).",
   "error.invite_invalid": "Bu davet kullanılamaz: yanlış, kullanılmış, iptal edilmiş, süresi dolmuş ya da başkasına yazılmış.",
   "error.last_owner": "Ekibin tek sahibisin. Önce weavr team transfer @kullanıcı ile devret ya da ekibi sil.",
+  "error.too_many_attempts": "Çok fazla geçersiz davet denedin. Bir saat bekleyip yeniden dene.",
   "error.team_full": "Bu ekip dolu. Bir sahipten ya da yöneticiden yer açmasını iste.",
   "error.team_name_mismatch": "Yazdığın ad ekibin adıyla aynı değil. Hiçbir şey silinmedi.",
   "error.team_invalid": "Sunucu bunu kabul etmedi: adları (1–64 karakter) ve rolü kontrol et.",
