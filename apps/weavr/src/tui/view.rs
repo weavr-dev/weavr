@@ -288,8 +288,7 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             .is_some_and(|id| app.shares.shared(id.as_str()));
         let title = match shared {
             true => {
-                let mark = format!(" [● {}]", messages.get("tui.shared"));
-                let mut spans = vec![Span::styled(mark, app.theme.shared())];
+                let mut spans = vec![Span::styled(" ●", app.theme.shared())];
                 let style = title.style;
                 spans.extend(title.spans.into_iter().map(|s| s.patch_style(style)));
                 Line::from(spans)
@@ -304,6 +303,7 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         frame.render_widget(block, rect);
         for (button, target) in hits::pane_buttons(rect, pane, &app.labels) {
             let label = match target {
+                hits::Target::PaneMenu(_) => &app.labels.menu,
                 hits::Target::SplitSide(_) => &app.labels.split_side,
                 hits::Target::SplitStacked(_) => &app.labels.split_stacked,
                 _ => &app.labels.close,
@@ -648,7 +648,7 @@ mod tests {
         );
         let buttons = pane_buttons(rect, pane, &app.labels);
         let drawn: Vec<String> = buttons.iter().map(|(r, _)| text_at(&buf, *r)).collect();
-        assert_eq!(drawn, vec!["[|]", "[-]", "[x]"]);
+        assert_eq!(drawn, vec!["[≡]", "[|]", "[-]", "[x]"]);
         let status: Vec<String> = status_button_rects(WHOLE, &app.labels)
             .iter()
             .map(|(r, _)| text_at(&buf, *r))
@@ -724,7 +724,7 @@ mod tests {
             "2026-12-22T14:00:00Z",
         );
         let text = screen_text(&app);
-        assert!(text.contains(" [● shared] api "), "{text}");
+        assert!(text.contains(" ● api "), "a mark, no words: {text}");
         let row = text.lines().find(|l| l.contains("ön-yüz")).unwrap();
         assert!(row.contains("● 1"), "the workspace too: {row}");
         app.on_keys(b"\x02m", WHOLE);

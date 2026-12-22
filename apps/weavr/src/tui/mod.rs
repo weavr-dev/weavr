@@ -383,6 +383,8 @@ enum Report {
         result: Result<(), String>,
     },
     TeamShares(Result<Vec<TeamShare>, String>),
+    /// A session was asked to end; the reason when it did not.
+    Terminated(Option<String>),
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
 }
@@ -569,6 +571,12 @@ impl Service<'_> {
                 if let Ok(list) = result {
                     app.team_shares = list;
                 }
+            }
+            Report::Terminated(refused) => {
+                if let Some(reason) = refused {
+                    app.tell(reason);
+                }
+                self.refresh(app).await;
             }
             Report::Unshared { about, result } => {
                 let said = match result {
@@ -823,8 +831,20 @@ impl Service<'_> {
                     }
                 }
                 Effect::Terminate { session } => {
-                    let target = session.to_string();
-                    self.ask(app, Request::Terminate { target }).await?;
+                    // Beside the interface: a slow program must not hold the screen still.
+                    let (paths, reports) = (self.paths.clone(), self.reports.clone());
+                    let texts = app.texts.clone();
+                    tokio::spawn(async move {
+                        let request = Request::Terminate {
+                            target: session.to_string(),
+                        };
+                        let reply = match ipc::connect(&paths).await {
+                            Ok(mut conn) => conn.call(request).await.map_err(|e| e.to_string()),
+                            Err(e) => Err(e.to_string()),
+                        };
+                        let refused = reply.map_or_else(Some, |r| refusal(&r, &texts));
+                        let _ = reports.send(Report::Terminated(refused));
+                    });
                 }
                 Effect::RenameSession { session, alias } => {
                     let target = session.to_string();

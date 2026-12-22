@@ -888,12 +888,31 @@ impl App {
     }
 
     fn tab_menu(&self, index: usize, at: (u16, u16)) -> Overlay {
-        let items = vec![
+        let mut items = vec![
             self.item("tui.menu.new_tab", Action::NewTab),
             self.item("tui.menu.rename_tab", Action::RenameTab(index)),
-            self.item("tui.menu.close_tab", Action::CloseTab(index)),
         ];
+        // The session the tab is worked in is the one meant.
+        let focus = self.layout.tabs.get(index).map(|t| t.focus);
+        let session = focus.and_then(|pane| self.session_in(pane)).cloned();
+        if let Some(id) = session.filter(|id| self.running(id).is_some()) {
+            items.push(self.share_item(Some(&id), &self.workspace));
+            items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
+        }
+        items.push(self.item("tui.menu.close_tab", Action::CloseTab(index)));
+        if !self.running_in_tab(index).is_empty() {
+            items.push(self.item("tui.menu.terminate_tab", Action::AskTerminateTab(index)));
+        }
         App::menu(at, self.tab_label(index), items)
+    }
+
+    fn running_in_tab(&self, index: usize) -> Vec<SessionId> {
+        let mut shown = Vec::new();
+        if let Some(tab) = self.layout.tabs.get(index) {
+            collect_sessions(&tab.root, &mut shown);
+        }
+        let running = shown.into_iter().filter(|id| self.running(id).is_some());
+        running.cloned().collect()
     }
 
     fn workspace_menu(&self, index: usize, at: (u16, u16)) -> Option<Overlay> {
@@ -1034,6 +1053,35 @@ impl App {
                     ],
                     ..Panel::default()
                 }));
+            }
+            Action::AskTerminateTab(index) => {
+                let sessions = self.running_in_tab(index);
+                let names = sessions.iter().filter_map(|id| self.alias_of(id));
+                let names = names.collect::<Vec<_>>().join(", ");
+                self.overlay = Some(Overlay::Panel(Panel {
+                    title: self.texts.get("tui.terminate_tab_title"),
+                    lines: vec![
+                        self.texts
+                            .fmt("tui.confirm_terminate_tab", &[("names", &names)]),
+                    ],
+                    items: vec![
+                        self.item("tui.menu.keep_running", Action::Dismiss),
+                        self.item(
+                            "tui.menu.terminate_now",
+                            Action::TerminateTab(index, sessions),
+                        ),
+                    ],
+                    ..Panel::default()
+                }));
+            }
+            Action::TerminateTab(index, sessions) => {
+                // Only what the person was asked about: the tabs may have changed meanwhile.
+                if self.running_in_tab(index) == sessions {
+                    let end = |session| Effect::Terminate { session };
+                    effects.extend(sessions.into_iter().map(end));
+                    self.layout.close_tab(index);
+                    effects.push(Effect::SaveLayout);
+                }
             }
             Action::Terminate(session) => effects.push(Effect::Terminate { session }),
             Action::OpenWorkspace(path) => {
@@ -1613,11 +1661,11 @@ impl App {
                 .pane_at(area, col, row)
                 .filter(|(pane, _, inner)| {
                     // A program that asked for the mouse keeps its own right click; the
-                    // pane's border still opens the menu.
-                    !(hits::contains(*inner, col, row)
-                        && self
-                            .session_in(*pane)
-                            .is_some_and(|id| self.wants_mouse(id)))
+                    // pane's border still opens the menu. An agent only pastes with it,
+                    // which is the menu's first line.
+                    let keeps =
+                        |id: &SessionId| self.wants_mouse(id) && !self.agents.follows(id.as_str());
+                    !(hits::contains(*inner, col, row) && self.session_in(*pane).is_some_and(keeps))
                 })
                 .map(|(pane, _, _)| {
                     self.focus(pane);
@@ -1685,6 +1733,14 @@ impl App {
                 if let Some(id) = self.hidden_sessions().into_iter().nth(index) {
                     self.bring_back(id, effects);
                 }
+                return;
+            }
+            Target::PaneMenu(pane) => {
+                let buttons = self.targets(area);
+                let button = buttons.iter().find(|(_, t)| *t == target);
+                let at = button.map_or((area.x, area.y), |(r, _)| (r.x, r.y + 1));
+                self.focus(pane);
+                self.overlay = Some(self.pane_menu(pane, at));
                 return;
             }
             Target::NewTab => (None, TuiCommand::NewTab),
@@ -2125,12 +2181,19 @@ mod tests {
         assert_eq!(
             buttons.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
             vec![
+                Target::PaneMenu(left),
                 Target::SplitSide(left),
                 Target::SplitStacked(left),
                 Target::ClosePane(left)
             ]
         );
-        let (col, row) = center(buttons[1].0);
+        let (col, row) = center(buttons[0].0);
+        assert!(click(&mut app, col, row).is_empty());
+        assert_eq!(menu(&app).items[0].action, Action::Paste(sid('a')));
+        app.on_keys(b"\x1b", AREA);
+        app.on_idle(AREA);
+        assert!(app.overlay.is_none());
+        let (col, row) = center(buttons[2].0);
         let effects = click(&mut app, col, row);
         assert!(
             effects
@@ -2140,7 +2203,7 @@ mod tests {
         );
         assert_eq!(count(&app), 3);
         // The left pane is now the top half; its close button closes it, its session lives on.
-        let close = pane_buttons(rect(&app, 0), left, &app.labels)[2].0;
+        let close = pane_buttons(rect(&app, 0), left, &app.labels)[3].0;
         let (col, row) = center(close);
         click(&mut app, col, row);
         assert_eq!(count(&app), 2);
@@ -2500,6 +2563,76 @@ mod tests {
         app.on_mouse(ev(MouseKind::Release(MouseButton::Right), 30, 6), AREA);
         assert!(app.on_mouse(right(30, 1), AREA).is_empty());
         assert!(app.overlay.is_some());
+    }
+
+    #[test]
+    fn right_click_opens_the_menu_over_an_agent_that_has_the_mouse() {
+        let (mut app, _, _) = split_app();
+        app.on_output(&sid('a'), b"\x1b[?1000h\x1b[?1006h");
+        let idle = weavr_adapter::Stage::Idle;
+        app.agents.observe(vec![super::super::watch::Sample {
+            session: sid('a').to_string(),
+            workspace: "proje".into(),
+            stage: Some(idle),
+        }]);
+        assert!(app.on_mouse(right(30, 6), AREA).is_empty());
+        assert_eq!(menu(&app).items[0].action, Action::Paste(sid('a')));
+        // Its other clicks still reach it.
+        app.overlay = None;
+        assert!(matches!(
+            app.on_mouse(press(30, 6), AREA).as_slice(),
+            [Effect::Input { .. }]
+        ));
+    }
+
+    #[test]
+    fn a_tab_is_ended_with_its_sessions_from_its_menu_after_a_question() {
+        let (mut app, _, second) = split_app();
+        app.add_session(sid('b'), "web".into(), 40, 24);
+        app.layout.assign(second, sid('b'));
+        let (col, row) = center(place(&app, Target::Tab(0)));
+        app.on_mouse(right(col, row), AREA);
+        let both = vec![sid('a'), sid('b')];
+        assert!(choose(&mut app, &Action::AskTerminateTab(0)).is_empty());
+        let lines = menu(&app).lines.join(" ");
+        assert!(lines.contains("api") && lines.contains("web"), "{lines}");
+        assert_eq!(
+            menu(&app).items[menu(&app).selected].action,
+            Action::Dismiss
+        );
+        assert_eq!(
+            choose(&mut app, &Action::TerminateTab(0, both)),
+            vec![
+                Effect::Terminate { session: sid('a') },
+                Effect::Terminate { session: sid('b') },
+                Effect::SaveLayout
+            ]
+        );
+        assert!(app.layout.tabs.is_empty());
+    }
+
+    #[test]
+    fn a_tab_that_changed_meanwhile_is_not_ended() {
+        let (mut app, _, _) = split_app();
+        app.act(Action::AskTerminateTab(0), AREA, &mut Vec::new());
+        app.layout.new_tab("yeni");
+        app.layout.close_tab(0);
+        let effects = choose(&mut app, &Action::TerminateTab(0, vec![sid('a')]));
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!(app.layout.tabs.len(), 1);
+    }
+
+    #[test]
+    fn a_tab_is_shared_from_its_menu() {
+        let (mut app, left, _) = split_app();
+        app.layout.tabs[0].focus = left;
+        let (col, row) = center(place(&app, Target::Tab(0)));
+        app.on_mouse(right(col, row), AREA);
+        let share = menu(&app).items.iter().find_map(|i| match &i.action {
+            Action::OpenShare(places) => Some(places[0].1.clone()),
+            _ => None,
+        });
+        assert_eq!(share.as_deref(), Some("api"));
     }
 
     #[test]

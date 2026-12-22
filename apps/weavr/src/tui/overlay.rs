@@ -134,6 +134,9 @@ pub enum Action {
         about: String,
     },
     Paste(SessionId),
+    /// Asks before ending the tab's sessions; then ends these and closes the tab.
+    AskTerminateTab(usize),
+    TerminateTab(usize, Vec<SessionId>),
     SplitSide(PaneId),
     SplitStacked(PaneId),
     ClosePane(PaneId),

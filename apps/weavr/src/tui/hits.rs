@@ -17,6 +17,7 @@ pub struct Labels {
     pub all_workspaces: String,
     pub help: String,
     pub quit: String,
+    pub menu: String,
     pub split_side: String,
     pub split_stacked: String,
     pub close: String,
@@ -34,6 +35,7 @@ impl Labels {
             all_workspaces: m.get("tui.all_workspaces"),
             help: m.get("tui.button.help"),
             quit: m.get("tui.button.quit"),
+            menu: m.get("tui.button.menu"),
             split_side: m.get("tui.button.split_side"),
             split_stacked: m.get("tui.button.split_stacked"),
             close: m.get("tui.button.close"),
@@ -58,6 +60,8 @@ pub enum Target {
     NewTab,
     Help,
     Quit,
+    /// Everything a right click on the pane offers, for a left click.
+    PaneMenu(PaneId),
     SplitSide(PaneId),
     SplitStacked(PaneId),
     ClosePane(PaneId),
@@ -120,6 +124,7 @@ pub fn status_button_rects(area: Rect, labels: &Labels) -> Vec<(Rect, Target)> {
 /// the pane is too narrow for them and a bit of its title.
 pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Target)> {
     let buttons = [
+        (&labels.menu, Target::PaneMenu(pane)),
         (&labels.split_side, Target::SplitSide(pane)),
         (&labels.split_stacked, Target::SplitStacked(pane)),
         (&labels.close, Target::ClosePane(pane)),
