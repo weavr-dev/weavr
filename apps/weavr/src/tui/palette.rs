@@ -6,9 +6,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::{Block, Clear, Paragraph};
-use weavr_types::SessionId;
 
-use super::app::{App, Effect, Notice};
+use super::app::App;
 use super::field::{Field, in_sight};
 use super::hits::{clip, contains, width};
 use super::keymap::{self, COMMANDS, Needs};
@@ -356,16 +355,6 @@ impl Palette {
     }
 }
 
-/// A running terminal, wherever it is.
-struct Place {
-    id: SessionId,
-    alias: String,
-    mark: Option<Mark>,
-    /// Its tool, when an agent runs in it.
-    agent: Option<String>,
-    workspace: Option<String>,
-}
-
 /// The commands that open a window; the list has them under a heading of their own.
 const OPENING: [TuiCommand; 4] = [
     TuiCommand::Settings,
@@ -461,12 +450,12 @@ impl App {
     /// Every terminal that is known, the most pressing first.
     fn terminal_entries(&self) -> Vec<Entry> {
         let mut found = Vec::new();
-        for place in self.known_terminals() {
+        for place in self.terminals() {
             let mut about = vec![place.alias];
             about.extend(place.mark.map(|m| self.texts.get(m.key())));
             about.extend(place.agent);
-            about.extend(place.workspace);
-            let tab = self.pane_of(&place.id).map(|(tab, _)| self.tab_aside(tab));
+            about.push(place.place);
+            let tab = place.tab.map(|tab| self.tab_aside(tab));
             let urgency = match place.mark {
                 Some(Mark::Waiting) => 0,
                 Some(Mark::Done) => 1,
@@ -524,49 +513,6 @@ impl App {
         all
     }
 
-    /// Goes to the terminal `id`, or says that it is gone.
-    pub(super) fn go_to(&mut self, id: &SessionId, effects: &mut Vec<Effect>) {
-        // Its pane may still show what an ended program wrote.
-        if self.known_terminals().iter().any(|t| t.id == *id) {
-            return self.show_agent(id.as_str(), effects);
-        }
-        self.notice = Some(Notice::Text(self.texts.get("tui.status.gone")));
-    }
-
-    /// The running terminals this view knows: those of the open workspace, and the agents of
-    /// all others.
-    fn known_terminals(&self) -> Vec<Place> {
-        let ended = |id: &SessionId| self.sessions.get(id).is_some_and(|s| s.ended.is_some());
-        let mut all = Vec::new();
-        for agent in self.agents.agents() {
-            let id = SessionId::parse(&agent.session).ok();
-            let Some(id) = id.filter(|id| !ended(id)) else {
-                continue;
-            };
-            all.push(Place {
-                id,
-                alias: agent.alias.clone(),
-                mark: agent.mark,
-                agent: Some(agent.agent.clone()),
-                workspace: self.agent_place(agent),
-            });
-        }
-        let attached = self.sessions.keys().filter(|id| !ended(id)).cloned();
-        let mut here: Vec<SessionId> = attached.chain(self.hidden_sessions()).collect();
-        here.sort_by_key(|id| (self.alias_of(id).map(str::to_owned), id.to_string()));
-        here.dedup();
-        here.retain(|id| all.iter().all(|t| t.id != *id));
-        let open = self.workspace_name(self.open_workspace());
-        all.extend(here.into_iter().map(|id| Place {
-            alias: self.alias_of(&id).unwrap_or_default().to_owned(),
-            id,
-            mark: None,
-            agent: None,
-            workspace: Some(open.clone()),
-        }));
-        all
-    }
-
     /// F1 opens the command list, unless that is turned off or a full-screen program that is
     /// no agent has the keyboard: editors and file managers have their own use for it.
     pub(super) fn f1_is_ours(&self) -> bool {
@@ -584,9 +530,9 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use weavr_types::Stage;
-    use weavr_types::{Layout, workspace_key};
+    use weavr_types::{Layout, SessionId, workspace_key};
 
-    use super::super::app::Workspace;
+    use super::super::app::{Effect, Workspace};
     use super::super::view;
     use super::super::watch::Sample;
     use super::*;

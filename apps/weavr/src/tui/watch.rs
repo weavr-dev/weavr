@@ -185,6 +185,11 @@ impl Watch {
         news
     }
 
+    /// The agent in the session.
+    pub fn of(&self, session: &str) -> Option<&Seen> {
+        self.seen.get(session)
+    }
+
     /// Whether a known agent runs in the session.
     pub fn follows(&self, session: &str) -> bool {
         self.seen.contains_key(session)

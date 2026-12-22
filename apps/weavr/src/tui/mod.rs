@@ -19,6 +19,7 @@ pub mod questions;
 pub mod shares;
 pub mod sharing;
 pub mod theme;
+pub mod tree;
 pub mod view;
 pub mod watch;
 
@@ -53,6 +54,7 @@ use app::{App, Effect, Notice, Workspace};
 use panels::{Login, TeamState};
 use questions::Decision;
 use shares::Shares;
+use tree::Elsewhere;
 use watch::Sample;
 
 /// How often the interface checks the terminal size (K-11).
@@ -903,6 +905,7 @@ impl Service<'_> {
             let here = weavr_types::workspace_key(&app.workspace);
             let mut running = Vec::new();
             app.descriptions.clear();
+            app.elsewhere.clear();
             for session in sessions {
                 if session.state != SessionState::Running {
                     continue;
@@ -915,6 +918,12 @@ impl Service<'_> {
                         app.descriptions.insert(id.clone(), description);
                     }
                     running.push((id, session.alias));
+                } else if let Ok(id) = SessionId::parse(&session.id) {
+                    app.elsewhere.push(Elsewhere {
+                        id,
+                        alias: session.alias,
+                        folder: session.workspace,
+                    });
                 }
                 *counts.entry(key.clone()).or_default() += 1;
                 places.push((session.id, key));
@@ -934,19 +943,19 @@ impl Service<'_> {
         if let Ok(Response::Workspaces { workspaces }) = reply {
             // The service lists the latest first; the column shows them by name.
             app.recent = workspaces.iter().map(|w| w.path.clone()).collect();
-            app.set_workspaces(
-                workspaces
-                    .into_iter()
-                    .map(|w| Workspace {
-                        running: counts
-                            .get(&weavr_types::workspace_key(&w.path))
-                            .copied()
-                            .unwrap_or(0),
-                        path: w.path,
-                        title: w.title,
-                    })
-                    .collect(),
-            );
+            let mut listed: Vec<Workspace> = workspaces
+                .into_iter()
+                .map(|w| Workspace {
+                    running: counts
+                        .get(&weavr_types::workspace_key(&w.path))
+                        .copied()
+                        .unwrap_or(0),
+                    path: w.path,
+                    title: w.title,
+                })
+                .collect();
+            listed.extend(tree::unlisted(&app.elsewhere, &listed));
+            app.set_workspaces(listed);
         }
         self.refresh_team(app).await;
     }

@@ -6,9 +6,9 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
-use weavr_types::pane_rects;
+use weavr_types::{SessionId, pane_rects};
 
-use super::app::{App, model_rect, view_rect};
+use super::app::{App, PaneSession, model_rect, view_rect};
 use super::hits::{self, Target, clip};
 use super::pane_widget::draw_screen;
 use super::theme::{Colours, Theme};
@@ -53,7 +53,7 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     let panes = app.panes(area);
     let windows = app.window_area(area);
     frame.buffer_mut().set_style(area, app.theme.base());
-    render_sidebar(app, frame, area);
+    app.render_column(frame, area);
     render_tabs(app, frame, area);
     if banner {
         let text = messages.fmt("tui.banner_lost", &[("aliases", &app.lost.join(", "))]);
@@ -119,101 +119,6 @@ pub(super) fn stage_style(stage: Option<Mark>, theme: &Theme) -> Style {
 }
 
 /// The workspaces, the running sessions no pane shows, then the open agents.
-fn render_sidebar(app: &App, frame: &mut Frame<'_>, area: Rect) {
-    let Some(sidebar) = app.sidebar_area(area) else {
-        return;
-    };
-    let title = clip(&app.labels.weavr, sidebar.width.saturating_sub(1));
-    let title_row = Rect {
-        height: 1,
-        ..sidebar
-    };
-    let style = app.theme.accent().add_modifier(Modifier::BOLD);
-    frame.render_widget(Paragraph::new(title).style(style), title_row);
-    let hidden = app.hidden_sessions();
-    for (rect, target) in app.sidebar_rows(area) {
-        let agent = target.and_then(|t| app.agent_row(t, rect.width));
-        if let Some(line) = agent {
-            frame.render_widget(Paragraph::new(line), rect);
-            continue;
-        }
-        let line = match target {
-            Some(Target::Workspace(index)) => {
-                let open = index == app.open_workspace();
-                let count = match app.workspace_running(index) {
-                    0 => String::new(),
-                    n => format!(" {n}"),
-                };
-                let stage = app.workspace_mark(index);
-                let symbol = stage.map_or_else(String::new, |s| format!(" {}", s.symbol()));
-                let shared = if app.workspace_shared(index) {
-                    " ●"
-                } else {
-                    ""
-                };
-                let room = rect
-                    .width
-                    .saturating_sub(2 + hits::width(&count) + hits::width(&symbol))
-                    .saturating_sub(hits::width(shared));
-                let name = clip(&app.workspace_name(index), room);
-                let gap = usize::from(room.saturating_sub(hits::width(&name)));
-                let mark = if open { '▸' } else { ' ' };
-                let line = Line::from(vec![
-                    format!("{mark} {name}{}", " ".repeat(gap)).into(),
-                    Span::styled(shared, app.theme.shared()),
-                    Span::styled(symbol, stage_style(stage, &app.theme)),
-                    count.into(),
-                ]);
-                if open {
-                    line.style(app.theme.accent().add_modifier(Modifier::BOLD))
-                } else {
-                    line
-                }
-            }
-            Some(Target::NewWorkspace) => {
-                Line::styled(app.labels.new_workspace.as_str(), app.theme.accent())
-            }
-            Some(Target::AllWorkspaces) => {
-                Line::styled(app.labels.all_workspaces.as_str(), app.theme.muted())
-            }
-            Some(Target::Hidden(index)) => {
-                let alias = hidden.get(index).and_then(|id| app.alias_of(id));
-                let id = hidden.get(index);
-                let stage = id.and_then(|id| app.agents.mark(id.as_str()));
-                let shared = match id {
-                    Some(id) if app.shares.shared(id.as_str()) => " ●",
-                    _ => "",
-                };
-                let room = rect.width.saturating_sub(3 + hits::width(shared));
-                let symbol = stage.map_or('·', Mark::symbol);
-                Line::from(vec![
-                    Span::styled(format!(" {symbol} "), stage_style(stage, &app.theme)),
-                    clip(alias.unwrap_or_default(), room).into(),
-                    Span::styled(shared, app.theme.shared()),
-                ])
-            }
-            Some(Target::TeamShares) => {
-                let count = format!(" {}", app.team_shares.len());
-                let room = rect.width.saturating_sub(hits::width(&count));
-                let name = clip(&app.labels.team_shares, room);
-                Line::styled(format!("{name}{count}"), app.theme.muted())
-            }
-            Some(Target::TeamShare(index)) => {
-                let label = app.team_shares.get(index).map(App::team_share_label);
-                clip(&label.unwrap_or_default(), rect.width).into()
-            }
-            Some(Target::Team) => {
-                Line::styled(clip(&app.team_label(), rect.width), app.theme.accent())
-            }
-            Some(Target::Settings) => {
-                Line::styled(app.labels.settings.as_str(), app.theme.accent())
-            }
-            _ => Line::styled(app.labels.background.as_str(), app.theme.muted()),
-        };
-        frame.render_widget(Paragraph::new(line), rect);
-    }
-}
-
 /// The open workspace's tabs, above its panes (W-3).
 fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
     for (rect, target) in app.tab_bar(area) {
@@ -250,29 +155,20 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         let stage = app
             .session_in(pane)
             .and_then(|id| app.agents.mark(id.as_str()));
-        let title = match session {
-            Some(s) => match s.ended {
-                Some(code) => {
-                    let code = code.map_or_else(|| "?".to_owned(), |c| c.to_string());
-                    format!(
-                        " {} — {} ",
-                        s.alias,
-                        messages.fmt("tui.pane_exited", &[("code", &code)])
-                    )
-                }
-                None => match s.parser.screen().scrollback() {
-                    0 => match stage {
-                        Some(stage) => format!(" {} · {} ", s.alias, messages.get(stage.key())),
-                        None => format!(" {} ", s.alias),
-                    },
-                    lines => format!(
-                        " {} — {} ",
-                        s.alias,
-                        messages.fmt("tui.scrolled", &[("lines", &lines.to_string())])
-                    ),
-                },
-            },
-            None => " — ".to_owned(),
+        let buttons = if focused {
+            hits::pane_buttons(rect, pane, &app.labels)
+        } else {
+            Vec::new()
+        };
+        let shared = app
+            .session_in(pane)
+            .filter(|_| session.is_some_and(|s| s.ended.is_none()))
+            .is_some_and(|id| app.shares.shared(id.as_str()));
+        let end = buttons.first().map_or(rect.right() - 1, |(r, _)| r.x);
+        let room = end.saturating_sub(rect.x + if shared { 3 } else { 1 });
+        let title = match (app.session_in(pane), session) {
+            (Some(id), Some(s)) => pane_title(app, id, s, room),
+            _ => " — ".to_owned(),
         };
         // The focused pane is told apart by its thick border too, not by colour alone.
         let (border, kind) = if focused {
@@ -285,10 +181,6 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             Some(Mark::Waiting) => Line::styled(title, app.theme.warning()),
             _ => Line::styled(title, Style::default().fg(app.theme.text)),
         };
-        let shared = app
-            .session_in(pane)
-            .filter(|_| session.is_some_and(|s| s.ended.is_none()))
-            .is_some_and(|id| app.shares.shared(id.as_str()));
         let title = match shared {
             true => {
                 let mut spans = vec![Span::styled(" ●", app.theme.shared())];
@@ -314,11 +206,6 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         };
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
-        let buttons = if focused {
-            hits::pane_buttons(rect, pane, &app.labels)
-        } else {
-            Vec::new()
-        };
         for (button, target) in buttons {
             let label = match target {
                 Target::PaneMenu(_) => &app.labels.menu,
@@ -354,6 +241,47 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             ),
         }
     }
+}
+
+/// `api · waiting for you · Claude Code — refunds`, as much of it as fits in `room` columns;
+/// what does not is left out from the right.
+fn pane_title(app: &App, id: &SessionId, session: &PaneSession, room: u16) -> String {
+    let messages = &app.texts;
+    let scrolled = session.parser.screen().scrollback();
+    let state = match session.ended {
+        Some(code) => {
+            let code = code.map_or_else(|| "?".to_owned(), |c| c.to_string());
+            Some(messages.fmt("tui.pane_exited", &[("code", &code)]))
+        }
+        None if scrolled > 0 => {
+            Some(messages.fmt("tui.scrolled", &[("lines", &scrolled.to_string())]))
+        }
+        None => None,
+    };
+    let mut title = format!(" {}", session.alias);
+    let mut rest = Vec::new();
+    if let Some(state) = state {
+        rest.push(format!(" — {state}"));
+    } else {
+        let seen = app.agents.of(id.as_str());
+        let stage = seen.and_then(|s| s.mark);
+        rest.extend(stage.map(|s| format!(" · {}", messages.get(s.key()))));
+        let tool = seen.map(|s| s.agent.as_str()).filter(|a| !a.is_empty());
+        rest.extend(tool.map(|t| format!(" · {t}")));
+        rest.extend(app.descriptions.get(id).map(|d| format!(" — {d}")));
+    }
+    for part in rest {
+        let left = room.saturating_sub(hits::width(&title) + 1);
+        if hits::width(&part) > left {
+            // The beginning of a description still says something.
+            if part.starts_with(" — ") && left >= 12 {
+                title.push_str(&clip(&part, left));
+            }
+            break;
+        }
+        title.push_str(&part);
+    }
+    format!("{} ", clip(&title, room.saturating_sub(1)))
 }
 
 /// Shows the selected cells of a pane reversed (F-7).
@@ -935,6 +863,32 @@ mod tests {
     }
 
     #[test]
+    fn a_panes_title_says_as_much_as_fits() {
+        use crate::tui::watch::Sample;
+        use weavr_types::Stage;
+        let mut app = one_session_app();
+        app.agents.observe(vec![Sample {
+            session: sid('a').to_string(),
+            agent: "OpenCode".into(),
+            stage: Some(Stage::Waiting),
+            ..Sample::default()
+        }]);
+        app.descriptions.insert(sid('a'), "Ödeme iadeleri".into());
+        let session = &app.sessions[&sid('a')];
+        let title = |room| pane_title(&app, &sid('a'), session, room);
+        assert_eq!(
+            title(60),
+            " api · waiting for you · OpenCode — Ödeme iadeleri "
+        );
+        assert_eq!(title(36), " api · waiting for you · OpenCode ");
+        assert_eq!(title(30), " api · waiting for you ");
+        assert_eq!(title(12), " api ");
+        for room in 0..60 {
+            assert!(hits::width(&title(room)) <= room.max(1), "{room}");
+        }
+    }
+
+    #[test]
     fn background_sessions_are_listed_in_the_sidebar() {
         let mut app = one_session_app();
         let pane = app.focused_pane().unwrap();
@@ -944,8 +898,10 @@ mod tests {
         assert_eq!(app.focused_pane(), Some(other));
         let text = screen_text(&app);
         let sidebar: Vec<String> = text.lines().map(|l| l.chars().take(21).collect()).collect();
-        let heading = sidebar.iter().position(|l| l.contains("Background"));
-        assert!(sidebar[heading.unwrap() + 1].contains("api"), "{text}");
+        assert_eq!(
+            sidebar[2], "  · api             -",
+            "no tab shows it: {text}"
+        );
     }
 
     #[test]

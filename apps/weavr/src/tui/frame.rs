@@ -373,7 +373,7 @@ mod tests {
         let screen = rows(&app, (120, 24));
         assert!(screen[23].contains("· 2 running"), "{}", screen[23]);
         let open = screen.iter().find(|r| r.starts_with('▸')).unwrap();
-        let column: String = open.chars().take(22).collect();
+        let column: String = open.chars().take(28).collect();
         assert!(column.trim_end().ends_with(" 2"), "{column}");
     }
 

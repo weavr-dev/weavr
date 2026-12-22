@@ -218,6 +218,16 @@ impl Theme {
         style.bg(self.select).fg(self.text)
     }
 
+    /// The row of the terminal that has the keyboard. It is there all the time, so it is only
+    /// bold where the background is unknown; its sign says the rest.
+    pub fn here(&self) -> Style {
+        let style = Style::default().add_modifier(Modifier::BOLD);
+        if self.plain() {
+            return style;
+        }
+        style.bg(self.select).fg(self.text)
+    }
+
     /// Buttons and other words that lead somewhere.
     pub fn accent(&self) -> Style {
         self.words(self.accent)

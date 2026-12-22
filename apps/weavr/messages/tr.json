@@ -64,7 +64,6 @@
   "tui.help.mouse_drag": "Kenarlığı sürükle: boyut; panelde sürükle: kopyala",
   "tui.help.mouse_wheel": "Tekerlek geçmişi kaydırır; Shift+sürükle: terminal seçimi",
   "tui.help.mouse_right": "Sağ tık menü açar; seçim varsa kopyalar",
-  "tui.background": "Arka planda:",
   "tui.help.mouse_double": "Çift tık sözcüğü, üçlü tık satırı kopyalar",
   "agents.header": "AD\tAJAN\tDURUM\tKONUŞMA\tÇALIŞMA ALANI",
   "agents.none": "Bu bilgisayardaki oturumlarda desteklenen bir ajan çalışmıyor.",
@@ -304,7 +303,7 @@
   "tui.menu.rename_workspace": "Adlandır…",
   "tui.menu.forget_workspace": "Listeden çıkar",
   "tui.menu.new_workspace": "Yeni çalışma alanı…",
-  "tui.menu.show_session": "Panelde göster",
+  "tui.menu.show_session": "Yeni sekmede göster",
   "tui.menu.keep_running": "Çalışmaya devam etsin",
   "tui.menu.terminate_now": "Sonlandır",
   "tui.menu.ok": "Tamam",
@@ -606,5 +605,6 @@
   "tui.cmd.team": "Ekip",
   "tui.cmd.help": "Yardım: bütün tuşlar",
   "tui.cmd.question": "Seni bekleyen soru",
-  "tui.cmd.commands": "Bütün komutlar"
+  "tui.cmd.commands": "Bütün komutlar",
+  "tui.menu.go_there": "Oraya git"
 }

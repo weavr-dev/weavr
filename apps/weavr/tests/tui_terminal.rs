@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use screen::*;
 use support::*;
+use weavr_cli::tui::tree::sidebar_width;
 use weavr_session::{ProcessStatus, PtyProcess};
 
 fn open_in_terminal(home: &TestHome, work: &Path) -> PtyProcess {
@@ -176,13 +177,13 @@ fn dragging_across_panes_copies_only_the_pane_where_it_started() {
     view.write_input(b"\x02%").unwrap();
     assert!(wait_until(Duration::from_secs(20), || screen().contains("2 running")));
     std::thread::sleep(Duration::from_secs(1));
-    // Left pane (22,1,49,30): click inside it, then type there.
+    // The left pane begins beside the column: click inside it, then type there.
     view.write_input(&click_at(40, 15)).unwrap();
     view.write_input(b"echo SOLPANEL-METNI\r").unwrap();
     let row_of_output = || {
         rows(&screen()).iter().position(|row| {
             row.chars()
-                .skip(23)
+                .skip(usize::from(sidebar_width(120)) + 1)
                 .collect::<String>()
                 .starts_with("SOLPANEL-METNI ")
         })
@@ -286,15 +287,14 @@ fn a_closed_pane_can_be_brought_back_from_the_sidebar() {
         >= 2));
     view.write_input(b"\x02x").unwrap();
     assert!(
-        wait_until(Duration::from_secs(10), || screen().contains("Background:")
+        wait_until(Duration::from_secs(10), || !screen()
+            .contains("arka-plan-oturumu")
+            && screen().contains("· cmd-2")
             && screen().contains("2 running")),
         "it still runs, so it still counts:\n{}",
         screen()
     );
-    assert_eq!(screen().matches("arka-plan-oturumu").count(), 0);
-    // The session is on the row under the heading.
-    let (_, heading) = find(&screen(), "Background:").unwrap();
-    view.write_input(&click_at(4, heading + 1)).unwrap();
+    click_text(&view, "· cmd-2");
     assert!(
         wait_until(Duration::from_secs(10), || screen().contains("2 running")
             && screen().matches("arka-plan-oturumu").count() >= 2),
@@ -344,7 +344,11 @@ fn sessions_started_elsewhere_in_the_folder_have_a_tab() {
         "only this folder's sessions:\n{}",
         screen()
     );
-    assert!(!screen().contains("Background:"), "{}", screen());
+    // Each terminal has one row, and it says which tab shows it.
+    let column = |row: &&String| row.chars().take(27).any(|c| c == '·');
+    let all = rows(&screen());
+    let listed = all[..29].iter().filter(column).count();
+    assert_eq!(listed, 2, "{}", screen());
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
@@ -398,7 +402,7 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
         .iter()
         .map(|row| {
             row.chars()
-                .skip(23)
+                .skip(usize::from(sidebar_width(120)) + 1)
                 .take(90)
                 .collect::<String>()
                 .trim()
@@ -897,7 +901,8 @@ fn no_color_draws_no_colour_and_keeps_everything_apart() {
             );
         }
     }
-    let chosen = cell(find(&screen(), "›").unwrap());
+    let chosen = find(&screen(), "› renksiz").or_else(|| find(&screen(), "›•renksiz"));
+    let chosen = cell(chosen.unwrap());
     let tab = cell(find(&screen(), " 1 cmd ").unwrap());
     assert!(chosen.inverse() && chosen.bold(), "the selected row");
     assert!(tab.inverse() && tab.bold(), "the open tab");

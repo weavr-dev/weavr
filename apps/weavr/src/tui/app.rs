@@ -23,6 +23,7 @@ use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::sharing::ShareForm;
 use super::theme::{self, AUTO, Colours, Theme};
+use super::tree::{Elsewhere, sidebar_width};
 use super::watch::{Mark, Watch};
 use weavr_types::Scope;
 
@@ -33,7 +34,6 @@ use crate::team::{Change, TeamShare};
 use weavr_client::Held;
 
 /// Width of the left column with the workspaces.
-pub const SIDEBAR_WIDTH: u16 = 22;
 /// Cells a pane's resize key moves the split by, in per mille.
 pub const GROW_STEP: i16 = 50;
 /// How long a lone Esc waits to be told apart from the start of a split mouse report.
@@ -288,6 +288,8 @@ pub struct App {
     pub share: Option<ShareForm>,
     /// What teammates share with this person, by owner and name.
     pub team_shares: Vec<TeamShare>,
+    /// What runs in other workspaces.
+    pub elsewhere: Vec<Elsewhere>,
     /// What the running sessions of this folder are for.
     pub descriptions: HashMap<SessionId, String>,
     keys: KeyParser,
@@ -323,11 +325,7 @@ pub(crate) fn nonzero(n: u16) -> NonZeroU16 {
 /// Where the panes go inside the whole terminal `area`: right of the workspaces, under the
 /// tab row, above the status bar.
 pub fn panes_area(area: Rect, banner: bool) -> Rect {
-    let sidebar = if area.width >= SIDEBAR_WIDTH + 20 {
-        SIDEBAR_WIDTH
-    } else {
-        0
-    };
+    let sidebar = sidebar_width(area.width);
     let top = 1 + u16::from(banner);
     Rect {
         x: area.x + sidebar,
@@ -536,6 +534,7 @@ impl App {
             browsers: Browsers::default(),
             share: None,
             team_shares: Vec::new(),
+            elsewhere: Vec::new(),
             descriptions: HashMap::new(),
             keys: KeyParser::default(),
             sizes: HashMap::new(),
@@ -991,7 +990,7 @@ impl App {
         Item::new(self.texts.get(key), action)
     }
 
-    fn menu(at: (u16, u16), title: String, items: Vec<Item>) -> Overlay {
+    pub(super) fn menu(at: (u16, u16), title: String, items: Vec<Item>) -> Overlay {
         Overlay::Panel(Panel {
             at: Some(at),
             title,
@@ -1000,7 +999,7 @@ impl App {
         })
     }
 
-    fn pane_menu(&self, pane: PaneId, at: (u16, u16)) -> Overlay {
+    pub(super) fn pane_menu(&self, pane: PaneId, at: (u16, u16)) -> Overlay {
         let session = self
             .session_in(pane)
             .filter(|id| self.running(id).is_some())
@@ -1047,7 +1046,7 @@ impl App {
 
     /// The menu's ways to end sharing (C-6): each grant that reaches the place, with whom it
     /// is and how far it goes, since ending a wide one ends it everywhere.
-    fn stop_sharing(&self, grants: Vec<&Held>) -> Vec<Item> {
+    pub(super) fn stop_sharing(&self, grants: Vec<&Held>) -> Vec<Item> {
         let item = |g: &Held| {
             let (who, place) = self.grant_words(g);
             let key = match g.scope() {
@@ -1159,7 +1158,7 @@ impl App {
         Some(App::menu(at, self.workspace_name(index), items))
     }
 
-    fn hidden_menu(&self, id: SessionId, at: (u16, u16)) -> Overlay {
+    pub(super) fn hidden_menu(&self, id: SessionId, at: (u16, u16)) -> Overlay {
         let title = self.alias_of(&id).unwrap_or_default().to_owned();
         let mut items = vec![
             self.item("tui.menu.show_session", Action::ShowSession(id.clone())),
@@ -1269,7 +1268,6 @@ impl App {
                     effects.push(Effect::SaveLayout);
                 }
             }
-            Action::ShowAgent(id) => self.show_agent(&id, effects),
             Action::Do(command) => self.command(command, area, effects),
             Action::GoTo(id) => self.go_to(&id, effects),
             Action::GoToTab(index) => {
@@ -1597,18 +1595,10 @@ impl App {
         hidden.into_iter().map(|(_, id)| id.clone()).collect()
     }
 
-    /// Shows a background session next to the focused pane (or in a new tab) and focuses it.
+    /// Shows a running session that no pane shows in a tab of its own and focuses it.
     pub(super) fn bring_back(&mut self, id: SessionId, effects: &mut Vec<Effect>) {
-        let pane = match self
-            .focused_pane()
-            .and_then(|focus| self.layout.split(focus, SplitDir::SideBySide))
-        {
-            Some(pane) => pane,
-            None => {
-                let name = (self.layout.tabs.len() + 1).to_string();
-                self.layout.new_tab(&name)
-            }
-        };
+        let name = (self.layout.tabs.len() + 1).to_string();
+        let pane = self.layout.new_tab(&name);
         self.layout.assign(pane, id.clone());
         self.focus(pane);
         effects.push(Effect::SaveLayout);
@@ -1673,7 +1663,7 @@ impl App {
 
     /// Lists a running session of this folder that no pane shows, without attaching to it.
     #[cfg(test)]
-    fn add_unattached(&mut self, id: SessionId, alias: String) {
+    pub(super) fn add_unattached(&mut self, id: SessionId, alias: String) {
         if !self.sessions.contains_key(&id) && !self.unattached.iter().any(|(o, _)| *o == id) {
             self.unattached.push((id, alias));
         }
@@ -1708,7 +1698,7 @@ impl App {
     pub fn sidebar_area(&self, area: Rect) -> Option<Rect> {
         let panes = self.panes(area);
         (panes.x > area.x).then(|| Rect {
-            width: SIDEBAR_WIDTH,
+            width: sidebar_width(area.width),
             height: self.above_marker(area).height,
             ..area
         })
@@ -1736,20 +1726,6 @@ impl App {
         )
     }
 
-    /// The sidebar's rows; the one without a target is a heading.
-    pub fn sidebar_rows(&self, area: Rect) -> Vec<(Rect, Option<Target>)> {
-        self.sidebar_area(area).map_or_else(Vec::new, |sidebar| {
-            hits::sidebar_rows(
-                sidebar,
-                self.workspaces.len(),
-                self.open_workspace(),
-                self.hidden_sessions().len(),
-                &self.agent_sizes(),
-                self.team_shares.len(),
-            )
-        })
-    }
-
     /// Everything to click outside the panes.
     pub fn targets(&self, area: Rect) -> Vec<(Rect, Target)> {
         let mut targets = hits::buttons_of(self.status_bar(area).right);
@@ -1757,13 +1733,10 @@ impl App {
             let width = hits::width(&self.labels.weavr).min(column.width);
             let button = Rect::new(column.x, column.y, width, 1);
             targets.push((button, Target::Commands));
+            let rows = self.column_rows(column, &self.terminals());
+            targets.extend(rows.into_iter().map(|(rect, (target, _))| (rect, target)));
         }
         targets.extend(self.tab_bar(area));
-        targets.extend(
-            self.sidebar_rows(area)
-                .into_iter()
-                .filter_map(|(rect, target)| Some((rect, target?))),
-        );
         targets
     }
 
@@ -1997,11 +1970,7 @@ impl App {
         let menu = match self.target_at(area, col, row) {
             Some(Target::Tab(index)) => Some(self.tab_menu(index, at)),
             Some(Target::Workspace(index)) => self.workspace_menu(index, at),
-            Some(Target::Hidden(index)) => self
-                .hidden_sessions()
-                .into_iter()
-                .nth(index)
-                .map(|id| self.hidden_menu(id, at)),
+            Some(Target::Terminal(index) | Target::Work(index, _)) => self.terminal_menu(index, at),
             _ => self
                 .pane_at(area, col, row)
                 .filter(|(pane, _, inner)| {
@@ -2074,10 +2043,12 @@ impl App {
             Target::AllWorkspaces => (None, TuiCommand::Workspaces),
             Target::Team => (None, TuiCommand::Team),
             Target::Settings => (None, TuiCommand::Settings),
-            Target::Hidden(index) => {
-                if let Some(id) = self.hidden_sessions().into_iter().nth(index) {
-                    self.bring_back(id, effects);
-                }
+            Target::Terminal(index) | Target::Work(index, _) => {
+                self.go_to_nth(index, effects);
+                return;
+            }
+            Target::MoreTerminals => {
+                self.overlay = Some(self.terminal_list());
                 return;
             }
             Target::PaneMenu(pane) => {
@@ -2086,13 +2057,6 @@ impl App {
                 let at = button.map_or((area.x, area.y), |(r, _)| (r.x, r.y + 1));
                 self.focus(pane);
                 self.overlay = Some(self.pane_menu(pane, at));
-                return;
-            }
-            Target::Agents | Target::MoreAgents(_) => (None, TuiCommand::Agents),
-            Target::Agent(index, _)
-            | Target::AgentChild(index, _)
-            | Target::AgentMore(index, _) => {
-                self.show_agent_at(index, effects);
                 return;
             }
             Target::NewTab => (None, TuiCommand::NewTab),
@@ -3336,14 +3300,18 @@ mod tests {
     #[test]
     fn a_closed_panes_session_is_listed_and_a_click_brings_it_back() {
         let (mut app, left, right) = split_app();
+        app.set_workspaces(Vec::new());
+        app.assign(right, sid('b'), "web".into(), 40, 20);
         app.layout.tabs[0].focus = left;
         app.on_keys(b"\x02x", AREA);
         assert_eq!(app.hidden_sessions(), vec![sid('a')]);
-        let effects = click_on(&mut app, Target::Hidden(0));
+        // Below what still has a pane.
+        let effects = click_on(&mut app, Target::Terminal(1));
         assert!(effects.contains(&Effect::SaveLayout));
         assert!(app.hidden_sessions().is_empty());
         let shown = app.focused_pane().unwrap();
         assert_ne!(shown, right);
+        assert_eq!((app.layout.tabs.len(), app.layout.active_tab), (2, 1));
         assert_eq!(app.session_in(shown), Some(&sid('a')));
     }
 
@@ -3632,6 +3600,7 @@ mod tests {
     #[test]
     fn sessions_from_elsewhere_are_listed_but_attached_only_when_brought_back() {
         let (mut app, _, _) = split_app();
+        app.set_workspaces(Vec::new());
         app.add_unattached(sid('c'), "disari".into());
         assert_eq!(app.hidden_sessions(), vec![sid('c')]);
         assert!(
@@ -3643,7 +3612,7 @@ mod tests {
             Some("disari"),
             "its name is known for the list"
         );
-        let effects = click_on(&mut app, Target::Hidden(0));
+        let effects = click_on(&mut app, Target::Terminal(1));
         assert!(
             effects.contains(&Effect::Attach {
                 session: sid('c'),

@@ -64,7 +64,6 @@
   "tui.help.mouse_drag": "Drag a border to resize; drag in a pane to copy",
   "tui.help.mouse_wheel": "Wheel scrolls history; Shift+drag: terminal's selection",
   "tui.help.mouse_right": "Right click opens a menu; with a selection it copies",
-  "tui.background": "Background:",
   "tui.help.mouse_double": "Double click copies a word, triple click a line",
   "agents.header": "ALIAS\tAGENT\tSTATE\tCONVERSATION\tWORKSPACE",
   "agents.none": "No supported agent runs in a session on this computer.",
@@ -304,7 +303,7 @@
   "tui.menu.rename_workspace": "Rename…",
   "tui.menu.forget_workspace": "Take off the list",
   "tui.menu.new_workspace": "New workspace…",
-  "tui.menu.show_session": "Show in a pane",
+  "tui.menu.show_session": "Show in a new tab",
   "tui.menu.keep_running": "Keep it running",
   "tui.menu.terminate_now": "Terminate",
   "tui.menu.ok": "OK",
@@ -606,5 +605,6 @@
   "tui.cmd.team": "Team",
   "tui.cmd.help": "Help: all keys",
   "tui.cmd.question": "The question waiting for you",
-  "tui.cmd.commands": "All commands"
+  "tui.cmd.commands": "All commands",
+  "tui.menu.go_there": "Go there"
 }

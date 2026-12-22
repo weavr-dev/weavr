@@ -167,8 +167,6 @@ pub enum Action {
     RenameTab(usize),
     CloseTab(usize),
     ShowSession(SessionId),
-    /// Goes to the agent's pane, in whichever workspace it is.
-    ShowAgent(String),
     RenameSession(SessionId),
     /// Says what the session is for (`session-5`).
     DescribeSession(SessionId),
