@@ -6,13 +6,15 @@
 
 Weavr runs your terminal sessions and the coding agents in them, and lets teammates ask those agents questions — only with your permission, and only with your approval.
 
-## Install (Windows)
+## Install
+
+On Windows, [download the zip](https://weavr.dev/kurulum.html#windows), put `weavr.exe` in a folder on your PATH, and check the SHA-256 shown there. Or, in a PowerShell window:
 
 ```powershell
-powershell -c "irm https://weavr.dev/install.ps1 | iex"
+irm https://weavr.dev/install.ps1 | iex
 ```
 
-No administrator rights. The download is checked against its SHA-256 before anything changes.
+No administrator rights. The script checks the download against its SHA-256 before anything changes. Microsoft Defender may block download-and-run commands; if it does, leave it on and use the zip.
 
 On Linux or macOS (x86_64 and ARM64, preview):
 
