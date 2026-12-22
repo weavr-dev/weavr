@@ -12,6 +12,7 @@ use super::field::{Field, in_sight};
 use super::hits::{clip, contains, width};
 use super::keymap::{self, COMMANDS, Needs};
 use super::keys::TuiCommand;
+use super::launch::{What, Where};
 use super::overlay::{Action, Key, Outcome, Overlay, Page, draw_row, title};
 use super::theme::{AUTO, THEMES, Theme};
 use super::watch::Mark;
@@ -423,6 +424,16 @@ impl App {
             });
         }
         all.extend(commands(Section::Do));
+        for tool in self.installed.iter().flatten() {
+            let text = self
+                .texts
+                .fmt("tui.commands.start", &[("tool", tool.name())]);
+            let action = Action::Start(What::Tool(*tool), Where::Tab);
+            all.push(Entry {
+                only_found: true,
+                ..entry(Section::Do, text, String::new(), action)
+            });
+        }
         all.extend(commands(Section::Open));
         for (page, key) in [
             (Page::Browsers, "tui.page.browsers"),
@@ -650,7 +661,8 @@ mod tests {
             shown[8].contains("│ Do  "),
             "a plain shell is only found by name: {text}"
         );
-        assert!(shown[9].contains("Split side by side") && shown[9].contains("Ctrl+B % │"));
+        assert!(shown[9].contains("New terminal…") && shown[9].contains("Ctrl+B C │"));
+        assert!(shown[10].contains("Split side by side") && shown[10].contains("Ctrl+B % │"));
         assert!(
             shown[17].contains("↓ ") && shown[17].contains(" more"),
             "{text}"
@@ -679,6 +691,18 @@ mod tests {
                 assert!(palette(&app).field.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn a_tool_on_this_computer_is_started_by_its_name() {
+        let mut app = app("en");
+        let tool = What::Tool(weavr_types::Provider::Antigravity);
+        app.installed = Some(vec![weavr_types::Provider::Antigravity]);
+        app.on_keys(b"\x02 new terminal: anti", AREA);
+        let effects = app.on_keys(b"\r", AREA);
+        let starts = |e: &Effect| matches!(e, Effect::Start { what, .. } if *what == tool);
+        assert!(effects.iter().any(starts), "{effects:?}");
+        assert_eq!(app.settings.last_start.as_deref(), Some("antigravity"));
     }
 
     #[test]

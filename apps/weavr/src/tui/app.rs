@@ -16,6 +16,7 @@ use super::browsers::Browsers;
 use super::folders::Completion;
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
+use super::launch::{What, Where};
 use super::overlay::Page;
 use super::overlay::{self, Action, Input, Item, Outcome, Overlay, Panel, Purpose};
 use super::panels::TeamState;
@@ -62,9 +63,10 @@ pub enum Effect {
         session: SessionId,
         bytes: Vec<u8>,
     },
-    /// Start the default shell in the workspace folder and show it in `pane`.
-    StartShell {
+    /// Start a terminal in the workspace folder and show it in `pane`.
+    Start {
         pane: PaneId,
+        what: What,
     },
     Terminate {
         session: SessionId,
@@ -148,6 +150,8 @@ pub enum Effect {
     },
     /// See which AI tools are installed.
     FindAgents,
+    /// Look for the AI tools a terminal can start with.
+    FindTools,
     /// Install the skill that teaches them to use Weavr, or take it away (`adapter-3`).
     Skill {
         install: bool,
@@ -290,6 +294,8 @@ pub struct App {
     pub team_shares: Vec<TeamShare>,
     /// What runs in other workspaces.
     pub elsewhere: Vec<Elsewhere>,
+    /// Panes opened for a terminal that has not started yet.
+    pub(super) made: Vec<PaneId>,
     /// What the running sessions of this folder are for.
     pub descriptions: HashMap<SessionId, String>,
     keys: KeyParser,
@@ -535,6 +541,7 @@ impl App {
             share: None,
             team_shares: Vec::new(),
             elsewhere: Vec::new(),
+            made: Vec::new(),
             descriptions: HashMap::new(),
             keys: KeyParser::default(),
             sizes: HashMap::new(),
@@ -684,6 +691,7 @@ impl App {
 
     /// Puts a newly started session in `pane`.
     pub fn assign(&mut self, pane: PaneId, id: SessionId, alias: String, cols: u16, rows: u16) {
+        self.made.retain(|p| *p != pane);
         self.layout.assign(pane, id.clone());
         self.add_session(id, alias, cols, rows);
     }
@@ -861,7 +869,10 @@ impl App {
                         continue;
                     };
                     match self.session_in(pane) {
-                        None if bytes.contains(&b'\r') => effects.push(Effect::StartShell { pane }),
+                        None if bytes.contains(&b'\r') => {
+                            let what = What::Shell;
+                            effects.push(Effect::Start { pane, what });
+                        }
                         None => {}
                         Some(_) => {
                             if let Some(session) = self.running_session_in_focus() {
@@ -894,14 +905,12 @@ impl App {
         match command {
             TuiCommand::Detach => effects.push(Effect::Quit),
             TuiCommand::SplitSideBySide | TuiCommand::SplitStacked => {
-                let dir = if command == TuiCommand::SplitSideBySide {
-                    SplitDir::SideBySide
-                } else {
-                    SplitDir::Stacked
+                let place = match command {
+                    TuiCommand::SplitSideBySide => Where::Right,
+                    _ => Where::Below,
                 };
-                if let Some(pane) = focus.and_then(|f| self.layout.split(f, dir)) {
-                    effects.push(Effect::SaveLayout);
-                    effects.push(Effect::StartShell { pane });
+                if focus.is_some() {
+                    self.start(What::Shell, place, effects);
                 }
             }
             TuiCommand::Workspaces => self.overlay = Some(self.workspace_list()),
@@ -937,12 +946,8 @@ impl App {
                     effects.push(Effect::SaveLayout);
                 }
             }
-            TuiCommand::NewTab => {
-                let name = (self.layout.tabs.len() + 1).to_string();
-                let pane = self.layout.new_tab(&name);
-                effects.push(Effect::SaveLayout);
-                effects.push(Effect::StartShell { pane });
-            }
+            TuiCommand::NewTab => self.start(What::Shell, Where::Tab, effects),
+            TuiCommand::NewTerminal => self.open_launcher(Where::Tab, effects),
             TuiCommand::NextTab | TuiCommand::PreviousTab => {
                 let count = self.layout.tabs.len();
                 if count > 0 {
@@ -1010,6 +1015,7 @@ impl App {
         }
         items.push(self.item("tui.menu.split_side", Action::SplitSide(pane)));
         items.push(self.item("tui.menu.split_stacked", Action::SplitStacked(pane)));
+        items.push(self.item("tui.menu.new_terminal", Action::NewTerminal(pane)));
         if let Some(id) = &session {
             items.push(self.item("tui.menu.rename_session", Action::RenameSession(id.clone())));
             items.push(self.item("tui.menu.describe", Action::DescribeSession(id.clone())));
@@ -1256,6 +1262,14 @@ impl App {
             Action::ClosePane(pane) => on_pane(self, pane, TuiCommand::ClosePane),
             Action::Paste(session) => effects.push(Effect::Paste { session }),
             Action::NewTab => self.command(TuiCommand::NewTab, area, effects),
+            Action::NewTerminal(pane) => {
+                self.focus(pane);
+                self.open_launcher(Where::Right, effects);
+            }
+            Action::Start(what, place) => {
+                self.start(what, place, effects);
+                self.remember_start(what, effects);
+            }
             Action::RenameTab(index) => {
                 if let Some(tab) = self.layout.tabs.get(index) {
                     let title = tab.title.clone().unwrap_or_default();
@@ -1920,7 +1934,8 @@ impl App {
         let Some(session) = self.session_in(pane).cloned() else {
             // An empty pane (for example after a restart) starts its shell on a click.
             if button == MouseButton::Left {
-                effects.push(Effect::StartShell { pane });
+                let what = What::Shell;
+                effects.push(Effect::Start { pane, what });
             }
             return;
         };
@@ -2059,7 +2074,7 @@ impl App {
                 self.overlay = Some(self.pane_menu(pane, at));
                 return;
             }
-            Target::NewTab => (None, TuiCommand::NewTab),
+            Target::NewTab => (None, TuiCommand::NewTerminal),
             Target::Commands => (None, TuiCommand::Commands),
             Target::Help => (None, TuiCommand::Help),
             Target::Quit => (None, TuiCommand::Detach),
@@ -2314,7 +2329,13 @@ mod tests {
         assert_ne!(Some(new), Some(PaneId(0)));
         assert_eq!(
             effects,
-            vec![Effect::SaveLayout, Effect::StartShell { pane: new }]
+            vec![
+                Effect::SaveLayout,
+                Effect::Start {
+                    pane: new,
+                    what: What::Shell
+                }
+            ]
         );
         assert!(app.session_in(new).is_none());
         assert_eq!(app.session_in(PaneId(0)), Some(&sid('a')));
@@ -2345,7 +2366,10 @@ mod tests {
         assert_eq!(app.on_keys(b"x", AREA), vec![]);
         assert_eq!(
             app.on_keys(b"\r", AREA),
-            vec![Effect::StartShell { pane: PaneId(0) }]
+            vec![Effect::Start {
+                pane: PaneId(0),
+                what: What::Shell
+            }]
         );
     }
 
@@ -2471,13 +2495,10 @@ mod tests {
     fn click_on_a_tab_switches_and_the_new_tab_button_opens_one() {
         let (mut app, _, _) = split_app();
         assert_eq!(place(&app, Target::Tab(0)).y, 0, "tabs are above the panes");
-        let effects = click_on(&mut app, Target::NewTab);
+        click_on(&mut app, Target::NewTab);
+        let effects = app.on_keys(b"\r", AREA);
         assert_eq!(app.layout.tabs.len(), 2);
-        assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::StartShell { .. }))
-        );
+        assert!(effects.iter().any(|e| matches!(e, Effect::Start { .. })));
         assert_eq!(app.layout.active_tab, 1);
         click_on(&mut app, Target::Tab(0));
         assert_eq!(app.layout.active_tab, 0);
@@ -2518,9 +2539,7 @@ mod tests {
         click(&mut app, col, row);
         let effects = choose(&mut app, &Action::SplitStacked(left));
         assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::StartShell { .. })),
+            effects.iter().any(|e| matches!(e, Effect::Start { .. })),
             "split stacked starts a shell"
         );
         assert_eq!(count(&app), 3);
@@ -2725,7 +2744,13 @@ mod tests {
     fn click_in_an_empty_pane_starts_a_shell_there() {
         let (mut app, _, right) = split_app();
         let effects = click(&mut app, 80, 11);
-        assert_eq!(effects, vec![Effect::StartShell { pane: right }]);
+        assert_eq!(
+            effects,
+            vec![Effect::Start {
+                pane: right,
+                what: What::Shell
+            }]
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod frame;
 pub mod hits;
 pub mod keymap;
 pub mod keys;
+pub mod launch;
 pub(crate) mod marker;
 pub mod overlay;
 pub mod palette;
@@ -52,6 +53,7 @@ use crate::remote::RemoteError;
 use crate::settings::Settings;
 use crate::team::{Change, Overview, TeamShare};
 use app::{App, Effect, Notice, Workspace};
+use launch::What;
 use panels::{Login, TeamState};
 use questions::Decision;
 use shares::Shares;
@@ -139,6 +141,7 @@ pub(crate) async fn run(
     let marker = tokio::spawn(watch_browsers(paths.clone(), service.reports.clone()));
     service.attach_all(&mut app, &sessions).await;
     service.refresh(&mut app).await;
+    service.find_tools();
     let result = {
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
@@ -451,6 +454,8 @@ enum Report {
         list: Vec<PathBuf>,
         home: Option<PathBuf>,
     },
+    /// The AI tools on this computer.
+    Tools(Vec<weavr_types::Provider>),
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
 }
@@ -470,6 +475,16 @@ fn decision_said(texts: &Messages, item: &Value) -> Option<String> {
 }
 
 impl Service<'_> {
+    /// Looks for the AI tools in a thread of its own: a folder on the `PATH` can be slow.
+    fn find_tools(&self) {
+        let reports = self.reports.clone();
+        std::thread::spawn(move || {
+            let all = weavr_types::Provider::ALL.into_iter();
+            let found = all.filter(|p| launch::find(*p).is_some()).collect();
+            let _ = reports.send(Report::Tools(found));
+        });
+    }
+
     /// Runs `work` beside the interface and reports its result; the relay gets `RELAY_WAIT`.
     fn beside<T: Send + 'static>(
         &self,
@@ -720,6 +735,7 @@ impl Service<'_> {
                 }
             }
             Report::Projects { list, home } => app.projects_found(list, home),
+            Report::Tools(found) => app.tools_found(found),
             Report::Terminated(refused) => {
                 if let Some(reason) = refused {
                     app.tell(reason);
@@ -989,12 +1005,25 @@ impl Service<'_> {
                         let _ = view.writer.resize(cols, rows).await;
                     }
                 }
-                Effect::StartShell { pane } => {
+                Effect::Start { pane, what } => {
+                    let mut found = PathBuf::new();
+                    if let What::Tool(tool) = what {
+                        let Some(file) = launch::find(tool) else {
+                            let tool = [("tool", tool.name())];
+                            app.tell(app.texts.fmt("tui.launch.gone", &tool));
+                            app.start_failed(pane);
+                            self.save(app).await?;
+                            continue;
+                        };
+                        found = file;
+                    }
                     let (cols, rows) = terminal::size();
+                    let shell = std::env::var("SHELL").ok();
+                    let (program, args) = what.command(cfg!(windows), &found, shell.as_deref());
                     let request = Request::StartSession {
-                        alias: app.name_for(pane),
-                        program: None,
-                        args: Vec::new(),
+                        alias: app.name_to_start(pane, what),
+                        program,
+                        args,
                         cwd: app.workspace.clone(),
                         cols,
                         rows,
@@ -1005,8 +1034,10 @@ impl Service<'_> {
                         app.assign(pane, id, session.alias.clone(), cols, rows);
                         self.open_view(app, (&session.id, &session.alias), (cols, rows))
                             .await;
-                        self.save(app).await?;
+                    } else {
+                        app.start_failed(pane);
                     }
+                    self.save(app).await?;
                 }
                 Effect::Terminate { session } => {
                     // Beside the interface: a slow program must not hold the screen still.
@@ -1203,6 +1234,7 @@ impl Service<'_> {
                         app.tell(app.texts.fmt("error.unexpected", &[("detail", &detail)]));
                     }
                 }
+                Effect::FindTools => self.find_tools(),
                 Effect::FindAgents => {
                     let found = weavr_types::Provider::ALL
                         .into_iter()

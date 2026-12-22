@@ -13,6 +13,8 @@ pub enum TuiCommand {
     Focus(Direction),
     Grow(Direction),
     NewTab,
+    /// The window that asks what to start.
+    NewTerminal,
     NextTab,
     PreviousTab,
     ClosePane,

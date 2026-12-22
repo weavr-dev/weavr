@@ -675,7 +675,7 @@ mod tests {
         }]);
         let text = screen_text(&app);
         let lines: Vec<&str> = text.lines().collect();
-        assert!(lines[0].contains(" 1 api ") && lines[0].contains("[+ New tab]"));
+        assert!(lines[0].contains(" 1 api ") && lines[0].contains("[+ New]"));
         assert!(lines[0].starts_with("≡ Weavr "), "no box around it: {text}");
         let left = |i: usize| lines[i].chars().take(22).collect::<String>();
         let find = |name: &str| (0..24).map(left).find(|l| l.contains(name)).unwrap();

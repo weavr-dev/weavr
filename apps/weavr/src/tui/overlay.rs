@@ -14,6 +14,7 @@ use super::field::{Field, in_sight};
 use super::folders::{Completion, Picker};
 use super::hits::{contains, width};
 use super::keys::TuiCommand;
+use super::launch::{Launcher, What, Where};
 use super::palette::Palette;
 use super::questions::Decision;
 use super::sharing::Choice;
@@ -164,6 +165,9 @@ pub enum Action {
     SplitStacked(PaneId),
     ClosePane(PaneId),
     NewTab,
+    /// Asks what to start beside a pane.
+    NewTerminal(PaneId),
+    Start(What, Where),
     RenameTab(usize),
     CloseTab(usize),
     ShowSession(SessionId),
@@ -263,6 +267,8 @@ pub enum Overlay {
     Input(Input),
     /// The command list.
     Palette(Palette),
+    /// What to start, and where.
+    Launcher(Launcher),
 }
 
 /// What a key or click did to a window.
@@ -570,6 +576,7 @@ impl Overlay {
             Overlay::Panel(panel) => &panel.title,
             Overlay::Input(input) => &input.title,
             Overlay::Palette(palette) => palette.title(),
+            Overlay::Launcher(launcher) => launcher.title(),
         }
     }
 
@@ -579,12 +586,14 @@ impl Overlay {
             Overlay::Panel(_) => "tui.keys.panel",
             Overlay::Input(_) => "tui.keys.input",
             Overlay::Palette(_) => "tui.keys.commands",
+            Overlay::Launcher(_) => "tui.keys.panel",
         }
     }
 
     pub fn key(&mut self, key: Key, area: Rect) -> Outcome {
         match self {
             Overlay::Palette(palette) => return palette.key(key, area),
+            Overlay::Launcher(launcher) => return launcher.key(key),
             Overlay::Panel(panel) => match key {
                 Key::Up => panel.step(false),
                 Key::Down | Key::Tab => panel.step(true),
@@ -627,6 +636,7 @@ impl Overlay {
                 }
             }
             Overlay::Palette(palette) => palette.wheel(up),
+            Overlay::Launcher(launcher) => launcher.wheel(up),
             // A touch of the wheel must not change what Enter opens.
             Overlay::Input(_) => {}
         }
@@ -653,12 +663,14 @@ impl Overlay {
             }
             Overlay::Input(_) => Outcome::Close,
             Overlay::Palette(palette) => palette.click(area, col, row),
+            Overlay::Launcher(launcher) => launcher.click(area, col, row),
         }
     }
 
     pub fn render(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         match self {
             Overlay::Palette(palette) => palette.render(frame, area, theme),
+            Overlay::Launcher(launcher) => launcher.render(frame, area, theme),
             Overlay::Panel(panel) => {
                 let rects = panel.rects(area);
                 frame.render_widget(Clear, rects.outer);

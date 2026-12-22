@@ -63,6 +63,13 @@ use TuiCommand as Do;
 
 /// In the order in which the command list offers them.
 pub const COMMANDS: &[Command] = &[
+    command(
+        Do::NewTerminal,
+        (b"C", "C"),
+        "new_terminal",
+        Terminals,
+        Nothing,
+    ),
     command(Do::SplitSideBySide, (b"%", "%"), "split_side", Panes, Pane),
     command(
         Do::SplitStacked,
@@ -196,6 +203,7 @@ mod tests {
             | Do::SplitSideBySide
             | Do::SplitStacked
             | Do::NewTab
+            | Do::NewTerminal
             | Do::NextTab
             | Do::PreviousTab
             | Do::ClosePane
@@ -215,7 +223,7 @@ mod tests {
             | Do::ShareTerminal
             | Do::NewWorkspace => 1,
         };
-        let kinds = 22 + 2;
+        let kinds = 23 + 2;
         let found: HashSet<_> = COMMANDS
             .iter()
             .map(|c| std::mem::discriminant(&c.id))

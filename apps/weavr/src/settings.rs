@@ -21,6 +21,9 @@ pub struct Settings {
     /// F1 goes to the programs instead of opening the command list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub f1_to_programs: bool,
+    /// What the last terminal was started with (`shell`, `claude-code`, …).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_start: Option<String>,
 }
 
 fn file(paths: &StatePaths) -> PathBuf {
@@ -58,6 +61,7 @@ mod tests {
             language: None,
             quiet: true,
             f1_to_programs: true,
+            last_start: Some("opencode".into()),
         };
         chosen.save(&paths).unwrap();
         assert_eq!(Settings::load(&paths), chosen);

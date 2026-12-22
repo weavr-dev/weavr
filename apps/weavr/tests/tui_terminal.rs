@@ -109,7 +109,8 @@ fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
         screen()
     );
 
-    click_text(&view, "[+ New tab]");
+    click_text(&view, "[+ New]");
+    click_text_when(&view, "1  Shell");
     assert!(
         wait_until(Duration::from_secs(20), || screen().contains("3 running")),
         "clicking the new-tab button opens a tab:\n{}",
@@ -495,7 +496,7 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
     std::thread::sleep(Duration::from_secs(1));
 
     // Nothing typed into a menu reaches the shell; the tab gets the name typed in the window.
-    let (col, row) = find(&screen(), "[+ New tab]").unwrap();
+    let (col, row) = find(&screen(), "[+ New]").unwrap();
     view.write_input(&right_click_at(col - 4, row)).unwrap();
     shows("Rename the tab");
     view.write_input(b"exit\r").unwrap();
@@ -1001,6 +1002,69 @@ fn an_agent_whose_shell_still_runs_has_not_finished() {
 }
 
 /// The way to an agent leads through its workspace, from the keyboard alone.
+/// A tool that was installed as a script starts from the window, is known by its name, and
+/// leaves a shell when it ends.
+#[test]
+fn a_tool_installed_as_a_script_starts_and_leaves_a_shell() {
+    let home = TestHome::new();
+    let [work, tools, bin] = ["proje", "araclar", "bin"].map(|name| {
+        let folder = home.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    });
+    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
+        .with_file_name("examples")
+        .join("fake_provider.exe");
+    let agent = tools.join("claude.exe");
+    std::fs::copy(fake, &agent).unwrap();
+    let works = "* Pondering (1s - thinking)|esc to interrupt";
+    let script = format!(
+        "@\"{}\" --fake-exit --fake-screen \"{works}\" %*\r\n",
+        agent.display()
+    );
+    std::fs::write(bin.join("claude.cmd"), script).unwrap();
+    // A file of the same name in the project is not what was chosen.
+    std::fs::write(work.join("claude.cmd"), "@echo YANLIS-ARAC\r\n").unwrap();
+    // Nothing else is on it: the tool of whoever runs this test must not start.
+    // The service lists the programs that run with the last one.
+    let system = "%SystemRoot%\\System32";
+    let path = format!(
+        "{};{system};{system}\\WindowsPowerShell\\v1.0",
+        bin.display()
+    );
+    let log = home.path().join("calls").display().to_string();
+    let env = [("PATH", path.as_str()), ("FAKE_PROVIDER_LOG", &log)];
+    let view = run_in_terminal(&home, &work, &[], &env);
+    let sees = |wanted: &str| {
+        assert!(
+            wait_until(Duration::from_secs(20), || view
+                .screen_text()
+                .contains(wanted)),
+            "never {wanted}:\n{}",
+            view.screen_text()
+        );
+    };
+    sees("1 running");
+    click_text(&view, "[+ New]");
+    sees("Claude Code");
+    click_text(&view, "Claude Code");
+    sees("2 running");
+    // Its name and the tool's, in the column.
+    sees("claude Claude Code");
+    std::fs::write(home.path().join("exit"), "").unwrap();
+    sees("· claude     ");
+    assert!(!view.screen_text().contains("YANLIS-ARAC"));
+    view.write_input(b"echo kabuk-kaldi\r").unwrap();
+    assert!(
+        wait_until(Duration::from_secs(15), || {
+            view.screen_text().matches("kabuk-kaldi").count() >= 2
+        }),
+        "{}",
+        view.screen_text()
+    );
+    view.write_input(b"\x02d").unwrap();
+}
+
 #[test]
 fn the_list_of_agents_leads_to_one_in_another_workspace() {
     let home = TestHome::new();
