@@ -453,6 +453,19 @@ mod tests {
         assert_eq!(crate::platform::started_from_session(pid), Some(true));
     }
 
+    /// A caller that cannot be told is refused only while there is a question to answer; the
+    /// rest of the time nobody could reach further through it (`adapter-3` K-8).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn asking_works_for_an_unknown_caller_while_nothing_is_answered() {
+        use crate::ipc::{Caller, Handler, Request};
+        let service = service();
+        let asked = || {
+            let unknown = Caller { pid: None };
+            service.handler.handle_from(Request::MayAsk, unknown)
+        };
+        assert!(matches!(asked(), Response::Json { .. }), "{:?}", asked());
+    }
+
     /// OQ-19: whatever way it asks, a program in a session gets no more access and does not
     /// count as the marker; it may take access away.
     #[tokio::test(flavor = "multi_thread")]

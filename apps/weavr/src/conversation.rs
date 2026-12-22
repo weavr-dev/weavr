@@ -475,6 +475,11 @@ impl Conversations {
         self.panes.at_work()
     }
 
+    /// Whether an answer is being made now, in a session or in a separate run.
+    pub fn working(&self) -> bool {
+        !self.answering().is_empty() || self.read(|s| s.inbox.iter().any(|i| i.status == "running"))
+    }
+
     /// The questions the interface shows: open ones, and those that ended just now.
     pub fn open_questions(&self) -> Response {
         let fresh = now_ms() - JUST_ENDED_MS;

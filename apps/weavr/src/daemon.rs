@@ -688,7 +688,8 @@ impl DaemonHandler {
     /// owner's rights (`adapter-3` K-8).
     fn is_answering(&self, caller: Caller) -> bool {
         let (Some(pid), Ok(table)) = (caller.pid, crate::platform::processes()) else {
-            return true;
+            // Not to be told who asks: refused only while there is an answer it could be part of.
+            return self.conversations.working();
         };
         let in_session = crate::grants::descends_from(&table, pid, &self.session_pids());
         if !in_session && crate::grants::descends_from(&table, pid, &[std::process::id()]) {
