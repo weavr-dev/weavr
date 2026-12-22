@@ -9,6 +9,7 @@ use super::theme::THEMES;
 use crate::commands::browser_url;
 use crate::ipc::LinkState;
 use crate::messages::LANGUAGES;
+use crate::skill::{self, State};
 use crate::team::Overview;
 
 /// Members listed by name in the team window.
@@ -60,6 +61,7 @@ fn keeps_page(action: &Action) -> bool {
         Action::Connect
             | Action::CancelLogin
             | Action::Copy(_)
+            | Action::Skill { .. }
             | Action::Browse(_)
             | Action::LoadTeam
             | Action::UseTeam(_)
@@ -233,7 +235,7 @@ impl App {
                 (
                     "tui.page.integrations",
                     self.integration_lines(),
-                    self.with_back(std::iter::once(copy)),
+                    self.with_back(self.skill_items().into_iter().chain([copy])),
                 )
             }
         };
@@ -285,6 +287,28 @@ impl App {
         ]
     }
 
+    /// Installing and removing the skill, as far as Weavr may change what is there.
+    fn skill_items(&self) -> Vec<Item> {
+        let any = |state| {
+            let mut read = self.skill.iter().filter(|p| !p.tools.is_empty());
+            read.any(|p| p.state == state)
+        };
+        let ours = |p: &skill::Place| matches!(p.state, State::Current | State::Outdated);
+        let mut items = Vec::new();
+        if any(State::Missing) {
+            let action = Action::Skill { install: true };
+            items.push(self.item("tui.skill.install", action));
+        } else if any(State::Outdated) {
+            let action = Action::Skill { install: true };
+            items.push(self.item("tui.skill.update", action));
+        }
+        if self.skill.iter().any(ours) {
+            let action = Action::Skill { install: false };
+            items.push(self.item("tui.skill.remove", action));
+        }
+        items
+    }
+
     fn integration_lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = Provider::ALL
             .into_iter()
@@ -311,6 +335,13 @@ impl App {
         ] {
             let text = self.texts.get(key);
             lines.extend(names.iter().map(|name| format!("{name}: {text}")));
+        }
+        if !self.skill.is_empty() {
+            lines.extend([String::new(), self.texts.get("tui.skill.about")]);
+            lines.extend(skill::lines(&self.skill, &self.texts));
+            if self.skill.iter().any(|p| p.state == State::Current) {
+                lines.extend(skill::reload_hints(&self.skill, &self.texts));
+            }
         }
         lines.extend([
             String::new(),
@@ -573,6 +604,64 @@ mod tests {
         let lines = app.integration_lines();
         assert!(lines.contains(&"Yeni CLI: followed on screen".to_owned()));
         assert!(lines.contains(&"bozuk.json: cannot be read".to_owned()));
+    }
+
+    /// The window says where the skill is, offers what fits, and stays open (`adapter-3` K-5).
+    #[test]
+    fn the_skill_is_installed_and_removed_from_the_integrations() {
+        use crate::skill::Place;
+        let place = |state| Place {
+            file: "SKILL.md".into(),
+            tools: vec![Provider::Antigravity],
+            state,
+        };
+        let mut app = app();
+        app.open_page(Page::Integrations, &mut Vec::new());
+        assert!(
+            !labels(&app).iter().any(|l| l.contains("skill")),
+            "not looked yet"
+        );
+        for (state, wanted) in [
+            (State::Missing, vec!["Teach my agents to use Weavr"]),
+            (State::Current, vec!["Remove the Weavr skill"]),
+            (
+                State::Outdated,
+                vec!["Bring the Weavr skill up to date", "Remove the Weavr skill"],
+            ),
+            // Only the command replaces what a person wrote, with --force.
+            (State::Changed, vec![]),
+        ] {
+            app.skill = vec![place(state)];
+            app.refresh_page();
+            let offered: Vec<String> = labels(&app)
+                .into_iter()
+                .filter(|l| l.contains("skill") || l.contains("Teach"))
+                .collect();
+            assert_eq!(offered, wanted, "{state:?}");
+        }
+        app.skill = vec![place(State::Missing)];
+        app.open_page(Page::Integrations, &mut Vec::new());
+        assert_eq!(
+            app.on_keys(b"\r", AREA),
+            vec![Effect::Skill { install: true }]
+        );
+        assert!(matches!(app.page(), Some((Page::Integrations, _))));
+        app.skill = vec![place(State::Current)];
+        app.refresh_page();
+        let lines = app.panel(Page::Integrations).lines;
+        assert!(
+            lines.contains(&"Antigravity: installed".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("/skills reload")),
+            "{lines:?}"
+        );
+    }
+
+    fn labels(app: &App) -> Vec<String> {
+        let items = app.panel(Page::Integrations).items;
+        items.into_iter().map(|i| i.label).collect()
     }
 
     #[test]

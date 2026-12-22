@@ -35,6 +35,7 @@ pub(crate) fn reply_failure(m: &Messages, id: &str, reply: Response) -> Failure 
                 "expired" | "revoked" => (EXIT_REFUSED, "error.inbox_gone"),
                 "unverified" => (EXIT_UNREACHABLE, "error.inbox_unverified"),
                 "no_agent" => (EXIT_UNREACHABLE, "error.inbox_no_agent"),
+                "answering_question" => (EXIT_REFUSED, "error.answering_question"),
                 "empty_question" => (EXIT_USAGE, "error.empty_question"),
                 _ => return unexpected(m, code),
             };

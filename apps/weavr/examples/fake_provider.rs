@@ -89,7 +89,10 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(4));
         }
     }
-    let text = format!("FAKE ANSWER: {question}");
+    let text = match question.contains("[asks]") {
+        true => format!("FAKE ANSWER: {}", asked_onward(question)),
+        false => format!("FAKE ANSWER: {question}"),
+    };
     let out = if name.starts_with("claude") {
         serde_json::json!({"type": "result", "is_error": false, "result": text, "session_id": "fork-1"})
     } else if name.starts_with("agy") {
@@ -100,8 +103,27 @@ fn main() {
     println!("{out}");
 }
 
+/// Asks the session named after `[asks]` and tells how that ended, on one line.
+fn asked_onward(question: &str) -> String {
+    let target = question.replace("[asks]", "");
+    let weavr = std::env::var_os("FAKE_PROVIDER_WEAVR").unwrap_or_default();
+    let done = std::process::Command::new(weavr)
+        .args(["ask", target.trim(), "Ya sen?"])
+        .stdin(std::process::Stdio::null())
+        .output();
+    match done {
+        Ok(out) => {
+            let said = [out.stdout, out.stderr].concat();
+            let said = String::from_utf8_lossy(&said).replace(['\r', '\n'], " ");
+            format!("exit {} {said}", out.status.code().unwrap_or(-1))
+        }
+        Err(e) => format!("not started: {e}"),
+    }
+}
+
 /// The interactive agent. In a prompt, `[stages]` works in steps that can be seen, `[slow]` works
-/// until Escape stops it, and `[menu]` asks its owner something first.
+/// until Escape stops it, `[menu]` asks its owner something first, and `[asks] <target>`
+/// asks that session with `FAKE_PROVIDER_WEAVR` and answers with what came of it.
 mod agent {
     use std::io::{Read, Write};
     use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -266,7 +288,10 @@ mod agent {
                 .split_once("<Q>")
                 .and_then(|(_, q)| q.split_once("</Q>"));
             let question = question.map_or(prompt, |(q, _)| q);
-            let text = format!("LIVE ANSWER: {question}");
+            let text = match prompt.contains("[asks]") {
+                true => format!("LIVE ANSWER: {}", super::asked_onward(question)),
+                false => format!("LIVE ANSWER: {question}"),
+            };
             self.log(&serde_json::json!({"type": "assistant", "message": {
                 "id": "m1", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}],
             }}));

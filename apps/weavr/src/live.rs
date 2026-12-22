@@ -115,6 +115,11 @@ impl Panes {
         self.at_work.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The sessions whose agent has a teammate's question now.
+    pub(crate) fn at_work(&self) -> Vec<String> {
+        self.busy().iter().cloned().collect()
+    }
+
     fn pane(&self, session: &str) -> Option<Pane> {
         let process = self.registry.process(&SessionId::parse(session).ok()?)?;
         let table = crate::platform::processes().ok()?;

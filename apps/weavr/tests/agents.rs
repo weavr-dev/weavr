@@ -206,6 +206,83 @@ fn a_session_without_an_agent_is_said_so() {
     );
 }
 
+/// An agent reads the list from inside its session: one row is its own (`adapter-3` K-7), and
+/// it may ask the others.
+#[test]
+fn agents_tells_which_session_the_caller_is_in() {
+    let home = TestHome::new();
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    start_agent(&home, "diger", &claude, &["--resume", "conv-1"]);
+    let weavr = env!("CARGO_BIN_EXE_weavr");
+    let script = bin.path().join("ajan.cmd");
+    std::fs::write(
+        &script,
+        format!(
+            "@set WEAVR_PROVIDER_CLAUDE_CODE={c}\r\n@start /b \"\" \"{c}\" --fake-idle\r\n\
+             @ping -n 3 127.0.0.1 >nul\r\n@\"{weavr}\" agents --json > \"{d}\\list.tmp\"\r\n\
+             @\"{weavr}\" ask diger Soru > \"{d}\\answer.txt\" 2>&1\r\n\
+             @ren \"{d}\\list.tmp\" list.json\r\n@ping -n 60 127.0.0.1 >nul\r\n",
+            c = claude.display(),
+            d = bin.path().display(),
+        ),
+    )
+    .unwrap();
+    let out = home.weavr(&[
+        "session",
+        "start",
+        "--name",
+        "ben",
+        "--",
+        "cmd.exe",
+        "/d",
+        "/c",
+        script.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let list = bin.path().join("list.json");
+    assert!(wait_until(Duration::from_secs(30), || list.exists()));
+    let list: Vec<serde_json::Value> =
+        serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    let current =
+        |alias: &str| list.iter().find(|a| a["alias"] == alias).unwrap()["current"].clone();
+    assert_eq!(
+        (current("ben"), current("diger")),
+        (true.into(), false.into())
+    );
+    let answer = std::fs::read_to_string(bin.path().join("answer.txt")).unwrap();
+    assert!(answer.contains("FAKE ANSWER: Soru"), "{answer}");
+    // From outside every session, no row is the caller's.
+    assert!(agents_json(&home).iter().all(|a| a["current"] == false));
+}
+
+/// The separate run Weavr starts for a question cannot pass it on (`adapter-3` K-8).
+#[test]
+fn an_answering_run_asks_nobody() {
+    let home = TestHome::new();
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
+    let out = home
+        .command(&["ask", "ajan", "[asks] ajan"])
+        .env("WEAVR_PROVIDER_CLAUDE_CODE", &claude)
+        .env("FAKE_PROVIDER_WEAVR", env!("CARGO_BIN_EXE_weavr"))
+        .output()
+        .unwrap();
+    let answer = text(&out.stdout);
+    assert!(answer.contains("exit 3 "), "{answer}{}", text(&out.stderr));
+    assert!(answer.contains("answering a question"), "{answer}");
+    let mut mcp = Mcp::start(&home, &[("WEAVR_ANSWERING", Path::new("1"))]);
+    for target in ["ajan", "@elif/ci"] {
+        let refused = mcp.tool(
+            "ask_agent",
+            serde_json::json!({"target": target, "question": "Soru?"}),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(refused["structuredContent"]["error"], "answering_question");
+    }
+}
+
 /// Talks to `weavr mcp` over stdio, one JSON-RPC message per line.
 struct Mcp {
     child: std::process::Child,

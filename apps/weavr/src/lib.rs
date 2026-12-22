@@ -25,6 +25,7 @@ pub mod remote_access;
 pub mod settings;
 mod sign_window;
 pub mod sizes;
+mod skill;
 mod team;
 pub mod tui;
 
@@ -75,6 +76,14 @@ pub enum Command {
         /// Seconds to wait for the answer.
         #[arg(long, default_value_t = 300)]
         timeout: u64,
+    },
+    /// Teach the AI tools on this computer to use Weavr: how to find the agent that knows and
+    /// ask it. Without an action, shows where the skill is installed.
+    Skill {
+        #[command(subcommand)]
+        action: Option<SkillAction>,
+        #[arg(long)]
+        json: bool,
     },
     /// Serve Weavr's tools to a local AI agent over MCP (standard input and output).
     Mcp,
@@ -385,6 +394,22 @@ pub enum RemoteAction {
     /// The window that shows a connected browser; the local service opens it.
     #[command(hide = true)]
     Sign,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillAction {
+    /// Write the skill where the installed tools look for it, or bring it up to date.
+    Install {
+        /// Also replace a copy that was changed by hand.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Take the skill away again.
+    Remove {
+        /// Also remove a copy that was changed by hand.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

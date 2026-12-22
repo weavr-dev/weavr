@@ -1188,6 +1188,19 @@ impl Service<'_> {
                     let names = added.map(|t| printable(&t.name)).collect();
                     let broken = known.broken.iter().map(|f| printable(f)).collect();
                     app.added_agents = (names, broken);
+                    app.skill = crate::skill::places().unwrap_or_default();
+                    app.refresh_page();
+                }
+                Effect::Skill { install } => {
+                    let done = match install {
+                        true => crate::skill::install(&app.skill, false),
+                        false => crate::skill::remove(&app.skill, false),
+                    };
+                    if let Err(e) = done {
+                        let detail = e.to_string();
+                        app.tell(app.texts.fmt("error.unexpected", &[("detail", &detail)]));
+                    }
+                    app.skill = crate::skill::places().unwrap_or_default();
                     app.refresh_page();
                 }
                 Effect::Quit => return Ok(true),

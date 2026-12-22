@@ -117,6 +117,9 @@ pub enum Request {
     /// Whether the caller is a person and not a program started from a session (OQ-19): asked
     /// before team changes, which go to the relay directly.
     PersonCheck,
+    /// Whether the caller may put a question to another session now: not while it answers a
+    /// teammate's (`adapter-3` K-8).
+    MayAsk,
     /// What the agents in the running sessions are doing, read from their screens
     /// (`adapter-2`); the reply holds stages and what each still runs in the background, with
     /// its name, never other screen text (A-7).

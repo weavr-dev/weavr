@@ -51,6 +51,8 @@ fn daemon_command(program: &Path, paths: &StatePaths) -> Command {
         // The service must serve exactly the directory this client connects to.
         .env("WEAVR_HOME", &paths.root)
         .env(SPAWNED_MARKER, &paths.root)
+        // The service outlives the run that happened to start it.
+        .env_remove(weavr_adapter::ANSWERING_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

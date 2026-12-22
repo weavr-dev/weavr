@@ -44,6 +44,8 @@ pub struct Agent {
     /// belongs to the session cannot be told (AC-1).
     pub ambiguous: bool,
     pub state: AgentState,
+    /// This process runs inside the agent's session.
+    pub current: bool,
 }
 
 /// `--json` and MCP form of an agent. Field names are a contract.
@@ -55,6 +57,8 @@ pub struct AgentJson {
     pub provider: Provider,
     pub conversation: Option<String>,
     pub state: AgentState,
+    /// The session this list was asked for from (`adapter-3` K-7).
+    pub current: bool,
 }
 
 impl From<&Agent> for AgentJson {
@@ -66,6 +70,7 @@ impl From<&Agent> for AgentJson {
             provider: a.provider,
             conversation: a.conversation.clone(),
             state: a.state,
+            current: a.current,
         }
     }
 }
@@ -88,6 +93,8 @@ pub enum CoreError {
     NotFound,
     Ambiguous(Vec<SessionView>),
     NoAgent(SessionView),
+    /// The caller answers a question itself now.
+    Answering,
     Refused {
         code: &'static str,
         agent: Box<Agent>,
@@ -107,6 +114,7 @@ impl CoreError {
             CoreError::NotFound => "not_found",
             CoreError::Ambiguous(_) => "ambiguous",
             CoreError::NoAgent(_) => "no_agent",
+            CoreError::Answering => "answering_question",
             CoreError::Refused { code, .. } | CoreError::Failed { code, .. } => code,
             CoreError::Unexpected(_) => "unexpected",
         }
@@ -119,7 +127,11 @@ async fn call(conn: &mut Connection, request: Request) -> Result<Response, CoreE
         .map_err(|e| CoreError::Unexpected(e.to_string()))
 }
 
+/// The person's own folder; `WEAVR_USER_HOME` names another, so that tests leave it alone.
 pub(crate) fn home() -> Option<PathBuf> {
+    if let Some(other) = std::env::var_os("WEAVR_USER_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(other));
+    }
     directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
 }
 
@@ -201,7 +213,11 @@ pub async fn list(conn: &mut Connection) -> Result<Vec<Agent>, CoreError> {
                 }
                 _ => AgentState::Unknown,
             };
+            let own = session.pid.is_some_and(|pid| {
+                crate::grants::descends_from(&table, std::process::id(), &[pid])
+            });
             Agent {
+                current: own,
                 session: session.clone(),
                 provider: *provider,
                 conversation,
@@ -261,6 +277,19 @@ pub fn features(provider: Provider) -> Vec<(Feature, Support)> {
         .iter()
         .map(|f| (*f, weavr_adapter::support(provider, *f)))
         .collect()
+}
+
+/// Whether this process may put a question to another session: not from a run or a session that
+/// answers one itself (`adapter-3` K-8). Asked before every question, here or to a teammate.
+pub async fn may_ask(conn: &mut Connection) -> Result<(), CoreError> {
+    if std::env::var_os(weavr_adapter::ANSWERING_ENV).is_some() {
+        return Err(CoreError::Answering);
+    }
+    match call(conn, Request::MayAsk).await? {
+        Response::Error { code } if code == "answering_question" => Err(CoreError::Answering),
+        // Also from a service that is older than this question.
+        _ => Ok(()),
+    }
 }
 
 /// Asks the agent in `session` read-only (`weavr ask`, MCP `ask_agent`).

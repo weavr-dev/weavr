@@ -134,6 +134,10 @@ pub enum Effect {
     },
     /// See which AI tools are installed.
     FindAgents,
+    /// Install the skill that teaches them to use Weavr, or take it away (`adapter-3`).
+    Skill {
+        install: bool,
+    },
     /// Let paired browsers reach this computer (`remote-1`).
     TurnBrowsersOn,
     /// Cut off every browser and turn remote access off.
@@ -247,6 +251,8 @@ pub struct App {
     pub installed: Option<Vec<weavr_adapter::Provider>>,
     /// Tools followed through templates the person added, and files that cannot be read (A-3).
     pub added_agents: (Vec<String>, Vec<String>),
+    /// Where the installed tools read the Weavr skill, once looked for.
+    pub skill: Vec<crate::skill::Place>,
     pub labels: Labels,
     pub selection: Option<Selection>,
     pub notice: Option<Notice>,
@@ -485,6 +491,7 @@ impl App {
             team: TeamState::default(),
             agents: Watch::default(),
             installed: None,
+            skill: Vec::new(),
             added_agents: Default::default(),
             labels: Labels::from_messages(&texts),
             texts,
@@ -1250,6 +1257,7 @@ impl App {
             | Action::CopyPairCode
             | Action::AskForgetBrowser { .. }
             | Action::ForgetBrowser(_) => self.browser_action(action, effects),
+            Action::Skill { install } => effects.push(Effect::Skill { install }),
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);

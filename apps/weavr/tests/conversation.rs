@@ -31,6 +31,7 @@ fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::proce
         .env("WEAVR_LINK_IDLE_SECS", "3")
         .env("FAKE_PROVIDER_LOG", home.path().join("provider.log"))
         .env("CLAUDE_CONFIG_DIR", home.path().join("claude"))
+        .env("FAKE_PROVIDER_WEAVR", env!("CARGO_BIN_EXE_weavr"))
         .output()
         .unwrap()
 }
@@ -218,6 +219,26 @@ async fn an_accepted_question_is_answered_by_the_open_agent() {
     assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
     let record = agent_record(&p.deniz);
     assert!(record.contains("<User>elif</User>"), "{record}");
+}
+
+/// Who asks Deniz's agent does not reach further with Deniz's rights: while it answers, the
+/// session can ask nobody, here or in the team (`adapter-3` K-8).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_answering_a_question_asks_nobody() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup(&server);
+    for target in ["frontend", "@elif/ci"] {
+        let id = ask(&p, &format!("[asks] {target}"));
+        wait_status(&p.deniz, &id, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", &id]);
+        let answered = wait_status(&p.elif, &id, "answered", false);
+        let answer = answered["answer"].as_str().unwrap();
+        assert!(answer.contains("exit 3 "), "{target}: {answer}");
+        assert!(answer.contains("answering a question"), "{answer}");
+    }
+    assert_eq!(separate_runs(&p.deniz), 0, "nothing was asked");
 }
 
 /// An agent whose turn is over takes a question while its shell still runs, and

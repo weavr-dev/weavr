@@ -242,6 +242,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
     let command = match command {
         Command::Teams { json } => return crate::team::list(&paths, m, json).await,
         Command::Team { action } => return crate::team::run(&paths, m, action, program).await,
+        Command::Skill { action, json } => return crate::skill::run(m, action, json),
         other => other,
     };
     let mut conn = client::connect_or_start(&paths, program)
@@ -295,15 +296,17 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             question,
             json,
             timeout,
-        } if target.starts_with('@') => {
-            crate::inbox::ask_remote(&mut conn, &paths, m, &target, &question, json, timeout).await
+        } => {
+            agents::may_ask(&mut conn)
+                .await
+                .map_err(|e| core_failure(m, &target, e))?;
+            if target.starts_with('@') {
+                crate::inbox::ask_remote(&mut conn, &paths, m, &target, &question, json, timeout)
+                    .await
+            } else {
+                ask_agent(&mut conn, m, &target, &question, json, timeout).await
+            }
         }
-        Command::Ask {
-            target,
-            question,
-            json,
-            timeout,
-        } => ask_agent(&mut conn, m, &target, &question, json, timeout).await,
         Command::Inbox { action, json } => crate::inbox::inbox(&mut conn, m, action, json).await,
         Command::Remote { action: None, json } => {
             crate::browsers::status(&mut conn, &paths, m, json).await
@@ -384,7 +387,10 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             };
             crate::access::revoke(&mut conn, &paths, m, taken).await
         }
-        Command::Daemon { .. } | Command::Teams { .. } | Command::Team { .. } => Ok(()),
+        Command::Daemon { .. }
+        | Command::Skill { .. }
+        | Command::Teams { .. }
+        | Command::Team { .. } => Ok(()),
     }
 }
 
@@ -398,6 +404,7 @@ pub(crate) fn core_failure(m: &Messages, target: &str, e: CoreError) -> Failure 
         CoreError::Ambiguous(_) => {
             failure(EXIT_USAGE, m.fmt("error.ambiguous", &[("target", target)]))
         }
+        CoreError::Answering => failure(EXIT_REFUSED, m.get("error.answering_question")),
         CoreError::NoAgent(session) => failure(
             EXIT_UNREACHABLE,
             m.fmt("error.no_agent", &[("alias", &session.alias)]),

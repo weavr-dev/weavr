@@ -470,6 +470,11 @@ impl Conversations {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The sessions whose agent answers a teammate's question now.
+    pub fn answering(&self) -> Vec<String> {
+        self.panes.at_work()
+    }
+
     /// The questions the interface shows: open ones, and those that ended just now.
     pub fn open_questions(&self) -> Response {
         let fresh = now_ms() - JUST_ENDED_MS;

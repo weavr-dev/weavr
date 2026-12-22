@@ -146,6 +146,11 @@ async fn call_tool(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    if name == "ask_agent"
+        && let Err(e) = agents::may_ask(conn).await
+    {
+        return Some(refusal(m, &target, e));
+    }
     if name == "ask_agent" && target.starts_with('@') {
         let question = args
             .get("question")

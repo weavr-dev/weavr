@@ -105,6 +105,10 @@ pub enum Page {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Dismiss,
+    /// Install or remove the skill that teaches AI tools to use Weavr.
+    Skill {
+        install: bool,
+    },
     OpenPage(Page),
     Copy(String),
     /// Open an address in the browser.

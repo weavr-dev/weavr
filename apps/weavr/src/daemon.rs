@@ -683,6 +683,29 @@ impl DaemonHandler {
             .collect()
     }
 
+    /// Whether `caller` runs in a session that answers a teammate's question now. That teammate
+    /// is not to reach further with the owner's rights (`adapter-3` K-8).
+    fn is_answering(&self, caller: Caller) -> bool {
+        let answering = self.conversations.answering();
+        if answering.is_empty() {
+            return false;
+        }
+        let (Some(pid), Ok(table)) = (caller.pid, crate::platform::processes()) else {
+            return true;
+        };
+        let pid_of = |id: &str| {
+            let id = weavr_session::SessionId::parse(id).ok()?;
+            self.registry.process(&id)?.pid()
+        };
+        let answering: Vec<u32> = answering.iter().filter_map(|id| pid_of(id)).collect();
+        if crate::grants::descends_from(&table, pid, &answering) {
+            return true;
+        }
+        // From some session, but no longer below any: it could be that one.
+        !crate::grants::descends_from(&table, pid, &self.session_pids())
+            && crate::platform::started_from_session(pid) != Some(false)
+    }
+
     /// Requests only a person may make (OQ-19): grants now, gates later.
     fn person_request(&self, request: Request) -> Response {
         match request {
@@ -775,6 +798,12 @@ impl Handler for DaemonHandler {
                 }
                 self.person_request(request)
             }
+            Request::MayAsk | Request::AskRemote { .. } if self.is_answering(caller) => {
+                tracing::warn!("a question refused: its session is answering one");
+                Response::Error {
+                    code: "answering_question".into(),
+                }
+            }
             other => self.handle(other),
         }
     }
@@ -835,6 +864,10 @@ impl Handler for DaemonHandler {
             } => self.remote_status(),
             Request::RemoteSet { on: false } => self.remote_set(false),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
+            // Refused in `handle_from` when it may not.
+            Request::MayAsk => Response::Json {
+                value: serde_json::Value::Null,
+            },
             Request::AskRemote {
                 owner,
                 alias,
