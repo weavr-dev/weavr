@@ -245,6 +245,9 @@ enum Drag {
     },
 }
 
+/// After a key, how long the person counts as typing.
+const TYPING: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct App {
     pub workspace: PathBuf,
     pub layout: Layout,
@@ -293,6 +296,10 @@ pub struct App {
     /// Running sessions of this folder started elsewhere: listed, but attached (and so
     /// resized) only when brought into a pane.
     unattached: Vec<(SessionId, String)>,
+    /// Whether the service's sessions were listed since this workspace was opened.
+    synced: bool,
+    /// When a key was last pressed.
+    typed_at: Option<std::time::Instant>,
     /// By name; the open one is always among them.
     workspaces: Vec<Workspace>,
     /// Workspace folders, the latest used first.
@@ -527,6 +534,8 @@ impl App {
             event_time: std::time::Instant::now(),
             escape_since: None,
             unattached: Vec::new(),
+            synced: false,
+            typed_at: None,
             workspaces: Vec::new(),
             recent: Vec::new(),
             going_to: None,
@@ -550,6 +559,7 @@ impl App {
         self.sizes.clear();
         self.sized.clear();
         self.unattached.clear();
+        self.synced = false;
         self.selection = None;
         self.drag = None;
         self.clicks = None;
@@ -742,7 +752,10 @@ impl App {
                     }
                     effects.extend(self.on_mouse_at(event, area, now));
                 }
-                other => typed.push(other),
+                other => {
+                    self.typed_at = Some(now);
+                    typed.push(other);
+                }
             }
         }
         if !typed.is_empty() {
@@ -1529,10 +1542,38 @@ impl App {
         })
     }
 
-    /// Replaces the listed-but-unattached sessions with the service's current running ones
-    /// (attached sessions are left out): new ones appear, ended ones leave, renamed ones get
-    /// their new name.
-    pub fn sync_unattached(&mut self, running: Vec<(SessionId, String)>) {
+    /// Follows the service's running sessions of this workspace: ended ones leave the list,
+    /// renamed ones get their new name, and one that was started elsewhere (in a browser, on
+    /// the command line) gets a tab. That comes to the front, unless the person is typing or
+    /// reading a window, or it was there before the workspace was opened.
+    pub fn sync_running(&mut self, running: Vec<(SessionId, String)>) -> Vec<Effect> {
+        self.sync_unattached(running);
+        let opening = !std::mem::replace(&mut self.synced, true);
+        let busy = self.typed_at.is_some_and(|at| at.elapsed() < TYPING);
+        let front = !(opening || busy || self.overlay.is_some());
+        let mut effects = Vec::new();
+        let (known, new): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unattached)
+            .into_iter()
+            .partition(|(id, _)| self.layout.is_background(id) || self.pane_of(id).is_some());
+        self.unattached = known;
+        for (session, alias) in new {
+            let active = self.layout.active_tab;
+            let first = self.layout.tabs.is_empty();
+            let name = (self.layout.tabs.len() + 1).to_string();
+            let pane = self.layout.new_tab(&name);
+            self.layout.assign(pane, session.clone());
+            if !(front || first) {
+                self.layout.active_tab = active;
+            }
+            effects.push(Effect::Attach { session, alias });
+        }
+        if !effects.is_empty() {
+            effects.push(Effect::SaveLayout);
+        }
+        effects
+    }
+
+    fn sync_unattached(&mut self, running: Vec<(SessionId, String)>) {
         for (id, alias) in &running {
             if let Some(session) = self.sessions.get_mut(id) {
                 session.alias.clone_from(alias);
@@ -1545,7 +1586,8 @@ impl App {
     }
 
     /// Lists a running session of this folder that no pane shows, without attaching to it.
-    pub fn add_unattached(&mut self, id: SessionId, alias: String) {
+    #[cfg(test)]
+    fn add_unattached(&mut self, id: SessionId, alias: String) {
         if !self.sessions.contains_key(&id) && !self.unattached.iter().any(|(o, _)| *o == id) {
             self.unattached.push((id, alias));
         }
@@ -3507,19 +3549,72 @@ mod tests {
         assert_eq!(app.session_in(app.focused_pane().unwrap()), Some(&sid('c')));
     }
 
+    fn running(list: &[(char, &str)]) -> Vec<(SessionId, String)> {
+        list.iter()
+            .map(|(id, alias)| (sid(*id), (*alias).to_owned()))
+            .collect()
+    }
+
+    /// A terminal opened from the browser, or with `weavr session start`, gets a tab of its own
+    /// and is brought to the front.
     #[test]
-    fn the_background_list_follows_the_service() {
+    fn a_session_started_elsewhere_opens_in_front_in_its_own_tab() {
         let (mut app, _, _) = split_app();
-        app.sync_unattached(vec![(sid('c'), "yeni".into()), (sid('a'), "api".into())]);
-        assert_eq!(
-            app.hidden_sessions(),
-            vec![sid('c')],
-            "attached sessions are not listed twice"
-        );
-        app.sync_unattached(vec![(sid('d'), "diger".into())]);
-        assert_eq!(
-            app.hidden_sessions(),
-            vec![sid('d')],
+        let known = [('a', "api")];
+        assert_eq!(app.sync_running(running(&known)), vec![]);
+        let now = [('a', "api"), ('c', "yeni")];
+        let effects = app.sync_running(running(&now));
+        let attach = Effect::Attach {
+            session: sid('c'),
+            alias: "yeni".into(),
+        };
+        assert_eq!(effects, vec![attach, Effect::SaveLayout]);
+        assert_eq!(app.layout.tabs.len(), 2);
+        assert_eq!(app.session_in(app.focused_pane().unwrap()), Some(&sid('c')));
+        assert!(app.hidden_sessions().is_empty());
+        assert_eq!(app.sync_running(running(&now)), vec![], "only once");
+    }
+
+    /// What is typed must not land in a terminal that has just come to the front.
+    #[test]
+    fn a_new_tab_waits_behind_while_the_person_types_or_a_window_is_open() {
+        let (mut app, _, _) = split_app();
+        app.sync_running(running(&[('a', "api")]));
+        app.on_keys(b"l", AREA);
+        app.sync_running(running(&[('a', "api"), ('c', "yeni")]));
+        assert_eq!((app.layout.tabs.len(), app.layout.active_tab), (2, 0));
+
+        let (mut app, _, _) = split_app();
+        app.sync_running(running(&[('a', "api")]));
+        app.tell("x".into());
+        app.sync_running(running(&[('a', "api"), ('c', "yeni")]));
+        assert_eq!((app.layout.tabs.len(), app.layout.active_tab), (2, 0));
+    }
+
+    /// Opening a workspace shows the tab that was open, with what was started meanwhile beside.
+    #[test]
+    fn what_was_started_while_the_interface_was_closed_has_a_tab_too() {
+        let (mut app, _, _) = split_app();
+        let effects = app.sync_running(running(&[('a', "api"), ('c', "yeni")]));
+        assert_eq!(effects.len(), 2, "{effects:?}");
+        assert_eq!((app.layout.tabs.len(), app.layout.active_tab), (2, 0));
+    }
+
+    #[test]
+    fn a_session_whose_pane_was_closed_stays_in_the_background_list() {
+        let (mut app, left, _) = split_app();
+        app.focus(left);
+        app.command(TuiCommand::ClosePane, AREA, &mut Vec::new());
+        let hidden = app.hidden_sessions();
+        assert_eq!(hidden.len(), 1);
+        // The interface was closed and opened again: only listed, not attached.
+        app.sessions.remove(&hidden[0]);
+        let effects = app.sync_running(running(&[('a', "api")]));
+        assert_eq!((effects, app.layout.tabs.len()), (vec![], 1));
+        assert_eq!(app.hidden_sessions(), hidden);
+        app.sync_running(running(&[]));
+        assert!(
+            app.hidden_sessions().is_empty(),
             "ended ones leave the list"
         );
     }

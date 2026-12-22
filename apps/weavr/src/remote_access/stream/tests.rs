@@ -338,7 +338,6 @@ async fn ac_6_a_replayed_first_message_never_counts_as_connected() {
         };
         assert_eq!(code, Some(expected));
     }
-    assert_eq!(home.marker.asked.load(Ordering::SeqCst), 0);
     assert_eq!(home.access.browsers()[0].last_used_at, used);
     assert!(service.calls().is_empty());
 }
@@ -350,34 +349,9 @@ async fn a_known_browser_is_connected_after_its_hello() {
     let mut page = join(&home, &service, known()).connect().await;
     let connected = home.access.connected();
     assert!(matches!(&connected[..], [Connected { label, .. }] if label == "Chrome"));
-    assert_eq!(home.marker.asked.load(Ordering::SeqCst), 1);
     page.say(&json!({"type": "bye"}));
     assert_eq!(page.end().await, (vec![], None), "an ordinary close");
     assert!(home.access.connected().is_empty());
-}
-
-#[tokio::test]
-async fn without_a_marker_nothing_is_sent() {
-    let home = home();
-    home.marker.off.store(true, Ordering::SeqCst);
-    let mut page = join(&home, &Arc::new(Service::default()), known());
-    let first = page.noise.write(b"");
-    page.raw(first);
-    let reply = page.frame().await.unwrap();
-    page.noise.read(&reply).unwrap();
-    page.say(&json!({"type": "hello", "id": 1, "client": "0.1.0"}));
-    let bye = vec![json!({"type": "bye", "reason": "no_sign"})];
-    assert_eq!(page.end().await, (bye, Some(CloseCode::NoSign)));
-
-    // It goes out while the browser is connected: nothing more is done.
-    home.marker.off.store(false, Ordering::SeqCst);
-    let mut page = join(&home, &Arc::new(Service::default()), known())
-        .connect()
-        .await;
-    home.marker.off.store(true, Ordering::SeqCst);
-    let (said, code) = page.end().await;
-    assert_eq!(said.last().unwrap()["reason"], "no_sign");
-    assert_eq!(code, Some(CloseCode::NoSign));
 }
 
 #[tokio::test]
@@ -477,7 +451,6 @@ async fn a_first_record_that_is_no_hello_ends_the_stream() {
             (vec![], Some(CloseCode::Invalid)),
             "{odd}"
         );
-        assert_eq!(home.marker.asked.load(Ordering::SeqCst), 0);
     }
 }
 
@@ -1082,7 +1055,6 @@ async fn a_browser_that_goes_silent_is_not_waited_for() {
         assert!(took >= limits.hello_wait, "{took:?}");
         assert!(took < Duration::from_secs(5), "{took:?}");
         assert!(home.access.connected().is_empty());
-        assert_eq!(home.marker.asked.load(Ordering::SeqCst), 0);
         let all: Vec<_> = (0..4).map(|_| home.access.admit(&call()).ok()).collect();
         assert!(all.iter().all(Option::is_some), "its place is free again");
     }

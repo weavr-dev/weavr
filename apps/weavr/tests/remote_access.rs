@@ -181,10 +181,9 @@ fn computer(server: &str, on: bool) -> TestHome {
     home
 }
 
-/// The whole way from the relay's call to the computer's answer. Nothing shows the marker, so
-/// the browser gets no further than being told that (AC-10).
+/// The whole way from the relay's call to the computer's answer.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_called_computer_joins_and_without_a_marker_shows_nothing() {
+async fn a_called_computer_joins_and_answers_the_paired_browser() {
     let mut relay = Relay::start().await;
     let home = computer(&relay.server, true);
     let (hello, mut link) = relay.link().await;
@@ -202,15 +201,7 @@ async fn a_called_computer_joins_and_without_a_marker_shows_nothing() {
     assert_eq!(stream.subprotocol.as_deref(), Some(SUBPROTOCOL));
 
     let mut page = Page::open(stream).await;
-    assert_eq!(
-        page.next().await,
-        json!({"type": "bye", "reason": "no_sign"})
-    );
-    let closed = tokio::time::timeout(SOON, page.socket.next()).await;
-    let Ok(Some(Ok(Message::Close(Some(frame))))) = closed else {
-        panic!("closed with a code");
-    };
-    assert_eq!(u16::from(frame.code), 4005);
+    assert_eq!(page.next().await["type"], "welcome");
     assert!(relay.joined.try_recv().is_err(), "one call, one stream");
     assert_eq!(relay.refused.load(Ordering::SeqCst), 1, "not tried again");
     let log = std::fs::read_to_string(home.path().join("daemon.log")).unwrap_or_default();
@@ -336,7 +327,6 @@ async fn off_names_the_terminals_the_browser_typed_in() {
     let mut relay = Relay::start().await;
     let home = computer(&relay.server, true);
     let (_, mut link) = relay.link().await;
-    let _surface = Surface::new(&home).await;
     let said = ok(&home, &["remote", "off"]);
     assert!(!said.contains("compromised"), "nobody was here: {said}");
     ok(&home, &["remote", "on"]);
@@ -373,7 +363,6 @@ async fn forget_names_the_running_terminals_of_a_browser_that_left() {
     let mut relay = Relay::start().await;
     let home = computer(&relay.server, true);
     let (_, mut link) = relay.link().await;
-    let _surface = Surface::new(&home).await;
     let running = home.start_shell("derleme", None);
     let ended = home.start_shell("bitti", None);
     for (number, session) in [(1, &running), (2, &ended)] {
@@ -427,141 +416,22 @@ async fn an_open_interface_rings_once_when_a_browser_comes() {
     assert!(view.wait_exit(SOON).is_some());
 }
 
-/// Says that it shows the marker, as an open interface does, until it is dropped.
-struct Surface(tokio::task::JoinHandle<()>);
-
-impl Surface {
-    async fn new(home: &TestHome) -> Surface {
-        let paths = weavr_cli::paths::StatePaths::at(home.path());
-        let mut conn = weavr_cli::ipc::connect(&paths).await.unwrap();
-        Surface(tokio::spawn(async move {
-            loop {
-                let request = weavr_cli::ipc::Request::RemoteStatus {
-                    shows_sign: true,
-                    window: false,
-                };
-                let reply = conn.call(request).await.unwrap();
-                assert!(matches!(reply, weavr_cli::ipc::Response::Remote(_)));
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-        }))
-    }
-}
-
-impl Drop for Surface {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-/// AC-10, D-5: a browser is let in while a surface shows it, and goes when none does.
+/// A browser needs nothing open on the computer: no window, no interface.
 #[tokio::test(flavor = "multi_thread")]
-async fn ac_10_a_browser_stays_only_while_a_surface_shows_the_marker() {
+async fn a_browser_stays_connected_with_nothing_open_here() {
     let mut relay = Relay::start().await;
     let home = computer(&relay.server, true);
     let (_, mut link) = relay.link().await;
-    let surface = Surface::new(&home).await;
     let mut page = browser(&mut relay, &mut link, 1).await;
     assert_eq!(page.next().await["type"], "welcome");
     page.until("state").await;
-    let connected = json(&home, &["remote", "--json"])["connected"].clone();
-    assert_eq!(connected[0]["label"], "Chrome");
-    let start = std::time::Instant::now();
-    drop(surface);
-    loop {
-        let message = page.next().await;
-        if message["type"] == "bye" {
-            assert_eq!(message["reason"], "no_sign");
-            break;
-        }
-    }
-    let took = start.elapsed().as_secs_f32();
-    assert!((3.0..9.0).contains(&took), "{took} s");
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let status = json(&home, &["remote", "--json"]);
+    assert_eq!(status["connected"][0]["label"], "Chrome");
+    assert_eq!(status["on"], true);
 }
 
-/// OQ-19: what runs in a session is no surface, whatever it says. It cannot call the marker's
-/// window either.
-#[tokio::test(flavor = "multi_thread")]
-async fn ac_10_a_program_in_a_session_cannot_stand_for_the_marker() {
-    let mut relay = Relay::start().await;
-    let home = computer(&relay.server, true);
-    let (_, mut link) = relay.link().await;
-    let exe = env!("CARGO_BIN_EXE_weavr");
-    let again = format!("for /l %i in (1,1,50) do @{exe} remote sign");
-    let start = [
-        "session", "start", "--json", "--", "cmd.exe", "/d", "/c", &again,
-    ];
-    json(&home, &start);
-    let asked = || {
-        let log = std::fs::read_to_string(home.path().join("daemon.log"));
-        log.unwrap_or_default().contains("refused_from_session")
-    };
-    assert!(wait_until(SOON, asked), "the window was tried");
-    for number in 1..=3 {
-        let mut page = browser(&mut relay, &mut link, number).await;
-        assert_eq!(
-            page.next().await,
-            json!({"type": "bye", "reason": "no_sign"})
-        );
-    }
-}
-
-/// §3.1 items 4 to 7: the window shows who is connected, and its key cuts.
-#[tokio::test(flavor = "multi_thread")]
-async fn ac_10_the_window_shows_the_browser_and_its_key_cuts() {
-    let mut relay = Relay::start().await;
-    let home = computer(&relay.server, true);
-    let (_, mut link) = relay.link().await;
-    let session = home.start_shell("derleme", None);
-    let window = screen::run_in_terminal(&home, home.path(), &["remote", "sign"], &[]);
-    let (mut output, mut seen) = (window.subscribe(), Vec::new());
-    let shows = |text: &str| {
-        let words = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let seen = wait_until(SOON, || words(window.screen_text()).contains(text));
-        assert!(seen, "{text}:\n{}", window.screen_text());
-    };
-    shows("No browser is connected");
-    assert_eq!(bells(&mut output, &mut seen), 1, "it rings when it opens");
-    let mut page = browser(&mut relay, &mut link, 1).await;
-    assert_eq!(page.next().await["type"], "welcome");
-    shows("● Browser connected Chrome · for less than a minute");
-    page.types(&session).await;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
-    window.write_input(b"k").unwrap();
-    shows("may still be running. To stop it, end these terminals: derleme");
-    loop {
-        let message = page.next().await;
-        if message["type"] == "bye" {
-            assert_eq!(message["reason"], "ended_by_owner");
-            break;
-        }
-    }
-    assert_eq!(json(&home, &["remote", "--json"])["on"], false);
-    // Turned on again, the window leaves: closing it later must not turn that off.
-    ok(&home, &["remote", "on"]);
-    let ended = window.wait_exit(SOON);
-    let planned = weavr_session::ProcessStatus::Exited { code: Some(0) };
-    assert_eq!(ended, Some(planned));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_window_leaves_when_an_interface_opens() {
-    let relay = Relay::start().await;
-    let home = computer(&relay.server, true);
-    let window = screen::run_in_terminal(&home, home.path(), &["remote", "sign"], &[]);
-    let shown = || window.screen_text().contains("No browser is connected");
-    assert!(wait_until(SOON, shown), "{}", window.screen_text());
-    let _surface = Surface::new(&home).await;
-    let planned = weavr_session::ProcessStatus::Exited { code: Some(0) };
-    assert_eq!(window.wait_exit(SOON), Some(planned));
-    assert_eq!(
-        json(&home, &["remote", "--json"])["on"],
-        true,
-        "nothing cut"
-    );
-}
-
-/// The interface itself: it counts as the marker, shows it, and its key cuts.
+/// An open interface shows who is connected, and its key cuts.
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_10_the_open_interface_shows_the_browser_and_its_key_cuts() {
     let mut relay = Relay::start().await;

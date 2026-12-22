@@ -3,9 +3,7 @@
 //! [`weavr_policy::decide_own`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::future::Future;
 use std::io;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -26,16 +24,6 @@ use crate::sizes::SizeHub;
 /// The time [`RemoteLimits::handshakes_per_minute`] is about, and how long a browser may be away
 /// before it counts as a new arrival.
 const MINUTE: Duration = Duration::from_secs(60);
-
-/// The marker on this computer that a browser is connected (`remote-1` §3.1).
-pub trait Sign: Send + Sync {
-    /// Whether it is on the screen now.
-    fn shown(&self) -> bool;
-    /// Brings it there; `false` if that is not possible here.
-    fn ensure(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
-    /// Called now and then while a browser is connected: keeps it there where that is possible.
-    fn keep(&self) {}
-}
 
 /// Whether `id` has the shape of a stream's id. It comes from the relay, and becomes part of an
 /// address and of the log.
@@ -91,7 +79,6 @@ pub struct RemoteAccess {
     paths: StatePaths,
     limits: RemoteLimits,
     sizes: Arc<SizeHub>,
-    sign: Arc<dyn Sign>,
     inner: Mutex<Inner>,
     /// Has another owner for every thread that types for a browser.
     typists: Arc<()>,
@@ -197,12 +184,7 @@ fn forgotten(result: io::Result<()>) {
 }
 
 impl RemoteAccess {
-    pub fn new(
-        paths: StatePaths,
-        limits: RemoteLimits,
-        sizes: Arc<SizeHub>,
-        sign: Arc<dyn Sign>,
-    ) -> Arc<RemoteAccess> {
+    pub fn new(paths: StatePaths, limits: RemoteLimits, sizes: Arc<SizeHub>) -> Arc<RemoteAccess> {
         let account = account::load(&paths);
         let owner = account.as_ref().map(Owner::of);
         let mut store = Store::load(&paths, owner, now_ms());
@@ -214,7 +196,6 @@ impl RemoteAccess {
             paths,
             limits,
             sizes,
-            sign,
             typists: Arc::default(),
             keys: Mutex::default(),
             inner: Mutex::new(Inner {
@@ -455,7 +436,6 @@ impl RemoteAccess {
 
     /// The decision for one request or keystroke of a stream (`Policy.decide_own`).
     fn allowed(&self, stream: u64, capability: Capability) -> Decision {
-        let sign_shown = self.sign.shown();
         let inner = self.inner();
         let open = inner.streams.get(&stream);
         let browser = open.and_then(|s| s.browser.as_ref());
@@ -467,7 +447,6 @@ impl RemoteAccess {
             local: Some(OwnLocal {
                 remote_on: inner.store.is_on() && open.is_some_and(Open::lives),
                 paired: browser.is_some_and(|b| inner.store.find(&b.key).is_some()),
-                sign_shown,
             }),
             capability,
         })
@@ -610,14 +589,6 @@ impl Ticket {
         true
     }
 
-    pub async fn ensure_sign(&self) -> bool {
-        self.gate.access.sign.ensure().await
-    }
-
-    pub fn keep_sign(&self) {
-        self.gate.access.sign.keep();
-    }
-
     /// The browser types in this session from now on.
     pub fn types_in(&self, session: &str) {
         let mut inner = self.access().inner();
@@ -646,8 +617,6 @@ impl Drop for Ticket {
 #[cfg(test)]
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
     use weavr_policy::Reason;
 
     use super::super::testing::ACCOUNT;
@@ -666,27 +635,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// A marker the test switches, and how often it was asked for.
-    #[derive(Default)]
-    pub struct Marker {
-        pub off: AtomicBool,
-        pub asked: AtomicUsize,
-    }
-
-    impl Sign for Marker {
-        fn shown(&self) -> bool {
-            !self.off.load(Ordering::SeqCst)
-        }
-        fn ensure(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-            self.asked.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async { self.shown() })
-        }
-    }
-
     pub struct Home {
         pub _dir: tempfile::TempDir,
         pub paths: StatePaths,
-        pub marker: Arc<Marker>,
         pub access: Arc<RemoteAccess>,
     }
 
@@ -695,14 +646,12 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = StatePaths::at(&dir.path().join("weavr"));
         account::save(&paths, &account()).unwrap();
-        let marker = Arc::new(Marker::default());
         let sizes = Arc::new(SizeHub::default());
-        let access = RemoteAccess::new(paths.clone(), limits, sizes, Arc::clone(&marker) as _);
+        let access = RemoteAccess::new(paths.clone(), limits, sizes);
         access.set_on(true).unwrap();
         Home {
             _dir: dir,
             paths,
-            marker,
             access,
         }
     }
@@ -715,12 +664,6 @@ pub(crate) mod tests {
     }
 
     impl Home {
-        /// A browser that is there.
-        pub fn connected(&self) -> Ticket {
-            self.paired([1; 32]);
-            self.stream([1; 32])
-        }
-
         fn paired(&self, key: [u8; 32]) -> Browser {
             let mut inner = self.access.inner();
             inner.store.add(key, "Chrome", now_ms()).unwrap()
@@ -773,9 +716,6 @@ pub(crate) mod tests {
         );
         let question = ticket.gate().allowed(Capability::Ask);
         assert_eq!(denied(question), Reason::CapabilityUnavailable);
-        h.marker.off.store(true, Ordering::SeqCst);
-        assert_eq!(denied(ask(&ticket)), Reason::NoSign);
-        h.marker.off.store(false, Ordering::SeqCst);
         let gate = ticket.gate();
         drop(ticket);
         assert!(!gate.allows(Capability::Control), "the stream is over");
@@ -982,8 +922,7 @@ pub(crate) mod tests {
             let left = std::fs::read(&file).unwrap();
             let started = || {
                 let sizes = Arc::new(SizeHub::default());
-                let marker = Arc::new(Marker::default());
-                RemoteAccess::new(h.paths.clone(), RemoteLimits::default(), sizes, marker)
+                RemoteAccess::new(h.paths.clone(), RemoteLimits::default(), sizes)
             };
             // Another process logs out and in again; the service has not heard of it and
             // stops before it does.

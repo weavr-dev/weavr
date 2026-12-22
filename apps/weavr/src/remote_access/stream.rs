@@ -348,13 +348,6 @@ async fn talk<F: Frames>(
     local: &Arc<dyn Local>,
     hello: u32,
 ) -> End {
-    let shown = tokio::select! {
-        shown = ticket.ensure_sign() => shown,
-        end = cut_off(&mut wire.cut) => return end,
-    };
-    if !shown {
-        return End::Bye(ByeReason::NoSign);
-    }
     let (events, mut happens) = mpsc::channel(QUEUE);
     let (ops, waiting) = mpsc::channel(MAX_WAITING);
     let mut tasks = JoinSet::new();
@@ -402,7 +395,6 @@ async fn talk<F: Frames>(
                 None => Ok(()),
             },
             _ = look.tick() => {
-                ticket.keep_sign();
                 talk.may(Capability::View)
             }
         };
@@ -490,7 +482,6 @@ impl<F: Frames> Talk<'_, F> {
             Decision::Deny { reason, .. } => Err(End::Bye(match reason {
                 Reason::RemoteOff => ByeReason::EndedByOwner,
                 Reason::NotPaired => ByeReason::NotPaired,
-                Reason::NoSign => ByeReason::NoSign,
                 _ => ByeReason::Internal,
             })),
         }

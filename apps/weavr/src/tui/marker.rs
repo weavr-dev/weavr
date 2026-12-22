@@ -1,5 +1,4 @@
-//! The row that says a browser is connected (`remote-1` §3.1, §4.2), as the interface and the
-//! window of `weavr remote sign` draw it.
+//! The row that says a browser is connected (`remote-1` §3.1, §4.2), as the interface draws it.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;

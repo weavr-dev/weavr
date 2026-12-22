@@ -382,7 +382,6 @@ pub enum Reason {
     /// Reaching one's own computer (`remote-1` §3.6): only that computer knows these.
     RemoteOff,
     NotPaired,
-    NoSign,
 }
 
 impl Reason {
@@ -399,7 +398,6 @@ impl Reason {
             Reason::LimitExceeded => "limit_exceeded",
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
-            Reason::NoSign => "no_sign",
         }
     }
 
@@ -413,7 +411,6 @@ impl Reason {
             // Said only to the computer's own account, which has to know what to do there.
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
-            Reason::NoSign => "no_sign",
             Reason::NotMember
             | Reason::TeamPolicyDenied
             | Reason::NoGrant
@@ -509,8 +506,6 @@ pub struct OwnRequest {
 pub struct OwnLocal {
     pub remote_on: bool,
     pub paired: bool,
-    /// The computer shows that a browser is connected.
-    pub sign_shown: bool,
 }
 
 /// `Policy.decide_own`: the relay asks when a stream opens and while it is open, the computer
@@ -532,9 +527,6 @@ pub fn decide_own(r: &OwnRequest) -> Decision {
         }
         if !local.paired {
             return deny(Reason::NotPaired, Checkpoint::K4);
-        }
-        if !local.sign_shown {
-            return deny(Reason::NoSign, Checkpoint::K4);
         }
     }
     Decision::Allow {

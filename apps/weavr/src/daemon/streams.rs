@@ -15,49 +15,14 @@ use super::{DaemonHandler, to_relay};
 use crate::account::{self, Account};
 use crate::ipc::{RemoteCut, RemoteStatus, Response};
 use crate::link;
-use crate::paths::StatePaths;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::Local;
-use crate::remote_access::sign::Signs;
 use crate::remote_access::state;
 use crate::remote_access::stream::{self, Frames};
 
 /// How long what browsers are shown may be passed on again: all of them ask once a second.
 const LISTED: Duration = Duration::from_millis(900);
-
-/// Set where no window may open, as in tests: without an interface no browser is let in then.
-const NO_WINDOW: &str = "WEAVR_NO_SIGN_WINDOW";
-
-/// The surfaces that can show the marker, with `weavr remote sign` in a new console as the
-/// window.
-pub(super) fn signs(paths: &StatePaths) -> Arc<Signs> {
-    let root = paths.root.clone();
-    Signs::new(Box::new(move || {
-        if cfg!(test) || std::env::var_os(NO_WINDOW).is_some() {
-            return Err(std::io::ErrorKind::Unsupported.into());
-        }
-        sign_window(&root)
-    }))
-}
-
-#[cfg(windows)]
-fn sign_window(root: &std::path::Path) -> std::io::Result<std::process::Child> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    std::process::Command::new(std::env::current_exe()?)
-        .args(["remote", "sign"])
-        .current_dir(root)
-        .env("WEAVR_HOME", root)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-}
-
-/// Other systems have no window of their own for it (`remote-1` D-5).
-#[cfg(not(windows))]
-fn sign_window(_root: &std::path::Path) -> std::io::Result<std::process::Child> {
-    Err(std::io::ErrorKind::Unsupported.into())
-}
 
 impl DaemonHandler {
     /// The relay calls this computer to a stream (`remote-1` §3.9). Runs on the link's own
@@ -107,20 +72,8 @@ impl DaemonHandler {
         self.remote.drop_key(left, account::delete_remote_key);
     }
 
-    /// The status for a surface that shows the marker; its caller was checked.
-    pub(super) fn remote_shown(&self, window: bool) -> Response {
-        let interface = self.signs.seen(window);
-        self.remote.drop_ended(|id| self.running(id).is_ok());
-        match self.remote_status() {
-            Response::Remote(mut status) => {
-                status.interface = interface;
-                Response::Remote(status)
-            }
-            other => other,
-        }
-    }
-
     pub(super) fn remote_status(&self) -> Response {
+        self.remote.drop_ended(|id| self.running(id).is_ok());
         let (offer, pairing) = self.remote.pairing();
         Response::Remote(Box::new(RemoteStatus {
             on: self.remote.is_on(),
@@ -128,7 +81,6 @@ impl DaemonHandler {
             browsers: self.remote.browsers().into_iter().map(Into::into).collect(),
             offer,
             pairing,
-            interface: false,
             last_arrival: self.remote.last_arrival(),
         }))
     }
@@ -338,7 +290,6 @@ mod tests {
     use weavr_session::{RandomIds, SessionRegistry, Store, SystemClock};
 
     use super::*;
-    use crate::remote_access::access::Sign;
 
     const SIZE: TermSize = TermSize { cols: 80, rows: 24 };
 
@@ -379,7 +330,7 @@ mod tests {
     /// The service's own handler, without an account and without a socket.
     fn service() -> Service {
         let dir = tempfile::tempdir().unwrap();
-        let paths = StatePaths::at(dir.path());
+        let paths = crate::paths::StatePaths::at(dir.path());
         paths.ensure_root().unwrap();
         let runtime = tokio::runtime::Handle::current();
         let link = crate::link::Link::start(paths.clone(), runtime.clone());
@@ -466,24 +417,15 @@ mod tests {
         assert!(matches!(asked(), Response::Json { .. }), "{:?}", asked());
     }
 
-    /// OQ-19: whatever way it asks, a program in a session gets no more access and does not
-    /// count as the marker; it may take access away.
+    /// OQ-19: whatever way it asks, a program in a session gets no more access;
+    /// it may take access away.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_4_a_session_can_only_narrow_remote_access() {
         use crate::ipc::{Caller, Handler, Request};
         let service = service();
         let id = service.shell("ajan");
         let pid = Local::process(&*service.handler, &id).unwrap().pid();
-        let shown = |window| Request::RemoteStatus {
-            shows_sign: true,
-            window,
-        };
-        let more = [
-            shown(false),
-            shown(true),
-            Request::RemoteSet { on: true },
-            Request::RemotePair,
-        ];
+        let more = [Request::RemoteSet { on: true }, Request::RemotePair];
         for request in more {
             let refused = |caller| service.handler.handle_from(request.clone(), caller);
             assert_eq!(refused(Caller { pid }), error("refused_from_session"));
@@ -491,7 +433,6 @@ mod tests {
             let unchecked = service.handler.handle(request.clone());
             assert_eq!(unchecked, error("caller_unverified"));
         }
-        assert!(!Sign::shown(&*service.handler.signs));
         let less = |request| service.handler.handle_from(request, Caller { pid });
         let off = less(Request::RemoteSet { on: false });
         assert!(matches!(
@@ -500,17 +441,11 @@ mod tests {
         ));
         let browser = "rbr_1".to_owned();
         assert_eq!(less(Request::RemoteForget { browser }), Response::NotFound);
-        // Looking is free, and is never taken for showing, whatever else it says.
-        for window in [false, true] {
-            let look = Request::RemoteStatus {
-                shows_sign: false,
-                window,
-            };
-            assert!(matches!(less(look.clone()), Response::Remote(_)));
-            let unknown = service.handler.handle_from(look, Caller { pid: None });
-            assert!(matches!(unknown, Response::Remote(_)));
-        }
-        assert!(!Sign::shown(&*service.handler.signs));
+        // Looking is free.
+        let look = Request::RemoteStatus {};
+        assert!(matches!(less(look.clone()), Response::Remote(_)));
+        let unknown = service.handler.handle_from(look, Caller { pid: None });
+        assert!(matches!(unknown, Response::Remote(_)));
     }
 
     /// One size per terminal, whether it is shown here or in a browser (AC-12).

@@ -313,7 +313,7 @@ fn a_closed_pane_can_be_brought_back_from_the_sidebar() {
 }
 
 #[test]
-fn sessions_started_elsewhere_in_the_folder_are_listed_as_background() {
+fn sessions_started_elsewhere_in_the_folder_have_a_tab() {
     let home = TestHome::new();
     let work = home.path().join("disari");
     std::fs::create_dir_all(&work).unwrap();
@@ -339,10 +339,9 @@ fn sessions_started_elsewhere_in_the_folder_are_listed_as_background() {
 
     let view = open_in_terminal(&home, &work);
     let screen = || view.screen_text();
-    assert!(wait_until(Duration::from_secs(20), || screen().contains("1 running")));
     assert!(
-        wait_until(Duration::from_secs(10), || screen().contains("Background:")
-            && screen().contains("cli-oturumu")),
+        wait_until(Duration::from_secs(20), || screen().contains("2 running")
+            && screen().contains("2 cli-oturumu")),
         "{}",
         screen()
     );
@@ -351,15 +350,7 @@ fn sessions_started_elsewhere_in_the_folder_are_listed_as_background() {
         "only this folder's sessions:\n{}",
         screen()
     );
-    // The session is on the row under the heading.
-    let (_, heading) = find(&screen(), "Background:").unwrap();
-    view.write_input(&click_at(4, heading + 1)).unwrap();
-    assert!(
-        wait_until(Duration::from_secs(15), || screen().contains("2 running")
-            && screen().contains(" cli-oturumu ")),
-        "the session opens in a pane:\n{}",
-        screen()
-    );
+    assert!(!screen().contains("Background:"), "{}", screen());
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
@@ -438,7 +429,7 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
 }
 
 #[test]
-fn a_session_started_while_the_interface_is_open_appears_in_the_background_list() {
+fn a_session_started_while_the_interface_is_open_comes_to_the_front() {
     let home = TestHome::new();
     let work = home.path().join("canli");
     std::fs::create_dir_all(&work).unwrap();
@@ -459,7 +450,8 @@ fn a_session_started_while_the_interface_is_open_appears_in_the_background_list(
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        wait_until(Duration::from_secs(10), || screen().contains("sonradan")),
+        wait_until(Duration::from_secs(10), || screen().contains("2 running")
+            && screen().contains("┏ sonradan")),
         "{}",
         screen()
     );

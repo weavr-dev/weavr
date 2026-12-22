@@ -20,7 +20,6 @@ use crate::ipc::{self, Caller, Handler, Request, Response, SessionView, ShareWha
 use crate::paths::StatePaths;
 use crate::remote_access::RemoteLimits;
 use crate::remote_access::access::RemoteAccess;
-use crate::remote_access::sign::Signs;
 use crate::sizes::SizeHub;
 
 /// Runs the service until `weavr daemon stop`. Returns at once if another instance holds the lock (K-2).
@@ -178,7 +177,6 @@ struct DaemonHandler {
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
     remote: Arc<RemoteAccess>,
-    signs: Arc<Signs>,
     /// What browsers were last shown, and when it was put together.
     listed: Mutex<Option<(std::time::Instant, StateBody)>>,
     /// For relay calls made from request handlers (they run on blocking threads).
@@ -200,14 +198,7 @@ impl DaemonHandler {
             registry.clone(),
         ));
         let sizes = Arc::new(SizeHub::default());
-        let signs = streams::signs(paths);
-        let remote = RemoteAccess::new(
-            paths.clone(),
-            RemoteLimits::default(),
-            Arc::clone(&sizes),
-            Arc::clone(&signs) as _,
-        );
-        signs.cut_when_closed(&remote);
+        let remote = RemoteAccess::new(paths.clone(), RemoteLimits::default(), Arc::clone(&sizes));
         Arc::new_cyclic(|me| DaemonHandler {
             registry,
             shutdown,
@@ -220,7 +211,6 @@ impl DaemonHandler {
             told: Mutex::default(),
             sizes,
             remote,
-            signs,
             listed: Mutex::default(),
             runtime,
         })
@@ -816,17 +806,11 @@ impl Handler for DaemonHandler {
             | Request::InboxDecline { .. }
             | Request::InboxRelease { .. }
             | Request::InboxDiscard { .. }
-            | Request::RemoteStatus {
-                shows_sign: true, ..
-            }
             | Request::RemoteSet { on: true }
             | Request::RemotePair => {
                 if let Err(code) = crate::grants::person_check(caller, &self.session_pids()) {
                     tracing::warn!(code, "a person's request refused: not from a person");
                     return Response::Error { code: code.into() };
-                }
-                if let Request::RemoteStatus { window, .. } = request {
-                    return self.remote_shown(window);
                 }
                 self.person_request(request)
             }
@@ -885,16 +869,11 @@ impl Handler for DaemonHandler {
             | Request::InboxDecline { .. }
             | Request::InboxRelease { .. }
             | Request::InboxDiscard { .. }
-            | Request::RemoteStatus {
-                shows_sign: true, ..
-            }
             | Request::RemoteSet { on: true }
             | Request::RemotePair => Response::Error {
                 code: "caller_unverified".into(),
             },
-            Request::RemoteStatus {
-                shows_sign: false, ..
-            } => self.remote_status(),
+            Request::RemoteStatus {} => self.remote_status(),
             Request::RemoteSet { on: false } => self.remote_set(false),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             // Refused in `handle_from` when it may not.
@@ -972,7 +951,7 @@ impl Handler for DaemonHandler {
                         let sessions = self.sessions_in(&layout);
                         Response::Workspace {
                             path,
-                            layout,
+                            layout: Box::new(layout),
                             sessions,
                         }
                     }

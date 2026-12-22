@@ -41,7 +41,7 @@ async fn open(conn: &mut Connection, path: &std::path::Path) -> (Layout, Vec<Str
     {
         Response::Workspace {
             layout, sessions, ..
-        } => (layout, sessions.into_iter().map(|s| s.id).collect()),
+        } => (*layout, sessions.into_iter().map(|s| s.id).collect()),
         other => panic!("{other:?}"),
     }
 }

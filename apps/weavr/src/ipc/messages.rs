@@ -167,15 +167,9 @@ pub enum Request {
     InboxDiscard {
         request_id: String,
     },
-    /// Who may reach this computer from a browser (`remote-1`). With `shows_sign` the caller
-    /// says that it shows its person whatever browser the reply names as connected; that, a
-    /// new code and turning remote access on are a person's (OQ-19), the rest is not.
-    RemoteStatus {
-        shows_sign: bool,
-        /// Asked by the window that shows it while no interface does (`weavr remote sign`).
-        #[serde(default)]
-        window: bool,
-    },
+    /// Who may reach this computer from a browser (`remote-1`), and who does now. A new code
+    /// and turning remote access on are a person's (OQ-19), the rest is not.
+    RemoteStatus {},
     RemoteSet {
         on: bool,
     },
@@ -246,7 +240,7 @@ pub enum Response {
     Stopped,
     Workspace {
         path: PathBuf,
-        layout: Layout,
+        layout: Box<Layout>,
         sessions: Vec<SessionView>,
     },
     Workspaces {
@@ -305,9 +299,6 @@ pub struct RemoteStatus {
     /// The number of the last code, and what came of it.
     pub offer: u64,
     pub pairing: PairState,
-    /// An interface shows the marker, so the window that would is not needed.
-    #[serde(default)]
-    pub interface: bool,
     /// Another number than before says that a browser came, 0 that none did yet: the surfaces
     /// ring then.
     #[serde(default)]

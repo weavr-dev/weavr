@@ -21,7 +21,6 @@ pub mod watch;
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ratatui::Terminal;
@@ -104,7 +103,7 @@ pub(crate) async fn run(
         return Ok(());
     }
 
-    let mut app = App::new(path, layout, lost);
+    let mut app = App::new(path, *layout, lost);
     app.speak(m.clone());
     app.settings = Settings::load(paths);
     app.theme = Theme::named(app.settings.theme.as_deref().unwrap_or_default());
@@ -123,19 +122,14 @@ pub(crate) async fn run(
         asking_shares: false,
     };
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
-    let drawn = Drawn::default();
-    let marker = tokio::spawn(watch_browsers(
-        paths.clone(),
-        service.reports.clone(),
-        Arc::clone(&drawn),
-    ));
+    let marker = tokio::spawn(watch_browsers(paths.clone(), service.reports.clone()));
     service.attach_all(&mut app, &sessions).await;
     service.refresh(&mut app).await;
     let result = {
         let _raw = RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
         mouse(MOUSE_ON);
-        let result = event_loop(&mut app, &mut service, events, reports, &drawn).await;
+        let result = event_loop(&mut app, &mut service, events, reports).await;
         mouse(MOUSE_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
@@ -205,58 +199,32 @@ async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>)
     }
 }
 
-/// When the interface last drew itself with room for the marker.
-type Drawn = Arc<Mutex<Option<std::time::Instant>>>;
-
-/// How often the interface asks who is connected (`remote-1` §3.1); that also tells the service
-/// that the marker is shown here.
-const MARKER_POLL: Duration = Duration::from_secs(1);
-
-/// An interface that has not drawn for this long shows nobody anything.
-const DRAWN_WITHIN: Duration = Duration::from_secs(2);
+/// How often the interface asks who is connected (`remote-1` §3.1).
+const BROWSERS_POLL: Duration = Duration::from_secs(1);
 
 /// Asks the service who is connected, on a connection of its own: nothing else may hold it up.
-async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report>, drawn: Drawn) {
+async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report>) {
     let mut open = None;
-    // Inside a session this interface can say who is connected, but does not count as marker.
-    let mut counts = true;
     loop {
         if open.is_none() {
             open = ipc::connect(&paths).await.ok();
         }
-        let mut wait = MARKER_POLL;
         let mut said = None;
         if let Some(conn) = &mut open {
-            let last = *drawn.lock().unwrap_or_else(PoisonError::into_inner);
-            if last.is_none() {
-                // Not drawn yet, so this does not count: soon again.
-                wait = Duration::from_millis(100);
-            }
-            let shows_sign = counts && last.is_some_and(|at| at.elapsed() < DRAWN_WITHIN);
-            match conn
-                .call(Request::RemoteStatus {
-                    shows_sign,
-                    window: false,
-                })
-                .await
-            {
+            match conn.call(Request::RemoteStatus {}).await {
                 Ok(Response::Remote(status)) => said = Some(*status),
                 Ok(Response::Error { code }) if code == "invalid_request" => {
                     let _ = reports.send(Report::NoBrowsers);
                     return;
                 }
-                Ok(Response::Error { .. }) if shows_sign => {
-                    counts = false;
-                    wait = Duration::ZERO;
-                }
                 Ok(_) => {}
                 Err(_) => open = None,
             }
         }
-        if wait > Duration::ZERO && reports.send(Report::Browsers(said)).is_err() {
+        if reports.send(Report::Browsers(said)).is_err() {
             return;
         }
-        tokio::time::sleep(wait).await;
+        tokio::time::sleep(BROWSERS_POLL).await;
     }
 }
 
@@ -311,7 +279,6 @@ async fn event_loop(
     service: &mut Service<'_>,
     mut events: mpsc::Receiver<(SessionId, Option<AttachEvent>)>,
     mut reports: mpsc::UnboundedReceiver<Report>,
-    drawn: &Drawn,
 ) -> std::io::Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     terminal.clear()?;
@@ -338,8 +305,6 @@ async fn event_loop(
             return Ok(());
         }
         terminal.draw(|frame| view::render(app, frame))?;
-        *drawn.lock().unwrap_or_else(PoisonError::into_inner) =
-            app.can_show_marker(area).then(std::time::Instant::now);
         let effects = tokio::select! {
             event = events.recv() => {
                 match event {
@@ -555,10 +520,7 @@ impl Service<'_> {
                     Ok(done) => Ok(done),
                     Err(e) => return Err(failed(e.to_string())),
                 };
-                let request = Request::RemoteStatus {
-                    shows_sign: false,
-                    window: false,
-                };
+                let request = Request::RemoteStatus {};
                 let status = match conn.call(request).await {
                     Ok(Response::Remote(status)) => Some(*status),
                     _ => None,
@@ -892,6 +854,16 @@ impl Service<'_> {
         }
     }
 
+    /// Opens a view on `session` at the size of the pane that shows it.
+    async fn attach(&mut self, app: &mut App, session: &SessionId, alias: &str) {
+        let (cols, rows) = terminal::size();
+        let size = app
+            .view_size(session, Rect::new(0, 0, cols, rows))
+            .unwrap_or((cols, rows));
+        self.open_view(app, (&session.to_string(), alias), size)
+            .await;
+    }
+
     /// Leaves the open workspace without saving it and shows the one at `path`.
     async fn show(&mut self, app: &mut App, path: PathBuf) -> std::io::Result<()> {
         let (cols, rows) = terminal::size();
@@ -909,15 +881,15 @@ impl Service<'_> {
             // Waited for, so nothing of the old view arrives after the new one opens.
             let _ = view.reader.await;
         }
-        app.switch(path, layout);
+        app.switch(path, *layout);
         self.attach_all(app, &sessions).await;
         self.refresh(app).await;
         // Makes it the most recent one, which a plain `weavr` opens (W-1).
         self.save(app).await
     }
 
-    /// Brings the lists up to date: workspaces, sessions started or ended elsewhere (listed as
-    /// background, so nothing running is out of sight) and the inbox.
+    /// Brings the lists up to date: workspaces, sessions started or ended elsewhere and the
+    /// inbox. A session started elsewhere is attached to the tab it was given.
     async fn refresh(&mut self, app: &mut App) {
         let mut counts: HashMap<String, usize> = HashMap::new();
         let mut places = Vec::new();
@@ -943,7 +915,13 @@ impl Service<'_> {
             }
             let now = crate::output::iso8601_utc(crate::conversation::now_ms());
             app.shares = Shares::new(&crate::grants::local_copy(self.paths), &places, &now);
-            app.sync_unattached(running);
+            for effect in app.sync_running(running) {
+                match effect {
+                    Effect::Attach { session, alias } => self.attach(app, &session, &alias).await,
+                    // Tried again with the next change of the layout.
+                    _ => drop(self.save(app).await),
+                }
+            }
         }
         let reply = self.conn.call(Request::ListWorkspaces).await;
         if let Ok(Response::Workspaces { workspaces }) = reply {
@@ -1042,14 +1020,7 @@ impl Service<'_> {
                     }
                 }
                 Effect::SaveLayout => self.save(app).await?,
-                Effect::Attach { session, alias } => {
-                    let (cols, rows) = terminal::size();
-                    let size = app
-                        .view_size(&session, Rect::new(0, 0, cols, rows))
-                        .unwrap_or((cols, rows));
-                    self.open_view(app, (&session.to_string(), &alias), size)
-                        .await;
-                }
+                Effect::Attach { session, alias } => self.attach(app, &session, &alias).await,
                 Effect::OpenWorkspace { path } => {
                     self.save(app).await?;
                     self.show(app, path).await?;

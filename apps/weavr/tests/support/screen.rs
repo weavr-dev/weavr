@@ -19,7 +19,6 @@ pub fn run_in_terminal(
     let base = [
         ("WEAVR_LANG", "en"),
         ("WEAVR_HOME", root.as_str()),
-        ("WEAVR_NO_SIGN_WINDOW", "1"),
         (weavr_session::SESSION_MARKER_ENV, ""),
     ];
     let mut args = vec!["/d".to_owned(), "/c".to_owned()];

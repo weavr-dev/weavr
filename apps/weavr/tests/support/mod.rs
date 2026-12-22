@@ -32,7 +32,6 @@ impl TestHome {
             .env("WEAVR_HOME", self.path())
             .env("WEAVR_LANG", "en")
             // A test's service opens no window on the screen of who runs it.
-            .env("WEAVR_NO_SIGN_WINDOW", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

@@ -60,6 +60,10 @@ pub struct Layout {
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
     next_pane: u32,
+    /// Sessions whose pane was closed while they ran on. One that is neither here nor in a
+    /// pane was started elsewhere and has not been shown yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    background: Vec<SessionId>,
 }
 
 /// A rectangle in character cells.
@@ -240,6 +244,7 @@ impl Layout {
             }],
             active_tab: 0,
             next_pane: 1,
+            background: Vec::new(),
         }
     }
 
@@ -281,6 +286,12 @@ impl Layout {
             self.close_tab(index);
             return;
         }
+        let background = &mut self.background;
+        for_each_leaf(&mut tab.root, &mut |id, session| {
+            if id == pane {
+                background.extend(session.take());
+            }
+        });
         remove_leaf(&mut tab.root, pane);
         if tab.focus == pane {
             tab.focus = first_leaf(&tab.root);
@@ -292,7 +303,11 @@ impl Layout {
         if index >= self.tabs.len() {
             return;
         }
-        self.tabs.remove(index);
+        let mut tab = self.tabs.remove(index);
+        let background = &mut self.background;
+        for_each_leaf(&mut tab.root, &mut |_, session| {
+            background.extend(session.take());
+        });
         if index < self.active_tab || self.active_tab >= self.tabs.len() {
             self.active_tab = self.active_tab.saturating_sub(1);
         }
@@ -357,7 +372,13 @@ impl Layout {
         pane
     }
 
+    /// Whether `session` runs on without a pane because its pane was closed.
+    pub fn is_background(&self, session: &SessionId) -> bool {
+        self.background.contains(session)
+    }
+
     pub fn assign(&mut self, pane: PaneId, session: SessionId) {
+        self.background.retain(|s| *s != session);
         let mut session = Some(session);
         for tab in &mut self.tabs {
             for_each_leaf(&mut tab.root, &mut |id, slot| {
@@ -370,6 +391,7 @@ impl Layout {
 
     /// Empties every pane whose session is not in `alive` (D-5).
     pub fn clear_sessions_not_in(&mut self, alive: &[SessionId]) {
+        self.background.retain(|s| alive.contains(s));
         for tab in &mut self.tabs {
             for_each_leaf(&mut tab.root, &mut |_, slot| {
                 if slot.as_ref().is_some_and(|s| !alive.contains(s)) {
@@ -626,6 +648,31 @@ mod tests {
         layout.close(second_tab_pane);
         assert_eq!((layout.tabs.len(), layout.active_tab), (1, 0));
         assert_eq!(layout.active().unwrap().focus, only);
+    }
+
+    #[test]
+    fn a_closed_pane_s_session_is_put_in_the_background_until_it_is_shown_again() {
+        let mut layout = Layout::new(Some(sid('a')));
+        let first = layout.active().unwrap().focus;
+        let second = layout.split(first, SplitDir::SideBySide).unwrap();
+        layout.assign(second, sid('b'));
+        assert!(!layout.is_background(&sid('b')));
+        layout.close(second);
+        assert!(layout.is_background(&sid('b')));
+        layout.close_tab(0);
+        assert!(layout.is_background(&sid('a')));
+        let pane = layout.new_tab("1");
+        layout.assign(pane, sid('b'));
+        assert!(!layout.is_background(&sid('b')));
+        layout.clear_sessions_not_in(&[sid('b')]);
+        assert!(!layout.is_background(&sid('a')), "it has ended");
+        // A layout stored by an earlier version has no such list.
+        let old = serde_json::to_string(&Layout::new(None)).unwrap();
+        assert!(!old.contains("background"));
+        assert_eq!(
+            serde_json::from_str::<Layout>(&old).unwrap(),
+            Layout::new(None)
+        );
     }
 
     #[test]

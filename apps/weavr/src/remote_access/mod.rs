@@ -6,7 +6,6 @@ pub mod access;
 pub mod noise;
 pub mod ops;
 pub mod pair;
-pub mod sign;
 pub mod state;
 pub mod store;
 pub mod stream;

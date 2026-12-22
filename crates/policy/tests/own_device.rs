@@ -22,13 +22,7 @@ fn ac_8_own_device_matrix() {
     let mut locals = vec![None];
     for remote_on in BOTH {
         for paired in BOTH {
-            for sign_shown in BOTH {
-                locals.push(Some(OwnLocal {
-                    remote_on,
-                    paired,
-                    sign_shown,
-                }));
-            }
+            locals.push(Some(OwnLocal { remote_on, paired }));
         }
     }
     let open = [
@@ -50,7 +44,7 @@ fn ac_8_own_device_matrix() {
                             local: *local,
                             capability,
                         };
-                        let known = local.map(|l| (l.remote_on, l.paired, l.sign_shown));
+                        let known = local.map(|l| (l.remote_on, l.paired));
                         let expected = match (authenticated, same_account, device_active, known) {
                             (false, ..) => deny(Reason::Unauthenticated, Checkpoint::K1),
                             (_, false, ..) | (_, _, false, _) => {
@@ -59,9 +53,8 @@ fn ac_8_own_device_matrix() {
                             _ if !open.contains(&capability) => {
                                 deny(Reason::CapabilityUnavailable, Checkpoint::K2)
                             }
-                            (.., Some((false, _, _))) => deny(Reason::RemoteOff, Checkpoint::K4),
-                            (.., Some((_, false, _))) => deny(Reason::NotPaired, Checkpoint::K4),
-                            (.., Some((_, _, false))) => deny(Reason::NoSign, Checkpoint::K4),
+                            (.., Some((false, _))) => deny(Reason::RemoteOff, Checkpoint::K4),
+                            (.., Some((_, false))) => deny(Reason::NotPaired, Checkpoint::K4),
                             _ => allow(),
                         };
                         assert_eq!(decide_own(&request), expected, "{request:?}");
@@ -73,7 +66,7 @@ fn ac_8_own_device_matrix() {
         }
     }
     // Four capabilities, each once for the relay and once for a computer that agrees.
-    assert_eq!((asked, allowed), (6 * 8 * 9, 4 * 2));
+    assert_eq!((asked, allowed), (6 * 8 * 5, 4 * 2));
 }
 
 /// AC-7: a computer of another account and one that was removed are refused the same way, and
@@ -162,7 +155,6 @@ fn the_computers_own_refusals_are_named_to_its_account() {
     for (reason, name) in [
         (Reason::RemoteOff, "remote_off"),
         (Reason::NotPaired, "not_paired"),
-        (Reason::NoSign, "no_sign"),
     ] {
         assert_eq!((reason.as_str(), reason.to_sender()), (name, name));
         assert_eq!(serde_json::to_value(reason).unwrap(), name);

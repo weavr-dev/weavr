@@ -85,10 +85,7 @@ async fn status_now(
     m: &Messages,
 ) -> Result<RemoteStatus, Failure> {
     // This command goes away again: it is no marker (`remote-1` §3.1).
-    let request = Request::RemoteStatus {
-        shows_sign: false,
-        window: false,
-    };
+    let request = Request::RemoteStatus {};
     match call(conn, m, request).await? {
         Response::Remote(status) => Ok(*status),
         other => Err(reply_failure(m, paths, other)),

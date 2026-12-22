@@ -23,7 +23,6 @@ mod platform;
 mod remote;
 pub mod remote_access;
 pub mod settings;
-mod sign_window;
 pub mod sizes;
 mod skill;
 mod team;
@@ -401,9 +400,6 @@ pub enum RemoteAction {
     Pair,
     /// Forget a paired browser, by name or id.
     Forget { browser: String },
-    /// The window that shows a connected browser; the local service opens it.
-    #[command(hide = true)]
-    Sign,
 }
 
 #[derive(Debug, Subcommand)]

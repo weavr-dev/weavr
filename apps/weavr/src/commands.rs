@@ -231,13 +231,6 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
     {
         return daemon_stop(&paths, m, yes).await;
     }
-    if let Command::Remote {
-        action: Some(RemoteAction::Sign),
-        ..
-    } = command
-    {
-        return crate::sign_window::run(&paths, m).await;
-    }
     // Team commands talk to the relay only; they need no local service.
     let command = match command {
         Command::Teams { json } => return crate::team::list(&paths, m, json).await,
@@ -323,9 +316,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             RemoteAction::Pair => crate::browsers::pair(&mut conn, &paths, m).await,
             RemoteAction::Forget { browser } => {
                 crate::browsers::forget(&mut conn, &paths, m, &browser).await
-            }
-            // Handled above: it must not start the service.
-            RemoteAction::Sign => Ok(()),
+            } // Handled above: it must not start the service.
         },
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
