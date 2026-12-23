@@ -576,7 +576,6 @@ mod tests {
         app.set_workspaces(vec![super::super::app::Workspace {
             path: "C:/proje/sunucu".into(),
             title: None,
-            running: 3,
             place: None,
         }]);
         let text = screen_text(&app);

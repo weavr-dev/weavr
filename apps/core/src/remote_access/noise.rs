@@ -369,7 +369,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use weavr_protocol::remote::{Purpose, parse_pair_code};
 
-    use super::super::testing::{Browser, example_key, hex, prologue, text, unhex, vectors};
+    use super::super::store::hex;
+    use super::super::testing::{Browser, example_key, prologue, text, unhex, vectors};
     use super::*;
 
     const DEVICE: &str = "dev_1112131415161718191a1b1c";

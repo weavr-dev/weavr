@@ -10,7 +10,7 @@ use weavr_session::{
 use weavr_types::{Continues, Provider, SessionId, SessionState, tool_in};
 
 use super::{DaemonHandler, typed, view_with_program};
-use crate::ipc::{Response, SessionView};
+use crate::ipc::{Response, SessionView, refusal};
 
 /// The size of the empty screen of a session whose last one is not kept.
 const EMPTY: TermSize = TermSize { cols: 80, rows: 24 };
@@ -156,13 +156,9 @@ impl DaemonHandler {
         // Its process, not what is written down about it: that follows a moment later.
         let process = self.registry.process(&info.id);
         if process.is_some_and(|p| p.status() == ProcessStatus::Running) {
-            return Response::Error {
-                code: "still_running".into(),
-            };
+            return refusal("still_running");
         }
-        let nothing = Response::Error {
-            code: "nothing_to_continue".into(),
-        };
+        let nothing = refusal("nothing_to_continue");
         let mut run = None;
         if going_on {
             let Some((args, typed)) = self.going_on(&info, &spec) else {

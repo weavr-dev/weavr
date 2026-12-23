@@ -442,7 +442,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             RemoteAction::Pair => crate::browsers::pair(&mut conn, &paths, m).await,
             RemoteAction::Forget { browser } => {
                 crate::browsers::forget(&mut conn, &paths, m, &browser).await
-            } // Handled above: it must not start the service.
+            }
         },
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
         Command::Update {
@@ -524,10 +524,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
 /// A core command's refusal or failure as this surface says it (AC-6: same reason codes).
 pub(crate) fn core_failure(m: &Messages, target: &str, e: CoreError) -> Failure {
     match e {
-        CoreError::NotFound => failure(
-            EXIT_UNREACHABLE,
-            m.fmt("error.not_found", &[("target", target)]),
-        ),
+        CoreError::NotFound => not_found(m, target),
         CoreError::Ambiguous(candidates) => ambiguous(m, target, &candidates),
         CoreError::Answering => failure(EXIT_REFUSED, m.get("error.answering_question")),
         CoreError::NoAgent(session) => failure(
@@ -909,6 +906,11 @@ fn listed(candidates: &[SessionView]) -> String {
     lines.join("\n")
 }
 
+pub(crate) fn not_found(m: &Messages, target: &str) -> Failure {
+    let message = m.fmt("error.not_found", &[("target", target)]);
+    failure(EXIT_UNREACHABLE, message)
+}
+
 /// Several sessions match where nobody can be asked which: refused, with their ids.
 pub(crate) fn ambiguous(m: &Messages, target: &str, candidates: &[SessionView]) -> Failure {
     let message = m.fmt("error.ambiguous", &[("target", target)]);
@@ -931,10 +933,7 @@ pub(crate) async fn resolve_target(
     .await?
     {
         Response::Session { session } => Ok(*session),
-        Response::NotFound => Err(failure(
-            EXIT_UNREACHABLE,
-            m.fmt("error.not_found", &[("target", target)]),
-        )),
+        Response::NotFound => Err(not_found(m, target)),
         Response::Ambiguous { candidates } => {
             if !interactive() {
                 return Err(ambiguous(m, target, &candidates));
@@ -982,10 +981,7 @@ async fn terminate(conn: &mut Connection, m: &Messages, target: &str, yes: bool)
             );
             Ok(())
         }
-        Response::NotFound => Err(failure(
-            EXIT_UNREACHABLE,
-            m.fmt("error.not_found", &[("target", target)]),
-        )),
+        Response::NotFound => Err(not_found(m, target)),
         _ => Err(failure(EXIT_UNEXPECTED, m.get("error.terminate_failed"))),
     }
 }
@@ -1016,10 +1012,7 @@ async fn rename(conn: &mut Connection, m: &Messages, target: &str, alias: &str) 
             EXIT_USAGE,
             m.fmt("error.invalid_alias", &[("alias", alias)]),
         )),
-        Response::NotFound => Err(failure(
-            EXIT_UNREACHABLE,
-            m.fmt("error.not_found", &[("target", target)]),
-        )),
+        Response::NotFound => Err(not_found(m, target)),
         other => Err(unexpected(m, format!("{other:?}"))),
     }
 }
@@ -1210,7 +1203,7 @@ pub(crate) fn remote_failure(m: &Messages, server: &str, e: RemoteError) -> Fail
 }
 
 /// The address to open in a browser, if it is safe: `https://`, or `http://` on this computer.
-/// A relay could otherwise make the CLI start any protocol handler (B3 review).
+/// A relay could otherwise make the CLI start any protocol handler.
 pub(crate) fn browser_url(url: &str) -> Option<&str> {
     crate::ipc::is_safe_address(url).then_some(url)
 }
@@ -1409,10 +1402,7 @@ async fn describe(conn: &mut Connection, m: &Messages, target: &str, text: &str)
             println!("{said}");
             Ok(())
         }
-        Response::NotFound => Err(failure(
-            EXIT_UNREACHABLE,
-            m.fmt("error.not_found", &[("target", target)]),
-        )),
+        Response::NotFound => Err(not_found(m, target)),
         Response::Error { code } => match code.as_str() {
             "invalid_description" => Err(failure(EXIT_USAGE, m.get("error.invalid_description"))),
             "refused_from_session" => refused("error.describe_from_session"),

@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use weavr_types::SessionId;
 
-use super::app::{App, Effect, Notice, collect_sessions};
+use super::app::{App, Effect, Notice};
 use super::hits::{clip, contains, width};
 use super::keys::MouseButton;
 use super::tree::ENDED;
@@ -404,7 +404,7 @@ impl App {
     /// program in it ended with an error, or that all of them ended.
     pub(super) fn tab_sign(&self, index: usize) -> Option<(char, Option<Mark>)> {
         let mut shown = Vec::new();
-        collect_sessions(&self.layout.tabs.get(index)?.root, &mut shown);
+        shown.extend(self.layout.tabs.get(index)?.root.sessions());
         let failed = shown.iter().filter(|id| self.endings.has_failed(id));
         let failed: Vec<Option<Mark>> = failed.map(|_| Some(Mark::Failed)).collect();
         let agents = shown.iter().filter_map(|id| self.agents.of(id.as_str()));
@@ -446,7 +446,6 @@ mod tests {
         let workspace = |path: &str| Workspace {
             path: path.into(),
             title: None,
-            running: 1,
             place: None,
         };
         app.set_workspaces(vec![workspace(HERE), workspace(THERE)]);

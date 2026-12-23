@@ -158,7 +158,6 @@ mod tests {
         app.set_workspaces(vec![Workspace {
             path: THERE.into(),
             title: None,
-            running: 1,
             place: None,
         }]);
         let mut api = sample('a', HERE, "api", "Claude Code", Stage::Idle);

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::account::Account;
-use crate::desk::{refusal, relay_refused, text};
-use crate::ipc::Response;
+use crate::desk::{relay_refused, text};
+use crate::ipc::{Response, refusal};
 use crate::relay::Relay;
 
 /// More at a time than any person needs; the one closest to its end makes room.

@@ -133,10 +133,6 @@ pub fn state_of(home: &TestHome, id: &str) -> Option<String> {
         .map(|s| s["state"].as_str().unwrap().to_owned())
 }
 
-pub fn path_buf(p: &Path) -> PathBuf {
-    p.to_path_buf()
-}
-
 /// The stand-in for an AI tool, an example of this package.
 pub fn fake_provider() -> PathBuf {
     let exe = Path::new(CORE)

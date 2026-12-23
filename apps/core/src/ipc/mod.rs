@@ -27,6 +27,11 @@ pub use weavr_client::{
 // What a session shows when a surface attaches always fits one frame.
 const _: () = assert!(weavr_session::SNAPSHOT_MAX_BYTES < frame::MAX_PAYLOAD);
 
+/// The answer to a request that is not carried out: a stable reason code.
+pub(crate) fn refusal(code: &str) -> Response {
+    Response::Error { code: code.into() }
+}
+
 /// Who is at the other end of a connection, as the operating system tells it; the default is
 /// one that cannot be told.
 #[derive(Clone, Default)]
@@ -230,13 +235,7 @@ async fn handle_connection<S>(
         if cookie_matches(cookie, &daemon.cookie) {
             let stopper = Arc::clone(&handler);
             let reply = run_blocking(move || stopper.handle(Request::StopDaemon)).await;
-            let _ = send_control(
-                &mut stream,
-                &reply.unwrap_or(Response::Error {
-                    code: "internal".into(),
-                }),
-            )
-            .await;
+            let _ = send_control(&mut stream, &reply.unwrap_or(refusal("internal"))).await;
         }
         return;
     }
@@ -276,13 +275,7 @@ async fn handle_connection<S>(
     loop {
         let request = match read_control::<_, Request>(&mut stream).await {
             Ok(Request::Hello { .. }) => {
-                let _ = send_control(
-                    &mut stream,
-                    &Response::Error {
-                        code: "already_connected".into(),
-                    },
-                )
-                .await;
+                let _ = send_control(&mut stream, &refusal("already_connected")).await;
                 continue;
             }
             Ok(Request::Attach { target, cols, rows }) => {
@@ -329,13 +322,7 @@ async fn handle_connection<S>(
             }
             Ok(request) => request,
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                let _ = send_control(
-                    &mut stream,
-                    &Response::Error {
-                        code: "invalid_request".into(),
-                    },
-                )
-                .await;
+                let _ = send_control(&mut stream, &refusal("invalid_request")).await;
                 continue;
             }
             Err(_) => return,
@@ -344,9 +331,7 @@ async fn handle_connection<S>(
         let caller = caller.clone();
         let response = run_blocking(move || request_handler.handle_from(request, caller))
             .await
-            .unwrap_or(Response::Error {
-                code: "internal".into(),
-            });
+            .unwrap_or(refusal("internal"));
         if send_control(&mut stream, &response).await.is_err() {
             return;
         }

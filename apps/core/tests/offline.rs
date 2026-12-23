@@ -1,4 +1,4 @@
-//! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. Since B3 the service can log in and
+//! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. The service can log in and
 //! link to a relay, but only from its account modules and only when logged in (the behaviour is
 //! tested in `account.rs`). These tests keep network crates out of the local crates, network
 //! code inside those modules, and socket types out of the sources.

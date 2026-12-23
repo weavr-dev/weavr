@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::account::{self, Account};
 use crate::credentials;
-use crate::ipc::{RelayError, Response};
+use crate::ipc::{RelayError, Response, refusal};
 use crate::paths::StatePaths;
 use crate::relay::{Method, Relay};
 
@@ -16,10 +16,6 @@ pub struct Desk {
 }
 
 /// A refusal with its stable code (WR-CODE-17); the surface words it.
-pub fn refusal(code: &str) -> Response {
-    Response::Error { code: code.into() }
-}
-
 /// What the relay said instead of doing it, passed on.
 pub fn relay_refused(error: RelayError) -> Response {
     Response::RelayRefused { error }

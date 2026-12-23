@@ -736,7 +736,6 @@ mod tests {
         let workspace = |path: &str| Workspace {
             path: path.into(),
             title: None,
-            running: 2,
             place: None,
         };
         app.set_workspaces(vec![

@@ -22,9 +22,11 @@ use weavr_session::{
     Alias, CommandSpec, IdSource, PtyError, RandomIds, Resolution, SessionError, SessionInfo,
     SessionRegistry, SessionState, Store, SystemClock, TermSize, resolve,
 };
-use weavr_session::{Layout, PaneNode, SessionId};
+use weavr_session::{Layout, SessionId};
 
-use crate::ipc::{self, Caller, Handler, Request, Response, SessionView, ShareWhat, WorkspaceView};
+use crate::ipc::{
+    self, Caller, Handler, Request, Response, SessionView, ShareWhat, WorkspaceView, refusal,
+};
 use crate::paths::StatePaths;
 use crate::remote_access::RemoteLimits;
 use crate::remote_access::access::RemoteAccess;
@@ -128,16 +130,6 @@ fn init_logging(paths: &StatePaths) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn collect_sessions(node: &PaneNode, out: &mut Vec<SessionId>) {
-    match node {
-        PaneNode::Leaf { session, .. } => out.extend(session.iter().cloned()),
-        PaneNode::Split { first, second, .. } => {
-            collect_sessions(first, out);
-            collect_sessions(second, out);
-        }
-    }
-}
-
 /// Whether `daemon.json` names a live-looking service other than this process. A client
 /// checking the lock never writes that file, so waiting continues only in that case.
 fn another_service_published(paths: &StatePaths) -> bool {
@@ -208,7 +200,7 @@ impl DaemonHandler {
         runtime: tokio::runtime::Handle,
     ) -> Arc<DaemonHandler> {
         // Everything a session ever starts stays marked as coming from a session, even if its
-        // parent exits (review I-1, OQ-19). A session that cannot be marked does not run:
+        // parent exits (OQ-19). A session that cannot be marked does not run:
         // unmarked, it could pass the gates (fails closed).
         let registry = registry.marking(crate::platform::mark_session_process);
         let conversations = Arc::new(crate::conversation::Conversations::new(
@@ -286,17 +278,11 @@ fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Re
             session: Box::new(ipc::view(&info)),
         },
         Err(SessionError::NotFound) => Response::NotFound,
-        Err(SessionError::Pty(PtyError::NoFolder)) => Response::Error {
-            code: "folder_missing".into(),
-        },
-        Err(SessionError::Pty(PtyError::NoProgram)) => Response::Error {
-            code: "program_missing".into(),
-        },
+        Err(SessionError::Pty(PtyError::NoFolder)) => refusal("folder_missing"),
+        Err(SessionError::Pty(PtyError::NoProgram)) => refusal("program_missing"),
         Err(e) => {
             tracing::warn!(code = failure, error = %e, "session operation failed");
-            Response::Error {
-                code: format!("{failure}: {e}"),
-            }
+            refusal(&format!("{failure}: {e}"))
         }
     }
 }
@@ -325,10 +311,7 @@ impl SeenAgent {
 impl DaemonHandler {
     /// Running sessions shown in `layout`'s panes.
     fn sessions_in(&self, layout: &Layout, ended: bool) -> Vec<SessionView> {
-        let mut ids = Vec::new();
-        for tab in &layout.tabs {
-            collect_sessions(&tab.root, &mut ids);
-        }
+        let mut ids = layout.sessions();
         let shown = self.registry.shown(ended);
         let here = shown.iter().filter(|s| ids.contains(&s.id));
         let mut views: Vec<SessionView> = here.map(|s| self.whole_view(s)).collect();
@@ -341,10 +324,7 @@ impl DaemonHandler {
 
     /// How many sessions run in a workspace: also those that none of its panes shows.
     fn running_in(&self, path: &std::path::Path, layout: Option<&Layout>) -> usize {
-        let mut shown = Vec::new();
-        for tab in layout.map_or(&[][..], |l| &l.tabs) {
-            collect_sessions(&tab.root, &mut shown);
-        }
+        let shown = layout.map(Layout::sessions).unwrap_or_default();
         let folder = weavr_session::workspace_key(path);
         let here = |s: &SessionInfo| {
             shown.contains(&s.id) || weavr_session::workspace_key(&s.workspace) == folder
@@ -357,9 +337,9 @@ impl DaemonHandler {
     /// A-1: the stage of each running session whose program has a template, and its work in the
     /// background. That goes to the owner's own interface; teammates get [`SeenAgent::state`].
     fn stages(&self) -> Result<Vec<StageView>, Response> {
-        let seen = self.agents_seen().map_err(|_| Response::Error {
-            code: "processes_unreadable".into(),
-        })?;
+        let seen = self
+            .agents_seen()
+            .map_err(|_| refusal("processes_unreadable"))?;
         self.note_tools(&seen, false);
         let mut tasks = self
             .tasks
@@ -620,9 +600,7 @@ impl DaemonHandler {
             Ok(description) => Some(description),
             Err(weavr_session::DescriptionError::Empty) => None,
             Err(_) => {
-                return Response::Error {
-                    code: "invalid_description".into(),
-                };
+                return refusal("invalid_description");
             }
         };
         let info = match self.target(target) {
@@ -814,9 +792,7 @@ impl Handler for DaemonHandler {
         );
         (reaches && self.is_answering(caller)).then(|| {
             tracing::warn!("a request refused: its session is answering a question");
-            Response::Error {
-                code: "answering_question".into(),
-            }
+            refusal("answering_question")
         })
     }
 
@@ -896,20 +872,14 @@ impl Handler for DaemonHandler {
     fn handle(&self, request: Request) -> Response {
         // Only answered through `handle_from`, which checks the caller first.
         if person::only(&request) {
-            return Response::Error {
-                code: "caller_unverified".into(),
-            };
+            return refusal("caller_unverified");
         }
         match request {
             Request::LinkStatus => Response::Link {
                 state: self.link.state(),
             },
-            Request::Unsupported => Response::Error {
-                code: "unsupported_request".into(),
-            },
-            Request::Shutdown { .. } => Response::Error {
-                code: "not_first_message".into(),
-            },
+            Request::Unsupported => refusal("unsupported_request"),
+            Request::Shutdown { .. } => refusal("not_first_message"),
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
             Request::RemoteSet { on } => self.remote_set(on),
@@ -953,13 +923,9 @@ impl Handler for DaemonHandler {
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
             Request::Inbox => self.conversations.list_inbox(),
             Request::InboxShow { request_id } => self.conversations.show_incoming(&request_id),
-            Request::Hello { .. } => Response::Error {
-                code: "already_connected".into(),
-            },
+            Request::Hello { .. } => refusal("already_connected"),
             // The IPC layer turns an attach into a stream; a resize only means something there.
-            Request::Attach { .. } | Request::Resize { .. } => Response::Error {
-                code: "not_attached".into(),
-            },
+            Request::Attach { .. } | Request::Resize { .. } => refusal("not_attached"),
             Request::ListSessions => Response::Sessions {
                 sessions: views_with_pids(&self.registry, &self.registry.list()),
             },
@@ -980,9 +946,7 @@ impl Handler for DaemonHandler {
                 let alias = match alias.as_deref().map(Alias::new).transpose() {
                     Ok(alias) => alias,
                     Err(_) => {
-                        return Response::Error {
-                            code: "invalid_alias".into(),
-                        };
+                        return refusal("invalid_alias");
                     }
                 };
                 let spec = CommandSpec { program, args, cwd };
@@ -1018,9 +982,7 @@ impl Handler for DaemonHandler {
             },
             Request::Rename { target, alias } => {
                 let Ok(alias) = Alias::new(&alias) else {
-                    return Response::Error {
-                        code: "invalid_alias".into(),
-                    };
+                    return refusal("invalid_alias");
                 };
                 match self.target(&target) {
                     Ok(info) => {
@@ -1052,9 +1014,7 @@ impl Handler for DaemonHandler {
             }
             Request::OrderWorkspaces { paths } => match self.registry.order_workspaces(&paths) {
                 Ok(()) => Response::Saved,
-                Err(e) => Response::Error {
-                    code: format!("order_workspaces_failed: {e}"),
-                },
+                Err(e) => refusal(&format!("order_workspaces_failed: {e}")),
             },
             Request::ListWorkspaces => match self.registry.workspaces_with_places() {
                 Ok(list) => Response::Workspaces {
@@ -1075,27 +1035,19 @@ impl Handler for DaemonHandler {
                         })
                         .collect(),
                 },
-                Err(e) => Response::Error {
-                    code: format!("list_workspaces_failed: {e}"),
-                },
+                Err(e) => refusal(&format!("list_workspaces_failed: {e}")),
             },
             Request::RenameWorkspace { path, title } => {
                 match self.registry.rename_workspace(&path, &title) {
                     Ok(true) => Response::Saved,
                     Ok(false) => Response::NotFound,
-                    Err(e) => Response::Error {
-                        code: format!("rename_workspace_failed: {e}"),
-                    },
+                    Err(e) => refusal(&format!("rename_workspace_failed: {e}")),
                 }
             }
             Request::ForgetWorkspace { path } => match self.registry.forget_workspace(&path) {
                 Ok(0) => Response::Saved,
-                Ok(_) => Response::Error {
-                    code: "workspace_in_use".into(),
-                },
-                Err(e) => Response::Error {
-                    code: format!("forget_workspace_failed: {e}"),
-                },
+                Ok(_) => refusal("workspace_in_use"),
+                Err(e) => refusal(&format!("forget_workspace_failed: {e}")),
             },
             Request::SaveLayout {
                 path,
@@ -1106,12 +1058,8 @@ impl Handler for DaemonHandler {
                     revision: weavr_session::revision(&layout),
                 },
                 Ok(true) => Response::Saved,
-                Ok(false) => Response::Error {
-                    code: "layout_changed".into(),
-                },
-                Err(e) => Response::Error {
-                    code: format!("save_layout_failed: {e}"),
-                },
+                Ok(false) => refusal("layout_changed"),
+                Err(e) => refusal(&format!("save_layout_failed: {e}")),
             },
             Request::StopDaemon => {
                 if let Ok(seen) = self.agents_seen() {

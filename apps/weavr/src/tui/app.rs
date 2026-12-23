@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use ratatui::layout::Rect;
 use vt100::{MouseProtocolEncoding, MouseProtocolMode};
 use weavr_types::{
-    Alias, Description, Direction, Layout, PaneId, PaneNode, SessionId, SplitDir, SplitHandle,
-    pane_rects, split_border_at, workspace_key,
+    Alias, Description, Direction, Layout, PaneId, SessionId, SplitDir, SplitHandle, pane_rects,
+    split_border_at, workspace_key,
 };
 
 use super::asking::Asking;
@@ -222,8 +222,6 @@ pub struct Workspace {
     pub path: PathBuf,
     /// The name its owner gave it, if any.
     pub title: Option<String>,
-    /// Sessions running in its folder.
-    pub running: usize,
     /// Where its owner put it, if they did.
     pub place: Option<u32>,
 }
@@ -439,34 +437,6 @@ pub(crate) fn view_rect(r: weavr_types::Rect) -> Rect {
         y: r.y,
         width: r.width,
         height: r.height,
-    }
-}
-
-pub(super) fn leaf_session(node: &PaneNode, target: PaneId) -> Option<Option<&SessionId>> {
-    match node {
-        PaneNode::Leaf { pane, session } => (*pane == target).then_some(session.as_ref()),
-        PaneNode::Split { first, second, .. } => {
-            leaf_session(first, target).or_else(|| leaf_session(second, target))
-        }
-    }
-}
-
-fn leaf_with(node: &PaneNode, wanted: &SessionId) -> Option<PaneId> {
-    match node {
-        PaneNode::Leaf { pane, session } => (session.as_ref() == Some(wanted)).then_some(*pane),
-        PaneNode::Split { first, second, .. } => {
-            leaf_with(first, wanted).or_else(|| leaf_with(second, wanted))
-        }
-    }
-}
-
-pub(super) fn collect_sessions<'a>(node: &'a PaneNode, out: &mut Vec<&'a SessionId>) {
-    match node {
-        PaneNode::Leaf { session, .. } => out.extend(session.iter()),
-        PaneNode::Split { first, second, .. } => {
-            collect_sessions(first, out);
-            collect_sessions(second, out);
-        }
     }
 }
 
@@ -730,7 +700,6 @@ impl App {
             list.push(Workspace {
                 path: self.workspace.clone(),
                 title: None,
-                running: 0,
                 place: None,
             });
         }
@@ -783,15 +752,6 @@ impl App {
             .iter()
             .position(|w| self.is_open(&w.path))
             .unwrap_or(0)
-    }
-
-    /// How many sessions run in the workspace at `index`; exact for the open one.
-    pub fn workspace_running(&self, index: usize) -> usize {
-        match self.workspaces.get(index) {
-            Some(w) if self.is_open(&w.path) => self.running_count() + self.hidden_sessions().len(),
-            Some(w) => w.running,
-            None => 0,
-        }
     }
 
     /// Whether the workspace at `index`, or a session running in it, is shared.
@@ -895,18 +855,6 @@ impl App {
         self.sizes.get(id).copied()
     }
 
-    /// Running sessions shown in the workspace's panes.
-    pub fn running_count(&self) -> usize {
-        let mut shown = Vec::new();
-        for tab in &self.layout.tabs {
-            collect_sessions(&tab.root, &mut shown);
-        }
-        shown
-            .iter()
-            .filter(|id| self.sessions.get(**id).is_some_and(|s| s.ended.is_none()))
-            .count()
-    }
-
     pub(super) fn running_session_in_focus(&self) -> Option<SessionId> {
         let id = self.session_in(self.focused_pane()?)?;
         self.sessions
@@ -923,7 +871,7 @@ impl App {
         self.layout
             .tabs
             .iter()
-            .find_map(|t| leaf_session(&t.root, pane))
+            .find_map(|t| t.root.leaf(pane))
             .flatten()
     }
 
@@ -1368,7 +1316,7 @@ impl App {
     fn running_in_tab(&self, index: usize) -> Vec<SessionId> {
         let mut shown = Vec::new();
         if let Some(tab) = self.layout.tabs.get(index) {
-            collect_sessions(&tab.root, &mut shown);
+            shown.extend(tab.root.sessions());
         }
         let running = shown.into_iter().filter(|id| self.running(id).is_some());
         running.cloned().collect()
@@ -1410,7 +1358,7 @@ impl App {
     /// The name for a terminal started in `pane`: its tab's, when that has one.
     pub fn name_for(&self, pane: PaneId) -> Option<String> {
         let mut tabs = self.layout.tabs.iter();
-        let at = tabs.position(|t| leaf_session(&t.root, pane).is_some())?;
+        let at = tabs.position(|t| t.root.leaf(pane).is_some())?;
         let name = Alias::from_text(self.layout.tabs[at].title.as_deref()?)?;
         let there = self.running_in_tab(at);
         let taken = |n: &str| there.iter().any(|id| self.alias_of(id) == Some(n));
@@ -1947,8 +1895,8 @@ impl App {
             return String::new();
         };
         let mut shown = Vec::new();
-        collect_sessions(&tab.root, &mut shown);
-        let focused = leaf_session(&tab.root, tab.focus).flatten();
+        shown.extend(tab.root.sessions());
+        let focused = tab.root.leaf(tab.focus).flatten();
         let name = focused
             .or_else(|| shown.first().copied())
             .and_then(|id| self.name_of(id));
@@ -1960,7 +1908,7 @@ impl App {
     pub fn hidden_sessions(&self) -> Vec<SessionId> {
         let mut shown = Vec::new();
         for tab in &self.layout.tabs {
-            collect_sessions(&tab.root, &mut shown);
+            shown.extend(tab.root.sessions());
         }
         let mut hidden: Vec<(&String, &SessionId)> = self
             .sessions
@@ -2080,7 +2028,7 @@ impl App {
         let size = self.layout.tabs.iter().find_map(|tab| {
             pane_rects(tab, model_rect(panes))
                 .into_iter()
-                .find(|(pane, _)| leaf_session(&tab.root, *pane) == Some(Some(id)))
+                .find(|(pane, _)| tab.root.leaf(*pane) == Some(Some(id)))
                 .map(|(_, r)| {
                     (
                         r.width.saturating_sub(2).max(1),
@@ -2194,13 +2142,13 @@ impl App {
     /// The tab and the pane that show the session.
     pub(super) fn pane_of(&self, id: &SessionId) -> Option<(usize, PaneId)> {
         let mut tabs = self.layout.tabs.iter().enumerate();
-        tabs.find_map(|(i, tab)| Some((i, leaf_with(&tab.root, id)?)))
+        tabs.find_map(|(i, tab)| Some((i, tab.root.pane_of(id)?)))
     }
 
     fn shown_in_active_tab(&self, id: &SessionId) -> bool {
         let mut shown = Vec::new();
         if let Some(tab) = self.layout.active() {
-            collect_sessions(&tab.root, &mut shown);
+            shown.extend(tab.root.sessions());
         }
         shown.contains(&id)
     }
@@ -2308,7 +2256,7 @@ impl App {
         match event.kind {
             MouseKind::Press(button) => self.on_press(button, event, area, &mut effects),
             MouseKind::Drag(button) => self.on_drag(button, event, area, &mut effects),
-            MouseKind::Release(button) => self.on_release(button, event, area, &mut effects),
+            MouseKind::Release(_) => self.on_release(event, area, &mut effects),
             MouseKind::WheelUp | MouseKind::WheelDown => self.on_wheel(event, area, &mut effects),
         }
         effects
@@ -2619,13 +2567,7 @@ impl App {
         }
     }
 
-    fn on_release(
-        &mut self,
-        button: MouseButton,
-        event: MouseEvent,
-        area: Rect,
-        effects: &mut Vec<Effect>,
-    ) {
+    fn on_release(&mut self, event: MouseEvent, area: Rect, effects: &mut Vec<Effect>) {
         match self.drag.take() {
             Some(Drag::Tab(_)) => {}
             Some(Drag::Workspace(path, moved)) => {
@@ -2672,9 +2614,7 @@ impl App {
             Some(Drag::Program { session, inner }) => {
                 self.forward(&session, inner, event, effects);
             }
-            None => {
-                let _ = button;
-            }
+            None => {}
         }
     }
 
@@ -2947,11 +2887,9 @@ mod tests {
     }
 
     #[test]
-    fn ended_sessions_get_no_input_and_are_not_counted() {
+    fn ended_sessions_get_no_input() {
         let mut app = app_with_one_session();
-        assert_eq!(app.running_count(), 1);
         app.on_ended(&sid('a'), Some(3));
-        assert_eq!(app.running_count(), 0);
         assert_eq!(app.on_keys(b"ls\r", AREA), vec![]);
     }
 
@@ -3677,7 +3615,6 @@ mod tests {
                 .map(|p| Workspace {
                     path: PathBuf::from(p),
                     title: None,
-                    running: 1,
                     place: None,
                 })
                 .collect(),

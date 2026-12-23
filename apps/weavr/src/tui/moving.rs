@@ -6,7 +6,7 @@ use std::path::Path;
 use ratatui::layout::Rect;
 use weavr_types::{PaneId, workspace_key};
 
-use super::app::{App, Drag, Effect, leaf_session};
+use super::app::{App, Drag, Effect};
 use super::hits::Target;
 use super::overlay::{Action, Item};
 
@@ -23,7 +23,7 @@ impl App {
 
     /// The tab `pane` is in: a tab that is held keeps its panes, not its place.
     fn tab_with(&self, pane: PaneId) -> Option<usize> {
-        let holds = |tab: &weavr_types::Tab| leaf_session(&tab.root, pane).is_some();
+        let holds = |tab: &weavr_types::Tab| tab.root.leaf(pane).is_some();
         self.layout.tabs.iter().position(holds)
     }
 
@@ -145,7 +145,6 @@ mod tests {
         Workspace {
             path: PathBuf::from(format!("C:/code/{name}")),
             title: None,
-            running: 0,
             place,
         }
     }

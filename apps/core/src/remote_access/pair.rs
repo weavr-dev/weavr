@@ -142,7 +142,8 @@ mod tests {
     use weavr_protocol::remote::{Purpose, parse_pair_code};
 
     use super::super::noise::{Accepted, DeviceKey, Responder, Step};
-    use super::super::testing::{Browser, example_key, hex, prologue, text, vectors};
+    use super::super::store::hex;
+    use super::super::testing::{Browser, example_key, prologue, text, vectors};
     use super::*;
 
     fn slot() -> PairSlot {

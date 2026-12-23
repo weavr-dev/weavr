@@ -188,7 +188,7 @@ fn team_failure(m: &Messages, server: &str, e: RemoteError) -> Failure {
 /// `24h`, `7d`, `30m`, `90s` → seconds.
 pub(crate) fn duration_secs(text: &str) -> Option<i64> {
     let text = text.trim();
-    // Split before the last character, whatever its width (review: "5ö" must not panic).
+    // Split before the last character, whatever its width ("5ö" must not panic).
     let (at, unit) = text.char_indices().last()?;
     let n: i64 = text[..at].parse().ok().filter(|n| *n > 0)?;
     let scale = match unit {

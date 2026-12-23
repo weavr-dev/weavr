@@ -247,13 +247,6 @@ impl RemoteAccess {
         found
     }
 
-    /// Whether one of them is there since `then` or longer.
-    pub fn connected_since(&self, then: Instant) -> bool {
-        let inner = self.inner();
-        let mut open = inner.streams.values().filter(|s| s.lives());
-        open.any(|s| s.browser.as_ref().is_some_and(|b| b.since <= then))
-    }
-
     /// Stands for the last browser that came: another number is another arrival, 0 is none
     /// yet. One that was away for less than a minute did not come anew.
     pub fn last_arrival(&self) -> i64 {

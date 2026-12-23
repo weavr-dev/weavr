@@ -33,10 +33,6 @@ pub fn unhex(value: &Value) -> Vec<u8> {
         .collect()
 }
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// One of the example's private keys.
 pub fn example_key(name: &str) -> [u8; 32] {
     unhex(&vectors()["keys"][name]["private_hex"])

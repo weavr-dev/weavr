@@ -21,6 +21,13 @@ fn open_in_terminal(home: &TestHome, work: &Path) -> Terminal {
     run_in_terminal(home, home.path(), &["workspace", "open", &work], &[])
 }
 
+/// Waits until `view` shows `wanted`.
+fn sees(view: &Terminal, wanted: &str) {
+    let seen = || view.screen_text().contains(wanted);
+    let seen = wait_until(Duration::from_secs(20), seen);
+    assert!(seen, "never {wanted}:\n{}", view.screen_text());
+}
+
 /// Leaves the interface; its sessions go on.
 fn leave(view: &Terminal) {
     view.write_input(b"\x02d").unwrap();
@@ -411,22 +418,17 @@ fn a_line_arrives_whole_while_another_surface_opens_a_tab() {
     let home = TestHome::new();
     let work = home.path().join("iki-yuzey");
     std::fs::create_dir_all(&work).unwrap();
-    let ready = |view: &Terminal, text: &str| {
-        let seen = || view.screen_text().contains(text);
-        let ready = wait_until(Duration::from_secs(20), seen);
-        assert!(ready, "no {text}:\n{}", view.screen_text());
-    };
     let first = open_in_terminal(&home, &work);
-    ready(&first, "  › cmd");
+    sees(&first, "  › cmd");
     let second = open_in_terminal(&home, &work);
-    ready(&second, "  › cmd");
+    sees(&second, "  › cmd");
     std::thread::sleep(Duration::from_secs(1));
 
     first.write_input(b"echo yarim-").unwrap();
-    ready(&first, "yarim-");
+    sees(&first, "yarim-");
     second.write_input(b"\x02c").unwrap();
-    ready(&second, "cmd-2");
-    ready(&first, "cmd-2");
+    sees(&second, "cmd-2");
+    sees(&first, "cmd-2");
     // The layout of the other one has arrived.
     std::thread::sleep(Duration::from_secs(3));
     first.write_input(b"satir\r").unwrap();
@@ -508,25 +510,20 @@ fn what_is_typed_ahead_goes_to_the_terminal_that_was_started() {
     let home = TestHome::new();
     let work = home.path().join("yeni-sekme");
     std::fs::create_dir_all(&work).unwrap();
-    let ready = |view: &Terminal, text: &str| {
-        let seen = || view.screen_text().contains(text);
-        let ready = wait_until(Duration::from_secs(20), seen);
-        assert!(ready, "no {text}:\n{}", view.screen_text());
-    };
     let first = open_in_terminal(&home, &work);
-    ready(&first, "  › cmd");
+    sees(&first, "  › cmd");
     let second = open_in_terminal(&home, &work);
-    ready(&second, "  › cmd");
+    sees(&second, "  › cmd");
     std::thread::sleep(Duration::from_secs(1));
     second.write_input(b"\x02,").unwrap();
     std::thread::sleep(Duration::from_millis(600));
     second.write_input(b"\x15sunucu\r").unwrap();
-    ready(&second, " sunucu ");
+    sees(&second, " sunucu ");
 
     first.write_input(b"\x02c").unwrap();
     first.write_input(b"echo onden\r").unwrap();
-    ready(&first, " sunucu ");
-    ready(&first, "  › cmd ");
+    sees(&first, " sunucu ");
+    sees(&first, "  › cmd ");
     std::thread::sleep(Duration::from_secs(2));
     // In front, and not the one that was there before.
     let text = first.screen_text();
@@ -1111,16 +1108,7 @@ fn an_agent_whose_shell_still_runs_has_not_finished() {
     let fake = fake_agent();
     std::fs::copy(fake, &agent).unwrap();
     let view = open_in_terminal(&home, &work);
-    let sees = |wanted: &str| {
-        assert!(
-            wait_until(Duration::from_secs(20), || view
-                .screen_text()
-                .contains(wanted)),
-            "never {wanted}:\n{}",
-            view.screen_text()
-        );
-    };
-    sees("  › cmd");
+    sees(&view, "  › cmd");
     let mut output = view.subscribe();
     let mut rang = || {
         let mut rings = 0;
@@ -1136,11 +1124,11 @@ fn an_agent_whose_shell_still_runs_has_not_finished() {
         agent.display()
     );
     view.write_input(command.as_bytes()).unwrap();
-    sees(" bg work ");
-    sees("└─ $ shell");
+    sees(&view, " bg work ");
+    sees(&view, "└─ $ shell");
     assert_eq!(rang(), 0, "it has not finished yet");
     assert!(!view.screen_text().contains(" done "));
-    sees(" done ");
+    sees(&view, " done ");
     assert!(!view.screen_text().contains("$ shell"));
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(rang(), 1, "it finished once");
@@ -1158,16 +1146,7 @@ fn an_agent_with_a_plan_to_approve_needs_its_owner_and_has_not_finished() {
     let fake = fake_agent();
     std::fs::copy(fake, &agent).unwrap();
     let view = open_in_terminal(&home, &work);
-    let sees = |wanted: &str| {
-        assert!(
-            wait_until(Duration::from_secs(20), || view
-                .screen_text()
-                .contains(wanted)),
-            "never {wanted}:\n{}",
-            view.screen_text()
-        );
-    };
-    sees("  › cmd");
+    sees(&view, "  › cmd");
     let mut output = view.subscribe();
     let works = "*~Pondering~(1s)|esc~to~interrupt";
     let settings = "────────|~~Settings~~Config|~~↓~to~navigate~·~esc~to~go~back";
@@ -1177,9 +1156,9 @@ fn an_agent_with_a_plan_to_approve_needs_its_owner_and_has_not_finished() {
         agent.display()
     );
     view.write_input(command.as_bytes()).unwrap();
-    sees(" working ");
-    sees("esc to go back");
-    sees(" waiting ");
+    sees(&view, " working ");
+    sees(&view, "esc to go back");
+    sees(&view, " waiting ");
     assert!(!view.screen_text().contains(" done "));
     let mut rings = 0;
     while let Ok(bytes) = output.try_recv() {
@@ -1189,7 +1168,6 @@ fn an_agent_with_a_plan_to_approve_needs_its_owner_and_has_not_finished() {
     view.write_input(b"\x02d").unwrap();
 }
 
-/// The way to an agent leads through its workspace, from the keyboard alone.
 /// A tool that was installed as a script starts from the window, is known by its name, and
 /// leaves a shell when it ends.
 #[test]
@@ -1221,25 +1199,16 @@ fn a_tool_installed_as_a_script_starts_and_leaves_a_shell() {
     let exit = home.path().join("exit").display().to_string();
     let env = [("PATH", path.as_str()), ("FAKE_AGENT_EXIT", &exit)];
     let view = run_in_terminal(&home, &work, &[], &env);
-    let sees = |wanted: &str| {
-        assert!(
-            wait_until(Duration::from_secs(20), || view
-                .screen_text()
-                .contains(wanted)),
-            "never {wanted}:\n{}",
-            view.screen_text()
-        );
-    };
-    sees("  › cmd");
+    sees(&view, "  › cmd");
     click_text(&view, "[+ New]");
-    sees("Claude Code");
+    sees(&view, "Claude Code");
     click_text(&view, "Claude Code");
-    sees("    cmd ");
+    sees(&view, "    cmd ");
     // Its name and how it stands, in the column.
-    sees("  › claude ");
-    sees(" working ");
+    sees(&view, "  › claude ");
+    sees(&view, " working ");
     std::fs::write(home.path().join("exit"), "").unwrap();
-    sees("  › claude            ");
+    sees(&view, "  › claude            ");
     assert!(!view.screen_text().contains("YANLIS-ARAC"));
     view.write_input(b"echo kabuk-kaldi\r").unwrap();
     assert!(
@@ -1252,6 +1221,7 @@ fn a_tool_installed_as_a_script_starts_and_leaves_a_shell() {
     view.write_input(b"\x02d").unwrap();
 }
 
+/// The way to an agent leads through its workspace, from the keyboard alone.
 #[test]
 fn the_list_of_agents_leads_to_one_in_another_workspace() {
     let home = TestHome::new();
@@ -1270,24 +1240,18 @@ fn the_list_of_agents_leads_to_one_in_another_workspace() {
     let out = home.command(&start).current_dir(&there).output().unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
     let view = open_in_terminal(&home, &here);
-    let sees = |wanted: &str| {
-        assert!(
-            wait_until(Duration::from_secs(20), || view
-                .screen_text()
-                .contains(wanted)),
-            "never {wanted}:\n{}",
-            view.screen_text()
-        );
-    };
-    sees(" bg work ");
-    sees("▼ proje");
+    sees(&view, " bg work ");
+    sees(&view, "▼ proje");
     assert!(!view.screen_text().contains("BURADAYIM"));
     view.write_input(b"\x02a").unwrap();
-    sees("api · Claude Code · background work running · sunucu");
+    sees(
+        &view,
+        "api · Claude Code · background work running · sunucu",
+    );
     view.write_input(b"\r").unwrap();
-    sees("▼ sunucu");
-    sees("BURADAYIM");
-    sees("  › api ");
+    sees(&view, "▼ sunucu");
+    sees(&view, "BURADAYIM");
+    sees(&view, "  › api ");
     view.write_input(b"\x02d").unwrap();
 }
 

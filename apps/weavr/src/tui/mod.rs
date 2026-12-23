@@ -58,7 +58,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
-use weavr_types::{Layout, PaneId, PaneNode, SessionId, SessionState};
+use weavr_types::{Layout, PaneId, SessionId, SessionState};
 
 use crate::account;
 use crate::attach::terminal::{self, RawTerminal};
@@ -140,7 +140,7 @@ pub(crate) async fn run(
         return Err(unexpected(m, format!("{reply:?}")));
     };
     if !interactive() || !std::io::stdout().is_terminal() {
-        let panes: usize = layout.tabs.iter().map(|t| count_panes(&t.root)).sum();
+        let panes: usize = layout.tabs.iter().map(|t| t.root.leaves().len()).sum();
         let running = sessions.iter().filter(|s| s.state == SessionState::Running);
         let running = running.count();
         println!(
@@ -274,13 +274,6 @@ fn tell_terminal(sequence: &[u8]) {
     let mut out = std::io::stdout();
     let _ = out.write_all(sequence);
     let _ = out.flush();
-}
-
-fn count_panes(node: &PaneNode) -> usize {
-    match node {
-        PaneNode::Leaf { .. } => 1,
-        PaneNode::Split { first, second, .. } => count_panes(first) + count_panes(second),
-    }
 }
 
 /// The whole terminal. Asked with every `TICK` only: on Windows each question is several round
@@ -582,13 +575,13 @@ impl Service<'_> {
         });
     }
 
-    /// Sends a request that only a person may make, beside the interface: checking who asks and
-    /// reaching the relay both take a moment.
     /// Whoever asks the service for an answer has read it, for every surface.
     async fn answer_read(&mut self, request_id: String) {
         let _ = self.conn.call(Request::Conversation { request_id }).await;
     }
 
+    /// Sends a request that only a person may make, beside the interface: checking who asks and
+    /// reaching the relay both take a moment.
     fn person_asks(
         &self,
         app: &App,
@@ -1131,7 +1124,6 @@ impl Service<'_> {
     /// Brings the lists up to date: workspaces, sessions started or ended elsewhere and the
     /// inbox. A session started elsewhere is attached to the tab it was given.
     async fn refresh(&mut self, app: &mut App) {
-        let mut counts: HashMap<String, usize> = HashMap::new();
         let mut places = Vec::new();
         if let Ok(Response::Sessions { sessions }) = self.conn.call(Request::ListSessions).await {
             let here = weavr_types::workspace_key(&app.workspace);
@@ -1170,7 +1162,6 @@ impl Service<'_> {
                         folder: session.workspace,
                     });
                 }
-                *counts.entry(key.clone()).or_default() += 1;
                 places.push((session.id, key));
             }
             let now = crate::output::iso8601_utc(crate::output::now_ms());
@@ -1191,10 +1182,6 @@ impl Service<'_> {
             let mut listed: Vec<Workspace> = workspaces
                 .into_iter()
                 .map(|w| Workspace {
-                    running: counts
-                        .get(&weavr_types::workspace_key(&w.path))
-                        .copied()
-                        .unwrap_or(0),
                     path: w.path,
                     title: w.title,
                     place: w.place,

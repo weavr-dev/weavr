@@ -16,7 +16,7 @@ use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
 use weavr_session::{IdSource, RandomIds, SessionInfo, SessionState, workspace_key};
 use weavr_types::shown_text;
 
-use crate::ipc::{Response, SessionView};
+use crate::ipc::{Response, SessionView, refusal};
 use crate::link::Link;
 use crate::live::{Check, Outcome, Panes, Step, Wait, Way};
 use crate::paths::StatePaths;
@@ -130,14 +130,14 @@ impl Incoming {
 
 /// How long a question lives (R-12), as the relay keeps it.
 const REQUEST_TTL_MS: i64 = 24 * 3600 * 1000;
-/// How long an ended question is still told to the interface, so that it can say how it went.
 /// `detail` of a draft that was read from the agent's screen.
 const FROM_SCREEN: &str = "from_screen";
+/// How long an ended question is still told to the interface, so that it can say how it went.
 const JUST_ENDED_MS: i64 = 60_000;
 /// Ended questions kept in each direction, the newest ones. TODO(OQ-09): how long they are kept
 /// is undecided; this only bounds the file.
 const KEPT: usize = 300;
-/// A send not confirmed by the relay within this time is tried again (review minor).
+/// A send not confirmed by the relay within this time is tried again.
 const RESEND_AFTER_MS: i64 = 30_000;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -209,10 +209,6 @@ fn final_incoming(status: &str) -> bool {
 
 fn final_sent(status: &str) -> bool {
     !matches!(status, "sending" | "delivered" | "pending_approval")
-}
-
-fn error(code: &str) -> Response {
-    Response::Error { code: code.into() }
 }
 
 impl Conversations {
@@ -314,7 +310,7 @@ impl Conversations {
         tell: bool,
     ) -> Response {
         if text.trim().is_empty() {
-            return error("empty_question");
+            return refusal("empty_question");
         }
         let request = new_id("req");
         let conversation = new_id("cnv");
@@ -351,7 +347,7 @@ impl Conversations {
                 // It is said right here.
                 x.tell = false;
             });
-            return error("not_linked");
+            return refusal("not_linked");
         }
         Response::Json { value: json!(sent) }
     }
@@ -401,7 +397,7 @@ impl Conversations {
             return Response::Json { value: json!(sent) };
         }
         if !self.link.send(&envelope(Kind::Cancel, id, Value::Null)) {
-            return error("not_linked");
+            return refusal("not_linked");
         }
         self.set_sent(id, |x| x.status = "cancelled".into());
         self.show_sent(id, || false)
@@ -511,7 +507,7 @@ impl Conversations {
     /// The intake gate: the owner lets the question reach the agent open in the session. A busy
     /// agent's work is not interrupted (AC-4): the question waits for it.
     /// A question whose request expired or whose grant is gone never reaches the agent, even
-    /// if the grant was taken back elsewhere (review I2, WR-SEC-05).
+    /// if the grant was taken back elsewhere (WR-SEC-05).
     pub fn accept(self: &Arc<Self>, id: &str) -> Response {
         let Some(item) = self.incoming(id) else {
             return Response::NotFound;
@@ -519,17 +515,19 @@ impl Conversations {
         match item.status.as_str() {
             "delivered" => {}
             // Its grant ended before the owner came to it.
-            "revoked" => return error("revoked"),
-            _ => return error("not_waiting"),
+            "revoked" => return refusal("revoked"),
+            _ => return refusal("not_waiting"),
         }
         if let Err(code) = self.still_allowed(&item) {
-            return error(code);
+            return refusal(code);
         }
         let way = self.panes.way(&item.session_id, item.unseen());
         match way {
-            Way::None => return error("no_agent"),
-            Way::Yourself => return error("cannot_answer"),
-            Way::Copy if !self.panes.was_tried(&item.session_id) => return error("cannot_answer"),
+            Way::None => return refusal("no_agent"),
+            Way::Yourself => return refusal("cannot_answer"),
+            Way::Copy if !self.panes.was_tried(&item.session_id) => {
+                return refusal("cannot_answer");
+            }
             Way::Live | Way::Copy => {}
         }
         // Checked and set at once: two accepts cannot start two model calls.
@@ -544,7 +542,7 @@ impl Conversations {
             _ => false,
         });
         if !started {
-            return error("not_waiting");
+            return refusal("not_waiting");
         }
         if way == Way::Live {
             let first = Step::Queued(Wait::Busy);
@@ -796,10 +794,10 @@ impl Conversations {
             return Response::NotFound;
         };
         if final_incoming(&item.status) {
-            return error("already_ended");
+            return refusal("already_ended");
         }
         if !self.decline_to_relay(id, "declined") {
-            return error("not_linked");
+            return refusal("not_linked");
         }
         self.set_incoming(id, if discard { "discarded" } else { "declined" }, None);
         self.show_incoming(id)
@@ -818,13 +816,13 @@ impl Conversations {
             "delivered" | "running" if text.is_some() => {
                 let queued = item.status == "running";
                 if queued && self.waits_for(&item).is_none() {
-                    return error("no_draft");
+                    return refusal("no_draft");
                 }
                 if let Err(code) = self.still_allowed(&item) {
-                    return error(code);
+                    return refusal(code);
                 }
                 if queued && !self.take_back(id) {
-                    return error("no_draft");
+                    return refusal("no_draft");
                 }
                 self.update(|s| {
                     if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
@@ -834,7 +832,7 @@ impl Conversations {
                 });
             }
             "revoked" => return self.show_incoming(id),
-            _ => return error("no_draft"),
+            _ => return refusal("no_draft"),
         }
         if let Some(edited) = text {
             self.update(|s| {
@@ -853,7 +851,7 @@ impl Conversations {
             return self.show_incoming(id);
         }
         if !self.send_answer(&item) {
-            return error("not_linked");
+            return refusal("not_linked");
         }
         self.set_incoming(id, "sending", None);
         self.show_incoming(id)
@@ -893,7 +891,7 @@ impl Conversations {
                         x.source = Some(body.source);
                     }
                 });
-                // Only the asker's word makes it "answered" for the owner (review I4); said
+                // Only the asker's word makes it "answered" for the owner; said
                 // again for a repeated answer, which is ignored above.
                 if known {
                     self.link.send(&envelope(
@@ -969,7 +967,7 @@ impl Conversations {
                         };
                     }
                 });
-                // Only an answer the owner already released moves on this (review I3): an
+                // Only an answer the owner already released moves on this: an
                 // error never turns a draft into something that is sent.
                 if !was_sent
                     && let Some(i) = self.incoming(&request)

@@ -10,7 +10,7 @@ use weavr_policy::{ApprovalMode, Capability, Length, Scope};
 
 use crate::account;
 use crate::credentials;
-use crate::ipc::{Caller, RelayError, Response};
+use crate::ipc::{Caller, RelayError, Response, refusal};
 use crate::paths::StatePaths;
 use crate::relay::{Method, Relay};
 use weavr_client::grants_file;
@@ -22,7 +22,7 @@ pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'stati
         return Err("caller_unverified");
     };
     // The session job (or, outside Windows, the sessions' environment mark) catches what the
-    // process tree cannot: a program whose parent already exited (review I-1).
+    // process tree cannot: a program whose parent already exited.
     match caller.in_session() {
         Some(true) => return Err("refused_from_session"),
         Some(false) => {}
@@ -138,7 +138,6 @@ fn relay_error(e: RelayError) -> Response {
 
 /// The logged-in account's relay and credential.
 fn relay(paths: &StatePaths) -> Result<(Relay, String), Response> {
-    let refusal = |code: &str| Response::Error { code: code.into() };
     let current = account::load(paths).ok_or_else(|| refusal("not_logged_in"))?;
     let credential =
         credentials::credential(&current).ok_or_else(|| refusal("credential_missing"))?;
@@ -238,9 +237,7 @@ pub fn create(paths: &StatePaths, runtime: &tokio::runtime::Handle, g: &NewGrant
         Ok(grant) => grant,
         // The body could not be read there: a relay that does not know this kind of grant.
         Err(RelayError::Failed(422, _)) => {
-            return Response::Error {
-                code: "server:unsupported".into(),
-            };
+            return refusal("server:unsupported");
         }
         Err(e) => return relay_error(e),
     };
@@ -259,9 +256,7 @@ pub fn create(paths: &StatePaths, runtime: &tokio::runtime::Handle, g: &NewGrant
             && code != "server:not_found"
         {
             tracing::warn!(code, "an earlier, wider grant could not be taken back");
-            return Response::Error {
-                code: "earlier_grant_kept".into(),
-            };
+            return refusal("earlier_grant_kept");
         }
     }
     if let (Some(shown), Value::Object(said)) = (grant.as_object_mut(), json!(held)) {
@@ -276,7 +271,7 @@ pub fn revoke(
     grant_id: &str,
     capability: Option<&str>,
 ) -> Response {
-    // It goes into a URL: only a grant id's own characters (review).
+    // It goes into a URL: only a grant id's own characters.
     let well_formed = grant_id.strip_prefix("grt_").is_some_and(|rest| {
         !rest.is_empty() && rest.len() <= 48 && rest.chars().all(|c| c.is_ascii_hexdigit())
     });

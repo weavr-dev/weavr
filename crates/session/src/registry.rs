@@ -4,7 +4,7 @@ mod started;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use tokio::sync::broadcast;
 
 use self::started::command_text;
 pub use self::started::{Conversations, OpenTool};
+use crate::pty::lock;
 use crate::workspace_key;
 use crate::{
     Alias, Clock, CommandSpec, Description, IdError, IdSource, LastScreen, Layout, ProcessStatus,
@@ -87,10 +88,6 @@ const LAST_SCREENS: usize = 32;
 const EVENT_CHANNEL: usize = 256;
 const TERMINATE_WAIT: Duration = Duration::from_secs(5);
 const EXIT_POLL: Duration = Duration::from_secs(3600);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 impl Inner {
     /// Records the end of a session once; later calls for the same session do nothing.

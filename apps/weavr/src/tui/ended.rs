@@ -13,7 +13,7 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use weavr_types::{Continues, PaneId, Provider, SessionId, tool_in, workspace_key};
 
-use super::app::{App, Effect, collect_sessions, nonzero};
+use super::app::{App, Effect, nonzero};
 use super::hits::{clip, contains, width};
 use super::launch::What;
 use super::overlay::{Action, Item, wrap};
@@ -206,7 +206,7 @@ impl App {
         let mut shown = Vec::new();
         match (self.alone(), self.layout.active()) {
             (Some(_), _) => shown.extend(self.terminal_in_focus()),
-            (None, Some(tab)) => collect_sessions(&tab.root, &mut shown),
+            (None, Some(tab)) => shown.extend(tab.root.sessions()),
             (None, None) => {}
         }
         let ended = |id: &&&SessionId| self.sessions.get(**id).is_some_and(|s| s.ended.is_some());
@@ -266,7 +266,7 @@ impl App {
         let tabs = self.layout.tabs.iter().enumerate();
         let ended = tabs.filter(|(_, tab)| {
             let mut shown = Vec::new();
-            collect_sessions(&tab.root, &mut shown);
+            shown.extend(tab.root.sessions());
             shown.iter().all(over)
         });
         ended.map(|(index, _)| index).collect()
@@ -540,7 +540,6 @@ mod tests {
         let workspace = |path: &str| Workspace {
             path: path.into(),
             title: None,
-            running: 1,
             place: None,
         };
         app.set_workspaces(vec![workspace(HERE), workspace(THERE)]);

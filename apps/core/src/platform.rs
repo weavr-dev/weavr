@@ -75,7 +75,7 @@ impl ClientProcess {
     }
 }
 
-/// ADR-0010 · review I-1: every session process goes into one job of this service. Windows keeps
+/// ADR-0010: every session process goes into one job of this service. Windows keeps
 /// a process's children in its job whatever happens to their parents, so a program started from
 /// a session stays recognisable even after the shell between them exits. Windows apps started by
 /// their alias are the exception: what they start is known by the mark in its environment.
@@ -115,7 +115,7 @@ mod session_job {
         }
         // When the service ends, so does everything its sessions started, even what
         // escaped its parent: a helper left behind could otherwise pass the gates of the
-        // next service (review I1).
+        // next service.
         // SAFETY: a zeroed structure is a valid "no limits" value; one flag is set on it.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

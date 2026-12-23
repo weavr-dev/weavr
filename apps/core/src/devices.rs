@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use crate::credentials;
-use crate::desk::{Desk, id_in_url, refusal, text};
-use crate::ipc::Response;
+use crate::desk::{Desk, id_in_url, text};
+use crate::ipc::{Response, refusal};
 use crate::paths::StatePaths;
 use crate::relay::Method;
 

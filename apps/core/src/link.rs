@@ -27,7 +27,7 @@ use crate::remote_access::stream::Frames;
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// How long the relay may take to answer `hello`.
 const WELCOME_WAIT: Duration = Duration::from_secs(10);
-/// A link silent this long (not even a pong) is taken for dead and reconnected (B3 review).
+/// A link silent this long (not even a pong) is taken for dead and reconnected.
 /// `WEAVR_LINK_IDLE_SECS` changes it, for tests.
 const IDLE: Duration = Duration::from_secs(75);
 

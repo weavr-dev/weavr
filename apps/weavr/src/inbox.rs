@@ -8,9 +8,9 @@ use serde_json::Value;
 use weavr_client::QuestionWait;
 
 use crate::commands::{
-    EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
-    account_here, call, confirmed, failure, interactive, print_json, printable, remote_failure,
-    text_field, unexpected,
+    EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
+    account_failure, account_here, call, confirmed, failure, interactive, print_json, printable,
+    remote_failure, text_field, unexpected,
 };
 use crate::ipc::{Connection, Request, Response};
 use crate::messages::Messages;
@@ -171,18 +171,14 @@ pub async fn ask_remote(
     while waiting(&text_field(&current, "status")) {
         if tokio::time::Instant::now() >= deadline {
             // AC-6: the command stops waiting; the request lives on.
-            return Err(failure(5, m.fmt("ask.still_waiting", &[("id", &id)])));
+            return Err(failure(
+                EXIT_TIMED_OUT,
+                m.fmt("ask.still_waiting", &[("id", &id)]),
+            ));
         }
         tokio::time::sleep(POLL).await;
-        current = json_reply(
-            conn,
-            m,
-            &id,
-            Request::Conversation {
-                request_id: id.clone(),
-            },
-        )
-        .await?;
+        let request_id = id.clone();
+        current = json_reply(conn, m, &id, Request::Conversation { request_id }).await?;
     }
     if json {
         print_json(&current, m)?;
@@ -191,7 +187,7 @@ pub async fn ask_remote(
     if let Some(f) = ending(m, &text_field(&current, "status")) {
         return Err(f);
     }
-    // Someone else's text: no escape sequences reach this terminal (review I5, WR-SEC-06).
+    // Someone else's text: no escape sequences reach this terminal (WR-SEC-06).
     println!("{}", printable_text(&text_field(&current, "answer")));
     eprintln!("{}", source_label(m, &text_field(&current, "source")));
     Ok(())
@@ -216,15 +212,8 @@ pub async fn conversation(
             Ok(())
         }
         ConversationAction::Show { id, json } => {
-            let sent = json_reply(
-                conn,
-                m,
-                &id,
-                Request::Conversation {
-                    request_id: id.clone(),
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            let sent = json_reply(conn, m, &id, Request::Conversation { request_id }).await?;
             if json {
                 return print_json(&sent, m);
             }
@@ -256,15 +245,8 @@ pub async fn conversation(
             Ok(())
         }
         ConversationAction::Cancel { id } => {
-            let sent = json_reply(
-                conn,
-                m,
-                &id,
-                Request::CancelRequest {
-                    request_id: id.clone(),
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            let sent = json_reply(conn, m, &id, Request::CancelRequest { request_id }).await?;
             let key = if text_field(&sent, "status") == "cancelled" {
                 "conversation.cancelled"
             } else {
@@ -317,15 +299,8 @@ pub async fn inbox(
     };
     match action {
         InboxAction::Show { id, json } => {
-            let item = json_reply(
-                conn,
-                m,
-                &id,
-                Request::InboxShow {
-                    request_id: id.clone(),
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            let item = json_reply(conn, m, &id, Request::InboxShow { request_id }).await?;
             if json {
                 return print_json(&item, m);
             }
@@ -333,54 +308,26 @@ pub async fn inbox(
             Ok(())
         }
         InboxAction::Accept { id } => {
-            json_reply(
-                conn,
-                m,
-                &id,
-                Request::InboxAccept {
-                    request_id: id.clone(),
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            json_reply(conn, m, &id, Request::InboxAccept { request_id }).await?;
             println!("{}", m.fmt("inbox.accepted", &[("id", &id)]));
             Ok(())
         }
         InboxAction::Decline { id } => {
-            json_reply(
-                conn,
-                m,
-                &id,
-                Request::InboxDecline {
-                    request_id: id.clone(),
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            json_reply(conn, m, &id, Request::InboxDecline { request_id }).await?;
             println!("{}", m.get("inbox.declined"));
             Ok(())
         }
         InboxAction::Discard { id } => {
-            json_reply(
-                conn,
-                m,
-                &id,
-                Request::InboxDiscard {
-                    request_id: id.clone(),
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            json_reply(conn, m, &id, Request::InboxDiscard { request_id }).await?;
             println!("{}", m.get("inbox.discarded"));
             Ok(())
         }
         InboxAction::Release { id, text, yes } => {
-            let item = json_reply(
-                conn,
-                m,
-                &id,
-                Request::InboxShow {
-                    request_id: id.clone(),
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            let item = json_reply(conn, m, &id, Request::InboxShow { request_id }).await?;
             let outgoing = text.clone().unwrap_or_else(|| text_field(&item, "draft"));
             let revoked = || failure(EXIT_REFUSED, m.get("inbox.release_revoked"));
             match text_field(&item, "status").as_str() {
@@ -409,16 +356,9 @@ pub async fn inbox(
                     return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
                 }
             }
-            let after = json_reply(
-                conn,
-                m,
-                &id,
-                Request::InboxRelease {
-                    request_id: id.clone(),
-                    text,
-                },
-            )
-            .await?;
+            let request_id = id.clone();
+            let after =
+                json_reply(conn, m, &id, Request::InboxRelease { request_id, text }).await?;
             let key = match text_field(&after, "status").as_str() {
                 "revoked" => return Err(revoked()),
                 _ => "inbox.released",

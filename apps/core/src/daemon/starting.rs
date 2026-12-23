@@ -10,7 +10,7 @@ use weavr_session::{CommandSpec, SessionState, TermSize};
 use weavr_types::{Alias, Provider};
 
 use super::DaemonHandler;
-use crate::ipc::{Caller, Response};
+use crate::ipc::{Caller, Response, refusal};
 
 /// Sessions started from inside one that may run at the same time (G-2, 🟡). An agent that
 /// starts agents which start agents would otherwise have no end.
@@ -20,10 +20,6 @@ const MOST: usize = 10;
 fn most() -> usize {
     let set = std::env::var("WEAVR_MAX_STARTED").ok();
     set.and_then(|n| n.parse().ok()).unwrap_or(MOST)
-}
-
-fn error(code: &str) -> Response {
-    Response::Error { code: code.into() }
 }
 
 /// The ids of the sessions that were started from inside one.
@@ -51,7 +47,7 @@ impl Starts {
         started.retain(runs);
         if started.len() >= most() {
             tracing::warn!("a start refused: too many were started from inside sessions");
-            return error("too_many_started");
+            return refusal("too_many_started");
         }
         let reply = start();
         if let Response::Session { session } = &reply {
@@ -75,14 +71,14 @@ impl DaemonHandler {
         let by_id = |p: &Provider| p.id() == wanted.tool;
         let provider = Provider::ALL.into_iter().find(by_id);
         let Some(provider) = provider.or_else(|| Provider::from_program(&wanted.tool)) else {
-            return error("unknown_tool");
+            return refusal("unknown_tool");
         };
         let alias = wanted.alias.as_deref().unwrap_or(provider.program());
         let Ok(alias) = Alias::new(alias) else {
-            return error("invalid_alias");
+            return refusal("invalid_alias");
         };
         if !wanted.cwd.is_dir() {
-            return error("folder_missing");
+            return refusal("folder_missing");
         }
         let new = NewAgent {
             provider,
@@ -99,7 +95,7 @@ impl DaemonHandler {
                 };
                 self.start_session(Some(alias), spec, size)
             }
-            Err(why) => error(why.code()),
+            Err(why) => refusal(why.code()),
         }
     }
 }

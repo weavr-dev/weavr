@@ -75,7 +75,7 @@ pub enum ErrorCode {
     DuplicateMismatch,
     AdapterUnsupported,
     Internal,
-    /// A newer link of the same device took over; this one is closed (B3 review).
+    /// A newer link of the same device took over; this one is closed.
     Superseded,
 }
 

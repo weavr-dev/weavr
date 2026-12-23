@@ -15,7 +15,7 @@ use super::{DaemonHandler, to_relay};
 use crate::account::Account;
 use crate::credentials;
 use crate::desk::Desk;
-use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response};
+use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
@@ -123,7 +123,7 @@ impl DaemonHandler {
             return refused;
         }
         if !self.remote.is_on() {
-            return error("remote_off");
+            return refusal("remote_off");
         }
         let offered = self.remote.offer_code().map(|o| Response::RemoteCode {
             code: o.code,
@@ -153,14 +153,10 @@ impl DaemonHandler {
     }
 }
 
-fn error(code: &str) -> Response {
-    Response::Error { code: code.into() }
-}
-
 fn saved(reply: std::io::Result<Response>, failed: &str) -> Response {
     reply.unwrap_or_else(|e| {
         tracing::warn!(kind = ?e.kind(), failed, "changing remote access");
-        error(failed)
+        refusal(failed)
     })
 }
 
@@ -441,10 +437,10 @@ mod tests {
         let more = [Request::RemoteSet { on: true }, Request::RemotePair];
         for request in more {
             let refused = |caller| service.handler.handle_from(request.clone(), caller);
-            assert_eq!(refused(Caller::of(pid)), error("refused_from_session"));
-            assert_eq!(refused(Caller::default()), error("caller_unverified"));
+            assert_eq!(refused(Caller::of(pid)), refusal("refused_from_session"));
+            assert_eq!(refused(Caller::default()), refusal("caller_unverified"));
             let unchecked = service.handler.handle(request.clone());
-            assert_eq!(unchecked, error("caller_unverified"));
+            assert_eq!(unchecked, refusal("caller_unverified"));
         }
         let less = |request| service.handler.handle_from(request, Caller::of(pid));
         let off = less(Request::RemoteSet { on: false });

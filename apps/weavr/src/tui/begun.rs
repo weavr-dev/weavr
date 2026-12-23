@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use weavr_types::{Layout, PaneId, SessionId};
 
-use super::app::{App, leaf_session};
+use super::app::App;
 use super::watch::Mark;
 
 const PASTED: &[u8] = b"\x1b[200~";
@@ -194,7 +194,7 @@ impl App {
                 self.layout
                     .tabs
                     .iter()
-                    .position(|t| leaf_session(&t.root, p).is_some())
+                    .position(|t| t.root.leaf(p).is_some())
             });
             if let (Some(pane), Some(tab)) = (pane, tab)
                 && self.session_in(pane).is_none()

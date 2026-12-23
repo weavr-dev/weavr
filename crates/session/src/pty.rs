@@ -76,7 +76,7 @@ const OUTPUT_CHANNEL: usize = 1024;
 /// How long the exit path waits for the last output after the process ends.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

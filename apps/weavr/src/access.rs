@@ -10,8 +10,8 @@ use weavr_types::{ApprovalMode, Capability, Scope};
 
 use crate::commands::{
     EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
-    account_here, ambiguous, call, confirmed, failure, interactive, logged_in, print_json,
-    printable, remote_failure, text_field, unexpected,
+    account_here, ambiguous, call, confirmed, failure, interactive, logged_in, not_found,
+    print_json, printable, remote_failure, text_field, unexpected,
 };
 use crate::ipc::{Connection, Request, Response, ShareWhat};
 use crate::messages::Messages;
@@ -52,10 +52,7 @@ pub(crate) struct Wanted {
 pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Failure {
     let code = match reply {
         Response::NotFound => {
-            return failure(
-                EXIT_UNREACHABLE,
-                m.fmt("error.not_found", &[("target", target)]),
-            );
+            return not_found(m, target);
         }
         Response::Ambiguous { candidates } => return ambiguous(m, target, &candidates),
         Response::Error { code } => code,

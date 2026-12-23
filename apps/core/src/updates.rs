@@ -2,12 +2,12 @@
 //! surface, and goes on with the version it runs until it is started again.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use weavr_client::{BUILD, StatePaths, UpdateView};
+use weavr_client::{BUILD, StatePaths, UpdateView, now_ms};
 use weavr_update::{Outcome, Place, Release, Source, State, Store, UpdateError};
 
-use crate::ipc::Response;
+use crate::ipc::{Response, refusal};
 
 /// Not while a person waits for the service they just started.
 pub(crate) const FIRST_LOOK: Duration = Duration::from_secs(3 * 60);
@@ -135,9 +135,7 @@ impl Updates {
             Ok(()) => Response::Update(Box::new(self.view())),
             Err(e) => {
                 tracing::warn!(error = %e, "the choice about updates could not be written");
-                Response::Error {
-                    code: "update_not_saved".into(),
-                }
+                refusal("update_not_saved")
             }
         }
     }
@@ -205,11 +203,6 @@ fn place(folder: &Path) -> Place {
 
 fn build(release: &Release) -> String {
     format!("{}+{}", release.version, release.commit)
-}
-
-fn now_ms() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Once a day; without a connection the next turn tries again. A clock that was set back does

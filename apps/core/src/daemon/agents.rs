@@ -5,7 +5,7 @@ use std::time::Duration;
 use weavr_adapter::{Input, Templates};
 
 use super::DaemonHandler;
-use crate::ipc::{AgentAnswer, AgentView, Asker, Caller, FeatureView, Request, Response};
+use crate::ipc::{AgentAnswer, AgentView, Asker, Caller, FeatureView, Request, Response, refusal};
 use crate::own_agents;
 
 /// What the asked agent is told about who asks; not shown to people.
@@ -14,10 +14,6 @@ fn described(asker: Asker) -> &'static str {
         Asker::Owner => "the owner of this computer, from the command line",
         Asker::Agent => "another AI agent on this computer, through Weavr's MCP tools",
     }
-}
-
-fn error(code: &str) -> Response {
-    Response::Error { code: code.into() }
 }
 
 impl DaemonHandler {
@@ -60,7 +56,7 @@ impl DaemonHandler {
             Request::AgentTools => Ok(self.agent_tools()),
             Request::AgentExplain { target } => self.explained(&target),
             Request::AgentTemplate { tool } => self.template(&tool),
-            _ => Err(error("unsupported_request")),
+            _ => Err(refusal("unsupported_request")),
         };
         reply.unwrap_or_else(|refused| refused)
     }
@@ -68,7 +64,7 @@ impl DaemonHandler {
     fn agents(&self, caller: &Caller) -> Result<Vec<AgentView>, Response> {
         let mut agents = own_agents::list(&self.registry, caller.pid()).map_err(|e| {
             tracing::warn!(error = %e, "the processes could not be read");
-            error("processes_unreadable")
+            refusal("processes_unreadable")
         })?;
         if let Ok(seen) = self.agents_seen() {
             own_agents::with_stages(&mut agents, |id| {
@@ -82,7 +78,7 @@ impl DaemonHandler {
         let id = self.target(target)?.id.to_string();
         let agents = self.agents(caller)?;
         let found = agents.into_iter().find(|a| a.session.id == id);
-        found.ok_or_else(|| error("no_agent"))
+        found.ok_or_else(|| refusal("no_agent"))
     }
 
     /// Which rule of which template says what the agent in a session does (`adapter-7`). Nothing
@@ -90,7 +86,7 @@ impl DaemonHandler {
     fn explained(&self, target: &str) -> Result<Response, Response> {
         let info = self.target(target)?;
         let process = self.registry.process(&info.id).ok_or(Response::NotFound)?;
-        let unreadable = |_| error("processes_unreadable");
+        let unreadable = |_| refusal("processes_unreadable");
         let table = crate::platform::processes().map_err(unreadable)?;
         let templates = Templates::load(Some(&self.paths.agents_dir()));
         // Those below the session's own program, for whoever writes a template for one of them.
@@ -137,7 +133,7 @@ impl DaemonHandler {
         let known = Templates::load(None);
         let found = known.by_id(tool).or_else(|| known.of_program(tool));
         let text = found.and_then(|t| weavr_adapter::built_in(&t.id).map(|text| (&t.id, text)));
-        let (id, text) = text.ok_or_else(|| error("unknown_tool"))?;
+        let (id, text) = text.ok_or_else(|| refusal("unknown_tool"))?;
         let file = self.paths.agents_dir().join(format!("{id}.json"));
         let value = serde_json::json!({"tool": id, "text": text, "file": file});
         Ok(Response::Json { value })
