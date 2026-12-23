@@ -3448,11 +3448,12 @@ mod tests {
         open_folder_field(&mut app);
         let of = app.folder_wanted().unwrap();
         assert_eq!(app.folder_wanted(), None);
+        let root = if cfg!(windows) { "D:/" } else { "/" };
         let see = |app: &mut App, of: &str, names: &[&str]| {
             let folder = |n: &&str| ((*n).to_owned(), PathBuf::from(format!("{of}{n}")));
             app.folder_seen(Inside {
                 of: of.into(),
-                up: Some("D:/".into()),
+                up: Some(root.into()),
                 folders: names.iter().map(folder).collect(),
             });
         };
@@ -3472,11 +3473,11 @@ mod tests {
         );
         assert_eq!(app.folder_wanted(), Some(inside.clone()));
         see(&mut app, &inside, &["src"]);
-        assert_eq!(click(&mut app, "..  D:/"), vec![]);
-        assert_eq!(folder_field(&app).value(), "D:/");
+        assert_eq!(click(&mut app, &format!("..  {root}")), vec![]);
+        assert_eq!(folder_field(&app).value(), root);
         let open = app.texts.get("tui.input.folder_ok");
         let effects = click(&mut app, &open);
-        assert_eq!(effects, vec![Effect::OpenFolder { text: "D:/".into() }]);
+        assert_eq!(effects, vec![Effect::OpenFolder { text: root.into() }]);
     }
 
     #[test]
