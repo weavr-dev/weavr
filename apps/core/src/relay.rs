@@ -1,5 +1,8 @@
 //! Calls to the relay's HTTP API (`identity-1`, `relay-1`). Used only for and after a login.
 
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use serde::Deserialize;
 
 /// HTTP methods for [`Relay::api`]; callers need no network crate of their own.
@@ -22,6 +25,17 @@ pub struct LoginStart {
     pub expires_in: u64,
 }
 
+/// One for all calls, so that they share a connection.
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        // Shorter than the whole call: what never got through was not done either.
+        .connect_timeout(RELAY_LIMIT / 2)
+        // Well before a server closes it, or a change could meet a connection that just ended.
+        .pool_idle_timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_default()
+});
+
 pub struct Relay {
     base: String,
     http: reqwest::Client,
@@ -31,11 +45,7 @@ impl Relay {
     pub fn new(server: &str) -> Relay {
         Relay {
             base: server.trim_end_matches('/').to_owned(),
-            // Shorter than the whole call: what never got through was not done either.
-            http: reqwest::Client::builder()
-                .connect_timeout(RELAY_LIMIT / 2)
-                .build()
-                .unwrap_or_default(),
+            http: HTTP.clone(),
         }
     }
 

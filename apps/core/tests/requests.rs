@@ -386,12 +386,9 @@ async fn a_login_over_the_pipe_never_shows_the_credential() {
     assert!(!home.path().join("account.json").exists());
 }
 
-/// "Could not reach the server" would be wrong about a change that may have been made there.
-#[tokio::test]
-async fn a_change_the_relay_does_not_answer_may_have_been_made() {
-    // Takes the request and says nothing.
-    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = silent.local_addr().unwrap().port();
+/// A device that is logged in at the server that listens as `server`.
+fn logged_in_at(server: &tokio::net::TcpListener) -> TestHome {
+    let port = server.local_addr().unwrap().port();
     let home = TestHome::new();
     std::fs::write(home.path().join("credential.test"), "synthetic").unwrap();
     let account = serde_json::json!({
@@ -400,6 +397,52 @@ async fn a_change_the_relay_does_not_answer_may_have_been_made() {
     });
     std::fs::write(home.path().join("account.json"), account.to_string()).unwrap();
     ok(&home, &["sessions"]);
+    home
+}
+
+/// The interface asks every two seconds: a new connection each time costs both sides more than
+/// the answer.
+#[tokio::test]
+async fn calls_one_after_the_other_share_a_connection() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let home = logged_in_at(&server);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = server.accept().await {
+            tokio::spawn(async move {
+                let mut request = [0; 4096];
+                let mut asked = 0;
+                while let Ok(n @ 1..) = stream.read(&mut request).await {
+                    if request[..n].starts_with(b"GET /api/teams ") {
+                        ASKED.fetch_add(1, SeqCst);
+                        CONNECTIONS.fetch_add(usize::from(asked == 0), SeqCst);
+                        asked += 1;
+                    }
+                    let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+                    if stream.write_all(answer).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    let mut conn = connected(home.path()).await;
+    for _ in 0..3 {
+        conn.call(Request::Teams).await.unwrap();
+    }
+    assert!(ASKED.load(SeqCst) >= 3, "{ASKED:?}");
+    assert_eq!(CONNECTIONS.load(SeqCst), 1);
+}
+
+/// "Could not reach the server" would be wrong about a change that may have been made there.
+#[tokio::test]
+async fn a_change_the_relay_does_not_answer_may_have_been_made() {
+    // Takes the request and says nothing.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let home = logged_in_at(&silent);
     let (mut one, mut two) = (connected(home.path()).await, connected(home.path()).await);
     let invite = || Request::TeamInvite {
         team: "team_1".into(),
