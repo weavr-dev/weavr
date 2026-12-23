@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-22 (v1.1) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-23 (v1.2) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -58,6 +58,13 @@ Code, file, message-field and command names are in English, and so are the docum
 | Relay | `relay` | The service that devices connect out to and that carries envelopes. Its server side is closed source (ADR-0014) | `relay` |
 | Link | `link` | The open two-way channel between a device and the relay | `relay` |
 | Receipt | `receipt` | A message saying that an envelope was received | `relay` |
+
+## Updates
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Release | `release` | A published build of Weavr for one system, named by version and commit (🟡) | `update` |
+| Update | `update` | Putting the programs of a newer release in place of the installed ones (🟡) | `update` |
 
 ## Surfaces
 

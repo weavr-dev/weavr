@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-22 (v1.1) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-23 (v1.2) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -16,6 +16,7 @@ This file holds three things: which module owns what, in which direction modules
 | `protocol` | Versioned message envelopes, field validation, error codes | Shared core | Yes |
 | `relay` | The link, finding the connected device, routing envelopes, receipts | Server, and the link client on the device | Yes |
 | `conversation` | Request life cycle, inbox, draft, running the intake and release gates, conversation history | Device; state information on the server | Yes |
+| `update` (🟡) | Looking for a newer release, checking it, putting its programs in place | Device | No |
 
 **Every module is a Rust package** (`51` WR-RS-02); allowed dependencies are enforced by the Cargo dependency list. The server sides of `identity`, `team` and `relay` are part of the closed service (ADR-0014). The relay is a separate, closed service; only its protocol is described here.
 
@@ -59,6 +60,7 @@ A module knows another one (calls its queries or commands) only if this table sa
 | `protocol` | — | Pure types and validation |
 | `session` | — | The local core depends on nothing (WR-ARC-03) |
 | `identity` | — | Account and device stand on their own |
+| `update` (🟡) | — | Knows files and a public list, no session and no account; the local service calls it |
 | `adapter` | `session` | Finds the agent in a session |
 | `team` | `identity` | A member is an account |
 | `policy` | `identity`, `team` | A decision needs account, device and membership |
@@ -121,6 +123,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-2`](../specs/2026-12-22-conversation-2.md) | `conversation` | The question is asked on top of the screen | B4 | v1, implemented |
 | [`conversation-3`](../specs/2026-12-22-conversation-3.md) | `conversation` | The question goes to the open agent | B4 | v1, implemented |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
+| [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | draft v1 |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes, then live-stream envelopes | B5, B6 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.

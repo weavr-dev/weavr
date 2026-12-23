@@ -16,7 +16,7 @@ On Windows a process passes all of its inheritable handles to the processes it s
 
 ## Decision
 
-Option 1. The call exists only in `apps/weavr/src/platform.rs` and runs on the path that starts the service.
+Option 1. The call exists only in `crates/client/src/platform.rs` (since ADR-0014 split the surfaces from the service; before, `apps/weavr/src/platform.rs`) and runs on the path that starts the service.
 
 ## Consequences
 
