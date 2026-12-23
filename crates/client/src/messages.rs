@@ -20,7 +20,7 @@ pub const PROTOCOL: u32 = 1;
 /// added that a surface relies on. Within one [`PROTOCOL`] requests are only ever added, so a
 /// service with a lower number still answers everything it knows. 0: from before the number.
 ///
-/// 2: [`Request::Stages`], [`Request::Questions`].
+/// 2: [`Request::Stages`], [`Request::Questions`]; what a [`SessionView`] was started with.
 pub const CONTRACT: u32 = 2;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
@@ -398,6 +398,13 @@ pub struct SessionView {
     /// What it is for, in its owner's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// What was started in it, to start it again: in [`Response::Sessions`] and
+    /// [`Response::Workspace`], and when attaching. `None`: the default shell, or not told. The
+    /// arguments can hold private things: a surface does not print them unasked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

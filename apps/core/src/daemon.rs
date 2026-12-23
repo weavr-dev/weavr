@@ -250,11 +250,20 @@ fn views_with_pids(registry: &SessionRegistry, sessions: &[SessionInfo]) -> Vec<
     sessions
         .iter()
         .map(|info| {
-            let mut view = ipc::view(info);
+            let mut view = view_with_program(registry, info);
             view.pid = registry.process(&info.id).and_then(|p| p.pid());
             view
         })
         .collect()
+}
+
+/// With what was started in it.
+fn view_with_program(registry: &SessionRegistry, info: &SessionInfo) -> SessionView {
+    let mut view = ipc::view(info);
+    if let Some(spec) = registry.spec(&info.id) {
+        (view.program, view.args) = (spec.program, spec.args);
+    }
+    view
 }
 
 fn session_reply(result: Result<SessionInfo, SessionError>, failure: &str) -> Response {
@@ -310,7 +319,7 @@ impl DaemonHandler {
             .list()
             .iter()
             .filter(|s| s.state == SessionState::Running && ids.contains(&s.id))
-            .map(ipc::view)
+            .map(|s| view_with_program(&self.registry, s))
             .collect()
     }
 
@@ -800,7 +809,7 @@ impl Handler for DaemonHandler {
     ) -> Result<(SessionView, Arc<weavr_session::PtyProcess>), Response> {
         let info = self.target(target)?;
         let process = self.registry.process(&info.id).ok_or(Response::NotFound)?;
-        Ok((ipc::view(&info), process))
+        Ok((view_with_program(&self.registry, &info), process))
     }
 
     fn handle(&self, request: Request) -> Response {

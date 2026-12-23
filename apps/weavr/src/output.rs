@@ -126,6 +126,8 @@ mod tests {
             started_at_ms: 0,
             exit_code,
             pid: None,
+            program: None,
+            args: Vec::new(),
         }
     }
 

@@ -512,6 +512,37 @@ async fn stages_and_questions_have_types_and_the_same_json_as_before() {
     assert_eq!(conn.call(Request::AgentStages).await.unwrap(), empty);
 }
 
+/// A surface can start the same program again after it ended.
+#[tokio::test]
+async fn a_session_says_what_it_was_started_with() {
+    let home = TestHome::new();
+    ok(&home, &["session", "start", "--name", "kabuk"]);
+    let hello = [
+        "session",
+        "start",
+        "--name",
+        "selam",
+        "--",
+        "cmd.exe",
+        "/d",
+        "/c",
+        "echo merhaba",
+    ];
+    ok(&home, &hello);
+    let mut conn = connected(home.path()).await;
+    let Response::Sessions { sessions } = conn.call(Request::ListSessions).await.unwrap() else {
+        panic!("no sessions")
+    };
+    let of = |alias: &str| sessions.iter().find(|s| s.alias == alias).unwrap();
+    assert_eq!((&of("kabuk").program, of("kabuk").args.len()), (&None, 0));
+    assert_eq!(of("selam").program.as_deref(), Some("cmd.exe"));
+    assert_eq!(of("selam").args, ["/d", "/c", "echo merhaba"]);
+    // Arguments can hold private things: lists do not print them unasked.
+    for list in [&["sessions"][..], &["sessions", "--json"]] {
+        assert!(!ok(&home, list).contains("merhaba"), "{list:?}");
+    }
+}
+
 /// A connection that says and hears plain JSON, as a program built from other sources does.
 async fn plain_connection(home: &Path) -> (ipc::transport::ClientStream, serde_json::Value) {
     let daemon = std::fs::read(home.join("daemon.json")).unwrap();

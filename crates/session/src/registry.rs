@@ -54,6 +54,8 @@ struct Inner {
 
 struct Entry {
     info: SessionInfo,
+    /// What was started; not written down, as `info` is.
+    spec: CommandSpec,
     /// Released when the process ends: its pseudo terminal and screen are no longer needed.
     process: Option<Arc<PtyProcess>>,
 }
@@ -168,6 +170,7 @@ impl SessionRegistry {
         }
         lock(&inner.sessions).push(Entry {
             info: info.clone(),
+            spec,
             process: Some(Arc::clone(&process)),
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
@@ -249,6 +252,13 @@ impl SessionRegistry {
             .iter()
             .find(|e| &e.info.id == id)
             .and_then(|e| e.process.clone())
+    }
+
+    /// What was started in a session.
+    pub fn spec(&self, id: &SessionId) -> Option<CommandSpec> {
+        let sessions = lock(&self.inner.sessions);
+        let entry = sessions.iter().find(|e| &e.info.id == id)?;
+        Some(entry.spec.clone())
     }
 
     pub fn events(&self) -> broadcast::Receiver<SessionEvent> {
