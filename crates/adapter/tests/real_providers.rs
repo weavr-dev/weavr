@@ -329,12 +329,13 @@ fn opencodes_own_record_tells_the_answer_to_a_question_put_to_it() {
     let asked = Asked {
         id: &id,
         from: "elif",
-        question: "What is the code word? Reply with it only.",
+        // Nothing that sounds private, which a model may keep from a teammate.
+        question: "Which number comes after 41? Reply with it only.",
         at: "13:13 23.12.2026",
     };
     owners.says(&frame(&asked));
     match record.turn() {
-        Turn::Done(text) => assert!(text.contains("ZEBRA-17"), "{text}"),
+        Turn::Done(text) => assert!(text.contains("42"), "{text}"),
         other => panic!("{other:?}"),
     }
 }

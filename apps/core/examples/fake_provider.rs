@@ -144,6 +144,9 @@ fn opencode(args: &[String]) -> bool {
             list.push(own);
             println!("{}", serde_json::json!({"data": list}));
         }
+        ["api", "--standalone", "POST", "/api/session", "-d", body] if body.contains("agent") => {
+            println!("{}", serde_json::json!({"data": {"id": "ses_made"}}));
+        }
         ["api", "--standalone", "POST", path, ..] => {
             let id = path.rsplit('/').nth(1).unwrap_or_default();
             println!(

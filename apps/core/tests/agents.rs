@@ -217,11 +217,10 @@ fn opencode_answers_in_a_conversation_that_is_removed() {
         assert_eq!(answer["source"], source, "{alias}");
         let calls = std::fs::read_to_string(&log).unwrap();
         let ran = ran_and_removed(&calls);
-        assert_eq!(
-            ran == "ses_copy",
-            source == "live_session",
-            "{alias}: {ran}"
-        );
+        let copied = source == "live_session";
+        // One that OpenCode made itself: to others its free models are refused.
+        let wanted = if copied { "ses_copy" } else { "ses_made" };
+        assert_eq!(ran, wanted, "{alias}");
     }
 }
 
@@ -235,7 +234,7 @@ fn ran_and_removed(calls: &str) -> &str {
     let ["run", "--standalone", "--session", id, ..] = calls[run][..] else {
         panic!("{calls:?}");
     };
-    assert!(id == "ses_copy" || id.starts_with("ses_weavr"), "{id}");
+    assert!(["ses_copy", "ses_made"].contains(&id), "{id}");
     let mut after = calls[run..].iter();
     let removed = after.any(|c| c[..] == ["session", "delete", "--standalone", id]);
     assert!(removed, "{calls:?}");

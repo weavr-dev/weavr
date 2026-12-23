@@ -31,6 +31,8 @@ const TASK: &str = "--prompt=";
 
 const AGENT: &str = "weavr-question";
 
+const TITLE: &str = "Weavr";
+
 /// The last rule that fits counts. The agent may look at files and folders and nothing else: a
 /// tool that is not named is not even offered to it. No `grep`, which reads `.env` files whatever
 /// the rules for reading say, and no `glob`, whose rules do not see which folder it looks in.
@@ -168,8 +170,8 @@ fn database(home: &Path) -> PathBuf {
     data.join("opencode").join("opencode.db")
 }
 
-/// The conversation a question runs in. Its name is known before the run starts, so that it can
-/// be removed whatever becomes of the run: left behind, `opencode --continue` would open it in
+/// The conversation a question runs in. It is there before the run starts, so that it can be
+/// removed whatever becomes of the run: left behind, `opencode --continue` would open it in
 /// place of the owner's last one.
 struct Own {
     id: String,
@@ -178,8 +180,16 @@ struct Own {
 }
 
 impl Own {
-    /// A new one, which the run makes. The name has to be free: a run in an existing
-    /// conversation would go on in that one.
+    /// A new one that OpenCode makes: its free models answer in no other.
+    fn made(program: &Path, q: &Question<'_>) -> Option<Own> {
+        let body = serde_json::json!({"title": TITLE, "agent": AGENT}).to_string();
+        let made = data(program, q, &["POST", "/api/session", "-d", &body])?;
+        let id = made["id"].as_str().filter(|id| is_id(id))?.to_owned();
+        Some(Own { id, copy: false })
+    }
+
+    /// A new one that the run makes, with a name of ours. It has to be free: a run in an
+    /// existing conversation would go on in that one.
     fn new() -> Own {
         // Each state has keys of its own from the system's random source.
         let part = || RandomState::new().build_hasher().finish();
@@ -206,7 +216,8 @@ impl Own {
             }
             Some(copy)
         });
-        copy.unwrap_or_else(Own::new)
+        let new = || Own::made(program, q).unwrap_or_else(Own::new);
+        copy.unwrap_or_else(new)
     }
 
     fn name(&self) -> &str {
@@ -219,7 +230,7 @@ impl Own {
         let mut args = vec!["run", "--standalone", "--session", &self.id];
         if !self.copy {
             // With a title it does not ask a model for one.
-            args.extend(["--title", "Weavr"]);
+            args.extend(["--title", TITLE]);
         }
         args.extend(["--agent", AGENT, "--format", "json"]);
         args.into_iter().map(str::to_owned).collect()
@@ -328,9 +339,8 @@ fn is_left(program: &Path, q: &Question<'_>, session: &Value) -> bool {
 fn another_since(list: &Value, open: &Value, since_ms: i64) -> bool {
     let mut list = list.as_array().into_iter().flatten();
     list.any(|other| {
-        let ours = other["id"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("ses_weavr"));
+        // Another question that is being answered now.
+        let ours = other["agent"] == AGENT;
         let part_of_one = !other["parentID"].is_null();
         let written = other["time"]["updated"].as_i64();
         other["id"] != open["id"] && !ours && !part_of_one && written >= Some(since_ms)
@@ -583,21 +593,19 @@ mod tests {
     #[test]
     fn a_window_may_have_left_the_conversation_it_was_started_with() {
         let open = json!({"id": "ses_1"});
-        let left = |id: &str, updated: i64, parent: Value| {
+        let left = |agent: &str, updated: i64, parent: Value| {
             let own = json!({"id": "ses_1", "time": {"updated": 9_000}});
-            let other = json!({"id": id, "parentID": parent, "time": {"updated": updated}});
+            let other = json!({"id": "ses_2", "agent": agent, "parentID": parent,
+                "time": {"updated": updated}});
             another_since(&json!([own, other]), &open, 1_000)
         };
-        assert!(left("ses_2", 2_000, Value::Null));
+        assert!(left("build", 2_000, Value::Null));
         assert!(
-            !left("ses_2", 999, Value::Null),
+            !left("build", 999, Value::Null),
             "before the terminal started"
         );
-        assert!(!left("ses_2", 2_000, json!("ses_1")), "a part of it");
-        assert!(
-            !left(&Own::new().id, 2_000, Value::Null),
-            "another question"
-        );
+        assert!(!left("build", 2_000, json!("ses_1")), "a part of it");
+        assert!(!left(AGENT, 2_000, Value::Null), "another question");
         assert!(!another_since(&json!([]), &open, 1_000));
     }
 
