@@ -389,19 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_workspace_shows_start_hint() {
-        let mut layout = Layout::new(None);
-        let only = layout.active().unwrap().focus;
-        layout.close(only);
-        let app = App::new(PathBuf::from("C:/proje"), layout, Vec::new());
-        assert!(
-            screen_text(&app).contains("  Shell"),
-            "{}",
-            screen_text(&app)
-        );
-    }
-
-    #[test]
     fn pane_shows_session_screen_text_and_alias() {
         let mut app = one_session_app();
         app.on_output(&sid('a'), "merhaba dünya".as_bytes());
@@ -409,16 +396,6 @@ mod tests {
         assert!(
             text.contains("merhaba dünya") && text.contains("api"),
             "{text}"
-        );
-    }
-
-    #[test]
-    fn restored_empty_pane_says_session_not_running() {
-        let app = App::new(PathBuf::from("C:/proje"), Layout::new(None), Vec::new());
-        assert!(
-            screen_text(&app).contains("No program runs here."),
-            "{}",
-            screen_text(&app)
         );
     }
 

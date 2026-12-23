@@ -64,7 +64,7 @@ async fn first_event(attached: &mut Attached) -> AttachEvent {
 }
 
 #[test]
-fn ac1_reattach_keeps_id_and_shows_last_screen() {
+fn ac1_ac3_the_process_goes_on_and_reattaching_shows_its_last_screen() {
     let home = TestHome::new();
     let id = home.start_shell("api", None);
     runtime().block_on(async {
@@ -86,20 +86,9 @@ fn ac1_reattach_keeps_id_and_shows_last_screen() {
             panic!("no snapshot first")
         };
         assert!(String::from_utf8_lossy(&snapshot).contains("ilk-baglanti"));
+        second.send_input(b"echo yasi^yor\r").await.unwrap();
+        read_until(&mut second, 10, |t| t.contains("yasiyor")).await;
     });
-    assert_eq!(state_of(&home, &id).as_deref(), Some("running"));
-}
-
-#[test]
-fn ac3_detach_leaves_process_running() {
-    let home = TestHome::new();
-    let id = home.start_shell("api", None);
-    runtime().block_on(async {
-        let mut attached = attach(&home, "api", 80, 24).await;
-        let _ = first_event(&mut attached).await;
-        drop(attached);
-    });
-    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(state_of(&home, &id).as_deref(), Some("running"));
 }
 
@@ -143,7 +132,7 @@ fn two_clients_see_same_output() {
 #[test]
 fn resize_from_client_reaches_process() {
     let home = TestHome::new();
-    let script = "while($true){[Console]::WindowWidth; Start-Sleep -Milliseconds 300}";
+    let script = "while($true){'w=' + [Console]::WindowWidth + ';'; Start-Sleep -Milliseconds 300}";
     let out = home.weavr(&[
         "session",
         "start",
@@ -159,9 +148,9 @@ fn resize_from_client_reaches_process() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     runtime().block_on(async {
         let mut attached = attach(&home, "genislik", 90, 24).await;
-        read_until(&mut attached, 20, |t| t.contains("90")).await;
+        read_until(&mut attached, 20, |t| t.contains("w=90;")).await;
         attached.resize(110, 30).await.unwrap();
-        read_until(&mut attached, 10, |t| t.contains("110")).await;
+        read_until(&mut attached, 10, |t| t.contains("w=110;")).await;
     });
 }
 

@@ -938,6 +938,7 @@ async fn ac_11_a_real_terminal_goes_on_while_the_browser_does_not_read() {
             image = image.max(length);
         }
     }
+    assert!(got > 0, "the browser got nothing at all");
     assert!(got <= VIEW_WINDOW as u64 + image, "{got}");
     page.say(&json!({"type": "ack", "view": 1, "bytes": got}));
     page.typed(1, b"echo son^uc\r");

@@ -129,7 +129,9 @@ fn output_flood_without_subscriber_keeps_scrollback_bounded() {
     ];
     let p = PtyProcess::spawn(&cmd_run(&words), size80x24()).unwrap();
     assert!(p.wait_exit(secs(60)).is_some(), "still running");
-    assert!(p.scrollback_len() <= SCROLLBACK_LINES);
+    let last = || p.screen_text().contains("flood-20000");
+    assert!(wait_until(secs(10), last), "{}", p.screen_text());
+    assert_eq!(p.scrollback_len(), SCROLLBACK_LINES);
 }
 
 #[test]

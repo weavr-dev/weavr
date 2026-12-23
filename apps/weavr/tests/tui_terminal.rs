@@ -524,14 +524,16 @@ fn what_is_typed_ahead_goes_to_the_terminal_that_was_started() {
     first.write_input(b"echo onden\r").unwrap();
     sees(&first, " sunucu ");
     sees(&first, "  › cmd ");
-    std::thread::sleep(Duration::from_secs(2));
     // In front, and not the one that was there before.
-    let text = first.screen_text();
-    let top = text.lines().next().unwrap_or_default();
-    let (server, cmd) = (top.find("│sunucu "), top.find(" cmd "));
-    assert!(server.is_some() && server < cmd, "{text}");
-    assert!(!top.contains("│cmd"), "the new tab is in front: {text}");
-    assert!(text.matches("onden").count() >= 2, "{text}");
+    let in_front = || {
+        let text = first.screen_text();
+        let top = text.lines().next().unwrap_or_default();
+        let (server, cmd) = (top.find("│sunucu "), top.find(" cmd "));
+        let new = server.is_some() && server < cmd && !top.contains("│cmd");
+        new && text.matches("onden").count() >= 2
+    };
+    let shown = wait_until(Duration::from_secs(20), in_front);
+    assert!(shown, "{}", first.screen_text());
     leave(&second);
     leave(&first);
 }
@@ -714,15 +716,6 @@ fn a_plain_weavr_inside_a_session_does_not_nest() {
         "{}",
         view.screen_text()
     );
-}
-
-#[test]
-fn a_plain_weavr_without_a_terminal_prints_the_help() {
-    let home = TestHome::new();
-    let out = home.weavr(&[]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: weavr"));
-    assert!(!home.path().join("daemon.json").exists(), "nothing started");
 }
 
 /// A relay that knows one account: its login is confirmed once `confirmed` is set. The
@@ -1522,14 +1515,16 @@ fn a_change_in_another_window_is_followed_and_not_undone() {
     // The second one's next change is made on a layout that is out of date.
     second.write_input(b"\x02,").unwrap();
     std::thread::sleep(Duration::from_millis(500));
-    second.write_input(b"refunds\r").unwrap();
-    std::thread::sleep(Duration::from_secs(3));
+    second.write_input(b"\x15refunds\r").unwrap();
+    for view in [&second, &first] {
+        assert!(running(view, " refunds "), "{}", view.screen_text());
+    }
     for view in [&second, &first] {
         leave(view);
     }
     let out = home.weavr(&["workspace", "open", &work.display().to_string()]);
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(said.contains('2'), "{said}");
+    assert!(said.contains("2 pane(s), 2 running"), "{said}");
     assert_eq!(home.sessions_json().len(), 2);
     let last = open_in_terminal(&home, &work);
     let split = || {

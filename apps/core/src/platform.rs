@@ -489,7 +489,10 @@ mod tests {
         };
         for (mark, readings) in [(Some("1"), 20_000), (None, 100)] {
             let mut child = changing(mark);
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            let begun = std::time::Instant::now();
+            while marked(child.id()).is_none() && begun.elapsed().as_secs() < 10 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
             let told: Vec<_> = (0..readings).map(|_| marked(child.id())).collect();
             child.kill().unwrap();
             child.wait().unwrap();

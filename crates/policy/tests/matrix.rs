@@ -468,7 +468,10 @@ fn gates_follow_the_capability() {
 }
 
 #[test]
-fn names_round_trip() {
+fn names_are_as_agreed_and_round_trip() {
+    let names = Capability::ALL.map(Capability::as_str);
+    let agreed = ["discover", "status", "ask", "task", "view", "control"];
+    assert_eq!(names, agreed);
     for c in Capability::ALL {
         assert_eq!(Capability::parse(c.as_str()), Some(c));
         assert_eq!(serde_json::to_value(c).unwrap(), c.as_str());

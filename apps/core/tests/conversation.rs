@@ -360,10 +360,7 @@ async fn a_question_waits_while_its_owner_is_typing() {
             .screen_text()
             .contains("yarım")));
         let id = ask(&p, "Hangi alan?");
-        wait_status(&p.deniz, &id, "delivered", true);
-        ok(&p.deniz, &["inbox", "accept", &id]);
-        std::thread::sleep(Duration::from_secs(3));
-        assert_eq!(inbox_item(&p.deniz, &id)["status"], "running");
+        accept_and_wait_for(&p, &id, "typing");
         assert_eq!(agent_record(&p.deniz), "");
         assert!(view.screen_text().contains("yarım"), "left as it was");
 
@@ -444,8 +441,6 @@ async fn its_owner_answers_a_question_that_waits_for_the_agent() {
         // Nor is it told as an answer of the agent.
         assert_eq!(inbox_item(&p.deniz, &id)["live"], false);
         view.write_input(&[0x7f; 5]).unwrap();
-        std::thread::sleep(Duration::from_secs(3));
-        assert!(!agent_record(&p.deniz).contains(&id), "nor does it get it");
 
         // Once the agent has it, only its answer or the owner's no ends it; the next one waits.
         let slow = ask(&p, "[slow] Hangi port?");
@@ -454,6 +449,8 @@ async fn its_owner_answers_a_question_that_waits_for_the_agent() {
         assert!(wait_until(Duration::from_secs(20), || {
             agent_record(&p.deniz).contains(&slow)
         }));
+        let record = agent_record(&p.deniz);
+        assert!(!record.contains(&id), "what was answered is not asked");
         let item = inbox_item(&p.deniz, &slow);
         assert!(item["waits_for"].is_null(), "{item}");
         let late = ["inbox", "release", &slow, "--text", "8080", "--yes"];

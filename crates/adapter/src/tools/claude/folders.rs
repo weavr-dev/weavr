@@ -48,8 +48,8 @@ mod tests {
         let dir = claude_project_dir(home.path(), cwd);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(claude_conversation(home.path(), cwd), None);
-        std::fs::write(dir.join("old-1.jsonl"), "{}").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        let old = std::fs::File::create(dir.join("old-1.jsonl")).unwrap();
+        old.set_modified(std::time::UNIX_EPOCH).unwrap();
         std::fs::write(dir.join("new-2.jsonl"), "{}").unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
         assert_eq!(
