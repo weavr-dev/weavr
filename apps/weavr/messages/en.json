@@ -807,6 +807,8 @@
   "tui.mouse.link": "Ctrl+click opens a web address. The menu of the pane does too.",
   "tui.words.column": "sidebar side bar list wide zoom",
   "tui.share.to_team": "[Open the team window]",
+  "tui.share.nobody": "nobody",
+  "tui.share.gone": "The team has changed, and the one you chose is no longer there. Choose who to share with.",
   "tui.share.needs_team": "To share {name} you need an account and a team. Connecting shares nothing yet.",
   "tui.share.go_on": "Share {name}…",
   "tui.share.can": "{who} will be able to",

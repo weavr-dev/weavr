@@ -31,8 +31,10 @@ pub struct ShareForm {
     /// What can be shared from where the menu was, narrowest first, with its name.
     places: Vec<(ShareWhat, String)>,
     place: usize,
-    /// A teammate's login, or `None` for everyone; unset until chosen: the first teammate.
-    who: Option<Option<String>>,
+    /// A teammate's login, or `None` for everyone, and the id of the team that is on. Set
+    /// once the window shows somebody, and changed only by the person: nobody takes the
+    /// place of one who left.
+    who: Option<(String, Option<String>)>,
     length: usize,
     /// They may ask the agent, not only see the session.
     asks: bool,
@@ -66,11 +68,11 @@ impl ShareForm {
         }
     }
 
-    fn choose(&mut self, choice: Choice) {
+    fn choose(&mut self, choice: Choice, team: Option<String>) {
         self.error = None;
         match choice {
             Choice::Place(i) => self.place = i,
-            Choice::Who(who) => self.who = Some(who),
+            Choice::Who(who) => self.who = team.map(|team| (team, who)),
             Choice::Length(i) => self.length = i,
             Choice::Asks => self.asks = !self.asks,
             Choice::Automatic => self.automatic = !self.automatic,
@@ -101,10 +103,26 @@ impl App {
         }
     }
 
-    /// The chosen person; a teammate who left meanwhile is no longer one.
-    fn chosen_who(form: &ShareForm, people: &[Option<String>]) -> Option<String> {
-        let kept = form.who.clone().filter(|w| people.contains(w));
-        kept.unwrap_or_else(|| people.first().cloned().flatten())
+    /// Who the window says it is shared with, or nobody: the one who was chosen is no longer
+    /// on the team, or the team is another one.
+    fn chosen_who(
+        form: &ShareForm,
+        team: &str,
+        people: &[Option<String>],
+    ) -> Option<Option<String>> {
+        let (on, who) = form.who.as_ref()?;
+        (on == team && people.contains(who)).then(|| who.clone())
+    }
+
+    /// Keeps the first teammate as the choice as soon as the window shows one.
+    pub(super) fn keep_who(&mut self) {
+        let first = self.share_with().and_then(|(team, _, people)| {
+            let first = people.into_iter().next()?;
+            Some((team.to_owned(), first))
+        });
+        if let Some(form) = self.share.as_mut().filter(|f| f.who.is_none()) {
+            form.who = first;
+        }
     }
 
     pub(super) fn open_share(
@@ -124,8 +142,9 @@ impl App {
     }
 
     pub(super) fn share_choose(&mut self, choice: Choice, effects: &mut Vec<Effect>) {
+        let team = self.share_with().map(|(id, ..)| id.to_owned());
         if let Some(form) = &mut self.share {
-            form.choose(choice);
+            form.choose(choice, team);
         }
         // From the list of people: on to the row after them.
         if self.overlay.is_none() && self.share.is_some() && self.share_list {
@@ -146,7 +165,9 @@ impl App {
         let Some(form) = self.share.as_ref().filter(|f| !f.busy) else {
             return;
         };
-        let who = Self::chosen_who(form, &people);
+        let Some(who) = Self::chosen_who(form, &team, &people) else {
+            return;
+        };
         let (what, place) = form.places[form.place].clone();
         let mut capabilities = vec![Capability::Discover, Capability::Status];
         if form.asks {
@@ -222,7 +243,7 @@ impl App {
             scroll: 0,
         };
         let plain = |text: String| Said { text, wide: false };
-        let (Some(form), Some((_, team, people))) = (&self.share, self.share_with()) else {
+        let (Some(form), Some((id, team, people))) = (&self.share, self.share_with()) else {
             let key = match &self.team.overview {
                 Some(Overview::Choose { .. }) => "tui.team.choose",
                 Some(_) => "tui.team.none",
@@ -245,16 +266,20 @@ impl App {
             let to = |there: bool| there.then(|| Action::Choose(choice.clone()));
             Does::Turn(to(second), to(!second))
         };
-        let who = Self::chosen_who(form, &people);
-        let login = self.who_label(who.as_deref(), team);
+        let chosen = Self::chosen_who(form, id, &people);
+        let login = match &chosen {
+            Some(who) => self.who_label(who.as_deref(), team),
+            None => texts.get("tui.share.nobody"),
+        };
         let row = |key: &str, value: String, does| Row::new(texts.get(key), value, does);
         let what = turn(form.place, form.places.len(), &Choice::Place);
-        let at = people.iter().position(|p| *p == who).unwrap_or(0);
-        let mut with = row(
-            "tui.share.who",
-            login.clone(),
-            turn(at, people.len(), &|i| Choice::Who(people[i].clone())),
-        );
+        let to = |i: usize| Choice::Who(people[i].clone());
+        let at = people.iter().position(|p| Some(p) == chosen.as_ref());
+        let others = match at {
+            Some(at) => turn(at, people.len(), &to),
+            None => Does::Turn(None, Some(Action::Choose(to(0)))),
+        };
+        let mut with = row("tui.share.who", login.clone(), others);
         if people.len() > FEW {
             with.list = Some(Action::OpenPage(Page::ShareWho));
         }
@@ -280,6 +305,10 @@ impl App {
             rows.push(row("tui.share.accept", accept, does));
         }
         rows.push(button("tui.button.cancel", Action::Dismiss));
+        let Some(who) = chosen else {
+            let text = texts.get("tui.share.gone");
+            return window(rows, vec![Said { text, wide: true }]);
+        };
         rows.push(button(
             match form.busy {
                 true => "tui.share.busy",
@@ -336,13 +365,14 @@ impl App {
 
     /// Everybody it can be shared with, when they are many; choosing goes back to the window.
     pub(super) fn share_people(&self) -> Vec<Item> {
-        let (Some(form), Some((_, team, people))) = (&self.share, self.share_with()) else {
+        let (Some(form), Some((id, team, people))) = (&self.share, self.share_with()) else {
             return Vec::new();
         };
-        let chosen = Self::chosen_who(form, &people);
+        let chosen = Self::chosen_who(form, id, &people);
         let item = |who: &Option<String>| {
             let label = self.who_label(who.as_deref(), team);
-            Item::new(label, Action::Choose(Choice::Who(who.clone()))).marked(*who == chosen)
+            Item::new(label, Action::Choose(Choice::Who(who.clone())))
+                .marked(Some(who) == chosen.as_ref())
         };
         people.iter().map(item).collect()
     }
@@ -465,6 +495,16 @@ mod tests {
         if let Some(Overview::Team { members, .. }) = &mut app.team.overview {
             members.extend((0..6).map(|i| (format!("kisi{i}"), "member".to_owned())));
         }
+    }
+
+    fn grantee(effects: &[Effect]) -> Option<String> {
+        let [Effect::Share { request, .. }] = effects else {
+            panic!("{effects:?}")
+        };
+        let Request::Grant { grantee, .. } = &**request else {
+            panic!("not a grant")
+        };
+        grantee.clone()
     }
 
     fn act(app: &mut App, action: Action) -> Vec<Effect> {
@@ -674,15 +714,77 @@ mod tests {
     }
 
     #[test]
-    fn a_teammate_who_left_is_not_shared_with() {
+    fn nobody_takes_the_place_of_a_teammate_who_left() {
         let mut app = app();
         act(&mut app, Action::OpenShare(places()));
         act(&mut app, Action::Choose(Choice::Who(Some("can".into()))));
         if let Some(Overview::Team { members, .. }) = &mut app.team.overview {
             members.retain(|(l, _)| l != "can");
         }
+        // Also when the window was not drawn again yet.
+        assert!(act(&mut app, Action::ShareNow).is_empty());
+        app.refresh_page();
+        let (lines, rows) = window(&app);
+        assert!(rows.contains(&"With: nobody".to_owned()), "{rows:?}");
+        assert!(!rows.iter().any(|r| r.contains("Share")), "{rows:?}");
+        assert!(lines[0].contains("Choose who to share with"), "{lines:?}");
+        assert!(!lines.join(" ").contains("@elif"), "{lines:?}");
+
+        // The next choice counts again.
+        app.on_keys(b"\x1b[B\x1b[C", AREA);
+        assert!(window(&app).1.contains(&"With: @elif".to_owned()));
+        assert_eq!(
+            grantee(&act(&mut app, Action::ShareNow)),
+            Some("elif".into())
+        );
+    }
+
+    #[test]
+    fn who_the_window_shows_first_stays_when_somebody_joins() {
+        let mut app = app();
+        act(&mut app, Action::OpenShare(places()));
+        assert!(window(&app).1.contains(&"With: @elif".to_owned()));
+        if let Some(Overview::Team { members, .. }) = &mut app.team.overview {
+            members.insert(0, ("arda".into(), "member".into()));
+        }
         app.refresh_page();
         assert!(window(&app).1.contains(&"With: @elif".to_owned()));
+        assert_eq!(
+            grantee(&act(&mut app, Action::ShareNow)),
+            Some("elif".into())
+        );
+    }
+
+    /// The members may arrive after the window is open.
+    #[test]
+    fn who_is_shown_once_the_team_is_known_stays_too() {
+        let mut app = app();
+        let team = app.team.overview.take();
+        act(&mut app, Action::OpenShare(places()));
+        app.team.overview = team;
+        app.refresh_page();
+        assert!(window(&app).1.contains(&"With: @elif".to_owned()));
+        if let Some(Overview::Team { members, .. }) = &mut app.team.overview {
+            members.insert(0, ("arda".into(), "member".into()));
+        }
+        assert_eq!(
+            grantee(&act(&mut app, Action::ShareNow)),
+            Some("elif".into())
+        );
+    }
+
+    #[test]
+    fn everyone_is_everyone_on_the_team_that_was_chosen() {
+        let mut app = app();
+        act(&mut app, Action::OpenShare(places()));
+        act(&mut app, Action::Choose(Choice::Who(None)));
+        if let Some(Overview::Team { id, name, .. }) = &mut app.team.overview {
+            *id = "team_2".into();
+            *name = "Kargo".into();
+        }
+        assert!(act(&mut app, Action::ShareNow).is_empty());
+        app.refresh_page();
+        assert!(window(&app).1.contains(&"With: nobody".to_owned()));
     }
 
     #[test]

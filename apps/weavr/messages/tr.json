@@ -807,6 +807,8 @@
   "tui.mouse.link": "Ctrl+tık web adresini açar. Panelin menüsü de açar.",
   "tui.words.column": "kenar çubuğu liste geniş büyüt sidebar zoom",
   "tui.share.to_team": "[Ekip penceresini aç]",
+  "tui.share.nobody": "kimse seçili değil",
+  "tui.share.gone": "Ekip değişti ve seçtiğin kişi artık orada değil. Kiminle paylaşacağını seç.",
   "tui.share.needs_team": "{name} terminalini paylaşmak için hesap ve ekip gerekir. Bağlanmak henüz hiçbir şey paylaşmaz.",
   "tui.share.go_on": "Paylaş: {name}…",
   "tui.share.can": "{who} şunları yapabilecek",

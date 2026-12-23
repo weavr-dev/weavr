@@ -137,6 +137,7 @@ impl App {
             self.team.to_share = None;
         }
         self.share_list = page == Page::ShareWho;
+        self.keep_who();
         if let Some(form) = self.form(page) {
             let selected = form.first();
             self.overlay = Some(Overlay::Form(Form { selected, ..form }));
@@ -152,6 +153,7 @@ impl App {
         let Some((page, selected)) = self.page() else {
             return;
         };
+        self.keep_who();
         if let Some(form) = self.form(page) {
             let Some(Overlay::Form(old)) = &self.overlay else {
                 return;
