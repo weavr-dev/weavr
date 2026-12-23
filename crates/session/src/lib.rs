@@ -7,6 +7,7 @@ mod info;
 mod pty;
 mod registry;
 mod resolve;
+mod revision;
 mod size;
 mod snapshot;
 pub use snapshot::SNAPSHOT_MAX_BYTES;
@@ -18,6 +19,7 @@ pub use info::SessionInfo;
 pub use pty::{CommandSpec, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES};
 pub use registry::{SessionError, SessionEvent, SessionRegistry};
 pub use resolve::{Resolution, resolve};
+pub use revision::revision;
 pub use size::{Change, LocalView, Owner, RemoteView, SizeArbiter};
 pub use store::{Store, StoreError};
 pub use weavr_types::{

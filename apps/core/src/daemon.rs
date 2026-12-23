@@ -931,6 +931,7 @@ impl Handler for DaemonHandler {
                         let sessions = self.sessions_in(&layout);
                         Response::Workspace {
                             path,
+                            revision: weavr_session::revision(&layout),
                             layout: Box::new(layout),
                             sessions,
                         }
@@ -978,9 +979,18 @@ impl Handler for DaemonHandler {
                     code: format!("forget_workspace_failed: {e}"),
                 },
             },
-            Request::SaveLayout { path, layout } => match self.registry.save_layout(&path, &layout)
-            {
-                Ok(()) => Response::Saved,
+            Request::SaveLayout {
+                path,
+                layout,
+                revision,
+            } => match self.registry.save_layout(&path, &layout, revision) {
+                Ok(true) if revision.is_some() => Response::LayoutSaved {
+                    revision: weavr_session::revision(&layout),
+                },
+                Ok(true) => Response::Saved,
+                Ok(false) => Response::Error {
+                    code: "layout_changed".into(),
+                },
                 Err(e) => Response::Error {
                     code: format!("save_layout_failed: {e}"),
                 },

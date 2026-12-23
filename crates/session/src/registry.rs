@@ -49,6 +49,8 @@ struct Inner {
     clock: Arc<dyn Clock>,
     instance: String,
     sessions: Mutex<Vec<Entry>>,
+    /// Held from reading a stored layout until its change is written.
+    layouts: Mutex<()>,
     events: broadcast::Sender<SessionEvent>,
 }
 
@@ -116,6 +118,7 @@ impl SessionRegistry {
                 clock,
                 instance,
                 sessions: Mutex::new(Vec::new()),
+                layouts: Mutex::new(()),
                 events,
             }),
             mark: |_| true,
@@ -283,6 +286,7 @@ impl SessionRegistry {
         path: &Path,
         shell: Option<TermSize>,
     ) -> Result<(PathBuf, Layout), SessionError> {
+        let _alone = lock(&self.inner.layouts);
         let key = workspace_key(path);
         let store = &self.inner.store;
         if let Some((stored_path, mut layout)) = store.load_layout(&key)? {
@@ -313,18 +317,31 @@ impl SessionRegistry {
         Ok((path.to_path_buf(), layout))
     }
 
-    /// Stores the layout of the workspace of `path`.
-    pub fn save_layout(&self, path: &Path, layout: &Layout) -> Result<(), SessionError> {
-        let now = self.inner.clock.now_ms();
-        Ok(self
-            .inner
-            .store
-            .save_layout(&workspace_key(path), path, layout, now)?)
+    /// Stores the layout of the workspace of `path`. With a `revision` only if that is the
+    /// stored one: `false` when it is not, or nothing is stored.
+    pub fn save_layout(
+        &self,
+        path: &Path,
+        layout: &Layout,
+        revision: Option<u64>,
+    ) -> Result<bool, SessionError> {
+        let _alone = lock(&self.inner.layouts);
+        let store = &self.inner.store;
+        let key = workspace_key(path);
+        if let Some(expected) = revision {
+            let stored = store.load_layout(&key)?;
+            if stored.is_none_or(|(_, layout)| crate::revision(&layout) != expected) {
+                return Ok(false);
+            }
+        }
+        store.save_layout(&key, path, layout, self.inner.clock.now_ms())?;
+        Ok(true)
     }
 
     /// Names a stored workspace; an empty `title` returns it to its folder's name. `false` if
     /// it is not stored.
     pub fn rename_workspace(&self, path: &Path, title: &str) -> Result<bool, SessionError> {
+        let _alone = lock(&self.inner.layouts);
         let store = &self.inner.store;
         let key = workspace_key(path);
         let Some((stored_path, mut layout)) = store.load_layout(&key)? else {
@@ -339,6 +356,7 @@ impl SessionRegistry {
     /// Takes a workspace off the list and returns how many sessions still run in its folder;
     /// with any running it stays, so none is left out of sight.
     pub fn forget_workspace(&self, path: &Path) -> Result<usize, SessionError> {
+        let _alone = lock(&self.inner.layouts);
         let key = workspace_key(path);
         let running = self
             .list()

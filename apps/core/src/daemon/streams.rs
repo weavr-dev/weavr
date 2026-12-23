@@ -399,7 +399,7 @@ mod tests {
         let saved = service
             .handler
             .registry
-            .save_layout(service.dir.path(), &layout);
+            .save_layout(service.dir.path(), &layout, None);
         saved.unwrap();
         let listed = service.state().workspaces;
         assert_eq!(listed.len(), 1);

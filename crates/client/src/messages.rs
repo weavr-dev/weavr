@@ -21,7 +21,7 @@ pub const PROTOCOL: u32 = 1;
 /// service with a lower number still answers everything it knows. 0: from before the number.
 ///
 /// 2: [`Request::Stages`], [`Request::Questions`]; what a [`SessionView`] was started with;
-/// `empty` in [`Request::OpenWorkspace`].
+/// `empty` in [`Request::OpenWorkspace`]; revisions of layouts.
 pub const CONTRACT: u32 = 2;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
@@ -112,6 +112,11 @@ pub enum Request {
     SaveLayout {
         path: PathBuf,
         layout: Layout,
+        /// The revision this layout was made from. The reply is then
+        /// [`Response::LayoutSaved`], or the error `layout_changed` when another one is stored
+        /// by now. `None`: the last one wins, and the reply is [`Response::Saved`].
+        #[serde(default)]
+        revision: Option<u64>,
     },
     /// Gives a teammate capabilities on one of this computer's sessions (`policy-1`). Refused
     /// when it comes from inside a session (OQ-19).
@@ -443,11 +448,18 @@ pub enum Response {
         path: PathBuf,
         layout: Box<Layout>,
         sessions: Vec<SessionView>,
+        /// Tells this layout from every other one. 0: from a service before it.
+        #[serde(default)]
+        revision: u64,
     },
     Workspaces {
         workspaces: Vec<WorkspaceView>,
     },
     Saved,
+    /// The layout is stored; `revision` is the one to name next time.
+    LayoutSaved {
+        revision: u64,
+    },
     /// During an attach: the session's process ended.
     Ended {
         exit_code: Option<i32>,

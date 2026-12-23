@@ -102,6 +102,7 @@ pub(crate) async fn run(
         path,
         layout,
         sessions,
+        ..
     } = reply
     else {
         return Err(unexpected(m, format!("{reply:?}")));
@@ -853,6 +854,7 @@ impl Service<'_> {
         let request = Request::SaveLayout {
             path: app.workspace.clone(),
             layout: app.layout.clone(),
+            revision: None,
         };
         let reply = self.conn.call(request).await;
         reply
@@ -939,6 +941,7 @@ impl Service<'_> {
             path,
             layout,
             sessions,
+            ..
         }) = self.ask(app, request).await?
         else {
             return Ok(());

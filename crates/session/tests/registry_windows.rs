@@ -282,7 +282,7 @@ fn ac8_restart_keeps_layout_and_empties_panes() {
         )
         .unwrap();
     layout.assign(second, other.id.clone());
-    before.save_layout(&path, &layout).unwrap();
+    before.save_layout(&path, &layout, None).unwrap();
 
     let after = registry(&dir, "after");
     assert_eq!(after.mark_lost_from_previous_instances().unwrap().len(), 2);

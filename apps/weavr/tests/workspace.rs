@@ -93,7 +93,8 @@ fn ac8_layout_restored_after_daemon_restart_with_empty_panes() {
         assert_eq!(
             conn.call(Request::SaveLayout {
                 path: work.clone(),
-                layout
+                layout,
+                revision: None,
             })
             .await
             .unwrap(),
@@ -158,6 +159,79 @@ fn a_new_folder_can_be_opened_without_a_shell() {
         assert_eq!(gone.unwrap(), missing);
     });
     assert!(home.sessions_json().is_empty());
+}
+
+/// Two surfaces show the same workspace: neither writes over what it has not seen.
+#[test]
+fn a_layout_that_is_out_of_date_is_refused() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    runtime().block_on(async {
+        let mut conn = connect(&home).await;
+        let save = |layout: &Layout, revision| Request::SaveLayout {
+            path: work.clone(),
+            layout: layout.clone(),
+            revision,
+        };
+        let (first, seen) = open_empty(&mut conn, &work).await;
+        // Opening it again changes nothing.
+        assert_eq!(open_empty(&mut conn, &work).await, (first.clone(), seen));
+
+        let mut mine = first.clone();
+        mine.title = Some("Panel".into());
+        let reply = conn.call(save(&mine, Some(seen))).await.unwrap();
+        let Response::LayoutSaved { revision } = reply else {
+            panic!("{reply:?}")
+        };
+        assert_ne!(revision, seen);
+
+        let changed = Response::Error {
+            code: "layout_changed".into(),
+        };
+        let theirs = conn.call(save(&first, Some(seen))).await.unwrap();
+        assert_eq!(theirs, changed);
+        assert_eq!(open_empty(&mut conn, &work).await, (mine.clone(), revision));
+
+        // What is saved again as it is stays at its revision.
+        let again = conn.call(save(&mine, Some(revision))).await.unwrap();
+        assert_eq!(again, Response::LayoutSaved { revision });
+
+        // A name given elsewhere is a change too.
+        let rename = Request::RenameWorkspace {
+            path: work.clone(),
+            title: "Odeme".into(),
+        };
+        assert_eq!(conn.call(rename).await.unwrap(), Response::Saved);
+        let late = conn.call(save(&mine, Some(revision))).await.unwrap();
+        assert_eq!(late, changed);
+
+        // A surface that names no revision saves as before: the last one wins.
+        let old = conn.call(save(&first, None)).await.unwrap();
+        assert_eq!(old, Response::Saved);
+        assert_eq!(open_empty(&mut conn, &work).await, (first.clone(), seen));
+
+        // Taken off the list meanwhile: saving does not bring it back.
+        let forget = Request::ForgetWorkspace { path: work.clone() };
+        assert_eq!(conn.call(forget).await.unwrap(), Response::Saved);
+        let gone = conn.call(save(&first, Some(seen))).await.unwrap();
+        assert_eq!(gone, changed);
+    });
+}
+
+async fn open_empty(conn: &mut Connection, path: &std::path::Path) -> (Layout, u64) {
+    let open = Request::OpenWorkspace {
+        path: path.to_path_buf(),
+        cols: 80,
+        rows: 24,
+        empty: true,
+    };
+    match conn.call(open).await.unwrap() {
+        Response::Workspace {
+            layout, revision, ..
+        } => (*layout, revision),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
