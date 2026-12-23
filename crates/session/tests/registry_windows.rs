@@ -237,7 +237,7 @@ fn opening_a_new_folder_starts_a_shell_and_stores_the_layout() {
     let work = dir.path().join("ön-yüz");
     std::fs::create_dir_all(&work).unwrap();
     let reg = registry(&dir, "i");
-    let (path, layout) = reg.open_workspace(&work, size80x24()).unwrap();
+    let (path, layout) = reg.open_workspace(&work, Some(size80x24())).unwrap();
     assert_eq!(path, work);
     let sessions = leaf_sessions(&layout);
     assert_eq!(sessions.len(), 1);
@@ -255,9 +255,9 @@ fn opening_a_new_folder_starts_a_shell_and_stores_the_layout() {
 fn reopening_returns_the_stored_layout_without_new_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let reg = registry(&dir, "i");
-    let (_, first) = reg.open_workspace(dir.path(), size80x24()).unwrap();
+    let (_, first) = reg.open_workspace(dir.path(), Some(size80x24())).unwrap();
     let upper = std::path::PathBuf::from(dir.path().to_string_lossy().to_uppercase());
-    let (_, second) = reg.open_workspace(&upper, size80x24()).unwrap();
+    let (_, second) = reg.open_workspace(&upper, Some(size80x24())).unwrap();
     assert_eq!(first, second);
     assert_eq!(reg.list().len(), 1);
     reg.terminate(&reg.list()[0].id).unwrap();
@@ -267,7 +267,9 @@ fn reopening_returns_the_stored_layout_without_new_sessions() {
 fn ac8_restart_keeps_layout_and_empties_panes() {
     let dir = tempfile::tempdir().unwrap();
     let before = registry(&dir, "before");
-    let (path, mut layout) = before.open_workspace(dir.path(), size80x24()).unwrap();
+    let (path, mut layout) = before
+        .open_workspace(dir.path(), Some(size80x24()))
+        .unwrap();
     let focus = layout.active().unwrap().focus;
     let second = layout
         .split(focus, weavr_session::SplitDir::SideBySide)
@@ -284,7 +286,7 @@ fn ac8_restart_keeps_layout_and_empties_panes() {
 
     let after = registry(&dir, "after");
     assert_eq!(after.mark_lost_from_previous_instances().unwrap().len(), 2);
-    let (_, restored) = after.open_workspace(dir.path(), size80x24()).unwrap();
+    let (_, restored) = after.open_workspace(dir.path(), Some(size80x24())).unwrap();
     assert_eq!(restored.tabs.len(), 1);
     assert_eq!(leaf_sessions(&restored), vec![None, None]);
     assert!(

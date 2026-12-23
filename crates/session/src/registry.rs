@@ -276,11 +276,12 @@ impl SessionRegistry {
     }
 
     /// Opens the workspace of `path` (`Workspaces.open`): the stored layout with panes of
-    /// sessions that no longer run emptied (D-5), or a new layout with the default shell.
+    /// sessions that no longer run emptied (D-5), or a new layout: with the default shell in
+    /// the size of `shell`, or empty.
     pub fn open_workspace(
         &self,
         path: &Path,
-        size: TermSize,
+        shell: Option<TermSize>,
     ) -> Result<(PathBuf, Layout), SessionError> {
         let key = workspace_key(path);
         let store = &self.inner.store;
@@ -295,13 +296,19 @@ impl SessionRegistry {
             store.save_layout(&key, &stored_path, &layout, self.inner.clock.now_ms())?;
             return Ok((stored_path, layout));
         }
-        let spec = CommandSpec {
-            program: None,
-            args: Vec::new(),
-            cwd: path.to_path_buf(),
+        let first = match shell {
+            Some(size) => {
+                let spec = CommandSpec {
+                    program: None,
+                    args: Vec::new(),
+                    cwd: path.to_path_buf(),
+                };
+                Some(self.start(None, spec, size)?.id)
+            }
+            None if path.is_dir() => None,
+            None => return Err(PtyError::NoFolder.into()),
         };
-        let shell = self.start(None, spec, size)?;
-        let layout = Layout::new(Some(shell.id));
+        let layout = Layout::new(first);
         store.save_layout(&key, path, &layout, self.inner.clock.now_ms())?;
         Ok((path.to_path_buf(), layout))
     }

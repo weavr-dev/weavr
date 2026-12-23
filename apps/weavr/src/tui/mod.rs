@@ -91,6 +91,7 @@ pub(crate) async fn run(
             path: path.clone(),
             cols,
             rows,
+            empty: false,
         })
         .await
         .map_err(|e| unexpected(m, e))?;
@@ -928,7 +929,12 @@ impl Service<'_> {
     /// Leaves the open workspace without saving it and shows the one at `path`.
     async fn show(&mut self, app: &mut App, path: PathBuf) -> std::io::Result<()> {
         let (cols, rows) = terminal::size();
-        let request = Request::OpenWorkspace { path, cols, rows };
+        let request = Request::OpenWorkspace {
+            path,
+            cols,
+            rows,
+            empty: false,
+        };
         let Some(Response::Workspace {
             path,
             layout,

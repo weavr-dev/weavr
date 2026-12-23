@@ -919,8 +919,14 @@ impl Handler for DaemonHandler {
                     Err(reply) => reply,
                 }
             }
-            Request::OpenWorkspace { path, cols, rows } => {
-                match self.registry.open_workspace(&path, TermSize { cols, rows }) {
+            Request::OpenWorkspace {
+                path,
+                cols,
+                rows,
+                empty,
+            } => {
+                let shell = (!empty).then_some(TermSize { cols, rows });
+                match self.registry.open_workspace(&path, shell) {
                     Ok((path, layout)) => {
                         let sessions = self.sessions_in(&layout);
                         Response::Workspace {

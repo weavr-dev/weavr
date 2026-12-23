@@ -35,6 +35,7 @@ async fn open(conn: &mut Connection, path: &std::path::Path) -> (Layout, Vec<Str
             path: path.to_path_buf(),
             cols: 80,
             rows: 24,
+            empty: false,
         })
         .await
         .unwrap()
@@ -123,6 +124,40 @@ fn ac8_layout_restored_after_daemon_restart_with_empty_panes() {
         home.sessions_json().is_empty(),
         "restoring must not start processes (D-5)"
     );
+}
+
+#[test]
+fn a_new_folder_can_be_opened_without_a_shell() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    runtime().block_on(async {
+        let mut conn = connect(&home).await;
+        let open = |path: &std::path::Path, empty| Request::OpenWorkspace {
+            path: path.to_path_buf(),
+            cols: 80,
+            rows: 24,
+            empty,
+        };
+        // Once it is stored, the choice of the first time does not come up again.
+        for empty in [true, false] {
+            let reply = conn.call(open(&work, empty)).await.unwrap();
+            let Response::Workspace {
+                layout, sessions, ..
+            } = reply
+            else {
+                panic!("{reply:?}")
+            };
+            assert_eq!(pane_sessions(&layout), [None]);
+            assert!(sessions.is_empty());
+        }
+        let gone = conn.call(open(&home.path().join("yok"), true)).await;
+        let missing = Response::Error {
+            code: "folder_missing".into(),
+        };
+        assert_eq!(gone.unwrap(), missing);
+    });
+    assert!(home.sessions_json().is_empty());
 }
 
 #[test]

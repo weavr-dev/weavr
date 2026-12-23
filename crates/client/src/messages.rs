@@ -20,7 +20,8 @@ pub const PROTOCOL: u32 = 1;
 /// added that a surface relies on. Within one [`PROTOCOL`] requests are only ever added, so a
 /// service with a lower number still answers everything it knows. 0: from before the number.
 ///
-/// 2: [`Request::Stages`], [`Request::Questions`]; what a [`SessionView`] was started with.
+/// 2: [`Request::Stages`], [`Request::Questions`]; what a [`SessionView`] was started with;
+/// `empty` in [`Request::OpenWorkspace`].
 pub const CONTRACT: u32 = 2;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
@@ -94,6 +95,9 @@ pub enum Request {
         path: PathBuf,
         cols: u16,
         rows: u16,
+        /// A folder that is not stored yet begins without a shell.
+        #[serde(default)]
+        empty: bool,
     },
     ListWorkspaces,
     /// Names a stored workspace; an empty title returns it to its folder's name.
