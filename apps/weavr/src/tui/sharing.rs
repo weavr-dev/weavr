@@ -741,7 +741,8 @@ mod tests {
             assert_eq!(act(&mut app, Action::ShareNow).len(), 1);
 
             app.shared(about, late);
-            let form = app.share.as_ref().expect("its own reply is still to come");
+            // Its own reply is still to come.
+            let form = app.share.as_ref().unwrap();
             assert_eq!(form.error, None);
             assert!(matches!(&app.overlay, Some(Overlay::Form(_))));
             assert!(app.notice.is_some(), "what came of the first is said");
