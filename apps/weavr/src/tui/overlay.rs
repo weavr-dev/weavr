@@ -258,6 +258,8 @@ pub enum Action {
     ShowUpdates,
     /// What the mouse does, in the help.
     MouseHelp,
+    /// Who decides how the text looks.
+    FontHelp,
     OpenWorkspace(PathBuf),
     NewWorkspace,
     RenameWorkspace(PathBuf),

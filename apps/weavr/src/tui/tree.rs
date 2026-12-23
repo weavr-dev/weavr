@@ -57,6 +57,20 @@ pub struct Terminal {
     pub ended: bool,
 }
 
+/// The sign of a terminal whose program ended.
+pub const ENDED: char = '–';
+
+impl Terminal {
+    /// How it stands, in one sign.
+    pub fn sign(&self) -> char {
+        match self.mark {
+            Some(mark) => mark.symbol(),
+            None if self.ended => ENDED,
+            None => '·',
+        }
+    }
+}
+
 /// A running terminal of another workspace, as the service lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Elsewhere {
@@ -440,7 +454,7 @@ impl App {
         let tool = tool.map(|t| format!(" {t}")).unwrap_or_default();
         let rest = room.saturating_sub(taken + gap + width(&tool));
         let blank = |n: u16| " ".repeat(usize::from(n));
-        let sign = terminal.mark.map_or('·', Mark::symbol).to_string();
+        let sign = terminal.sign().to_string();
         let name_style = match terminal.ended && !here {
             true => self.theme.muted(),
             false => Style::default(),
@@ -602,7 +616,7 @@ impl App {
             let mut about = vec![self.full_name(&t.id, &t.alias)];
             about.extend(t.mark.map(|m| self.texts.get(m.key())));
             about.extend(t.agent.clone());
-            let sign = t.mark.map_or('·', Mark::symbol);
+            let sign = t.sign();
             let here = self.terminal_in_focus() == Some(&t.id);
             let label = format!("{sign} {}", about.join(" · "));
             Item::new(label, Action::GoTo(t.id)).marked(here)

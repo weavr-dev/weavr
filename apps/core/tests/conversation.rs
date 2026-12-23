@@ -847,19 +847,21 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         std::thread::sleep(Duration::from_millis(700));
         assert_eq!(inbox_item(&p.deniz, &id)["status"], "delivered");
         click_text(&view, "[Yes]");
-        for stage in ["thinking", "reading files", "writing the answer"] {
+        until("Your agent is answering @elif", true);
+        until("Question from @elif", false);
+        // The card gave the terminal back; the window follows the agent for whoever opens it.
+        view.write_input(b"\x02q").unwrap();
+        for stage in ["reading files", "writing the answer"] {
             until(&format!("Your agent is {stage}"), true);
         }
         assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
         assert!(sent(&p.elif, &id).get("stage").is_none(), "C-7");
-        until("the answer went to @elif", true);
         let answered = wait_status(&p.elif, &id, "answered", false);
         let answer = answered["answer"].as_str().unwrap();
         assert_eq!(answer, "LIVE ANSWER: [stages] Form hazır mı?");
         std::thread::sleep(Duration::from_millis(700));
-        click_text(&view, "[Read]");
         until("This answer was sent:", true);
-        view.write_input(b"\r").unwrap();
+        view.write_input(b"\x1b").unwrap();
         until("This answer was sent:", false);
 
         click_text(&view, "2 frontend");

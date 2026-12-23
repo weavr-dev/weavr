@@ -559,6 +559,22 @@ mod tests {
         all.iter().find(|t| t.id == sid(id)).map(|t| t.mark)
     }
 
+    /// Nobody waits for one that ended well, and it does not look like one that goes on.
+    #[test]
+    fn a_terminal_that_ended_has_a_sign_of_its_own() {
+        let mut app = app("en");
+        app.on_ended(&sid('b'), Some(0));
+        let shown = rows(&app, (80, 24));
+        assert!(shown[0].contains("2 tests –"), "{}", shown[0]);
+        assert!(shown.iter().any(|l| l.contains("– tests")), "{shown:#?}");
+        assert!(shown.iter().any(|l| l.contains("· deploy")), "{shown:#?}");
+        // An error nobody has seen says more.
+        app.on_ended(&sid('a'), Some(3));
+        app.layout.active_tab = 1;
+        let shown = rows(&app, (80, 24)).concat();
+        assert!(!shown.contains("– deploy"));
+    }
+
     #[test]
     fn a_program_that_ended_says_how_and_offers_to_start_again_or_close() {
         for (language, line) in [

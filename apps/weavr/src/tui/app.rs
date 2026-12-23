@@ -1621,6 +1621,7 @@ impl App {
                 effects.push(Effect::SaveSettings);
             }
             Action::MouseHelp => self.open_mouse_help(),
+            Action::FontHelp => self.tell(self.texts.get("tui.font.how")),
             Action::ToggleF1 => {
                 self.settings.f1_to_programs = !self.settings.f1_to_programs;
                 effects.push(Effect::SaveSettings);
@@ -2351,6 +2352,11 @@ impl App {
             Target::Press(_) => return,
             Target::Updates => {
                 self.open_updates(effects);
+                return;
+            }
+            Target::Answering => {
+                let id = self.questions.answering().map(|q| q.id.clone());
+                self.read_question(id.as_deref());
                 return;
             }
             Target::Answers => {

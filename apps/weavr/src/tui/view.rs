@@ -515,7 +515,7 @@ mod tests {
         let mut app = one_session_app();
         app.on_keys(b"\x02X", WHOLE);
         let text = screen_text(&app);
-        assert!(text.contains("Terminate api?"), "{text}");
+        assert!(text.contains("End the program in api?"), "{text}");
         assert!(text.contains("Keep it running"), "{text}");
     }
 

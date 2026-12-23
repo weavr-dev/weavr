@@ -259,6 +259,7 @@ impl App {
         let mut said = self.questions.waiting() > 0;
         let others = [
             (self.unread_text(), Target::Answers),
+            (self.answering_text(), Target::Answering),
             (self.wanting_text(), Target::Do(TuiCommand::Attention)),
         ];
         for (text, target) in others {

@@ -804,7 +804,7 @@ mod tests {
         for part in [
             "Uzaktan erişim kapatıldı",
             "hâlâ çalışıyor olabilir",
-            "sonlandır: api, derleme",
+            "bitir: api, derleme",
             "ele geçirilmiş say",
         ] {
             assert!(said(&app).contains(part), "{part}: {}", said(&app));

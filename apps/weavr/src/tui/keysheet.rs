@@ -166,6 +166,7 @@ impl App {
 
     /// Something happened, or a moment passed: the sheet comes when the prefix waits too long.
     pub fn tick(&mut self, now: Instant) {
+        self.tell_of_answers();
         self.age_toasts(now);
         self.look_at_ended(now);
         let window = self.overlay.is_some() || self.help;
