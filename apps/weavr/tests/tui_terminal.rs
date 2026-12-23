@@ -577,11 +577,14 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
     for _ in 0..25 {
         again.write_input(b"\x1b[<65;60;15M").unwrap();
     }
-    std::thread::sleep(Duration::from_millis(300));
+    let scrolled = || screen().contains("history:");
+    assert!(wait_until(Duration::from_secs(10), || !scrolled()));
     again
         .write_input(b"\x1b[<64;60;15M\x1b[<64;60;15M\x1b[<64;60;15M")
         .unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    assert!(wait_until(Duration::from_secs(10), || {
+        screen().contains("history: 9 lines")
+    }));
     let pane: Vec<String> = rows(&screen())
         .iter()
         .map(|row| {

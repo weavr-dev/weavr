@@ -853,6 +853,9 @@ mod tests {
             ("close", "Close the pane (its terminal keeps running)"),
             ("kill", "End the program in this terminal…"),
             ("terminate", "End the program in this terminal…"),
+            ("stop", "End the program in this terminal…"),
+            ("clipboard", "Paste"),
+            ("turkish", "Language: Türkçe"),
             ("resize", "Move the border to the left"),
             ("restart", "New terminal…"),
             ("window", "New terminal…"),
@@ -888,6 +891,12 @@ mod tests {
             ("kapat", "Paneli kapat (terminali çalışmaya devam eder)"),
             ("durdur", "Bu terminaldeki programı bitir…"),
             ("sonlandır", "Bu terminaldeki programı bitir…"),
+            ("bitir", "Bu terminaldeki programı bitir…"),
+            ("çıkış", "Weavr'dan çık (her şey çalışmaya devam eder)"),
+            ("quit", "Weavr'dan çık (her şey çalışmaya devam eder)"),
+            ("bul", "Bu terminalde bul…"),
+            ("yapistir", "Yapıştır"),
+            ("ingilizce", "Dil: English"),
             ("boyut", "Kenarı sola taşı"),
             ("pencere", "Yeni terminal…"),
             ("aç", "Yeni terminal…"),
@@ -992,56 +1001,13 @@ mod tests {
         assert_eq!(found(&app).len(), 1);
     }
 
-    /// What people typed when they saw it for the first time.
     #[test]
-    fn the_words_people_use_lead_to_what_they_mean() {
-        let action = |language: &str, typed: &str| {
-            let mut app = app(language);
-            app.on_keys(b"\x02 ", AREA);
-            app.on_keys(typed.as_bytes(), AREA);
-            let palette = palette(&app);
-            let first = palette.found.first();
-            first.map(|i| palette.entries[*i].action.clone())
-        };
-        let leave = Action::Do(TuiCommand::Detach);
-        let end = Action::Do(TuiCommand::TerminatePane);
-        let folder = Action::Do(TuiCommand::NewWorkspace);
-        let find = Action::Do(TuiCommand::Find);
-        let paste = Action::Paste(sid('a'));
-        for (language, typed, wanted) in [
-            ("en", "quit", &leave),
-            ("en", "exit", &leave),
-            ("en", "kill", &end),
-            ("en", "stop", &end),
-            ("en", "paste", &paste),
-            ("en", "clipboard", &paste),
-            ("en", "copy", &Action::MouseHelp),
-            ("en", "folder", &folder),
-            ("en", "project", &folder),
-            ("en", "search", &find),
-            ("en", "dark", &Action::SetTheme("weavr")),
-            ("en", "turkish", &Action::SetLanguage("tr")),
-            ("tr", "çıkış", &leave),
-            ("tr", "quit", &leave),
-            ("tr", "bitir", &end),
-            ("tr", "durdur", &end),
-            ("tr", "yapıştır", &paste),
-            ("tr", "yapistir", &paste),
-            ("tr", "kopyala", &Action::MouseHelp),
-            ("tr", "klasör", &folder),
-            ("tr", "bul", &find),
-            ("tr", "koyu", &Action::SetTheme("weavr")),
-            ("tr", "ingilizce", &Action::SetLanguage("en")),
-        ] {
-            assert_eq!(
-                action(language, typed).as_ref(),
-                Some(wanted),
-                "{language}: {typed}"
-            );
-        }
+    fn what_does_not_exist_offers_nothing_and_hidden_words_stay_hidden() {
         // There is no such thing here, and nothing else is offered for it.
         for typed in ["zebra", "xterm"] {
-            assert_eq!(action("en", typed), None, "{typed}");
+            let mut app = app("en");
+            app.on_keys(format!("\x02 {typed}").as_bytes(), AREA);
+            assert!(found(&app).is_empty(), "{typed}");
         }
         // Words nobody sees are not on the screen.
         let mut app = app("en");

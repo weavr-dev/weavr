@@ -10,29 +10,12 @@ use std::time::Duration;
 
 use support::*;
 
-/// Runs `weavr` with this home's own credential file (instead of the user's real store).
-fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {
-    home.command(args)
-        .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
-        .output()
-        .unwrap()
-}
-
-fn json(home: &TestHome, args: &[&str]) -> serde_json::Value {
-    let out = weavr(home, args);
-    assert!(out.status.success(), "{:?}: {}", args, text(&out.stderr));
-    serde_json::from_slice(&out.stdout).unwrap()
-}
-
 fn login(home: &TestHome, server: &str, account: &str, device: &str) {
-    let out = weavr(
-        home,
-        &[
-            "login", "--server", server, "--dev", account, "--name", device,
-        ],
-    );
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(text(&out.stdout).contains(account), "{}", text(&out.stdout));
+    let line = [
+        "login", "--server", server, "--dev", account, "--name", device,
+    ];
+    let said = ok(home, &line);
+    assert!(said.contains(account), "{said}");
 }
 
 #[test]
@@ -221,7 +204,6 @@ async fn a_link_that_goes_silent_is_noticed_and_retried() {
     let status = |home: &TestHome| {
         let out = home
             .command(&["status"])
-            .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
             .env("WEAVR_LINK_IDLE_SECS", "1")
             .output()
             .unwrap();

@@ -20,7 +20,6 @@ use support::*;
 /// Runs `weavr` with what its local service needs, in case this command starts the service.
 fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::process::Output {
     home.command(args)
-        .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
         .env("WEAVR_PROVIDER_CLAUDE_CODE", claude)
         .env(
             "WEAVR_PROVIDER_OPENCODE",

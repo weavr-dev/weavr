@@ -672,15 +672,6 @@ mod tests {
         row.map(|r| r.value.clone()).unwrap_or_default()
     }
 
-    /// The panes keep their size, and the settings say how it stands.
-    #[test]
-    fn a_connected_browser_takes_no_row() {
-        let mut app = with_browser();
-        assert!(app.fit_sessions(AREA).is_empty());
-        click(&mut app, "Ayarlar");
-        assert_eq!(remote_row(&app), "açık");
-    }
-
     /// The person never read a manual and uses the mouse (AC-4).
     #[test]
     fn ac_4_the_settings_turn_it_on_pair_and_forget_by_mouse() {
@@ -698,6 +689,10 @@ mod tests {
         let _ = app.browsers_told(Some(status(&[])));
         app.refresh_page();
         assert!(said(&app).contains("Sıradaki adım: tarayıcı eşleştir"));
+        assert!(
+            app.fit_sessions(AREA).is_empty(),
+            "the panes keep their size"
+        );
 
         // What the browser may do comes before the code.
         assert!(click(&mut app, "Tarayıcı eşleştir").is_empty());
