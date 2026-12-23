@@ -26,7 +26,7 @@ const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 /// Whoever waits for an answer gets it within this time; only then does it count as unread.
 const FETCHED_WITHIN_MS: i64 = 1_500;
 
-/// How many sent questions a list holds.
+/// How many sent questions a list holds, beside the unread ones.
 const LISTED: usize = 50;
 
 /// A question this device sent.
@@ -348,10 +348,15 @@ impl Conversations {
         Response::Json { value: json!(sent) }
     }
 
-    /// The newest first; surfaces look often, so not all there ever were.
+    /// The newest first; surfaces look often, so not all there ever were. One that is unread is
+    /// always there, however many were sent since.
     pub fn list_sent(&self) -> Response {
-        let newest = |s: &Store| s.sent.iter().rev().take(LISTED).cloned().collect();
-        let mut list: Vec<Sent> = self.read(newest);
+        let listed = |s: &Store| {
+            let newest = s.sent.iter().rev().enumerate();
+            let listed = newest.filter(|(n, x)| *n < LISTED || x.unread);
+            listed.map(|(_, x)| x.clone()).collect()
+        };
+        let mut list: Vec<Sent> = self.read(listed);
         let settled = now_ms() - FETCHED_WITHIN_MS;
         for sent in &mut list {
             sent.unread &= sent.updated_ms <= settled;
@@ -1092,6 +1097,40 @@ mod tests {
             _runtime: runtime,
             c,
         }
+    }
+
+    /// However many questions were sent since, by the person or their agents.
+    #[test]
+    fn an_answer_that_nobody_read_never_leaves_the_list() {
+        let f = fixture();
+        let sent = |n: usize| Sent {
+            request_id: format!("req_{n}"),
+            conversation_id: "cnv_1".into(),
+            owner: "elif".into(),
+            alias: "api".into(),
+            session_id: "ses_1".into(),
+            question: "q".into(),
+            status: "answered".into(),
+            answer: Some("a".into()),
+            source: None,
+            created_ms: 0,
+            updated_ms: 0,
+            tell: n < 3,
+            unread: n < 3,
+        };
+        f.c.update(|s| s.sent.extend((0..LISTED + 10).map(sent)));
+        assert!(matches!(
+            f.c.show_sent("req_1", || true),
+            Response::Json { .. }
+        ));
+        let Response::Json { value } = f.c.list_sent() else {
+            panic!("no list");
+        };
+        let list = value.as_array().unwrap();
+        assert_eq!(list.len(), LISTED + 2);
+        assert_eq!(list[0]["request_id"], format!("req_{}", LISTED + 9));
+        let last: Vec<_> = list[LISTED..].iter().map(|s| &s["request_id"]).collect();
+        assert_eq!(last, ["req_2", "req_0"]);
     }
 
     fn item(status: &str, grant: &str) -> Incoming {
