@@ -301,6 +301,7 @@ mod tests {
         };
         let both = [&list.items[0].label, &list.items[1].label];
         assert!(both[0].contains("Which user?") && both[1].contains("Which port?"));
+        app.a_while_later(AREA);
         app.on_keys(b"\r", AREA);
         assert_eq!(field(&app), ("Which user?".into(), Some(no_reply)));
         // Another question in the field leaves both where they are.

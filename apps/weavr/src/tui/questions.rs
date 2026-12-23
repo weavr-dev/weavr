@@ -1311,6 +1311,7 @@ mod tests {
         app.overlay = None;
         assert!(give(&mut app, &[question("r1", "draft")], start), "ready");
         let later = start + Duration::from_secs(2);
+        app.a_while_later(AREA);
         assert!(click(&mut app, CardButton::Read, later).is_empty());
         let open = window(&app);
         for line in ["Üç alan zorunlu.", "Son satır."] {

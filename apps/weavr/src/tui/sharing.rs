@@ -647,6 +647,7 @@ mod tests {
     fn it_is_changed_and_saved_in_one_window_with_the_keyboard() {
         let mut app = app();
         act(&mut app, Action::OpenShare(places()));
+        app.a_while_later(AREA);
         // Enter goes through the rows and never shares by itself.
         let mut effects = Vec::new();
         for _ in 0..10 {
@@ -657,6 +658,7 @@ mod tests {
         assert!(app.overlay.is_none(), "it ends on [Cancel]");
 
         act(&mut app, Action::OpenShare(places()));
+        app.a_while_later(AREA);
         app.on_keys(b"\x1b[B\x1b[C\x1b[B\x1b[C\x1b[C", AREA);
         let (lines, rows) = window(&app);
         assert!(rows.contains(&"With: @can".to_owned()), "{rows:?}");
@@ -676,6 +678,7 @@ mod tests {
     fn the_widest_choice_is_not_beside_the_narrowest() {
         let mut app = app();
         act(&mut app, Action::OpenShare(places()));
+        app.a_while_later(AREA);
         app.on_keys(b"\x1b[D\x1b[B\x1b[D\x1b[B\x1b[D", AREA);
         let rows = window(&app).1;
         for row in ["What: api", "With: @elif", "For: 1 hour"] {
@@ -688,6 +691,7 @@ mod tests {
         let mut app = app();
         many(&mut app);
         act(&mut app, Action::OpenShare(places()));
+        app.a_while_later(AREA);
         app.on_keys(b"\r\r", AREA);
         let Some(Overlay::Panel(list)) = &app.overlay else {
             panic!("no list")
@@ -768,6 +772,7 @@ mod tests {
         assert!(!lines.join(" ").contains("@elif"), "{lines:?}");
 
         // The next choice counts again.
+        app.a_while_later(AREA);
         app.on_keys(b"\x1b[B\x1b[C", AREA);
         assert!(window(&app).1.contains(&"With: @elif".to_owned()));
         assert_eq!(

@@ -13,6 +13,7 @@ use super::hits::{clip, contains, width};
 use super::keymap::{self, COMMANDS, Needs};
 use super::keys::TuiCommand;
 use super::launch::{What, Where};
+use super::meant::Spot;
 use super::overlay::{Action, Key, Outcome, Overlay, Page, draw_row, key_in, title};
 use super::theme::{self, AUTO, Theme};
 use super::watch::Mark;
@@ -318,6 +319,19 @@ impl Palette {
             _ if contains(rects.outer, col, row) => Outcome::Stay,
             _ => Outcome::Close,
         }
+    }
+
+    pub(super) fn spots(&self, area: Rect) -> Vec<Spot> {
+        let rows = self.rects(area).rows.into_iter();
+        let spot = |(place, row): (Rect, Row)| match row {
+            Row::Heading(_) => None,
+            Row::Entry(index) => {
+                let does = format!("{:?}", self.entries[index].action);
+                let name = does.clone();
+                Some(Spot { place, name, does })
+            }
+        };
+        rows.filter_map(spot).collect()
     }
 
     pub fn render(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {

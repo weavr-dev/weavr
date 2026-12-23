@@ -251,6 +251,9 @@ mod tests {
         let [_, value, about] = row(&mut app, "Install");
         assert_eq!(value, "0.2.0+bbbbbbb");
         assert!(about.contains("No terminal ends"), "{about}");
+        // An Enter that was meant for the look installs nothing.
+        assert_eq!(app.on_keys(b"\r", AREA), []);
+        app.a_while_later(AREA);
         assert_eq!(
             app.on_keys(b"\r", AREA),
             [Effect::Update(UpdateAsk::Install)]
@@ -283,6 +286,7 @@ mod tests {
         let [_, value, about] = row(&mut app, "Look for");
         assert_eq!(value, "0.1.0+aaaaaaa");
         assert!(about.contains("weavr.dev could not be reached"), "{about}");
+        app.a_while_later(AREA);
         let problem = Some("update_not_a_release".to_owned());
         app.on_keys(b"\r", AREA);
         app.updates_told(UpdateAsk::Look, Ok(UpdateView { problem, ..view() }));

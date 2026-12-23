@@ -551,6 +551,7 @@ mod tests {
         app.on_keys(b"\x02t\x1b[B\r", AREA);
         app.on_keys(b"weavr.ornek.test\r", AREA);
         assert_eq!(app.team.server, "https://weavr.ornek.test");
+        app.a_while_later(AREA);
         assert_eq!(
             app.on_keys(b"\r", AREA),
             vec![Effect::Connect {
@@ -688,6 +689,7 @@ mod tests {
         assert_eq!(app.theme.id, "weavr");
         // The arrows in the settings still go one by one.
         app.overlay = None;
+        app.a_while_later(AREA);
         app.on_keys(b"\x02s\x1b[C", AREA);
         assert_eq!(app.settings.theme.as_deref(), Some("light"));
     }
@@ -750,6 +752,7 @@ mod tests {
         }
         app.skill = vec![place(State::Missing)];
         app.open_page(Page::Integrations, &mut Vec::new());
+        app.a_while_later(AREA);
         assert_eq!(
             app.on_keys(b"\r", AREA),
             vec![Effect::Skill { install: true }]
@@ -778,6 +781,7 @@ mod tests {
         let mut app = app();
         app.installed = Some(Vec::new());
         app.open_page(Page::Settings, &mut Vec::new());
+        app.a_while_later(AREA);
         let effects = app.on_keys(b"\x1b[C\x1b[C\x1b[C", AREA);
         assert_eq!(effects, vec![Effect::SaveSettings; 3]);
         assert_eq!(app.theme.id, "night");

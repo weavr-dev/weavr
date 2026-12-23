@@ -645,6 +645,7 @@ mod tests {
         };
         let menu = |app: &mut App| {
             app.on_keys(b"\x02m", AREA);
+            app.a_while_later(AREA);
             rows(app, (80, 24)).concat()
         };
         let mut app = four();

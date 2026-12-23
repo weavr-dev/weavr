@@ -12,6 +12,7 @@ use weavr_types::{Alias, PaneId, Provider, SplitDir, below_a_shell};
 
 use super::app::{App, Effect};
 use super::hits::{Target, clip, contains, width};
+use super::meant::Spot;
 use super::overlay::{Action, Key, Outcome, Overlay, key_in, title};
 use super::theme::Theme;
 use crate::messages::Messages;
@@ -244,6 +245,22 @@ impl Launcher {
             _ => {}
         }
         Outcome::Stay
+    }
+
+    pub(super) fn spots(&self, area: Rect) -> Vec<Spot> {
+        let spot = |(place, part): (Rect, Part)| {
+            let does = match part {
+                Part::Choice(index) => format!("{:?}", self.start(index)),
+                Part::Places => format!("{:?}", self.places),
+                _ => return None,
+            };
+            let name = match part {
+                Part::Places => "places".to_owned(),
+                _ => does.clone(),
+            };
+            Some(Spot { place, name, does })
+        };
+        self.parts(area).1.into_iter().filter_map(spot).collect()
     }
 
     pub fn render(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {

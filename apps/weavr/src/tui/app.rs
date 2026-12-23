@@ -21,6 +21,7 @@ use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
 use super::keysheet::{HelpAt, add_keys};
 use super::launch::{What, Where};
+use super::meant::Meant;
 use super::overlay::Page;
 use super::overlay::{self, Action, Input, Item, Outcome, Overlay, Panel, Purpose};
 use super::panels::TeamState;
@@ -364,6 +365,7 @@ pub struct App {
     clicks: Option<(std::time::Instant, (u16, u16), u8)>,
     /// When the mouse report being handled arrived.
     pub(super) event_time: std::time::Instant,
+    pub(super) meant: Meant,
     /// When the escape sequence waiting in the key parser started waiting.
     escape_since: Option<std::time::Instant>,
     /// Running sessions of this folder started elsewhere: listed, but attached (and so
@@ -623,6 +625,7 @@ impl App {
             drag: None,
             clicks: None,
             event_time: std::time::Instant::now(),
+            meant: Meant::default(),
             escape_since: None,
             unattached: Vec::new(),
             synced: false,
@@ -878,6 +881,7 @@ impl App {
     /// `on_keys` for bytes read at `now`: mouse reports in them are timed by their arrival, so
     /// a slow effect does not turn a double click into two single clicks (F-16).
     pub fn on_keys_at(&mut self, bytes: &[u8], area: Rect, now: std::time::Instant) -> Vec<Effect> {
+        self.input_at(area, now);
         let inputs = self.keys.feed(bytes);
         self.escape_since = if self.keys.has_pending() {
             self.escape_since.or(Some(now))
@@ -908,6 +912,7 @@ impl App {
         let any = !typed.is_empty();
         if any {
             effects.extend(self.on_typed(&typed, area));
+            self.input_done(area, None);
         }
         self.note_prefix(now, any);
         self.show_colours();
@@ -964,8 +969,14 @@ impl App {
                         if key == overlay::Key::Enter && effects.iter().any(completing) {
                             continue;
                         }
+                        if !self.key_is_meant(key) {
+                            continue;
+                        }
+                        let before = self.open_window();
+                        let Some(open) = &mut self.overlay else { break };
                         let outcome = open.key(key, windows);
                         self.on_outcome(outcome, area, &mut effects);
+                        self.key_done(key, before.as_deref());
                     }
                 }
                 continue;
@@ -979,6 +990,8 @@ impl App {
                 other => other,
             };
             match input {
+                // Pressed for a window that closed by itself in that moment.
+                KeyInput::Forward(bytes) if bytes == b"\r" && self.enter_is_late() => {}
                 KeyInput::Forward(bytes) => {
                     let Some(pane) = self.focused_pane() else {
                         self.typed_on_empty(&bytes, &mut effects);
@@ -1780,7 +1793,9 @@ impl App {
         if inputs.is_empty() {
             return Vec::new();
         }
+        self.input_at(area, std::time::Instant::now());
         let effects = self.on_typed(&inputs, area);
+        self.input_done(area, None);
         self.show_colours();
         effects
     }
@@ -2087,6 +2102,18 @@ impl App {
         {
             return effects;
         }
+        self.input_at(area, now);
+        let press = matches!(event.kind, MouseKind::Press(_)).then_some((event.col, event.row));
+        if press.is_some_and(|at| !self.press_is_meant(area, at)) {
+            return effects;
+        }
+        let effects = self.on_meant_mouse(event, area);
+        self.input_done(area, press);
+        effects
+    }
+
+    fn on_meant_mouse(&mut self, event: MouseEvent, area: Rect) -> Vec<Effect> {
+        let mut effects = Vec::new();
         let windows = self.window_area(area);
         let at = (event.col, event.row);
         if let MouseKind::Press(button) = event.kind
@@ -2098,7 +2125,8 @@ impl App {
         if event.kind == MouseKind::Press(MouseButton::Left)
             && let Some(key) = self.hint_at(area, at)
         {
-            return self.on_typed(&[key.typed()], area);
+            let key = self.press_hint(key);
+            return self.on_typed(&key, area);
         }
         if self.help {
             match event.kind {
@@ -2709,6 +2737,11 @@ mod tests {
             let rect = found.unwrap_or_else(|| panic!("no {key:?}")).0;
             (rect.x + rect.width - 1, rect.y)
         };
+        let press_hint = |app: &mut App, key| {
+            let (x, y) = hint(app, key);
+            app.a_while_later(AREA);
+            app.on_mouse(press(x, y), AREA)
+        };
         let renaming = || {
             let mut app = app_with_one_session();
             app.on_keys(b"\x02r", AREA);
@@ -2716,23 +2749,19 @@ mod tests {
             app
         };
         let mut app = renaming();
-        let (x, y) = hint(&app, overlay::Key::Enter);
-        let effects = app.on_mouse(press(x, y), AREA);
+        let effects = press_hint(&mut app, overlay::Key::Enter);
         let named =
             |e: &Effect| matches!(e, Effect::RenameSession { alias, .. } if alias == "payments");
         assert!(effects.iter().any(named), "{effects:?}");
         let mut app = renaming();
-        let (x, y) = hint(&app, overlay::Key::Esc);
-        assert_eq!(app.on_mouse(press(x, y), AREA), []);
+        assert_eq!(press_hint(&mut app, overlay::Key::Esc), []);
         assert!(app.overlay.is_none(), "Esc closes it");
         // In a list, and in the help.
         app.on_keys(b"\x02w", AREA);
-        let (x, y) = hint(&app, overlay::Key::Esc);
-        app.on_mouse(press(x, y), AREA);
+        press_hint(&mut app, overlay::Key::Esc);
         assert!(app.overlay.is_none());
         app.on_keys(b"\x02?", AREA);
-        let (x, y) = hint(&app, overlay::Key::Char(' '));
-        app.on_mouse(press(x, y), AREA);
+        press_hint(&mut app, overlay::Key::Char(' '));
         assert!(!app.help && matches!(app.overlay, Some(Overlay::Palette(_))));
     }
 
@@ -3228,6 +3257,7 @@ mod tests {
         let index = index.unwrap_or_else(|| panic!("no {action:?} in {panel:?}"));
         let rects = panel.rects(AREA);
         let (col, row) = center(rects.items[index].0);
+        app.a_while_later(AREA);
         click(app, col, row)
     }
 
@@ -3303,6 +3333,7 @@ mod tests {
         assert_eq!(menu(&app).items[0].action, Action::Paste(sid('a')));
         // Its other clicks still reach it.
         app.overlay = None;
+        app.a_while_later(AREA);
         assert!(matches!(
             app.on_mouse(press(30, 6), AREA).as_slice(),
             [Effect::Input { .. }]
@@ -3558,6 +3589,7 @@ mod tests {
         app.on_mouse(ev(MouseKind::Press(MouseButton::Right), col, row), AREA);
         assert!(!has(&app));
         app.overlay = None;
+        app.a_while_later(AREA);
         with_workspaces(&mut app, &["C:/proje", "C:/web"]);
         app.on_mouse(ev(MouseKind::Press(MouseButton::Right), col, row), AREA);
         assert!(has(&app));
@@ -3591,6 +3623,7 @@ mod tests {
         assert!(effects.contains(&Effect::FindProjects), "{effects:?}");
         let projects = ["C:/kod/api", "C:/kod/web", "C:/proje"];
         app.projects_found(projects.map(PathBuf::from).to_vec(), None);
+        app.a_while_later(AREA);
     }
 
     #[test]
@@ -3662,6 +3695,7 @@ mod tests {
             let row = screen.iter().position(|l| l.contains(text)).unwrap();
             let col = screen[row].split(text).next().unwrap().chars().count();
             let press = ev(MouseKind::Press(MouseButton::Left), col as u16, row as u16);
+            app.a_while_later(AREA);
             app.on_mouse(press, AREA)
         };
         assert_eq!(click(&mut app, "shop-web"), vec![]);

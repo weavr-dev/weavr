@@ -16,6 +16,7 @@ use super::form::Form;
 use super::hits::{clip, contains, width};
 use super::keys::{KeyInput, TuiCommand};
 use super::launch::{Launcher, What, Where};
+use super::meant::Spot;
 use super::palette::Palette;
 use super::questions::Decision;
 use super::sharing::Choice;
@@ -732,6 +733,27 @@ impl Input {
             }
             Some(row) => self.go_into(&row),
         }
+    }
+
+    /// Whether Enter takes a row of the list instead of what is typed.
+    pub(super) fn has_picked(&self) -> bool {
+        let picker = self.picker.as_ref();
+        picker.is_some_and(|(picker, _)| picker.picked().is_some())
+    }
+
+    pub(super) fn spots(&self, area: Rect) -> Vec<Spot> {
+        let buttons = self.button_rects(area).into_iter();
+        let buttons = buttons.map(|(place, _, key)| (place, format!("{key:?}")));
+        let picker = self.picker.as_ref().map(|(picker, _)| picker);
+        let rows = self.rows(area).into_iter().filter_map(|(place, index)| {
+            let row = picker?.rows.get(index)?;
+            Some((place, format!("{:?} {}", row.kind, row.value)))
+        });
+        let spot = |(place, name): (Rect, String)| {
+            let does = name.clone();
+            Spot { place, name, does }
+        };
+        buttons.chain(rows).map(spot).collect()
     }
 
     /// The rows the list has room for.

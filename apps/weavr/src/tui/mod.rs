@@ -19,6 +19,7 @@ pub mod keysheet;
 pub mod launch;
 pub mod links;
 pub(crate) mod marker;
+mod meant;
 pub mod names;
 pub mod overlay;
 mod page;
@@ -313,6 +314,7 @@ async fn event_loop(
             return Ok(());
         }
         app.tick(std::time::Instant::now());
+        app.look_at_window(area, std::time::Instant::now());
         service.look_into(app);
         let waiting = !keys.is_empty() || !events.is_empty();
         if !waiting || drawn.is_none_or(|at| at.elapsed() >= DRAW_WITHIN) {
