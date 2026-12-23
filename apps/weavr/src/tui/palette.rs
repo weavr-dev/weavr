@@ -12,7 +12,7 @@ use super::field::{Field, in_sight};
 use super::hits::{clip, contains, width};
 use super::keymap::{COMMANDS, Needs};
 use super::keys::TuiCommand;
-use super::launch::{What, Where};
+use super::launch::Where;
 use super::meant::Spot;
 use super::overlay::{Action, Key, Outcome, Overlay, Page, draw_row, title};
 use super::theme::{self, AUTO, Theme};
@@ -509,11 +509,9 @@ impl App {
                 ..entry(Section::Do, item.label, item.action)
             });
         }
-        for tool in self.installed.iter().flatten() {
-            let text = self
-                .texts
-                .fmt("tui.commands.start", &[("tool", tool.name())]);
-            let action = Action::Start(What::Tool(*tool), Where::Tab);
+        for (what, name) in self.tools_to_start() {
+            let text = self.texts.fmt("tui.commands.start", &[("tool", &name)]);
+            let action = Action::Start(what, Where::Tab);
             all.push(Entry {
                 only_found: true,
                 ..entry(Section::Do, text, action)
@@ -961,7 +959,7 @@ mod tests {
     #[test]
     fn a_tool_on_this_computer_is_started_by_its_name() {
         let mut app = app("en");
-        let tool = What::Tool(weavr_types::Provider::Antigravity);
+        let tool = super::super::launch::What::Tool(weavr_types::Provider::Antigravity);
         app.installed = Some(vec![weavr_types::Provider::Antigravity]);
         app.on_keys(b"\x02 new terminal: anti", AREA);
         let effects = app.on_keys(b"\r", AREA);

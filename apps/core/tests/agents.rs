@@ -560,6 +560,25 @@ fn a_tool_from_an_own_template_is_started_and_waited_for() {
     let given: Vec<&str> = given.trim_end_matches('\u{1e}').split('\u{1f}').collect();
     assert_eq!(given, ["--model=m-1", &format!("--task={task}")]);
 
+    // The interface offers it as well, and none that is not on this computer.
+    let offered = || {
+        let paths = weavr_client::StatePaths::at(home.path());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let reply = runtime.block_on(async {
+            let mut conn = weavr_client::connect(&paths).await.unwrap();
+            conn.call(Request::AgentTools).await.unwrap()
+        });
+        let Response::AgentTools { others, .. } = reply else {
+            panic!("{reply:?}");
+        };
+        let names: Vec<_> = others.into_iter().map(|t| (t.id, t.name)).collect();
+        assert!(!names.iter().any(|(id, _)| id == "absent"), "{names:?}");
+        names.contains(&("planner".to_owned(), "Planner".to_owned()))
+    };
+    let absent = r#"{"id": "absent", "name": "Absent", "programs": ["weavr-absent"],
+        "start": {"task": "{task}"}, "rules": [{"stage": "waiting", "row_starts": [">"]}]}"#;
+    std::fs::write(folder.join("absent.json"), absent).unwrap();
+    assert!(offered());
     // Whoever asks learns that it can be started.
     let out = home.weavr(&["agents", "start", "vim", "x"]);
     assert!(

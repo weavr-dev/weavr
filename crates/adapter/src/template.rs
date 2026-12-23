@@ -287,6 +287,12 @@ impl Template {
         self.start.is_some() && !self.programs.is_empty()
     }
 
+    /// Whether the program that would be started is on this computer.
+    pub fn is_installed(&self) -> bool {
+        let program = self.programs.first();
+        program.is_some_and(|name| crate::program::is_there(&self.id, name))
+    }
+
     /// The tool's own arguments for `model` and `task`.
     pub(crate) fn starting(
         &self,

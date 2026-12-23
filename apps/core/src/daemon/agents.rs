@@ -146,6 +146,13 @@ impl DaemonHandler {
         let added = known.list.into_iter();
         let added = added.filter(|t| !tools.iter().any(|p| p.id() == t.id));
         let added: Vec<_> = added.collect();
+        let there = added.iter().filter(|t| t.starts() && t.is_installed());
+        let others = there.map(|t| weavr_client::OtherTool {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            program: t.programs.first().cloned().unwrap_or_default(),
+        });
+        let others = others.collect();
         let by_template = added.iter().filter(|t| t.starts()).map(|t| t.id.clone());
         let adapted = tools.iter().map(|p| p.id().to_owned());
         let starting = adapted.chain(by_template).collect();
@@ -157,6 +164,7 @@ impl DaemonHandler {
             added: added.into_iter().map(|t| t.name).collect(),
             broken: known.broken.into_iter().map(|b| b.file).collect(),
             starting,
+            others,
         }
     }
 }

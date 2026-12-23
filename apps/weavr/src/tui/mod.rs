@@ -509,7 +509,7 @@ enum Report {
     /// What a folder named in the folder field holds.
     Folder(folders::Inside),
     /// The AI tools on this computer.
-    Tools(Vec<weavr_types::Provider>),
+    Tools(Vec<weavr_types::Provider>, Vec<ipc::OtherTool>),
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
 }
@@ -531,11 +531,28 @@ fn decision_said(texts: &Messages, item: &Value) -> Option<String> {
 impl Service<'_> {
     /// Looks for the AI tools in a thread of its own: a folder on the `PATH` can be slow.
     fn find_tools(&self) {
-        let reports = self.reports.clone();
-        std::thread::spawn(move || {
-            let all = weavr_types::Provider::ALL.into_iter();
-            let found = all.filter(|p| launch::find(*p).is_some()).collect();
-            let _ = reports.send(Report::Tools(found));
+        let (paths, reports) = (self.paths.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let look = || {
+                let all = weavr_types::Provider::ALL.into_iter();
+                all.filter(|p| launch::find(*p).is_some()).collect()
+            };
+            let found = tokio::task::spawn_blocking(look).await.unwrap_or_default();
+            // On a connection of its own, so that nothing waits for it. An older service does
+            // not name them.
+            let asked = async {
+                ipc::connect(&paths)
+                    .await
+                    .ok()?
+                    .call(Request::AgentTools)
+                    .await
+                    .ok()
+            };
+            let others = match asked.await {
+                Some(Response::AgentTools { others, .. }) => others,
+                _ => Vec::new(),
+            };
+            let _ = reports.send(Report::Tools(found, others));
         });
     }
 
@@ -858,7 +875,7 @@ impl Service<'_> {
             }
             Report::Projects { list, home } => app.projects_found(list, home),
             Report::Folder(inside) => app.folder_seen(inside),
-            Report::Tools(found) => app.tools_found(found),
+            Report::Tools(found, others) => app.tools_found(found, others),
             Report::Terminated(refused) => {
                 if let Some(reason) = refused {
                     app.tell(reason);
@@ -1302,16 +1319,12 @@ impl Service<'_> {
                         found = file;
                     }
                     let shell = std::env::var("SHELL").ok();
-                    let (program, args) = what.command(cfg!(windows), &found, shell.as_deref());
-                    let (cols, rows) = terminal::size();
-                    let request = Request::StartSession {
-                        alias: app.name_to_start(pane, what),
-                        program,
-                        args,
+                    let new = launch::New {
+                        alias: app.name_to_start(pane, &what),
                         cwd: app.workspace.clone(),
-                        cols,
-                        rows,
+                        size: terminal::size(),
                     };
+                    let request = what.clone().request(new, &found, shell.as_deref());
                     let (id, still) = self.start(app, pane, request).await?;
                     if let Some(id) = id {
                         app.started.insert(id, what);

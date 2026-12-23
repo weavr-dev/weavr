@@ -95,14 +95,31 @@ fn is_for_a_shell(program: &Path, path: &OsStr) -> bool {
     if program.extension().is_some() || program.components().count() > 1 {
         return batch(program);
     }
+    on_path(path, &program.to_string_lossy(), &WINDOWS).is_some_and(|f| batch(&f))
+}
+
+const WINDOWS: [&str; 4] = [".exe", ".com", ".cmd", ".bat"];
+
+/// The file that `name` with one of `endings` stands for on `path`.
+fn on_path(path: &OsStr, name: &str, endings: &[&str]) -> Option<PathBuf> {
     let folders = std::env::split_paths(path).filter(|f| f.is_absolute());
-    let files = folders.flat_map(|folder| {
-        ["exe", "com", "cmd", "bat"].map(|end| folder.join(program).with_extension(end))
+    let mut files = folders.flat_map(|f| {
+        endings
+            .iter()
+            .map(move |end| f.join(format!("{name}{end}")))
     });
-    files
-        .into_iter()
-        .find(|f| f.is_file())
-        .is_some_and(|f| batch(&f))
+    files.find(|file| file.is_file())
+}
+
+/// Whether the program of the tool `id`, called `name`, is on this computer.
+pub(crate) fn is_there(id: &str, name: &str) -> bool {
+    let program = program_of(id, name);
+    if program.as_os_str() != name {
+        return program.is_file();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let endings: &[&str] = if cfg!(windows) { &WINDOWS } else { &[""] };
+    on_path(&path, name, endings).is_some()
 }
 
 #[cfg(all(test, windows))]

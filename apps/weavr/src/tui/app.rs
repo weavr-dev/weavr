@@ -326,6 +326,8 @@ pub struct App {
     pub updates: super::updates::Updates,
     /// AI tools found on this computer, once looked for.
     pub installed: Option<Vec<weavr_types::Provider>>,
+    /// Those on this computer that only a template describes.
+    pub other_tools: Vec<crate::ipc::OtherTool>,
     /// Those of them that take questions, once the service said so.
     pub answering: Option<Vec<weavr_types::Provider>>,
     /// Tools followed through templates the person added, and files that cannot be read (A-3).
@@ -468,6 +470,7 @@ impl App {
             share_list: false,
             updates: super::updates::Updates::default(),
             installed: None,
+            other_tools: Vec::new(),
             answering: None,
             skill: Vec::new(),
             added_agents: Default::default(),

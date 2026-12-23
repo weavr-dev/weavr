@@ -319,7 +319,7 @@ impl App {
         if at.zip(since).is_some_and(early) {
             return true;
         }
-        let what = self.started.get(id).copied().unwrap_or(What::Shell);
+        let what = self.started.get(id).cloned().unwrap_or(What::Shell);
         let program = self.endings.program(id);
         // A service from before it told the program knows only this interface's own choice.
         let told = program.is_some_and(|p| p.program.is_some() || what == What::Shell);
@@ -806,7 +806,7 @@ mod tests {
         let mut app = app("en");
         let pane = app.focused_pane().unwrap();
         let what = What::Tool(Provider::OpenCode);
-        app.started.insert(sid('a'), what);
+        app.started.insert(sid('a'), what.clone());
         app.started_with(sid('a'), &told(&sid('a'), None, &[]));
         app.on_ended(&sid('a'), None);
         assert!(rows(&app, (80, 24))[22].contains(" Ended  [Start again] "));

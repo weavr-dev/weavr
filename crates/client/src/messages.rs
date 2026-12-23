@@ -643,7 +643,19 @@ pub enum Response {
         /// that does not say.
         #[serde(default)]
         starting: Vec<String>,
+        /// Those of them that have no adapter and are on this computer.
+        #[serde(default)]
+        others: Vec<OtherTool>,
     },
+}
+
+/// A tool that Weavr knows from a template only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OtherTool {
+    /// What [`Request::StartAgent`] takes.
+    pub id: String,
+    pub name: String,
+    pub program: String,
 }
 
 /// Why the relay did not do what it was asked.

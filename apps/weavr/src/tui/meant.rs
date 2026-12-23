@@ -615,7 +615,7 @@ mod tests {
         let new = new.iter().find(|(_, t)| *t == Target::NewTab).unwrap().0;
         left(&mut app, (new.x, new.y), after(start, 3000));
         // The tools were looked for meanwhile.
-        app.tools_found(Vec::new());
+        app.tools_found(Vec::new(), Vec::new());
         let effects = left(&mut app, (new.x, new.y), after(start, 3120));
         assert!(
             effects.iter().any(|e| matches!(e, Effect::Start { .. })),

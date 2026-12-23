@@ -209,12 +209,11 @@ impl App {
             Offer::Start(What::Shell),
             self.texts.get("tui.launch.shell"),
         );
-        let Some(tools) = &self.installed else {
+        if self.installed.is_none() {
             return vec![shell];
-        };
-        let tools = tools
-            .iter()
-            .map(|t| (Offer::Start(What::Tool(*t)), t.name().to_owned()));
+        }
+        let tools = self.tools_to_start();
+        let tools = tools.map(|(what, name)| (Offer::Start(what), name));
         let mut offers: Vec<_> = std::iter::once(shell).chain(tools).collect();
         let hidden = self.hidden_sessions().into_iter().take(TERMINALS);
         offers.extend(hidden.map(|id| {
@@ -510,7 +509,7 @@ mod tests {
         assert_eq!(started(empty("en"), b"\r"), [What::Shell]);
         assert_eq!(started(empty("en"), b"1"), [What::Shell]);
         let second = What::Tool(Provider::OpenCode);
-        assert_eq!(started(empty("en"), b"2"), [second]);
+        assert_eq!(started(empty("en"), b"2"), std::slice::from_ref(&second));
         assert_eq!(started(empty("en"), b"9"), [], "there is no ninth");
         assert_eq!(started(empty("en"), b"x"), []);
         let mut app = empty("en");
