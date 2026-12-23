@@ -162,6 +162,7 @@ mod tests {
             path: THERE.into(),
             title: None,
             running: 1,
+            place: None,
         }]);
         let mut api = sample('a', HERE, "api", "Claude Code", Stage::Idle);
         api.background = Some(vec![
@@ -207,7 +208,7 @@ mod tests {
         let app = app();
         let rows = sidebar(&app, 24);
         assert_eq!(
-            rows[1..10],
+            rows[2..11],
             [
                 "▼ arayüz              ",
                 "  › api       bg work ",

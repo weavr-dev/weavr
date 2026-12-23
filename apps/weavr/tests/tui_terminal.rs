@@ -393,6 +393,70 @@ fn a_line_arrives_whole_while_another_surface_opens_a_tab() {
     leave(&first);
 }
 
+/// With a real mouse, over the service and into the next start.
+#[test]
+fn a_dragged_tab_and_workspace_stay_where_they_were_put() {
+    let home = TestHome::new();
+    let folders = ["alt", "ust"].map(|name| home.path().join(name));
+    for folder in &folders {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let ready = |view: &Terminal, what: &str, seen: &dyn Fn(&str) -> bool| {
+        let ready = wait_until(Duration::from_secs(20), || seen(&view.screen_text()));
+        assert!(ready, "{what}:\n{}", view.screen_text());
+    };
+    // Where `text` stands, counted from 1 as the mouse reports it.
+    let place = |view: &Terminal, text: &str| {
+        let screen = view.screen_text();
+        let found = rows(&screen).iter().enumerate().find_map(|(y, row)| {
+            let x = row[..row.find(text)?].chars().count();
+            Some((x + 2, y + 1))
+        });
+        found.unwrap_or_else(|| panic!("no {text}:\n{screen}"))
+    };
+    let drag = |view: &Terminal, from: (usize, usize), to: (usize, usize)| {
+        let send = |code: u8, (x, y): (usize, usize), end: char| {
+            let event = format!("\x1b[<{code};{x};{y}{end}");
+            view.write_input(event.as_bytes()).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+        };
+        send(0, from, 'M');
+        send(32, to, 'M');
+        send(0, to, 'm');
+    };
+    let above = |screen: &str, first: &str, second: &str| {
+        let row = |name: &str| rows(screen).iter().position(|l| l.contains(name));
+        row(first).is_some() && row(first) < row(second)
+    };
+    let other = open_in_terminal(&home, &folders[0]);
+    ready(&other, "the first workspace", &|s| s.contains("  › cmd"));
+    leave(&other);
+    let view = open_in_terminal(&home, &folders[1]);
+    ready(&view, "by name", &|s| {
+        s.contains("  › cmd-2") && above(s, " alt", " ust")
+    });
+    view.write_input(b"\x02c").unwrap();
+    ready(&view, "a second tab", &|s| s.contains("  › cmd-3"));
+    std::thread::sleep(Duration::from_millis(700));
+
+    drag(&view, place(&view, " cmd-3 "), place(&view, "│cmd-2 "));
+    let moved = |s: &str| {
+        let top = s.lines().next().unwrap_or_default();
+        top.find("cmd-3")
+            .is_some_and(|at| at < top.find("│cmd-2 ").unwrap_or(0))
+    };
+    ready(&view, "the tab moved", &moved);
+    drag(&view, place(&view, " ust "), place(&view, " alt "));
+    ready(&view, "the workspace moved", &|s| above(s, " ust", " alt"));
+    std::thread::sleep(Duration::from_millis(500));
+    leave(&view);
+
+    let again = open_in_terminal(&home, &folders[1]);
+    let kept = |s: &str| moved(s) && above(s, " ust", " alt");
+    ready(&again, "both stay", &kept);
+    leave(&again);
+}
+
 /// The other one changed a name, which nobody hears of. The new tab is refused for that, and
 /// what was typed ahead is still for the new terminal.
 #[test]
@@ -422,7 +486,10 @@ fn what_is_typed_ahead_goes_to_the_terminal_that_was_started() {
     std::thread::sleep(Duration::from_secs(2));
     // In front, and not the one that was there before.
     let text = first.screen_text();
-    assert!(text.contains("│sunucu│  cmd "), "{text}");
+    let top = text.lines().next().unwrap_or_default();
+    let (server, cmd) = (top.find("│sunucu "), top.find(" cmd "));
+    assert!(server.is_some() && server < cmd, "{text}");
+    assert!(!top.contains("│cmd"), "the new tab is in front: {text}");
     assert!(text.matches("onden").count() >= 2, "{text}");
     leave(&second);
     leave(&first);

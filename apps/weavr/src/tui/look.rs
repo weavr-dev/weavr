@@ -399,7 +399,10 @@ fn a_tab_that_is_not_open_looks_like_a_tab() {
     none.colours = Colours::None;
     for app in [plain, none] {
         let top = &rows(&app, size)[0];
-        assert!(top.contains("│web …│") && !top.contains("│api"), "{top}");
+        assert!(
+            top.contains("│web            …│") && !top.contains("│api"),
+            "{top}"
+        );
         assert_eq!(app.tab_bar(whole(size)), coloured);
     }
 }
@@ -712,6 +715,23 @@ fn a_pane_says_its_name_where_nothing_else_does() {
 }
 
 /// Not a check: prints the screens for a person to look at.
+/// It is the program, not the first of the workspaces.
+#[test]
+fn weavrs_own_name_stands_apart_from_the_workspaces() {
+    for size in [(80, 24), (120, 30)] {
+        let app = app("en");
+        let screen = rows(&app, size);
+        assert!(screen[0].starts_with("≡ Weavr"), "{}", screen[0]);
+        assert!(screen[1].starts_with("──────────"), "{}", screen[1]);
+        assert!(screen[2].starts_with("▼ shop"), "{}", screen[2]);
+        let shown = drawn(&app, size);
+        assert_ne!(shown[(0, 0)].bg, shown[(0, 2)].bg);
+    }
+    // On a low screen the rows are for the terminals.
+    let screen = rows(&app("en"), (80, 7));
+    assert!(screen[1].starts_with("▼ shop"), "{screen:#?}");
+}
+
 #[test]
 #[ignore = "prints screens"]
 fn screens() {

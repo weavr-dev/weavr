@@ -451,6 +451,7 @@ mod tests {
             path: path.into(),
             title: None,
             running: 1,
+            place: None,
         };
         app.set_workspaces(vec![workspace(HERE), workspace(THERE)]);
         app
@@ -754,12 +755,12 @@ mod tests {
                 .map(|(r, _)| *r)
                 .collect::<Vec<_>>()
         };
-        assert!(top(&app).contains("tests …│"), "{}", top(&app));
+        assert!(top(&app).contains("tests          …│"), "{}", top(&app));
         let before = places(&app);
         stages(&mut app, [Tool, Idle, Tool], now);
-        assert!(top(&app).contains("tests ✓│"), "{}", top(&app));
+        assert!(top(&app).contains("tests          ✓│"), "{}", top(&app));
         app.agents.looked_at(sid('b').as_str());
-        assert!(top(&app).contains("tests  │"), "{}", top(&app));
+        assert!(top(&app).contains("tests           │"), "{}", top(&app));
         assert_eq!(places(&app), before);
     }
 

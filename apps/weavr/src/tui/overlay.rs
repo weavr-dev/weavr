@@ -249,6 +249,9 @@ pub enum Action {
     NoneContinues,
     RenameTab(usize),
     CloseTab(usize),
+    /// Puts the tab at the first place at the second.
+    MoveTab(usize, usize),
+    MoveWorkspace(PathBuf, usize),
     ShowSession(SessionId),
     RenameSession(SessionId),
     /// Says what the session is for (`session-5`).

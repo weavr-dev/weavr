@@ -30,6 +30,8 @@ pub enum TuiCommand {
     Menu,
     RenameTab,
     CloseTab,
+    MoveTabLeft,
+    MoveTabRight,
     Team,
     Settings,
     /// The teammate's question that waits longest.

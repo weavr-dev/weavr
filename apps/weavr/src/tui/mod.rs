@@ -22,6 +22,7 @@ pub mod links;
 #[cfg(test)]
 mod look;
 mod meant;
+mod moving;
 pub mod names;
 pub mod overlay;
 mod page;
@@ -1181,6 +1182,7 @@ impl Service<'_> {
                         .unwrap_or(0),
                     path: w.path,
                     title: w.title,
+                    place: w.place,
                 })
                 .collect();
             listed.extend(tree::unlisted(&app.elsewhere, &listed));
@@ -1397,6 +1399,13 @@ impl Service<'_> {
                         if open {
                             app.layout.title = (!title.is_empty()).then_some(title);
                         }
+                        self.refresh(app).await;
+                    }
+                }
+                Effect::OrderWorkspaces { paths } => {
+                    // Shown already; the list as it is kept tells what became of it.
+                    let request = Request::OrderWorkspaces { paths };
+                    if self.ask(app, request).await?.is_none() {
                         self.refresh(app).await;
                     }
                 }

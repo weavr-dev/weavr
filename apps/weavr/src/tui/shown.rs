@@ -21,7 +21,6 @@ pub(super) const LEAST_ROWS: u16 = 3;
 /// Under this width a tab has only the beginning of its name, and a title only a sign and a name.
 pub(super) const NAMES_FROM: u16 = 40;
 /// Widest a tab's text gets there.
-pub(super) const SHORT_TAB: u16 = 8;
 /// `≡ 1✓` where there is no left column, and the gap after it. Its place is always the same,
 /// so tabs do not move when something begins to wait.
 const BURGER: u16 = 6;

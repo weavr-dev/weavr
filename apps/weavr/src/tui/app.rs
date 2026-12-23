@@ -29,7 +29,7 @@ use super::panels::TeamState;
 use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::sharing::ShareForm;
-use super::shown::{Alone, LEAST_ROWS, NAMES_FROM, SHORT_TAB, Shown};
+use super::shown::{Alone, LEAST_ROWS, NAMES_FROM, Shown};
 use super::theme::{self, AUTO, Colours, Theme};
 use super::toasts::{Opens, Toasts};
 use super::tree::{Elsewhere, sidebar_width};
@@ -151,6 +151,10 @@ pub enum Effect {
         path: PathBuf,
         title: String,
     },
+    /// The workspaces in the order their owner gave them.
+    OrderWorkspaces {
+        paths: Vec<PathBuf>,
+    },
     ForgetWorkspace {
         path: PathBuf,
     },
@@ -217,6 +221,8 @@ pub struct Workspace {
     pub title: Option<String>,
     /// Sessions running in its folder.
     pub running: usize,
+    /// Where its owner put it, if they did.
+    pub place: Option<u32>,
 }
 
 impl Workspace {
@@ -277,7 +283,11 @@ impl Selection {
 
 /// What a held mouse button is doing.
 #[derive(Debug, Clone)]
-enum Drag {
+pub(super) enum Drag {
+    /// The tab with this pane.
+    Tab(PaneId),
+    /// A workspace of the list, and whether it was moved: if not, it opens when let go.
+    Workspace(PathBuf, bool),
     /// A split's border, grabbed this many cells past the first pane's edge (0 or 1).
     Border(SplitHandle, u16),
     Select,
@@ -715,6 +725,7 @@ impl App {
                 path: self.workspace.clone(),
                 title: None,
                 running: 0,
+                place: None,
             });
         }
         for workspace in &mut list {
@@ -722,8 +733,29 @@ impl App {
                 workspace.title.clone_from(&self.layout.title);
             }
         }
-        list.sort_by_cached_key(|w| (w.name().to_lowercase(), w.path.clone()));
+        list.sort_by_cached_key(|w| {
+            let place = w.place.unwrap_or(u32::MAX);
+            (place, w.name().to_lowercase(), w.path.clone())
+        });
         self.workspaces = list;
+    }
+
+    /// Puts the workspace at `from` at `to`; all of them in the order they have now.
+    pub(super) fn reorder_workspaces(&mut self, from: usize, to: usize) -> Vec<PathBuf> {
+        let moved = self.workspaces.remove(from);
+        self.workspaces.insert(to, moved);
+        for (place, workspace) in (0..).zip(&mut self.workspaces) {
+            workspace.place = Some(place);
+        }
+        self.workspaces.iter().map(|w| w.path.clone()).collect()
+    }
+
+    /// The workspace that is being moved.
+    pub(super) fn held_workspace(&self) -> Option<usize> {
+        let Some(Drag::Workspace(path, true)) = &self.drag else {
+            return None;
+        };
+        self.workspaces.iter().position(|w| w.path == *path)
     }
 
     pub fn workspaces(&self) -> &[Workspace] {
@@ -1121,6 +1153,16 @@ impl App {
             }
             TuiCommand::NewTab => self.start(What::Shell, Where::Tab, effects),
             TuiCommand::NewTerminal => self.open_launcher(Where::Tab, area, effects),
+            TuiCommand::MoveTabLeft => {
+                let tab = self.layout.active_tab;
+                if let Some(to) = tab.checked_sub(1) {
+                    self.move_tab(tab, to, effects);
+                }
+            }
+            TuiCommand::MoveTabRight => {
+                let tab = self.layout.active_tab;
+                self.move_tab(tab, tab + 1, effects);
+            }
             TuiCommand::NextTab | TuiCommand::PreviousTab => {
                 let count = self.layout.tabs.len();
                 if count > 0 {
@@ -1268,6 +1310,7 @@ impl App {
             self.item("tui.menu.new_tab", Action::NewTab),
             self.item("tui.menu.rename_tab", Action::RenameTab(index)),
         ];
+        items.extend(self.move_tab_items(index));
         // The session the tab is worked in is the one meant.
         let focus = self.layout.tabs.get(index).map(|t| t.focus);
         let session = focus.and_then(|pane| self.session_in(pane)).cloned();
@@ -1352,6 +1395,7 @@ impl App {
             "tui.menu.rename_workspace",
             Action::RenameWorkspace(path.clone()),
         ));
+        items.extend(self.move_workspace_items(index));
         items.push(self.share_item(None, &path));
         items.extend(self.stop_sharing(self.shares.of_workspace(&workspace_key(&path))));
         // Taking the open one off the list shows another, so there must be another.
@@ -1516,6 +1560,10 @@ impl App {
                     let title = tab.title.clone().unwrap_or_default();
                     self.ask_text("tab", Purpose::TabName(index), &title);
                 }
+            }
+            Action::MoveTab(from, to) => self.move_tab(from, to, effects),
+            Action::MoveWorkspace(path, to) => {
+                self.move_workspace(&path, to, effects);
             }
             Action::CloseTab(index) => {
                 if index < self.layout.tabs.len() {
@@ -1852,17 +1900,14 @@ impl App {
         self.keys.armed()
     }
 
-    /// The label of tab `index` as the tab row shows it, with room for its agent's sign.
-    pub(super) fn tab_text(&self, index: usize, cols: u16) -> String {
-        let limit = match cols < NAMES_FROM {
-            true => SHORT_TAB,
-            false => hits::TAB_WIDTH,
-        };
-        let label = self.tab_label(index);
-        match self.tab_sign(index) {
-            Some((sign, _)) => format!("{} {sign}", hits::clip(&label, limit - 2)),
-            None => hits::clip(&label, limit),
-        }
+    /// The label of tab `index` in exactly `room` columns, its agent's sign at the end.
+    pub(super) fn tab_text(&self, index: usize, room: u16) -> String {
+        let sign = self.tab_sign(index).map(|(sign, _)| format!(" {sign}"));
+        let sign = sign.unwrap_or_default();
+        let left = room.saturating_sub(hits::width(&sign));
+        let label = hits::clip(&self.tab_label(index), left);
+        let gap = " ".repeat(usize::from(left.saturating_sub(hits::width(&label))));
+        format!("{label}{gap}{sign}")
     }
 
     /// The text of tab `index`: its name, or else the session it shows (F-10). Only a tab that has
@@ -2052,13 +2097,14 @@ impl App {
         if self.shown_panes(area).iter().any(|s| !s.bordered()) {
             return Vec::new();
         }
-        let labels: Vec<String> = (0..self.layout.tabs.len())
-            .map(|i| self.tab_text(i, area.width))
-            .collect();
+        let widest = match area.width < NAMES_FROM {
+            true => hits::TAB_LEAST,
+            false => hits::TAB_WIDTH,
+        };
         hits::tab_bar(
             self.tab_row(area),
-            &labels,
-            self.layout.active_tab,
+            (self.layout.tabs.len(), self.layout.active_tab),
+            widest,
             &self.labels.new_tab,
         )
     }
@@ -2231,8 +2277,8 @@ impl App {
         }
         match event.kind {
             MouseKind::Press(button) => self.on_press(button, event, area, &mut effects),
-            MouseKind::Drag(button) => self.on_drag(button, event, &mut effects),
-            MouseKind::Release(button) => self.on_release(button, event, &mut effects),
+            MouseKind::Drag(button) => self.on_drag(button, event, area, &mut effects),
+            MouseKind::Release(button) => self.on_release(button, event, area, &mut effects),
             MouseKind::WheelUp | MouseKind::WheelDown => self.on_wheel(event, area, &mut effects),
         }
         effects
@@ -2288,7 +2334,16 @@ impl App {
             self.notice = None;
             self.drag = None;
             if let Some(target) = self.target_at(area, col, row) {
+                // A workspace opens when it is let go: until then it may be moved.
+                if let Target::Workspace(index) = target
+                    && let Some(workspace) = self.workspaces.get(index)
+                {
+                    self.drag = Some(Drag::Workspace(workspace.path.clone(), false));
+                    return;
+                }
+                let held = self.takes_hold_of(target);
                 self.on_target(target, area, effects);
+                self.drag = held;
                 return;
             }
             if self.press_on_ended(area, (col, row), effects) {
@@ -2499,8 +2554,23 @@ impl App {
         self.command(command, area, effects);
     }
 
-    fn on_drag(&mut self, button: MouseButton, event: MouseEvent, effects: &mut Vec<Effect>) {
+    fn on_drag(
+        &mut self,
+        button: MouseButton,
+        event: MouseEvent,
+        area: Rect,
+        effects: &mut Vec<Effect>,
+    ) {
+        let at = (event.col, event.row);
         match self.drag.clone() {
+            Some(Drag::Tab(pane)) if button == MouseButton::Left => {
+                self.drag_tab(pane, area, at, effects);
+            }
+            Some(Drag::Workspace(path, _)) if button == MouseButton::Left => {
+                if self.drag_workspace(&path, area, at, effects) {
+                    self.drag = Some(Drag::Workspace(path, true));
+                }
+            }
             Some(Drag::Border(handle, offset)) if button == MouseButton::Left => {
                 self.layout.drag_split(
                     &handle,
@@ -2519,8 +2589,23 @@ impl App {
         }
     }
 
-    fn on_release(&mut self, button: MouseButton, event: MouseEvent, effects: &mut Vec<Effect>) {
+    fn on_release(
+        &mut self,
+        button: MouseButton,
+        event: MouseEvent,
+        area: Rect,
+        effects: &mut Vec<Effect>,
+    ) {
         match self.drag.take() {
+            Some(Drag::Tab(_)) => {}
+            Some(Drag::Workspace(path, moved)) => {
+                let over = self.target_at(area, event.col, event.row);
+                if let Some(Target::Workspace(index)) = over.filter(|_| !moved)
+                    && self.workspaces.get(index).is_some_and(|w| w.path == path)
+                {
+                    self.act(Action::OpenWorkspace(path), area, effects);
+                }
+            }
             Some(Drag::Border(..)) => effects.push(Effect::SaveLayout),
             Some(Drag::Select) => {
                 if let Some(selection) = &mut self.selection {
@@ -3579,6 +3664,7 @@ mod tests {
                     path: PathBuf::from(p),
                     title: None,
                     running: 1,
+                    place: None,
                 })
                 .collect(),
         );

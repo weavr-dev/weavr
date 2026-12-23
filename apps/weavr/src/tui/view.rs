@@ -104,10 +104,7 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
     for (rect, target) in app.tab_bar(area) {
         let line = match target {
             Target::Tab(index) => {
-                let text = clip(
-                    &app.tab_text(index, area.width),
-                    rect.width.saturating_sub(2),
-                );
+                let text = app.tab_text(index, rect.width.saturating_sub(2));
                 let sign = app
                     .tab_sign(index)
                     .filter(|(sign, _)| text.ends_with(*sign));
@@ -594,6 +591,7 @@ mod tests {
             path: "C:/proje/sunucu".into(),
             title: None,
             running: 3,
+            place: None,
         }]);
         let text = screen_text(&app);
         let lines: Vec<&str> = text.lines().collect();
@@ -625,11 +623,11 @@ mod tests {
             (text, side)
         };
         let (text, side) = at(Stage::Thinking);
-        assert!(text.contains(" api … "), "{text}");
+        assert!(text.contains(" api            … "), "{text}");
         assert!(side.contains("working"), "{side}");
         at(Stage::Idle);
         let (text, side) = at(Stage::Idle);
-        assert!(text.contains(" api ✓ "), "{text}");
+        assert!(text.contains(" api            ✓ "), "{text}");
         assert!(side.contains("done"), "{side}");
         // Typing into the session means its owner has seen it.
         app.on_keys(b"x", WHOLE);
@@ -817,7 +815,7 @@ mod tests {
         let text = screen_text(&app);
         let sidebar: Vec<String> = text.lines().map(|l| l.chars().take(21).collect()).collect();
         assert_eq!(
-            sidebar[2], "    api              ",
+            sidebar[3], "    api              ",
             "no tab shows it: {text}"
         );
     }

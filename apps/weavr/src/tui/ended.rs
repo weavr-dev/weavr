@@ -545,6 +545,7 @@ mod tests {
             path: path.into(),
             title: None,
             running: 1,
+            place: None,
         };
         app.set_workspaces(vec![workspace(HERE), workspace(THERE)]);
         app
@@ -651,7 +652,7 @@ mod tests {
         let mut app = app("en");
         app.on_ended(&sid('b'), Some(0));
         let shown = rows(&app, (80, 24));
-        assert!(shown[0].contains("tests –"), "{}", shown[0]);
+        assert!(shown[0].contains("tests          –"), "{}", shown[0]);
         assert!(
             shown
                 .iter()
@@ -873,7 +874,7 @@ mod tests {
                 .any(|l| l.starts_with("    tests      failed")),
             "{screen:#?}"
         );
-        assert!(screen[0].contains("tests ✗"), "{}", screen[0]);
+        assert!(screen[0].contains("tests          ✗"), "{}", screen[0]);
         assert!(!screen.concat().contains("ended with an error"));
         // Looking at it is enough, and it stays seen when the workspace is opened again.
         app.layout.active_tab = 1;

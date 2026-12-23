@@ -740,6 +740,7 @@ mod tests {
             path: path.into(),
             title: None,
             running: 2,
+            place: None,
         };
         app.set_workspaces(vec![
             workspace("C:/code/shop-api"),

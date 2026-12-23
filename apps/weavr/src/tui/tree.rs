@@ -97,6 +97,7 @@ pub(super) fn unlisted(elsewhere: &[Elsewhere], listed: &[Workspace]) -> Vec<Wor
                     path: terminal.folder.clone(),
                     title: None,
                     running: 1,
+                    place: None,
                 };
                 more.push((key, workspace));
             }
@@ -355,11 +356,12 @@ impl App {
         let from = room - bottom.len();
         // Air before each workspace, or nowhere: rows must not stand together by chance.
         let begins = |(i, (target, _)): (usize, &Row)| {
+            // The first one too: the name above it is Weavr's, not a workspace.
             let apart = matches!(
                 target,
                 Target::Workspace(_) | Target::AllWorkspaces | Target::NewWorkspace
             );
-            i > 0 && apart
+            i == 0 || apart
         };
         let gaps = top.iter().enumerate().filter(|row| begins(*row)).count();
         let airy = top.len() + gaps <= from;
@@ -391,15 +393,23 @@ impl App {
             width: column.width.saturating_sub(1),
             ..column
         };
+        // A bar of its own, like the last row: the program's name is no workspace.
+        frame.buffer_mut().set_style(head, self.theme.bar());
         let style = self.theme.accent().add_modifier(Modifier::BOLD);
         let name = clip(&self.labels.weavr, head.width);
-        frame.render_widget(Paragraph::new(name).style(style), head);
+        frame.render_widget(Paragraph::new(Span::styled(name, style)), head);
         let terminals = self.terminals();
         let rows = self.column_rows(column, &terminals);
         let listed = |index: usize| {
             let mut rows = rows.iter();
             rows.any(|(_, (target, _))| *target == Target::Terminal(index))
         };
+        // Where the list leaves room, a line under the name parts the two without colours too.
+        let below = Rect::new(head.x, head.y + 1, head.width, 1);
+        if rows.first().is_some_and(|(first, _)| first.y > below.y) {
+            let line = "─".repeat(usize::from(below.width));
+            frame.render_widget(Paragraph::new(line).style(self.theme.border()), below);
+        }
         // The most pressing sign of those that have no row, by workspace.
         let hidden = |workspace: usize| {
             let all = terminals.iter().enumerate();
@@ -416,6 +426,9 @@ impl App {
         while let Some((rect, (target, folded))) = rows.next() {
             let line = match target {
                 Target::Workspace(index) => {
+                    if self.held_workspace() == Some(index) {
+                        frame.buffer_mut().set_style(rect, self.theme.selected());
+                    }
                     let below = rows.peek().map(|(_, (target, _))| *target);
                     let listed = matches!(below, Some(Target::Terminal(_)));
                     // The row below the terminals of the open one says it.

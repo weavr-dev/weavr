@@ -868,7 +868,12 @@ mod tests {
             "bitir: api, derleme",
             "ele geçirilmiş say",
         ] {
-            assert!(said(&app).contains(part), "{part}: {}", said(&app));
+            // Without the left column, whose rows would stand between the words.
+            let beside = |l: &str| l.chars().skip(22).collect::<String>();
+            let text: Vec<String> = screen(&app).lines().map(beside).collect();
+            let text = text.join(" ").replace(['│', '┃'], " ");
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(text.contains(part), "{part}: {text}");
         }
         assert!(!has_sign(&app));
         // Typing goes on as before.
