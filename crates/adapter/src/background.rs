@@ -72,16 +72,16 @@ struct NameRow {
 }
 
 impl BackgroundRows {
-    /// `rows` are the screen's non-empty rows without the space around them; `prompt` starts the
-    /// input row. `None` when the screen does not tell.
-    pub(crate) fn read(&self, rows: &[&str], prompt: &str) -> Option<Background> {
+    /// `rows` are the screen's non-empty rows without the space around them; one of `signs` starts
+    /// the input row. `None` when the screen does not tell.
+    pub(crate) fn read(&self, rows: &[&str], signs: &[String]) -> Option<Background> {
         let starts = |row: &str, with: &[String]| with.iter().any(|w| row.starts_with(w.as_str()));
         let top = match &self.edge {
             Some(edge) => rows.iter().rposition(|r| r.starts_with(edge.as_str()))?,
             // A rule stands above the input row, and above nothing else that begins like it.
             None => (1..rows.len())
                 .rev()
-                .find(|i| rows[*i].starts_with(prompt) && rows[*i - 1].starts_with('─'))?,
+                .find(|i| starts(rows[*i], signs) && rows[*i - 1].starts_with('─'))?,
         };
         let (above, below) = rows.split_at(top + 1);
         if below.iter().any(|r| starts(r, &self.hidden)) {
@@ -206,6 +206,17 @@ mod tests {
             let found = read("claude", &claude(done, footer)).unwrap();
             assert_eq!(found, [unnamed(Kind::Shell), unnamed(Kind::Shell)]);
         }
+    }
+
+    #[test]
+    fn claude_codes_plain_sign_begins_the_footer_too() {
+        let footer = "  ⏵⏵ auto mode on · 1 shell · ↓ to manage";
+        let screen = claude("● OK", footer).replace("❯\u{a0}", ">\u{a0}");
+        assert_eq!(read("claude", &screen), Some(vec![unnamed(Kind::Shell)]));
+        // What the conversation quotes is above the last rule.
+        let old = format!("{RULE}\n> 3 shells\n{RULE}\n  ⏵⏵ 3 shells\n● OK");
+        let screen = claude(&old, footer).replace("❯\u{a0}", ">\u{a0}");
+        assert_eq!(read("claude", &screen), Some(vec![unnamed(Kind::Shell)]));
     }
 
     #[test]

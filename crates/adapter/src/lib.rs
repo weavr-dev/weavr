@@ -26,7 +26,7 @@ pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use record::{Record, Turn};
 pub use resume::{Known, afresh, continues, continuing, named_conversation, naming};
 pub use tasks::{ClaudeOpen, ClaudeTasks, claude_open, claude_open_since};
-pub use template::{Template, Templates};
+pub use template::{Input, Template, Templates};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, claude_dir,
 };

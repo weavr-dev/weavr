@@ -3,7 +3,7 @@
   "name": "Claude Code",
   "programs": ["claude"],
   "rows": 14,
-  "input": { "prompt": "❯", "hint": "dim" },
+  "input": { "prompt": ["❯", ">"], "hint": "dim" },
   "answer": { "skip": ["(ctrl+o to expand)"], "skip_starts": ["✻ ", "⎿"] },
   "background": {
     "footer": ["⏵⏵", "⏸", "? for shortcuts"],

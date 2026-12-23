@@ -207,6 +207,8 @@ mod agent {
 
     struct Agent {
         claude: bool,
+        /// Before the input row and what was sent.
+        sign: String,
         /// Under the input row.
         footer: &'static str,
         keys: Receiver<Vec<u8>>,
@@ -259,6 +261,8 @@ mod agent {
         }
         let mut agent = Agent {
             claude,
+            // `--sign <text>`: the real one has another where its terminal says little.
+            sign: named("--sign").unwrap_or_else(|| if claude { "❯" } else { ">" }.to_owned()),
             footer: match shell {
                 true => "\n  ⏵⏵ auto mode on · 1 shell · ↓ to manage",
                 false => "",
@@ -346,10 +350,11 @@ mod agent {
         }
 
         fn row(&self, typed: &str) {
-            let (prompt, hint) = match self.claude {
-                true => ("❯\u{a0}", "\x1b[2mTry \"fix lint errors\"\x1b[0m"),
-                false => ("> ", "\x1b[90mAuto mode\x1b[0m"),
+            let (gap, hint) = match self.claude {
+                true => ("\u{a0}", "\x1b[2mTry \"fix lint errors\"\x1b[0m"),
+                false => (" ", "\x1b[90mAuto mode\x1b[0m"),
             };
+            let prompt = format!("{}{gap}", self.sign);
             let rule = "─".repeat(40);
             let hint = if typed.is_empty() { hint } else { "" };
             draw(&format!(
@@ -420,7 +425,7 @@ mod agent {
 
         fn answer(&mut self, prompt: &str) {
             let user = |content: serde_json::Value| serde_json::json!({"type": "user", "message": {"content": content}});
-            self.shown = format!("{} {prompt}\n\n", if self.claude { "❯" } else { ">" });
+            self.shown = format!("{} {prompt}\n\n", self.sign);
             self.log(&user(prompt.into()));
             if prompt.contains("[menu]") {
                 draw(&format!(

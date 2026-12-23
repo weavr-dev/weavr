@@ -16,11 +16,11 @@ use super::hits::{self, Target, width};
 use super::overlay::{Action, Item, Page, wrap};
 use super::toasts::Opens;
 use crate::commands::printable;
-use crate::inbox::{printable_text, why_text};
+use crate::inbox::{printable_text, wait_text, why_text};
 use crate::ipc::{QuestionView, QuestionWay};
 use crate::messages::Messages;
 use crate::output::now_ms;
-use weavr_client::question_ends;
+use weavr_client::{QuestionWait, question_ends};
 
 /// Widest the card gets, border included.
 const CARD_WIDTH: u16 = 60;
@@ -93,6 +93,8 @@ pub struct Question {
     back: Option<String>,
     /// Accepted, but the agent is busy or its owner is typing.
     queued: bool,
+    /// What for, when the service says so.
+    waits_for: Option<QuestionWait>,
     /// Why the owner's last decision could not be carried out.
     pub error: Option<String>,
 }
@@ -191,6 +193,7 @@ fn shown(view: &QuestionView) -> Option<Question> {
         from_screen: view.detail.as_deref() == Some("from_screen"),
         back: view.detail.clone().filter(|_| view.status == "delivered"),
         queued: view.queued,
+        waits_for: view.waits_for,
         error: None,
     })
 }
@@ -260,7 +263,7 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
         State::Draft(_) if q.from_screen => texts.get("inbox.card_from_screen"),
         State::Draft(_) => texts.get("tui.question.ready"),
         State::Sent(_) => texts.fmt("tui.question.answer_sent", &login),
-        State::Answering(_) if q.queued => texts.get("tui.question.queued"),
+        State::Answering(_) if q.queued => wait_text(texts, q.waits_for),
         State::Answering(None | Some(Stage::Waiting | Stage::Idle)) => {
             texts.get("tui.question.answering")
         }
@@ -573,6 +576,11 @@ impl App {
                 ("read_send", CardButton::Read),
                 ("later", CardButton::Later),
             ],
+            State::Answering(_) if q.waits_for.is_some() => &[
+                ("write", CardButton::Write),
+                ("no", CardButton::No),
+                ("close", CardButton::Later),
+            ],
             State::Answering(_) | State::Sent(_) | State::Ended(..) => {
                 &[("close", CardButton::Later)]
             }
@@ -708,6 +716,11 @@ impl App {
                 self.item("tui.question.menu.own", Action::OwnAnswer(q.id.clone())),
                 decide("tui.question.menu.discard", Decision::Discard),
             ]),
+            // The agent does not have it yet: whoever will not wait can still answer.
+            State::Answering(_) if q.waits_for.is_some() => {
+                items.push(self.item("tui.question.menu.own", Action::OwnAnswer(q.id.clone())));
+                items.push(decide("tui.question.menu.decline", Decision::Decline));
+            }
             State::Answering(_) | State::Sent(_) | State::Ended(..) => {}
         }
         (title, lines, items)
@@ -753,6 +766,45 @@ mod tests {
         let mut app = App::new("C:/proje".into(), Layout::new(Some(id.clone())), Vec::new());
         app.add_session(id, "api".into(), 70, 20);
         app
+    }
+
+    /// `adapter-4` E-4: while the agent does not have the question, its owner is not stuck.
+    #[test]
+    fn a_question_that_waits_for_the_agent_can_be_answered_or_declined() {
+        let start = Instant::now();
+        let labels = |app: &App| -> Vec<String> {
+            let card = app.card(AREA).expect("no card");
+            card.buttons.into_iter().map(|(_, l, _)| l).collect()
+        };
+        let mut queued = question("r1", "running");
+        queued["live"] = true.into();
+        queued["queued"] = true.into();
+        let mut old = app();
+        give(&mut old, &[queued.clone()], start);
+        assert_eq!(labels(&old).len(), 1, "a service that cannot do it yet");
+
+        queued["waits_for"] = "typing".into();
+        let mut app = app();
+        give(&mut app, &[queued], start);
+        assert_eq!(labels(&app).len(), 3);
+        let card = app.card(AREA).expect("no card");
+        let said: Vec<String> = card.rows.into_iter().map(|(_, t)| t).collect();
+        assert!(said.join(" ").contains("was not sent"), "{said:?}");
+        app.on_keys(b"\x02q", AREA);
+        let actions: Vec<Action> = window(&app)
+            .items
+            .iter()
+            .map(|i| i.action.clone())
+            .collect();
+        assert!(actions.contains(&Action::OwnAnswer("r1".into())));
+        assert!(actions.contains(&Action::Decide("r1".into(), Decision::Decline)));
+        app.act(Action::OwnAnswer("r1".into()), AREA, &mut Vec::new());
+        let decision = Decision::Release(Some("Port 8080".into()));
+        let sent = app.on_keys(b"Port 8080\r", AREA);
+        assert!(sent.contains(&Effect::Decide {
+            id: "r1".into(),
+            decision
+        }));
     }
 
     fn question(id: &str, status: &str) -> Value {

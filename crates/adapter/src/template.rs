@@ -55,9 +55,43 @@ pub struct Template {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InputRow {
-    prompt: String,
+    /// One text, or several where the tool draws another sign on another terminal.
+    #[serde(deserialize_with = "one_or_more")]
+    prompt: Vec<String>,
     #[serde(default)]
     hint: String,
+}
+
+fn one_or_more<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Texts {
+        One(String),
+        More(Vec<String>),
+    }
+    Ok(match Texts::deserialize(read)? {
+        Texts::One(text) => vec![text],
+        Texts::More(texts) => texts,
+    })
+}
+
+impl InputRow {
+    /// The sign that `row` starts with.
+    fn sign(&self, row: &str) -> Option<&str> {
+        let signs = self.prompt.iter().map(String::as_str);
+        signs.into_iter().find(|p| row.trim_start().starts_with(p))
+    }
+}
+
+/// What the row under the cursor is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    /// The input row, with nothing typed in it.
+    Empty,
+    /// The input row, with text its owner has not sent.
+    Typed,
+    /// Something else: a menu, another view, or a row Weavr does not know.
+    Unseen,
 }
 
 /// Rows between the question and the input row that are not the answer.
@@ -175,18 +209,21 @@ impl Template {
     }
 
     /// Whether the input row is there and empty: `before` is its text left of the cursor and
-    /// `after` the characters right of it with their style. A row that is not recognised counts
-    /// as not empty, so nothing is typed into a prompt or into what its owner is writing.
-    pub fn input_empty<'a>(
+    /// `after` the characters right of it with their style. Only into an empty one is anything
+    /// typed, so never into a menu or into what its owner is writing.
+    pub fn input_row<'a>(
         &self,
         before: &str,
         after: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> bool {
+    ) -> Input {
         let Some(input) = &self.input else {
-            return false;
+            return Input::Unseen;
         };
-        if before.trim() != input.prompt {
-            return false;
+        let Some(sign) = input.sign(before) else {
+            return Input::Unseen;
+        };
+        if before.trim() != sign {
+            return Input::Typed;
         }
         // Other columns of the screen stand apart from the row by a gap.
         let mut gap = 0;
@@ -200,10 +237,10 @@ impl Template {
             }
             gap = 0;
             if input.hint.is_empty() || style != input.hint {
-                return false;
+                return Input::Typed;
             }
         }
-        true
+        Input::Empty
     }
 
     /// The answer on the screen to the question `id`; `cursor` is the input row's place in
@@ -212,10 +249,14 @@ impl Template {
     /// person looks at this one before it goes anywhere.
     pub fn answer(&self, rows: &[String], cursor: usize, id: &str) -> Option<String> {
         let above = &rows[..cursor.min(rows.len())];
-        let prompt = self.input.as_ref().map_or("", |i| i.prompt.as_str());
+        // What its owner sent begins as the input row does; a quoted row of an answer stands
+        // further in.
+        let input = rows.get(cursor).map_or("", String::as_str);
+        let sign = self.input.as_ref().and_then(|i| i.sign(input));
+        let indent = |row: &str| row.chars().take_while(|c| *c == ' ').count();
         let typed = |row: &str| -> Option<String> {
-            let rest = row.trim_start().strip_prefix(prompt)?;
-            Some(rest.trim().to_owned())
+            let rest = row.trim_start().strip_prefix(sign?)?;
+            (indent(row) <= indent(input)).then(|| rest.trim().to_owned())
         };
         let mark = crate::live::mark(id);
         let start = above.iter().rposition(|r| r.contains(&mark))?;
@@ -245,9 +286,8 @@ impl Template {
                 None => l.clone(),
             });
         let lines: Vec<String> = lines.collect();
-        let indent = |l: &String| l.chars().take_while(|c| *c == ' ').count();
         let written = lines.iter().filter(|l| !l.is_empty());
-        let margin = written.map(indent).min().unwrap_or(0);
+        let margin = written.map(|l| indent(l)).min().unwrap_or(0);
         let lines = lines.iter().map(|l| l.chars().skip(margin).collect());
         let text = lines.collect::<Vec<String>>().join("\n");
         let text = text.trim();
@@ -279,8 +319,8 @@ impl Template {
         };
         let rows: Vec<&str> = screen.lines().map(str::trim).collect();
         let rows: Vec<&str> = rows.into_iter().filter(|r| !r.is_empty()).collect();
-        let prompt = self.input.as_ref().map_or("", |i| i.prompt.as_str());
-        shown.read(&rows, prompt)
+        let signs = self.input.as_ref().map_or(&[][..], |i| &i.prompt);
+        shown.read(&rows, signs)
     }
 }
 
@@ -415,7 +455,8 @@ mod tests {
         templates
             .of_program(program)
             .unwrap()
-            .input_empty(before, cells)
+            .input_row(before, cells)
+            == Input::Empty
     }
 
     // The rows below are those of the real tools (Claude Code 2.1.355, Antigravity 1.6.2,
@@ -454,6 +495,71 @@ mod tests {
         );
     }
 
+    /// Claude Code 2.1.357 draws ">" where the terminal does not say that it knows "❯", as in
+    /// a service that was not started from Windows Terminal.
+    #[test]
+    fn claude_codes_plain_sign_is_its_input_row_too() {
+        assert!(empty("claude", ">\u{a0}", "      ", ""));
+        assert!(empty("claude", ">\u{a0}", "Try \"fix lint errors\"", "dim"));
+        assert!(!empty("claude", ">\u{a0}yarım", "", ""));
+        assert!(!empty("claude", ">\u{a0}", "yarım", ""));
+        assert!(!empty("claude", "  > 1. Çay", "", ""), "a menu");
+        assert!(!empty("claude", "C:\\proje>", "", ""), "a shell");
+    }
+
+    #[test]
+    fn a_row_with_text_is_told_from_one_that_is_not_there() {
+        let templates = Templates::load(None);
+        let claude = templates.of_program("claude").unwrap();
+        let row = |before: &str| claude.input_row(before, []);
+        assert_eq!(row(">\u{a0}"), Input::Empty);
+        assert_eq!(row("❯\u{a0}yarım"), Input::Typed);
+        assert_eq!(row("!\u{a0}"), Input::Unseen, "its shell mode");
+        // Its transcript: the cursor is hidden at the end of the last row.
+        let transcript = "  Showing detailed transcript · ctrl+o to toggle";
+        assert_eq!(row(transcript), Input::Unseen);
+        let codex = templates.of_program("codex").unwrap();
+        assert_eq!(codex.input_row("› ", []), Input::Unseen);
+    }
+
+    /// Taken from Claude Code 2.1.357 with its plain signs, in panes of 34 to 120 columns.
+    #[test]
+    fn claude_codes_stages_with_its_plain_signs() {
+        let rule = "────────────────────";
+        let at = |body: &str, footer: &str| {
+            let screen = format!("{body}\n{rule}\n>\u{a0}\n{rule}\n{footer}");
+            stage("claude", &screen)
+        };
+        let auto = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+        let busy = "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt";
+        let asked = "  [weavr:req_1]\n\n";
+        assert_eq!(
+            at(
+                &format!("{asked}✽ Harmonizing… (2s · ↓ 110 tokens · thinking)"),
+                busy
+            ),
+            Some(Stage::Thinking)
+        );
+        assert_eq!(at("✽ Harmonizing…", busy), Some(Stage::Working));
+        assert_eq!(
+            at("● Bir limandır.\n\n✻ Churned for 3s · done 19:47", auto),
+            Some(Stage::Idle)
+        );
+        assert_eq!(
+            at(
+                "● OK\n✻ Worked for 3s · done 19:48 · 1 shell still running",
+                "  ⏵⏵ auto mode on · 1 shell · ↓ to manage"
+            ),
+            Some(Stage::Idle)
+        );
+        assert_eq!(
+            at("✻ Sautéed for 17s · done 19:50", "  ⏵⏵ auto mode on"),
+            Some(Stage::Idle)
+        );
+        let menu = "  Ask · İçecek\n  Çay mı kahve mi?\n  > 1. Çay\n    2. Kahve\n    3. Type something else\n  ↑/↓ to navigate · enter to select · esc to cancel";
+        assert_eq!(stage("claude", menu), Some(Stage::Waiting));
+    }
+
     #[test]
     fn another_column_does_not_make_the_row_look_full() {
         let templates = Templates::load(None);
@@ -465,7 +571,7 @@ mod tests {
             (" ", ""),
             ("C", "#eeeeee"),
         ];
-        assert!(opencode.input_empty("  ┃  ", cells));
+        assert_eq!(opencode.input_row("  ┃  ", cells), Input::Empty);
     }
 
     fn answer(program: &str, screen: &str) -> Option<String> {
@@ -488,6 +594,15 @@ mod tests {
             answer("claude", claude).as_deref(),
             Some("It is 8080.\nReally.")
         );
+        // Its plain signs; a quoted row in the answer is not taken for its owner's.
+        let plain = "> A question\n  [weavr:r]\n● It is 8080.\n  > said so\n✻ Crunched for 4s · done 16:31\n────\n>\u{a0}[here]";
+        assert_eq!(
+            answer("claude", plain).as_deref(),
+            Some("It is 8080.\n> said so")
+        );
+        let later =
+            "> A question\n  [weavr:r]\n● Yanıt\n> kendi sorum\n● özel\n────\n>\u{a0}[here]";
+        assert_eq!(answer("claude", later), None);
         let opencode = "  ┃  │ Port?                      Context\n  ┃  [weavr:r]                    13K tokens\n  ┃\n     → Explored: 1 read           $0.07\n     It is 8080.                  LSP\n     Build · Opus · 47.2 tok/s\n  ┃\n  ┃  [here]\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
         assert_eq!(answer("opencode", opencode).as_deref(), Some("It is 8080."));
     }

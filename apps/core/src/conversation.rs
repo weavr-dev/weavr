@@ -17,7 +17,7 @@ use weavr_session::{IdSource, RandomIds, SessionInfo, SessionState, workspace_ke
 
 use crate::ipc::{Response, SessionView};
 use crate::link::Link;
-use crate::live::{Check, Outcome, Panes, Step, Way};
+use crate::live::{Check, Outcome, Panes, Step, Wait, Way};
 use crate::paths::StatePaths;
 
 /// How long the owner's agent may take for a draft.
@@ -113,7 +113,11 @@ impl Incoming {
             expires_ms: self.expires_ms,
             automatic: self.automatic,
             live: self.live,
-            queued: step == Some(Step::Queued),
+            queued: matches!(step, Some(Step::Queued(_))),
+            waits_for: match step {
+                Some(Step::Queued(wait)) => Some(wait),
+                _ => None,
+            },
             stage: match step {
                 Some(Step::At(stage)) => Some(stage),
                 _ => None,
@@ -382,16 +386,57 @@ impl Conversations {
     // ---- The owner's side -------------------------------------------------------------------
 
     pub fn list_inbox(&self) -> Response {
-        let mut list = self.read(|s| s.inbox.clone());
-        list.reverse();
-        Response::Json { value: json!(list) }
+        let list = self.read(|s| s.inbox.clone());
+        let list = list.iter().rev().map(|i| self.told(i));
+        Response::Json {
+            value: list.collect(),
+        }
     }
 
     pub fn show_incoming(&self, id: &str) -> Response {
         match self.incoming(id) {
-            Some(i) => Response::Json { value: json!(i) },
+            Some(i) => Response::Json {
+                value: self.told(&i),
+            },
             None => Response::NotFound,
         }
+    }
+
+    /// As the inbox gives it: while its agent does not have it yet, also what it `waits_for`.
+    fn told(&self, item: &Incoming) -> Value {
+        let mut told = json!(item);
+        if let Some(wait) = self.waits_for(item) {
+            told["waits_for"] = json!(wait);
+        }
+        told
+    }
+
+    /// What an accepted question waits for; `None` once its agent has it.
+    fn waits_for(&self, item: &Incoming) -> Option<Wait> {
+        match self.stages().get(&item.request_id) {
+            Some(Step::Queued(wait)) if item.status == "running" => Some(*wait),
+            _ => None,
+        }
+    }
+
+    /// Takes a question back that its agent does not have yet; `false` when it is too late.
+    fn take_back(&self, id: &str) -> bool {
+        // Held meanwhile: the agent gets it only after its step was set, and only if it still
+        // runs then.
+        let stages = self.stages();
+        if !matches!(stages.get(id), Some(Step::Queued(_))) {
+            return false;
+        }
+        self.update(|s| {
+            let mut inbox = s.inbox.iter_mut();
+            let item = inbox.find(|i| i.request_id == id && i.status == "running");
+            let taken = item.map(|i| {
+                i.status = "delivered".into();
+                // What is sent now is not the open agent's.
+                i.live = false;
+            });
+            taken.is_some()
+        })
     }
 
     /// Ends the open questions whose grant is gone, however it ended: nobody can accept them
@@ -476,6 +521,10 @@ impl Conversations {
         });
         if !started {
             return error("not_waiting");
+        }
+        if way == Way::Live {
+            let first = Step::Queued(Wait::Busy);
+            self.stages().insert(id.to_owned(), first);
         }
         let shown = self.show_incoming(id);
         let this = Arc::clone(self);
@@ -581,6 +630,25 @@ impl Conversations {
                 if ended.is_some() {
                     self.decline_to_relay(id, "failed");
                 }
+            }
+            // As after a separate run that failed: its owner can let the agent try again, or
+            // write the answer; the asker keeps waiting.
+            Outcome::NotAsked(code) => {
+                tracing::info!(
+                    request = id,
+                    code,
+                    "the open agent did not get the question"
+                );
+                self.update(|s| {
+                    let mut inbox = s.inbox.iter_mut();
+                    let item = inbox.find(|i| i.request_id == id && i.status == "running");
+                    if let Some(i) = item {
+                        i.status = "delivered".into();
+                        i.live = false;
+                        i.detail = Some(code.into());
+                        i.updated_ms = now_ms();
+                    }
+                });
             }
             // Ended by its asker or `check` already; or its time or its grant ended just now.
             Outcome::Stopped => {
@@ -722,10 +790,17 @@ impl Conversations {
         };
         match item.status.as_str() {
             "draft" | "ready" => {}
-            // Written by the owner, without an agent.
-            "delivered" if text.is_some() => {
+            // Written by the owner, without an agent or before it got the question.
+            "delivered" | "running" if text.is_some() => {
+                let queued = item.status == "running";
+                if queued && self.waits_for(&item).is_none() {
+                    return error("no_draft");
+                }
                 if let Err(code) = self.still_allowed(&item) {
                     return error(code);
+                }
+                if queued && !self.take_back(id) {
+                    return error("no_draft");
                 }
                 self.update(|s| {
                     if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {

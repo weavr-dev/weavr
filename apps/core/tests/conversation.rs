@@ -28,6 +28,7 @@ fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::proce
         )
         .env("FAKE_PROVIDER_VERSION", "1.4.3")
         .env("WEAVR_LINK_TICK_SECS", "1")
+        .env("WEAVR_INPUT_UNSEEN_SECS", "4")
         .env("FAKE_PROVIDER_LOG", home.path().join("provider.log"))
         .env("CLAUDE_CONFIG_DIR", home.path().join("claude"))
         .env("FAKE_PROVIDER_WEAVR", cli())
@@ -379,6 +380,135 @@ async fn a_question_waits_while_its_owner_is_typing() {
         view.write_input(&[0x7f]).unwrap();
         std::thread::sleep(Duration::from_secs(3));
         assert!(!agent_record(&p.deniz).contains(&second));
+        view.write_input(b"\x02d").unwrap();
+    });
+    steps.await.unwrap();
+}
+
+/// Lets the question reach the agent, and waits until it says that it waits for `what`.
+fn accept_and_wait_for(p: &Pair, id: &str, what: &str) {
+    wait_status(&p.deniz, id, "delivered", true);
+    ok(&p.deniz, &["inbox", "accept", id]);
+    let mut item = Value::Null;
+    let told = wait_until(Duration::from_secs(20), || {
+        item = inbox_item(&p.deniz, id);
+        item["waits_for"] == what
+    });
+    assert!(told, "wanted {what}, got {item}");
+    assert_eq!(item["status"], "running");
+}
+
+/// `adapter-4` AC-1: Claude Code in a terminal that says little about itself, as when the
+/// service was not started from Windows Terminal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_code_with_plain_signs_answers_two_questions() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_with(&server, &["{claude}", "--with-shell", "--sign", ">"], &[]);
+    let both = [ask(&p, "Merhaba?"), ask(&p, "Hangi port?")];
+    for id in &both {
+        wait_status(&p.deniz, id, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", id]);
+    }
+    for (id, question) in both.iter().zip(["Merhaba?", "Hangi port?"]) {
+        let answered = wait_status(&p.elif, id, "answered", false);
+        assert_eq!(answered["answer"], format!("LIVE ANSWER: {question}"));
+    }
+}
+
+/// `adapter-4` AC-3: its owner learns what an accepted question waits for, and may answer it
+/// before the agent has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn its_owner_answers_a_question_that_waits_for_the_agent() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let p = setup(&server);
+        let view = open_view(&p.deniz);
+        view.write_input("yarım".as_bytes()).unwrap();
+        let id = ask(&p, "Hangi alan?");
+        accept_and_wait_for(&p, &id, "typing");
+        let card = ok(&p.deniz, &["inbox", "show", &id]);
+        assert!(card.contains("text in your agent's input row"), "{card}");
+        assert!(card.contains(&format!("release {id} --text")), "{card}");
+        let list = ok(&p.deniz, &["inbox"]);
+        assert!(list.contains("waits for your agent"), "{list}");
+
+        let send = ["inbox", "release", &id, "--text", "expiresAt", "--yes"];
+        ok(&p.deniz, &send);
+        let answered = wait_status(&p.elif, &id, "answered", false);
+        assert_eq!(answered["answer"], "expiresAt");
+        assert_eq!(answered["source"], "owner");
+        // Nor is it told as an answer of the agent.
+        assert_eq!(inbox_item(&p.deniz, &id)["live"], false);
+        view.write_input(&[0x7f; 5]).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(!agent_record(&p.deniz).contains(&id), "nor does it get it");
+
+        // Once the agent has it, only its answer or the owner's no ends it; the next one waits.
+        let slow = ask(&p, "[slow] Hangi port?");
+        wait_status(&p.deniz, &slow, "delivered", true);
+        ok(&p.deniz, &["inbox", "accept", &slow]);
+        assert!(wait_until(Duration::from_secs(20), || {
+            agent_record(&p.deniz).contains(&slow)
+        }));
+        let item = inbox_item(&p.deniz, &slow);
+        assert!(item["waits_for"].is_null(), "{item}");
+        let late = ["inbox", "release", &slow, "--text", "8080", "--yes"];
+        assert_eq!(weavr(&p.deniz, &late).status.code(), Some(2));
+        let next = ask(&p, "Peki adres?");
+        accept_and_wait_for(&p, &next, "other_question");
+        view.write_input(b"\x1b").unwrap();
+        wait_status(&p.elif, &slow, "failed", false);
+        let answered = wait_status(&p.elif, &next, "answered", false);
+        assert_eq!(answered["answer"], "LIVE ANSWER: Peki adres?");
+        view.write_input(b"\x02d").unwrap();
+    });
+    steps.await.unwrap();
+}
+
+/// `adapter-4` AC-4: a screen Weavr does not understand is no endless wait. The question goes
+/// back to its owner; its asker keeps waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_goes_back_to_its_owner_when_the_input_row_is_not_seen() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_with(&server, &["{claude}", "--sign", "»"], &[]);
+    let id = ask(&p, "Hangi alan?");
+    accept_and_wait_for(&p, &id, "unseen");
+    let item = wait_status(&p.deniz, &id, "delivered", true);
+    assert_eq!(item["detail"], "input_unseen");
+    assert_eq!(item["live"], false);
+    assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
+    assert_eq!(agent_record(&p.deniz), "", "nothing was typed");
+    let card = ok(&p.deniz, &["inbox", "show", &id]);
+    assert!(card.contains("input row was out of sight"), "{card}");
+    // The agent can be let try again, and its owner can still answer.
+    accept_and_wait_for(&p, &id, "unseen");
+    let send = ["inbox", "release", &id, "--text", "expiresAt", "--yes"];
+    ok(&p.deniz, &send);
+    wait_status(&p.elif, &id, "answered", false);
+}
+
+/// `adapter-4` AC-5: the agent was closed before it got the question.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_goes_back_to_its_owner_when_the_agent_is_closed_first() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let p = setup_with(&server, &["cmd.exe", "/d", "/k", "{claude}"], &[]);
+        let view = open_view(&p.deniz);
+        view.write_input(b"/exit").unwrap();
+        let id = ask(&p, "Hangi alan?");
+        accept_and_wait_for(&p, &id, "typing");
+        view.write_input(b"\r").unwrap();
+        let item = wait_status(&p.deniz, &id, "delivered", true);
+        assert_eq!(item["detail"], "no_agent");
+        assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
         view.write_input(b"\x02d").unwrap();
     });
     steps.await.unwrap();
