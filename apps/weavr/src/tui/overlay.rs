@@ -191,6 +191,8 @@ pub enum Action {
         about: String,
     },
     TurnBrowsersOn,
+    /// Something about Weavr's own updates.
+    Update(super::updates::UpdateAsk),
     TurnBrowsersOff,
     PairBrowser,
     CopyPairCode,

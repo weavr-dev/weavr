@@ -793,5 +793,19 @@
   "tui.settings.about_f1": "Off: F1 goes to the program instead. Ctrl+B Space always opens the list.",
   "tui.settings.about_tools": "Which AI tools Weavr found here, and teaching them to use Weavr.",
   "tui.settings.about_team": "Your account and your teammates. Being in a team shares nothing by itself.",
-  "tui.settings.about_remote": "Your own terminals, from your own browser elsewhere."
+  "tui.settings.about_remote": "Your own terminals, from your own browser elsewhere.",
+  "tui.updates": "Weavr",
+  "tui.updates.automatic": "Update automatically",
+  "tui.updates.look": "Look for a new version…",
+  "tui.updates.install": "Install the new version…",
+  "tui.updates.looking": "looking…",
+  "tui.updates.installing": "installing…",
+  "tui.updates.current": "{build} · up to date",
+  "tui.updates.available": "{build}",
+  "tui.updates.ready": "{build} is ready",
+  "tui.updates.about_automatic": "Once a day Weavr gets its newest version from weavr.dev. No terminal ends for it.",
+  "tui.updates.about_look": "Asks weavr.dev now, and installs nothing yet.",
+  "tui.updates.about_available": "Gets it from weavr.dev and puts it in place. No terminal ends for it.",
+  "tui.updates.about_ready": "It is installed. Leave and open weavr again: it asks before the restart, which ends the running terminals.",
+  "tui.updates.status": "A new version is ready"
 }

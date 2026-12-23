@@ -73,6 +73,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::ToggleSound
             | Action::ToggleMessages
             | Action::ToggleF1
+            | Action::Update(_)
             | Action::Do(TuiCommand::Column)
             | Action::Choose(_)
             | Action::ShareNow

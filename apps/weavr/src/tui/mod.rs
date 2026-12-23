@@ -27,6 +27,7 @@ pub mod shown;
 pub mod theme;
 pub mod toasts;
 pub mod tree;
+mod updates;
 pub mod view;
 pub mod watch;
 pub mod welcome;
@@ -460,6 +461,8 @@ enum Report {
     Browsers(Option<RemoteStatus>),
     /// The running service is from before remote access.
     NoBrowsers,
+    /// How it stands with Weavr's own updates, or the code of a refusal.
+    Update(updates::UpdateAsk, Result<weavr_client::UpdateView, String>),
     /// What came of a change to remote access, and how it is since.
     BrowsersChanged(Result<Response, String>, Option<RemoteStatus>),
     /// A session was asked to end; the reason when it did not.
@@ -565,6 +568,23 @@ impl Service<'_> {
             let result = tokio::time::timeout(RELAY_WAIT, work).await;
             let late = |_| Err(unexpected(&texts, "timeout").message);
             let _ = reports.send(report(result.unwrap_or_else(late)));
+        });
+    }
+
+    /// Asks about Weavr's own updates beside the interface: a download takes its time.
+    fn ask_updates(&self, ask: updates::UpdateAsk) {
+        let (paths, reports) = (self.paths.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let failed = |e: ipc::ConnectError| e.to_string();
+            let work = async {
+                let mut conn = ipc::connect(&paths).await.map_err(failed)?;
+                match conn.call(ask.request()).await.map_err(failed)? {
+                    Response::Update(view) => Ok(*view),
+                    Response::Error { code } => Err(code),
+                    other => Err(format!("{other:?}")),
+                }
+            };
+            let _ = reports.send(Report::Update(ask, work.await));
         });
     }
 
@@ -753,6 +773,7 @@ impl Service<'_> {
                     ring();
                 }
             }
+            Report::Update(ask, answer) => app.updates_told(ask, answer),
             Report::NoBrowsers => app.browsers.old_service = true,
             Report::BrowsersChanged(reply, status) => {
                 if status.is_some() && app.browsers_told(status) {
@@ -822,6 +843,9 @@ impl Service<'_> {
             self.load_team(app);
         }
         self.load_team_shares(app);
+        if app.updates_due(std::time::Instant::now()) {
+            self.ask_updates(updates::UpdateAsk::See);
+        }
         app.refresh_page();
     }
 
@@ -1256,6 +1280,7 @@ impl Service<'_> {
                         result: result.map(|_| ()),
                     });
                 }
+                Effect::Update(ask) => self.ask_updates(ask),
                 Effect::TurnBrowsersOn => {
                     self.change_browsers(app, Request::RemoteSet { on: true });
                 }

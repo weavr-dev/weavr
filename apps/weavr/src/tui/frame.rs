@@ -218,6 +218,12 @@ impl App {
         {
             parts.push(texts.get("tui.status.offline"));
         }
+        // The least pressing of all: only where nothing else has to go for it.
+        let ready = texts.get("tui.updates.status");
+        let taken = width(&parts.join(" · ")) + 3 + width(&ready);
+        if self.update_ready() && taken <= room {
+            parts.push(ready);
+        }
         // What waits says more than how many run.
         if parts.len() > 1 && width(&parts.join(" · ")) > room {
             parts.remove(0);

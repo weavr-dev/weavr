@@ -164,6 +164,8 @@ pub enum Effect {
     },
     /// Let paired browsers reach this computer (`remote-1`).
     TurnBrowsersOn,
+    /// Weavr's own updates.
+    Update(super::updates::UpdateAsk),
     /// Cut off every browser and turn remote access off.
     CutBrowsers,
     /// Ask for a code that pairs a browser.
@@ -280,6 +282,7 @@ pub struct App {
     pub agents: Watch,
     /// The list of people of the share window is open.
     pub(super) share_list: bool,
+    pub updates: super::updates::Updates,
     /// AI tools found on this computer, once looked for.
     pub installed: Option<Vec<weavr_types::Provider>>,
     /// Those of them that take questions, once the service said so.
@@ -549,6 +552,7 @@ impl App {
             team: TeamState::default(),
             agents: Watch::default(),
             share_list: false,
+            updates: super::updates::Updates::default(),
             installed: None,
             answering: None,
             skill: Vec::new(),
@@ -1503,6 +1507,7 @@ impl App {
             | Action::AskForgetBrowser { .. }
             | Action::ForgetBrowser(_) => self.browser_action(action, effects),
             Action::Skill { install } => effects.push(Effect::Skill { install }),
+            Action::Update(ask) => self.ask_updates(ask, effects),
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);

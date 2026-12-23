@@ -100,7 +100,7 @@ impl App {
             false => "tui.browsers.off",
         });
 
-        let rows = vec![
+        let mut rows = vec![
             heading("look"),
             colours,
             language,
@@ -129,12 +129,13 @@ impl App {
             heading("away"),
             opens("team", team, Page::Team),
             opens("remote", remote, Page::Browsers),
-            Row::new(
-                texts.get("tui.question.close"),
-                String::new(),
-                Does::Button(Action::Dismiss),
-            ),
         ];
+        rows.extend(self.update_rows());
+        rows.push(Row::new(
+            texts.get("tui.question.close"),
+            String::new(),
+            Does::Button(Action::Dismiss),
+        ));
         Form {
             page: Page::Settings,
             title: texts.get("tui.page.settings"),

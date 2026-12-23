@@ -793,5 +793,19 @@
   "tui.settings.about_f1": "Kapalıyken F1 programa gider. Ctrl+B Space listeyi her zaman açar.",
   "tui.settings.about_tools": "Weavr'ın burada bulduğu yapay zekâ araçları ve onlara Weavr'ı öğretmek.",
   "tui.settings.about_team": "Hesabın ve ekip arkadaşların. Ekipte olmak kendiliğinden hiçbir şey paylaşmaz.",
-  "tui.settings.about_remote": "Kendi terminallerin, başka yerdeki kendi tarayıcından."
+  "tui.settings.about_remote": "Kendi terminallerin, başka yerdeki kendi tarayıcından.",
+  "tui.updates": "Weavr",
+  "tui.updates.automatic": "Kendiliğinden güncelle",
+  "tui.updates.look": "Yeni sürüm ara…",
+  "tui.updates.install": "Yeni sürümü kur…",
+  "tui.updates.looking": "aranıyor…",
+  "tui.updates.installing": "kuruluyor…",
+  "tui.updates.current": "{build} · güncel",
+  "tui.updates.available": "{build}",
+  "tui.updates.ready": "{build} hazır",
+  "tui.updates.about_automatic": "Weavr günde bir kez en yeni sürümünü weavr.dev'den alır. Bunun için hiçbir terminal bitmez.",
+  "tui.updates.about_look": "weavr.dev'e şimdi sorar, henüz bir şey kurmaz.",
+  "tui.updates.about_available": "weavr.dev'den indirir ve yerine koyar. Bunun için hiçbir terminal bitmez.",
+  "tui.updates.about_ready": "Kuruldu. Çıkıp weavr'ı yeniden aç: yeniden başlatmadan önce sorar, çünkü bu çalışan terminalleri bitirir.",
+  "tui.updates.status": "Yeni sürüm hazır"
 }
