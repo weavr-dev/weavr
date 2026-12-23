@@ -236,6 +236,8 @@ pub enum Action {
     /// Goes on with every tool that was open here when the service ended.
     ContinueAll,
     ChooseToContinue,
+    /// Every tab in which nothing runs.
+    CloseEndedTabs,
     NoneContinues,
     RenameTab(usize),
     CloseTab(usize),

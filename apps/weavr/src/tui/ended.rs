@@ -256,6 +256,37 @@ impl App {
         going_on.into_iter().chain([again]).collect()
     }
 
+    /// The tabs in which nothing runs, also empty ones; not those with a conversation that can
+    /// go on.
+    fn ended_tabs(&self) -> Vec<usize> {
+        let over = |id: &&SessionId| {
+            let ended = self.sessions.get(*id).is_some_and(|s| s.ended.is_some());
+            ended && matches!(self.endings.continues(id), None | Some(Continues::No))
+        };
+        let tabs = self.layout.tabs.iter().enumerate();
+        let ended = tabs.filter(|(_, tab)| {
+            let mut shown = Vec::new();
+            collect_sessions(&tab.root, &mut shown);
+            shown.iter().all(over)
+        });
+        ended.map(|(index, _)| index).collect()
+    }
+
+    /// Closes them all, where there are several: a single one has its own button.
+    pub(super) fn close_ended_item(&self) -> Option<Item> {
+        let count = self.ended_tabs().len();
+        let named = [("count", &*count.to_string())];
+        let text = self.texts.fmt("tui.menu.close_ended_tabs", &named);
+        (count > 1).then(|| Item::new(text, Action::CloseEndedTabs))
+    }
+
+    pub(super) fn close_ended_tabs(&mut self, effects: &mut Vec<Effect>) {
+        for index in self.ended_tabs().into_iter().rev() {
+            self.layout.close_tab(index);
+        }
+        effects.push(Effect::SaveLayout);
+    }
+
     /// Enter in a pane whose program ended is its first button; `false` when nothing ended.
     pub(super) fn enter_on_ended(&mut self, pane: PaneId, effects: &mut Vec<Effect>) -> bool {
         let how = match self.goes_on(pane) {
@@ -581,6 +612,56 @@ mod tests {
         assert_eq!(program.folder, PathBuf::from(HERE));
         assert_eq!(click(&mut app, "[Close]", after(900)), [Effect::SaveLayout]);
         assert_eq!(app.layout.tabs.len(), 1);
+    }
+
+    /// After a restart they would pile up. A conversation that can go on is kept.
+    #[test]
+    fn the_tabs_that_ended_are_closed_together() {
+        const CLOSE: &str = "Close the 3 ended tabs";
+        let four = || {
+            let mut app = app("en");
+            let pane = app.layout.new_tab("3");
+            app.assign(pane, sid('c'), "server".into(), 56, 20);
+            app.layout.new_tab("4");
+            app.layout.active_tab = 0;
+            app.on_ended(&sid('a'), None);
+            app
+        };
+        let menu = |app: &mut App| {
+            app.on_keys(b"\x02m", AREA);
+            rows(app, (80, 24)).concat()
+        };
+        let mut app = four();
+        assert!(
+            menu(&mut app).contains("Close the 2 ended tabs"),
+            "one is empty"
+        );
+        app.overlay = None;
+        app.on_ended(&sid('b'), Some(3));
+        assert!(menu(&mut app).contains(CLOSE));
+        assert_eq!(click(&mut app, CLOSE, Instant::now()), [Effect::SaveLayout]);
+        assert_eq!(app.layout.tabs.len(), 1);
+        assert_eq!(app.terminal_in_focus(), Some(&sid('c')), "it runs");
+        assert!(!menu(&mut app).contains("ended tabs"));
+
+        // The command list has it wherever one is.
+        let mut app = four();
+        app.on_ended(&sid('b'), None);
+        app.layout.active_tab = 2;
+        app.on_keys(b"\x02 ", AREA);
+        app.on_keys(b"close ended", AREA);
+        assert!(rows(&app, (80, 24)).concat().contains(CLOSE));
+        assert_eq!(app.on_keys(b"\r", AREA), [Effect::SaveLayout]);
+        assert_eq!(app.terminal_in_focus(), Some(&sid('c')));
+
+        let mut app = four();
+        app.endings.told(&sid('b'), Some(Continues::Yes));
+        app.on_ended(&sid('b'), None);
+        assert!(menu(&mut app).contains("Close the 2 ended tabs"));
+        // A single one has its own button.
+        app.overlay = None;
+        app.layout.close_tab(3);
+        assert!(!menu(&mut app).contains("ended tabs"));
     }
 
     #[test]

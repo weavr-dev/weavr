@@ -1160,6 +1160,9 @@ impl App {
             None => "tui.menu.close_ended",
         };
         items.push(self.item(close_text, close).apart());
+        if self.ended_in(pane).is_some() {
+            items.extend(self.close_ended_item());
+        }
         if let Some(id) = &session {
             items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
@@ -1443,6 +1446,7 @@ impl App {
             Action::ContinueAll => self.continue_all(effects),
             Action::ChooseToContinue => self.choose_to_go_on(),
             Action::NoneContinues => self.none_goes_on(effects),
+            Action::CloseEndedTabs => self.close_ended_tabs(effects),
             Action::NewTab => self.command(TuiCommand::NewTab, area, effects),
             Action::NewTerminal(pane) => {
                 self.focus(pane);

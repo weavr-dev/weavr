@@ -512,6 +512,12 @@ impl App {
                 ..entry(Section::Do, text, String::new(), Action::ContinueAll)
             });
         }
+        if let Some(item) = self.close_ended_item() {
+            all.push(Entry {
+                words: self.words("close_ended"),
+                ..entry(Section::Do, item.label, String::new(), item.action)
+            });
+        }
         for tool in self.installed.iter().flatten() {
             let text = self
                 .texts
