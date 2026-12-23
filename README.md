@@ -16,6 +16,7 @@ Coding agents work for minutes at a time, in several projects at once. Weavr kee
 - **Nothing is lost when a window closes.** Terminals belong to a local service. Close the view and open it again tomorrow.
 - **You see who needs you.** Weavr knows Claude Code, Codex, OpenCode and Antigravity, and shows whether each is working, idle or waiting for you.
 - **Teams, with permission.** Share one terminal, a workspace or everything, for two hours or without an end. Take it back at any moment.
+- **What a terminal said stays there.** A program that ended keeps its last screen and starts again with one click; `Ctrl+B`, then `f`, finds a word in the history.
 - **Your terminals from your own browser.** Encrypted between the browser and your computer. Off until you turn it on.
 - **No account needed** for anything on your own computer.
 
@@ -29,13 +30,19 @@ Windows, in PowerShell or the Command Prompt:
 powershell -c "irm https://weavr.dev/install.ps1 | iex"
 ```
 
+With the desktop app, an early version for Windows 10 and 11 (x86_64) that shows the same projects and terminals in a window of its own:
+
+```powershell
+powershell -c "irm https://weavr.dev/app.ps1 | iex"
+```
+
 Linux (x86_64 and ARM64, preview):
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. `weavr.exe` is not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
+No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. The programs are not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
 
 ### Build from source
 
@@ -93,7 +100,7 @@ A program running inside a Weavr terminal is not meant to give permission in you
 
 ## Not there yet
 
-Handing work to a teammate's agent, watching or driving a teammate's terminal, a desktop app and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
+Handing work to a teammate's agent, watching or driving a teammate's terminal, the desktop app on macOS and Linux, and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
 
 ## License
 

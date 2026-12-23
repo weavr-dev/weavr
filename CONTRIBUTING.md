@@ -20,6 +20,15 @@ Typo fixes, examples and reproducible tests can come directly as a pull request.
 
 Changes that do not alter behavior (a typo, a one-line obvious fix) skip the spec; say so in the pull request.
 
+## Running the tests
+
+```sh
+cargo build -p weavr-core -p weavr-cli --bins --examples
+cargo test --workspace
+```
+
+Tests with two accounts need the relay and a PostgreSQL database. The relay is a closed service and not part of this repository; without it those tests print a line that starts with `SKIPPED:` and pass. Say in the pull request that they were skipped; a maintainer runs them with `WEAVR_TEST_RELAY` and `WEAVR_TEST_DATABASE_URL`.
+
 ## Branches and commits
 
 - Branch from `main`: `feature/<github-user>/<short-description>` or `fix/<github-user>/<short-description>`. Lowercase, ASCII, hyphens.

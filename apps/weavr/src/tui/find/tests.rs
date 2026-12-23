@@ -335,6 +335,21 @@ fn a_later_snapshot_keeps_the_history_the_view_and_the_match() {
     );
 }
 
+#[test]
+fn a_browser_that_changes_the_size_leaves_the_history() {
+    let mut app = app("en");
+    app.on_snapshot(&sid('a'), b"\x1b[H\x1b[J");
+    let lines: String = (0..60).map(|i| format!("old {i}\r\n")).collect();
+    app.on_output(&sid('a'), lines.as_bytes());
+    let kept = up_to(&app);
+    assert!(kept > 0);
+    app.on_resized(&sid('a'), (60, 12), true);
+    app.on_snapshot(&sid('a'), b"\x1b[?1049l\x1b[H\x1b[Jnew screen");
+    assert!(up_to(&app) >= kept);
+    let screen = app.sessions[&sid('a')].parser.screen();
+    assert_eq!(screen.contents().trim_end(), "new screen");
+}
+
 /// Lines in the history.
 fn up_to(app: &App) -> usize {
     app.sessions[&sid('a')].parser.screen().scrollback_len()
