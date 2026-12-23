@@ -1217,6 +1217,34 @@ fn a_tool_installed_as_a_script_starts_and_leaves_a_shell() {
     view.write_input(b"\x02d").unwrap();
 }
 
+/// `adapter-10` AC-6: a file in the person's folder is enough for the window to offer a tool.
+#[test]
+fn a_tool_with_an_own_template_starts_from_the_window() {
+    let home = TestHome::new();
+    let [work, templates] = ["proje", "agents"].map(|name| {
+        let folder = home.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    });
+    let template = r#"{"id": "planner", "name": "Planner", "programs": ["planci"],
+        "start": {"task": "{task}"}, "rules": [{"stage": "waiting", "any": ["Go on?"]}]}"#;
+    std::fs::write(templates.join("planner.json"), template).unwrap();
+    let program = home.path().join("planci.exe");
+    std::fs::copy(fake_agent(), &program).unwrap();
+    let program = program.display().to_string();
+    let env = [("WEAVR_PROVIDER_PLANNER", program.as_str())];
+    let view = run_in_terminal(&home, &work, &[], &env);
+    sees(&view, "  › cmd");
+    click_text(&view, "[+ New]");
+    sees(&view, "Planner");
+    click_text(&view, "Planner");
+    sees(&view, "  › planci ");
+    let sessions = home.sessions_json();
+    let started = sessions.iter().find(|s| s["alias"] == "planci");
+    assert_eq!(started.unwrap()["state"], "running", "{sessions:?}");
+    leave(&view);
+}
+
 /// The way to an agent leads through its workspace, from the keyboard alone.
 #[test]
 fn the_list_of_agents_leads_to_one_in_another_workspace() {
