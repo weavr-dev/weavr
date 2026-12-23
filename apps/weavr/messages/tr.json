@@ -748,5 +748,16 @@
   "tui.question.ends_now": "bir dakikadan az kaldı",
   "tui.question.ends_unknown": "bilinmiyor",
   "tui.question.count": "{at}/{all}",
-  "tui.question.keyboard": "klavye: Ctrl+B q"
+  "tui.question.keyboard": "klavye: Ctrl+B q",
+  "tui.alone.title": "tek başına, {at}/{all}",
+  "tui.alone.only": "Bu sekmede tek bir panel var.",
+  "tui.column.no_room": "Sol sütun için yer yok.",
+  "tui.status.no_tab": "{number}. sekme yok.",
+  "tui.cmd.alone": "Yalnız bu paneli göster ya da hepsini",
+  "tui.cmd.column": "Sol sütunu gizle ya da göster",
+  "tui.sheet.alone": "tek göster",
+  "tui.sheet.column": "listeyi gizle",
+  "tui.sheet.to_tab": "sekmeye git",
+  "tui.words.alone": "büyüt tam ekran zoom maximize",
+  "tui.words.column": "kenar çubuğu liste geniş sidebar"
 }

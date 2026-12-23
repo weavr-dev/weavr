@@ -114,6 +114,8 @@ pub const COMMANDS: &[Command] = &[
         Running,
     ),
     command(Do::Menu, (b"m", "m"), "menu", Panes, Pane),
+    command(Do::Alone, (b"z", "z"), "alone", Panes, Pane),
+    command(Do::Column, (b"b", "b"), "column", Weavr, Nothing),
     command(Do::NextTab, (b"n", "n"), "next_tab", Tabs, Nothing),
     command(Do::PreviousTab, (b"p", "p"), "previous_tab", Tabs, Nothing),
     command(Do::RenameTab, (b",", ","), "rename_tab", Tabs, Pane),
@@ -185,9 +187,9 @@ const fn row(group: Group, commands: &'static [TuiCommand], name: &'static str) 
     }
 }
 
-const fn fixed(key: &'static str, name: &'static str) -> Row {
+const fn fixed(group: Group, key: &'static str, name: &'static str) -> Row {
     Row {
-        group: Weavr,
+        group,
         commands: &[],
         fixed: Some(key),
         name,
@@ -221,7 +223,9 @@ pub const ROWS: &[Row] = &[
         ],
         "resize",
     ),
+    row(Panes, &[Do::Alone], "alone"),
     row(Panes, &[Do::Menu], "menu"),
+    fixed(Tabs, "1-9", "to_tab"),
     row(Tabs, &[Do::NextTab, Do::PreviousTab], "switch"),
     row(Tabs, &[Do::RenameTab], "rename_tab"),
     row(Tabs, &[Do::CloseTab], "close_tab"),
@@ -229,6 +233,7 @@ pub const ROWS: &[Row] = &[
     row(Go, &[Do::Agents], "agents"),
     row(Go, &[Do::Workspaces], "workspaces"),
     row(Go, &[Do::NewWorkspace], "new_workspace"),
+    row(Go, &[Do::Column], "column"),
     row(Team, &[Do::Question], "question"),
     row(Team, &[Do::ShareTerminal], "share"),
     row(Team, &[Do::Team], "team"),
@@ -237,8 +242,8 @@ pub const ROWS: &[Row] = &[
     row(Weavr, &[Do::Commands], "commands"),
     row(Weavr, &[Do::Help], "help"),
     row(Weavr, &[Do::Detach], "leave"),
-    fixed("Ctrl+B", "prefix"),
-    fixed("Esc", "cancel"),
+    fixed(Weavr, "Ctrl+B", "prefix"),
+    fixed(Weavr, "Esc", "cancel"),
 ];
 
 /// What is written on the key of `command`.
@@ -249,6 +254,10 @@ pub fn key_of(command: TuiCommand) -> &'static str {
 
 /// The command whose key sends exactly `bytes` after the prefix.
 pub fn command_for(bytes: &[u8]) -> Option<TuiCommand> {
+    // Ten rows for them would say what one does.
+    if let [digit @ b'1'..=b'9'] = bytes {
+        return Some(Do::Tab(digit - b'0'));
+    }
     let found = COMMANDS.iter().find(|c| c.bytes == bytes);
     found.map(|c| c.id)
 }
@@ -296,6 +305,8 @@ mod tests {
     fn every_command_is_in_the_table() {
         let count = |id: TuiCommand| match id {
             Do::Focus(_) | Do::Grow(_) => 4,
+            // The digits, which `command_for` knows.
+            Do::Tab(_) => 0,
             Do::Detach
             | Do::SplitSideBySide
             | Do::SplitStacked
@@ -308,6 +319,8 @@ mod tests {
             | Do::Help
             | Do::Workspaces
             | Do::Agents
+            | Do::Alone
+            | Do::Column
             | Do::Attention
             | Do::Menu
             | Do::RenameTab
@@ -321,7 +334,7 @@ mod tests {
             | Do::ShareTerminal
             | Do::NewWorkspace => 1,
         };
-        let kinds = 24 + 2;
+        let kinds = 26 + 2;
         let found: HashSet<_> = COMMANDS
             .iter()
             .map(|c| std::mem::discriminant(&c.id))

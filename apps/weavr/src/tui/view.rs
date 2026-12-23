@@ -6,11 +6,12 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
-use weavr_types::{SessionId, pane_rects};
+use weavr_types::SessionId;
 
-use super::app::{App, PaneSession, model_rect, view_rect};
+use super::app::{App, PaneSession};
 use super::hits::{self, Target, clip};
 use super::pane_widget::draw_screen;
+use super::shown::NAMES_FROM;
 use super::theme::{Colours, Theme};
 use super::watch::Mark;
 use crate::messages::Messages;
@@ -27,6 +28,7 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     frame.buffer_mut().set_style(area, app.theme.base());
     app.render_column(frame, area);
     render_tabs(app, frame, area);
+    app.render_burger(frame, area);
     if banner {
         let text = messages.fmt("tui.banner_lost", &[("aliases", &app.lost.join(", "))]);
         frame.render_widget(
@@ -38,7 +40,7 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
             },
         );
     }
-    render_panes(app, frame, panes, messages);
+    render_panes(app, frame, area, messages);
     app.render_status(frame, area);
     render_card(app, frame, area);
     app.render_note(frame, area, &app.theme);
@@ -101,7 +103,10 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
     for (rect, target) in app.tab_bar(area) {
         let line = match target {
             Target::Tab(index) => {
-                let text = clip(&app.tab_text(index), rect.width.saturating_sub(2));
+                let text = clip(
+                    &app.tab_text(index, area.width),
+                    rect.width.saturating_sub(2),
+                );
                 let sign = app
                     .tab_sign(index)
                     .filter(|(sign, _)| text.ends_with(*sign));
@@ -131,19 +136,20 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
     }
 }
 
-fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
+fn render_panes(app: &App, frame: &mut Frame<'_>, whole: Rect, messages: &Messages) {
+    let area = app.panes(whole);
     let Some(tab) = app.layout.active() else {
         app.render_empty(frame, area, false);
         return;
     };
-    for (pane, rect) in pane_rects(tab, model_rect(area)) {
-        let rect = view_rect(rect);
+    for shown in app.shown_panes(whole) {
+        let (pane, rect, inner) = (shown.pane, shown.outer, shown.inner);
         let focused = pane == tab.focus;
         let session = app.session_in(pane).and_then(|id| app.sessions.get(id));
         let stage = app
             .session_in(pane)
             .and_then(|id| app.agents.mark(id.as_str()));
-        let buttons = if focused {
+        let buttons = if focused && shown.bordered() {
             hits::pane_buttons(rect, pane, &app.labels)
         } else {
             Vec::new()
@@ -155,7 +161,7 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         let end = buttons.first().map_or(rect.right() - 1, |(r, _)| r.x);
         let room = end.saturating_sub(rect.x + if shared { 3 } else { 1 });
         let title = match (app.session_in(pane), session) {
-            (Some(id), Some(s)) => pane_title(app, id, s, room),
+            (Some(id), Some(s)) => pane_title(app, id, s, room, whole.width < NAMES_FROM),
             _ => " — ".to_owned(),
         };
         // The focused pane is told apart by its thick border too, not by colour alone.
@@ -192,9 +198,10 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
             }
             false => block,
         };
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
-        if let Some((rect, text)) = app.restart_hint(pane, rect) {
+        if shown.bordered() {
+            frame.render_widget(block, rect);
+        }
+        if let Some((rect, text)) = app.restart_hint(&shown) {
             let hint = Style::default().fg(app.theme.text);
             frame.render_widget(Paragraph::new(text).style(hint), rect);
         }
@@ -234,7 +241,7 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
 
 /// `api · waiting for you · Claude Code — refunds`, as much of it as fits in `room` columns;
 /// what does not is left out from the right.
-fn pane_title(app: &App, id: &SessionId, session: &PaneSession, room: u16) -> String {
+fn pane_title(app: &App, id: &SessionId, session: &PaneSession, room: u16, narrow: bool) -> String {
     let messages = &app.texts;
     let scrolled = session.parser.screen().scrollback();
     let state = match session.ended {
@@ -249,9 +256,17 @@ fn pane_title(app: &App, id: &SessionId, session: &PaneSession, room: u16) -> St
     };
     let mut title = format!(" {}", app.full_name(id, &session.alias));
     let mut rest = Vec::new();
+    if narrow {
+        let sign = app.agents.mark(id.as_str()).map(Mark::symbol);
+        let sign = sign.map_or_else(String::new, |s| format!(" {s}"));
+        title = format!("{sign} {}", app.name_of(id).unwrap_or(&session.alias));
+    } else if let Some((at, all)) = app.alone().filter(|_| app.terminal_in_focus() == Some(id)) {
+        let numbers = [("at", &*at.to_string()), ("all", &*all.to_string())];
+        rest.push(format!(" · {}", messages.fmt("tui.alone.title", &numbers)));
+    }
     if let Some(state) = state {
         rest.push(format!(" — {state}"));
-    } else {
+    } else if !narrow {
         let seen = app.agents.of(id.as_str());
         let stage = seen.and_then(|s| s.mark);
         rest.extend(stage.map(|s| format!(" · {}", messages.get(s.key()))));
@@ -300,9 +315,9 @@ mod tests {
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use weavr_types::{Layout, SessionId, SplitDir};
+    use weavr_types::{Layout, SessionId, SplitDir, pane_rects};
 
-    use super::super::app::panes_area;
+    use super::super::app::{model_rect, panes_area, view_rect};
     use super::*;
 
     fn sid(c: char) -> SessionId {
@@ -797,7 +812,7 @@ mod tests {
         }]);
         app.descriptions.insert(sid('a'), "Ödeme iadeleri".into());
         let session = &app.sessions[&sid('a')];
-        let title = |room| pane_title(&app, &sid('a'), session, room);
+        let title = |room| pane_title(&app, &sid('a'), session, room, false);
         assert_eq!(
             title(60),
             " api · waiting for you · OpenCode — Ödeme iadeleri "

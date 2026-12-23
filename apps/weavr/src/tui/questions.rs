@@ -22,6 +22,8 @@ use crate::output::now_ms;
 
 /// Widest the card gets, border included.
 const CARD_WIDTH: u16 = 60;
+/// Under this many rows there is no card: the status bar says that a question waits.
+const LOW: u16 = 16;
 /// Rows of the question itself; a longer one is read in its window before it is accepted.
 const TEXT_ROWS: usize = 4;
 /// How long the card says that an answer was sent.
@@ -378,6 +380,9 @@ impl App {
     /// Where the card goes: over the top right of the panes, below their titles.
     pub fn card(&self, area: Rect) -> Option<Card> {
         let q = self.questions.on_card()?;
+        if area.height < LOW {
+            return None;
+        }
         let texts = &self.texts;
         let panes = self.panes(area);
         let outer_width = CARD_WIDTH.min(panes.width.saturating_sub(2));

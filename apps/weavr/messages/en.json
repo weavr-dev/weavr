@@ -748,5 +748,16 @@
   "tui.question.ends_now": "in less than a minute",
   "tui.question.ends_unknown": "not known",
   "tui.question.count": "{at} of {all}",
-  "tui.question.keyboard": "keyboard: Ctrl+B q"
+  "tui.question.keyboard": "keyboard: Ctrl+B q",
+  "tui.alone.title": "alone, {at} of {all}",
+  "tui.alone.only": "This tab has only one pane.",
+  "tui.column.no_room": "There is no room for the left column.",
+  "tui.status.no_tab": "There is no tab {number}.",
+  "tui.cmd.alone": "Show the pane alone, or all again",
+  "tui.cmd.column": "Hide or show the left column",
+  "tui.sheet.alone": "show alone",
+  "tui.sheet.column": "hide the list",
+  "tui.sheet.to_tab": "go to",
+  "tui.words.alone": "zoom maximize fullscreen full screen big",
+  "tui.words.column": "sidebar side bar list wide"
 }

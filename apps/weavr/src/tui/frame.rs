@@ -72,6 +72,14 @@ pub fn hints(area: Rect, labels: &Labels, f1: bool) -> Vec<Hint> {
         });
         each.collect::<Vec<_>>()
     };
+    if area.width < super::tree::COLUMN_FROM {
+        let (key, label, target) = list(if f1 { "F1" } else { "Ctrl+B Space" });
+        let long = vec![(format!("{key} "), None), (label.clone(), Some(target))];
+        let short = vec![(label.clone(), Some(target))];
+        let mut either = [long, short].into_iter();
+        let fits = |parts: &Vec<_>| total(parts) + LEFT_LEAST <= row.width;
+        return right_aligned(row, either.find(fits).unwrap_or_default());
+    }
     let choices = [
         words(&labels.then, "  ", " "),
         words(&labels.then_short, " ", ""),

@@ -24,6 +24,7 @@ use super::panels::TeamState;
 use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::sharing::ShareForm;
+use super::shown::{Alone, NAMES_FROM, Shown};
 use super::theme::{self, AUTO, Colours, Theme};
 use super::toasts::Toasts;
 use super::tree::{Elsewhere, sidebar_width};
@@ -301,6 +302,7 @@ pub struct App {
     pub elsewhere: Vec<Elsewhere>,
     /// Panes opened for a terminal that has not started yet.
     pub(super) made: Vec<PaneId>,
+    pub(super) alone: Alone,
     /// Short messages over the panes.
     pub(super) toasts: Toasts,
     /// What terminals nobody named are called on the screen: after the agents in them.
@@ -406,7 +408,7 @@ pub(super) fn collect_sessions<'a>(node: &'a PaneNode, out: &mut Vec<&'a Session
 }
 
 /// The area inside a pane's border.
-fn inner(r: Rect) -> Rect {
+pub(super) fn inner(r: Rect) -> Rect {
     Rect {
         x: r.x + 1,
         y: r.y + 1,
@@ -560,6 +562,7 @@ impl App {
             elsewhere: Vec::new(),
             made: Vec::new(),
             toasts: Toasts::default(),
+            alone: Alone::default(),
             agent_names: HashMap::new(),
             started: HashMap::new(),
             welcome: None,
@@ -942,17 +945,24 @@ impl App {
                 }
             }
             TuiCommand::Workspaces => self.overlay = Some(self.workspace_list()),
+            TuiCommand::Alone => self.toggle_alone(),
+            TuiCommand::Column => self.toggle_column(area, effects),
+            TuiCommand::Tab(number) => {
+                let index = usize::from(number) - 1;
+                if index < self.layout.tabs.len() {
+                    self.act(Action::GoToTab(index), area, effects);
+                } else {
+                    let number = [("number", &*number.to_string())];
+                    let none = self.texts.fmt("tui.status.no_tab", &number);
+                    self.notice = Some(Notice::Text(none));
+                }
+            }
             TuiCommand::Attention => self.go_to_wanting(effects),
             TuiCommand::Agents => self.overlay = Some(self.agent_list()),
             TuiCommand::Menu => {
-                let panes = self.panes(area);
-                let shown = self.layout.active().and_then(|tab| {
-                    pane_rects(tab, model_rect(panes))
-                        .into_iter()
-                        .find(|(pane, _)| *pane == tab.focus)
-                });
-                if let Some((pane, rect)) = shown {
-                    self.overlay = Some(self.pane_menu(pane, (rect.x + 1, rect.y + 1)));
+                let shown = self.shown_panes(area);
+                if let Some(shown) = shown.into_iter().find(|s| Some(s.pane) == focus) {
+                    self.overlay = Some(self.pane_menu(shown.pane, (shown.inner.x, shown.inner.y)));
                 }
             }
             TuiCommand::RenameTab => {
@@ -966,6 +976,9 @@ impl App {
                 self.layout.move_focus(dir, model_rect(panes));
             }
             TuiCommand::Grow(dir) => {
+                if self.alone().is_some() {
+                    self.toggle_alone();
+                }
                 if let Some(pane) = focus {
                     let delta = match dir {
                         Direction::Right | Direction::Down => GROW_STEP,
@@ -1637,7 +1650,10 @@ impl App {
     }
 
     /// The label of tab `index` as the tab row shows it, with room for its agent's sign.
-    pub(super) fn tab_text(&self, index: usize) -> String {
+    pub(super) fn tab_text(&self, index: usize, cols: u16) -> String {
+        if cols < NAMES_FROM {
+            return (index + 1).to_string();
+        }
         let label = self.tab_label(index);
         match self.tab_sign(index) {
             Some((sign, _)) => format!("{} {sign}", hits::clip(&label, hits::TAB_WIDTH - 2)),
@@ -1788,7 +1804,11 @@ impl App {
 
     /// Where the panes are now.
     pub fn panes(&self, area: Rect) -> Rect {
-        panes_area(self.above_marker(area), !self.lost.is_empty())
+        let panes = panes_area(self.above_marker(area), !self.lost.is_empty());
+        match self.settings.no_column {
+            true => Rect::new(area.x, panes.y, area.width, panes.height),
+            false => panes,
+        }
     }
 
     /// The left column's part of the terminal, from the top line to the status bar, if the
@@ -1805,16 +1825,21 @@ impl App {
     /// The row above the panes where the tabs are.
     pub fn tab_row(&self, area: Rect) -> Rect {
         let panes = self.panes(area);
+        let burger = self.burger(area).map_or(0, |r| r.width);
         Rect {
+            x: panes.x + burger,
             y: panes.y - 1,
+            width: panes.width - burger,
             height: 1,
-            ..panes
         }
     }
 
     pub fn tab_bar(&self, area: Rect) -> Vec<(Rect, Target)> {
+        if self.shown_panes(area).iter().any(|s| !s.bordered()) {
+            return Vec::new();
+        }
         let labels: Vec<String> = (0..self.layout.tabs.len())
-            .map(|i| self.tab_text(i))
+            .map(|i| self.tab_text(i, area.width))
             .collect();
         hits::tab_bar(
             self.tab_row(area),
@@ -1834,30 +1859,26 @@ impl App {
             let rows = self.column_rows(column, &self.terminals());
             targets.extend(rows.into_iter().map(|(rect, (target, _))| (rect, target)));
         }
-        targets.extend(self.tab_bar(area));
+        let burger = self.burger(area).map(|rect| (rect, Target::Commands));
+        let tabs = self.tab_bar(area);
+        targets.extend(burger.filter(|_| !tabs.is_empty()));
+        targets.extend(tabs);
         targets
     }
 
     /// The pane under (`col`, `row`) and its inner area, in the active tab.
-    fn pane_at(&self, area: Rect, col: u16, row: u16) -> Option<(PaneId, Rect, Rect)> {
-        let tab = self.layout.active()?;
-        let panes = self.panes(area);
-        pane_rects(tab, model_rect(panes))
-            .into_iter()
-            .map(|(pane, r)| (pane, view_rect(r)))
-            .find(|(_, r)| hits::contains(*r, col, row))
-            .map(|(pane, r)| (pane, r, inner(r)))
+    fn pane_at(&self, area: Rect, col: u16, row: u16) -> Option<Shown> {
+        let shown = self.shown_panes(area).into_iter();
+        shown.rev().find(|s| hits::contains(s.outer, col, row))
     }
 
     /// The buttons of the focused pane; the others have none, so their titles have room.
     pub(super) fn pane_buttons(&self, area: Rect) -> Vec<(Rect, Target)> {
-        let Some(tab) = self.layout.active() else {
-            return Vec::new();
-        };
-        let rects = pane_rects(tab, model_rect(self.panes(area)));
-        let focused = rects.into_iter().find(|(pane, _)| *pane == tab.focus);
-        focused.map_or_else(Vec::new, |(pane, rect)| {
-            hits::pane_buttons(view_rect(rect), pane, &self.labels)
+        let focus = self.focused_pane();
+        let shown = self.shown_panes(area).into_iter();
+        let mut focused = shown.filter(|s| s.bordered() && Some(s.pane) == focus);
+        focused.next().map_or_else(Vec::new, |s| {
+            hits::pane_buttons(s.outer, s.pane, &self.labels)
         })
     }
 
@@ -2017,15 +2038,20 @@ impl App {
                 self.on_target(target, area, effects);
                 return;
             }
-            if let Some((pane, rect, _)) = self.pane_at(area, col, row)
-                && let Some((hint, _)) = self.restart_hint(pane, rect)
+            if let Some(shown) = self.pane_at(area, col, row)
+                && let Some((hint, _)) = self.restart_hint(&shown)
                 && hits::contains(hint, col, row)
             {
-                self.focus(pane);
-                self.restart(pane, effects);
+                self.focus(shown.pane);
+                self.restart(shown.pane, effects);
                 return;
             }
-            if let Some(tab) = self.layout.active() {
+            if self.click_title(area, (col, row)) {
+                return;
+            }
+            if let Some(tab) = self.layout.active()
+                && self.shown_panes(area).len() > 1
+            {
                 let panes = self.panes(area);
                 if let Some(handle) = split_border_at(tab, model_rect(panes), col, row) {
                     let at = match handle.dir() {
@@ -2038,7 +2064,7 @@ impl App {
                 }
             }
         }
-        let Some((pane, _, inner)) = self.pane_at(area, col, row) else {
+        let Some(Shown { pane, inner, .. }) = self.pane_at(area, col, row) else {
             if button == MouseButton::Left && self.layout.active().is_none() {
                 self.press_on_empty(self.panes(area), None, (col, row), effects);
             }
@@ -2103,17 +2129,18 @@ impl App {
             Some(Target::Terminal(index) | Target::Work(index, _)) => self.terminal_menu(index, at),
             _ => self
                 .pane_at(area, col, row)
-                .filter(|(pane, _, inner)| {
+                .filter(|s| {
                     // A program that asked for the mouse keeps its own right click; the
                     // pane's border still opens the menu. An agent only pastes with it,
                     // which is the menu's first line.
                     let keeps =
                         |id: &SessionId| self.wants_mouse(id) && !self.agents.follows(id.as_str());
-                    !(hits::contains(*inner, col, row) && self.session_in(*pane).is_some_and(keeps))
+                    !(hits::contains(s.inner, col, row)
+                        && self.session_in(s.pane).is_some_and(keeps))
                 })
-                .map(|(pane, _, _)| {
-                    self.focus(pane);
-                    self.pane_menu(pane, at)
+                .map(|s| {
+                    self.focus(s.pane);
+                    self.pane_menu(s.pane, at)
                 }),
         };
         let opened = menu.is_some();
@@ -2296,7 +2323,7 @@ impl App {
     }
 
     fn on_wheel(&mut self, event: MouseEvent, area: Rect, effects: &mut Vec<Effect>) {
-        let Some((pane, _, inner)) = self.pane_at(area, event.col, event.row) else {
+        let Some(Shown { pane, inner, .. }) = self.pane_at(area, event.col, event.row) else {
             return;
         };
         let Some(id) = self.session_in(pane).cloned() else {
@@ -2364,19 +2391,13 @@ impl App {
         if matches!(self.drag, Some(Drag::Border(..))) {
             return Vec::new();
         }
-        let Some(tab) = self.layout.active() else {
-            return Vec::new();
-        };
-        let panes = self.panes(area);
+        self.settle_alone();
         let mut effects = Vec::new();
-        for (pane, rect) in pane_rects(tab, model_rect(panes)) {
-            let Some(id) = self.session_in(pane).cloned() else {
+        for shown in self.shown_panes(area) {
+            let Some(id) = self.session_in(shown.pane).cloned() else {
                 continue;
             };
-            let size = (
-                rect.width.saturating_sub(2).max(1),
-                rect.height.saturating_sub(2).max(1),
-            );
+            let size = (shown.inner.width.max(1), shown.inner.height.max(1));
             if self.sizes.get(&id) == Some(&size) {
                 continue;
             }

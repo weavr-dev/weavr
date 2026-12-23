@@ -21,8 +21,8 @@ use super::watch::Mark;
 const WIDE_FROM: u16 = 110;
 const WIDE: u16 = 28;
 const NARROW: u16 = 22;
-/// What the panes need beside the column.
-const PANES_LEAST: u16 = 20;
+/// Narrower terminals have no column: the panes would get too little.
+pub(super) const COLUMN_FROM: u16 = 72;
 /// Fewer columns than this tell nothing of a tool's name.
 const TOOL_LEAST: u16 = 4;
 
@@ -30,7 +30,7 @@ const TOOL_LEAST: u16 = 4;
 pub fn sidebar_width(total: u16) -> u16 {
     match total {
         WIDE_FROM.. => WIDE,
-        _ if total >= NARROW + PANES_LEAST => NARROW,
+        COLUMN_FROM.. => NARROW,
         _ => 0,
     }
 }
@@ -763,7 +763,7 @@ mod tests {
 
     #[test]
     fn the_column_is_wide_only_beside_wide_panes() {
-        let widths = [41, 42, 109, 110, 200].map(sidebar_width);
+        let widths = [71, 72, 109, 110, 200].map(sidebar_width);
         assert_eq!(widths, [0, 22, 22, 28, 28]);
     }
 

@@ -41,6 +41,12 @@ pub enum TuiCommand {
     RenameTerminal,
     ShareTerminal,
     NewWorkspace,
+    /// Shows the focused pane alone, or all of them again.
+    Alone,
+    /// Hides or shows the left column.
+    Column,
+    /// Goes to the tab with this number; the digits do.
+    Tab(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -564,9 +570,9 @@ mod tests {
     fn unknown_key_after_prefix_is_named_and_not_typed() {
         let mut p = KeyParser::default();
         assert_eq!(
-            feed(&mut p, b"\x02zq"),
+            feed(&mut p, b"\x02yq"),
             vec![
-                KeyInput::Unknown(Some("z".into())),
+                KeyInput::Unknown(Some("y".into())),
                 KeyInput::Forward(b"q".to_vec())
             ]
         );

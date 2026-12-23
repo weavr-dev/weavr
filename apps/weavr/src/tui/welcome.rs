@@ -13,6 +13,7 @@ use super::keymap::shortcut;
 use super::keys::{MouseButton, TuiCommand};
 use super::launch::{What, Where};
 use super::overlay::{Action, Item, title, wrap};
+use super::shown::Shown;
 
 const CARD: (u16, u16) = (56, 10);
 /// Smaller than this the panes are left alone.
@@ -382,8 +383,12 @@ impl App {
     }
 
     /// What is written in the lower border of `pane`, at `rect`, once its program ended.
-    pub(super) fn restart_hint(&self, pane: PaneId, rect: Rect) -> Option<(Rect, String)> {
-        let what = self.restart_text(pane, "again")?;
+    pub(super) fn restart_hint(&self, shown: &Shown) -> Option<(Rect, String)> {
+        if !shown.bordered() {
+            return None;
+        }
+        let rect = shown.outer;
+        let what = self.restart_text(shown.pane, "again")?;
         let args = [("what", what.as_str())];
         let room = rect.width.saturating_sub(4);
         let long = format!(" {} ", self.texts.fmt("tui.again.hint", &args));

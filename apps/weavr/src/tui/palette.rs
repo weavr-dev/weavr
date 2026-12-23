@@ -403,6 +403,7 @@ impl App {
             let mine = COMMANDS.iter().filter(move |c| {
                 (OPENING.contains(&c.id) == (section == Section::Open))
                     && c.id != TuiCommand::Commands
+                    && (c.id != TuiCommand::Alone || self.can_be_alone())
                     && self.possible(c.needs)
             });
             mine.map(move |c| {

@@ -21,6 +21,9 @@ pub struct Settings {
     /// No short messages over the panes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_messages: bool,
+    /// The left column is hidden.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_column: bool,
     /// F1 goes to the programs instead of opening the command list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub f1_to_programs: bool,
@@ -67,6 +70,7 @@ mod tests {
             language: None,
             quiet: true,
             no_messages: true,
+            no_column: true,
             f1_to_programs: true,
             last_start: Some("opencode".into()),
             welcomed: true,
