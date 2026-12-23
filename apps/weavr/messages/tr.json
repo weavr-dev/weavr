@@ -122,6 +122,7 @@
   "error.server_unreachable": "{server} adresine ulaşılamadı: {detail}. Adresi ve bu ağda HTTPS ile WebSocket trafiğine izin verildiğini kontrol et.",
   "error.server_insecure": "{server} bir https:// adresi değil. Oraya giriş yapmak bu bilgisayarın kimlik bilgisini ağda korumasız gönderirdi.",
   "error.login_expired": "Giriş kodu onaylanmadan süresi doldu. weavr login komutunu yeniden çalıştır.",
+  "error.too_many_devices": "Bu hesapta olabilecek en çok sayıda bilgisayar var. Kullanılmayan birini başka bir bilgisayarda weavr devices remove ile ya da tarayıcıdan kaldır, sonra yeniden giriş yap.",
   "error.login_failed": "Giriş tamamlanmadı ({reason}). weavr login komutunu yeniden çalıştır.",
   "error.device_not_found": "Bu hesapta \"{device}\" adlı ya da kimlikli bir bilgisayar yok. Bkz. weavr devices.",
   "error.device_ambiguous": "\"{device}\" adında birden fazla bilgisayar var. weavr devices --json çıktısındaki kimliği kullan.",

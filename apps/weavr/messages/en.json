@@ -122,6 +122,7 @@
   "error.server_unreachable": "Could not reach {server}: {detail}. Check the address and that HTTPS and WebSocket traffic is allowed on this network.",
   "error.server_insecure": "{server} is not an https:// address. Logging in there would send this computer's credential over the network unprotected.",
   "error.login_expired": "The login code expired before it was confirmed. Run weavr login again.",
+  "error.too_many_devices": "This account has as many computers as it may have. Take one away that is no longer used, on another computer with weavr devices remove or in the browser, then log in again.",
   "error.login_failed": "The login was not completed ({reason}). Run weavr login again.",
   "error.device_not_found": "No computer named or with the id \"{device}\" in this account. See weavr devices.",
   "error.device_ambiguous": "Several computers are named \"{device}\". Use the id from weavr devices --json.",
