@@ -69,3 +69,12 @@ fn windows_opens_no_console_for_it() {
     const WITHOUT_CONSOLE: u16 = 2;
     assert_eq!(word(header + 24 + 68), WITHOUT_CONSOLE);
 }
+
+#[tokio::test]
+async fn a_program_is_asked_which_build_it_is() {
+    let core = std::path::Path::new(env!("CARGO_BIN_EXE_weavr-core"));
+    let folder = core.parent().unwrap();
+    let build = weavr_update::build_of(folder, "weavr-core").await;
+    assert_eq!(build.as_deref(), Some(weavr_client::BUILD));
+    assert_eq!(weavr_update::build_of(folder, "weavr-nothing").await, None);
+}

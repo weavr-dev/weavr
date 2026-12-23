@@ -19,9 +19,12 @@ const CURE_MS: i64 = 10 * 60 * 1000;
 
 /// In the order they are replaced; those that are not here stay away.
 const PROGRAMS: [&str; 2] = ["weavr-core", "weavr"];
+/// The desktop app is released on its own and lies in the same folder, if it is installed.
+const APP: (&str, &str) = ("app", "weavr-app");
 
 pub(crate) struct Updates {
     store: Store,
+    app: Store,
     /// Where this program was started from. Asked for once: after an update the system may
     /// name the old, moved file.
     place: Option<Place>,
@@ -36,6 +39,7 @@ impl Updates {
         }
         Updates {
             store,
+            app: Store::beside(&paths.root, APP.0),
             place: program.as_deref().and_then(Path::parent).map(place),
         }
     }
@@ -46,8 +50,41 @@ impl Updates {
 
     /// Installs what is newer if it is time to and nobody turned it off.
     pub(crate) async fn turn(&self) {
-        if due(&self.store.load(), now_ms()) {
+        let state = self.store.load();
+        if due(&state, now_ms()) {
             self.try_now().await;
+        }
+        if !state.off && due(&self.app.load(), now_ms()) {
+            self.renew_app().await;
+        }
+    }
+
+    /// The app cannot do it itself: it is often closed. What goes wrong here is no reason to
+    /// say that Weavr is not current.
+    async fn renew_app(&self) {
+        let Ok(ours) = self.place() else { return };
+        let Some(installed) = weavr_update::build_of(&ours.folder, APP.1).await else {
+            return;
+        };
+        let app = Place {
+            build: installed,
+            built_at: None,
+            folder: ours.folder.clone(),
+            programs: vec![APP.1.to_owned()],
+        };
+        if app.updates_itself().is_err() {
+            return;
+        }
+        let done = match Source::from_env() {
+            Ok(source) => weavr_update::update(&source.part(APP.0), &self.app, &app).await,
+            Err(e) => Err(e),
+        };
+        match done {
+            Ok(Outcome::Updated(release)) => {
+                tracing::info!(build = %build(&release), "a new version of the app is installed");
+            }
+            Ok(Outcome::UpToDate) => {}
+            Err(e) => tracing::warn!(code = e.code(), "no update of the app"),
         }
     }
 
@@ -86,6 +123,7 @@ impl Updates {
 
     pub(crate) async fn now(&self) -> Response {
         let done = self.install().await;
+        self.renew_app().await;
         let mut view = self.view();
         // Also what is not written down: that this copy never updates itself.
         view.problem = done.err().map(|e| e.code().to_owned());

@@ -43,6 +43,13 @@ impl Store {
         }
     }
 
+    /// For something that is released on its own beside Weavr, such as its desktop app.
+    pub fn beside(folder: &Path, part: &str) -> Store {
+        Store {
+            file: folder.join(format!("update-{part}.json")),
+        }
+    }
+
     /// The saved state; the defaults when there is none or it cannot be read.
     pub fn load(&self) -> State {
         std::fs::read(&self.file)

@@ -222,6 +222,41 @@ async fn a_program_that_does_not_run_here_installs_nothing() {
     assert_eq!(installed(&home, "weavr"), b"old");
 }
 
+/// Something released on its own has a list and a state of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_is_updated_by_itself() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    std::fs::write(home.place.folder.join(exe("weavr-app")), "old app").unwrap();
+    let source = Source::new(&base, TARGET).unwrap().part("app");
+    let program = std::fs::read(working_program()).unwrap();
+    let archive = pack(&[("weavr-app", program.clone())]);
+    let sha = hash(&archive);
+    offer(
+        &files,
+        &base,
+        "bbbbbbb",
+        "2026-12-23T10:00:00Z",
+        archive,
+        &sha,
+    );
+    let list = files.lock().unwrap().remove("/latest.json").unwrap();
+    files
+        .lock()
+        .unwrap()
+        .insert("/app/latest.json".into(), list);
+    let store = Store::beside(&home.dir.path().join("state"), "app");
+    let place = Place {
+        programs: vec!["weavr-app".into()],
+        ..home.place.clone()
+    };
+    let done = update(&source, &store, &place).await.unwrap();
+    assert!(matches!(done, Outcome::Updated(_)));
+    assert_eq!(installed(&home, "weavr-app"), program);
+    assert_eq!(installed(&home, "weavr"), b"old");
+    assert_eq!(home.store.load().installed, None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn half_a_release_installs_nothing() {
     let (base, files) = serve().await;

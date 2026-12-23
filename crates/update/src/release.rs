@@ -115,6 +115,14 @@ impl Source {
         Source::new(&base, &target)
     }
 
+    /// Releases of `part` lie in a folder of that name, with a list of their own.
+    pub fn part(&self, part: &str) -> Source {
+        Source {
+            base: format!("{}/{part}", self.base),
+            target: self.target.clone(),
+        }
+    }
+
     pub fn new(base: &str, target: &str) -> Result<Source, UpdateError> {
         if !may_use(base) {
             return Err(UpdateError::Address(base.to_owned()));

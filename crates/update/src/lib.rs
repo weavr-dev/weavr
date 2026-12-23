@@ -167,6 +167,21 @@ async fn run(source: &Source, store: &Store, place: &Place) -> Result<Outcome, U
     Ok(Outcome::Updated(release))
 }
 
+/// The build that `program` in `folder` names when asked for its version. `None`: it is not
+/// there, or does not say.
+pub async fn build_of(folder: &Path, program: &str) -> Option<String> {
+    let file = folder.join(file_name(program));
+    if !file.is_file() {
+        return None;
+    }
+    let mut command = quiet(&file);
+    command.arg("--version").kill_on_drop(true);
+    let said = tokio::time::timeout(TRIAL, command.output()).await.ok()?;
+    let said = String::from_utf8(said.ok()?.stdout).ok()?;
+    let build = said.trim().strip_prefix(program)?.trim();
+    (!build.is_empty()).then(|| build.to_owned())
+}
+
 /// A build for another system, or one a virus scanner stops, is noticed before it replaces a
 /// working program.
 async fn try_out(program: &Path) -> Result<(), UpdateError> {
