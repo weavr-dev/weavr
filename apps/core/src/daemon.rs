@@ -293,6 +293,8 @@ struct SeenAgent {
     /// The tool's stable name, and the one for people.
     agent: String,
     name: String,
+    /// Weavr has a template for it.
+    known: bool,
     /// The tool's own process.
     pid: u32,
     stage: Option<weavr_adapter::Stage>,
@@ -301,6 +303,25 @@ struct SeenAgent {
 }
 
 impl SeenAgent {
+    /// A program without a template, of which only its own word is known (`adapter-9` P-3).
+    fn unknown(
+        session: SessionView,
+        program: &weavr_adapter::ProcInfo,
+        word: weavr_session::OwnWord,
+    ) -> SeenAgent {
+        let file = program.name.strip_suffix(".exe").unwrap_or(&program.name);
+        let name = word.app.unwrap_or_else(|| file.chars().take(32).collect());
+        SeenAgent {
+            session,
+            agent: name.to_lowercase(),
+            name,
+            known: false,
+            pid: program.pid,
+            stage: Some(word.said.into()),
+            background: Some(weavr_adapter::Background::default()),
+        }
+    }
+
     /// Its state as teammates see it.
     fn state(&self) -> weavr_types::AgentState {
         self.stage
@@ -374,25 +395,43 @@ impl DaemonHandler {
 
     /// The running sessions with a known agent in them, and what its screen says.
     fn agents_seen(&self) -> std::io::Result<Vec<SeenAgent>> {
-        let table = crate::platform::processes()?;
-        let templates = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
-        let seen = self
-            .registry
-            .list()
-            .iter()
-            .filter(|s| s.state == SessionState::Running)
+        let sessions = self.registry.list();
+        let running = sessions.iter().filter(|s| s.state == SessionState::Running);
+        // First what they say: who said it and is not among the processes afterwards is gone.
+        let words: Vec<_> = running
             .filter_map(|s| {
                 let process = self.registry.process(&s.id)?;
+                let word = process.own_word();
+                Some((s, process, word))
+            })
+            .collect();
+        let table = crate::platform::processes()?;
+        let templates = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
+        let seen = words
+            .into_iter()
+            .filter_map(|(s, process, word)| {
                 let known = |p: &_| templates.of_process(p, crate::platform::command_line);
-                let (template, program) =
-                    weavr_adapter::find_program(&table, process.pid()?, known)?;
+                let root = process.pid()?;
+                let Some((template, program)) = weavr_adapter::find_program(&table, root, known)
+                else {
+                    let word = word?;
+                    let Some(program) = weavr_adapter::front_program(&table, root) else {
+                        process.forget_word(&word);
+                        return None;
+                    };
+                    return Some(SeenAgent::unknown(ipc::view(s), program, word));
+                };
                 let screen = process.screen_rows().join("\n");
                 Some(SeenAgent {
                     session: ipc::view(s),
                     agent: template.id.clone(),
                     name: template.name.clone(),
+                    known: true,
                     pid: program.pid,
-                    stage: template.stage(&screen),
+                    stage: match word {
+                        Some(word) => word.said.with(template.stage(&screen)),
+                        None => template.stage(&screen),
+                    },
                     background: template.background(&screen),
                 })
             })
@@ -445,7 +484,7 @@ fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) 
                 session_id: s.id.clone(),
                 alias: s.alias.clone(),
                 description: s.description.clone(),
-                provider: agent.map(|a| a.agent.clone()),
+                provider: agent.filter(|a| a.known).map(|a| a.agent.clone()),
                 state: agent
                     .and_then(|a| serde_json::to_value(a.state()).ok())
                     .and_then(|v| v.as_str().map(str::to_owned))

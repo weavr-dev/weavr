@@ -12,6 +12,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+use crate::said::{OwnWord, Records, understood};
 use crate::{SERVICE_MARKER_ENV, SESSION_MARKER_ENV, TermSize};
 
 /// Lines of history kept per session (K-8).
@@ -283,6 +284,17 @@ impl PtyProcess {
         self.inner.pid
     }
 
+    /// What the programs in this terminal say they do (`adapter-9`).
+    pub fn own_word(&self) -> Option<OwnWord> {
+        lock(&self.inner.parser).callbacks().records.word()
+    }
+
+    /// Whoever said `word` runs no longer.
+    pub fn forget_word(&self, word: &OwnWord) {
+        let mut parser = lock(&self.inner.parser);
+        parser.callbacks_mut().records.forget(word);
+    }
+
     /// Visible screen text, rows separated by newlines.
     pub fn screen_text(&self) -> String {
         lock(&self.inner.parser).screen().contents()
@@ -456,6 +468,7 @@ fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
 #[derive(Debug, Default)]
 struct TerminalReplies {
     pending: Vec<u8>,
+    records: Records,
 }
 
 impl TerminalReplies {
@@ -465,6 +478,16 @@ impl TerminalReplies {
 }
 
 impl vt100::Callbacks for TerminalReplies {
+    fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
+        match params {
+            [b"7501", b"?"] => self.pending.extend(understood()),
+            [b"7501", report] => self.records.hear(report),
+            // The shell's own mark for the row where it asks for a command.
+            [b"133", b"A", ..] => self.records.at_prompt(),
+            _ => {}
+        }
+    }
+
     fn unhandled_csi(
         &mut self,
         screen: &mut vt100::Screen,
@@ -544,6 +567,29 @@ mod tests {
         let mut p = parser();
         p.process(b"\x1b[5n");
         assert_eq!(p.callbacks_mut().take(), b"\x1b[0n".to_vec());
+    }
+
+    /// `adapter-9` AC-2.
+    #[test]
+    fn a_program_is_told_that_its_status_messages_are_understood() {
+        let mut p = parser();
+        p.process(b"\x1b]7501;?\x1b\\");
+        let reply = p.callbacks_mut().take();
+        let typed: Vec<u8> = match cfg!(windows) {
+            false => reply,
+            true => String::from_utf8(reply)
+                .unwrap()
+                .split_terminator('_')
+                .map(|key| key.split(';').nth(2).unwrap().parse().unwrap())
+                .collect(),
+        };
+        assert_eq!(typed, b"\x1b]7501;?\x1b\\");
+        p.process(b"\x1b]7501;state=blocked:app=tool\x07\x1b]133;D\x07");
+        assert!(p.callbacks_mut().take().is_empty());
+        let word = p.callbacks().records.word().unwrap();
+        assert_eq!(word.said, weavr_types::Said::Blocked);
+        p.process(b"\x1b]133;A\x07");
+        assert_eq!(p.callbacks().records.word(), None);
     }
 
     #[test]

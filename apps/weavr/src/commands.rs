@@ -751,6 +751,9 @@ fn explained(value: &serde_json::Value, m: &Messages) -> Vec<String> {
             }
         }
     }
+    if let Some(said) = value["says"].as_str() {
+        say(&format!("explain.says.{said}"), &[]);
+    }
     for broken in value["broken"].as_array().into_iter().flatten() {
         let (file, reason) = (text(&broken["file"]), text(&broken["reason"]));
         say("explain.broken", &[("file", &file), ("reason", &reason)]);

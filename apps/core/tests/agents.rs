@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use support::*;
+use weavr_client::{Request, Response};
+use weavr_types::Stage;
 
 /// A copy of the fake provider under a provider's program name.
 fn provider_named(dir: &Path, name: &str) -> PathBuf {
@@ -756,4 +758,74 @@ fn explain_names_the_rule_that_decided_and_ones_own_file_takes_over() {
     assert!(shell["programs"].to_string().contains(".exe"), "{shell}");
     let unknown = home.weavr(&["agents", "template", "nobody"]);
     assert_eq!(unknown.status.code(), Some(4));
+}
+
+/// `adapter-9` AC-4: a tool nobody made a template for is seen by what it says itself, until it
+/// ends.
+#[tokio::test]
+async fn a_program_that_reports_its_state_is_seen_without_a_template() {
+    let home = TestHome::new();
+    let bin = tempfile::tempdir().unwrap();
+    let program = provider_named(bin.path(), "planci.exe");
+    let screen = "Uygulansın mı?\u{1b}]7501;state=blocked:app=Planner:msg=Z2l6bGk=\u{7}";
+    let program = program.display().to_string();
+    let start = [
+        "session",
+        "start",
+        "--name",
+        "plan",
+        "--",
+        &program,
+        "--fake-screen",
+        screen,
+    ];
+    ok(&home, &start);
+    let paths = weavr_client::StatePaths::at(home.path());
+    let mut conn = weavr_client::connect(&paths).await.unwrap();
+    let mut seen = None;
+    for _ in 0..50 {
+        let Response::Stages { stages } = conn.call(Request::Stages).await.unwrap() else {
+            panic!("no stages");
+        };
+        seen = stages.into_iter().next();
+        if seen.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let seen = seen.unwrap();
+    assert_eq!(
+        (seen.agent.as_str(), seen.name.as_str()),
+        ("planner", "Planner")
+    );
+    assert_eq!(seen.stage, Some(Stage::Waiting));
+    let human = ok(&home, &["agents", "explain", "plan"]);
+    assert!(
+        human.contains("The program itself says: waits for you"),
+        "{human}"
+    );
+    ok(&home, &["session", "terminate", "plan", "--yes"]);
+    let gone = conn.call(Request::Stages).await.unwrap();
+    assert_eq!(gone, Response::Stages { stages: Vec::new() });
+}
+
+/// `adapter-9` P-5, G-1: a file that is printed can hold such a message too. Nothing runs below
+/// the shell, so nobody is listed, and the word is forgotten.
+#[tokio::test]
+async fn a_state_in_a_printed_file_belongs_to_nobody() {
+    let home = TestHome::new();
+    let file = home.path().join("notlar.txt");
+    std::fs::write(&file, "\u{1b}]7501;state=blocked:app=Planner\u{7}").unwrap();
+    let file = file.display().to_string();
+    let start = [
+        "session", "start", "--name", "kabuk", "--", "cmd.exe", "/k", "type", &file,
+    ];
+    ok(&home, &start);
+    let says = || json(&home, &["agents", "explain", "kabuk", "--json"])["says"].clone();
+    assert!(wait_until(Duration::from_secs(15), || says() == "blocked"));
+    let paths = weavr_client::StatePaths::at(home.path());
+    let mut conn = weavr_client::connect(&paths).await.unwrap();
+    let nobody = Response::Stages { stages: Vec::new() };
+    assert_eq!(conn.call(Request::Stages).await.unwrap(), nobody);
+    assert!(says().is_null(), "{}", says());
 }

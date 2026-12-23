@@ -99,7 +99,7 @@ impl DaemonHandler {
         let found = weavr_adapter::find_program(&table, pid, known);
         let mut value = serde_json::json!({
             "session_id": info.id.as_str(), "alias": info.alias.as_str(),
-            "tool": null, "programs": programs.into_inner(),
+            "says": process.own_word().map(|w| w.said), "tool": null, "programs": programs.into_inner(),
             "broken": templates.broken.iter()
                 .map(|b| serde_json::json!({"file": b.file, "reason": b.reason}))
                 .collect::<Vec<_>>(),

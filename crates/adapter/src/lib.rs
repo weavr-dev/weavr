@@ -20,7 +20,7 @@ pub use conversation::conversation_from_args;
 pub use features::{Refusal, can_answer, support};
 pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
-pub use procs::{ProcInfo, find_agent, find_program, process_table};
+pub use procs::{ProcInfo, find_agent, find_program, front_program, process_table};
 pub use record::{Record, Turn};
 pub use start::{NewAgent, NoStart, start, without_task};
 pub use template::{Broken, Fitting, Input, Reading, Template, Templates, built_in};

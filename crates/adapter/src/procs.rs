@@ -44,6 +44,35 @@ pub fn find_program<T>(
     None
 }
 
+/// The program that a person of the terminal `root` looks at: the nearest one below the shell,
+/// or `root` itself when it is no shell. `None`: the shell waits for a command.
+pub fn front_program(table: &[ProcInfo], root: u32) -> Option<&ProcInfo> {
+    const SHELLS: [&str; 10] = [
+        "cmd",
+        "powershell",
+        "pwsh",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "dash",
+        "ksh",
+        "nu",
+    ];
+    let stem = |p: &ProcInfo| {
+        let name = p.name.to_lowercase();
+        // A login shell has a dash before its name.
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        name.trim_start_matches('-').to_owned()
+    };
+    // Windows runs one beside every console program.
+    let below = table
+        .iter()
+        .find(|p| p.parent == root && p.pid != root && stem(p) != "conhost");
+    let itself = table.iter().find(|p| p.pid == root);
+    below.or(itself.filter(|p| !SHELLS.contains(&stem(p).as_str())))
+}
+
 /// The script that a program such as Node.js runs, read from its command line. Many tools are
 /// installed that way, and their process has the other program's name.
 pub(crate) struct Script(String);
@@ -221,6 +250,20 @@ mod tests {
         for line in ["node", "node -v", "", "npm run dev", "\"node"] {
             assert!(runs(line).is_none(), "{line}");
         }
+    }
+
+    /// `adapter-9` P-5: nobody is left whose word would count once the shell is alone.
+    #[test]
+    fn the_program_below_a_shell_is_the_one_in_front() {
+        let shell = [p(1, 0, "cmd.exe"), p(2, 1, "conhost.exe")];
+        let front = |table: &[ProcInfo]| front_program(table, 1).map(|p| p.pid);
+        assert_eq!(front(&shell), None);
+        assert_eq!(
+            front(&[&shell[..], &[p(3, 1, "planner.exe")]].concat()),
+            Some(3)
+        );
+        assert_eq!(front(&[p(1, 0, "-zsh")]), None);
+        assert_eq!(front(&[p(1, 0, "planner")]), Some(1));
     }
 
     #[test]
