@@ -16,7 +16,8 @@ Coding agents work for minutes at a time, in several projects at once. Weavr kee
 - **Nothing is lost when a window closes.** Terminals belong to a local service. Close the view and open it again tomorrow.
 - **You see who needs you.** Weavr knows Claude Code, Codex, OpenCode and Antigravity, and shows whether each is working, idle or waiting for you.
 - **Teams, with permission.** Share one terminal, a workspace or everything, for two hours or without an end. Take it back at any moment.
-- **What a terminal said stays there.** A program that ended keeps its last screen and starts again with one click; `Ctrl+B`, then `f`, finds a word in the history.
+- **After a restart you go on.** Every pane keeps its name and what ran in it, and starts it again with one click. Claude Code goes on with its conversation; the other tools begin a new one.
+- **What a terminal said stays there.** A program that ended keeps its last screen until the service stops; `Ctrl+B`, then `f`, finds a word in the history.
 - **Your terminals from your own browser.** Encrypted between the browser and your computer. Off until you turn it on.
 - **No account needed** for anything on your own computer.
 
