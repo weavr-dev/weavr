@@ -48,6 +48,9 @@ use weavr_client::Held;
 pub const GROW_STEP: i16 = 50;
 /// How long a lone Esc waits to be told apart from the start of a split mouse report.
 pub const ESCAPE_WAIT: std::time::Duration = std::time::Duration::from_millis(30);
+/// How long the rest of a paste may take to come. A slow connection pauses, but whoever types into
+/// a paste that lost its end gets the keyboard back.
+const PASTE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// Lines one wheel step scrolls a pane's history (F-8).
 pub const WHEEL_LINES: usize = 3;
 /// Clicks on the same cell within this time count as a double or triple click (F-16);
@@ -382,6 +385,8 @@ pub struct App {
     pub(super) begun: Begun,
     /// When the escape sequence waiting in the key parser started waiting.
     escape_since: Option<std::time::Instant>,
+    /// When something of the paste that is being read last came.
+    paste_since: Option<std::time::Instant>,
     /// Running sessions of this folder started elsewhere: listed, but attached (and so
     /// resized) only when brought into a pane.
     unattached: Vec<(SessionId, String)>,
@@ -642,6 +647,7 @@ impl App {
             meant: Meant::default(),
             begun: Begun::default(),
             escape_since: None,
+            paste_since: None,
             unattached: Vec::new(),
             synced: false,
             typed_at: None,
@@ -710,7 +716,7 @@ impl App {
         let page = self.page().is_some();
         let stays = |open: &Overlay| match open {
             Overlay::Input(input) => !matches!(input.purpose, Purpose::TabName(_)),
-            _ => page,
+            open => page || open.asks_to_paste(),
         };
         let open = self.overlay.take().filter(stays);
         self.keep_fields(stays);
@@ -931,6 +937,7 @@ impl App {
         } else {
             None
         };
+        self.paste_since = self.keys.pasting().then_some(now);
         let mut effects = Vec::new();
         let mut typed = Vec::new();
         for input in inputs {
@@ -963,9 +970,11 @@ impl App {
     }
 
     /// When a waiting escape sequence must be sent on as a key (see `on_idle`). Fixed when it
-    /// starts waiting, so other activity cannot postpone a lone Esc.
+    /// starts waiting, so other activity cannot postpone a lone Esc. Also when a paste whose end
+    /// does not come is over.
     pub fn escape_due(&self) -> Option<std::time::Instant> {
-        self.escape_since.map(|since| since + ESCAPE_WAIT)
+        let paste = self.paste_since.map(|since| since + PASTE_WAIT);
+        self.escape_since.map(|since| since + ESCAPE_WAIT).or(paste)
     }
 
     /// Keyboard input (bytes and prefix commands), already split from mouse reports.
@@ -992,7 +1001,15 @@ impl App {
             return effects;
         }
         for input in inputs.iter().cloned() {
-            if self.overlay.is_some() {
+            if input == KeyInput::LongPaste {
+                self.notice = Some(Notice::Text(self.texts.get("tui.paste.too_long")));
+                continue;
+            }
+            if let Some(open) = &self.overlay {
+                // Only where something is typed: in a list its line breaks would choose.
+                if matches!(input, KeyInput::Paste(_)) && !matches!(open, Overlay::Input(_)) {
+                    continue;
+                }
                 // The key that opened the command list closes it.
                 if matches!(
                     (&input, &self.overlay),
@@ -1001,7 +1018,7 @@ impl App {
                     self.overlay = None;
                     continue;
                 }
-                if let KeyInput::Forward(bytes) = input {
+                if let KeyInput::Forward(bytes) | KeyInput::Paste(bytes) = input {
                     let mut keys = overlay::decode(&bytes).into_iter().peekable();
                     while let Some(mut key) = keys.next() {
                         // Keys typed after the window closed are dropped, not sent on.
@@ -1082,7 +1099,11 @@ impl App {
                     };
                     self.notice = Some(Notice::Text(said));
                 }
-                KeyInput::Mouse(_) | KeyInput::Background(_) | KeyInput::F1(_) => {}
+                KeyInput::Paste(bytes) => self.on_paste(&bytes, &mut effects),
+                KeyInput::Mouse(_)
+                | KeyInput::Background(_)
+                | KeyInput::F1(_)
+                | KeyInput::LongPaste => {}
             }
         }
         effects
@@ -1550,6 +1571,7 @@ impl App {
             Action::SplitStacked(pane) => on_pane(self, pane, TuiCommand::SplitStacked),
             Action::ClosePane(pane) => on_pane(self, pane, TuiCommand::ClosePane),
             Action::Paste(session) => effects.push(Effect::Paste { session }),
+            Action::PasteLines(session, text) => self.paste_lines(session, &text, effects),
             Action::Restart(pane) => {
                 self.restart(pane, Again::FromTheStart, None, effects);
             }
@@ -1877,23 +1899,15 @@ impl App {
         [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat()
     }
 
-    /// Prepares a paste into `session`: back to the live screen, then the bytes to send.
-    pub fn paste(&mut self, session: &SessionId, text: &str) -> Vec<u8> {
-        if let Some(s) = self.sessions.get_mut(session) {
-            s.parser.screen_mut().set_scrollback(0);
-        }
-        self.line_goes_on(session, text.as_bytes());
-        self.paste_bytes(session, text)
-    }
-
     /// Whether typed bytes wait to be told apart from a mouse report (see `on_idle`).
     pub fn pending_input(&self) -> bool {
         self.keys.has_pending()
     }
 
-    /// Called when no input followed a waiting escape sequence: it was a key, send it on.
+    /// Called when no input followed a waiting escape sequence: it was a key, send it on. Or when
+    /// no more of a paste came.
     pub fn on_idle(&mut self, area: Rect) -> Vec<Effect> {
-        self.escape_since = None;
+        (self.escape_since, self.paste_since) = (None, None);
         let inputs = self.keys.flush_pending();
         self.note_prefix(std::time::Instant::now(), true);
         if inputs.is_empty() {
@@ -2186,7 +2200,7 @@ impl App {
         shown.contains(&id)
     }
 
-    fn running(&self, id: &SessionId) -> Option<&PaneSession> {
+    pub(super) fn running(&self, id: &SessionId) -> Option<&PaneSession> {
         self.sessions.get(id).filter(|s| s.ended.is_none())
     }
 

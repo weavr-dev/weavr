@@ -298,7 +298,7 @@ impl App {
             return Some(input);
         };
         let keys = match input {
-            KeyInput::Forward(bytes) => decode(&bytes),
+            KeyInput::Forward(bytes) | KeyInput::Paste(bytes) => decode(&bytes),
             KeyInput::F1(_) => {
                 self.find = None;
                 return Some(KeyInput::Command(TuiCommand::Commands));

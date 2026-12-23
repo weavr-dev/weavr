@@ -100,6 +100,11 @@ impl App {
         (self.begun.gone, self.begun.rest) = (None, false);
     }
 
+    /// Whether the keys go nowhere until the person says where.
+    pub(super) fn is_nowhere(&self) -> bool {
+        self.begun.gone.is_some()
+    }
+
     /// Why the keys go nowhere, and what changes it.
     pub(super) fn gone_text(&self) -> String {
         let key = match self.begun.gone {

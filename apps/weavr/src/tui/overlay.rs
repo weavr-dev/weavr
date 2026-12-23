@@ -18,6 +18,7 @@ use super::keys::{KeyInput, TuiCommand};
 use super::launch::{Launcher, What, Where};
 use super::meant::Spot;
 use super::palette::Palette;
+use super::pasting::Pasted;
 use super::questions::Decision;
 use super::sharing::Choice;
 use super::theme::Theme;
@@ -227,6 +228,8 @@ pub enum Action {
     },
     ForgetBrowser(String),
     Paste(SessionId),
+    /// Pastes this text, which has line breaks; asked before.
+    PasteLines(SessionId, Pasted),
     /// Asks before ending the tab's sessions; then ends these and closes the tab.
     AskTerminateTab(usize),
     TerminateTab(usize, Vec<SessionId>),

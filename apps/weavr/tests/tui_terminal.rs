@@ -252,13 +252,57 @@ fn right_click_pastes_the_clipboard_into_the_pane() {
     let menu = wait_until(Duration::from_secs(5), || screen().contains("Paste"));
     assert!(menu, "{}", screen());
     click_text(&view, "Paste");
+    // Its line break would run it.
+    let asked = wait_until(Duration::from_secs(15), || {
+        screen().contains("Paste 1 line?")
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"\x1b[B\r").unwrap();
     let pasted = wait_until(Duration::from_secs(15), || {
         screen().matches("SAGTIK-YAPISTIR").count() >= 2
     });
     set(&before);
     view.write_input(b"\x02d").unwrap();
     let _ = view.wait_exit(Duration::from_secs(10));
-    assert!(pasted, "{}", screen());
+    assert!(asked && pasted, "{}", screen());
+}
+
+/// What the person's own terminal pastes: a shell would run each line at once.
+#[test]
+fn pasted_lines_are_asked_about_in_a_real_terminal() {
+    let home = TestHome::new();
+    let work = home.path().join("paste");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let see = |wanted: &str| {
+        let seen = wait_until(Duration::from_secs(20), || {
+            view.screen_text().contains(wanted)
+        });
+        assert!(seen, "never {wanted}:\n{}", view.screen_text());
+    };
+    // The first line of the shell.
+    see("Microsoft Windows");
+    assert!(view.marks_pastes(), "its terminal is asked for markers");
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"\x1b[200~echo one-%OS%\x1b[201~")
+        .unwrap();
+    see("echo one-%OS%");
+    assert!(!view.screen_text().contains("one-Windows_NT"));
+    view.write_input(b"\r").unwrap();
+    see("one-Windows_NT");
+
+    view.write_input("\x1b[200~echo two-%OS%\recho üç-%OS%\r\x1b[201~".as_bytes())
+        .unwrap();
+    see("Paste 2 lines?");
+    see("│ echo üç-%OS%");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!view.screen_text().contains("two-Windows_NT"));
+    view.write_input(b"\x1b[B\r").unwrap();
+    see("two-Windows_NT");
+    see("üç-Windows_NT");
+    assert!(!view.screen_text().contains("Paste 2 lines?"));
+    leave(&view);
+    assert!(!view.marks_pastes(), "and told when it is over");
 }
 
 #[test]
@@ -862,6 +906,9 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
     let home = TestHome::new();
     let work = home.path().join("ayar");
     std::fs::create_dir_all(&work).unwrap();
+    // The language of the computer is not looked for.
+    let settings = home.path().join("settings.json");
+    std::fs::write(settings, r#"{"welcomed":true,"language":"en"}"#).unwrap();
     // No language from the environment: the settings decide.
     let view = run_in_terminal(&home, &work, &[], &[("WEAVR_LANG", "")]);
     assert!(wait_until(Duration::from_secs(20), || {
@@ -900,6 +947,42 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
     let again = run_in_terminal(&home, &work, &[], &[("WEAVR_LANG", "")]);
     turkish(&again);
     leave(&again);
+}
+
+/// Whatever the language of the computer is: what the interface opens in is kept, and commands
+/// follow it.
+#[test]
+fn the_first_start_chooses_a_language_and_keeps_it() {
+    use weavr_cli::messages::Messages;
+
+    let home = TestHome::fresh();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let settings = || std::fs::read_to_string(home.path().join("settings.json"));
+    let sessions = || {
+        let mut command = home.command(&["sessions"]);
+        text(&command.env_remove("WEAVR_LANG").output().unwrap().stdout)
+    };
+    assert!(sessions().contains("No sessions."), "a command is English");
+    assert!(settings().is_err(), "and looks for nothing");
+
+    let view = run_in_terminal(&home, &work, &[], &[("WEAVR_LANG", "")]);
+    let shown = || {
+        let screen = view.screen_text();
+        let greets = |id: &&str| {
+            let title = Messages::for_language(id).get("tui.welcome.title");
+            screen.contains(&title)
+        };
+        ["en", "tr"].into_iter().find(greets)
+    };
+    let opened = wait_until(Duration::from_secs(20), || shown().is_some());
+    assert!(opened, "{}", view.screen_text());
+    let language = shown().unwrap();
+    let kept: serde_json::Value = serde_json::from_str(&settings().unwrap()).unwrap();
+    assert_eq!(kept["language"], language);
+    leave(&view);
+    let heading = if language == "tr" { "DURUM" } else { "STATE" };
+    assert!(sessions().contains(heading), "{language}: {}", sessions());
 }
 
 #[test]
