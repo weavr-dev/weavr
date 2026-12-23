@@ -33,6 +33,7 @@ pub mod shown;
 pub mod theme;
 pub mod toasts;
 pub mod tree;
+pub mod unsent;
 mod updates;
 pub mod view;
 pub mod watch;
@@ -580,6 +581,7 @@ impl Service<'_> {
             Request::Grant { .. } | Request::Revoke { .. } => crate::access::service_failure,
             _ => crate::inbox::reply_failure,
         };
+        let asks = matches!(request, Request::AskRemote { .. });
         tokio::spawn(async move {
             let work = async {
                 let failed = |e: String| unexpected(&texts, e).message;
@@ -593,7 +595,12 @@ impl Service<'_> {
                 }
             };
             let result = tokio::time::timeout(RELAY_WAIT, work).await;
-            let late = |_| Err(unexpected(&texts, "timeout").message);
+            let late = |_| {
+                Err(match asks {
+                    true => texts.get("tui.unsent.no_reply"),
+                    false => unexpected(&texts, "timeout").message,
+                })
+            };
             let _ = reports.send(report(result.unwrap_or_else(late)));
         });
     }
@@ -968,7 +975,7 @@ impl Service<'_> {
                         continue;
                     }
                     self.close_views().await;
-                    app.switch(app.workspace.clone(), *layout);
+                    app.follow(*layout);
                     self.attach_all(app, &sessions).await;
                     return Ok(false);
                 }

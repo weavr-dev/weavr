@@ -508,9 +508,9 @@ impl App {
                 let Some(share) = self.team_shares.get(index) else {
                     return Line::default();
                 };
-                let label = clip(&self.share_row(share), room);
+                let label = self.share_row_in(share, room);
                 let left = room.saturating_sub(width(&label) + 1);
-                if room + 1 < WIDE || left < TOOL_LEAST {
+                if room + 1 < WIDE || left < TOOL_LEAST || self.has_namesake(share) {
                     return label.into();
                 }
                 let device = clip(&share.device, left);

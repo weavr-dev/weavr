@@ -1086,5 +1086,11 @@
   "tui.font.how": "Set it in the settings of your terminal program.",
   "tui.words.font": "font fonts typeface letters",
   "tui.status.answering": "Your agent is answering @{login}",
-  "tui.status.queued": "Waits for your agent: @{login}"
+  "tui.status.queued": "Waits for your agent: @{login}",
+  "tui.unsent.said": "Not sent, click to open: your question to {target}",
+  "tui.unsent.unsure": "Perhaps not sent, click to open: your question to {target}",
+  "tui.unsent.no_reply": "The local service did not answer in time. The question may have been sent all the same.",
+  "tui.unsent.state": "not sent",
+  "tui.status.unsent_one": "1 question was not sent: Ctrl+B q",
+  "tui.status.unsent": "{count} questions were not sent: Ctrl+B q"
 }

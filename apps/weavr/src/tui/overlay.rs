@@ -195,6 +195,8 @@ pub enum Action {
     /// A question to the agent in a teammate's terminal.
     AskTeammate(TeamShare),
     ReadAnswer(String),
+    /// The field with a question that could not be sent.
+    OpenUnsent(u64),
     /// Takes a question back that has no answer yet.
     TakeBack(String),
     /// The share window for these places, narrowest first.

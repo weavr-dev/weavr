@@ -6,7 +6,9 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 use super::app::{App, Effect, Notice};
+use super::hits::{clip, width};
 use super::overlay::{Action, Item, Page, Purpose};
+use super::unsent::AllUnsent;
 use crate::commands::{printable, text_field};
 use crate::inbox::{ending, printable_text, source_label, waiting};
 use crate::ipc::Request;
@@ -24,6 +26,8 @@ pub struct Asked {
     pub id: String,
     pub owner: String,
     pub alias: String,
+    /// The terminal that was asked; empty from a service that does not say it.
+    session_id: String,
     pub question: String,
     pub status: String,
     pub answer: String,
@@ -43,6 +47,7 @@ impl Asked {
             id: field("request_id"),
             owner: printable(&field("owner")),
             alias: printable(&field("alias")),
+            session_id: field("session_id"),
             question: printable_text(&field("question")),
             status: field("status"),
             answer: printable_text(&field("answer")),
@@ -53,7 +58,11 @@ impl Asked {
         }
     }
 
+    /// A teammate can have two terminals of one name, also on two computers.
     fn of(&self, share: &TeamShare) -> bool {
+        if !self.session_id.is_empty() {
+            return self.session_id == share.session_id;
+        }
         self.owner.eq_ignore_ascii_case(&share.owner) && self.alias == share.alias
     }
 
@@ -84,6 +93,8 @@ pub struct Asking {
     /// Read in this window: a list made before the service heard of it says nothing new.
     read: HashSet<String>,
     reading: Option<String>,
+    /// Written here, and not sent.
+    pub(super) unsent: AllUnsent,
     /// The first list is how things already were.
     started: bool,
 }
@@ -93,9 +104,9 @@ impl Asking {
         self.list.iter().find(|a| a.id == id)
     }
 
-    /// How many ended and were not looked at.
+    /// How many ended, or could not be sent, and were not looked at.
     pub fn unread(&self) -> usize {
-        self.unread.len()
+        self.unread.len() + self.unsent.unseen()
     }
 
     /// How many of them have an answer.
@@ -145,7 +156,8 @@ impl Asking {
 impl App {
     /// Opens the field for a question to the agent in `share`, with what was typed before.
     pub(super) fn ask_teammate(&mut self, share: TeamShare, typed: &str) {
-        let target = format!("@{}/{}", share.owner, share.alias);
+        self.asking.unsent.leave();
+        let target = self.share_name(&share);
         let no = match share.state.as_str() {
             _ if !share.asks => Some("tui.asked.only_seen"),
             "offline" => Some("tui.asked.offline"),
@@ -170,17 +182,17 @@ impl App {
         text: String,
         effects: &mut Vec<Effect>,
     ) {
+        self.asking.unsent.sending();
         effects.push(Effect::Ask { share, text });
     }
 
-    /// What came of sending: the question is on its way, or its text is there to try again.
+    /// What came of sending: the question is on its way, or its text is kept to try again.
     pub fn question_sent(&mut self, share: TeamShare, text: &str, result: Result<Value, String>) {
         match result {
             Ok(sent) => {
                 let sent = Asked::read(&sent);
-                let said = self
-                    .texts
-                    .fmt("tui.asked.sent", &[("target", &sent.target())]);
+                let name = self.asked_name(&sent);
+                let said = self.texts.fmt("tui.asked.sent", &[("target", &name)]);
                 let id = sent.id.clone();
                 self.asking.here.push(id.clone());
                 // However soon it ends now, that is news.
@@ -189,11 +201,7 @@ impl App {
                 self.asking.list.insert(0, sent);
                 self.say_asked(id, said);
             }
-            Err(reason) if self.overlay.is_none() => {
-                self.ask_teammate(share, text);
-                self.input_error(reason);
-            }
-            Err(reason) => self.say_failed(reason),
+            Err(reason) => self.keep_unsent(share, text, reason),
         }
     }
 
@@ -220,7 +228,10 @@ impl App {
                 "declined" => "tui.asked.declined",
                 _ => "tui.asked.not_answered",
             };
-            let names = [("target", &*asked.target()), ("login", &asked.owner)];
+            let names = [
+                ("target", &*self.asked_name(asked)),
+                ("login", &asked.owner),
+            ];
             let text = self.texts.fmt(key, &names);
             self.say_asked(id.clone(), text);
         }
@@ -253,8 +264,11 @@ impl App {
 
     /// The answer nobody has read, or the list when there are several.
     pub(super) fn open_answers(&mut self, effects: &mut Vec<Effect>) {
-        match self.asking.unread.as_slice() {
-            [id] => self.read_answer(id.clone(), effects),
+        match (self.asking.unread.as_slice(), self.one_unsent()) {
+            ([], Some(key)) => self.open_unsent(key),
+            ([id], None) if self.asking.unsent.unseen() == 0 => {
+                self.read_answer(id.clone(), effects)
+            }
             _ => self.open_page(Page::Asked, effects),
         }
     }
@@ -265,6 +279,11 @@ impl App {
         let texts = &self.texts;
         let counted = |key: &str, n: usize| texts.fmt(key, &[("count", &n.to_string())]);
         let ended: Vec<&Asked> = self.asking.unread_ones().collect();
+        if self.asking.unread_answers() == 0
+            && let Some(unsent) = self.unsent_text()
+        {
+            return Some(unsent);
+        }
         Some(match (self.asking.unread_answers(), &ended[..]) {
             (0, all) if all.iter().any(|a| self.tells_of(&a.id)) => return None,
             (0, []) => return None,
@@ -312,6 +331,9 @@ impl App {
     pub(super) fn share_row(&self, share: &TeamShare) -> String {
         let label = App::team_share_label(share);
         let name = label.split_once(' ').map_or(&*label, |(_, name)| name);
+        if self.asking.unsent.unseen_to(share) {
+            return format!("✗ {name}");
+        }
         match self.asked_of(share) {
             Some((asked, true)) => format!("{} {name}", asked.ended_sign()),
             Some((_, false)) => format!("? {name}"),
@@ -319,20 +341,59 @@ impl App {
         }
     }
 
-    /// A click on a teammate's terminal: the answer that came, the question that waits, or a
-    /// new one.
+    /// Whether a teammate shares two terminals of this name.
+    pub(super) fn has_namesake(&self, share: &TeamShare) -> bool {
+        let same =
+            |s: &&TeamShare| s.owner.eq_ignore_ascii_case(&share.owner) && s.alias == share.alias;
+        self.team_shares.iter().filter(same).count() > 1
+    }
+
+    /// A teammate's terminal by name, with its computer when there are two of that name.
+    pub(super) fn share_name(&self, share: &TeamShare) -> String {
+        match self.has_namesake(share) {
+            true => format!("@{}/{} · {}", share.owner, share.alias, share.device),
+            false => format!("@{}/{}", share.owner, share.alias),
+        }
+    }
+
+    fn asked_name(&self, asked: &Asked) -> String {
+        let share = self.team_shares.iter().find(|s| asked.of(s));
+        share.map_or_else(|| asked.target(), |share| self.share_name(share))
+    }
+
+    /// The row of a teammate's terminal in `room` columns. Of two with one name the computer
+    /// says more than the teammate's name, when there is no room for both.
+    pub(super) fn share_row_in(&self, share: &TeamShare, room: u16) -> String {
+        let row = self.share_row(share);
+        if !self.has_namesake(share) {
+            return clip(&row, room);
+        }
+        let full = format!("{row} · {}", share.device);
+        if width(&full) <= room {
+            return full;
+        }
+        let sign = row.split(' ').next().unwrap_or_default();
+        clip(&format!("{sign} {} · {}", share.alias, share.device), room)
+    }
+
+    /// A click on a teammate's terminal: the question that was not sent, the answer that came,
+    /// the question that waits, or a new one.
     pub(super) fn on_team_share(&mut self, index: usize, effects: &mut Vec<Effect>) {
         let Some(share) = self.team_shares.get(index).cloned() else {
             return;
         };
-        match self.asked_of(&share).map(|(a, _)| a.id.clone()) {
-            Some(id) => self.read_answer(id, effects),
-            None => self.ask_teammate(share, ""),
+        let unsent = self.asking.unsent.to(&share).map(|u| u.key);
+        let asked = self.asked_of(&share).map(|(a, _)| a.id.clone());
+        match (unsent, asked) {
+            (Some(key), _) if self.asking.unsent.unseen_to(&share) => self.open_unsent(key),
+            (_, Some(id)) => self.read_answer(id, effects),
+            (Some(key), None) => self.open_unsent(key),
+            (None, None) => self.ask_teammate(share, ""),
         }
     }
 
     pub(super) fn asked_lines(&self) -> Vec<String> {
-        let none = self.asking.list.is_empty();
+        let none = self.asking.list.is_empty() && self.asking.unsent.is_empty();
         let key = if none {
             "tui.asked.none"
         } else {
@@ -350,13 +411,14 @@ impl App {
             };
             let state = self.texts.get(&format!("request_state.{}", a.status));
             let question = a.question.split_whitespace().collect::<Vec<_>>().join(" ");
-            let label = format!("{sign} {} · {state} · {question}", a.target());
+            let label = format!("{sign} {} · {state} · {question}", self.asked_name(a));
             Item::new(label, Action::ReadAnswer(a.id.clone()))
         };
         let list = self.asking.list.iter().take(LISTED).map(item);
         let shares = self.item("tui.asked.new", Action::OpenPage(Page::TeamShares));
         let close = self.item("tui.menu.close", Action::Dismiss);
-        list.chain([shares.apart(), close]).collect()
+        let unsent = self.unsent_items().into_iter();
+        unsent.chain(list).chain([shares.apart(), close]).collect()
     }
 
     /// The window of one question: what was asked, how it stands, and the answer.
@@ -405,7 +467,7 @@ impl App {
             items.push(self.item("tui.asked.again", Action::AskTeammate(share.clone())));
         }
         items.push(back);
-        (asked.target(), lines, items)
+        (self.asked_name(asked), lines, items)
     }
 }
 
@@ -443,7 +505,7 @@ mod tests {
             alias: alias.into(),
             device: "deniz-pc".into(),
             state: "idle".into(),
-            session_id: "ses_1".into(),
+            session_id: if alias == "api" { "ses_9" } else { "ses_1" }.into(),
             asks: true,
         }
     }
@@ -689,16 +751,41 @@ mod tests {
         assert!(window(&app).contains("@deniz/payments"));
     }
 
+    /// Two terminals of one name: the row, the answer and "Ask again" are about the one asked.
     #[test]
-    fn a_question_that_could_not_be_sent_is_there_to_try_again() {
+    fn of_two_terminals_with_one_name_the_one_that_was_asked_is_meant() {
         let mut app = app();
-        app.question_sent(
-            share("payments"),
-            "Which fields?",
-            Err("not connected".into()),
-        );
-        let effects = typed(&mut app, "");
-        assert!(matches!(&effects[..], [Effect::Ask { text, .. }] if text == "Which fields?"));
+        let laptop = TeamShare {
+            device: "deniz-laptop".into(),
+            session_id: "ses_2".into(),
+            ..share("payments")
+        };
+        app.team_shares = vec![share("payments"), laptop.clone()];
+        let mut asked = told("r1", "answered", true, true);
+        asked["session_id"] = json!("ses_2");
+        app.questions_asked(&json!([asked]));
+        let row = |app: &App, i: usize, room| app.share_row_in(&app.team_shares[i], room);
+        assert_eq!(row(&app, 0, 40), "● @deniz/payments · deniz-pc");
+        assert_eq!(row(&app, 1, 40), "✓ @deniz/payments · deniz-laptop");
+        assert_eq!(row(&app, 1, 25), "✓ payments · deniz-laptop");
+        app.on_team_share(1, &mut Vec::new());
+        assert!(window(&app).starts_with("@deniz/payments · deniz-laptop"));
+        let Some(Overlay::Panel(open)) = &app.overlay else {
+            panic!()
+        };
+        let again = open.items.iter().find_map(|i| match &i.action {
+            Action::AskTeammate(share) => Some(share.clone()),
+            _ => None,
+        });
+        assert_eq!(again.as_ref(), Some(&laptop));
+        app.on_team_share(0, &mut Vec::new());
+        let Some(Overlay::Input(input)) = &app.overlay else {
+            panic!("the other one was not asked: {:?}", app.overlay)
+        };
+        assert!(input.title.ends_with("deniz-pc"), "{}", input.title);
+        // One name, one computer: nothing more is said.
+        app.team_shares.truncate(1);
+        assert_eq!(row(&app, 0, 40), "● @deniz/payments");
     }
 
     /// It can be asked all the same: its owner answers, or opens an agent there.

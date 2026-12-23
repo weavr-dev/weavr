@@ -583,7 +583,7 @@ mod tests {
             |app| {
                 app.on_keys(b"\x02,", AREA);
             },
-            |app| app.tell("x".into()),
+            |app| app.show_text("x".into()),
         ];
         for open in open {
             let mut app = with_browser();

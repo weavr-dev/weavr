@@ -29,7 +29,7 @@ use super::shares::Shares;
 use super::sharing::ShareForm;
 use super::shown::{Alone, NAMES_FROM, Shown};
 use super::theme::{self, AUTO, Colours, Theme};
-use super::toasts::Toasts;
+use super::toasts::{Opens, Toasts};
 use super::tree::{Elsewhere, sidebar_width};
 use super::watch::{Mark, Watch};
 use super::welcome::Welcome;
@@ -683,6 +683,18 @@ impl App {
         self.overlay = None;
         let known = std::mem::take(&mut self.workspaces);
         self.set_workspaces(known);
+    }
+
+    /// The same workspace with the tabs as somebody else left them. What is being written or read
+    /// stays open, or the rest of it would be typed into a terminal; a menu is about the old tabs.
+    pub(super) fn follow(&mut self, layout: Layout) {
+        let page = self.page().is_some();
+        let open = self.overlay.take().filter(|open| match open {
+            Overlay::Input(input) => !matches!(input.purpose, Purpose::TabName(_)),
+            _ => page,
+        });
+        self.switch(self.workspace.clone(), layout);
+        self.overlay = open;
     }
 
     /// Replaces the workspace list. The open workspace stays in it even if `list` lacks it.
@@ -1344,8 +1356,17 @@ impl App {
         })
     }
 
-    /// Shows `text` in a window until it is closed.
+    /// Says why something was not done. Nothing opens over a terminal or a field by itself: what
+    /// is typed next would go there. Then it is a message, and a click shows all of it.
     pub fn tell(&mut self, text: String) {
+        match &self.overlay {
+            None | Some(Overlay::Input(_)) => self.say_to_open(Opens::Text(text.clone()), text),
+            Some(_) => self.show_text(text),
+        }
+    }
+
+    /// Shows `text` in a window until it is closed.
+    pub(super) fn show_text(&mut self, text: String) {
         self.overlay = Some(Overlay::Panel(Panel {
             title: "Weavr".to_owned(),
             lines: vec![text],
@@ -1594,6 +1615,7 @@ impl App {
                 effects.push(Effect::Decide { id, decision });
             }
             Action::AskTeammate(share) => self.ask_teammate(share, ""),
+            Action::OpenUnsent(key) => self.open_unsent(key),
             Action::ReadAnswer(id) => self.read_answer(id, effects),
             Action::TakeBack(id) => effects.push(Effect::TakeBack { id }),
             Action::OwnAnswer(id) => self.ask_text("answer", Purpose::OwnAnswer(id), ""),
@@ -1621,7 +1643,7 @@ impl App {
                 effects.push(Effect::SaveSettings);
             }
             Action::MouseHelp => self.open_mouse_help(),
-            Action::FontHelp => self.tell(self.texts.get("tui.font.how")),
+            Action::FontHelp => self.show_text(self.texts.get("tui.font.how")),
             Action::ToggleF1 => {
                 self.settings.f1_to_programs = !self.settings.f1_to_programs;
                 effects.push(Effect::SaveSettings);
@@ -4078,7 +4100,7 @@ mod tests {
 
         let (mut app, _, _) = split_app();
         app.sync_running(running(&[('a', "api")]));
-        app.tell("x".into());
+        app.show_text("x".into());
         app.sync_running(running(&[('a', "api"), ('c', "yeni")]));
         assert_eq!((app.layout.tabs.len(), app.layout.active_tab), (2, 0));
     }

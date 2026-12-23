@@ -37,6 +37,10 @@ pub(super) enum Opens {
     Asked(String),
     /// A teammate's question that was answered here.
     Question(String),
+    /// A question that could not be sent.
+    Unsent(u64),
+    /// All of a text that the message may have no room for.
+    Text(String),
 }
 
 impl Toast {
@@ -167,6 +171,15 @@ impl App {
         self.toasts.list.iter().any(|t| t.tells_of(id))
     }
 
+    pub(super) fn has_toast_to(&self, opens: &Opens) -> bool {
+        let mut list = self.toasts.list.iter();
+        list.any(|t| t.opens.as_ref() == Some(opens))
+    }
+
+    pub(super) fn forget_toast_to(&mut self, opens: &Opens) {
+        self.toasts.list.retain(|t| t.opens.as_ref() != Some(opens));
+    }
+
     /// The program of a pane that was closed goes on: says so, and a click brings it back.
     pub(super) fn say_goes_on(&mut self, id: SessionId) {
         let name = self.name_of(&id).unwrap_or_default();
@@ -274,6 +287,8 @@ impl App {
         match (toast.opens, toast.about) {
             (Some(Opens::Asked(id)), _) => self.read_answer(id, effects),
             (Some(Opens::Question(id)), _) => self.read_question(Some(&id)),
+            (Some(Opens::Unsent(key)), _) => self.open_unsent(key),
+            (Some(Opens::Text(text)), _) => self.show_text(text),
             (None, Some(id)) => self.go_to(&id, effects),
             (None, None) => {}
         }
