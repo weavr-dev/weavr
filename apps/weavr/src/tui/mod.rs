@@ -6,6 +6,7 @@ pub mod browsers;
 pub mod clipboard;
 pub mod field;
 pub mod folders;
+mod form;
 pub mod frame;
 pub mod hits;
 pub mod keymap;
@@ -18,6 +19,7 @@ pub mod overlay;
 pub mod palette;
 pub mod pane_widget;
 pub mod panels;
+mod preferences;
 pub mod questions;
 pub mod shares;
 pub mod sharing;
@@ -667,6 +669,7 @@ impl Service<'_> {
         app.team = TeamState {
             server: server.clone(),
             login: Some(Login::Starting),
+            to_share: app.team.to_share.take(),
             ..TeamState::default()
         };
         let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());

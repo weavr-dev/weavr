@@ -210,18 +210,9 @@ impl App {
         self.team.account.is_some() && !self.team.lost()
     }
 
-    pub(super) fn browsers_row(&self) -> Item {
-        let value = match &self.browsers.status {
-            _ if !self.logged_in() => "tui.browsers.off",
-            Some(status) if status.on => "tui.browsers.on",
-            _ => "tui.browsers.off",
-        };
-        let label = format!(
-            "{}: {}",
-            self.texts.get("tui.page.browsers"),
-            self.texts.get(value)
-        );
-        Item::new(label, Action::OpenPage(Page::Browsers))
+    pub(super) fn browsers_on(&self) -> bool {
+        let status = self.browsers.status.as_ref();
+        self.logged_in() && status.is_some_and(|status| status.on)
     }
 
     pub(super) fn browsers_lines(&self) -> Vec<String> {
@@ -615,6 +606,15 @@ mod tests {
         assert!(press(&mut app, 60, 22).is_empty());
     }
 
+    /// What the settings say of remote access.
+    fn remote_row(app: &App) -> String {
+        let Some(Overlay::Form(form)) = &app.overlay else {
+            panic!("no settings")
+        };
+        let row = form.rows.iter().find(|r| r.label == "Uzaktan erişim…");
+        row.map(|r| r.value.clone()).unwrap_or_default()
+    }
+
     /// The marker takes its row from the panes; what is clicked is what is drawn.
     #[test]
     fn the_rest_moves_up_by_one_row() {
@@ -629,11 +629,7 @@ mod tests {
             }]
         );
         click(&mut app, "Ayarlar");
-        assert!(
-            said(&app).contains("Uzaktan erişim: açık"),
-            "{}",
-            said(&app)
-        );
+        assert_eq!(remote_row(&app), "açık");
     }
 
     /// The person never read a manual and uses the mouse (AC-4).
@@ -642,7 +638,8 @@ mod tests {
         let mut app = app();
         let _ = app.browsers_told(Some(RemoteStatus::default()));
         click(&mut app, "Ayarlar");
-        assert!(click(&mut app, "Uzaktan erişim: kapalı").is_empty());
+        assert_eq!(remote_row(&app), "kapalı");
+        assert!(click(&mut app, "Uzaktan erişim…").is_empty());
         assert!(
             said(&app).contains("telefonundan kullanırsın"),
             "says what it is for"
@@ -733,7 +730,8 @@ mod tests {
         let mut app = app();
         let _ = app.browsers_told(Some(RemoteStatus::default()));
         app.on_keys(b"\x02s", AREA);
-        app.on_keys(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r", AREA);
+        app.on_keys("\x1b[B".repeat(8).as_bytes(), AREA);
+        app.on_keys(b"\r", AREA);
         assert_eq!(app.on_keys(b"\r", AREA), [Effect::TurnBrowsersOn]);
         app.browsers.busy = false;
         let _ = app.browsers_told(Some(status(&[])));

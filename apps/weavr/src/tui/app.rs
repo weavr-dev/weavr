@@ -278,6 +278,8 @@ pub struct App {
     pub settings: Settings,
     pub team: TeamState,
     pub agents: Watch,
+    /// The list of people of the share window is open.
+    pub(super) share_list: bool,
     /// AI tools found on this computer, once looked for.
     pub installed: Option<Vec<weavr_types::Provider>>,
     /// Those of them that take questions, once the service said so.
@@ -546,6 +548,7 @@ impl App {
             settings: Settings::default(),
             team: TeamState::default(),
             agents: Watch::default(),
+            share_list: false,
             installed: None,
             answering: None,
             skill: Vec::new(),
@@ -1018,7 +1021,10 @@ impl App {
                 }
             }
             TuiCommand::Help => self.open_help(),
-            TuiCommand::Team => self.open_page(Page::Team, effects),
+            TuiCommand::Team => {
+                self.team.to_share = None;
+                self.open_page(Page::Team, effects);
+            }
             TuiCommand::Settings => self.open_page(Page::Settings, effects),
             TuiCommand::Question => self.read_question(None),
             TuiCommand::CutBrowsers => self.cut_browsers(effects),

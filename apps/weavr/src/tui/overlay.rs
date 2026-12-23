@@ -12,6 +12,7 @@ use weavr_types::{PaneId, SessionId};
 
 use super::field::Field;
 use super::folders::{Completion, Inside, Kind, Picker, Row};
+use super::form::Form;
 use super::hits::{clip, contains, width};
 use super::keys::{KeyInput, TuiCommand};
 use super::launch::{Launcher, What, Where};
@@ -137,15 +138,11 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
 pub enum Page {
     Team,
     Settings,
-    Theme,
-    Language,
     Integrations,
     Question,
-    /// Sharing: the window, and the lists behind its rows.
+    /// Sharing: the window, and the people when they are many.
     Share,
-    SharePlace,
     ShareWho,
-    ShareLength,
     /// What is shared in the team.
     TeamShares,
     /// Remote access for the person's own browsers, and pairing one.
@@ -337,6 +334,8 @@ pub enum Overlay {
     Palette(Palette),
     /// What to start, and where.
     Launcher(Launcher),
+    /// Values that are changed in place.
+    Form(Form),
 }
 
 /// What a key or click did to a window.
@@ -364,7 +363,7 @@ pub struct PanelRects {
     furthest: usize,
 }
 
-fn centred(area: Rect, width: u16, height: u16) -> Rect {
+pub(super) fn centred(area: Rect, width: u16, height: u16) -> Rect {
     let (width, height) = (width.min(area.width), height.min(area.height));
     Rect {
         x: area.x + (area.width - width) / 2,
@@ -730,6 +729,7 @@ impl Overlay {
             Overlay::Input(input) => &input.title,
             Overlay::Palette(palette) => palette.title(),
             Overlay::Launcher(launcher) => launcher.title(),
+            Overlay::Form(form) => &form.title,
         }
     }
 
@@ -740,6 +740,8 @@ impl Overlay {
             Overlay::Input(_) => "tui.keys.input",
             Overlay::Palette(_) => "tui.keys.commands",
             Overlay::Launcher(_) => "tui.keys.panel",
+            Overlay::Form(form) if form.careful => "tui.keys.careful",
+            Overlay::Form(_) => "tui.keys.form",
         }
     }
 
@@ -747,6 +749,7 @@ impl Overlay {
         match self {
             Overlay::Palette(palette) => return palette.key(key, area),
             Overlay::Launcher(launcher) => return launcher.key(key),
+            Overlay::Form(form) => return form.key(key, area),
             Overlay::Panel(panel) => match key {
                 Key::Up => panel.step(false),
                 Key::Down | Key::Tab => panel.step(true),
@@ -790,6 +793,7 @@ impl Overlay {
             }
             Overlay::Palette(palette) => palette.wheel(up),
             Overlay::Launcher(launcher) => launcher.wheel(up),
+            Overlay::Form(form) => form.wheel(up),
             Overlay::Input(input) => {
                 let room = input.room(area);
                 if let Some((picker, _)) = &mut input.picker {
@@ -805,7 +809,11 @@ impl Overlay {
                 let rects = panel.rects(area);
                 let hit = rects.items.iter().find(|(r, _)| contains(*r, col, row));
                 match hit {
-                    Some((_, index)) => panel.choose(*index),
+                    Some((_, index)) => {
+                        // The window may stay: then this is the row that was chosen.
+                        panel.selected = *index;
+                        panel.choose(*index)
+                    }
                     None if contains(rects.outer, col, row) => Outcome::Stay,
                     None => Outcome::Close,
                 }
@@ -825,6 +833,7 @@ impl Overlay {
             Overlay::Input(_) => Outcome::Close,
             Overlay::Palette(palette) => palette.click(area, col, row),
             Overlay::Launcher(launcher) => launcher.click(area, col, row),
+            Overlay::Form(form) => form.click(area, col, row),
         }
     }
 
@@ -832,6 +841,7 @@ impl Overlay {
         match self {
             Overlay::Palette(palette) => palette.render(frame, area, theme),
             Overlay::Launcher(launcher) => launcher.render(frame, area, theme),
+            Overlay::Form(form) => form.render(frame, area, theme),
             Overlay::Panel(panel) => {
                 let rects = panel.rects(area);
                 frame.render_widget(Clear, rects.outer);

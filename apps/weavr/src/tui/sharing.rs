@@ -5,7 +5,8 @@
 use weavr_types::{ApprovalMode, Capability, Scope};
 
 use super::app::{App, Effect};
-use super::overlay::{Action, Item, Page};
+use super::form::{Does, Form, Row, Said};
+use super::overlay::{Action, Item, Overlay, Page};
 use crate::access::consequences;
 use crate::commands::printable;
 use crate::ipc::{Request, ShareWhat};
@@ -20,6 +21,9 @@ const LENGTHS: &[(Option<i64>, &str)] = &[
     (Some(7 * 86_400), "tui.share.week"),
     (None, "tui.share.no_end"),
 ];
+
+/// More people than this, everyone included, are also offered in a list.
+const FEW: usize = 6;
 
 /// What the open share window has chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,19 +114,26 @@ impl App {
     ) {
         // Sharing needs an account; the team window is the way to one.
         if self.team.account.is_none() || self.team.lost() {
-            return self.open_page(Page::Team, effects);
+            self.open_page(Page::Team, effects);
+            // The window then says why it is there, and leads back once there is a team.
+            self.team.to_share = Some(places);
+            return self.refresh_page();
         }
         self.share = Some(ShareForm::new(places));
         self.open_page(Page::Share, effects);
     }
 
     pub(super) fn share_choose(&mut self, choice: Choice, effects: &mut Vec<Effect>) {
-        let stays = matches!(choice, Choice::Asks | Choice::Automatic);
         if let Some(form) = &mut self.share {
             form.choose(choice);
         }
-        if !stays {
+        // From the list of people: on to the row after them.
+        if self.overlay.is_none() && self.share.is_some() && self.share_list {
+            self.share_list = false;
             self.open_page(Page::Share, effects);
+            if let Some(Overlay::Form(window)) = &mut self.overlay {
+                window.selected = 2;
+            }
         }
     }
 
@@ -186,125 +197,141 @@ impl App {
         }
     }
 
-    pub(super) fn share_title(&self) -> String {
+    /// The window that shares: its values, and what the other side then can and cannot do.
+    pub(super) fn share_form(&self) -> Form {
+        let texts = &self.texts;
+        let button =
+            |key: &str, action| Row::new(texts.get(key), String::new(), Does::Button(action));
         let place = self.share.as_ref().map(|f| f.places[f.place].1.clone());
         let place = place.unwrap_or_default();
-        self.texts.fmt("tui.share.title", &[("name", &place)])
-    }
-
-    pub(super) fn share_lines(&self) -> Vec<String> {
-        let Some(form) = &self.share else {
-            return Vec::new();
+        let window = |rows: Vec<Row>, said: Vec<Said>| Form {
+            page: Page::Share,
+            title: texts.fmt("tui.share.title", &[("name", &place)]),
+            rows,
+            selected: 0,
+            said,
+            careful: true,
+            error: self.share.as_ref().and_then(|f| f.error.clone()),
+            scroll: 0,
         };
-        let Some((_, _, people)) = self.share_with() else {
+        let plain = |text: String| Said { text, wide: false };
+        let (Some(form), Some((_, team, people))) = (&self.share, self.share_with()) else {
             let key = match &self.team.overview {
                 Some(Overview::Choose { .. }) => "tui.team.choose",
                 Some(_) => "tui.team.none",
                 None => "tui.team.loading",
             };
-            let line = self.team.error.clone();
-            return vec![line.unwrap_or_else(|| self.texts.get(key))];
-        };
-        let who = Self::chosen_who(form, &people);
-        let automatic = form.asks && form.automatic;
-        let endless = LENGTHS[form.length].0.is_none();
-        let what = &form.places[form.place].0;
-        let mut lines: Vec<String> = form.error.iter().cloned().collect();
-        lines.extend(consequences(
-            &self.texts,
-            who.is_none(),
-            what,
-            endless,
-            automatic,
-        ));
-        if form.asks && !automatic {
-            lines.push(self.texts.get("tui.share.asked"));
-        }
-        lines.push(self.texts.get("tui.share.never"));
-        lines
-    }
-
-    pub(super) fn share_items(&self) -> Vec<Item> {
-        let close = self.item("tui.menu.close", Action::Dismiss);
-        let (Some(form), Some((_, team, people))) = (&self.share, self.share_with()) else {
-            return vec![
-                self.item("tui.page.team", Action::OpenPage(Page::Team)),
-                close,
+            let why = self.team.error.clone().unwrap_or_else(|| texts.get(key));
+            let rows = vec![
+                button("tui.share.to_team", Action::OpenPage(Page::Team)),
+                button("tui.button.cancel", Action::Dismiss),
             ];
+            return window(rows, vec![plain(why)]);
         };
-        let row = |key: &str, value: &str, action| {
-            Item::new(format!("{}: {value}", self.texts.get(key)), action)
+
+        // Nothing goes around: the widest choice is not one step before the narrowest.
+        let turn = |at: usize, count: usize, choice: &dyn Fn(usize) -> Choice| {
+            let to = |i: usize| (i < count).then(|| Action::Choose(choice(i)));
+            Does::Turn(at.checked_sub(1).and_then(to), to(at + 1))
+        };
+        let either = |second: bool, choice: Choice| {
+            let to = |there: bool| there.then(|| Action::Choose(choice.clone()));
+            Does::Turn(to(second), to(!second))
         };
         let who = Self::chosen_who(form, &people);
-        let may = self.texts.get(if form.asks {
-            "tui.share.may_ask"
-        } else {
-            "tui.share.may_see"
-        });
-        let mut items = Vec::new();
-        if form.places.len() > 1 {
-            let place = &form.places[form.place].1;
-            let action = Action::OpenPage(Page::SharePlace);
-            items.push(row("tui.share.what", place, action));
-        }
-        items.push(row(
+        let login = self.who_label(who.as_deref(), team);
+        let row = |key: &str, value: String, does| Row::new(texts.get(key), value, does);
+        let what = turn(form.place, form.places.len(), &Choice::Place);
+        let at = people.iter().position(|p| *p == who).unwrap_or(0);
+        let mut with = row(
             "tui.share.who",
-            &self.who_label(who.as_deref(), team),
-            Action::OpenPage(Page::ShareWho),
-        ));
-        let length = self.texts.get(LENGTHS[form.length].1);
-        let action = Action::OpenPage(Page::ShareLength);
-        items.push(row("tui.share.length", &length, action));
-        items.push(row("tui.share.may", &may, Action::Choose(Choice::Asks)));
-        if form.asks {
-            let accept = self.texts.get(if form.automatic {
-                "tui.share.accept_auto"
-            } else {
-                "tui.share.accept_ask"
-            });
-            let action = Action::Choose(Choice::Automatic);
-            items.push(row("tui.share.accept", &accept, action));
+            login.clone(),
+            turn(at, people.len(), &|i| Choice::Who(people[i].clone())),
+        );
+        if people.len() > FEW {
+            with.list = Some(Action::OpenPage(Page::ShareWho));
         }
-        items.push(self.item(
-            if form.busy {
-                "tui.share.busy"
-            } else {
-                "tui.share.now"
+        let length = texts.get(LENGTHS[form.length].1);
+        let lengths = turn(form.length, LENGTHS.len(), &Choice::Length);
+        let may = texts.get(match form.asks {
+            true => "tui.share.may_ask",
+            false => "tui.share.may_see",
+        });
+        let mut rows = vec![
+            row("tui.share.what", place.clone(), what),
+            with,
+            row("tui.share.length", length.clone(), lengths),
+            row("tui.share.may", may, either(form.asks, Choice::Asks)),
+        ];
+        let automatic = form.asks && form.automatic;
+        if form.asks {
+            let accept = texts.get(match automatic {
+                true => "tui.share.accept_auto",
+                false => "tui.share.accept_ask",
+            });
+            let does = either(automatic, Choice::Automatic);
+            rows.push(row("tui.share.accept", accept, does));
+        }
+        rows.push(button("tui.button.cancel", Action::Dismiss));
+        rows.push(button(
+            match form.busy {
+                true => "tui.share.busy",
+                false => "tui.share.now",
             },
             Action::ShareNow,
         ));
-        items.push(close);
-        items
+
+        let named = [
+            ("who", login.as_str()),
+            ("name", &place),
+            ("length", &length),
+        ];
+        let what = &form.places[form.place].0;
+        let say = |key: &str| {
+            let text = texts.fmt(key, &named);
+            // "everyone on Atlas" begins a sentence here.
+            let mut rest = text.chars();
+            let first = rest.next().into_iter().flat_map(char::to_uppercase);
+            plain(first.chain(rest.clone()).collect())
+        };
+        let part = |key: &str| plain(format!("  {}", texts.fmt(key, &named)));
+        let mut said = vec![
+            say("tui.share.can"),
+            part(match what {
+                ShareWhat::Session(_) => "tui.share.can_see",
+                _ => "tui.share.can_see_all",
+            }),
+        ];
+        if form.asks {
+            said.push(part(match automatic {
+                true => "tui.share.can_ask_alone",
+                false => "tui.share.can_ask",
+            }));
+        }
+        said.extend([say("tui.share.cannot"), part("tui.share.cannot_watch")]);
+        if !form.asks {
+            said.push(part("tui.share.cannot_ask"));
+        }
+        let endless = LENGTHS[form.length].0.is_none();
+        if !endless {
+            said.push(say("tui.share.ends"));
+        }
+        let wide = consequences(texts, who.is_none(), what, endless, automatic);
+        said.extend(wide.into_iter().map(|text| Said { text, wide: true }));
+        window(rows, said)
     }
 
-    /// The lists behind the window's rows; choosing goes back to the window.
-    pub(super) fn share_choices(&self, page: Page) -> Vec<Item> {
-        let Some(form) = &self.share else {
+    /// Everybody it can be shared with, when they are many; choosing goes back to the window.
+    pub(super) fn share_people(&self) -> Vec<Item> {
+        let (Some(form), Some((_, team, people))) = (&self.share, self.share_with()) else {
             return Vec::new();
         };
-        let item =
-            |label: String, choice, marked| Item::new(label, Action::Choose(choice)).marked(marked);
-        match page {
-            Page::SharePlace => (form.places.iter().enumerate())
-                .map(|(i, (_, name))| item(name.clone(), Choice::Place(i), i == form.place))
-                .collect(),
-            Page::ShareLength => (LENGTHS.iter().enumerate())
-                .map(|(i, (_, key))| item(self.texts.get(key), Choice::Length(i), i == form.length))
-                .collect(),
-            _ => {
-                let Some((_, team, people)) = self.share_with() else {
-                    return Vec::new();
-                };
-                let chosen = Self::chosen_who(form, &people);
-                people
-                    .iter()
-                    .map(|who| {
-                        let label = self.who_label(who.as_deref(), team);
-                        item(label, Choice::Who(who.clone()), *who == chosen)
-                    })
-                    .collect()
-            }
-        }
+        let chosen = Self::chosen_who(form, &people);
+        let item = |who: &Option<String>| {
+            let label = self.who_label(who.as_deref(), team);
+            Item::new(label, Action::Choose(Choice::Who(who.clone()))).marked(*who == chosen)
+        };
+        people.iter().map(item).collect()
     }
 
     /// With whom a grant is, and what it is for.
@@ -381,7 +408,6 @@ mod tests {
     use weavr_types::Layout;
 
     use super::*;
-    use crate::tui::overlay::Overlay;
 
     const AREA: Rect = Rect {
         x: 0,
@@ -415,14 +441,25 @@ mod tests {
         ]
     }
 
+    /// What is said under the rows, and the rows as `label: value`.
     fn window(app: &App) -> (Vec<String>, Vec<String>) {
-        let Some(Overlay::Panel(p)) = &app.overlay else {
+        let Some(Overlay::Form(form)) = &app.overlay else {
             panic!("no window")
         };
+        let rows = form
+            .rows
+            .iter()
+            .map(|r| format!("{}: {}", r.label, r.value));
         (
-            p.lines.clone(),
-            p.items.iter().map(|i| i.label.clone()).collect(),
+            form.said.iter().map(|s| s.text.clone()).collect(),
+            rows.collect(),
         )
+    }
+
+    fn many(app: &mut App) {
+        if let Some(Overview::Team { members, .. }) = &mut app.team.overview {
+            members.extend((0..6).map(|i| (format!("kisi{i}"), "member".to_owned())));
+        }
     }
 
     fn act(app: &mut App, action: Action) -> Vec<Effect> {
@@ -448,9 +485,15 @@ mod tests {
         let all = lines.join("\n");
         assert!(!all.contains("later") && !all.contains("No end"), "{all}");
 
-        act(&mut app, Action::OpenPage(Page::ShareWho));
-        let (_, people) = window(&app);
-        assert_eq!(people[..3], ["@elif", "@can", "everyone on Ödeme"]);
+        for said in [
+            "@elif will be able to",
+            "  see that api exists, and whether its agent is busy",
+            "@elif will not be able to",
+            "  watch a terminal or type into it",
+            "It ends by itself in 1 hour.",
+        ] {
+            assert!(lines.contains(&said.to_owned()), "{said}: {all}");
+        }
         act(&mut app, Action::Choose(Choice::Who(None)));
         act(&mut app, Action::Choose(Choice::Place(1)));
         act(&mut app, Action::Choose(Choice::Length(4)));
@@ -488,9 +531,77 @@ mod tests {
         );
         app.shared("x", Err("The server is away.".into()));
         app.refresh_page();
-        assert_eq!(window(&app).0[0], "The server is away.");
+        let Some(Overlay::Form(form)) = &app.overlay else {
+            panic!("no window")
+        };
+        assert_eq!(form.error.as_deref(), Some("The server is away."));
+        assert!(
+            window(&app)
+                .1
+                .contains(&"With: everyone on Ödeme".to_owned())
+        );
         app.shared("x", Ok(()));
         assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn it_is_changed_and_saved_in_one_window_with_the_keyboard() {
+        let mut app = app();
+        act(&mut app, Action::OpenShare(places()));
+        // Enter goes through the rows and never shares by itself.
+        let mut effects = Vec::new();
+        for _ in 0..10 {
+            effects.extend(app.on_keys(b"\r", AREA));
+        }
+        let shares = |e: &Effect| matches!(e, Effect::Share { .. });
+        assert!(!effects.iter().any(shares), "{effects:?}");
+        assert!(app.overlay.is_none(), "it ends on [Cancel]");
+
+        act(&mut app, Action::OpenShare(places()));
+        app.on_keys(b"\x1b[B\x1b[C\x1b[B\x1b[C\x1b[C", AREA);
+        let (lines, rows) = window(&app);
+        assert!(rows.contains(&"With: @can".to_owned()), "{rows:?}");
+        assert!(rows.contains(&"For: 1 day".to_owned()), "{rows:?}");
+        assert!(lines.contains(&"@can will be able to".to_owned()));
+        assert!(lines.contains(&"It ends by itself in 1 day.".to_owned()));
+        // Only seeing: the row about questions is gone, and so is what it said.
+        app.on_keys(b"\x1b[B\x1b[D", AREA);
+        let (lines, rows) = window(&app);
+        assert!(!rows.iter().any(|r| r.starts_with("Questions")), "{rows:?}");
+        assert!(lines.contains(&"  ask an agent".to_owned()), "{lines:?}");
+        let effects = app.on_keys(b"\x1b[B\x1b[C\r", AREA);
+        assert!(matches!(effects[..], [Effect::Share { .. }]), "{effects:?}");
+    }
+
+    #[test]
+    fn the_widest_choice_is_not_beside_the_narrowest() {
+        let mut app = app();
+        act(&mut app, Action::OpenShare(places()));
+        app.on_keys(b"\x1b[D\x1b[B\x1b[D\x1b[B\x1b[D", AREA);
+        let rows = window(&app).1;
+        for row in ["What: api", "With: @elif", "For: 1 hour"] {
+            assert!(rows.contains(&row.to_owned()), "{row}: {rows:?}");
+        }
+    }
+
+    #[test]
+    fn many_people_are_offered_in_a_list() {
+        let mut app = app();
+        many(&mut app);
+        act(&mut app, Action::OpenShare(places()));
+        app.on_keys(b"\r\r", AREA);
+        let Some(Overlay::Panel(list)) = &app.overlay else {
+            panic!("no list")
+        };
+        assert_eq!(list.page, Some(Page::ShareWho));
+        assert_eq!(list.items[0].label, "@elif");
+        assert!(list.items.iter().any(|i| i.label == "everyone on Ödeme"));
+        app.on_keys(b"\x1b[B\r", AREA);
+        assert!(window(&app).1.contains(&"With: @can".to_owned()));
+        let Some(Overlay::Form(form)) = &app.overlay else {
+            panic!("no window")
+        };
+        assert_eq!(form.rows[form.selected].label, "For");
     }
 
     #[test]
@@ -529,15 +640,36 @@ mod tests {
     }
 
     #[test]
-    fn without_an_account_sharing_leads_to_the_team_window() {
+    fn without_an_account_sharing_leads_to_the_team_window_and_back() {
         let mut app = app();
         app.team.account = None;
+        let team = app.team.overview.take();
         act(&mut app, Action::OpenShare(places()));
-        let Some(Overlay::Panel(p)) = &app.overlay else {
-            panic!("no window")
+        let first = |app: &App| {
+            let Some(Overlay::Panel(p)) = &app.overlay else {
+                panic!("no window")
+            };
+            assert_eq!(p.page, Some(Page::Team));
+            (p.lines[0].clone(), p.items[0].clone())
         };
-        assert_eq!(p.page, Some(Page::Team));
+        assert_eq!(
+            first(&app).0,
+            "To share api you need an account and a team. Connecting shares nothing yet."
+        );
         assert!(app.share.is_none());
+        // With an account and a team the same window leads on to sharing.
+        app.team.account = Some(("deniz".into(), "https://ornek.test".into()));
+        app.team.overview = team;
+        app.refresh_page();
+        let (_, item) = first(&app);
+        assert_eq!(item.label, "Share api…");
+        act(&mut app, item.action);
+        assert!(window(&app).1.contains(&"What: api".to_owned()));
+        // Opened for itself, it says nothing of sharing.
+        app.overlay = None;
+        app.team.account = None;
+        app.on_keys(b"\x02t", AREA);
+        assert!(!first(&app).0.contains("share api"));
     }
 
     #[test]

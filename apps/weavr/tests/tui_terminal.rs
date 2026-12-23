@@ -641,7 +641,7 @@ async fn a_team_is_connected_and_created_without_leaving_the_interface() {
         // Looking around, longer than the interface's own refresh, reaches no server
         // (WR-PRD-01).
         click_text(&view, "[Settings]");
-        click_text_when(&view, "Integrations");
+        click_text_when(&view, "AI tools and");
         std::thread::sleep(Duration::from_millis(2500));
         view.write_input(b"\x1b").unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -839,14 +839,16 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
         view.screen_text().contains("1 running")
     }));
     click_text(&view, "[Settings]");
-    click_text_when(&view, "Integrations");
+    click_text_when(&view, "AI tools and");
     click_text_when(&view, "claude mcp add weavr -- weavr mcp");
     click_text_when(&view, "Back");
-    click_text_when(&view, "Theme");
-    click_text_when(&view, "Night");
-    click_text_when(&view, "Back");
-    click_text_when(&view, "Language");
-    click_text_when(&view, "Türkçe");
+    // Each value is changed where it stands: with a click, or with the arrows.
+    click_text_when(&view, "Automatic");
+    view.write_input(b"\x1b[C\x1b[C").unwrap();
+    assert!(wait_until(Duration::from_secs(5), || {
+        view.screen_text().contains("‹ Night ›")
+    }));
+    click_text_when(&view, "English");
     let turkish = |view: &PtyProcess| {
         assert!(
             wait_until(Duration::from_secs(20), || view

@@ -4,11 +4,11 @@
 use weavr_types::Provider;
 
 use super::app::{App, Effect};
+use super::form::{Does, Form};
+use super::keys::TuiCommand;
 use super::overlay::{Action, Item, Overlay, Page, Panel};
-use super::theme::{AUTO, THEMES};
 use crate::commands::browser_url;
-use crate::ipc::LinkState;
-use crate::messages::LANGUAGES;
+use crate::ipc::{LinkState, ShareWhat};
 use crate::skill::{self, State};
 use crate::team::Overview;
 
@@ -42,6 +42,8 @@ pub struct TeamState {
     pub error: Option<String>,
     /// The link of the invite made last.
     pub invite: Option<String>,
+    /// What was to be shared when it turned out that there is no account yet.
+    pub to_share: Option<Vec<(ShareWhat, String)>>,
 }
 
 impl TeamState {
@@ -71,6 +73,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::ToggleSound
             | Action::ToggleMessages
             | Action::ToggleF1
+            | Action::Do(TuiCommand::Column)
             | Action::Choose(_)
             | Action::ShareNow
             | Action::TurnBrowsersOn
@@ -103,17 +106,13 @@ impl App {
     fn page(&self) -> Option<(Page, usize)> {
         match &self.overlay {
             Some(Overlay::Panel(panel)) => Some((panel.page?, panel.selected)),
+            Some(Overlay::Form(form)) => Some((form.page, form.selected)),
             _ => None,
         }
     }
 
     pub(super) fn on_share_page(&self) -> bool {
-        let shares = [
-            Page::Share,
-            Page::SharePlace,
-            Page::ShareWho,
-            Page::ShareLength,
-        ];
+        let shares = [Page::Share, Page::ShareWho];
         self.page().is_some_and(|(page, _)| shares.contains(&page))
     }
 
@@ -123,8 +122,18 @@ impl App {
                 effects.push(Effect::LoadTeam);
             }
             Page::Integrations => effects.push(Effect::FindAgents),
+            Page::Settings if self.installed.is_none() => effects.push(Effect::FindAgents),
             Page::Browsers | Page::PairBrowser => self.open_browsers(),
             _ => {}
+        }
+        if page != Page::Team {
+            self.team.to_share = None;
+        }
+        self.share_list = page == Page::ShareWho;
+        if let Some(form) = self.form(page) {
+            let selected = form.first();
+            self.overlay = Some(Overlay::Form(Form { selected, ..form }));
+            return;
         }
         let panel = self.panel(page);
         let selected = panel.items.iter().position(|i| i.marked).unwrap_or(0);
@@ -136,6 +145,24 @@ impl App {
         let Some((page, selected)) = self.page() else {
             return;
         };
+        if let Some(form) = self.form(page) {
+            let Some(Overlay::Form(old)) = &self.overlay else {
+                return;
+            };
+            let button = |f: &Form| matches!(f.rows[0].does, Does::Button(_));
+            // What was only a sentence and buttons has its rows now.
+            let selected = match button(old) && !button(&form) {
+                true => form.first(),
+                false => selected.min(form.rows.len() - 1),
+            };
+            let scroll = old.scroll;
+            self.overlay = Some(Overlay::Form(Form {
+                selected,
+                scroll,
+                ..form
+            }));
+            return;
+        }
         let (chosen, scroll) = match &self.overlay {
             Some(Overlay::Panel(old)) => (
                 old.items.get(selected).map(|i| i.action.clone()),
@@ -170,28 +197,29 @@ impl App {
         if stays && self.overlay.is_none() {
             self.overlay = open;
             self.refresh_page();
+        } else if let (Some(Overlay::Form(form)), Some(Overlay::Panel(from))) =
+            (&mut self.overlay, open)
+        {
+            // Back in the settings, on the row that led away.
+            let led = from.page.map(|page| Does::Open(Action::OpenPage(page)));
+            let row = form.rows.iter().position(|r| Some(&r.does) == led.as_ref());
+            form.selected = row.unwrap_or(form.selected);
+        }
+    }
+
+    /// The windows whose values are changed in place.
+    fn form(&self, page: Page) -> Option<Form> {
+        match page {
+            Page::Settings => Some(self.settings_form()),
+            Page::Share => Some(self.share_form()),
+            _ => None,
         }
     }
 
     fn panel(&self, page: Page) -> Panel {
         let (title, lines, items) = match page {
             Page::Team => ("tui.page.team", self.team_lines(), self.team_items()),
-            Page::Settings => ("tui.page.settings", Vec::new(), self.settings_items()),
-            Page::Theme => {
-                let ids = std::iter::once(AUTO).chain(THEMES.iter().map(|t| t.id));
-                let items = ids.map(|id| {
-                    let label = self.texts.get(&format!("tui.theme.{id}"));
-                    Item::new(label, Action::SetTheme(id)).marked(id == self.chosen_theme())
-                });
-                ("tui.page.theme", Vec::new(), self.with_back(items))
-            }
-            Page::Language => {
-                let items = LANGUAGES.iter().map(|(id, name)| {
-                    Item::new((*name).to_owned(), Action::SetLanguage(id))
-                        .marked(*id == self.texts.language())
-                });
-                ("tui.page.language", Vec::new(), self.with_back(items))
-            }
+            Page::Settings | Page::Share => return Panel::default(),
             Page::Question => {
                 let (title, lines, items) = self.question_window();
                 return Panel {
@@ -202,24 +230,10 @@ impl App {
                     ..Panel::default()
                 };
             }
-            Page::Share => {
-                return Panel {
-                    page: Some(page),
-                    title: self.share_title(),
-                    lines: self.share_lines(),
-                    items: self.share_items(),
-                    ..Panel::default()
-                };
-            }
-            Page::SharePlace | Page::ShareWho | Page::ShareLength => {
-                let title = match page {
-                    Page::SharePlace => "tui.share.what",
-                    Page::ShareWho => "tui.share.who",
-                    _ => "tui.share.length",
-                };
-                let mut items = self.share_choices(page);
+            Page::ShareWho => {
+                let mut items = self.share_people();
                 items.push(self.item("tui.menu.back", Action::OpenPage(Page::Share)));
-                (title, Vec::new(), items)
+                ("tui.share.who", Vec::new(), items)
             }
             Page::TeamShares => (
                 "tui.shares",
@@ -253,60 +267,6 @@ impl App {
     fn with_back(&self, items: impl Iterator<Item = Item>) -> Vec<Item> {
         let back = self.item("tui.menu.back", Action::OpenPage(Page::Settings));
         items.chain(std::iter::once(back)).collect()
-    }
-
-    fn settings_items(&self) -> Vec<Item> {
-        let row = |key: &str, value: String, page| {
-            Item::new(
-                format!("{}: {value}", self.texts.get(key)),
-                Action::OpenPage(page),
-            )
-        };
-        let theme = self
-            .texts
-            .get(&format!("tui.theme.{}", self.chosen_theme()));
-        let language = LANGUAGES
-            .iter()
-            .find(|(id, _)| *id == self.texts.language())
-            .map_or_else(String::new, |(_, name)| (*name).to_owned());
-        let sound = self.texts.get(if self.settings.quiet {
-            "tui.sound.off"
-        } else {
-            "tui.sound.on"
-        });
-        let messages = self.texts.get(if self.settings.no_messages {
-            "tui.sound.off"
-        } else {
-            "tui.sound.on"
-        });
-        let f1 = self.texts.get(if self.settings.f1_to_programs {
-            "tui.sound.off"
-        } else {
-            "tui.sound.on"
-        });
-        vec![
-            row("tui.page.theme", theme, Page::Theme),
-            row("tui.page.language", language, Page::Language),
-            Item::new(
-                format!("{}: {sound}", self.texts.get("tui.sound")),
-                Action::ToggleSound,
-            ),
-            Item::new(
-                format!("{}: {messages}", self.texts.get("tui.messages")),
-                Action::ToggleMessages,
-            ),
-            self.item(
-                "tui.page.integrations",
-                Action::OpenPage(Page::Integrations),
-            ),
-            self.browsers_row(),
-            self.item("tui.page.team", Action::OpenPage(Page::Team)),
-            Item::new(
-                format!("{}: {f1}", self.texts.get("tui.f1")),
-                Action::ToggleF1,
-            ),
-            self.item("tui.menu.close", Action::Dismiss),
-        ]
     }
 
     /// Installing and removing the skill, as far as Weavr may change what is there.
@@ -378,7 +338,11 @@ impl App {
 
     fn team_lines(&self) -> Vec<String> {
         let team = &self.team;
-        let mut lines: Vec<String> = team.note.iter().chain(&team.error).cloned().collect();
+        let place = team.to_share.as_ref().and_then(|places| places.first());
+        let place = place.filter(|_| !matches!(team.overview, Some(Overview::Team { .. })));
+        let why = place.map(|(_, n)| self.texts.fmt("tui.share.needs_team", &[("name", n)]));
+        let said = team.note.iter().chain(&team.error).cloned();
+        let mut lines: Vec<String> = why.into_iter().chain(said).collect();
         if !lines.is_empty() {
             lines.push(String::new());
         }
@@ -474,6 +438,13 @@ impl App {
                 items.push(self.item("tui.team.cancel", Action::CancelLogin));
             }
             (None, Some(_)) if !team.lost() => {
+                if let (Some(places), Some(Overview::Team { .. })) =
+                    (&team.to_share, &team.overview)
+                    && let Some((_, name)) = places.first()
+                {
+                    let label = self.texts.fmt("tui.share.go_on", &[("name", name)]);
+                    items.push(Item::new(label, Action::OpenShare(places.clone())));
+                }
                 if let Some(link) = &team.invite {
                     items.push(self.item("tui.team.copy_link", Action::Copy(link.clone())));
                 }
@@ -512,6 +483,7 @@ mod tests {
     use weavr_types::Layout;
 
     use super::*;
+    use crate::messages::LANGUAGES;
 
     const AREA: Rect = Rect {
         x: 0,
@@ -606,20 +578,64 @@ mod tests {
         assert_eq!(offers(&app)[0], Action::Connect, "removed: connect again");
     }
 
-    #[test]
-    fn the_sound_row_turns_the_bell_off_and_on() {
-        let mut app = app();
-        for (before, quiet) in [("Sound: on", true), ("Sound: off", false)] {
-            let row = app
-                .settings_items()
-                .into_iter()
-                .find(|i| i.label == before)
-                .unwrap_or_else(|| panic!("no row {before:?}"));
-            let mut effects = Vec::new();
-            app.act(row.action, AREA, &mut effects);
-            assert_eq!(app.settings.quiet, quiet);
-            assert!(matches!(effects[..], [Effect::SaveSettings]));
+    fn form(app: &App) -> &Form {
+        match &app.overlay {
+            Some(Overlay::Form(form)) => form,
+            other => panic!("no window: {other:?}"),
         }
+    }
+
+    fn chosen(app: &App) -> (String, String) {
+        let row = &form(app).rows[form(app).selected];
+        (row.label.clone(), row.value.clone())
+    }
+
+    #[test]
+    fn every_setting_is_changed_in_its_row_and_saved() {
+        let mut app = app();
+        app.installed = Some(Vec::new());
+        app.on_keys(b"\x02s", AREA);
+        let own = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+        assert_eq!(chosen(&app), own("Colours", "Automatic"));
+        for (label, before, after) in [
+            ("Language", "English", "Türkçe"),
+            ("Left column", "shown", "hidden"),
+            ("F1 opens the command list", "on", "off"),
+            ("Sound", "on", "off"),
+            ("Messages on screen", "on", "off"),
+        ] {
+            app.on_keys(b"\x1b[B", AREA);
+            assert_eq!(chosen(&app), own(label, before));
+            assert_eq!(
+                app.on_keys(b"\x1b[C", AREA),
+                [Effect::SaveSettings],
+                "{label}"
+            );
+            if label == "Language" {
+                assert_eq!(chosen(&app), own("Dil", after));
+                app.on_keys(b"\x1b[C", AREA);
+            } else {
+                assert_eq!(chosen(&app), own(label, after));
+                app.on_keys(b"\x1b[D", AREA);
+            }
+            assert_eq!(chosen(&app), own(label, before), "and back");
+        }
+        let set = &app.settings;
+        assert!(!set.no_column && !set.quiet && !set.no_messages && !set.f1_to_programs);
+    }
+
+    #[test]
+    fn back_from_a_window_is_on_the_row_that_led_there() {
+        let mut app = app();
+        app.on_keys(b"\x02s", AREA);
+        let tools = "AI tools and the Weavr skill…";
+        while chosen(&app).0 != tools {
+            app.on_keys(b"\x1b[B", AREA);
+        }
+        app.on_keys(b"\r", AREA);
+        assert_eq!(app.page().map(|p| p.0), Some(Page::Integrations));
+        app.run(Action::OpenPage(Page::Settings), AREA, &mut Vec::new());
+        assert_eq!(chosen(&app).0, tools);
     }
 
     #[test]
@@ -692,12 +708,13 @@ mod tests {
     #[test]
     fn a_theme_applies_at_once_and_its_window_stays() {
         let mut app = app();
-        app.open_page(Page::Theme, &mut Vec::new());
-        let effects = app.on_keys(b"\x1b[B\x1b[B\x1b[B\r", AREA);
-        assert_eq!(effects, vec![Effect::SaveSettings]);
+        app.installed = Some(Vec::new());
+        app.open_page(Page::Settings, &mut Vec::new());
+        let effects = app.on_keys(b"\x1b[C\x1b[C\x1b[C", AREA);
+        assert_eq!(effects, vec![Effect::SaveSettings; 3]);
         assert_eq!(app.theme.id, "night");
         assert_eq!(app.settings.theme.as_deref(), Some("night"));
-        assert_eq!(app.page(), Some((Page::Theme, 3)));
+        assert_eq!(chosen(&app), ("Colours".into(), "Night".into()));
     }
 
     #[test]
@@ -723,7 +740,7 @@ mod tests {
         }
         // Choosing it later asks then.
         app.background = None;
-        app.open_page(Page::Theme, &mut Vec::new());
+        app.open_page(Page::Settings, &mut Vec::new());
         let auto = Action::SetTheme("auto");
         let mut effects = Vec::new();
         app.act(auto, AREA, &mut effects);
@@ -746,13 +763,7 @@ mod tests {
         for (language, _) in LANGUAGES {
             let mut app = app();
             app.speak(crate::messages::Messages::for_language(language));
-            for page in [
-                Page::Team,
-                Page::Settings,
-                Page::Theme,
-                Page::Language,
-                Page::Integrations,
-            ] {
+            for page in [Page::Team, Page::Integrations] {
                 let panel = app.panel(page);
                 for text in panel
                     .items
@@ -765,6 +776,11 @@ mod tests {
                         !text.contains("tui.") && !text.contains("team.role"),
                         "{language}: {text}"
                     );
+                }
+            }
+            for row in app.settings_form().rows {
+                for text in [row.label, row.value, row.about] {
+                    assert!(!text.contains("tui."), "{language}: {text}");
                 }
             }
         }

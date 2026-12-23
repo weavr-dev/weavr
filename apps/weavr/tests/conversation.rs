@@ -814,10 +814,9 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         view.write_input(&right_click_at(col, row)).unwrap();
         until("Share…", true);
         click_text(&view, "Share…");
-        until("With: @elif", true);
-        until("What: frontend", true);
-        let (col, row) = find(&view.screen_text(), "Questions: ask me each time").unwrap();
-        view.write_input(&click_at(col + 1, row + 1)).unwrap();
+        until("@elif will be able to", true);
+        until("see that frontend exists", true);
+        click_text(&view, "[Share]");
         until("Now shared: frontend (@elif)", true);
         until("● frontend", true);
         assert!(
