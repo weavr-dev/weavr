@@ -86,7 +86,8 @@ async fn a_team_is_created_joined_and_managed_from_the_command_line() {
         text(&refused.stderr)
     );
 
-    ok(&elif, &["team", "role", "@deniz", "admin"]);
+    let role = ok(&elif, &["team", "role", "@deniz", "admin"]);
+    assert!(role.contains("Ödeme ekibi"), "{role}");
     assert!(ok(&elif, &["team", "members"]).contains("admin"));
     // The only owner cannot leave; after handing over they can.
     let leave = weavr(&elif, &["team", "leave", "--yes"]);
@@ -96,7 +97,8 @@ async fn a_team_is_created_joined_and_managed_from_the_command_line() {
         "{}",
         text(&leave.stderr)
     );
-    ok(&elif, &["team", "transfer", "@deniz", "--yes"]);
+    let transferred = ok(&elif, &["team", "transfer", "@deniz", "--yes"]);
+    assert!(transferred.contains("Ödeme ekibi"), "{transferred}");
     ok(&elif, &["team", "leave", "--yes"]);
     assert!(ok(&elif, &["teams"]).contains("not in a team"));
 
@@ -132,6 +134,40 @@ async fn with_two_teams_commands_ask_which_one() {
     ok(&elif, &["team", "use", "a"]);
     assert!(ok(&elif, &["teams"]).contains("* A"));
     assert!(ok(&elif, &["team", "members", "--team", "B"]).contains("@elif"));
+}
+
+/// Another window may have changed the active team: every change says which team it was made in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_names_the_team_it_was_made_in() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (elif, deniz) = (TestHome::new(), TestHome::new());
+    login(&elif, &server, "elif");
+    login(&deniz, &server, "deniz");
+    ok(&elif, &["team", "create", "Atlas"]);
+    ok(&elif, &["team", "create", "Ödeme"]);
+
+    let invite = json(&elif, &["team", "invite", "--open", "--json"]);
+    let id = invite["id"].as_str().unwrap();
+    let said = ok(&elif, &["team", "uninvite", id]);
+    assert!(said.contains("Ödeme"), "{said}");
+
+    let atlas = ["--team", "Atlas"];
+    let invite = json(
+        &elif,
+        &[&["team", "invite", "@deniz", "--json"][..], &atlas].concat(),
+    );
+    ok(&deniz, &["team", "join", invite["code"].as_str().unwrap()]);
+    for change in [
+        &["team", "role", "@deniz", "admin"][..],
+        &["team", "remove", "@deniz", "--yes"],
+    ] {
+        let said = ok(&elif, &[change, &atlas].concat());
+        assert!(said.contains("Atlas"), "{said}");
+    }
+    let said = ok(&elif, &["team", "rename", "Ödeme ekibi"]);
+    assert!(said.contains("Ödeme is now called Ödeme ekibi"), "{said}");
 }
 
 /// A relay from before teams: its unknown `/api/…` routes answer 404 `not_found`.

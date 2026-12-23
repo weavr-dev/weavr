@@ -1612,8 +1612,10 @@ impl App {
             Action::UseTeam(id) => effects.push(Effect::ChangeTeam(Change::Use(id))),
             Action::AskTeamName => self.ask_text("team", Purpose::TeamName, ""),
             Action::AskJoinCode => self.ask_text("join", Purpose::JoinCode, ""),
-            Action::AskInvite => self.ask_text("invite", Purpose::InviteLogin, "@"),
-            Action::OpenInvite => effects.push(Effect::ChangeTeam(Change::Invite(None))),
+            Action::AskInvite(team) => self.ask_text("invite", Purpose::InviteLogin(team), "@"),
+            Action::OpenInvite(team) => {
+                effects.push(Effect::ChangeTeam(Change::Invite { team, login: None }));
+            }
             Action::SetTheme(id) => {
                 self.shown_theme = None;
                 self.settings.theme = Some(id.to_owned());
@@ -1724,7 +1726,7 @@ impl App {
             Purpose::Server
             | Purpose::TeamName
             | Purpose::JoinCode
-            | Purpose::InviteLogin
+            | Purpose::InviteLogin(_)
             | Purpose::OwnAnswer(_)
             | Purpose::Ask(_)
                 if text.trim_start_matches('@').is_empty() =>
@@ -1749,8 +1751,9 @@ impl App {
             Purpose::Ask(share) => self.send_question(*share, text, effects),
             Purpose::TeamName => return self.change_team(Change::Create(text), effects),
             Purpose::JoinCode => return self.change_team(Change::Join(text), effects),
-            Purpose::InviteLogin => {
-                return self.change_team(Change::Invite(Some(text)), effects);
+            Purpose::InviteLogin(team) => {
+                let login = Some(text);
+                return self.change_team(Change::Invite { team, login }, effects);
             }
         }
         self.overlay = None;

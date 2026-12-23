@@ -309,6 +309,112 @@ async fn a_wide_grant_says_what_it_means_and_the_narrower_one_said_last_holds() 
     );
 }
 
+/// Two terminals have the name: neither is taken for the other, and what still reaches one is
+/// said once it is clear which one is meant.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_several_terminals_have_takes_nothing_back() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+    let (one, two) = (
+        deniz.start_shell("api", None),
+        deniz.start_shell("api", None),
+    );
+    let share = |who: &str, what: &[&str]| {
+        ok(
+            &deniz,
+            &[&["grant", who, "--ask", "--yes"][..], what].concat(),
+        );
+    };
+    let sessions = deniz.sessions_json();
+    let work = sessions[0]["workspace"].as_str().unwrap();
+    share("@elif", &[&one]);
+    share("@elif", &[&two]);
+    share("everyone", &["--workspace", work]);
+
+    for command in [
+        &["revoke", "@elif", "api"][..],
+        &["revoke", "@elif", "api", "--capability", "ask"],
+    ] {
+        let out = weavr(&deniz, command);
+        let said = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{said}{}", text(&out.stdout));
+        assert!(said.contains(&one) && said.contains(&two), "{said}");
+        assert!(said.contains("Nothing was taken back"), "{said}");
+    }
+    let out = weavr(&deniz, &["revoke", "--all", "api"]);
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains(&one) && said.contains(&two), "{said}");
+    let got = received(&elif);
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got.iter().all(|g| g["capabilities"][2] == "ask"));
+
+    let left = || {
+        let got = received(&elif);
+        let ids = got.iter().filter_map(|g| g["session_id"].as_str());
+        ids.map(str::to_owned).collect::<Vec<_>>()
+    };
+    ok(&deniz, &["revoke", "@elif", &one]);
+    assert_eq!(left(), std::slice::from_ref(&two));
+    // Only one of them is shared now, so the name says which.
+    let said = ok(&deniz, &["revoke", "@elif", "api"]);
+    assert!(left().is_empty());
+    assert!(said.contains("weavr revoke everyone --workspace"), "{said}");
+
+    // What everyone on the team was given on the same terminal reaches her as well.
+    share("everyone", &[&two]);
+    share("@elif", &[&two]);
+    let said = ok(&deniz, &["revoke", "@elif", &two]);
+    assert!(
+        said.contains(&format!("weavr revoke everyone {two}")),
+        "{said}"
+    );
+    assert_eq!(left(), [two]);
+}
+
+/// Which team a grant is made in is said before it is saved, and never chosen between two.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_names_its_team_where_there_are_several() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+    let grant = ["grant", "@elif", "frontend", "--ask"];
+    ok(&deniz, &["team", "create", "Atlas"]);
+
+    // The active team is not the one with Elif in it.
+    let out = weavr(&deniz, &grant);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).contains("Team: Ödeme"),
+        "{}",
+        text(&out.stdout)
+    );
+    let said = ok(&deniz, &[&grant[..], &["--yes"]].concat());
+    assert!(said.contains("Team: Ödeme"), "{said}");
+    assert_eq!(received(&elif)[0]["team"], "Ödeme");
+    ok(&deniz, &["revoke", "@elif", "frontend"]);
+
+    let invite = json(&deniz, &["team", "invite", "@elif", "--json"]);
+    ok(&elif, &["team", "join", invite["code"].as_str().unwrap()]);
+    for more in [&[][..], &["--yes"]] {
+        let out = weavr(&deniz, &[&grant[..], more].concat());
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+        let said = text(&out.stderr);
+        assert!(said.contains("--team"), "{said}");
+        assert!(out.stdout.is_empty(), "refused before the preview");
+    }
+    assert!(received(&elif).is_empty());
+    let said = ok(
+        &deniz,
+        &[&grant[..], &["--team", "Atlas", "--yes"]].concat(),
+    );
+    assert!(said.contains("Team: Atlas"), "{said}");
+    assert_eq!(received(&elif)[0]["team"], "Atlas");
+}
+
 /// The names of what is shared with Elif, as her interface lists them.
 fn seen(elif: &TestHome) -> Vec<String> {
     let list = json(elif, &["team", "sessions", "--json"]);

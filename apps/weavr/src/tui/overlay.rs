@@ -22,7 +22,7 @@ use super::questions::Decision;
 use super::sharing::Choice;
 use super::theme::Theme;
 use crate::ipc::ShareWhat;
-use crate::team::TeamShare;
+use crate::team::{ShownTeam, TeamShare};
 
 /// Widest a centred window gets, border included.
 const MAX_WIDTH: u16 = 72;
@@ -181,8 +181,8 @@ pub enum Action {
     UseTeam(String),
     AskTeamName,
     AskJoinCode,
-    AskInvite,
-    OpenInvite,
+    AskInvite(ShownTeam),
+    OpenInvite(ShownTeam),
     SetTheme(&'static str),
     SetLanguage(&'static str),
     ToggleSound,
@@ -280,7 +280,7 @@ pub enum Purpose {
     Server,
     TeamName,
     JoinCode,
-    InviteLogin,
+    InviteLogin(ShownTeam),
     OwnAnswer(String),
     Ask(Box<TeamShare>),
 }

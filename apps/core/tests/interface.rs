@@ -99,6 +99,56 @@ async fn two_people_meet_in_a_team_through_the_interface() {
     steps.await.unwrap();
 }
 
+/// The active team was changed elsewhere while the window was open: a link is still for the
+/// team it shows, and for no other once that one is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_is_for_the_team_the_window_showed() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let elif = TestHome::new();
+        login(&elif, &server, "elif");
+        ok(&elif, &["team", "create", "Atlas"]);
+        ok(&elif, &["team", "create", "Deneme"]);
+        let work = elif.path().join("is");
+        std::fs::create_dir_all(&work).unwrap();
+        let view = run_in_terminal(&elif, &work, &[], &[]);
+        let shows = |text: &str| {
+            let there = || view.screen_text().contains(text);
+            let seen = wait_until(Duration::from_secs(20), there);
+            assert!(seen, "no {text:?} in:\n{}", view.screen_text());
+        };
+        let invites = |team: &str| {
+            let list = json(&elif, &["team", "invites", "--team", team, "--json"]);
+            list.as_array().unwrap().len()
+        };
+        shows("1 running");
+        view.write_input(b"\x02t").unwrap();
+        shows("Deneme · members: 1");
+        ok(&elif, &["team", "use", "Atlas"]);
+        click_text(&view, "Make a link anyone can use once");
+        shows("/join/wvi_");
+        assert_eq!((invites("Deneme"), invites("Atlas")), (1, 0));
+        // By now the window shows the other team; the link still says whose it is.
+        shows("Atlas · members: 1");
+        shows("The link below is for Deneme");
+
+        ok(
+            &elif,
+            &["team", "delete", "--team", "Atlas", "--confirm", "Atlas"],
+        );
+        click_text(&view, "Make a link anyone can use once");
+        shows("That team or member was not found");
+        assert_eq!(invites("Deneme"), 1);
+        view.write_input(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        view.write_input(b"\x02d").unwrap();
+        assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    });
+    steps.await.unwrap();
+}
+
 /// Asked in the interface, left, answered meanwhile, opened again: the answer is still there to
 /// be found, and once it was read it is no news anywhere.
 #[tokio::test(flavor = "multi_thread")]

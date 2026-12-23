@@ -11,7 +11,7 @@ use super::theme::Colours;
 use crate::commands::browser_url;
 use crate::ipc::{LinkState, ShareWhat};
 use crate::skill::{self, State};
-use crate::team::Overview;
+use crate::team::{Overview, ShownTeam};
 
 /// Members listed by name in the team window.
 const MEMBERS_SHOWN: usize = 8;
@@ -69,7 +69,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::TakeBack(_)
             | Action::LoadTeam
             | Action::UseTeam(_)
-            | Action::OpenInvite
+            | Action::OpenInvite(_)
             | Action::SetTheme(_)
             | Action::SetLanguage(_)
             | Action::ToggleSound
@@ -474,9 +474,17 @@ impl App {
                 if let Some(link) = &team.invite {
                     items.push(self.item("tui.team.copy_link", Action::Copy(link.clone())));
                 }
-                if let Some(Overview::Team { invites: true, .. }) = &team.overview {
-                    items.push(self.item("tui.team.invite", Action::AskInvite));
-                    items.push(self.item("tui.team.invite_open", Action::OpenInvite));
+                if let Some(Overview::Team {
+                    id,
+                    name,
+                    invites: true,
+                    ..
+                }) = &team.overview
+                {
+                    let (id, name) = (id.clone(), name.clone());
+                    let shown = ShownTeam { id, name };
+                    items.push(self.item("tui.team.invite", Action::AskInvite(shown.clone())));
+                    items.push(self.item("tui.team.invite_open", Action::OpenInvite(shown)));
                 }
                 if let Some(Overview::Team { others, .. } | Overview::Choose { teams: others }) =
                     &team.overview
@@ -513,6 +521,7 @@ mod tests {
 
     use super::*;
     use crate::messages::LANGUAGES;
+    use crate::team::Change;
 
     const AREA: Rect = Rect {
         x: 0,
@@ -596,16 +605,48 @@ mod tests {
             members: vec![("elif".into(), "member".into())],
             others: vec![("t2".into(), "Öteki".into())],
         };
+        let invites = |app: &App| {
+            let asks = |a: &Action| matches!(a, Action::AskInvite(_) | Action::OpenInvite(_));
+            offers(app).iter().filter(|a| asks(a)).count()
+        };
         app.team.overview = Some(team(false));
-        assert!(!offers(&app).contains(&Action::AskInvite));
+        assert_eq!(invites(&app), 0);
         assert!(offers(&app).contains(&Action::UseTeam("t2".into())));
         assert_eq!(app.team_label(), "○ Ödeme");
         app.team.link = Some(LinkState::Connected { since_ms: 0 });
         app.team.overview = Some(team(true));
-        assert!(offers(&app).contains(&Action::AskInvite));
+        assert_eq!(invites(&app), 2);
         assert_eq!(app.team_label(), "● Ödeme");
         app.team.link = Some(LinkState::Removed);
         assert_eq!(offers(&app)[0], Action::Connect, "removed: connect again");
+    }
+
+    /// While a login is typed, another window may change the active team.
+    #[test]
+    fn an_invite_goes_to_the_team_shown_when_it_was_begun() {
+        let mut app = app();
+        app.team.account = Some(("elif".into(), "https://ornek.test".into()));
+        let team = |id: &str, name: &str| Overview::Team {
+            id: id.into(),
+            name: name.into(),
+            invites: true,
+            members: Vec::new(),
+            others: Vec::new(),
+        };
+        app.team.overview = Some(team("t1", "Atlas"));
+        let mut effects = Vec::new();
+        let begin = offers(&app)
+            .into_iter()
+            .find(|a| matches!(a, Action::AskInvite(_)));
+        app.act(begin.unwrap(), AREA, &mut effects);
+        app.team.overview = Some(team("t2", "Deneme"));
+        let team = ShownTeam {
+            id: "t1".into(),
+            name: "Atlas".into(),
+        };
+        let login = Some("@deniz".into());
+        let invite = Effect::ChangeTeam(Change::Invite { team, login });
+        assert!(app.on_keys(b"deniz\r", AREA).contains(&invite));
     }
 
     fn form(app: &App) -> &Form {
