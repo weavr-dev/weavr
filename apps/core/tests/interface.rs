@@ -29,7 +29,7 @@ async fn two_people_meet_in_a_team_through_the_interface() {
             let env = [("WEAVR_CREDENTIAL_FILE", credential.as_str())];
             let view = run_in_terminal(&home, &work, &[], &env);
             assert!(wait_until(Duration::from_secs(20), || {
-                view.screen_text().contains("1 running")
+                view.screen_text().contains("› cmd")
             }));
             view.write_input(b"\x02t").unwrap();
             (home, view)
@@ -123,7 +123,7 @@ async fn a_link_is_for_the_team_the_window_showed() {
             let list = json(&elif, &["team", "invites", "--team", team, "--json"]);
             list.as_array().unwrap().len()
         };
-        shows("1 running");
+        shows("› cmd");
         view.write_input(b"\x02t").unwrap();
         shows("Deneme · members: 1");
         ok(&elif, &["team", "use", "Atlas"]);
@@ -233,7 +233,7 @@ async fn an_answer_that_came_while_the_interface_was_closed_waits_to_be_read() {
         // A window that knows nothing of the question.
         let view = open();
         shows(&view, "✓ @deniz/api");
-        shows(&view, "1 answer to read: Ctrl+B q");
+        shows(&view, "1 answer to read");
         view.write_input(b"\x02q").unwrap();
         shows(&view, "Port 8080");
         assert!(wait_until(Duration::from_secs(10), || !came()));
@@ -287,7 +287,7 @@ fn agents_that_ended_with_the_service_go_on_with_one_click() {
         assert!(seen, "never {wanted}:\n{}", view.screen_text());
     };
     let view = run_in_terminal(&home, &work, &[], &env);
-    see(&view, "1 running");
+    see(&view, "› cmd");
     // In the shell that opened with the workspace; with its folder, or the tool of whoever runs
     // this test would start.
     let typed = format!("\"{}\"\r", bin.join("claude.exe").display());
@@ -295,12 +295,13 @@ fn agents_that_ended_with_the_service_go_on_with_one_click() {
     see(&view, "fix lint errors");
     view.write_input(b"typed\r").unwrap();
     see(&view, "LIVE ANSWER: typed");
-    for (count, said) in [("2 running", "first"), ("3 running", "second")] {
+    for (count, said) in [(2, "first"), (3, "second")] {
         click_text(&view, "[+ New]");
         see(&view, "New terminal");
-        see(&view, "2  Claude Code");
+        see(&view, "    Claude Code  ");
         view.write_input(b"2").unwrap();
-        see(&view, count);
+        let there = || home.sessions_json().len() == count;
+        assert!(wait_until(Duration::from_secs(20), there));
         see(&view, "fix lint errors");
         view.write_input(format!("{said}\r").as_bytes()).unwrap();
         see(&view, &format!("LIVE ANSWER: {said}"));
@@ -314,7 +315,7 @@ fn agents_that_ended_with_the_service_go_on_with_one_click() {
 
     let view = run_in_terminal(&home, &work, &[], &env);
     see(&view, "3 agents were open here.");
-    see(&view, "[Continue] Enter");
+    see(&view, "[Continue]");
     assert!(started("--resume").is_empty(), "nothing starts by itself");
     assert!(home.sessions_json().is_empty());
     click_text(&view, "[Continue all]");

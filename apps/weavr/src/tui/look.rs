@@ -196,8 +196,8 @@ fn the_catalogs_name_keys_only_where_they_teach_them() {
         about.iter().any(|start| id.starts_with(start))
     };
     let files = [
-        include_str!("../../messages/en.json"),
-        include_str!("../../messages/tr.json"),
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/messages/en.json")),
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/messages/tr.json")),
     ];
     assert_eq!(files.len(), LANGUAGES.len());
     for file in files {

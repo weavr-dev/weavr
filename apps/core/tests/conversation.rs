@@ -838,7 +838,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
                 view.screen_text()
             );
         };
-        until("2 frontend", true);
+        until("│frontend", true);
         let id = ask(&p, "[stages] Form hazır mı?");
         until("Question from @elif", true);
         until("Form hazır mı?", true);
@@ -864,7 +864,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         view.write_input(b"\x1b").unwrap();
         until("This answer was sent:", false);
 
-        click_text(&view, "2 frontend");
+        click_text(&view, "│frontend");
         until("frontend ●", true);
         let (col, row) = find(&view.screen_text(), "frontend ●").unwrap();
         view.write_input(&right_click_at(col, row)).unwrap();

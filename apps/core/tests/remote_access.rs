@@ -400,13 +400,13 @@ async fn an_open_interface_rings_once_when_a_browser_comes() {
         let seen = wait_until(SOON, || view.screen_text().contains(text));
         assert!(seen, "{text}:\n{}", view.screen_text());
     };
-    shows("1 running");
+    shows("› cmd");
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(bells(&mut output, &mut seen), 0);
     for number in 1..=2 {
         let mut page = browser(&mut relay, &mut link, number).await;
         page.until("state").await;
-        shows("● Browser connected");
+        shows("● REC");
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(bells(&mut output, &mut seen), 1, "connection {number}");
         drop(page);
@@ -447,12 +447,15 @@ async fn ac_10_the_open_interface_shows_the_browser_and_its_key_cuts() {
         let seen = wait_until(SOON, || view.screen_text().contains(text));
         assert!(seen, "{text}:\n{}", view.screen_text());
     };
-    shows("1 running");
+    shows("› cmd");
     // It says so once a second.
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let mut page = browser(&mut relay, &mut link, 1).await;
     assert_eq!(page.next().await["type"], "welcome");
-    shows("● Browser connected  Chrome");
+    shows("● REC");
+    screen::click_text(&view, "● REC");
+    shows("Chrome");
+    view.write_input(b"\x1b").unwrap();
     let session = home.sessions_json()[0]["id"].as_str().unwrap().to_owned();
     page.types(&session).await;
     page.ask(json!({"type": "resize", "view": 1, "cols": 45, "rows": 20}))
