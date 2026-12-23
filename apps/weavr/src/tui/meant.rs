@@ -70,6 +70,8 @@ pub struct Meant {
     /// The last press that changed the window: when, where and on what.
     pressed: Option<(Instant, (u16, u16), String)>,
     entered: Option<Entered>,
+    /// The window is a field that came back by itself, from behind the sign's menu.
+    came_back: bool,
     now: Option<Instant>,
 }
 
@@ -313,6 +315,16 @@ impl App {
         spots.any(|s| contains(s.place, col, row)) && !harm()
     }
 
+    /// The window went by itself and there is a field again that was behind it.
+    pub(super) fn field_came_back(&mut self) {
+        self.meant.came_back = true;
+    }
+
+    /// A press that is always meant: it is on what nothing covers.
+    pub(super) fn press_on_top(&mut self, area: Rect, at: (u16, u16)) {
+        self.meant.hit = self.part_at(area, at);
+    }
+
     /// Whether a press does anything; asked before each.
     pub(super) fn press_is_meant(&mut self, area: Rect, at: (u16, u16)) -> bool {
         let Some(now) = self.meant.now else {
@@ -353,6 +365,7 @@ impl App {
         if old.window != self.meant.seen.window {
             // Whoever went on to another one is not surprised by it.
             self.meant.turned = None;
+            self.meant.came_back = false;
         }
         if let (Some(at), Some(now)) = (press, self.meant.now) {
             let hit = std::mem::take(&mut self.meant.hit);
@@ -373,7 +386,10 @@ impl App {
         }
         let same = |same: &Seen| same.keys.contains(&(key, format!("{outcome:?}")));
         let turned = self.just_turned();
-        if open.chooses(key) && turned.is_some_and(|t| harm || !same(t)) {
+        // These keys were for the menu that was there a moment ago. What is typed goes on.
+        let came = self.meant.came_back && turned.is_some();
+        let ends = came && matches!(key, Key::Enter | Key::Esc);
+        if ends || open.chooses(key) && turned.is_some_and(|t| harm || !same(t)) {
             if let (Key::Enter, Some(at)) = (key, self.meant.now) {
                 let (home, dropped) = (String::new(), true);
                 self.meant.entered = Some(Entered { at, home, dropped });

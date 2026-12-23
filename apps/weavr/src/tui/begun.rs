@@ -224,8 +224,8 @@ mod tests {
     use super::super::watch::Sample;
 
     const AREA: Rect = Rect::new(0, 0, 100, 30);
-    const GONE: &str = "Pane closed: click or Ctrl+B ←→";
-    const NOTHING: &str = "Nothing started: click or Ctrl+B ←→";
+    const GONE: &str = "Pane closed: click where you want to go on";
+    const NOTHING: &str = "Nothing started: click where you want to go on";
 
     fn sid(c: char) -> SessionId {
         SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()

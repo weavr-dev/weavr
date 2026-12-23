@@ -72,7 +72,7 @@ cd my-project
 weavr                 # opens the project with a terminal in it
 ```
 
-Everything works with the mouse. `F1` opens a list in which you find every command, terminal and setting by typing a word of it; `Ctrl+B`, then `?`, shows the keys. Start your agent in the terminal as you always do.
+Everything works with the mouse. `≡ Weavr` at the top left, or `F1`, opens a list in which you find every command, terminal and setting by typing a word of it; `Ctrl+B`, then `?`, shows the keys. Start your agent in the terminal as you always do.
 
 | I want to… | Command |
 | --- | --- |

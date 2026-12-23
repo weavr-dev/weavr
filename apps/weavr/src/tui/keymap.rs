@@ -264,12 +264,6 @@ pub fn command_for(bytes: &[u8]) -> Option<TuiCommand> {
     found.map(|c| c.id)
 }
 
-/// How to press `command`: `Ctrl+B x`.
-pub fn shortcut(command: TuiCommand) -> Option<String> {
-    let found = COMMANDS.iter().find(|c| c.id == command)?;
-    Some(format!("Ctrl+B {}", found.key))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;

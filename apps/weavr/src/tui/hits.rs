@@ -19,11 +19,6 @@ pub struct Labels {
     pub all_workspaces: String,
     pub weavr: String,
     pub commands: String,
-    pub help: String,
-    pub quit: String,
-    /// Before the hints of the status bar, and the same in little room.
-    pub then: String,
-    pub then_short: String,
     pub menu: String,
     pub close: String,
     pub settings: String,
@@ -40,11 +35,7 @@ impl Labels {
             all_workspaces: m.get("tui.all_workspaces"),
             weavr: m.get("tui.button.weavr"),
             commands: m.get("tui.button.commands"),
-            help: m.get("tui.button.help"),
-            quit: m.get("tui.button.quit"),
             menu: m.get("tui.button.menu"),
-            then: m.get("tui.status.then"),
-            then_short: m.get("tui.status.then_short"),
             close: m.get("tui.button.close"),
             settings: m.get("tui.button.settings"),
             team_shares: m.get("tui.shares"),
@@ -67,8 +58,6 @@ pub enum Target {
     NewTab,
     /// The command list.
     Commands,
-    Help,
-    Quit,
     /// Everything a right click on the pane offers, for a left click.
     PaneMenu(PaneId),
     ClosePane(PaneId),
@@ -87,7 +76,7 @@ pub enum Target {
     Work(usize, usize),
     /// The row that says how many terminals of the open workspace are not shown.
     MoreTerminals,
-    /// A hint of an open window that stands for this key.
+    /// A button of the search that stands for this key.
     Press(Key),
     /// What the status bar says, as the command that leads there.
     Do(TuiCommand),
@@ -121,11 +110,6 @@ pub fn clip(text: &str, limit: u16) -> String {
         out.push('…');
     }
     out
-}
-
-/// The buttons in the status bar, the last row of `area`, when nothing special goes on.
-pub fn status_button_rects(area: Rect, labels: &Labels) -> Vec<(Rect, Target)> {
-    buttons_of(super::frame::hints(area, labels, true))
 }
 
 pub(super) fn buttons_of(hints: Vec<super::frame::Hint>) -> Vec<(Rect, Target)> {

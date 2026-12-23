@@ -19,7 +19,8 @@ pub mod keys;
 pub mod keysheet;
 pub mod launch;
 pub mod links;
-pub(crate) mod marker;
+#[cfg(test)]
+mod look;
 mod meant;
 pub mod names;
 pub mod overlay;

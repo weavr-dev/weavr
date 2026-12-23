@@ -20,7 +20,7 @@ use super::find::HISTORY_LINES;
 use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
-use super::keysheet::{HelpAt, add_keys};
+use super::keysheet::HelpAt;
 use super::launch::{What, Where};
 use super::meant::Meant;
 use super::overlay::Page;
@@ -29,7 +29,7 @@ use super::panels::TeamState;
 use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::sharing::ShareForm;
-use super::shown::{Alone, NAMES_FROM, Shown};
+use super::shown::{Alone, LEAST_ROWS, NAMES_FROM, SHORT_TAB, Shown};
 use super::theme::{self, AUTO, Colours, Theme};
 use super::toasts::{Opens, Toasts};
 use super::tree::{Elsewhere, sidebar_width};
@@ -689,6 +689,7 @@ impl App {
         self.drag = None;
         self.clicks = None;
         self.overlay = None;
+        self.keep_fields(|_| false);
         let known = std::mem::take(&mut self.workspaces);
         self.set_workspaces(known);
     }
@@ -697,10 +698,12 @@ impl App {
     /// stays open, or the rest of it would be typed into a terminal; a menu is about the old tabs.
     pub(super) fn follow(&mut self, layout: Layout) {
         let page = self.page().is_some();
-        let open = self.overlay.take().filter(|open| match open {
+        let stays = |open: &Overlay| match open {
             Overlay::Input(input) => !matches!(input.purpose, Purpose::TabName(_)),
             _ => page,
-        });
+        };
+        let open = self.overlay.take().filter(stays);
+        self.keep_fields(stays);
         self.stay_in(layout);
         self.overlay = open;
     }
@@ -935,6 +938,12 @@ impl App {
 
     /// Keyboard input (bytes and prefix commands), already split from mouse reports.
     fn on_typed(&mut self, inputs: &[KeyInput], area: Rect) -> Vec<Effect> {
+        let effects = self.on_meant_keys(inputs, area);
+        self.field_again();
+        effects
+    }
+
+    fn on_meant_keys(&mut self, inputs: &[KeyInput], area: Rect) -> Vec<Effect> {
         self.selection = None;
         self.notice = None;
         // Whatever is open: this one always works (WR-UI-10).
@@ -1211,7 +1220,6 @@ impl App {
         if let Some(id) = &session {
             items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
-        add_keys(&mut items, self.focused_pane() == Some(pane));
         let named = |id| Some(self.full_name(id, self.alias_of(id)?));
         let title = self.session_in(pane).and_then(named);
         App::menu(at, title.unwrap_or_default(), items)
@@ -1271,7 +1279,6 @@ impl App {
             self.item("tui.menu.close_tab", Action::CloseTab(index))
                 .apart(),
         );
-        add_keys(&mut items, index == self.layout.active_tab);
         if !self.running_in_tab(index).is_empty() {
             items.push(self.item("tui.menu.terminate_tab", Action::AskTerminateTab(index)));
         }
@@ -1352,7 +1359,6 @@ impl App {
             let forget = Action::ForgetWorkspace(path);
             items.push(self.item("tui.menu.forget_workspace", forget).apart());
         }
-        add_keys(&mut items, false);
         Some(App::menu(at, self.workspace_name(index), items))
     }
 
@@ -1380,7 +1386,6 @@ impl App {
             })
             .collect();
         items.push(self.item("tui.menu.new_workspace", Action::NewWorkspace));
-        add_keys(&mut items, false);
         Overlay::Panel(Panel {
             title: self.labels.workspaces.clone(),
             items,
@@ -1410,7 +1415,7 @@ impl App {
 
     /// Says in the open text field why its value was not accepted.
     pub fn input_error(&mut self, text: String) {
-        if let Some(Overlay::Input(input)) = &mut self.overlay {
+        if let Some(input) = self.fields().next() {
             input.error = Some(text);
         }
     }
@@ -1418,8 +1423,8 @@ impl App {
     /// Lists the folders offered for a new workspace, if its field is still open.
     pub fn projects_found(&mut self, mut list: Vec<PathBuf>, home: Option<PathBuf>) {
         list.retain(|path| !self.is_open(path));
-        if let Some(Overlay::Input(input)) = &mut self.overlay {
-            input.projects_found(list, home);
+        for input in self.fields() {
+            input.projects_found(list.clone(), home.clone());
         }
     }
 
@@ -1432,16 +1437,15 @@ impl App {
     }
 
     pub fn folder_seen(&mut self, inside: Inside) {
-        if let Some(Overlay::Input(input)) = &mut self.overlay {
-            input.folder_seen(inside);
+        for input in self.fields() {
+            input.folder_seen(inside.clone());
         }
     }
 
     /// Puts what Tab made of `typed` in the folder field, unless it changed meanwhile.
     pub fn folder_completed(&mut self, typed: &str, done: Completion) {
-        if let Some(Overlay::Input(input)) = &mut self.overlay
-            && input.value() == typed
-        {
+        let mut fields = self.fields();
+        if let Some(input) = fields.find(|input| input.value() == typed) {
             input.completed(done);
         }
     }
@@ -1850,17 +1854,19 @@ impl App {
 
     /// The label of tab `index` as the tab row shows it, with room for its agent's sign.
     pub(super) fn tab_text(&self, index: usize, cols: u16) -> String {
-        if cols < NAMES_FROM {
-            return (index + 1).to_string();
-        }
+        let limit = match cols < NAMES_FROM {
+            true => SHORT_TAB,
+            false => hits::TAB_WIDTH,
+        };
         let label = self.tab_label(index);
         match self.tab_sign(index) {
-            Some((sign, _)) => format!("{} {sign}", hits::clip(&label, hits::TAB_WIDTH - 2)),
-            None => label,
+            Some((sign, _)) => format!("{} {sign}", hits::clip(&label, limit - 2)),
+            None => hits::clip(&label, limit),
         }
     }
 
-    /// The text of tab `index`: its number and its name, or else the session it shows (F-10).
+    /// The text of tab `index`: its name, or else the session it shows (F-10). Only a tab that has
+    /// neither is called by its number.
     pub fn tab_label(&self, index: usize) -> String {
         let Some(tab) = self.layout.tabs.get(index) else {
             return String::new();
@@ -1871,11 +1877,8 @@ impl App {
         let name = focused
             .or_else(|| shown.first().copied())
             .and_then(|id| self.name_of(id));
-        let number = index + 1;
-        match tab.title.as_deref().or(name) {
-            Some(name) => format!("{number} {name}"),
-            None => number.to_string(),
-        }
+        let name = tab.title.as_deref().or(name).map(str::to_owned);
+        name.unwrap_or_else(|| (index + 1).to_string())
     }
 
     /// Running sessions of this view that no pane shows (for example after `[x]`), by name.
@@ -2016,7 +2019,7 @@ impl App {
 
     /// Where the panes are now.
     pub fn panes(&self, area: Rect) -> Rect {
-        let panes = panes_area(self.above_marker(area), !self.lost.is_empty());
+        let panes = panes_area(area, !self.lost.is_empty());
         match self.settings.no_column {
             true => Rect::new(area.x, panes.y, area.width, panes.height),
             false => panes,
@@ -2029,7 +2032,6 @@ impl App {
         let panes = self.panes(area);
         (panes.x > area.x).then(|| Rect {
             width: sidebar_width(area.width),
-            height: self.above_marker(area).height,
             ..area
         })
     }
@@ -2066,7 +2068,13 @@ impl App {
         let bar = self.status_bar(area);
         let mut targets = hits::buttons_of(bar.right);
         // On a single line the bar and the left column share a row.
-        targets.extend(bar.said.into_iter().filter(|_| area.height > 1));
+        if area.height > 1 {
+            targets.extend(bar.said);
+            targets.extend(hits::buttons_of(bar.fixed));
+        }
+        if self.is_bare(area) {
+            return targets;
+        }
         if let Some(column) = self.sidebar_area(area) {
             let width = hits::width(&self.labels.weavr).min(column.width);
             let button = Rect::new(column.x, column.y, width, 1);
@@ -2153,13 +2161,20 @@ impl App {
     ) -> Vec<Effect> {
         self.event_time = now;
         let mut effects = Vec::new();
-        if event.kind == MouseKind::Press(MouseButton::Left)
-            && self.click_marker(area, (event.col, event.row), &mut effects)
-        {
+        // Nothing but the sign is drawn there: no press can be meant for anything.
+        if area.height < LEAST_ROWS {
             return effects;
         }
         self.input_at(area, now);
         let press = matches!(event.kind, MouseKind::Press(_)).then_some((event.col, event.row));
+        if event.kind == MouseKind::Press(MouseButton::Left) {
+            let at = (event.col, event.row);
+            self.press_on_top(area, at);
+            if self.click_sign(area, at, &mut effects) {
+                self.input_done(area, press);
+                return effects;
+            }
+        }
         if press.is_some_and(|at| !self.press_is_meant(area, at)) {
             return effects;
         }
@@ -2167,6 +2182,7 @@ impl App {
             self.line_is_left();
         }
         let effects = self.on_meant_mouse(event, area);
+        self.field_again();
         self.input_done(area, press);
         effects
     }
@@ -2298,7 +2314,7 @@ impl App {
         }
         let Some(Shown { pane, inner, .. }) = self.pane_at(area, col, row) else {
             if button == MouseButton::Left && self.layout.active().is_none() {
-                self.press_on_empty(self.panes(area), None, (col, row), effects);
+                self.press_on_empty(self.panes(area), None, (col, row), area, effects);
             }
             return;
         };
@@ -2308,7 +2324,7 @@ impl App {
         let Some(session) = self.session_in(pane).cloned() else {
             // An empty pane (for example after a restart) offers what to start.
             if button == MouseButton::Left {
-                self.press_on_empty(inner, Some(pane), (col, row), effects);
+                self.press_on_empty(inner, Some(pane), (col, row), area, effects);
             }
             return;
         };
@@ -2457,7 +2473,7 @@ impl App {
                 self.offer_links(area, at);
                 return;
             }
-            // Only while a window is open, and then `on_mouse_at` has it.
+            // The search's own buttons: `on_mouse_at` has them.
             Target::Press(_) => return,
             Target::Updates => {
                 self.open_updates(effects);
@@ -2475,8 +2491,6 @@ impl App {
             Target::Do(command) => (None, command),
             Target::NewTab => (None, TuiCommand::NewTerminal),
             Target::Commands => (None, TuiCommand::Commands),
-            Target::Help => (None, TuiCommand::Help),
-            Target::Quit => (None, TuiCommand::Detach),
             Target::ClosePane(pane) => pane_command(pane, TuiCommand::ClosePane),
         };
         if let Some(pane) = pane {
@@ -2789,42 +2803,6 @@ mod tests {
     }
 
     #[test]
-    fn the_hints_in_the_last_row_do_what_they_say() {
-        let hint = |app: &App, key| {
-            let bar = app.status_bar(AREA).right;
-            let found = bar.iter().find(|(.., t)| *t == Some(Target::Press(key)));
-            let rect = found.unwrap_or_else(|| panic!("no {key:?}")).0;
-            (rect.x + rect.width - 1, rect.y)
-        };
-        let press_hint = |app: &mut App, key| {
-            let (x, y) = hint(app, key);
-            app.a_while_later(AREA);
-            app.on_mouse(press(x, y), AREA)
-        };
-        let renaming = || {
-            let mut app = app_with_one_session();
-            app.on_keys(b"\x02r", AREA);
-            app.on_keys(b"\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7fpayments", AREA);
-            app
-        };
-        let mut app = renaming();
-        let effects = press_hint(&mut app, overlay::Key::Enter);
-        let named =
-            |e: &Effect| matches!(e, Effect::RenameSession { alias, .. } if alias == "payments");
-        assert!(effects.iter().any(named), "{effects:?}");
-        let mut app = renaming();
-        assert_eq!(press_hint(&mut app, overlay::Key::Esc), []);
-        assert!(app.overlay.is_none(), "Esc closes it");
-        // In a list, and in the help.
-        app.on_keys(b"\x02w", AREA);
-        press_hint(&mut app, overlay::Key::Esc);
-        assert!(app.overlay.is_none());
-        app.on_keys(b"\x02?", AREA);
-        press_hint(&mut app, overlay::Key::Char(' '));
-        assert!(!app.help && matches!(app.overlay, Some(Overlay::Palette(_))));
-    }
-
-    #[test]
     fn the_menu_of_an_ended_terminal_does_not_say_that_it_runs() {
         let mut app = app_with_one_session();
         let text = |app: &App| {
@@ -2887,7 +2865,7 @@ mod tests {
 
     // --- mouse (session-3) ---
 
-    use super::super::hits::{Target, pane_buttons, status_button_rects};
+    use super::super::hits::{Target, pane_buttons};
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
 
     fn ev(kind: MouseKind, col: u16, row: u16) -> MouseEvent {
@@ -3024,18 +3002,16 @@ mod tests {
     }
 
     #[test]
-    fn status_buttons_open_help_and_leave() {
-        let (mut app, _, _) = split_app();
-        let buttons = status_button_rects(AREA, &app.labels);
-        let help = buttons.iter().find(|(_, t)| *t == Target::Help).unwrap().0;
-        let quit = buttons.iter().find(|(_, t)| *t == Target::Quit).unwrap().0;
-        click(&mut app, help.x, help.y);
-        assert!(app.help);
-        click(&mut app, 50, 11);
-        assert!(app.help, "a click on it does nothing");
-        click(&mut app, 2, 11);
-        assert!(!app.help, "a click beside it closes it");
-        assert_eq!(click(&mut app, quit.x, quit.y), vec![Effect::Quit]);
+    fn the_buttons_of_the_last_row_open_the_settings_and_the_team() {
+        for (target, page) in [
+            (Target::Settings, Page::Settings),
+            (Target::Team, Page::Team),
+        ] {
+            let (mut app, _, _) = split_app();
+            assert_eq!(place(&app, target).y, AREA.bottom() - 1);
+            click_on(&mut app, target);
+            assert_eq!(app.page().map(|p| p.0), Some(page));
+        }
     }
 
     #[test]
@@ -3194,12 +3170,12 @@ mod tests {
     }
 
     #[test]
-    fn tab_label_is_its_number_and_the_focused_session() {
+    fn a_tab_is_called_after_the_focused_session() {
         let (app, _, _) = split_app();
-        assert_eq!(app.tab_label(0), "1 api");
+        assert_eq!(app.tab_label(0), "api");
         let (mut app, left, _) = split_app();
         app.layout.tabs[0].focus = left;
-        assert_eq!(app.tab_label(0), "1 api");
+        assert_eq!(app.tab_label(0), "api");
     }
 
     #[test]
@@ -3314,7 +3290,7 @@ mod tests {
         let panel = menu(app);
         let index = panel.items.iter().position(|i| i.action == *action);
         let index = index.unwrap_or_else(|| panic!("no {action:?} in {panel:?}"));
-        let rects = panel.rects(AREA);
+        let rects = panel.rects(app.window_area(AREA));
         let (col, row) = center(rects.items[index].0);
         app.a_while_later(AREA);
         click(app, col, row)
@@ -3462,7 +3438,7 @@ mod tests {
             app.on_keys("ön yüz\r".as_bytes(), AREA),
             vec![Effect::SaveLayout, renamed('a', "ön-yüz")]
         );
-        assert_eq!(app.tab_label(0), "1 ön yüz");
+        assert_eq!(app.tab_label(0), "ön yüz");
         open(&mut app);
         assert_eq!(
             choose(&mut app, &Action::CloseTab(0)),
@@ -3492,7 +3468,7 @@ mod tests {
             rename_tab(&mut app, "ön yüz @web/1"),
             vec![Effect::SaveLayout, renamed('a', "ön-yüz-web-1")]
         );
-        assert_eq!(app.tab_label(0), "1 ön yüz @web/1");
+        assert_eq!(app.tab_label(0), "ön yüz @web/1");
         // Nothing of it can be a name: the tab has it, the terminal keeps its own.
         app.layout.tabs[0].title = None;
         assert_eq!(rename_tab(&mut app, "@ /"), vec![Effect::SaveLayout]);
@@ -3723,7 +3699,7 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         let overlay = app.overlay.as_ref().unwrap();
         terminal
-            .draw(|f| overlay.render(f, AREA, &app.theme))
+            .draw(|f| overlay.render(f, app.window_area(AREA), &app.theme))
             .unwrap();
         let cells = terminal.backend().buffer().content();
         cells

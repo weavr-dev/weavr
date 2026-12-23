@@ -609,18 +609,7 @@ impl App {
             }
             x += w + 1;
         }
-        let keyboard = texts.get("tui.question.keyboard");
-        let end = buttons_row.right();
         let mut rows: Vec<(Rect, String)> = Vec::new();
-        // Beside the buttons, or in the frame below them.
-        let (hint, line) = match x + width(&keyboard) <= end {
-            true => (keyboard, buttons_row.y),
-            false => (format!(" {keyboard} "), outer.bottom() - 1),
-        };
-        if width(&hint) <= inner_width {
-            let place = Rect::new(end - width(&hint), line, width(&hint), 1);
-            rows.push((place, hint));
-        }
         let mut title = texts.fmt("tui.question.title", &[("login", &q.from)]);
         let list = self.questions.list.iter();
         let mut order: Vec<&Question> = list.filter(|q| q.for_the_card()).collect();
@@ -1149,7 +1138,6 @@ mod tests {
                     "Time  23 h left to answer",
                     "its answer goes to @elif",
                     "[Yes]",
-                    "keyboard: Ctrl+B q",
                 ],
             ),
             (
@@ -1160,7 +1148,6 @@ mod tests {
                     "Süre    yanıt için 23 saat var",
                     "yanıtı @elif kişisine",
                     "[Evet]",
-                    "klavye: Ctrl+B q",
                 ],
             ),
         ] {
