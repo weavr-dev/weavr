@@ -1,0 +1,165 @@
+//! One file for each AI tool that can be asked: everything Weavr knows about that tool beyond
+//! its name ([`Provider`]) and how its screen looks (`templates/<id>.json`).
+//!
+//! A new tool is a value of [`Provider`], a file here with its [`Tool`], and a line in [`of`];
+//! the compiler names what is missing. A tool that is only followed on its screen needs none of
+//! this: a template is enough.
+
+mod antigravity;
+pub(crate) mod claude;
+mod codex;
+pub(crate) mod opencode;
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde_json::Value;
+
+use crate::ask::{Answer, AskError, Question, prompt};
+use crate::record::Event;
+use crate::{Child, Feature, Provider, Stage, Support};
+
+/// The run of a question, once the tool has said how: in which conversation and with which
+/// arguments.
+pub(crate) type Run<'a> =
+    Box<dyn FnOnce(&Question<'_>, Vec<String>) -> Result<Answer, AskError> + 'a>;
+
+/// What a tool printed for an answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Said {
+    pub text: String,
+    /// The conversation it was said in, when it can still be found there.
+    pub conversation: Option<String>,
+}
+
+/// Why there is no answer in what a tool printed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoAnswer {
+    /// It says itself what went wrong.
+    Error(String),
+    Unreadable,
+}
+
+/// Where a tool keeps what was said in it, and how that is read (ADR-0013).
+pub(crate) enum Keeps {
+    /// Files with one JSON value on each line.
+    Lines {
+        /// All of them, in every folder: the agent may have been started below the session's own.
+        files: fn(&Path) -> Vec<PathBuf>,
+        read: fn(&Value) -> Option<Event>,
+    },
+    /// What was said since the question `id`, which was put to it after `since`. `None` when it
+    /// cannot be read now.
+    Events(fn(&Path, &str, SystemTime) -> Option<Vec<Event>>),
+}
+
+/// What Weavr knows about one tool. What a tool cannot do stays at what is written here.
+pub(crate) trait Tool: Sync {
+    /// Every `Yes` rests on a real test (§3.3).
+    fn support(&self, feature: Feature) -> Support;
+
+    /// The arguments that ask `prompt` read-only.
+    fn args(&self, q: &Question<'_>, prompt: String) -> Vec<String>;
+
+    /// The answer in the lines of JSON it printed.
+    fn answer(&self, printed: &[Value]) -> Result<Said, NoAnswer>;
+
+    /// Whether a question is asked in a copy of the open conversation, where one is known.
+    fn copies(&self) -> bool {
+        false
+    }
+
+    /// What a line of its output says it is doing now.
+    fn stage(&self, _line: &Value) -> Option<Stage> {
+        None
+    }
+
+    /// What its run is given through the environment.
+    fn environment(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
+    /// Whether the installed version is one whose read-only run was tried.
+    fn version_was_tried(&self, _program: &Path) -> bool {
+        true
+    }
+
+    /// Asks `q` with `run`, for a tool that needs something before or after it.
+    fn ask(&self, _program: &Path, q: &Question<'_>, run: Run<'_>) -> Result<Answer, AskError> {
+        run(q, self.args(q, prompt(q)))
+    }
+
+    /// `None` when Weavr cannot read what it keeps.
+    fn keeps(&self) -> Option<Keeps> {
+        None
+    }
+
+    /// The conversations it keeps for each folder, when Weavr can tell them apart.
+    fn conversations(&self) -> Option<&'static dyn Conversations> {
+        None
+    }
+
+    /// Its background work by name, for a tool that writes that down.
+    fn tasks(&self) -> Option<Box<dyn Tasks>> {
+        None
+    }
+}
+
+/// The conversations of a tool that keeps them by folder and says which one it has open.
+pub trait Conversations: Sync {
+    /// The one that the process `pid` has open now.
+    fn open(&self, home: &Path, pid: u32) -> Option<String>;
+
+    /// What the process `pid` says of itself, in a terminal that started at `started_at_ms`.
+    fn open_since(&self, home: &Path, pid: u32, started_at_ms: i64) -> Option<claude::ClaudeOpen>;
+
+    /// The newest one of `folder`.
+    fn newest(&self, home: &Path, folder: &Path) -> Option<String>;
+
+    /// When `conversation` of `folder` was last written to.
+    fn written(&self, home: &Path, folder: &Path, conversation: &str) -> Option<SystemTime>;
+}
+
+/// The background work of one process, followed as its record grows.
+pub trait Tasks: Send {
+    /// What runs now, oldest first. `utc` writes milliseconds since 1970 as ISO 8601.
+    fn read(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Vec<Child>;
+}
+
+pub(crate) fn of(provider: Provider) -> &'static dyn Tool {
+    match provider {
+        Provider::ClaudeCode => &claude::Claude,
+        Provider::Antigravity => &antigravity::Antigravity,
+        Provider::OpenCode => &opencode::OpenCode,
+        Provider::Codex => &codex::Codex,
+    }
+}
+
+/// The tool with this stable name; `None` for one that is only followed on its screen.
+pub(crate) fn by_id(id: &str) -> Option<&'static dyn Tool> {
+    let provider = Provider::ALL.into_iter().find(|p| p.id() == id)?;
+    Some(of(provider))
+}
+
+/// The conversations of `provider`, when Weavr can tell them apart.
+pub fn conversations(provider: Provider) -> Option<&'static dyn Conversations> {
+    of(provider).conversations()
+}
+
+/// Follows the background work of a process of the tool `id` by name.
+pub fn tasks(id: &str) -> Option<Box<dyn Tasks>> {
+    by_id(id)?.tasks()
+}
+
+/// The last line whose field `name` is there, which has the result.
+fn last_with<'a>(printed: &'a [Value], name: &str) -> Option<&'a Value> {
+    printed.iter().rev().find(|v| v.get(name).is_some())
+}
+
+fn owned(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn text_of(value: &Value, key: &str) -> Option<String> {
+    value.get(key)?.as_str().map(|s| s.trim_end().to_owned())
+}

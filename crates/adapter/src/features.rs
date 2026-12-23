@@ -13,33 +13,9 @@ pub struct Refusal {
     pub provider: Provider,
 }
 
-/// The feature table (§3.1, §3.6). Every `Yes` names the real provider test it rests on.
+/// The feature table (§3.1, §3.6), which each tool fills in for itself.
 pub fn support(provider: Provider, feature: Feature) -> Support {
-    use Feature::*;
-    use Support::*;
-    match provider {
-        // Real tests: weavr-adapter tests/real_providers.rs (claude_*), run on request.
-        Provider::ClaudeCode => match feature {
-            FindSession | AskInSession | MatchAnswer | WaitWhenBusy | ReadOnly
-            | NoContextPollution | ResumeContext => Yes,
-        },
-        // Real tests: tests/real_providers.rs (agy_*). No fork: questions run in a new
-        // conversation in the session's folder, so not in the live session.
-        Provider::Antigravity => match feature {
-            MatchAnswer | WaitWhenBusy | ReadOnly | NoContextPollution => Yes,
-            FindSession | AskInSession | ResumeContext => No,
-        },
-        // Real tests: tests/real_providers.rs (opencode_*), with 2.0.32; that a busy conversation
-        // can be copied was tried by hand. It is asked in a copy of the conversation only when
-        // the command line in the terminal names it.
-        Provider::OpenCode => match feature {
-            AskInSession | MatchAnswer | WaitWhenBusy | ReadOnly | NoContextPollution
-            | ResumeContext => Yes,
-            FindSession => No,
-        },
-        // Not installed on the test machine: nothing is claimed (WR-TEST-10).
-        Provider::Codex => Unverified,
-    }
+    crate::tools::of(provider).support(feature)
 }
 
 /// Whether questions may go to this provider: only with a verified read-only mode (D-3).

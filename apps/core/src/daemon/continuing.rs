@@ -7,7 +7,7 @@ use weavr_adapter::{Known, afresh, continuing, named_conversation, naming};
 use weavr_session::{
     CommandSpec, IdSource, LastScreen, ProcessStatus, RandomIds, SessionInfo, TermSize,
 };
-use weavr_types::{Continues, SessionId, SessionState, tool_in};
+use weavr_types::{Continues, Provider, SessionId, SessionState, tool_in};
 
 use super::{DaemonHandler, typed, view_with_program};
 use crate::ipc::{Response, SessionView};
@@ -27,8 +27,8 @@ struct Ended {
     folder: PathBuf,
     /// The conversation it was last seen with.
     last: Option<String>,
-    /// It ran in a shell that the person typed it in.
-    typed: bool,
+    /// The tool, when it ran in a shell that the person typed it in.
+    typed: Option<Provider>,
 }
 
 impl DaemonHandler {
@@ -62,7 +62,7 @@ impl DaemonHandler {
                 args: spec.args.clone(),
                 folder: info.workspace.clone(),
                 last: self.registry.conversations(&info.id).last,
-                typed: false,
+                typed: None,
             });
         }
         let tool = self.typed_tool(info, spec)?;
@@ -71,7 +71,7 @@ impl DaemonHandler {
             args: Vec::new(),
             folder: tool.folder.unwrap_or_else(|| info.workspace.clone()),
             last: tool.conversation,
-            typed: true,
+            typed: Some(tool.provider),
         })
     }
 
@@ -141,10 +141,10 @@ impl DaemonHandler {
             tool.last.as_deref(),
             how,
         )?;
-        if !tool.typed {
+        let Some(typed) = tool.typed else {
             return Some((args, None));
-        }
-        let run = typed::in_its_shell(spec, &args, tool.folder)?;
+        };
+        let run = typed::in_its_shell(typed, spec, &args, tool.folder)?;
         Some((spec.args.clone(), Some(run)))
     }
 

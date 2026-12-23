@@ -8,7 +8,7 @@
 //!   was said in it. Without a record there is nothing to take up.
 //! - `/clear` and `/resume` inside the tool change the conversation, and nothing on the command
 //!   line tells. While the tool runs, it says itself which one it has open
-//!   ([`crate::claude_open_since`]); the last one it was seen with is the one to take up.
+//!   ([`super::claude_open_since`]); the last one it was seen with is the one to take up.
 //! - It may have changed again after that, or was never seen. Then another record of the same
 //!   folder was written to later than that one, or at all since the terminal started. When there
 //!   is none, the conversation is known: [`Continues::Yes`].
@@ -243,7 +243,7 @@ pub fn continues(
     };
     let id = conversation(&line, known.last);
     let found = id.as_ref().and_then(holds);
-    let usual = crate::conversation::folder_name(folder);
+    let usual = super::folders::folder_name(folder);
     let records = records(&found.clone().unwrap_or_else(|| projects.join(usual)));
     let started = SystemTime::UNIX_EPOCH
         + Duration::from_millis(u64::try_from(known.started_at_ms).unwrap_or_default());

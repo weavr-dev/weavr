@@ -10,19 +10,17 @@ use weavr_types::{Provider, SessionState};
 
 use super::{DaemonHandler, SeenAgent};
 
-/// The only tool whose conversation can be taken up by its name.
-const TOOL: Provider = Provider::ClaudeCode;
-
 /// How Windows ends what still runs when the computer shuts down or its person logs off.
 const ENDED_BY_WINDOWS: [u32; 2] = [0xC000_013A, 0x4001_0004];
 
-/// The shell of `spec` that runs the tool with `args` in `folder` first.
+/// The shell of `spec` that runs `tool` with `args` in `folder` first.
 pub(super) fn in_its_shell(
+    tool: Provider,
     spec: &CommandSpec,
     args: &[String],
     folder: PathBuf,
 ) -> Option<CommandSpec> {
-    let (program, args) = in_shell(TOOL, spec.program.as_deref(), &spec.args, args)?;
+    let (program, args) = in_shell(tool, spec.program.as_deref(), &spec.args, args)?;
     Some(CommandSpec {
         program: Some(program),
         args,
@@ -40,16 +38,21 @@ impl DaemonHandler {
         let sessions = self.registry.list();
         let running = sessions.iter().filter(|s| s.state == SessionState::Running);
         for info in running {
-            let here = |a: &&SeenAgent| a.agent == TOOL.id() && a.session.id == info.id.as_str();
-            let tool = seen.iter().find(here).and_then(|agent| {
-                let said = weavr_adapter::claude_open_since(&home, agent.pid, info.started_at_ms);
+            // Only a tool whose conversations are known can take one up again.
+            let known = |a: &SeenAgent| {
+                let provider = Provider::ALL.into_iter().find(|p| p.id() == a.agent)?;
+                Some((provider, a.pid, weavr_adapter::conversations(provider)?))
+            };
+            let mut here = seen.iter().filter(|a| a.session.id == info.id.as_str());
+            let tool = here.find_map(known).and_then(|(provider, pid, kept)| {
+                let said = kept.open_since(&home, pid, info.started_at_ms);
                 // One that only answers a program is not what the person had open.
                 if said.as_ref().is_some_and(|s| !s.interactive) {
                     return None;
                 }
                 let (conversation, folder) = said.map(|s| (s.conversation, s.folder)).unzip();
                 Some(OpenTool {
-                    provider: TOOL,
+                    provider,
                     conversation,
                     folder: folder.flatten(),
                 })

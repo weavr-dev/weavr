@@ -179,8 +179,9 @@ struct DaemonHandler {
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
     telling: Mutex<Telling>,
-    /// The records that name Claude Code's background work, by its process.
-    tasks: Mutex<std::collections::HashMap<u32, weavr_adapter::ClaudeTasks>>,
+    /// The records that name an agent's background work, by its process; `None` for one that
+    /// keeps none.
+    tasks: Mutex<std::collections::HashMap<u32, Option<Box<dyn weavr_adapter::Tasks>>>>,
     /// Who asked the questions whose answers are waited for.
     askers: asking::Askers,
     /// What the relay was last told about the shared sessions.
@@ -365,10 +366,13 @@ impl DaemonHandler {
         let stages = seen.into_iter().map(|a| {
             // The record is read only while there is something in it to name.
             let children = a.background.map(|shown| {
-                if a.agent != "claude-code" || shown.children.is_empty() {
+                if shown.children.is_empty() {
                     return shown.children;
                 }
-                let record = tasks.entry(a.pid).or_default();
+                let record = tasks.entry(a.pid);
+                let Some(record) = record.or_insert_with(|| weavr_adapter::tasks(&a.agent)) else {
+                    return shown.children;
+                };
                 shown.named_from(record.read(&home, a.pid, weavr_types::iso8601_utc))
             });
             StageView {

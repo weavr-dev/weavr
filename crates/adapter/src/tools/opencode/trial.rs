@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::{self as opencode, Own};
 use crate::ask;
-use crate::opencode::{self, Own};
 
 /// Usually two seconds; the first start of a version takes longer.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -32,7 +32,7 @@ struct Tried {
 
 static TRIED: Mutex<Vec<Tried>> = Mutex::new(Vec::new());
 
-pub(crate) fn passes(program: &Path, version: &str) -> bool {
+pub(super) fn passes(program: &Path, version: &str) -> bool {
     remembered(program, version, || {
         look(program).is_some_and(|seen| seen.is_fine())
     })

@@ -3,14 +3,20 @@
 //! owner's settings change. What is relied on here was tried with 2.0.32 (`tests/real_providers.rs`,
 //! `trial`).
 
+mod trial;
+
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
-use crate::ask::{self, Question, command, quiet};
+use super::{Keeps, NoAnswer, Run, Said, Tool};
+use crate::ask::{self, Answer, AskError, Question, command, prompt, quiet};
+use crate::record::{Event, string, texts};
+use crate::{Feature, Provider, Refusal, Support};
 
 /// Tried by hand. Another version 2 has to show first that it keeps to the rules (`trial`).
 const TRIED: &str = "2.0.32";
@@ -58,24 +64,99 @@ const CONFIG: &str = r#"{
 }"#;
 
 /// The folder's own settings are left out: they can start programs and widen the rules.
-pub(crate) const ENVIRONMENT: [(&str, &str); 2] = [
+const ENVIRONMENT: [(&str, &str); 2] = [
     ("OPENCODE_CONFIG_CONTENT", CONFIG),
     ("OPENCODE_CONFIG_PROJECT_DISABLE", "1"),
 ];
 
+pub(crate) struct OpenCode;
+
+impl Tool for OpenCode {
+    /// Real tests: `tests/real_providers.rs` (`opencode_*`), with 2.0.32; that a busy
+    /// conversation can be copied was tried by hand. It is asked in a copy of the conversation
+    /// only when the command line in the terminal names it.
+    fn support(&self, feature: Feature) -> Support {
+        match feature {
+            Feature::FindSession => Support::No,
+            _ => Support::Yes,
+        }
+    }
+
+    /// In a new conversation; [`Tool::ask`] looks first whether the open one can be copied.
+    fn args(&self, _q: &Question<'_>, prompt: String) -> Vec<String> {
+        Own::new().args(prompt)
+    }
+
+    /// Without the conversation: it is removed after the run.
+    fn answer(&self, printed: &[Value]) -> Result<Said, NoAnswer> {
+        let text = answer(printed).map_err(|e| e.map_or(NoAnswer::Unreadable, NoAnswer::Error))?;
+        Ok(Said {
+            text,
+            conversation: None,
+        })
+    }
+
+    fn copies(&self) -> bool {
+        true
+    }
+
+    fn environment(&self) -> &'static [(&'static str, &'static str)] {
+        &ENVIRONMENT
+    }
+
+    /// What holds its run are settings, which an older version may not know. Another version 2
+    /// says yes here and shows it in [`Tool::ask`], which takes a few seconds.
+    fn version_was_tried(&self, program: &Path) -> bool {
+        known(program) != Some(Known::Other)
+    }
+
+    fn ask(&self, program: &Path, q: &Question<'_>, run: Run<'_>) -> Result<Answer, AskError> {
+        let kept = match known(program) {
+            None => return Err(ask::not_installed(program)),
+            Some(Known::Tried) => true,
+            Some(Known::Near(version)) => trial::passes(program, &version),
+            Some(Known::Other) => false,
+        };
+        if !kept {
+            return Err(AskError::Refused(Refusal {
+                code: "read_only_unverified",
+                provider: Provider::OpenCode,
+            }));
+        }
+        let mut q = q.clone();
+        let own = Own::of(program, &q);
+        q.conversation = q.conversation.filter(|_| own.copy);
+        let answer = run(&q, own.args(prompt(&q)));
+        own.forget(program, &q);
+        answer
+    }
+
+    fn keeps(&self) -> Option<Keeps> {
+        Some(Keeps::Events(|home, id, since| {
+            events(&database(home), id, since)
+        }))
+    }
+}
+
+fn database(home: &Path) -> PathBuf {
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let data = data.unwrap_or_else(|| home.join(".local").join("share"));
+    data.join("opencode").join("opencode.db")
+}
+
 /// The conversation a question runs in. Its name is known before the run starts, so that it can
 /// be removed whatever becomes of the run: left behind, `opencode --continue` would open it in
 /// place of the owner's last one.
-pub(crate) struct Own {
+struct Own {
     id: String,
     /// A copy of the one open in the terminal, not a new one.
-    pub(crate) copy: bool,
+    copy: bool,
 }
 
 impl Own {
     /// A new one, which the run makes. The name has to be free: a run in an existing
     /// conversation would go on in that one.
-    pub(crate) fn new() -> Own {
+    fn new() -> Own {
         // Each state has keys of its own from the system's random source.
         let part = || RandomState::new().build_hasher().finish();
         let id = format!("ses_weavr{:016x}{:016x}", part(), part());
@@ -84,7 +165,7 @@ impl Own {
 
     /// A copy of `q`'s conversation if that is the one open and a copy is as harmless as a new
     /// one: a copy keeps the rules its owner gave the conversation, after our agent's.
-    pub(crate) fn of(program: &Path, q: &Question<'_>) -> Own {
+    fn of(program: &Path, q: &Question<'_>) -> Own {
         let copy = q.conversation.and_then(|open| {
             let session = session(program, q, open)?;
             if !has_no_rules(&session) || is_left(program, q, &session) {
@@ -104,13 +185,13 @@ impl Own {
         copy.unwrap_or_else(Own::new)
     }
 
-    pub(crate) fn name(&self) -> &str {
+    fn name(&self) -> &str {
         &self.id
     }
 
     /// `--standalone`: the background service of the owner's windows does not see our
     /// environment.
-    pub(crate) fn args(&self, prompt: String) -> Vec<String> {
+    fn args(&self, prompt: String) -> Vec<String> {
         let mut args = vec!["run", "--standalone", "--session", &self.id];
         if !self.copy {
             // With a title it does not ask a model for one.
@@ -122,7 +203,7 @@ impl Own {
         args
     }
 
-    pub(crate) fn forget(&self, program: &Path, q: &Question<'_>) {
+    fn forget(&self, program: &Path, q: &Question<'_>) {
         let _ = said(program, q, &["session", "delete", "--standalone", &self.id]);
     }
 }
@@ -142,7 +223,7 @@ fn data(program: &Path, q: &Question<'_>, request: &[&str]) -> Option<Value> {
 }
 
 /// What a program of this version may be asked; `None` when it does not start or say it.
-pub(crate) fn known(program: &Path) -> Option<Known> {
+fn known(program: &Path) -> Option<Known> {
     let mut command = quiet(program);
     command.arg("--version");
     let (_, version) = ask::said(command, SHORT)?;
@@ -150,7 +231,7 @@ pub(crate) fn known(program: &Path) -> Option<Known> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Known {
+enum Known {
     Tried,
     /// Another version 2: it has to show first that it keeps to the rules.
     Near(String),
@@ -217,7 +298,7 @@ fn another_since(list: &Value, open: &Value, since_ms: i64) -> bool {
 }
 
 /// The last message; what it said between its steps is not the answer.
-pub(crate) fn answer(events: &[Value]) -> Result<String, Option<String>> {
+fn answer(events: &[Value]) -> Result<String, Option<String>> {
     if let Some(error) = events.iter().find(|e| e["type"] == "error") {
         let message = error["error"]["message"].as_str().unwrap_or("error");
         return Err(Some(message.to_owned()));
@@ -232,13 +313,55 @@ pub(crate) fn answer(events: &[Value]) -> Result<String, Option<String>> {
     }
 }
 
+/// OpenCode keeps its conversations in a database; `None` when it cannot be read now.
+pub(crate) fn events(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event>> {
+    let since = since.duration_since(UNIX_EPOCH).ok()?.as_millis();
+    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.busy_timeout(Duration::from_millis(200)).ok()?;
+    let (session, seq): (String, i64) = db
+        .query_row(
+            "SELECT session_id, seq FROM session_message
+             WHERE time_created >= ?1 AND type = 'user' AND instr(data, ?2) > 0
+             ORDER BY time_created LIMIT 1",
+            (i64::try_from(since).ok()?, id),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok()?;
+    let mut rows = db
+        .prepare(
+            "SELECT type, seq, data FROM session_message
+             WHERE session_id = ?1 AND seq >= ?2 ORDER BY seq",
+        )
+        .ok()?;
+    let rows = rows
+        .query_map((session, seq), |row| {
+            let data: String = row.get(2)?;
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, data))
+        })
+        .ok()?;
+    let events = rows.map_while(Result::ok).filter_map(|(kind, seq, data)| {
+        let data: Value = serde_json::from_str(&data).ok()?;
+        match kind.as_str() {
+            "user" => Some(Event::Said(string(&data["text"]))),
+            "assistant" => Some(Event::Reply {
+                id: seq.to_string(),
+                text: texts(&data["content"]),
+                // Only `idle` says that nothing follows.
+                last: false,
+            }),
+            "idle" => Some(Event::Over(data["outcome"] == "succeeded")),
+            _ => None,
+        }
+    });
+    Some(events.collect())
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use serde_json::json;
 
     use super::*;
-    use crate::Provider;
     use crate::ask::json_lines;
 
     fn question(conversation: Option<&str>) -> Question<'_> {

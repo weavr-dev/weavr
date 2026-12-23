@@ -4,10 +4,11 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
+
+use crate::tools::Keeps;
 
 /// How much of a file's end is searched: a question just asked is near it, and a long
 /// conversation is large.
@@ -28,7 +29,7 @@ pub enum Turn {
 
 /// What a record says, whichever tool wrote it.
 #[derive(Debug, PartialEq, Eq)]
-enum Event {
+pub(crate) enum Event {
     /// A person sent this.
     Said(String),
     /// A piece of the agent's message `id`; `last` when no work follows it.
@@ -41,18 +42,10 @@ enum Event {
     Over(bool),
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Tool {
-    Claude,
-    Antigravity,
-    OpenCode,
-}
-
 /// Where one question's turn is looked up.
-#[derive(Debug)]
 pub struct Record {
-    tool: Tool,
-    root: PathBuf,
+    keeps: Keeps,
+    home: PathBuf,
     id: String,
     since: SystemTime,
     /// The file the question is in, and where in it to begin.
@@ -63,22 +56,9 @@ impl Record {
     /// `None` for an agent whose record is not known. `since` is just before the question was
     /// put to it.
     pub fn new(agent: &str, home: &Path, id: &str, since: SystemTime) -> Option<Record> {
-        let (tool, root) = match agent {
-            "claude-code" => (Tool::Claude, crate::claude_dir(home).join("projects")),
-            "antigravity" => {
-                let root = home.join(".gemini").join("antigravity-cli").join("brain");
-                (Tool::Antigravity, root)
-            }
-            "opencode" => {
-                let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-                let data = data.unwrap_or_else(|| home.join(".local").join("share"));
-                (Tool::OpenCode, data.join("opencode").join("opencode.db"))
-            }
-            _ => return None,
-        };
         Some(Record {
-            tool,
-            root,
+            keeps: crate::tools::by_id(agent)?.keeps()?,
+            home: home.to_owned(),
             id: id.to_owned(),
             since,
             found: None,
@@ -86,19 +66,20 @@ impl Record {
     }
 
     pub fn turn(&mut self) -> Turn {
-        let read: fn(&Value) -> Option<Event> = match self.tool {
-            Tool::Claude => claude,
-            Tool::Antigravity => antigravity,
-            Tool::OpenCode => {
-                let events = opencode(&self.root, &self.id, self.since);
-                return turn_in(events.unwrap_or_default().into_iter(), &self.id);
+        let (files, read) = match self.keeps {
+            Keeps::Lines { files, read } => (files, read),
+            Keeps::Events(read) => {
+                let events = read(&self.home, &self.id, self.since).unwrap_or_default();
+                return turn_in(events.into_iter(), &self.id);
             }
         };
         if self.found.is_none() {
-            self.found = self
-                .files()
-                .into_iter()
-                .find_map(|file| place_of(&file, &self.id).map(|at| (file, at)));
+            let lately = |f: &PathBuf| {
+                let changed = std::fs::metadata(f).and_then(|m| m.modified());
+                changed.is_ok_and(|t| t >= self.since)
+            };
+            let mut files = files(&self.home).into_iter().filter(lately);
+            self.found = files.find_map(|file| place_of(&file, &self.id).map(|at| (file, at)));
         }
         let Some((file, at)) = &self.found else {
             return Turn::Unseen;
@@ -109,29 +90,12 @@ impl Record {
         let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
         turn_in(lines.filter_map(|l| read(&l)), &self.id)
     }
+}
 
-    /// The tool's records written to lately, in every folder: the agent may have been started
-    /// below the session's own.
-    fn files(&self) -> Vec<PathBuf> {
-        let inside = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
-        let folders = inside(self.root.clone()).map(|f| f.path());
-        let files: Vec<PathBuf> = match self.tool {
-            Tool::Claude => folders
-                .flat_map(inside)
-                .map(|f| f.path())
-                .filter(|f| f.extension().is_some_and(|e| e == "jsonl"))
-                .collect(),
-            _ => folders
-                .map(|f| f.join(".system_generated").join("logs"))
-                .map(|f| f.join("transcript_full.jsonl"))
-                .collect(),
-        };
-        let lately = |f: &PathBuf| {
-            let changed = std::fs::metadata(f).and_then(|m| m.modified());
-            changed.is_ok_and(|t| t >= self.since)
-        };
-        files.into_iter().filter(lately).collect()
-    }
+/// The paths in `folder`; none when it cannot be read.
+pub(crate) fn inside(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.map(|entry| entry.path())
 }
 
 pub(crate) fn read_from(file: &Path, at: u64) -> Option<Vec<u8>> {
@@ -152,100 +116,15 @@ fn place_of(file: &Path, id: &str) -> Option<u64> {
     Some(start + line.map_or(0, |i| i as u64 + 1))
 }
 
-fn string(value: &Value) -> String {
+pub(crate) fn string(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-fn texts(blocks: &Value) -> String {
+pub(crate) fn texts(blocks: &Value) -> String {
     let blocks = blocks.as_array().into_iter().flatten();
     let texts = blocks.filter(|b| b["type"] == "text");
     let texts: Vec<&str> = texts.filter_map(|b| b["text"].as_str()).collect();
     texts.join("\n\n")
-}
-
-fn claude(line: &Value) -> Option<Event> {
-    if line["isSidechain"] == true || line["isMeta"] == true {
-        return None;
-    }
-    let message = &line["message"];
-    let content = &message["content"];
-    match line["type"].as_str()? {
-        "user" => {
-            if let Some(text) = content.as_str() {
-                return Some(Event::Said(text.to_owned()));
-            }
-            let blocks = content.as_array()?;
-            let result = blocks.iter().any(|b| b["type"] == "tool_result");
-            (!result).then(|| Event::Said(texts(content)))
-        }
-        "assistant" => {
-            let stop = message["stop_reason"].as_str();
-            Some(Event::Reply {
-                id: string(&message["id"]),
-                text: texts(content),
-                last: stop.is_some_and(|s| !matches!(s, "tool_use" | "pause_turn")),
-            })
-        }
-        _ => None,
-    }
-}
-
-fn antigravity(line: &Value) -> Option<Event> {
-    match line["type"].as_str()? {
-        "USER_INPUT" => Some(Event::Said(string(&line["content"]))),
-        "PLANNER_RESPONSE" => {
-            let calls = line["tool_calls"].as_array().is_some_and(|c| !c.is_empty());
-            Some(Event::Reply {
-                id: line["step_index"].to_string(),
-                text: string(&line["content"]),
-                last: !calls && line["status"] == "DONE",
-            })
-        }
-        _ => None,
-    }
-}
-
-/// OpenCode keeps its conversations in a database; `None` when it cannot be read now.
-fn opencode(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event>> {
-    let since = since.duration_since(UNIX_EPOCH).ok()?.as_millis();
-    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    db.busy_timeout(Duration::from_millis(200)).ok()?;
-    let (session, seq): (String, i64) = db
-        .query_row(
-            "SELECT session_id, seq FROM session_message
-             WHERE time_created >= ?1 AND type = 'user' AND instr(data, ?2) > 0
-             ORDER BY time_created LIMIT 1",
-            (i64::try_from(since).ok()?, id),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .ok()?;
-    let mut rows = db
-        .prepare(
-            "SELECT type, seq, data FROM session_message
-             WHERE session_id = ?1 AND seq >= ?2 ORDER BY seq",
-        )
-        .ok()?;
-    let rows = rows
-        .query_map((session, seq), |row| {
-            let data: String = row.get(2)?;
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, data))
-        })
-        .ok()?;
-    let events = rows.map_while(Result::ok).filter_map(|(kind, seq, data)| {
-        let data: Value = serde_json::from_str(&data).ok()?;
-        match kind.as_str() {
-            "user" => Some(Event::Said(string(&data["text"]))),
-            "assistant" => Some(Event::Reply {
-                id: seq.to_string(),
-                text: texts(&data["content"]),
-                // Only `idle` says that nothing follows.
-                last: false,
-            }),
-            "idle" => Some(Event::Over(data["outcome"] == "succeeded")),
-            _ => None,
-        }
-    });
-    Some(events.collect())
 }
 
 fn turn_in(events: impl Iterator<Item = Event>, id: &str) -> Turn {
@@ -291,9 +170,14 @@ fn turn_in(events: impl Iterator<Item = Event>, id: &str) -> Turn {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use rusqlite::Connection;
     use serde_json::json;
 
     use super::*;
+    use crate::tools::claude::event as claude;
+    use crate::tools::opencode::events as opencode;
 
     const ASK: &str = "Question from @elif\n\n│ Port?\n\n[weavr:req_1]";
 
@@ -368,13 +252,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join(".claude/projects/C--proje-alt");
         std::fs::create_dir_all(&project).unwrap();
-        let record = |id: &str| Record {
-            tool: Tool::Claude,
-            root: dir.path().join(".claude/projects"),
-            id: id.into(),
-            since: lately(),
-            found: None,
-        };
+        let record = |id| Record::new("claude-code", dir.path(), id, lately()).unwrap();
         let mut one = record("req_1");
         assert_eq!(one.turn(), Turn::Unseen);
         let file = project.join("a.jsonl");

@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::record::{TAIL_BYTES, read_from};
 use crate::template::plain_name;
+use crate::tools::Tasks;
 use crate::{Child, Kind};
 
 /// What the Claude Code process `pid` says of itself, and the conversation it has open now: also
@@ -52,7 +53,7 @@ pub fn claude_open_since(home: &Path, pid: u32, started_at_ms: i64) -> Option<Cl
     let (said, id) = open_in(&claude, pid).filter(|_| own)?;
     let is = |field: &str, wanted: &str| said[field].as_str().is_none_or(|v| v == wanted);
     let folder = said["cwd"].as_str().map(PathBuf::from);
-    crate::resume::is_id(&id).then(|| ClaudeOpen {
+    super::resume::is_id(&id).then(|| ClaudeOpen {
         folder: folder.filter(|f| f.is_absolute()),
         interactive: is("kind", "interactive") && is("entrypoint", "cli"),
         conversation: id,
@@ -72,13 +73,14 @@ pub struct ClaudeTasks {
     open: Vec<(String, Child)>,
 }
 
-impl ClaudeTasks {
-    /// What runs now, oldest first. `utc` writes milliseconds since 1970 as ISO 8601.
-    pub fn read(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Vec<Child> {
+impl Tasks for ClaudeTasks {
+    fn read(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Vec<Child> {
         self.follow(home, pid, utc);
         self.open.iter().map(|(_, child)| child.clone()).collect()
     }
+}
 
+impl ClaudeTasks {
     fn follow(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Option<()> {
         let claude = crate::claude_dir(home);
         let (session, conversation) = open_in(&claude, pid)?;

@@ -2,45 +2,37 @@
 //! read-only. The owner's surfaces come here through [`crate::ipc::Request`], and so does a
 //! teammate's accepted question that gets a run of its own.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use weavr_adapter::{Answer, AskError, Provider, Question, Stage};
+use weavr_adapter::{Answer, AskError, Provider, Question, Stage, conversations};
 use weavr_client::user_home;
 use weavr_session::{SessionRegistry, SessionState, workspace_key};
 use weavr_types::AgentState;
 
 use crate::ipc::{AgentView, SessionView};
 
-/// A Claude Code conversation written to within this time counts as busy.
+/// A conversation written to within this time counts as busy.
 const BUSY_WINDOW: Duration = Duration::from_secs(10);
 
-fn modified_within(path: &Path, window: Duration) -> bool {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age < window)
-}
-
-/// The provider's conversation in `workspace` and whether it was written to just now.
+/// Whether the agent's conversation was written to just now.
 fn state_from_record(home: Option<&PathBuf>, agent: &AgentView) -> AgentState {
-    let (Some(id), Some(home), Provider::ClaudeCode) = (&agent.conversation, home, agent.provider)
-    else {
+    let kept = conversations(agent.provider);
+    let (Some(id), Some(home), Some(kept)) = (&agent.conversation, home, kept) else {
         return AgentState::Unknown;
     };
-    let folder = weavr_adapter::claude_project_dir(home, &agent.session.workspace);
-    match modified_within(&folder.join(format!("{id}.jsonl")), BUSY_WINDOW) {
+    let written = kept.written(home, &agent.session.workspace, id);
+    let age = written.and_then(|t| SystemTime::now().duration_since(t).ok());
+    match age.is_some_and(|age| age < BUSY_WINDOW) {
         true => AgentState::Busy,
         false => AgentState::Idle,
     }
 }
 
-/// The conversation a Claude Code has open, as it says itself: the one on its command line may
+/// The conversation an agent has open, as it says itself: the one on its command line may
 /// have been cleared or changed for another one since.
 fn open_now(home: Option<&PathBuf>, provider: Provider, pid: u32) -> Option<String> {
-    let home = home.filter(|_| provider == Provider::ClaudeCode)?;
-    weavr_adapter::claude_open(home, pid)
+    conversations(provider)?.open(home?, pid)
 }
 
 /// The agents in the running sessions; `caller` is the process that asks. The state is a guess
@@ -71,21 +63,23 @@ pub(crate) fn list(
             })
         })
         .collect();
-    // Claude Code sessions that name no conversation: the folder's newest is meant, unless
-    // several share the folder.
+    // Where conversations are kept by folder and none is named, the folder's newest is meant,
+    // unless several agents share the folder.
+    let is_unnamed =
+        |a: &AgentView| a.conversation.is_none() && conversations(a.provider).is_some();
     let unnamed: Vec<String> = found
         .iter()
-        .filter(|a| a.provider == Provider::ClaudeCode && a.conversation.is_none())
+        .filter(|a| is_unnamed(a))
         .map(|a| workspace_key(&a.session.workspace))
         .collect();
     for agent in &mut found {
-        if agent.provider == Provider::ClaudeCode && agent.conversation.is_none() {
+        if is_unnamed(agent) {
             let key = workspace_key(&agent.session.workspace);
             agent.ambiguous = unnamed.iter().filter(|k| **k == key).count() > 1;
             if !agent.ambiguous {
-                agent.conversation = home
-                    .as_ref()
-                    .and_then(|h| weavr_adapter::claude_conversation(h, &agent.session.workspace));
+                agent.conversation = home.as_ref().and_then(|home| {
+                    conversations(agent.provider)?.newest(home, &agent.session.workspace)
+                });
             }
         }
         agent.state = state_from_record(home.as_ref(), agent);
