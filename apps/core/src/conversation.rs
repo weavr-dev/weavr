@@ -134,6 +134,9 @@ const REQUEST_TTL_MS: i64 = 24 * 3600 * 1000;
 /// `detail` of a draft that was read from the agent's screen.
 const FROM_SCREEN: &str = "from_screen";
 const JUST_ENDED_MS: i64 = 60_000;
+/// Ended questions kept in each direction, the newest ones. TODO(OQ-09): how long they are kept
+/// is undecided; this only bounds the file.
+const KEPT: usize = 300;
 /// A send not confirmed by the relay within this time is tried again (review minor).
 const RESEND_AFTER_MS: i64 = 30_000;
 
@@ -141,6 +144,25 @@ const RESEND_AFTER_MS: i64 = 30_000;
 struct Store {
     sent: Vec<Sent>,
     inbox: Vec<Incoming>,
+}
+
+impl Store {
+    /// Keeps what is open or untold, and of the rest the newest [`KEPT`].
+    fn drop_old(&mut self) {
+        fn newest<T>(list: &mut Vec<T>, matters: impl Fn(&T) -> bool) {
+            let ended = list.iter().filter(|x| !matters(x)).count();
+            let mut surplus = ended.saturating_sub(KEPT);
+            list.retain(|x| {
+                let goes = surplus > 0 && !matters(x);
+                surplus -= usize::from(goes);
+                !goes
+            });
+        }
+        newest(&mut self.inbox, |i| {
+            !final_incoming(&i.status) || i.failure_untold
+        });
+        newest(&mut self.sent, |x| !final_sent(&x.status) || x.unread);
+    }
 }
 
 pub struct Conversations {
@@ -243,6 +265,7 @@ impl Conversations {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = change(&mut store);
+        store.drop_old();
         if let Ok(bytes) = serde_json::to_vec_pretty(&*store) {
             let _ = crate::ipc::transport::write_private_file(&Self::file_of(&self.paths), &bytes);
         }
@@ -1555,5 +1578,43 @@ mod tests {
         let kept: Vec<String> =
             f.c.read(|s| s.inbox.iter().map(|i| i.request_id.clone()).collect());
         assert!(kept.is_empty(), "{kept:?}");
+    }
+
+    /// A teammate's questions do not fill the disk; what still matters to somebody stays.
+    #[test]
+    fn only_the_newest_ended_questions_are_kept() {
+        let f = fixture();
+        let ended = |n: usize| Incoming {
+            request_id: format!("req_{n}"),
+            ..item("cancelled", "grt_1")
+        };
+        let mine = |n: usize| Sent {
+            request_id: format!("req_{n}"),
+            status: "answered".into(),
+            unread: n == 0,
+            ..asked("req_0", true)
+        };
+        f.c.update(|s| {
+            s.inbox = (1..KEPT + 20).map(ended).collect();
+            let open = |status: &str| Incoming {
+                request_id: format!("req_{status}"),
+                ..item(status, "grt_1")
+            };
+            s.inbox.insert(0, open("delivered"));
+            s.inbox.insert(0, open("failed"));
+            s.sent = (0..KEPT + 20).map(mine).collect();
+        });
+        let (inbox, sent) = f.c.read(|s| {
+            let ids = |list: Vec<&String>| list.into_iter().cloned().collect::<Vec<_>>();
+            (
+                ids(s.inbox.iter().map(|i| &i.request_id).collect()),
+                ids(s.sent.iter().map(|x| &x.request_id).collect()),
+            )
+        });
+        assert_eq!(inbox.len(), KEPT + 2);
+        assert_eq!(inbox[..3], ["req_failed", "req_delivered", "req_20"]);
+        // The unread one is the oldest.
+        assert_eq!(sent.len(), KEPT + 1);
+        assert_eq!(sent[..2], ["req_0", "req_20"]);
     }
 }

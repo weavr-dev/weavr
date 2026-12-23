@@ -386,6 +386,23 @@ fn an_answering_run_asks_nobody() {
     let answer = text(&out.stdout);
     assert!(answer.contains("exit 3 "), "{answer}{}", text(&out.stderr));
     assert!(agents_json(&home)[0]["description"].is_null());
+    // Nor does it start, open or end another session with its owner's rights (WR-SEC-03).
+    for reach in [
+        "session start --name yeni -- cmd.exe",
+        "session terminate ajan --yes",
+    ] {
+        let out = home.weavr(&["ask", "ajan", &format!("[does] {reach}")]);
+        let answer = text(&out.stdout);
+        assert!(
+            answer.contains("exit 3 "),
+            "{reach}: {answer}{}",
+            text(&out.stderr)
+        );
+        assert!(answer.contains("answering a question"), "{reach}: {answer}");
+    }
+    let sessions = home.sessions_json();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert_eq!(sessions[0]["state"], "running", "{sessions:?}");
     let mut mcp = Mcp::start(&home, &[("WEAVR_ANSWERING", Path::new("1"))]);
     for target in ["ajan", "@elif/ci"] {
         let refused = mcp.tool(

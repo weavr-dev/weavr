@@ -63,6 +63,10 @@ impl DaemonHandler {
                     dev,
                     replace_removed,
                 } => {
+                    // The credential goes with every request to it.
+                    if !weavr_client::is_safe_address(&server) {
+                        return Err(refusal("server_insecure"));
+                    }
                     self.make_room(replace_removed)?;
                     Ok(self.logins.start(server, name, dev.as_deref()).await)
                 }

@@ -96,6 +96,10 @@ pub trait Handler: Send + Sync + 'static {
     fn sizes(&self) -> Arc<SizeHub> {
         Arc::default()
     }
+    /// Why `caller` may not make this request now, if it may not.
+    fn refuses(&self, _request: &Request, _caller: &Caller) -> Option<Response> {
+        None
+    }
     /// The session a view asks to attach to, or the reply that refuses it.
     fn attach_target(&self, target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response>;
     /// What a session that ended last showed, if that is kept.
@@ -279,8 +283,16 @@ async fn handle_connection<S>(
                 continue;
             }
             Ok(Request::Attach { target, cols, rows }) => {
-                let lookup = Arc::clone(&handler);
+                let (lookup, from) = (Arc::clone(&handler), caller.clone());
                 let found = run_blocking(move || {
+                    let request = Request::Attach {
+                        target: target.clone(),
+                        cols,
+                        rows,
+                    };
+                    if let Some(refusal) = lookup.refuses(&request, &from) {
+                        return (Err(refusal), None);
+                    }
                     let found = lookup.attach_target(&target);
                     let missing = matches!(found, Err(Response::NotFound));
                     let ended = missing.then(|| lookup.ended_target(&target)).flatten();
@@ -670,5 +682,54 @@ mod tests {
     #[test]
     fn a_session_snapshot_always_fits_one_frame() {
         const { assert!(weavr_session::SNAPSHOT_MAX_BYTES < frame::MAX_PAYLOAD) };
+    }
+
+    /// Attaching gives the keys of a session, so it is refused like any other request.
+    #[tokio::test]
+    async fn who_may_not_attach_does_not_reach_the_session() {
+        struct Refuses;
+        impl Handler for Refuses {
+            fn lost_sessions(&self) -> Vec<SessionView> {
+                Vec::new()
+            }
+            fn handle(&self, _: Request) -> Response {
+                Response::NotFound
+            }
+            fn refuses(&self, request: &Request, _: &Caller) -> Option<Response> {
+                let code = "answering_question".to_owned();
+                matches!(request, Request::Attach { .. }).then_some(Response::Error { code })
+            }
+            fn attach_target(&self, _: &str) -> Result<(SessionView, Arc<PtyProcess>), Response> {
+                panic!("looked up although refused")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (_listener, daemon) = bind(&StatePaths::at(dir.path()), "i").unwrap();
+        let (mut client, service) = tokio::io::duplex(64 * 1024);
+        let hello = Request::Hello {
+            protocol: PROTOCOL,
+            cookie: daemon.cookie.clone(),
+            client_version: "test".into(),
+        };
+        let caller = Caller::default();
+        tokio::spawn(handle_connection(
+            service,
+            caller,
+            Arc::new(daemon),
+            Arc::new(Refuses),
+        ));
+        send_control(&mut client, &hello).await.unwrap();
+        let _: Response = read_control(&mut client).await.unwrap();
+        let attach = Request::Attach {
+            target: "api".into(),
+            cols: 80,
+            rows: 24,
+        };
+        send_control(&mut client, &attach).await.unwrap();
+        let reply: Response = read_control(&mut client).await.unwrap();
+        assert!(
+            matches!(&reply, Response::Error { code } if code == "answering_question"),
+            "{reply:?}"
+        );
     }
 }

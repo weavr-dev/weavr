@@ -240,3 +240,23 @@ async fn a_link_that_goes_silent_is_noticed_and_retried() {
         status(&home)
     );
 }
+
+/// The credential would go with every request, readable for anybody on the way.
+#[test]
+fn login_needs_an_address_nobody_can_listen_in_on() {
+    let home = TestHome::new();
+    for server in [
+        "http://192.0.2.1",
+        "http://relay.example:8080",
+        "ftp://relay.example",
+    ] {
+        let out = home.weavr(&["login", "--server", server]);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{server}: {}",
+            text(&out.stderr)
+        );
+        assert!(text(&out.stderr).contains("https://"), "{server}");
+    }
+}

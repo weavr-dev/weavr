@@ -157,6 +157,9 @@ pub(crate) async fn call(
         Ok(Response::Error { code }) if unknown_to_service(&code) => {
             Err(failure(EXIT_UNEXPECTED, m.get("error.older_service")))
         }
+        Ok(Response::Error { code }) if code == "answering_question" => {
+            Err(failure(EXIT_REFUSED, m.get("error.answering_only")))
+        }
         reply => reply.map_err(|e| unexpected(m, e)),
     }
 }
@@ -1074,6 +1077,11 @@ pub(crate) fn account_failure(
             "error.server_unsupported",
             Some(("server", server)),
         ),
+        "server_insecure" => (
+            EXIT_USAGE,
+            "error.server_insecure",
+            Some(("server", server)),
+        ),
         "no_team" => (EXIT_USAGE, "error.no_team", None),
         "team_choose" => (EXIT_USAGE, "error.team_choose", None),
         "team_unknown" => (
@@ -1126,17 +1134,7 @@ pub(crate) fn remote_failure(m: &Messages, server: &str, e: RemoteError) -> Fail
 /// The address to open in a browser, if it is safe: `https://`, or `http://` on this computer.
 /// A relay could otherwise make the CLI start any protocol handler (B3 review).
 pub(crate) fn browser_url(url: &str) -> Option<&str> {
-    if url.chars().any(char::is_control) {
-        return None;
-    }
-    let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-        .iter()
-        .any(|prefix| {
-            url.strip_prefix(prefix).is_some_and(|rest| {
-                rest.is_empty() || rest.starts_with(':') || rest.starts_with('/')
-            })
-        });
-    (url.starts_with("https://") || local).then_some(url)
+    crate::ipc::is_safe_address(url).then_some(url)
 }
 
 /// Text from the relay on one line, without what cannot be seen or would steer the terminal.
@@ -1478,6 +1476,9 @@ mod safety_tests {
         );
         for bad in [
             "http://evil.example/x",
+            "http://localhost.evil.example/x",
+            "http://localhost@evil.example/x",
+            "http://localhost:@evil.example/x",
             "ms-msdt:/id x",
             "search-ms:query=x",
             r"\\server\share\run.exe",

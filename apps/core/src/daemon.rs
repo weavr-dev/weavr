@@ -794,6 +794,27 @@ impl DaemonHandler {
 }
 
 impl Handler for DaemonHandler {
+    /// A teammate's question does not reach other sessions with its owner's rights (WR-SEC-03).
+    fn refuses(&self, request: &Request, caller: &Caller) -> Option<Response> {
+        let reaches = matches!(
+            request,
+            Request::MayAsk
+                | Request::AskRemote { .. }
+                | Request::AskAgent { .. }
+                | Request::StartSession { .. }
+                | Request::StartAgain { .. }
+                | Request::Attach { .. }
+                | Request::Terminate { .. }
+                | Request::StopDaemon
+        );
+        (reaches && self.is_answering(caller)).then(|| {
+            tracing::warn!("a request refused: its session is answering a question");
+            Response::Error {
+                code: "answering_question".into(),
+            }
+        })
+    }
+
     fn handle_from(&self, request: Request, caller: Caller) -> Response {
         if person::only(&request) {
             if let Err(code) = crate::grants::person_check(&caller, &self.session_pids()) {
@@ -802,15 +823,10 @@ impl Handler for DaemonHandler {
             }
             return self.person_request(request);
         }
+        if let Some(refusal) = self.refuses(&request, &caller) {
+            return refusal;
+        }
         match request {
-            Request::MayAsk | Request::AskRemote { .. } | Request::AskAgent { .. }
-                if self.is_answering(&caller) =>
-            {
-                tracing::warn!("a question refused: its session is answering one");
-                Response::Error {
-                    code: "answering_question".into(),
-                }
-            }
             Request::AskRemote { .. } => {
                 let reply = self.handle(request);
                 self.askers.note(&reply, &caller);
