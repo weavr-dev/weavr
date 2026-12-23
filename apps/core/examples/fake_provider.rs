@@ -3,7 +3,7 @@
 //! like an interactive agent, with an input row that takes a typed or pasted prompt and answers
 //! it on its screen and, as Claude Code, in its record; with them it prints that provider's JSON answer. No model runs.
 //! As Claude Code it takes `--session-id <id>` and `--resume [id]`, tells which conversation it
-//! has open, begins another on `/clear`, goes to one on `/resume <id>` and ends on `/exit`.
+//! has open, answers what it is started with (`-- <task>`), begins another on `/clear`, goes to one on `/resume <id>` and ends on `/exit`.
 
 use std::io::Write;
 
@@ -363,7 +363,23 @@ mod agent {
             ));
         }
 
+        /// What it was started with, as each of the tools takes it.
+        fn first_task() -> Option<String> {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            if let Some(i) = args.iter().position(|a| a == "--") {
+                return Some(args[i + 1..].join(" "));
+            }
+            args.iter().find_map(|a| {
+                let task = a.strip_prefix("--prompt-interactive=");
+                task.or_else(|| a.strip_prefix("--prompt="))
+                    .map(str::to_owned)
+            })
+        }
+
         fn live(&mut self) {
+            if let Some(task) = Agent::first_task() {
+                self.answer(&task);
+            }
             let mut typed = String::new();
             let mut raw: Vec<u8> = Vec::new();
             loop {

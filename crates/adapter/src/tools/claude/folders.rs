@@ -9,9 +9,10 @@ pub(crate) fn folder_name(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(plain).collect()
 }
 
-/// Claude Code keeps a folder's conversations in `~/.claude/projects/<folder>`.
+/// Claude Code keeps a folder's conversations in `projects/<folder>` of its own.
 pub fn claude_project_dir(home: &Path, cwd: &Path) -> PathBuf {
-    home.join(".claude").join("projects").join(folder_name(cwd))
+    let projects = crate::claude_dir(home).join("projects");
+    projects.join(folder_name(cwd))
 }
 
 /// The newest conversation of `cwd`; `None` when there is none.
@@ -33,13 +34,9 @@ mod tests {
     #[test]
     fn claude_project_folder_name() {
         let dir = claude_project_dir(Path::new("H"), Path::new(r"C:\code\weavr"));
-        assert_eq!(
-            dir,
-            Path::new("H")
-                .join(".claude")
-                .join("projects")
-                .join("C--code-weavr")
-        );
+        // Below the folder the person chose for the tool, if they chose one.
+        let projects = crate::claude_dir(Path::new("H")).join("projects");
+        assert_eq!(dir, projects.join("C--code-weavr"));
         let dir = claude_project_dir(Path::new("H"), Path::new(r"C:\proje\ön yüz.v2"));
         assert_eq!(dir.file_name().unwrap(), "C--proje--n-y-z-v2");
     }

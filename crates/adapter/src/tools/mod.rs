@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::ask::{Answer, AskError, Question, prompt};
 use crate::record::Event;
+use crate::start::{NewAgent, NoStart};
 use crate::{Child, Feature, Provider, Stage, Support};
 
 /// The run of a question, once the tool has said how: in which conversation and with which
@@ -63,6 +64,16 @@ pub(crate) trait Tool: Sync {
 
     /// The answer in the lines of JSON it printed.
     fn answer(&self, printed: &[Value]) -> Result<Said, NoAnswer>;
+
+    /// The arguments its interface starts with. A task and a model are values, whatever they look
+    /// like: neither may be taken for an option.
+    fn starting(&self, program: &Path, new: &NewAgent<'_>) -> Result<Vec<String>, NoStart>;
+
+    /// Its own arguments without the task.
+    fn without_task(&self, args: &[String]) -> Vec<String> {
+        let own = args.iter().take_while(|word| *word != "--");
+        own.cloned().collect()
+    }
 
     /// Whether a question is asked in a copy of the open conversation, where one is known.
     fn copies(&self) -> bool {
@@ -154,6 +165,18 @@ pub fn tasks(id: &str) -> Option<Box<dyn Tasks>> {
 /// The last line whose field `name` is there, which has the result.
 fn last_with<'a>(printed: &'a [Value], name: &str) -> Option<&'a Value> {
     printed.iter().rev().find(|v| v.get(name).is_some())
+}
+
+/// `--model <model> -- <task>`, as several tools take them.
+fn option_and_words(new: &NewAgent<'_>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(model) = new.model {
+        args.extend(owned(&["--model", model]));
+    }
+    if let Some(task) = new.task {
+        args.extend(owned(&["--", task]));
+    }
+    args
 }
 
 fn owned(items: &[&str]) -> Vec<String> {

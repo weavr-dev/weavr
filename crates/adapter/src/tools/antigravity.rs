@@ -8,7 +8,11 @@ use serde_json::Value;
 use super::{Keeps, NoAnswer, Said, Tool, last_with, owned, text_of};
 use crate::ask::Question;
 use crate::record::{Event, inside, string};
+use crate::start::{NewAgent, NoStart};
 use crate::{Feature, Support};
+
+/// Answers it and stays open; as one word, so that the task is never taken for an option.
+const TASK: &str = "--prompt-interactive=";
 
 pub(super) struct Antigravity;
 
@@ -21,6 +25,17 @@ impl Tool for Antigravity {
             MatchAnswer | WaitWhenBusy | ReadOnly | NoContextPollution => Support::Yes,
             FindSession | AskInSession | ResumeContext => Support::No,
         }
+    }
+
+    fn starting(&self, _program: &Path, new: &NewAgent<'_>) -> Result<Vec<String>, NoStart> {
+        let mut args = new.model.map_or_else(Vec::new, |m| owned(&["--model", m]));
+        args.extend(new.task.map(|task| format!("{TASK}{task}")));
+        Ok(args)
+    }
+
+    fn without_task(&self, args: &[String]) -> Vec<String> {
+        let own = args.iter().filter(|word| !word.starts_with(TASK));
+        own.cloned().collect()
     }
 
     fn args(&self, q: &Question<'_>, prompt: String) -> Vec<String> {

@@ -74,6 +74,19 @@ pub enum Request {
         cols: u16,
         rows: u16,
     },
+    /// Starts an AI tool in a terminal of its own (`adapter-8`); [`Response::Session`].
+    StartAgent {
+        /// Its stable name or that of its program.
+        tool: String,
+        /// As the tool calls it.
+        model: Option<String>,
+        /// What it begins with.
+        task: Option<String>,
+        alias: Option<String>,
+        cwd: PathBuf,
+        cols: u16,
+        rows: u16,
+    },
     Terminate {
         target: String,
     },

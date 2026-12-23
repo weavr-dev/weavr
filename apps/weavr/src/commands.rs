@@ -4,8 +4,9 @@ use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
-use weavr_types::{AgentState, AnswerSource, SessionState};
+use weavr_types::{AgentState, AnswerSource, Provider, SessionState};
 
 use crate::account::{self, Account};
 use crate::agents::{self, AgentJson, AnswerJson, CoreError};
@@ -35,7 +36,7 @@ pub(crate) const EXIT_TIMED_OUT: u8 = 5;
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Size given to sessions started from the command line, until a view attaches.
-const DEFAULT_SIZE: (u16, u16) = (120, 30);
+pub(crate) const DEFAULT_SIZE: (u16, u16) = (120, 30);
 
 pub(crate) struct Failure {
     pub(crate) code: u8,
@@ -369,6 +370,38 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         } => workspace_list(&mut conn, m, json).await,
         Command::Agents { action: None, json } => agents_list(&mut conn, m, json).await,
         Command::Agents {
+            action:
+                Some(AgentsAction::Start {
+                    tool,
+                    task,
+                    model,
+                    name,
+                    cwd,
+                    json,
+                }),
+            ..
+        } => {
+            let new = agents::New {
+                tool,
+                task,
+                model,
+                name,
+                cwd,
+            };
+            let started = agents::start(&mut conn, m, new).await;
+            let session = started.map_err(|e| e.failure)?;
+            said_started(m, &session, json)
+        }
+        Command::Agents {
+            action:
+                Some(AgentsAction::Wait {
+                    target,
+                    json,
+                    timeout,
+                }),
+            ..
+        } => agents_wait(&mut conn, m, &target, json, timeout).await,
+        Command::Agents {
             action: Some(AgentsAction::Features { target, json }),
             ..
         } => agents_features(&mut conn, m, &target, json).await,
@@ -563,6 +596,37 @@ async fn agents_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome
     }
     println!("{}", aligned(&lines.join("\n")));
     Ok(())
+}
+
+/// `weavr agents wait`: until the agent has nothing to do or waits for a person.
+async fn agents_wait(
+    conn: &mut Connection,
+    m: &Messages,
+    target: &str,
+    json: bool,
+    timeout: u64,
+) -> Outcome {
+    let session = resolve_target(conn, m, target).await?;
+    let ended = agents::wait(conn, &session, Duration::from_secs(timeout))
+        .await
+        .map_err(|e| core_failure(m, target, e))?;
+    let alias = [("alias", session.alias.as_str())];
+    if json {
+        print_json(&agents::WaitedJson::new(&session, ended), m)?;
+    }
+    match ended {
+        agents::Waited::Idle | agents::Waited::Blocked if json => Ok(()),
+        agents::Waited::Idle => {
+            println!("{}", m.fmt("wait.idle", &alias));
+            Ok(())
+        }
+        agents::Waited::Blocked => {
+            println!("{}", m.fmt("wait.blocked", &alias));
+            Ok(())
+        }
+        agents::Waited::Gone => Err(failure(EXIT_UNREACHABLE, m.fmt("wait.gone", &alias))),
+        agents::Waited::Busy => Err(failure(EXIT_TIMED_OUT, m.fmt("wait.busy", &alias))),
+    }
 }
 
 async fn agents_features(conn: &mut Connection, m: &Messages, target: &str, json: bool) -> Outcome {
@@ -776,30 +840,30 @@ async fn start(
         rows: DEFAULT_SIZE.1,
     };
     match call(conn, m, request).await? {
-        Response::Session { session } if json => print_json(&SessionJson::from(&*session), m),
-        Response::Session { session } => {
-            println!(
-                "{}",
-                m.fmt(
-                    "session.started",
-                    &[("alias", &session.alias), ("id", &session.id)]
-                )
-            );
-            Ok(())
+        Response::Session { session } => said_started(m, &session, json),
+        Response::Error { code } if code == "invalid_alias" => {
+            Err(bad_alias(m, name.as_deref().unwrap_or_default()))
         }
-        Response::Error { code } if code == "invalid_alias" => Err(failure(
-            EXIT_USAGE,
-            m.fmt(
-                "error.invalid_alias",
-                &[("alias", name.as_deref().unwrap_or_default())],
-            ),
-        )),
         Response::Error { code } => {
             let program = named.unwrap_or_default();
             Err(start_failure(m, &code, &program, &folder))
         }
         other => Err(unexpected(m, format!("{other:?}"))),
     }
+}
+
+fn said_started(m: &Messages, session: &SessionView, json: bool) -> Outcome {
+    if json {
+        return print_json(&SessionJson::from(session), m);
+    }
+    let values = [("alias", &*session.alias), ("id", &*session.id)];
+    println!("{}", m.fmt("session.started", &values));
+    Ok(())
+}
+
+pub(crate) fn bad_alias(m: &Messages, alias: &str) -> Failure {
+    let message = m.fmt("error.invalid_alias", &[("alias", alias)]);
+    failure(EXIT_USAGE, message)
 }
 
 /// Why nothing could be started, by the service's code.
@@ -814,6 +878,20 @@ pub(crate) fn start_failure(m: &Messages, code: &str, program: &str, folder: &Pa
             EXIT_USAGE,
             m.fmt("error.program_missing", &[("program", program)]),
         ),
+        "too_many_started" => failure(EXIT_REFUSED, m.get("error.too_many_started")),
+        "unknown_tool" => failure(
+            EXIT_USAGE,
+            m.fmt(
+                "error.cannot_start",
+                &[
+                    ("tool", &printable(program)),
+                    ("tools", &Provider::ALL.map(Provider::id).join(", ")),
+                ],
+            ),
+        ),
+        "invalid_model" | "invalid_task" | "model_refused" => {
+            failure(EXIT_USAGE, m.get(&format!("error.{code}")))
+        }
         _ => failure(
             EXIT_UNEXPECTED,
             m.fmt("error.start_failed", &[("detail", code)]),

@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::{Keeps, NoAnswer, Run, Said, Tool};
 use crate::ask::{self, Answer, AskError, Question, command, prompt, quiet};
 use crate::record::{Event, string, texts};
+use crate::start::{NewAgent, NoStart};
 use crate::{Feature, Provider, Refusal, Support};
 
 /// Tried by hand. Another version 2 has to show first that it keeps to the rules (`trial`).
@@ -24,6 +25,9 @@ const MAJOR: &str = "2";
 
 /// For what is asked of it besides the question, which takes a few seconds.
 const SHORT: Duration = Duration::from_secs(20);
+
+/// As one word, so that the task is never taken for an option.
+const TASK: &str = "--prompt=";
 
 const AGENT: &str = "weavr-question";
 
@@ -80,6 +84,22 @@ impl Tool for OpenCode {
             Feature::FindSession => Support::No,
             _ => Support::Yes,
         }
+    }
+
+    /// Its interface has no option for the model, so a conversation is made with it first.
+    fn starting(&self, program: &Path, new: &NewAgent<'_>) -> Result<Vec<String>, NoStart> {
+        let mut args = Vec::new();
+        if let Some(model) = new.model {
+            let id = conversation_with(program, new.cwd, model)?;
+            args.extend(["--session".to_owned(), id]);
+        }
+        args.extend(new.task.map(|task| format!("{TASK}{task}")));
+        Ok(args)
+    }
+
+    fn without_task(&self, args: &[String]) -> Vec<String> {
+        let own = args.iter().filter(|word| !word.starts_with(TASK));
+        own.cloned().collect()
     }
 
     /// In a new conversation; [`Tool::ask`] looks first whether the open one can be copied.
@@ -220,6 +240,24 @@ fn data(program: &Path, q: &Question<'_>, request: &[&str]) -> Option<Value> {
     let args = [&["api", "--standalone"], request].concat();
     let mut said: Value = serde_json::from_str(&said(program, q, &args)?).ok()?;
     Some(said["data"].take())
+}
+
+/// The id of a new conversation of the owner's, with `model` (`<who offers it>/<name>`).
+fn conversation_with(program: &Path, cwd: &Path, model: &str) -> Result<String, NoStart> {
+    let (offers, name) = model.split_once('/').ok_or(NoStart::Model)?;
+    if offers.is_empty() || name.is_empty() || name.starts_with('/') {
+        return Err(NoStart::Model);
+    }
+    let body = serde_json::json!({"model": {"providerID": offers, "id": name}}).to_string();
+    let mut command = quiet(program);
+    command.current_dir(cwd).env("PWD", cwd);
+    command.args(["api", "--standalone", "POST", "/api/session", "-d", &body]);
+    let made = ask::said(command, SHORT).filter(|(status, _)| status.success());
+    let made: Option<Value> = made.and_then(|(_, said)| serde_json::from_str(&said).ok());
+    let id = made.as_ref().and_then(|made| made["data"]["id"].as_str());
+    id.filter(|id| is_id(id))
+        .map(str::to_owned)
+        .ok_or(NoStart::Refused)
 }
 
 /// What a program of this version may be asked; `None` when it does not start or say it.

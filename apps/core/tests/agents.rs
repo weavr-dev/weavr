@@ -389,6 +389,7 @@ fn an_answering_run_asks_nobody() {
     // Nor does it start, open or end another session with its owner's rights (WR-SEC-03).
     for reach in [
         "session start --name yeni -- cmd.exe",
+        "agents start claude-code gorev",
         "session terminate ajan --yes",
     ] {
         let out = home.weavr(&["ask", "ajan", &format!("[does] {reach}")]);
@@ -412,6 +413,139 @@ fn an_answering_run_asks_nobody() {
         assert_eq!(refused["isError"], true, "{refused}");
         assert_eq!(refused["structuredContent"]["error"], "answering_question");
     }
+    let start = serde_json::json!({"tool": "claude-code", "task": "gorev"});
+    let refused = mcp.tool("start_agent", start);
+    assert_eq!(refused["structuredContent"]["error"], "answering_question");
+}
+
+/// `adapter-8` AC-1, AC-2, AC-5: what it is given arrives as it was written, and waiting ends
+/// with its work.
+#[test]
+fn an_agent_is_started_with_a_model_and_a_task_and_waited_for() {
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    let log = bin.path().join("log");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
+        ("FAKE_PROVIDER_LOG", &log),
+    ]);
+    let task = "--fix \"it\" & [stages] %PATH%";
+    let start = [
+        "agents", "start", "claude", "--model", "opus", "--json", "--",
+    ];
+    let out = home.weavr(&[&start[..], &[task]].concat());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let session: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(session["alias"], "claude", "{session}");
+
+    let began = std::time::Instant::now();
+    let out = home.weavr(&["agents", "wait", "claude", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let waited: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(waited["state"], "idle", "{waited}");
+    // Its three steps take nine seconds.
+    assert!(
+        began.elapsed() > Duration::from_secs(6),
+        "{:?}",
+        began.elapsed()
+    );
+    let given = std::fs::read_to_string(&log).unwrap();
+    let given: Vec<&str> = given.trim_end_matches('\u{1e}').split('\u{1f}').collect();
+    assert_eq!(given[..3], ["--model", "opus", "--session-id"], "{given:?}");
+    assert_eq!(given[4..], ["--", task]);
+
+    // One that asks its owner something is not done, and one that goes on is not either.
+    let out = home.weavr(&[
+        "agents",
+        "start",
+        "claude-code",
+        "[menu]",
+        "--name",
+        "soran",
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = home.weavr(&["agents", "wait", "soran"]);
+    assert!(
+        text(&out.stdout).contains("waits for a person"),
+        "{}",
+        text(&out.stdout)
+    );
+    let mut mcp = Mcp::start(&home, &[]);
+    let slow = serde_json::json!({"tool": "claude-code", "task": "[slow]", "name": "uzun"});
+    let started = mcp.tool("start_agent", slow);
+    assert_eq!(started["structuredContent"]["alias"], "uzun", "{started}");
+    let wait = serde_json::json!({"target": "uzun", "timeout_seconds": 6});
+    let waited = mcp.tool("wait_for_agent", wait);
+    assert_eq!(waited["structuredContent"]["state"], "busy", "{waited}");
+    let out = home.weavr(&["agents", "wait", "uzun", "--timeout", "3"]);
+    assert_eq!(out.status.code(), Some(5), "{}", text(&out.stderr));
+
+    for (args, code) in [
+        (["agents", "start", "vim", "x"], "It can start: claude-code"),
+        (["agents", "start", "claude", " "], "task is empty"),
+    ] {
+        let out = home.weavr(&args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(text(&out.stderr).contains(code), "{}", text(&out.stderr));
+    }
+    let out = home.weavr(&["agents", "start", "claude", "--model=--yolo"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+}
+
+/// `adapter-8` AC-4: agents that start agents come to an end. A person outside is not counted.
+#[test]
+fn only_so_many_are_started_from_inside_sessions() {
+    let bin = tempfile::tempdir().unwrap();
+    let home = home_with(&[("WEAVR_MAX_STARTED", Path::new("1"))]);
+    let (weavr, dir) = (cli(), bin.path().display().to_string());
+    let script = bin.path().join("start.cmd");
+    let start = |name: &str| {
+        format!(
+            "@\"{weavr}\" session start --name {name} -- cmd.exe > \"{dir}\\{name}.txt\" 2>&1\r\n@echo %errorlevel% >> \"{dir}\\{name}.txt\"\r\n"
+        )
+    };
+    let end = format!("@\"{weavr}\" session terminate bir --yes >nul 2>&1\r\n");
+    let script_text = [
+        start("bir"),
+        start("iki"),
+        end,
+        start("son"),
+        format!("@ren \"{dir}\\son.txt\" bitti.txt\r\n@pause\r\n"),
+    ]
+    .concat();
+    std::fs::write(&script, script_text).unwrap();
+    let script = script.display().to_string();
+    for name in ["dis-a", "dis-b"] {
+        let out = home.weavr(&["session", "start", "--name", name, "--", "cmd.exe"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let out = home.weavr(&[
+        "session", "start", "--name", "ic", "--", "cmd.exe", "/d", "/c", &script,
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let done = bin.path().join("bitti.txt");
+    assert!(wait_until(Duration::from_secs(40), || done.exists()));
+    let said = |name: &str| std::fs::read_to_string(bin.path().join(name)).unwrap();
+    assert!(
+        said("bir.txt").contains("Started bir"),
+        "{}",
+        said("bir.txt")
+    );
+    assert!(
+        said("iki.txt").contains("Too many terminals"),
+        "{}",
+        said("iki.txt")
+    );
+    assert!(
+        said("iki.txt").trim_end().ends_with('3'),
+        "{}",
+        said("iki.txt")
+    );
+    assert!(
+        said("bitti.txt").contains("Started son"),
+        "{}",
+        said("bitti.txt")
+    );
 }
 
 /// Talks to `weavr mcp` over stdio, one JSON-RPC message per line.
@@ -510,6 +644,8 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
             "list_agents",
             "get_agent_status",
             "ask_agent",
+            "start_agent",
+            "wait_for_agent",
             "get_conversation"
         ]
     );

@@ -98,6 +98,41 @@ fn is_missing(error: &str) -> bool {
     .any(|words| error.contains(words))
 }
 
+/// The file a bare name means, as a shell would find it. Without this a tool that npm installed
+/// is not found on Windows: beside its `.cmd` lies a script of the same name for other systems.
+fn found(program: &str) -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = cfg!(windows).then(|| found_on(&path, program)).flatten();
+    found.map_or_else(|| program.into(), Into::into)
+}
+
+fn found_on(path: &std::ffi::OsStr, program: &str) -> Option<std::path::PathBuf> {
+    if program.contains(['/', '\\', ':', '.']) {
+        return None;
+    }
+    let folders = std::env::split_paths(path).filter(|f| f.is_absolute());
+    let files = |folder: std::path::PathBuf| {
+        ["exe", "com", "cmd", "bat"].map(|end| folder.join(format!("{program}.{end}")))
+    };
+    folders.flat_map(files).find(|file| file.is_file())
+}
+
+fn command(spec: &CommandSpec) -> CommandBuilder {
+    let mut command = match &spec.program {
+        Some(program) => {
+            let mut command = CommandBuilder::new(found(program));
+            command.args(&spec.args);
+            command
+        }
+        None => CommandBuilder::new_default_prog(),
+    };
+    command.cwd(&spec.cwd);
+    command.env("PWD", &spec.cwd);
+    command.env_remove(SERVICE_MARKER_ENV);
+    command.env(SESSION_MARKER_ENV, "1");
+    command
+}
+
 fn pty_size(size: TermSize) -> PtySize {
     PtySize {
         rows: size.rows.max(1),
@@ -133,24 +168,12 @@ impl PtyProcess {
         let pair = native_pty_system()
             .openpty(pty_size(size))
             .map_err(|e| PtyError::Open(e.to_string()))?;
-        let mut command = match &spec.program {
-            Some(program) => {
-                let mut command = CommandBuilder::new(program);
-                command.args(&spec.args);
-                command
+        let mut child = pair.slave.spawn_command(command(spec)).map_err(|e| {
+            match is_missing(&e.to_string()) {
+                true => PtyError::NoProgram,
+                false => PtyError::Spawn(e.to_string()),
             }
-            None => CommandBuilder::new_default_prog(),
-        };
-        command.cwd(&spec.cwd);
-        command.env_remove(SERVICE_MARKER_ENV);
-        command.env(SESSION_MARKER_ENV, "1");
-        let mut child =
-            pair.slave
-                .spawn_command(command)
-                .map_err(|e| match is_missing(&e.to_string()) {
-                    true => PtyError::NoProgram,
-                    false => PtyError::Spawn(e.to_string()),
-                })?;
+        })?;
         let pid = child.process_id();
         if !pid.is_some_and(mark) {
             let _ = child.kill();
@@ -472,6 +495,39 @@ mod tests {
 
     fn parser() -> vt100::Parser<TerminalReplies> {
         vt100::Parser::new_with_callbacks(nonzero(24), nonzero(80), 0, TerminalReplies::default())
+    }
+
+    /// `adapter-8` S-6: npm puts a script for other systems beside the `.cmd` file.
+    #[test]
+    fn a_bare_name_means_a_file_windows_can_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("a"), dir.path().join("b"));
+        for folder in [&first, &second] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let path = std::env::join_paths([&first, &second]).unwrap();
+        std::fs::write(first.join("tool"), "").unwrap();
+        assert_eq!(found_on(&path, "tool"), None);
+        std::fs::write(second.join("tool.exe"), "").unwrap();
+        assert_eq!(found_on(&path, "tool"), Some(second.join("tool.exe")));
+        std::fs::write(first.join("tool.cmd"), "").unwrap();
+        assert_eq!(found_on(&path, "tool"), Some(first.join("tool.cmd")));
+        // A path or a name with its ending is what was meant.
+        for exact in ["tool.cmd", r"a\tool", "./tool"] {
+            assert_eq!(found_on(&path, exact), None, "{exact}");
+        }
+    }
+
+    /// Some tools open the project that `PWD` names, and the service has its own.
+    #[test]
+    fn a_program_is_told_the_folder_it_starts_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = CommandSpec {
+            program: Some("tool".into()),
+            args: Vec::new(),
+            cwd: dir.path().to_owned(),
+        };
+        assert_eq!(command(&spec).get_env("PWD"), Some(dir.path().as_os_str()));
     }
 
     #[test]

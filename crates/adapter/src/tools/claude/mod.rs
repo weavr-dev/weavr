@@ -16,6 +16,7 @@ pub use self::tasks::{ClaudeOpen, claude_open, claude_open_since};
 use super::{Conversations, Keeps, NoAnswer, Said, Tasks, Tool, owned, text_of};
 use crate::ask::{Question, kind};
 use crate::record::{Event, inside, string, texts};
+use crate::start::{NewAgent, NoStart};
 use crate::{Feature, Stage, Support};
 
 /// Tools it may use for a question: reading only.
@@ -27,6 +28,10 @@ impl Tool for Claude {
     /// Real tests: `tests/real_providers.rs` (`claude_*`).
     fn support(&self, _feature: Feature) -> Support {
         Support::Yes
+    }
+
+    fn starting(&self, _program: &Path, new: &NewAgent<'_>) -> Result<Vec<String>, NoStart> {
+        Ok(super::option_and_words(new))
     }
 
     fn args(&self, q: &Question<'_>, prompt: String) -> Vec<String> {

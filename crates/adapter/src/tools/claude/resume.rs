@@ -66,6 +66,8 @@ struct Line {
     id: Option<String>,
     /// Whether the id is for a new conversation.
     new: bool,
+    /// What it is given to begin with, and the `--` before it. Never given a second time.
+    task: Vec<String>,
 }
 
 /// `8-4-4-4-12` hexadecimal digits: safe in a path and on a command line.
@@ -85,6 +87,7 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
         named: false,
         id: None,
         new: false,
+        task: Vec::new(),
     };
     let mut words = args.get(before..)?.iter().peekable();
     while let Some(word) = words.next() {
@@ -113,6 +116,9 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
                 if inline.is_none() {
                     line.kept.push(words.next()?.clone());
                 }
+            }
+            "--" => {
+                line.task = [vec![word.clone()], words.by_ref().cloned().collect()].concat();
             }
             _ => return None,
         }
@@ -152,8 +158,9 @@ pub fn naming(
 ) -> Vec<String> {
     let again = |line: &Line| line.new && line.id.as_ref().is_some_and(|id| used.contains(id));
     match (read(program, args), new_id(random)) {
-        (Some(line), Some(id)) if !line.named || again(&line) => {
-            with(args, line, &["--session-id", &id])
+        (Some(mut line), Some(id)) if !line.named || again(&line) => {
+            let task = std::mem::take(&mut line.task);
+            [with(args, line, &["--session-id", &id]), task].concat()
         }
         _ => args.to_vec(),
     }
@@ -164,7 +171,7 @@ pub fn naming(
 pub fn afresh(program: Option<&str>, args: &[String], random: &str) -> Vec<String> {
     match (read(program, args), new_id(random)) {
         (Some(line), Some(id)) => with(args, line, &["--session-id", &id]),
-        _ => args.to_vec(),
+        _ => crate::without_task(program, args),
     }
 }
 
@@ -307,6 +314,7 @@ mod tests {
             "-c",
             "mcp list",
             "--model opus fix-it",
+            "fix-it -- more",
             "--name",
         ] {
             assert_eq!(named(own), own);
@@ -319,6 +327,25 @@ mod tests {
         // No other tool takes one.
         assert!(naming(Some("codex"), &[], RANDOM, &[]).is_empty());
         assert!(naming(None, &[], RANDOM, &[]).is_empty());
+    }
+
+    /// `adapter-8` D-2.
+    #[test]
+    fn a_task_is_given_with_the_first_start_only() {
+        let line = "--model opus -- --fix it";
+        let first = named(line);
+        assert_eq!(
+            first,
+            format!("--model opus --session-id {NEW} -- --fix it")
+        );
+        assert_eq!(again(&first), format!("--model opus --session-id {NEW}"));
+        assert_eq!(
+            goes_on(&first, Continues::Yes).unwrap(),
+            format!("--model opus --resume {NEW}")
+        );
+        // Nor by a tool whose conversations Weavr cannot name.
+        let args = words("--model gpt -- fix it");
+        assert_eq!(afresh(Some("codex"), &args, RANDOM), ["--model", "gpt"]);
     }
 
     #[test]

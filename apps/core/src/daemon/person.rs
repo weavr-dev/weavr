@@ -45,6 +45,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::Resolve { .. }
         | Request::StartSession { .. }
         | Request::StartAgain { .. }
+        | Request::StartAgent { .. }
         | Request::Terminate { .. }
         | Request::Rename { .. }
         | Request::Attach { .. }

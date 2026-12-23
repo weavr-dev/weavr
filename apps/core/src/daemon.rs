@@ -6,6 +6,7 @@ mod asking;
 mod background;
 mod continuing;
 mod person;
+mod starting;
 mod streams;
 mod typed;
 
@@ -184,6 +185,8 @@ struct DaemonHandler {
     tasks: Mutex<std::collections::HashMap<u32, Option<Box<dyn weavr_adapter::Tasks>>>>,
     /// Who asked the questions whose answers are waited for.
     askers: asking::Askers,
+    /// Which sessions were started from inside one.
+    starts: starting::Starts,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
@@ -226,6 +229,7 @@ impl DaemonHandler {
             telling: Mutex::default(),
             tasks: Mutex::default(),
             askers: asking::Askers::default(),
+            starts: starting::Starts::default(),
             told: Mutex::default(),
             sizes,
             remote,
@@ -803,6 +807,7 @@ impl Handler for DaemonHandler {
                 | Request::AskAgent { .. }
                 | Request::StartSession { .. }
                 | Request::StartAgain { .. }
+                | Request::StartAgent { .. }
                 | Request::Attach { .. }
                 | Request::Terminate { .. }
                 | Request::StopDaemon
@@ -827,6 +832,11 @@ impl Handler for DaemonHandler {
             return refusal;
         }
         match request {
+            Request::StartSession { .. }
+            | Request::StartAgent { .. }
+            | Request::StartAgain { .. } => {
+                self.starts.counted(self, &caller, || self.handle(request))
+            }
             Request::AskRemote { .. } => {
                 let reply = self.handle(request);
                 self.askers.note(&reply, &caller);
@@ -977,6 +987,24 @@ impl Handler for DaemonHandler {
                 };
                 let spec = CommandSpec { program, args, cwd };
                 self.start_session(alias, spec, TermSize { cols, rows })
+            }
+            Request::StartAgent {
+                tool,
+                model,
+                task,
+                alias,
+                cwd,
+                cols,
+                rows,
+            } => {
+                let wanted = starting::Wanted {
+                    tool,
+                    model,
+                    task,
+                    alias,
+                    cwd,
+                };
+                self.start_agent(&wanted, TermSize { cols, rows })
             }
             Request::StartAgain {
                 session,

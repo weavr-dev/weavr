@@ -1,0 +1,171 @@
+//! Starting a tool with a model and a first task (`adapter-8`).
+
+use std::ffi::OsString;
+use std::path::Path;
+
+use weavr_types::tool_in;
+
+use crate::Provider;
+use crate::program::to_start;
+use crate::tools::of;
+
+/// Windows takes a command line of at most 32,767 characters.
+const LONGEST_TASK: usize = 16_000;
+const LONGEST_MODEL: usize = 100;
+
+/// An agent to be started.
+#[derive(Debug, Clone, Copy)]
+pub struct NewAgent<'a> {
+    pub provider: Provider,
+    /// As the tool itself calls it; its own choice without one.
+    pub model: Option<&'a str>,
+    pub task: Option<&'a str>,
+    pub cwd: &'a Path,
+}
+
+/// Why there is no command line for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoStart {
+    /// Not the name of a model, or not in the form this tool wants.
+    Model,
+    /// Too long, or with a character no command line can carry.
+    Task,
+    /// The tool itself did not take the model.
+    Refused,
+}
+
+impl NoStart {
+    pub fn code(self) -> &'static str {
+        match self {
+            NoStart::Model => "invalid_model",
+            NoStart::Task => "invalid_task",
+            NoStart::Refused => "model_refused",
+        }
+    }
+}
+
+/// The program and the arguments that start `new`.
+pub fn start(new: &NewAgent<'_>) -> Result<(String, Vec<String>), NoStart> {
+    if !new.model.is_none_or(is_model) {
+        return Err(NoStart::Model);
+    }
+    if !new.task.is_none_or(can_be_given) {
+        return Err(NoStart::Task);
+    }
+    let (program, mut args) = to_start(new.provider);
+    args.extend(of(new.provider).starting(&program, new)?);
+    let program = OsString::from(program).to_string_lossy().into_owned();
+    Ok((program, args))
+}
+
+/// The same command line without the task it began with: that is not given a second time.
+pub fn without_task(program: Option<&str>, args: &[String]) -> Vec<String> {
+    match tool_in(program, args) {
+        Some((provider, before)) => {
+            let (before, own) = args.split_at(before.min(args.len()));
+            [before, &of(provider).without_task(own)].concat()
+        }
+        None => args.to_vec(),
+    }
+}
+
+/// Never an option: it begins like a name, and has only what names of models are made of.
+fn is_model(name: &str) -> bool {
+    name.len() <= LONGEST_MODEL
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:/@#[]-".contains(c))
+}
+
+fn can_be_given(task: &str) -> bool {
+    !task.trim().is_empty() && task.len() <= LONGEST_TASK && !task.contains('\0')
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn new<'a>(provider: Provider, model: Option<&'a str>, task: Option<&'a str>) -> NewAgent<'a> {
+        NewAgent {
+            provider,
+            model,
+            task,
+            cwd: Path::new("."),
+        }
+    }
+
+    fn own(provider: Provider, model: Option<&str>, task: Option<&str>) -> Vec<String> {
+        let new = new(provider, model, task);
+        of(provider).starting(Path::new("x"), &new).unwrap()
+    }
+
+    /// AC-1, AC-2: as documented by each tool, and tried with those that are installed.
+    #[test]
+    fn a_model_and_a_task_are_handed_over_as_values() {
+        let task = "--help & fix \"it\" %PATH%\nthen stop";
+        for tool in [Provider::ClaudeCode, Provider::Codex] {
+            assert!(own(tool, None, None).is_empty());
+            assert_eq!(own(tool, Some("m-1"), None), ["--model", "m-1"]);
+            assert_eq!(
+                own(tool, Some("m-1"), Some(task)),
+                ["--model", "m-1", "--", task]
+            );
+        }
+        assert!(own(Provider::Antigravity, None, None).is_empty());
+        assert_eq!(
+            own(Provider::Antigravity, Some("m-1"), Some(task)),
+            ["--model", "m-1", &format!("--prompt-interactive={task}")]
+        );
+        // Without a model nothing has to be made for it first.
+        assert_eq!(
+            own(Provider::OpenCode, None, Some(task)),
+            [format!("--prompt={task}")]
+        );
+    }
+
+    #[test]
+    fn what_is_no_model_or_no_task_starts_nothing() {
+        let long = "x".repeat(LONGEST_MODEL + 1);
+        for bad in ["", "-p", "--dangerous", "a b", "a;b", "a\"b", "ü", &long] {
+            let refused = start(&new(Provider::ClaudeCode, Some(bad), None));
+            assert_eq!(refused, Err(NoStart::Model), "{bad:?}");
+        }
+        for good in [
+            "opus",
+            "claude-opus-5-6[1m]",
+            "opencode/big-pickle",
+            "a:b@c",
+        ] {
+            assert!(is_model(good), "{good}");
+        }
+        // This one's models are named with who offers them.
+        for bad in ["big-pickle", "opencode/", "opencode//x"] {
+            let refused = start(&new(Provider::OpenCode, Some(bad), None));
+            assert_eq!(refused, Err(NoStart::Model), "{bad:?}");
+        }
+        let long = "x".repeat(LONGEST_TASK + 1);
+        for bad in ["", " \n", "a\0b", &long] {
+            let refused = start(&new(Provider::ClaudeCode, None, Some(bad)));
+            assert_eq!(refused, Err(NoStart::Task), "{:.20}", bad);
+        }
+    }
+
+    /// D-2: what is left starts the same agent with the same model.
+    #[test]
+    fn a_task_is_not_given_a_second_time() {
+        for provider in Provider::ALL {
+            let args = own(provider, None, Some("fix it"));
+            assert!(!args.is_empty());
+            let left = without_task(Some(provider.program()), &args);
+            assert!(left.is_empty(), "{provider:?}: {left:?}");
+        }
+        let args = own(Provider::Antigravity, Some("m-1"), Some("fix it"));
+        assert_eq!(without_task(Some("agy"), &args), ["--model", "m-1"]);
+        // Another program's words are its own.
+        let args = ["test", "--", "--prompt=x"].map(str::to_owned);
+        assert_eq!(without_task(Some("cargo"), &args), args);
+        assert_eq!(without_task(None, &[]), Vec::<String>::new());
+    }
+}

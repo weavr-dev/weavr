@@ -10,6 +10,7 @@ mod live;
 mod procs;
 mod program;
 mod record;
+mod start;
 mod template;
 mod tools;
 
@@ -21,6 +22,7 @@ pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use record::{Record, Turn};
+pub use start::{NewAgent, NoStart, start, without_task};
 pub use template::{Broken, Fitting, Input, Reading, Template, Templates, built_in};
 pub use tools::claude::{
     ClaudeOpen, Known, afresh, claude_open_since, claude_project_dir, continues, continuing,

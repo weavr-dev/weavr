@@ -18,6 +18,40 @@ pub(crate) fn program(provider: Provider) -> PathBuf {
     installed.unwrap_or_else(|| PathBuf::from(name))
 }
 
+/// The program that starts `provider` in a terminal, with what has to come before its own
+/// arguments: a script that npm installed is run by Node.js, not through a shell, which would
+/// read signs in a task.
+pub(crate) fn to_start(provider: Provider) -> (PathBuf, Vec<String>) {
+    let program = program(provider);
+    let by_name = program.as_os_str() == provider.program();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let script = (cfg!(windows) && by_name).then(|| script(&path, provider.program()));
+    match script.flatten() {
+        Some((node, script)) => (node, vec![script.to_string_lossy().into_owned()]),
+        None => (program, Vec::new()),
+    }
+}
+
+/// The Node.js and the script behind npm's `.cmd` file for `name`, unless a program comes first.
+fn script(path: &OsStr, name: &str) -> Option<(PathBuf, PathBuf)> {
+    let folders = || std::env::split_paths(path).filter(|f| f.is_absolute());
+    for folder in folders() {
+        if folder.join(format!("{name}.exe")).is_file() {
+            return None;
+        }
+        let Ok(shim) = std::fs::read_to_string(folder.join(format!("{name}.cmd"))) else {
+            continue;
+        };
+        let mut quoted = shim.split('"').filter_map(|q| q.strip_prefix("%dp0%\\"));
+        let script = folder.join(quoted.find(|q| q.ends_with(".js"))?);
+        // As the `.cmd` file does: the one beside it, or else the one on the `PATH`.
+        let beside = std::iter::once(folder.clone()).chain(folders());
+        let node = beside.map(|f| f.join("node.exe")).find(|n| n.is_file())?;
+        return script.is_file().then_some((node, script));
+    }
+    None
+}
+
 /// npm puts only a `.cmd` file on the `PATH` of Windows. It takes no text of several lines, and
 /// ending it would leave the program behind it running, so that program is started itself.
 fn installed(path: &OsStr, name: &str) -> Option<PathBuf> {
@@ -64,6 +98,17 @@ mod tests {
         let script = "\"%_prog%\"  \"%dp0%\\node_modules\\x\\cli.js\" %*\r\n";
         std::fs::write(npm.join("codex.cmd"), script).unwrap();
         assert_eq!(installed(&path, "codex"), None);
+        // It can be started all the same, once Node.js is there.
+        let js = npm.join(r"node_modules\x\cli.js");
+        std::fs::create_dir_all(js.parent().unwrap()).unwrap();
+        std::fs::write(&js, "").unwrap();
+        assert_eq!(super::script(&path, "codex"), None);
+        std::fs::write(npm.join("node.exe"), "").unwrap();
+        let found = Some((npm.join("node.exe"), js));
+        assert_eq!(super::script(&path, "codex"), found);
+        assert_eq!(super::script(&path, "opencode"), None);
+        std::fs::write(dir.path().join("codex.exe"), "").unwrap();
+        assert_eq!(super::script(&path, "codex"), None);
         // A program found first counts.
         std::fs::write(dir.path().join("opencode.exe"), "").unwrap();
         assert_eq!(installed(&path, "opencode"), Some("opencode".into()));
