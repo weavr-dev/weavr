@@ -202,11 +202,12 @@ impl Local for DaemonHandler {
         {
             return state.clone();
         }
-        let stored = self.registry.workspaces().unwrap_or_default().into_iter();
+        let stored = self.registry.workspaces_with_places();
+        let stored = stored.unwrap_or_default().into_iter();
         let workspaces = stored
-            .filter_map(|(path, _)| {
+            .filter_map(|(path, _, place)| {
                 let layout = self.registry.layout_of(&path).ok().flatten()?;
-                Some((path, layout))
+                Some((path, layout, place))
             })
             .collect();
         let mut agents: HashMap<String, AgentState> = self

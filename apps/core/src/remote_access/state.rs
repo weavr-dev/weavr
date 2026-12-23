@@ -14,9 +14,10 @@ use weavr_session::{Layout, PaneNode, SessionInfo, SplitDir, workspace_key};
 const MAX_WORKSPACES: usize = 200;
 const MAX_SESSIONS: usize = 500;
 
-/// `workspaces` last used first; `sessions` the running ones, each with its agent.
+/// `workspaces` last used first, with the place its owner gave it; `sessions` the running ones,
+/// each with its agent.
 pub fn body(
-    workspaces: Vec<(PathBuf, Layout)>,
+    workspaces: Vec<(PathBuf, Layout, Option<u32>)>,
     sessions: Vec<(SessionInfo, Option<AgentState>)>,
 ) -> StateBody {
     let truncated = workspaces.len() > MAX_WORKSPACES || sessions.len() > MAX_SESSIONS;
@@ -25,7 +26,7 @@ pub fn body(
     let workspaces = workspaces
         .into_iter()
         .take(MAX_WORKSPACES)
-        .map(|(path, layout)| {
+        .map(|(path, layout, place)| {
             let shown = path.to_string_lossy().into_owned();
             keys.insert(workspace_key(&path), shown.clone());
             let folder = path.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -33,6 +34,7 @@ pub fn body(
                 name: layout.title.or(folder).unwrap_or_else(|| shown.clone()),
                 path: shown,
                 active_tab: u32::try_from(layout.active_tab).unwrap_or(0),
+                place,
                 tabs: layout
                     .tabs
                     .into_iter()
@@ -133,6 +135,14 @@ mod tests {
     use weavr_session::{Alias, SessionId};
 
     use super::*;
+
+    fn body(
+        workspaces: Vec<(PathBuf, Layout)>,
+        sessions: Vec<(SessionInfo, Option<AgentState>)>,
+    ) -> StateBody {
+        let workspaces = workspaces.into_iter().map(|(p, l)| (p, l, None));
+        super::body(workspaces.collect(), sessions)
+    }
 
     fn session(digit: char, name: &str, workspace: &Path) -> SessionInfo {
         SessionInfo {
@@ -256,6 +266,17 @@ mod tests {
         );
         let names: Vec<_> = state.workspaces.iter().map(|w| w.name.as_str()).collect();
         assert_eq!(names, ["Mağaza", "site2"]);
+    }
+
+    /// `session-8`: a browser can show the owner's order, and still knows what was used last.
+    #[test]
+    fn the_place_the_owner_gave_goes_along() {
+        let used = [("/is/top", Some(1)), ("/is/ada", None)];
+        let used = used.map(|(p, place)| (PathBuf::from(p), Layout::new(None), place));
+        let said = serde_json::to_value(super::body(used.to_vec(), vec![])).unwrap();
+        assert_eq!(said["workspaces"][0]["place"], 1);
+        assert_eq!(said["workspaces"][1]["path"], "/is/ada");
+        assert!(said["workspaces"][1].get("place").is_none());
     }
 
     #[test]

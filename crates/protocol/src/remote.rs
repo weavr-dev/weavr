@@ -256,6 +256,9 @@ pub struct WorkspaceState {
     pub name: String,
     /// Place in `tabs`, from 0.
     pub active_tab: u32,
+    /// Where its owner put it in the list. Those come first, the others after them by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<u32>,
     pub tabs: Vec<TabState>,
 }
 
