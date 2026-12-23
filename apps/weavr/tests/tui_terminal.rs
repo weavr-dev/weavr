@@ -731,9 +731,13 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
     click_text_when(&view, "AI tools and");
     click_text_when(&view, "claude mcp add weavr -- weavr mcp");
     click_text_when(&view, "Back");
-    // Each value is changed where it stands: with a click, or with the arrows.
+    // The colours are chosen from their list; a value without one changes where it stands.
     click_text_when(&view, "Automatic");
-    view.write_input(b"\x1b[C\x1b[C").unwrap();
+    click_text_when(&view, "Night");
+    assert!(wait_until(Duration::from_secs(5), || {
+        !view.screen_text().contains("High contrast")
+    }));
+    click_text(&view, "[Settings]");
     assert!(wait_until(Duration::from_secs(5), || {
         view.screen_text().contains("‹ Night ›")
     }));

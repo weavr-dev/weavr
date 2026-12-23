@@ -141,11 +141,8 @@ fn agents_that_ended_with_the_service_go_on_with_one_click() {
     for (count, said) in [("2 running", "first"), ("3 running", "second")] {
         click_text(&view, "[+ New]");
         see(&view, "New terminal");
-        // The second time it is chosen already, and its name is in the left column too.
-        match said {
-            "first" => click_text(&view, "Claude Code"),
-            _ => view.write_input(b"\r").unwrap(),
-        }
+        see(&view, "2  Claude Code");
+        view.write_input(b"2").unwrap();
         see(&view, count);
         see(&view, "fix lint errors");
         view.write_input(format!("{said}\r").as_bytes()).unwrap();
