@@ -122,6 +122,7 @@ fn home(build: &str) -> Home {
     Home {
         place: Place {
             build: build.into(),
+            built_at: None,
             folder,
             programs: vec!["weavr-core".into(), "weavr".into()],
         },
@@ -222,6 +223,26 @@ async fn a_program_that_does_not_run_here_installs_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn half_a_release_installs_nothing() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let archive = pack(&[("weavr", std::fs::read(working_program()).unwrap())]);
+    let sha = hash(&archive);
+    offer(
+        &files,
+        &base,
+        "bbbbbbb",
+        "2026-12-23T10:00:00Z",
+        archive,
+        &sha,
+    );
+    let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+    assert_eq!(failed.code(), "update_broken", "{failed}");
+    assert_eq!(installed(&home, "weavr"), b"old");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn without_an_answer_everything_stays_and_the_reason_is_kept() {
     let (base, _files) = serve().await;
     let home = home("0.1.0+aaaaaaa");
@@ -267,7 +288,7 @@ async fn a_running_program_is_replaced_and_goes_on() {
         .spawn()
         .unwrap();
     let program = std::fs::read(working_program()).unwrap();
-    let archive = pack(&[("weavr", program.clone())]);
+    let archive = pack(&[("weavr-core", program.clone()), ("weavr", program.clone())]);
     let sha = hash(&archive);
     offer(
         &files,

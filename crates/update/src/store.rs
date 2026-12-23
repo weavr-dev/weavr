@@ -1,7 +1,6 @@
 //! What this computer knows about updates: whether they come by themselves, when it last
 //! looked, and what it installed.
 
-use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -53,6 +52,9 @@ impl Store {
     }
 
     fn save(&self, state: &State) -> io::Result<()> {
+        if let Some(folder) = self.file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
         let text = serde_json::to_vec_pretty(state).map_err(io::Error::other)?;
         let new = self.file.with_extension("json.new");
         std::fs::write(&new, text)?;
@@ -73,19 +75,6 @@ impl Store {
 
     pub fn set_off(&self, off: bool) -> io::Result<()> {
         self.save(&State { off, ..self.load() })
-    }
-
-    /// Only one program updates at a time. The system gives the lock back however it ends.
-    pub(crate) fn lock(&self) -> Result<File, UpdateError> {
-        if let Some(folder) = self.file.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let file = File::create(self.file.with_extension("lock"))?;
-        match file.try_lock() {
-            Ok(()) => Ok(file),
-            Err(TryLockError::WouldBlock) => Err(UpdateError::Busy),
-            Err(TryLockError::Error(e)) => Err(e.into()),
-        }
     }
 
     pub(crate) fn note(&self, done: &Result<Outcome, UpdateError>) -> io::Result<()> {

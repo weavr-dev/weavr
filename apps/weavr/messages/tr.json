@@ -12,7 +12,7 @@
   "prompt.terminate": "{alias} hâlâ çalışıyor. Sonlandırılsın mı? [e/H] ",
   "error.confirm_terminate": "{alias} hâlâ çalışıyor. Sonlandırmak için komutu --yes ile yeniden çalıştırın.",
   "notice.lost": "Yerel servis beklenmedik biçimde durdu. Kaybolan oturumlar: {aliases}",
-  "error.daemon_unreachable": "Yerel servise ulaşılamadı. Ayrıntılar {log} dosyasında.",
+  "error.daemon_unreachable": "Yerel servise ulaşılamadı. Ayrıntılar {log} dosyasında. Sorun sürerse `weavr update` en yeni sürümü kurar.",
   "error.core_missing": "Oturumları tutan `weavr-core` programı `weavr`in yanında bulunamadı. Weavr'ı yeniden kurun: ikisi birlikte çalışır.",
   "error.older_service": "Yerel servis daha eski bir Weavr ile başlatılmış ve bu komutu tanımıyor. Oturumları bitince `weavr daemon stop` ile durdurun; sonraki komut yenisini başlatır.",
   "error.incompatible": "Başka sürümde bir yerel servis çalışıyor ({version}). Oturumları bitince `weavr daemon stop` ile durdurun ve komutu yeniden çalıştırın.",

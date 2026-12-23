@@ -18,7 +18,8 @@ fn tar() -> PathBuf {
 pub(crate) async fn unpack(archive: &Path, folder: &Path) -> Result<(), UpdateError> {
     std::fs::create_dir(folder)?;
     let said = quiet(&tar())
-        .arg("-xf")
+        // `o`: unpacked by root, the files belong to root and not to whoever packed them.
+        .arg(if cfg!(windows) { "-xf" } else { "-xof" })
         .arg(archive)
         .arg("-C")
         .arg(folder)
@@ -33,15 +34,15 @@ pub(crate) async fn unpack(archive: &Path, folder: &Path) -> Result<(), UpdateEr
     }
 }
 
-/// The file names of `wanted` that came along, in that order. An archive with none of them
-/// is not one of ours. Links do not count: what is installed is what was in the archive.
+/// The file names of `wanted`, in that order. All of them have to be there: programs of two
+/// releases do not belong together. Links do not count: what is installed is what was in the archive.
 pub(crate) fn programs(folder: &Path, wanted: &[String]) -> Result<Vec<String>, UpdateError> {
     let there = |name: &String| {
         std::fs::symlink_metadata(folder.join(name)).is_ok_and(|kind| kind.is_file())
     };
-    let found: Vec<String> = wanted.iter().map(|p| file_name(p)).filter(there).collect();
-    if found.is_empty() {
-        return Err(UpdateError::Archive("it holds no program".into()));
+    let programs: Vec<String> = wanted.iter().map(|p| file_name(p)).collect();
+    if programs.is_empty() || !programs.iter().all(there) {
+        return Err(UpdateError::Archive("a program is missing".into()));
     }
-    Ok(found)
+    Ok(programs)
 }

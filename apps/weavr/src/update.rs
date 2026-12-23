@@ -16,6 +16,17 @@ pub(crate) enum Ask {
     Automatic(bool),
 }
 
+impl Ask {
+    pub(crate) fn of(check: bool, on: bool, off: bool) -> Ask {
+        match (check, on, off) {
+            (true, ..) => Ask::Look,
+            (_, true, _) => Ask::Automatic(true),
+            (_, _, true) => Ask::Automatic(false),
+            _ => Ask::Now,
+        }
+    }
+}
+
 /// Why the service did not do it, by its code.
 pub(crate) fn why_not(m: &Messages, code: &str) -> Failure {
     let exit = match code {
@@ -50,8 +61,12 @@ pub(crate) async fn run(conn: &mut Connection, m: &Messages, ask: Ask, json: boo
         Response::Error { code } => return Err(why_not(m, &code)),
         other => return Err(unexpected(m, format!("{other:?}"))),
     };
+    tell(m, ask, json, &view)
+}
+
+pub(crate) fn tell(m: &Messages, ask: Ask, json: bool, view: &UpdateView) -> Outcome {
     if json {
-        print_json(&as_json(&view), m)?;
+        print_json(&as_json(view), m)?;
     }
     // The switch works whatever the last look came to.
     let problem = view.problem.as_deref();
@@ -59,7 +74,7 @@ pub(crate) async fn run(conn: &mut Connection, m: &Messages, ask: Ask, json: boo
         Some(code) => Err(why_not(m, code)),
         None if json => Ok(()),
         None => {
-            println!("{}", said(m, ask, &view));
+            println!("{}", said(m, ask, view));
             Ok(())
         }
     }

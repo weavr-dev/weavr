@@ -10,6 +10,14 @@ fn main() -> Result<(), std::env::VarError> {
         }
         _ => version,
     };
+    // Only a release says when it was made: another build would differ each time for nothing.
+    let made = if build.contains('+') {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.map_or(String::new(), |d| d.as_secs().to_string())
+    } else {
+        String::new()
+    };
     println!("cargo:rustc-env=WEAVR_BUILD={build}");
+    println!("cargo:rustc-env=WEAVR_BUILT_AT={made}");
     Ok(())
 }

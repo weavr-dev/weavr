@@ -2,12 +2,13 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use weavr_types::{ANSWERING_ENV, SERVICE_MARKER_ENV};
 
 use crate::connection::{ConnectError, Connection, connect};
+use crate::messages::UpdateView;
 use crate::paths::StatePaths;
 
 /// How long a command waits for a freshly started service.
@@ -33,16 +34,23 @@ pub async fn connect_or_start(
     }
     let core = service_program(program, std::env::var_os(CORE_ENV))?;
     paths.ensure_root().map_err(ConnectError::Io)?;
-    spawn_daemon(&core, paths).map_err(ConnectError::Io)?;
+    let mut service = spawn_daemon(&core, paths).map_err(ConnectError::Io)?;
     let started = Instant::now();
     loop {
         match connect(paths).await {
-            Err(ConnectError::NotRunning) if started.elapsed() < START_TIMEOUT => {
+            // One that left because another won the start ends well; one that failed does not.
+            Err(ConnectError::NotRunning)
+                if started.elapsed() < START_TIMEOUT && !has_failed(&mut service) =>
+            {
                 tokio::time::sleep(RETRY_EVERY).await
             }
             other => return other,
         }
     }
+}
+
+fn has_failed(service: &mut Child) -> bool {
+    matches!(service.try_wait(), Ok(Some(status)) if !status.success())
 }
 
 /// The service's program.
@@ -53,6 +61,21 @@ const CORE_ENV: &str = "WEAVR_CORE";
 
 /// Tells the service's program to end with the process that started it.
 pub const WITH_PARENT: &str = "--with-parent";
+
+/// Tells the service's program to install a newer version, print an [`UpdateView`] and end.
+pub const UPDATE_ALONE: &str = "--update";
+
+/// Installs a newer version without a running service: a release whose service does not start
+/// is then not the last one this computer gets. `None`: the program cannot do it.
+pub fn update_alone(paths: &StatePaths, program: &Path) -> Option<UpdateView> {
+    let core = service_program(program, std::env::var_os(CORE_ENV)).ok()?;
+    let asked = Command::new(core)
+        .arg(UPDATE_ALONE)
+        .env("WEAVR_HOME", &paths.root)
+        .stdin(Stdio::null())
+        .output();
+    serde_json::from_slice(&asked.ok()?.stdout).ok()
+}
 
 /// The program that holds the service: next to the running program, also when that was started
 /// through a link, and otherwise where `WEAVR_CORE` says.
@@ -120,7 +143,7 @@ fn daemon_command(program: &Path, paths: &StatePaths) -> Command {
 }
 
 #[cfg(windows)]
-fn spawn_daemon(program: &Path, paths: &StatePaths) -> std::io::Result<()> {
+fn spawn_daemon(program: &Path, paths: &StatePaths) -> std::io::Result<Child> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -134,21 +157,15 @@ fn spawn_daemon(program: &Path, paths: &StatePaths) -> std::io::Result<()> {
         .creation_flags(base | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
     {
-        Ok(_) => Ok(()),
-        Err(_) => daemon_command(program, paths)
-            .creation_flags(base)
-            .spawn()
-            .map(|_| ()),
+        Ok(service) => Ok(service),
+        Err(_) => daemon_command(program, paths).creation_flags(base).spawn(),
     }
 }
 
 #[cfg(unix)]
-fn spawn_daemon(program: &Path, paths: &StatePaths) -> std::io::Result<()> {
+fn spawn_daemon(program: &Path, paths: &StatePaths) -> std::io::Result<Child> {
     use std::os::unix::process::CommandExt;
-    daemon_command(program, paths)
-        .process_group(0)
-        .spawn()
-        .map(|_| ())
+    daemon_command(program, paths).process_group(0).spawn()
 }
 
 #[cfg(test)]

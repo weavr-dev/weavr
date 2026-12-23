@@ -284,9 +284,22 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         Command::Skill { action, json } => return crate::skill::run(m, action, json),
         other => other,
     };
-    let mut conn = client::connect_or_start(&paths, program)
-        .await
-        .map_err(|e| connect_failure(m, &paths, e))?;
+    let mut conn = match client::connect_or_start(&paths, program).await {
+        Ok(conn) => conn,
+        Err(e) => {
+            if let Command::Update {
+                check: false,
+                on: false,
+                off: false,
+                json,
+            } = command
+                && let Some(view) = client::update_alone(&paths, program)
+            {
+                return crate::update::tell(m, crate::update::Ask::Now, json, &view);
+            }
+            return Err(connect_failure(m, &paths, e));
+        }
+    };
     print_lost_notice(&conn, m);
     let opens = matches!(
         &command,
@@ -371,12 +384,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             off,
             json,
         } => {
-            let ask = match (check, on, off) {
-                (true, ..) => crate::update::Ask::Look,
-                (_, true, _) => crate::update::Ask::Automatic(true),
-                (_, _, true) => crate::update::Ask::Automatic(false),
-                _ => crate::update::Ask::Now,
-            };
+            let ask = crate::update::Ask::of(check, on, off);
             crate::update::run(&mut conn, m, ask, json).await
         }
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,

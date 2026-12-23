@@ -9,6 +9,7 @@ mod archive;
 mod install;
 mod release;
 mod store;
+mod time;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -67,6 +68,8 @@ impl UpdateError {
 pub struct Place {
     /// `<version>+<commit>` of the running program; without a commit it was built by hand.
     pub build: String,
+    /// When that build was made, in seconds after the Unix epoch, if it says.
+    pub built_at: Option<u64>,
     /// Where its programs lie.
     pub folder: PathBuf,
     /// Their names without `.exe`, in the order they are replaced: the core comes first, so
@@ -86,9 +89,17 @@ impl Place {
         if !release::is_release(&self.build) {
             return Err(UpdateError::NotARelease);
         }
-        let folder = self.folder.to_string_lossy().replace('\\', "/");
-        let folder = format!("{}/", folder.to_ascii_lowercase());
-        match MANAGED.iter().any(|part| folder.contains(part)) {
+        // A package manager may start the programs through links in another folder.
+        let real = self.programs.iter().filter_map(|program| {
+            let program = self.folder.join(file_name(program)).canonicalize().ok()?;
+            program.parent().map(Path::to_path_buf)
+        });
+        let managed = real.chain([self.folder.clone()]).any(|folder| {
+            let folder = folder.to_string_lossy().replace('\\', "/");
+            let folder = format!("{}/", folder.to_ascii_lowercase());
+            MANAGED.iter().any(|part| folder.contains(part))
+        });
+        match managed {
             true => Err(UpdateError::Managed),
             false => Ok(()),
         }
@@ -96,8 +107,9 @@ impl Place {
 }
 
 /// Folders package managers keep programs in; what they do not know of they would undo.
-const MANAGED: [&str; 5] = [
+const MANAGED: [&str; 6] = [
     "/winget/packages/",
+    "/winget/links/",
     "/scoop/apps/",
     "/chocolatey/lib/",
     "/cellar/",
@@ -116,7 +128,7 @@ pub async fn look(
     let release = source.latest().await?;
     let state = store.load();
     Ok(release
-        .newer_than(&place.build, state.installed.as_ref())
+        .newer_than(place, state.installed.as_ref())
         .then_some(release))
 }
 
@@ -124,7 +136,11 @@ pub async fn look(
 /// touched, and a failure half way puts the old programs back.
 pub async fn update(source: &Source, store: &Store, place: &Place) -> Result<Outcome, UpdateError> {
     place.updates_itself()?;
-    let _lock = store.lock()?;
+    let lock = install::lock(&place.folder).map_err(UpdateError::Replace)?;
+    let Some(_held) = lock else {
+        return Err(UpdateError::Busy);
+    };
+    install::remove_leftovers(&place.folder);
     let done = run(source, store, place).await;
     store.note(&done)?;
     done
@@ -136,7 +152,7 @@ async fn run(source: &Source, store: &Store, place: &Place) -> Result<Outcome, U
     };
     // Beside the programs: a move within one disk either happens or does not.
     let work = tempfile::Builder::new()
-        .prefix(".weavr-update-")
+        .prefix(install::WORK)
         .tempdir_in(&place.folder)
         .map_err(UpdateError::Replace)?;
     let packed = work.path().join(source.archive_name());
@@ -183,6 +199,7 @@ fn file_name(program: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -190,6 +207,7 @@ mod tests {
         let code = |build: &str, folder: &str| {
             let place = Place {
                 build: build.into(),
+                built_at: None,
                 folder: folder.into(),
                 programs: Vec::new(),
             };
@@ -200,6 +218,10 @@ mod tests {
         for (folder, expected) in [
             (
                 r"C:\Users\elif\AppData\Local\Microsoft\WinGet\Packages\Weavr",
+                managed,
+            ),
+            (
+                r"C:\Users\elif\AppData\Local\Microsoft\WinGet\Links",
                 managed,
             ),
             (r"C:\Users\elif\scoop\apps\weavr\current", managed),
@@ -213,5 +235,24 @@ mod tests {
             code("0.1.0", "/home/elif/bin"),
             Some("update_not_a_release")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_package_managers_folder_is_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("Cellar/weavr/0.1.0/bin");
+        let links = dir.path().join("bin");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir(&links).unwrap();
+        std::fs::write(real.join("weavr-core"), "").unwrap();
+        std::os::unix::fs::symlink(real.join("weavr-core"), links.join("weavr-core")).unwrap();
+        let place = Place {
+            build: "0.1.0+abc1234".into(),
+            built_at: None,
+            folder: links,
+            programs: vec!["weavr-core".into()],
+        };
+        assert!(matches!(place.updates_itself(), Err(UpdateError::Managed)));
     }
 }

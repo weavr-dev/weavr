@@ -51,3 +51,39 @@ fn only_one_thing_is_asked_at_a_time() {
     let out = home.weavr(&["update", "--on", "--off"]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// A release whose service does not start must not be the last one a computer ever gets.
+#[test]
+fn without_a_service_an_update_still_works() {
+    let home = TestHome::new();
+    assert!(home.weavr(&["sessions"]).status.success());
+    assert!(home.weavr(&["daemon", "stop", "--yes"]).status.success());
+    let state = home.path().join("weavr.db");
+    assert!(state.is_file(), "the name of the database changed");
+    std::fs::write(
+        &state,
+        "not a database, and long enough to be looked at".repeat(40),
+    )
+    .unwrap();
+
+    let (code, said, why) = asked(&home, &[]);
+    let released = said["running"].as_str().unwrap_or_else(|| panic!("{why}"));
+    let (problem, exit) = match released.contains('+') {
+        true => ("update_unreachable", 4),
+        false => ("update_not_a_release", 3),
+    };
+    assert_eq!(
+        (said["problem"].as_str(), code),
+        (Some(problem), exit),
+        "{why}"
+    );
+
+    // Everything else still says that there is no service, and what helps.
+    let out = home.weavr(&["sessions"]);
+    assert_eq!(out.status.code(), Some(4));
+    assert!(
+        text(&out.stderr).contains("weavr update"),
+        "{}",
+        text(&out.stderr)
+    );
+}

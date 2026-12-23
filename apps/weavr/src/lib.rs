@@ -19,7 +19,7 @@ mod update;
 /// The local contract: speaking to the service, starting it, and where it keeps its state.
 pub use weavr_client as ipc;
 pub mod client {
-    pub use weavr_client::connect_or_start;
+    pub use weavr_client::{connect_or_start, update_alone};
 }
 pub mod paths {
     pub use weavr_client::StatePaths;

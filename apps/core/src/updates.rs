@@ -14,6 +14,8 @@ pub(crate) const FIRST_LOOK: Duration = Duration::from_secs(3 * 60);
 /// How often it is asked whether a look is due. Short, for computers that sleep a lot.
 pub(crate) const TURN: Duration = Duration::from_secs(60 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// A service that does not start is started again and again; not each time a look.
+const CURE_MS: i64 = 10 * 60 * 1000;
 
 /// In the order they are replaced; those that are not here stay away.
 const PROGRAMS: [&str; 2] = ["weavr-core", "weavr"];
@@ -44,8 +46,13 @@ impl Updates {
 
     /// Installs what is newer if it is time to and nobody turned it off.
     pub(crate) async fn turn(&self) {
-        let ours = self.place().and_then(Place::updates_itself);
-        if ours.is_err() || !due(&self.store.load(), now_ms()) {
+        if due(&self.store.load(), now_ms()) {
+            self.try_now().await;
+        }
+    }
+
+    async fn try_now(&self) {
+        if self.place().and_then(Place::updates_itself).is_err() {
             return;
         }
         match self.install().await {
@@ -111,6 +118,35 @@ impl Updates {
     }
 }
 
+/// Looks and installs without a service: `weavr update` when none can be reached.
+pub fn update_alone(paths: &StatePaths) -> Option<UpdateView> {
+    match on_its_own(async { Updates::new(paths).now().await })? {
+        Response::Update(view) => Some(*view),
+        _ => None,
+    }
+}
+
+/// The service could not start. The next release may heal that, but only this program would
+/// ever fetch it; so it does that now, unless updates are off.
+pub fn look_for_a_cure(paths: &StatePaths) {
+    let updates = Updates::new(paths);
+    let state = updates.store.load();
+    if cure_due(&state, now_ms()) {
+        on_its_own(updates.try_now());
+    }
+}
+
+fn on_its_own<T>(work: impl Future<Output = T>) -> Option<T> {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_all().build().ok()?;
+    Some(runtime.block_on(work))
+}
+
+fn cure_due(state: &State, now_ms: i64) -> bool {
+    let since = now_ms.saturating_sub(state.checked_at_ms);
+    !state.off && !(0..CURE_MS).contains(&since)
+}
+
 fn place(folder: &Path) -> Place {
     let here = |name: &&str| {
         let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
@@ -118,6 +154,7 @@ fn place(folder: &Path) -> Place {
     };
     Place {
         build: BUILD.to_owned(),
+        built_at: weavr_client::built_at(),
         folder: folder.to_owned(),
         programs: PROGRAMS
             .iter()
@@ -173,6 +210,19 @@ mod tests {
             ..failed("update_unreachable")
         };
         assert!(!day(off, DAY_MS * 9));
+    }
+
+    #[test]
+    fn a_service_that_does_not_start_looks_now_and_then() {
+        let checked = |off: bool| State {
+            checked_at_ms: 1_000_000,
+            off,
+            ..State::default()
+        };
+        assert!(cure_due(&State::default(), 1_800_000_000_000));
+        assert!(!cure_due(&checked(false), 1_000_000 + CURE_MS - 1));
+        assert!(cure_due(&checked(false), 1_000_000 + CURE_MS));
+        assert!(!cure_due(&checked(true), 1_000_000 + DAY_MS));
     }
 
     #[test]

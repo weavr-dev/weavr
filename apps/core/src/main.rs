@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use weavr_client::{StatePaths, WITH_PARENT};
+use weavr_client::{StatePaths, UPDATE_ALONE, WITH_PARENT};
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -17,14 +17,24 @@ fn main() -> ExitCode {
             let _ = writeln!(std::io::stdout(), "weavr-core {}", weavr_client::BUILD);
             return ExitCode::SUCCESS;
         }
+        (Some(UPDATE_ALONE), None) => {
+            let done = StatePaths::resolve().ok();
+            let done = done.and_then(|paths| weavr_core::update_alone(&paths));
+            let said = done.and_then(|view| serde_json::to_string(&view).ok());
+            return match said {
+                Some(said) if writeln!(std::io::stdout(), "{said}").is_ok() => ExitCode::SUCCESS,
+                _ => ExitCode::FAILURE,
+            };
+        }
         _ => return ExitCode::from(2),
     }
-    let ran = StatePaths::resolve()
-        .map_err(anyhow::Error::from)
-        .and_then(|paths| weavr_core::daemon::run(&paths));
-    match ran {
-        Ok(()) => ExitCode::SUCCESS,
-        // Why is in the log.
-        Err(_) => ExitCode::FAILURE,
+    let Ok(paths) = StatePaths::resolve() else {
+        return ExitCode::FAILURE;
+    };
+    if weavr_core::daemon::run(&paths).is_ok() {
+        return ExitCode::SUCCESS;
     }
+    // Why is in the log. A newer version may start where this one does not.
+    weavr_core::look_for_a_cure(&paths);
+    ExitCode::FAILURE
 }

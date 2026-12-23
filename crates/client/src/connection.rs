@@ -10,6 +10,11 @@ use crate::transport::{self, ClientStream};
 /// This build: the version, and in a release also the commit it was made from.
 pub const BUILD: &str = env!("WEAVR_BUILD");
 
+/// When this build was made, in seconds after the Unix epoch. `None`: it was made by hand.
+pub fn built_at() -> Option<u64> {
+    env!("WEAVR_BUILT_AT").parse().ok()
+}
+
 /// Whether the service runs another build than the release `ours`: an update replaces the
 /// program and leaves the running service, and its sessions, alone. A build made by hand does
 /// not know its commit and never says so.

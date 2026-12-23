@@ -21,6 +21,8 @@ pub mod sizes;
 mod teams;
 mod updates;
 
+pub use updates::{look_for_a_cure, update_alone};
+
 /// Where the service keeps its state (`weavr-client`).
 pub mod paths {
     pub use weavr_client::StatePaths;
