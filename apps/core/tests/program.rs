@@ -84,7 +84,7 @@ async fn a_program_is_asked_which_build_it_is() {
 #[test]
 fn it_carries_its_icon_and_its_version() {
     let program = std::fs::read(EXE).unwrap();
-    let icon = std::fs::read("../weavr/weavr.ico").unwrap();
+    let icon = std::fs::read("weavr.ico").unwrap();
     let number = |at: usize| u32::from_le_bytes(icon[at..at + 4].try_into().unwrap()) as usize;
     let pictures = usize::from(u16::from_le_bytes([icon[4], icon[5]]));
     assert_ne!(pictures, 0);
