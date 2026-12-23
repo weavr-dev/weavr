@@ -13,7 +13,7 @@ use weavr_types::{
 };
 
 use super::browsers::Browsers;
-use super::folders::Completion;
+use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
 use super::keysheet::{HelpAt, add_keys};
@@ -1258,6 +1258,20 @@ impl App {
         list.retain(|path| !self.is_open(path));
         if let Some(Overlay::Input(input)) = &mut self.overlay {
             input.projects_found(list, home);
+        }
+    }
+
+    /// The folder to look into for the open folder field, once for each.
+    pub fn folder_wanted(&mut self) -> Option<String> {
+        match &mut self.overlay {
+            Some(Overlay::Input(input)) => input.folder_wanted(),
+            _ => None,
+        }
+    }
+
+    pub fn folder_seen(&mut self, inside: Inside) {
+        if let Some(Overlay::Input(input)) = &mut self.overlay {
+            input.folder_seen(inside);
         }
     }
 
@@ -3402,6 +3416,43 @@ mod tests {
             .chunks(usize::from(AREA.width))
             .map(|row| row.iter().map(|c| c.symbol()).collect())
             .collect()
+    }
+
+    #[test]
+    fn a_click_goes_from_folder_to_folder_and_the_button_opens() {
+        let (mut app, _, _) = split_app();
+        open_folder_field(&mut app);
+        let of = app.folder_wanted().unwrap();
+        assert_eq!(app.folder_wanted(), None);
+        let see = |app: &mut App, of: &str, names: &[&str]| {
+            let folder = |n: &&str| ((*n).to_owned(), PathBuf::from(format!("{of}{n}")));
+            app.folder_seen(Inside {
+                of: of.into(),
+                up: Some("D:/".into()),
+                folders: names.iter().map(folder).collect(),
+            });
+        };
+        see(&mut app, &of, &["shop-api", "shop-web"]);
+        let click = |app: &mut App, text: &str| {
+            let screen = drawn(app);
+            let row = screen.iter().position(|l| l.contains(text)).unwrap();
+            let col = screen[row].split(text).next().unwrap().chars().count();
+            let press = ev(MouseKind::Press(MouseButton::Left), col as u16, row as u16);
+            app.on_mouse(press, AREA)
+        };
+        assert_eq!(click(&mut app, "shop-web"), vec![]);
+        let inside = folder_field(&app).value();
+        assert!(
+            inside.starts_with(&of) && inside.contains("shop-web"),
+            "{inside}"
+        );
+        assert_eq!(app.folder_wanted(), Some(inside.clone()));
+        see(&mut app, &inside, &["src"]);
+        assert_eq!(click(&mut app, "..  D:/"), vec![]);
+        assert_eq!(folder_field(&app).value(), "D:/");
+        let open = app.texts.get("tui.input.folder_ok");
+        let effects = click(&mut app, &open);
+        assert_eq!(effects, vec![Effect::OpenFolder { text: "D:/".into() }]);
     }
 
     #[test]

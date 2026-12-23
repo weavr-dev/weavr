@@ -10,8 +10,8 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 use weavr_types::{PaneId, SessionId};
 
-use super::field::{Field, in_sight};
-use super::folders::{Completion, Picker};
+use super::field::Field;
+use super::folders::{Completion, Inside, Kind, Picker, Row};
 use super::hits::{clip, contains, width};
 use super::keys::{KeyInput, TuiCommand};
 use super::launch::{Launcher, What, Where};
@@ -25,7 +25,7 @@ use crate::ipc::ShareWhat;
 const MAX_WIDTH: u16 = 72;
 const MIN_WIDTH: u16 = 44;
 /// Rows of the list under the folder field.
-const LIST_ROWS: u16 = 8;
+const LIST_ROWS: u16 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -603,6 +603,28 @@ impl Input {
         }
     }
 
+    /// The folder to look into for the list, once for each.
+    pub fn folder_wanted(&mut self) -> Option<String> {
+        let typed = self.value();
+        self.picker.as_mut()?.0.wanted(&typed)
+    }
+
+    pub fn folder_seen(&mut self, inside: Inside) {
+        let typed = self.value();
+        if let Some((picker, _)) = &mut self.picker {
+            picker.looked_into(inside, &typed);
+        }
+    }
+
+    /// Puts the row's path in the field, which lists what is in it.
+    fn go_into(&mut self, row: &Row) -> Outcome {
+        self.completed(Completion {
+            text: row.value.clone(),
+            candidates: Vec::new(),
+        });
+        Outcome::Stay
+    }
+
     pub fn completed(&mut self, done: Completion) {
         if done.text != self.value() {
             self.field = Field::new(&done.text);
@@ -628,20 +650,37 @@ impl Input {
         let Some((picker, _)) = &self.picker else {
             return Outcome::Stay;
         };
-        let Some(value) = picker.picked().map(str::to_owned) else {
-            return Outcome::Complete(self.value());
-        };
-        self.completed(Completion {
-            text: value,
-            candidates: Vec::new(),
-        });
-        Outcome::Stay
+        match picker.picked().cloned() {
+            Some(row) => self.go_into(&row),
+            None => Outcome::Complete(self.value()),
+        }
     }
 
-    /// What Enter gives: the picked row, or else what is typed.
-    fn submitted(&self) -> String {
-        let picked = self.picker.as_ref().and_then(|(p, _)| p.picked());
-        picked.map_or_else(|| self.value(), str::to_owned)
+    /// Enter opens the picked row, or else what is typed; on `..` it goes there.
+    fn enter(&mut self) -> Outcome {
+        let picked = self.picker.as_ref().and_then(|(p, _)| p.picked().cloned());
+        match picked {
+            Some(row) if row.kind == Kind::Up => self.go_into(&row),
+            Some(row) => Outcome::Submit(self.purpose.clone(), row.value),
+            None => Outcome::Submit(self.purpose.clone(), self.value()),
+        }
+    }
+
+    /// A click opens a project and looks into a folder.
+    fn click_row(&mut self, index: usize) -> Outcome {
+        let row = self.picker.as_ref().and_then(|(p, _)| p.rows.get(index));
+        match row.cloned() {
+            None => Outcome::Stay,
+            Some(row) if row.kind == Kind::Project => {
+                Outcome::Submit(self.purpose.clone(), row.value)
+            }
+            Some(row) => self.go_into(&row),
+        }
+    }
+
+    /// The rows the list has room for.
+    fn room(&self, area: Rect) -> usize {
+        usize::from(self.rect(area).height.saturating_sub(6))
     }
 
     fn rect(&self, area: Rect) -> Rect {
@@ -672,8 +711,8 @@ impl Input {
             return Vec::new();
         };
         let outer = self.rect(area);
-        let shown = usize::from(outer.height.saturating_sub(6));
-        in_sight(picker.rows.len(), picker.selected, shown)
+        picker
+            .in_sight(self.room(area))
             .zip(outer.y + 4..)
             .map(|(row, y)| {
                 let rect = Rect::new(outer.x + 1, y, outer.width.saturating_sub(2), 1);
@@ -719,7 +758,7 @@ impl Overlay {
             },
             Overlay::Input(input) => match key {
                 Key::Esc => return Outcome::Close,
-                Key::Enter => return Outcome::Submit(input.purpose.clone(), input.submitted()),
+                Key::Enter => return input.enter(),
                 Key::Tab => return input.tab(),
                 Key::Up | Key::Down => {
                     // No row is picked that a short terminal cannot show.
@@ -750,8 +789,12 @@ impl Overlay {
             }
             Overlay::Palette(palette) => palette.wheel(up),
             Overlay::Launcher(launcher) => launcher.wheel(up),
-            // A touch of the wheel must not change what Enter opens.
-            Overlay::Input(_) => {}
+            Overlay::Input(input) => {
+                let room = input.room(area);
+                if let Some((picker, _)) = &mut input.picker {
+                    picker.wheel(up, room);
+                }
+            }
         }
     }
 
@@ -774,10 +817,7 @@ impl Overlay {
                 }
                 let rows = input.rows(area);
                 let hit = rows.iter().find(|(r, _)| contains(*r, col, row));
-                let picked = hit.and_then(|(_, i)| input.picker.as_ref()?.0.rows.get(*i));
-                picked.map_or(Outcome::Stay, |r| {
-                    Outcome::Submit(input.purpose.clone(), r.value.clone())
-                })
+                hit.map_or(Outcome::Stay, |(_, i)| input.click_row(*i))
             }
             // A click beside it must not throw away what was typed.
             Overlay::Input(input) if input.value() != input.began => Outcome::Stay,

@@ -3,10 +3,13 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
+use std::ops::Range;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf, is_separator};
 use std::time::{Duration, Instant};
 
 use weavr_types::workspace_key;
+
+use super::field::in_sight;
 
 /// The path `text` names: quotes around it are dropped, `~` is the home folder, and a
 /// relative one starts from `base`. `None` when nothing is typed.
@@ -99,6 +102,46 @@ pub fn complete(typed: &str, base: &Path, home: Option<&Path>) -> Completion {
                 (format!("{n}{separator}"), value)
             })
             .collect(),
+    }
+}
+
+/// What a folder holds: the way up and the folders in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inside {
+    /// The part of the field that names the folder, as typed.
+    pub of: String,
+    /// The folder above it; a drive or the root has none.
+    pub up: Option<PathBuf>,
+    /// Name and path of each, by name.
+    pub folders: Vec<(String, PathBuf)>,
+}
+
+/// The part of `typed` that names a folder, and the start of a name after it.
+fn split(typed: &str) -> (&str, &str) {
+    let at = typed.rfind(is_separator).map_or(0, |i| i + 1);
+    typed.split_at(at)
+}
+
+/// Looks into the folder that `of` names.
+pub fn look_into(of: &str, base: &Path, home: Option<&Path>) -> Inside {
+    let folder = expand(of, base, home).unwrap_or_else(|| base.to_path_buf());
+    let is_folder = |entry: &std::fs::DirEntry| match entry.file_type() {
+        // A link to a folder is a folder here.
+        Ok(kind) if kind.is_symlink() => entry.path().is_dir(),
+        kind => kind.is_ok_and(|k| k.is_dir()),
+    };
+    let mut folders: Vec<(String, PathBuf)> = std::fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(is_folder)
+        .filter_map(|e| Some((usable(e.file_name())?, e.path())))
+        .collect();
+    folders.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
+    Inside {
+        of: of.to_owned(),
+        up: folder.parent().map(Path::to_path_buf),
+        folders,
     }
 }
 
@@ -216,15 +259,28 @@ pub fn projects(home: Option<&Path>, recent: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What a row under the field stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A click opens it.
+    Project,
+    /// A click looks into it.
+    Folder,
+    /// The folder above, `..`.
+    Up,
+}
+
 /// A row under the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
+    pub kind: Kind,
     pub label: String,
     /// What the field would hold to name it.
     pub value: String,
 }
 
-/// The list under the folder field: projects, or what Tab found.
+/// The list under the folder field: projects and the folders of the typed path, or what Tab
+/// found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Picker {
     /// What the field held when it opened: not something typed to search for.
@@ -232,11 +288,16 @@ pub struct Picker {
     home: Option<PathBuf>,
     /// `None` while they are looked for.
     projects: Option<Vec<PathBuf>>,
+    /// The folder last asked for, and what the last answer said is in one.
+    asked: Option<String>,
+    inside: Option<Inside>,
     pub rows: Vec<Row>,
     /// The rows are what Tab found.
     completing: bool,
     /// The row Enter opens; with none, Enter opens what is typed.
     pub selected: Option<usize>,
+    /// The first row to be seen while none is picked.
+    top: usize,
 }
 
 impl Picker {
@@ -256,7 +317,8 @@ impl Picker {
     pub fn found(&mut self, projects: Vec<PathBuf>, home: Option<PathBuf>, typed: &str) {
         self.projects = Some(projects);
         self.home = home;
-        if !self.completing && self.selected.is_none() {
+        // Rows that can be seen do not move away from under the mouse.
+        if self.rows.is_empty() {
             self.filter(typed);
         }
     }
@@ -264,10 +326,15 @@ impl Picker {
     /// Shows the folders Tab found instead of the projects, until the field changes.
     pub fn candidates(&mut self, candidates: Vec<(String, String)>) {
         self.selected = None;
+        self.top = 0;
         self.completing = true;
         self.rows = candidates
             .into_iter()
-            .map(|(label, value)| Row { label, value })
+            .map(|(label, value)| Row {
+                kind: Kind::Folder,
+                label,
+                value,
+            })
             .collect();
     }
 
@@ -275,18 +342,96 @@ impl Picker {
         let count = self.rows.len();
         self.selected = match self.selected {
             _ if count == 0 => None,
-            None => Some(if down { 0 } else { count - 1 }),
+            None => Some(if down { self.top } else { count - 1 }),
             // Past either end is the field again.
             Some(i) if down => Some(i + 1).filter(|i| *i < count),
             Some(i) => i.checked_sub(1),
         };
     }
 
-    pub fn picked(&self) -> Option<&str> {
-        self.rows.get(self.selected?).map(|r| r.value.as_str())
+    pub fn picked(&self) -> Option<&Row> {
+        self.rows.get(self.selected?)
     }
 
-    /// Lists the projects that fit what is typed, the best first.
+    /// The rows that can be seen where `room` fit.
+    pub fn in_sight(&self, room: usize) -> Range<usize> {
+        match self.selected {
+            Some(_) => in_sight(self.rows.len(), self.selected, room),
+            None => self.top..self.rows.len().min(self.top + room),
+        }
+    }
+
+    /// Moves the list, never the choice: the wheel must not change what Enter opens.
+    pub fn wheel(&mut self, up: bool, room: usize) {
+        if self.selected.is_none() {
+            let last = self.rows.len().saturating_sub(room);
+            let moved = if up {
+                self.top.saturating_sub(3)
+            } else {
+                self.top + 3
+            };
+            self.top = moved.min(last);
+        }
+    }
+
+    /// The folder to look into for what is typed, if it was not asked for yet.
+    pub fn wanted(&mut self, typed: &str) -> Option<String> {
+        let (of, _) = split(typed);
+        if self.asked.as_deref() == Some(of) {
+            return None;
+        }
+        self.asked = Some(of.to_owned());
+        self.asked.clone()
+    }
+
+    /// Takes what is in a folder; one the field left meanwhile says nothing any more.
+    pub fn looked_into(&mut self, inside: Inside, typed: &str) {
+        let late = split(typed).0 != inside.of;
+        if late {
+            return;
+        }
+        self.inside = Some(inside);
+        // While projects are looked for they would push the folders away; they come together.
+        if !self.completing && (!self.looking() || typed != self.start) {
+            let (selected, top) = (self.selected, self.top);
+            self.filter(typed);
+            (self.selected, self.top) = (selected, top);
+        }
+    }
+
+    /// The way up and the folders that start with what is typed after the last separator, less
+    /// the `shown` projects. Hidden ones need the dot.
+    fn folders(&self, typed: &str, shown: &HashSet<String>) -> Vec<Row> {
+        let (of, start) = split(typed);
+        let start = start.trim_end_matches('"');
+        let Some(inside) = self.inside.as_ref().filter(|i| i.of == of) else {
+            return Vec::new();
+        };
+        let up = inside.up.iter().filter(|_| start.is_empty()).map(|path| {
+            let value = path.join("").display().to_string();
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            Row {
+                kind: Kind::Up,
+                label: format!("..  {}", name.as_ref().unwrap_or(&value)),
+                value,
+            }
+        });
+        let separator = of.chars().last().unwrap_or(MAIN_SEPARATOR);
+        let lower = start.to_lowercase();
+        let below = inside.folders.iter().filter(|(name, path)| {
+            name.to_lowercase().starts_with(&lower)
+                && (start.starts_with('.') || !name.starts_with('.'))
+                && !shown.contains(&workspace_key(path))
+        });
+        let below = below.map(|(name, _)| Row {
+            kind: Kind::Folder,
+            label: format!("{name}{separator}"),
+            value: format!("{of}{name}{separator}"),
+        });
+        up.chain(below).collect()
+    }
+
+    /// Lists the projects that fit what is typed, the best first, and the folders under them.
     pub fn filter(&mut self, typed: &str) {
         let text = typed.trim().trim_matches('"');
         let query = if typed == self.start {
@@ -306,8 +451,11 @@ impl Picker {
             .filter_map(|p| Some((rank(p, &query)?, p)))
             .collect();
         rows.sort_by_key(|(rank, _)| *rank);
-        let rows = rows.into_iter().map(|(_, p)| self.row(p)).collect();
+        let shown = rows.iter().map(|(_, p)| workspace_key(p)).collect();
+        let mut rows: Vec<Row> = rows.into_iter().map(|(_, p)| self.row(p)).collect();
+        rows.extend(self.folders(typed, &shown));
         self.rows = rows;
+        self.top = 0;
         self.completing = false;
         self.selected = None;
     }
@@ -326,7 +474,11 @@ impl Picker {
             (Some(name), Some(parent)) => format!("{name}  {parent}"),
             _ => value.clone(),
         };
-        Row { label, value }
+        Row {
+            kind: Kind::Project,
+            label,
+            value,
+        }
     }
 }
 
@@ -530,6 +682,75 @@ mod tests {
         assert!(picker.rows.is_empty());
     }
 
+    fn inside(of: &str, up: &str, names: &[&str]) -> Inside {
+        let folder = |name: &&str| ((*name).to_owned(), Path::new(of).join(name));
+        Inside {
+            of: of.into(),
+            up: Some(up.into()),
+            folders: names.iter().map(folder).collect(),
+        }
+    }
+
+    #[test]
+    fn the_folders_of_the_typed_path_stand_under_the_projects() {
+        let mut picker = Picker::new("/h/code/");
+        assert_eq!(picker.wanted("/h/code/"), Some("/h/code/".into()));
+        assert_eq!(picker.wanted("/h/code/ap"), None, "asked once");
+        let here = inside("/h/code/", "/h", &[".git", "api", "docs", "Web"]);
+        picker.looked_into(here, "/h/code/");
+        assert!(picker.rows.is_empty(), "nothing that would move away");
+        picker.found(vec!["/h/code/api".into()], None, "/h/code/");
+        let s = MAIN_SEPARATOR;
+        // A project is listed once.
+        assert_eq!(names(&picker), ["api", "..", "docs/", "Web/"]);
+        let kinds: Vec<Kind> = picker.rows.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds[..3], [Kind::Project, Kind::Up, Kind::Folder]);
+        assert_eq!(picker.rows[1].value, format!("/h{s}"));
+        assert_eq!(picker.rows[2].value, "/h/code/docs/");
+        picker.filter("/h/code/we");
+        assert_eq!(names(&picker), ["Web/"]);
+        picker.filter("/h/code/.");
+        assert_eq!(names(&picker), [".git/"]);
+        // Another folder: nothing of the last one, until its own list comes.
+        assert_eq!(picker.wanted("/h/code/docs/"), Some("/h/code/docs/".into()));
+        picker.filter("/h/code/docs/");
+        assert!(picker.rows.is_empty());
+        picker.looked_into(inside("/h/", "/", &["late"]), "/h/code/docs/");
+        assert!(picker.rows.is_empty());
+        picker.looked_into(inside("/h/code/docs/", "/h/code", &[]), "/h/code/docs/");
+        assert_eq!(names(&picker), [".."]);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_list_and_not_the_choice() {
+        let mut picker = Picker::new("/h/");
+        picker.found(Vec::new(), None, "/h/");
+        let many = ["a", "b", "c", "d", "e", "f"];
+        picker.looked_into(inside("/h/", "/", &many), "/h/");
+        assert_eq!(picker.in_sight(4), 0..4);
+        picker.wheel(false, 4);
+        picker.wheel(false, 4);
+        assert_eq!((picker.in_sight(4), picker.selected), (3..7, None));
+        picker.wheel(true, 4);
+        assert_eq!(picker.in_sight(4), 0..4);
+    }
+
+    #[test]
+    fn a_folder_is_looked_into_without_its_files() {
+        let dir = tree(&["b/", "A/x", "file"]);
+        let of = format!("{}{MAIN_SEPARATOR}", dir.path().display());
+        let found = look_into(&of, Path::new("/"), None);
+        let names: Vec<&str> = found.folders.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["A", "b"]);
+        assert_eq!(found.up.as_deref(), dir.path().parent());
+        assert_eq!(look_into("", dir.path(), None).folders.len(), 2);
+        let none = look_into("none/", dir.path(), None);
+        assert_eq!(
+            (none.folders.len(), none.up.as_deref()),
+            (0, Some(dir.path()))
+        );
+    }
+
     #[test]
     fn the_choice_starts_on_the_field_and_returns_to_it() {
         let mut picker = Picker::new("");
@@ -537,15 +758,15 @@ mod tests {
         assert_eq!(picker.selected, None);
         picker.candidates(vec![("a/".into(), "a/".into()), ("b/".into(), "b/".into())]);
         picker.step(true);
-        assert_eq!(picker.picked(), Some("a/"));
+        assert_eq!(picker.picked().map(|r| r.value.as_str()), Some("a/"));
         picker.step(true);
         picker.step(true);
         assert_eq!(picker.picked(), None);
         picker.step(false);
-        assert_eq!(picker.picked(), Some("b/"));
+        assert_eq!(picker.picked().map(|r| r.value.as_str()), Some("b/"));
         // Searches that end late do not replace what Tab listed.
         picker.found(vec!["/x".into()], None, "");
         picker.found(vec!["/y".into()], None, "");
-        assert_eq!(picker.picked(), Some("b/"));
+        assert_eq!(picker.picked().map(|r| r.value.as_str()), Some("b/"));
     }
 }

@@ -331,6 +331,7 @@ async fn event_loop(
             return Ok(());
         }
         app.tick(std::time::Instant::now());
+        service.look_into(app);
         terminal.draw(|frame| view::render(app, frame))?;
         let effects = tokio::select! {
             event = events.recv() => {
@@ -461,6 +462,8 @@ enum Report {
         list: Vec<PathBuf>,
         home: Option<PathBuf>,
     },
+    /// What a folder named in the folder field holds.
+    Folder(folders::Inside),
     /// The AI tools on this computer.
     Tools(Vec<weavr_types::Provider>),
     /// A sentence about the change, and an invite's link.
@@ -489,6 +492,20 @@ impl Service<'_> {
             let all = weavr_types::Provider::ALL.into_iter();
             let found = all.filter(|p| launch::find(*p).is_some()).collect();
             let _ = reports.send(Report::Tools(found));
+        });
+    }
+
+    /// Looks into the folder the folder field names, in a thread of its own: a folder on
+    /// another computer can keep it waiting.
+    fn look_into(&self, app: &mut App) {
+        let Some(of) = app.folder_wanted() else {
+            return;
+        };
+        let (base, reports) = (app.workspace.clone(), self.reports.clone());
+        std::thread::spawn(move || {
+            let home = weavr_client::user_home();
+            let inside = folders::look_into(&of, &base, home.as_deref());
+            let _ = reports.send(Report::Folder(inside));
         });
     }
 
@@ -744,6 +761,7 @@ impl Service<'_> {
                 }
             }
             Report::Projects { list, home } => app.projects_found(list, home),
+            Report::Folder(inside) => app.folder_seen(inside),
             Report::Tools(found) => app.tools_found(found),
             Report::Terminated(refused) => {
                 if let Some(reason) = refused {
