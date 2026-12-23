@@ -27,7 +27,7 @@ weavr-session = { path = "crates/session" }
 weavr-adapter = { path = "crates/adapter" }
 weavr-policy = { path = "crates/policy" }
 directories = "6"
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "string"] }
 crossterm = "0.29"
 crossterm_winapi = "0.9"
 getrandom = "0.4"

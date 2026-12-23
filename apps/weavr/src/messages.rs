@@ -51,7 +51,17 @@ impl Messages {
 
     /// The text for `key`; the key itself if the catalog lacks it.
     pub fn get(&self, key: &str) -> String {
-        self.map.get(key).cloned().unwrap_or_else(|| key.to_owned())
+        self.find(key).unwrap_or(key).to_owned()
+    }
+
+    /// The text for `key`, if the catalog has it.
+    pub fn find(&self, key: &str) -> Option<&str> {
+        self.map.get(key).map(String::as_str)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.map.keys().map(String::as_str)
     }
 
     /// The text for `key` with each `{name}` replaced.

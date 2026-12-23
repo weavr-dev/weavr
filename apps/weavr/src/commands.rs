@@ -1,5 +1,6 @@
 //! Command dispatch, prompts and exit codes (`30` CLI rules 4–6).
 
+use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,6 +10,7 @@ use weavr_types::{AgentState, AnswerSource, SessionState};
 use crate::account::{self, Account};
 use crate::agents::{self, AgentJson, AnswerJson, CoreError};
 use crate::client;
+use crate::help;
 use crate::ipc::{
     self, Asker, ConnectError, Connection, FeatureView, Request, Response, SessionView,
 };
@@ -18,7 +20,7 @@ use crate::output::{SessionJson, ago, aligned, iso8601_utc, now_ms, sessions_tab
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::{
-    AgentsAction, Cli, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
+    AgentsAction, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
     WorkspaceAction,
 };
 
@@ -46,10 +48,14 @@ pub(crate) fn failure(code: u8, message: String) -> Failure {
 
 pub(crate) type Outcome = Result<(), Failure>;
 
-/// Runs one command. `program` is the running `weavr`: the local service's program is looked for
-/// next to it when none runs.
-pub fn run(cli: Cli, program: &std::path::Path) -> ExitCode {
+/// Reads the command line and runs it. `program` is the running `weavr`: the local service's
+/// program is looked for next to it when none runs.
+pub fn run(args: impl Iterator<Item = OsString>, program: &Path) -> ExitCode {
     let messages = Messages::load();
+    let cli = match help::read(args.collect(), &messages) {
+        Ok(cli) => cli,
+        Err(code) => return code,
+    };
     if let Some(Command::Daemon {
         action: DaemonAction::Run,
     }) = cli.command
@@ -69,7 +75,7 @@ pub fn run(cli: Cli, program: &std::path::Path) -> ExitCode {
     }
     // A script that runs `weavr` alone gets the help, as before; a person gets the interface.
     if cli.command.is_none() && !(interactive() && std::io::stdout().is_terminal()) {
-        eprintln!("{}", <Cli as clap::CommandFactory>::command().render_help());
+        eprint!("{}", help::command(&messages).render_help());
         return ExitCode::from(EXIT_USAGE);
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
