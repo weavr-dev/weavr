@@ -1,5 +1,6 @@
 //! A conversation goes on after its terminal ended, with the real Claude Code (`adapter-1`
-//! §3.8). It calls a real model seven times, with very short prompts, so it runs only on request:
+//! §3.8). It calls a real model, seven times for the tool in terminals of its own and four times
+//! for the tool typed in a shell, with very short prompts, so it runs only on request:
 //! `cargo test -p weavr-core --test real_continuing -- --ignored`. The records it makes, in
 //! folders of its own, are removed at the end.
 #![cfg(windows)]
@@ -10,6 +11,7 @@ mod screen;
 mod support;
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use screen::*;
@@ -20,12 +22,23 @@ use weavr_session::{Layout, PtyProcess, SessionId, SplitDir};
 /// The answer must not be on the screen already, where the question that gave the word is.
 const ASK: &str = "Reply with only the code word, a plus sign, and the code word once more.";
 
+/// The smallest model, without the instructions of the repository around the folders.
+const PLAIN: [&str; 5] = [
+    "--safe-mode",
+    "--setting-sources",
+    "user",
+    "--model",
+    "haiku",
+];
+
 struct Place {
     home: TestHome,
     /// The test program instead of the real tool, to try the test itself.
     fake: Option<PathBuf>,
-    folders: [PathBuf; 2],
-    _work: tempfile::TempDir,
+    folders: [PathBuf; 3],
+    /// The processes of the tool that were seen.
+    tools: Mutex<Vec<u32>>,
+    work: tempfile::TempDir,
 }
 
 impl Place {
@@ -33,7 +46,7 @@ impl Place {
         let home = TestHome::new();
         // Inside the repository, which whoever works on it told the tool to trust.
         let work = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let folders = ["shop-api", "web-shop"].map(|name| work.path().join(name));
+        let folders = ["shop-api", "web-shop", "web shop"].map(|name| work.path().join(name));
         for folder in &folders {
             std::fs::create_dir_all(folder).unwrap();
         }
@@ -46,7 +59,8 @@ impl Place {
             home,
             fake,
             folders,
-            _work: work,
+            tools: Mutex::default(),
+            work,
         };
         place.service();
         place
@@ -66,6 +80,9 @@ impl Place {
             command.env("CLAUDE_CONFIG_DIR", self.home.path().join("claude"));
             command.env("WEAVR_PROVIDER_CLAUDE_CODE", tool);
         }
+        let system = std::env::var("PATH").unwrap();
+        let path = format!("{};{system}", self.home.path().display());
+        command.env("PATH", path);
         assert!(command.output().unwrap().status.success());
     }
 
@@ -75,12 +92,15 @@ impl Place {
     }
 
     fn projects(&self) -> PathBuf {
+        self.claude().join("projects")
+    }
+
+    fn claude(&self) -> PathBuf {
         let home = weavr_client::user_home().unwrap();
-        let claude = match self.fake {
+        match self.fake {
             Some(_) => self.home.path().join("claude"),
             None => weavr_adapter::claude_dir(&home),
-        };
-        claude.join("projects")
+        }
     }
 
     /// The records of the conversations in `folder`.
@@ -105,13 +125,10 @@ impl Place {
 
     async fn start(&self, name: &str, folder: &Path) -> SessionView {
         let tool = self.fake.as_ref().map(|t| t.display().to_string());
-        // Without the instructions of the repository around the folders.
-        let plain = ["--safe-mode", "--setting-sources", "user"];
-        let args = [&plain[..], &["--model", "haiku"]].concat();
         let request = Request::StartSession {
             alias: Some(name.to_owned()),
             program: Some(tool.unwrap_or("claude".to_owned())),
-            args: args.into_iter().map(str::to_owned).collect(),
+            args: PLAIN.map(str::to_owned).into(),
             cwd: folder.to_owned(),
             cols: 100,
             rows: 30,
@@ -222,6 +239,9 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         if self.fake.is_none() {
+            // What still runs would write its record again.
+            let _ = self.home.command(&["daemon", "stop", "--yes"]).output();
+            self.remove_notes();
             for folder in &self.folders {
                 let records = self.records(folder);
                 if let Some(folder) = records.first().and_then(|r| r.parent()) {
@@ -255,7 +275,7 @@ fn value(args: &[String], option: &str) -> Option<String> {
 #[ignore = "calls the real Claude Code seven times"]
 async fn conversations_go_on_with_the_real_claude_code() {
     let place = Place::new();
-    let [api, web] = &place.folders;
+    let [api, web, _] = &place.folders;
     let first = place.start("api", api).await;
     place.ready("api").await;
     let (_, args) = place.look("api").await;
@@ -340,21 +360,175 @@ async fn conversations_go_on_with_the_real_claude_code() {
     // 2. After `/clear` the new conversation goes on: the tool said that it has it open.
     place.types("api", "/clear").await;
     place.ready("api").await;
-    let said = place.records(api);
-    place.types("api", "Reply only OK.").await;
-    for _ in 0..60 {
-        if place.records(api).len() > said.len() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    let new = place.begins("api", api, "lemur-43").await;
+    assert_ne!(new, record);
     place.types("api", "/exit").await;
-    let mut new = place.records(api);
-    new.retain(|r| !said.contains(r));
-    let new = new[0].file_stem().unwrap().to_string_lossy().into_owned();
     press(&view, "[Continue]");
     place.ready("api").await;
     let (_, args) = place.look("api").await;
-    assert_eq!(value(&args, "--resume"), Some(new));
+    assert_eq!(value(&args, "--resume"), Some(id_of(&new)));
+}
+
+/// The tool typed in a shell.
+impl Place {
+    /// What was typed after the tool's name is not kept, so a tool that goes on would use the
+    /// person's own model, and ask about the instructions of the repository around the folders.
+    /// The service finds this one first, which adds the options again.
+    fn adds_the_options(&self) {
+        if self.fake.is_some() {
+            return;
+        }
+        let path = std::env::var_os("PATH").unwrap();
+        let mut files = std::env::split_paths(&path).map(|f| f.join("claude.exe"));
+        let tool = files.find(|f| f.is_file()).expect("Claude Code");
+        let line = format!("@\"{}\" {} %*\r\n", tool.display(), PLAIN.join(" "));
+        std::fs::write(self.home.path().join("claude.cmd"), line).unwrap();
+    }
+
+    async fn shell(&self, name: &str, folder: &Path, shell: &[&str]) -> SessionView {
+        let request = Request::StartSession {
+            alias: Some(name.to_owned()),
+            program: shell.first().map(|&s| s.to_owned()),
+            args: shell.iter().skip(1).map(|&s| s.to_owned()).collect(),
+            cwd: folder.to_owned(),
+            cols: 100,
+            rows: 30,
+        };
+        match self.call(request).await {
+            Response::Session { session } => *session,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Types the tool's name, with its options, as a person does.
+    async fn types_tool(&self, name: &str, before: &str) {
+        let tool = self.fake.as_ref();
+        let tool = tool.map(|t| format!("{before}\"{}\"", t.display()));
+        let tool = tool.unwrap_or("claude".to_owned());
+        self.types(name, &format!("{tool} {}", PLAIN.join(" ")))
+            .await;
+        self.ready_small(name).await;
+    }
+
+    /// Waits for the prompt. Nothing is said to another model than the smallest.
+    async fn ready_small(&self, name: &str) {
+        self.ready(name).await;
+        let (screen, _) = self.look(name).await;
+        println!("--- {name}\n{screen}");
+        assert!(self.fake.is_some() || screen.contains("Haiku"), "{screen}");
+    }
+
+    /// The conversation that the tool in the terminal `name` says it has open.
+    async fn open_in(&self, name: &str) -> String {
+        let Response::Agents { agents } = self.call(Request::Agents).await else {
+            panic!("no agents");
+        };
+        let agent = agents.into_iter().find(|a| a.session.alias == name);
+        let agent = agent.expect("a tool in the shell");
+        let table = weavr_adapter::process_table().unwrap();
+        let shell = agent.session.pid.unwrap();
+        let (_, tool) = weavr_adapter::find_agent(&table, shell).unwrap();
+        self.tools.lock().unwrap().push(tool.pid);
+        agent.conversation.unwrap()
+    }
+
+    /// Gives a new conversation its code word; its record, once the answer is in it. The tool
+    /// may have made the record before, as it does on `/clear`.
+    async fn begins(&self, name: &str, folder: &Path, word: &str) -> PathBuf {
+        let text = format!("The code word is {word}. Reply only OK.");
+        self.types(name, &text).await;
+        for _ in 0..120 {
+            let answered = |r: &PathBuf| {
+                let lines = std::fs::read_to_string(r).unwrap_or_default();
+                lines.contains(word) && lines.contains(r#""type":"assistant""#)
+            };
+            if let Some(record) = self.records(folder).into_iter().find(answered) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                assert_eq!(self.open_in(name).await, id_of(&record));
+                return record;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        panic!("no answer: {}", self.look(name).await.0);
+    }
+
+    /// The service is gone and comes back, and somebody presses [Continue].
+    async fn goes_on(&self, name: &str, folder: &Path, record: &Path) {
+        self.restart();
+        let view = self.screen(folder);
+        press(&view, "[Continue]");
+        self.ready_small(name).await;
+        assert_eq!(self.open_in(name).await, id_of(record));
+        leave(&view);
+    }
+
+    /// The tool shows what was said before; the test program does not.
+    async fn looks_back(&self, name: &str, word: &str) -> String {
+        match self.fake {
+            Some(_) => String::new(),
+            None => self.shows(name, word).await,
+        }
+    }
+
+    /// Leaves the tool; the shell behind it still answers.
+    async fn leaves_the_shell(&self, name: &str, asks: &str) {
+        self.types(name, "/exit").await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        self.types(name, asks).await;
+        let screen = self.shows(name, "heron-Windows_NT").await;
+        println!("--- {name}, left\n{screen}");
+    }
+
+    /// A tool that was ended from outside leaves what it said of itself behind.
+    fn remove_notes(&self) {
+        let home = weavr_client::user_home().unwrap_or_default();
+        for pid in self.tools.lock().unwrap().iter() {
+            let said = weavr_adapter::claude_open_since(&home, *pid, 0);
+            let folder = said.and_then(|s| s.folder);
+            if folder.is_some_and(|f| f.starts_with(self.work.path())) {
+                let note = self.claude().join("sessions").join(format!("{pid}.json"));
+                let _ = std::fs::remove_file(note);
+            }
+        }
+    }
+}
+
+fn id_of(record: &Path) -> String {
+    record.file_stem().unwrap().to_string_lossy().into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "calls the real Claude Code four times"]
+async fn a_real_claude_code_typed_in_a_shell_goes_on_there() {
+    let place = Place::new();
+    place.adds_the_options();
+    let [api, _, spaced] = &place.folders;
+
+    // 1. In cmd.
+    let first = place.shell("api", api, &[]).await;
+    place.types_tool("api", "").await;
+    let record = place.begins("api", api, "zebra-17").await;
+    place.shown_in(api, &[&first.id]).await;
+    place.goes_on("api", api, &record).await;
+    place.says("api", ASK, &record, "zebra-17+zebra-17").await;
+
+    // 3. The conversation after `/clear`, in the terminal that went on once already.
+    place.types("api", "/clear").await;
+    place.ready("api").await;
+    let cleared = place.begins("api", api, "lemur-43").await;
+    assert_ne!(cleared, record);
+    place.goes_on("api", api, &cleared).await;
+    let screen = place.looks_back("api", "lemur-43").await;
+    assert!(!screen.contains("zebra-17"), "{screen}");
+    place.leaves_the_shell("api", "echo heron-%OS%").await;
+
+    // 2. In PowerShell, in a folder with a space in its name.
+    let shell = ["powershell.exe", "-NoLogo", "-NoProfile"];
+    let second = place.shell("web", spaced, &shell).await;
+    place.types_tool("web", "& ").await;
+    let record = place.begins("web", spaced, "otter-29").await;
+    place.shown_in(spaced, &[&second.id]).await;
+    place.goes_on("web", spaced, &record).await;
+    place.looks_back("web", "otter-29").await;
+    place.leaves_the_shell("web", "echo heron-$env:OS").await;
 }
