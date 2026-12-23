@@ -395,7 +395,6 @@
   "tui.integrations.followed": "followed on screen",
   "tui.integrations.broken": "cannot be read",
   "tui.question.title": "Question from @{login}",
-  "tui.question.session": "Terminal {alias} · {device}",
   "tui.question.ask": "May your agent in this terminal answer? It has the permissions you gave it there, and its answer goes to @{login} by itself.",
   "tui.question.ready": "The answer is ready.",
   "tui.question.answering": "Your agent is answering…",
@@ -738,5 +737,16 @@
   "tui.cmd.attention": "Go to what needs you",
   "tui.sheet.attention": "what needs you",
   "tui.words.messages": "notification popup toast",
-  "tui.words.attention": "next waiting finished done agent jump"
+  "tui.words.attention": "next waiting finished done agent jump",
+  "tui.question.from": "From",
+  "tui.question.from_whom": "@{login} on {device}",
+  "tui.question.for": "For",
+  "tui.question.for_what": "{alias} · may ask questions",
+  "tui.question.ends": "Ends",
+  "tui.question.ends_hours": "in {count} h",
+  "tui.question.ends_minutes": "in {count} min",
+  "tui.question.ends_now": "in less than a minute",
+  "tui.question.ends_unknown": "not known",
+  "tui.question.count": "{at} of {all}",
+  "tui.question.keyboard": "keyboard: Ctrl+B q"
 }

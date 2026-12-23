@@ -395,7 +395,6 @@
   "tui.integrations.followed": "ekrandan izleniyor",
   "tui.integrations.broken": "okunamadı",
   "tui.question.title": "@{login} soruyor",
-  "tui.question.session": "{alias} terminali · {device}",
   "tui.question.ask": "Bu terminaldeki ajanın yanıtlasın mı? Orada ona verdiğin izinlerle çalışır; yanıtı @{login} kişisine kendiliğinden gider.",
   "tui.question.ready": "Yanıt hazır.",
   "tui.question.answering": "Ajanın yanıtlıyor…",
@@ -738,5 +737,16 @@
   "tui.cmd.attention": "Seni bekleyene git",
   "tui.sheet.attention": "seni bekleyen",
   "tui.words.messages": "bildirim uyarı notification",
-  "tui.words.attention": "sonraki bekleyen biten bitti ajan next waiting"
+  "tui.words.attention": "sonraki bekleyen biten bitti ajan next waiting",
+  "tui.question.from": "Kimden",
+  "tui.question.from_whom": "@{login} · {device}",
+  "tui.question.for": "Nereye",
+  "tui.question.for_what": "{alias} · soru sorabilir",
+  "tui.question.ends": "Süre",
+  "tui.question.ends_hours": "{count} saat kaldı",
+  "tui.question.ends_minutes": "{count} dakika kaldı",
+  "tui.question.ends_now": "bir dakikadan az kaldı",
+  "tui.question.ends_unknown": "bilinmiyor",
+  "tui.question.count": "{at}/{all}",
+  "tui.question.keyboard": "klavye: Ctrl+B q"
 }

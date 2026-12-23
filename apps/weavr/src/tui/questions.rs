@@ -18,6 +18,7 @@ use super::overlay::{Action, Item, Page, wrap};
 use crate::commands::printable;
 use crate::inbox::printable_text;
 use crate::messages::Messages;
+use crate::output::now_ms;
 
 /// Widest the card gets, border included.
 const CARD_WIDTH: u16 = 60;
@@ -71,6 +72,8 @@ pub struct Question {
     pub state: State,
     /// How its session's agent can be asked: "live", "copy" or "none".
     way: String,
+    /// When it ends unanswered; 0 in a record that does not say.
+    expires_ms: i64,
     /// Its answer was read from the agent's screen and wants a careful look.
     from_screen: bool,
     /// Accepted, but the agent is busy or its owner is typing.
@@ -82,6 +85,12 @@ pub struct Question {
 impl Question {
     fn needs_owner(&self) -> bool {
         matches!(self.state, State::Asked | State::Draft(_))
+    }
+
+    /// Whether all is known that its owner must see before saying yes (WR-UI-03).
+    fn complete(&self, now_ms: i64) -> bool {
+        let named = [&self.from, &self.device, &self.alias];
+        self.expires_ms > now_ms && named.iter().all(|name| !name.is_empty())
     }
 
     /// Changes when there is something new to see about the question.
@@ -140,6 +149,7 @@ fn parse(value: &Value) -> Option<Question> {
         text: text("question"),
         state,
         way: text("way"),
+        expires_ms: value["expires_ms"].as_i64().unwrap_or_default(),
         from_screen: value["detail"] == "from_screen",
         queued: value["queued"] == true,
         error: None,
@@ -155,6 +165,36 @@ fn updated(value: &Value) -> i64 {
 fn rows_of(text: &str, limit: u16) -> Vec<String> {
     let text = printable_text(text).replace('\t', "    ");
     text.lines().flat_map(|line| wrap(line, limit)).collect()
+}
+
+/// Who asks from where, what for, and how long it can still be answered: a word and its
+/// value for each.
+fn facts(q: &Question, now_ms: i64, texts: &Messages) -> Vec<(String, String)> {
+    let mut facts = vec![
+        (
+            texts.get("tui.question.from"),
+            texts.fmt(
+                "tui.question.from_whom",
+                &[("login", &q.from), ("device", &q.device)],
+            ),
+        ),
+        (
+            texts.get("tui.question.for"),
+            texts.fmt("tui.question.for_what", &[("alias", &q.alias)]),
+        ),
+    ];
+    if q.needs_owner() {
+        let left = q.expires_ms - now_ms;
+        let (key, count) = match left / 60_000 {
+            _ if q.expires_ms == 0 => ("tui.question.ends_unknown", 0),
+            ..1 => ("tui.question.ends_now", 0),
+            minutes @ ..60 => ("tui.question.ends_minutes", minutes),
+            minutes => ("tui.question.ends_hours", minutes / 60),
+        };
+        let ends = texts.fmt(key, &[("count", &count.to_string())]);
+        facts.push((texts.get("tui.question.ends"), ends));
+    }
+    facts
 }
 
 /// What is happening to the question, in a sentence.
@@ -354,14 +394,29 @@ impl App {
             }
         }
         let deciding = self.questions.deciding(&q.id);
-        let place = [("alias", q.alias.as_str()), ("device", q.device.as_str())];
-        let mut text = vec![texts.fmt("tui.question.session", &place)];
+        let now_ms = now_ms();
+        let facts = facts(q, now_ms, texts);
+        let words = facts.iter().map(|(word, _)| width(word)).max();
+        let pad = usize::from(words.unwrap_or_default());
+        let fact = |(word, value): (String, String)| {
+            let gap = " ".repeat(pad - usize::from(width(&word)));
+            hits::clip(&format!("{word}{gap}  {value}"), inner_width)
+        };
+        let state = wrap(&state_text(q, deciding, texts), inner_width);
+        let facts: Vec<String> = facts.into_iter().map(fact).collect();
+        // Rows of air, the first ones to go where there is little room.
+        let used = facts.len() + question.len() + state.len();
+        let air = usize::from(panes.height).saturating_sub(used + 4).min(3);
+        let gap = |wanted: usize| (air >= wanted).then(String::new);
+        let mut text = facts;
+        text.extend(gap(2));
         text.extend(question);
-        text.push(String::new());
-        text.extend(wrap(&state_text(q, deciding, texts), inner_width));
+        text.extend(gap(1));
+        text.extend(state);
+        text.extend(gap(3));
         let choices: &[(&str, CardButton)] = match &q.state {
             _ if deciding => &[],
-            State::Asked if cut => &[
+            State::Asked if cut || !q.complete(now_ms) => &[
                 ("read", CardButton::Read),
                 ("no", CardButton::No),
                 ("later", CardButton::Later),
@@ -410,19 +465,33 @@ impl App {
             }
             x += w + 1;
         }
-        let mut title = texts.fmt("tui.question.title", &[("login", &q.from)]);
-        let others = self.questions.list.len() - 1;
-        if others > 0 {
-            title = format!("{title} · +{others}");
+        let keyboard = texts.get("tui.question.keyboard");
+        let end = buttons_row.right();
+        let mut rows: Vec<(Rect, String)> = Vec::new();
+        if x + width(&keyboard) < end {
+            let at = end - width(&keyboard);
+            let place = Rect::new(at, buttons_row.y, width(&keyboard), 1);
+            rows.push((place, keyboard));
         }
+        let mut title = texts.fmt("tui.question.title", &[("login", &q.from)]);
+        let list = &self.questions.list;
+        if list.len() > 1 {
+            // Those that wait for the owner are counted first.
+            let mut order: Vec<&Question> = list.iter().collect();
+            order.sort_by_key(|o| !o.needs_owner());
+            let at = order.iter().take_while(|o| o.id != q.id).count();
+            let numbers = [
+                ("at", &*(at + 1).to_string()),
+                ("all", &*list.len().to_string()),
+            ];
+            title = format!("{title} · {}", texts.fmt("tui.question.count", &numbers));
+        }
+        let all = text.into_iter().enumerate().map(|(i, t)| (row(i), t));
+        rows.splice(0..0, all);
         Some(Card {
             outer,
             title: hits::clip(&title, outer_width.saturating_sub(4)),
-            rows: text
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| (row(i), t))
-                .collect(),
+            rows,
             buttons,
             cut,
         })
@@ -452,8 +521,11 @@ impl App {
             return (String::new(), vec![gone], vec![close]);
         };
         let title = texts.fmt("tui.question.title", &[("login", &q.from)]);
-        let place = [("alias", q.alias.as_str()), ("device", q.device.as_str())];
-        let mut lines = vec![texts.fmt("tui.question.session", &place), String::new()];
+        let facts = facts(q, now_ms(), texts).into_iter();
+        let facts: Vec<String> = facts
+            .map(|(word, value)| format!("{word} {value}"))
+            .collect();
+        let mut lines = vec![facts.join(" · "), String::new()];
         let shown = |text: &str| -> Vec<String> {
             let text = printable_text(text).replace('\t', "    ");
             text.lines().map(str::to_owned).collect()
@@ -542,6 +614,7 @@ mod tests {
             "request_id": id, "from": "elif", "from_device": "elif-pc", "alias": "api",
             "question": "Bu ekran ne yapıyor?", "status": status, "stage": null,
             "draft": "Üç alan zorunlu.\nSon satır.", "detail": null,
+            "expires_ms": now_ms() + 23 * 3_600_000 + 1_800_000,
         })
     }
 
@@ -672,6 +745,94 @@ mod tests {
         }
     }
 
+    #[test]
+    fn all_that_must_be_known_before_a_yes_is_on_the_card() {
+        let small = Rect::new(0, 0, 80, 24);
+        for (language, facts) in [
+            (
+                "en",
+                [
+                    "From  @elif on elif-pc",
+                    "For   api · may ask questions",
+                    "Ends  in 23 h",
+                    "its answer goes to @elif",
+                    "[Yes]",
+                    "keyboard: Ctrl+B q",
+                ],
+            ),
+            (
+                "tr",
+                [
+                    "Kimden  @elif · elif-pc",
+                    "Nereye  api · soru sorabilir",
+                    "Süre    23 saat kaldı",
+                    "yanıtı @elif kişisine",
+                    "[Evet]",
+                    "klavye: Ctrl+B q",
+                ],
+            ),
+        ] {
+            let mut app = app();
+            app.speak(Messages::for_language(language));
+            let mut q = question("r1", "delivered");
+            q["way"] = "live".into();
+            q["question"] = "Does the refund endpoint accept partial amounts? "
+                .repeat(4)
+                .into();
+            give(&mut app, &[q], Instant::now());
+            let card = app.card(small).unwrap();
+            let rows = card.rows.iter().map(|(_, t)| t.as_str());
+            let buttons = card.buttons.iter().map(|(_, t, _)| t.as_str());
+            let all: Vec<&str> = rows.chain(buttons).collect();
+            let all = all.join(" ");
+            for fact in facts {
+                assert!(all.contains(fact), "{language}: {fact}: {all}");
+            }
+            assert!(
+                all.matches("Does the refund").count() == 4 && !card.cut,
+                "{all}"
+            );
+            assert!(card.outer.bottom() < app.panes(small).bottom());
+        }
+    }
+
+    #[test]
+    fn without_a_known_end_or_device_there_is_no_yes() {
+        for (missing, value) in [
+            ("expires_ms", json!(0)),
+            ("expires_ms", json!(1)),
+            ("from_device", json!("")),
+        ] {
+            let mut app = app();
+            let mut q = question("r1", "delivered");
+            q[missing] = value;
+            give(&mut app, &[q], Instant::now());
+            let targets: Vec<Target> = app
+                .card(AREA)
+                .unwrap()
+                .buttons
+                .iter()
+                .map(|b| b.2)
+                .collect();
+            let wanted = [CardButton::Read, CardButton::No, CardButton::Later];
+            assert_eq!(targets, wanted.map(Target::Question), "{missing}");
+        }
+    }
+
+    #[test]
+    fn enter_in_the_opened_window_decides_nothing() {
+        let mut app = app();
+        give(&mut app, &[question("r1", "delivered")], Instant::now());
+        app.on_keys(b"\x02q", AREA);
+        let facts = &window(&app).lines[0];
+        assert_eq!(
+            facts,
+            "From @elif on elif-pc · For api · may ask questions · Ends in 23 h"
+        );
+        assert_eq!(app.on_keys(b"\r", AREA), []);
+        assert_eq!(app.questions.waiting(), 1);
+    }
+
     fn decision(id: &str, decision: Decision) -> Vec<Effect> {
         vec![Effect::Decide {
             id: id.into(),
@@ -799,7 +960,10 @@ mod tests {
         give(&mut app, &list, start);
         assert_eq!(app.questions.on_card().unwrap().id, "ilk");
         let card = app.card(AREA).unwrap();
-        assert!(card.title.contains("+2"), "{}", card.title);
+        assert!(card.title.contains("1 of 3"), "{}", card.title);
+        click(&mut app, CardButton::Later, start + Duration::from_secs(2));
+        let card = app.card(AREA).unwrap();
+        assert!(card.title.contains("2 of 3"), "{}", card.title);
     }
 
     #[test]
