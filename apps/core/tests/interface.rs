@@ -157,6 +157,13 @@ async fn an_answer_that_came_while_the_interface_was_closed_waits_to_be_read() {
         let came = || list()[0]["unread"] == true;
         assert!(wait_until(Duration::from_secs(30), came), "{}", list());
 
+        // An agent that looks at it, from inside a session, does not read it for its owner.
+        let asked = list()[0]["request_id"].as_str().unwrap().to_owned();
+        let mut show = elif.command(&["conversation", "show", &asked]);
+        let shown = show.env("WEAVR_IN_SESSION", "1").output().unwrap();
+        assert!(text(&shown.stdout).contains("Port 8080"));
+        assert!(came(), "{}", list());
+
         // A window that knows nothing of the question.
         let view = open();
         shows(&view, "✓ @deniz/api");

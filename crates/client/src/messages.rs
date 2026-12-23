@@ -191,8 +191,8 @@ pub enum Request {
         #[serde(default)]
         tell: bool,
     },
-    /// One request this computer sent. Whoever gets one that ended has read it: it is no longer
-    /// `unread`, for any surface.
+    /// One request this computer sent. A person who gets one that ended has read it: it is no
+    /// longer `unread`, for any surface. A caller in a session does not change that.
     Conversation {
         request_id: String,
     },

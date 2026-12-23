@@ -323,13 +323,15 @@ impl Conversations {
         Response::Json { value: json!(sent) }
     }
 
-    /// One of them, to be shown: if it ended it has been read now, in every surface.
-    pub fn show_sent(&self, id: &str) -> Response {
+    /// One of them, to be shown: if it ended and a person looks, it has been read now, in every
+    /// surface. An agent that looks does not take the news from its owner.
+    /// `by_person` is asked only when that would change something.
+    pub fn show_sent(&self, id: &str, by_person: impl FnOnce() -> bool) -> Response {
         let found = self.read(|s| s.sent.iter().find(|x| x.request_id == id).cloned());
         let Some(mut sent) = found else {
             return Response::NotFound;
         };
-        if sent.unread {
+        if sent.unread && by_person() {
             sent.unread = false;
             self.update(|s| {
                 let mut all = s.sent.iter_mut();
@@ -364,7 +366,7 @@ impl Conversations {
             return error("not_linked");
         }
         self.set_sent(id, |x| x.status = "cancelled".into());
-        self.show_sent(id)
+        self.show_sent(id, || false)
     }
 
     // ---- The owner's side -------------------------------------------------------------------
@@ -1196,7 +1198,9 @@ mod tests {
         );
         assert_eq!(unread(&f.c), ["req_2", "req_1"]);
 
-        let Response::Json { value } = f.c.show_sent("req_1") else {
+        f.c.show_sent("req_1", || false);
+        assert_eq!(unread(&f.c), ["req_2", "req_1"], "no person looked");
+        let Response::Json { value } = f.c.show_sent("req_1", || true) else {
             panic!("not shown")
         };
         assert_eq!(

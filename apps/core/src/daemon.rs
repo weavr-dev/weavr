@@ -789,6 +789,10 @@ impl Handler for DaemonHandler {
                     code: "answering_question".into(),
                 }
             }
+            Request::Conversation { request_id } => {
+                let person = || crate::grants::person_check(&caller, &self.session_pids()).is_ok();
+                self.conversations.show_sent(&request_id, person)
+            }
             Request::Agents
             | Request::AgentFeatures { .. }
             | Request::AskAgent { .. }
@@ -865,7 +869,9 @@ impl Handler for DaemonHandler {
             } => self
                 .conversations
                 .ask((&owner, &alias, &session_id), &text, tell),
-            Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
+            Request::Conversation { request_id } => {
+                self.conversations.show_sent(&request_id, || false)
+            }
             Request::Stages => match self.stages() {
                 Ok(stages) => Response::Stages { stages },
                 Err(refused) => refused,
