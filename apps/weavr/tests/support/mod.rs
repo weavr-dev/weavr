@@ -1,6 +1,8 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg(windows)]
 
+mod relay;
+
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -131,11 +133,19 @@ pub fn path_buf(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// A relay with development login on a fresh database; `None` (with a note) without
-/// `WEAVR_TEST_DATABASE_URL`.
+/// A relay with development login on a fresh database; `None` (with a note) without the settings
+/// that `relay.rs` names.
 pub async fn test_relay() -> Option<String> {
-    eprintln!("skipped: the relay is not part of this repository");
-    None
+    relay::fresh().await
+}
+
+/// Says that the running test did not look at anything. Straight to the output: the test runner
+/// keeps back what a test that passes prints the usual way.
+pub fn skipped(why: &str) {
+    use std::io::Write;
+    let thread = std::thread::current();
+    let test = thread.name().unwrap_or("a test");
+    let _ = writeln!(std::io::stderr(), "SKIPPED: {test}: {why}");
 }
 
 pub fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {

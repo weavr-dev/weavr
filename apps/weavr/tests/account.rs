@@ -1,6 +1,6 @@
-//! Accounts and links from the command line (identity-1, relay-1), against an in-process relay
-//! on a real PostgreSQL with development login. Without `WEAVR_TEST_DATABASE_URL` the relay
-//! tests say so and pass; the local-use test always runs.
+//! Accounts and links from the command line (identity-1, relay-1), against a relay on a real
+//! PostgreSQL with development login (`support/relay.rs`: without one the relay tests are
+//! skipped, and say so); the local-use test always runs.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -9,12 +9,6 @@ mod support;
 use std::time::Duration;
 
 use support::*;
-
-/// A relay with development login on a fresh database.
-async fn relay() -> Option<String> {
-    eprintln!("skipped: the relay is not part of this repository");
-    None
-}
 
 /// Runs `weavr` with this home's own credential file (instead of the user's real store).
 fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {
@@ -65,7 +59,9 @@ fn local_use_needs_no_account_and_says_how_to_log_in() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_devices_of_one_account_see_each_other_connected() {
-    let Some(server) = relay().await else { return };
+    let Some(server) = test_relay().await else {
+        return;
+    };
     let (a, b) = (TestHome::new(), TestHome::new());
     login(&a, &server, "elif", "Masaustu");
     login(&b, &server, "elif", "Dizustu");
@@ -92,7 +88,9 @@ async fn two_devices_of_one_account_see_each_other_connected() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_device_loses_its_link_but_keeps_its_sessions() {
-    let Some(server) = relay().await else { return };
+    let Some(server) = test_relay().await else {
+        return;
+    };
     let (a, b) = (TestHome::new(), TestHome::new());
     login(&a, &server, "deniz", "Kalan");
     login(&b, &server, "deniz", "Giden");
@@ -129,7 +127,9 @@ async fn a_removed_device_loses_its_link_but_keeps_its_sessions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn logging_out_ends_the_link_and_keeps_local_sessions() {
-    let Some(server) = relay().await else { return };
+    let Some(server) = test_relay().await else {
+        return;
+    };
     let home = TestHome::new();
     login(&home, &server, "elif", "Tek");
     assert!(
@@ -162,7 +162,9 @@ async fn logging_out_ends_the_link_and_keeps_local_sessions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_credential_is_not_called_removed_and_login_works_again() {
-    let Some(server) = relay().await else { return };
+    let Some(server) = test_relay().await else {
+        return;
+    };
     let home = TestHome::new();
     login(&home, &server, "elif", "Unutkan");
     std::fs::remove_file(home.path().join("credential.test")).unwrap();

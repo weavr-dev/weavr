@@ -41,7 +41,7 @@ tokio-tungstenite = { version = "0.30", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-postgres = "0.7"
 axum = "0.8"
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["fs", "test-util"] }
 
 [lints]
 workspace = true

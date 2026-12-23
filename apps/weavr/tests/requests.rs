@@ -199,7 +199,7 @@ fn python_alias() -> Option<std::path::PathBuf> {
 #[test]
 fn an_app_alias_starts_as_a_session_and_is_no_person() {
     let Some(python) = python_alias() else {
-        eprintln!("skipped: no Python from the Microsoft Store here");
+        skipped("no Python from the Microsoft Store here");
         return;
     };
     let home = TestHome::new();

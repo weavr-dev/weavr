@@ -1,6 +1,6 @@
-//! Teams from the command line (`team-1` §4) against an in-process relay on a real PostgreSQL
-//! with development login; and the same commands against a relay that predates teams. Without
-//! `WEAVR_TEST_DATABASE_URL` the relay tests say so and pass.
+//! Teams from the command line (`team-1` §4) against a relay on a real PostgreSQL with
+//! development login (`support/relay.rs`: without one the tests are skipped, and say so); and
+//! the same commands against a relay that predates teams.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

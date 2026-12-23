@@ -1,6 +1,6 @@
 //! Grants from the command line (`policy-1` §8): preview, saving, taking back, and the rule that
-//! a grant comes from a person, never from inside a Weavr session (OQ-19). Against an
-//! in-process relay; without `WEAVR_TEST_DATABASE_URL` the tests say so and pass.
+//! a grant comes from a person, never from inside a Weavr session (OQ-19). Against the
+//! relay of `support/relay.rs`; without one the tests are skipped, and say so.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

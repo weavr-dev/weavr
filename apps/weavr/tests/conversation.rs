@@ -1,8 +1,8 @@
 //! A question between teammates, end to end on one machine (`conversation-1`; the local form of
 //! T02, T04 and T09): Elif asks Deniz's agent, Deniz accepts, the agent open in Deniz's terminal
 //! gets the question and its answer goes back (ADR-0013); what nobody accepted by hand waits as
-//! a draft. Against an in-process relay; without `WEAVR_TEST_DATABASE_URL`
-//! the tests say so and pass.
+//! a draft. Against the relay of `support/relay.rs`; without one the tests are skipped, and say
+//! so.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
