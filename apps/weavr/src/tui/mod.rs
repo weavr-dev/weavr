@@ -768,6 +768,7 @@ impl Service<'_> {
             Report::LoginStarted { .. } | Report::LoginEnded { .. } => {}
             Report::Agents(samples) => {
                 let news = app.agents_seen(samples, std::time::Instant::now());
+                app.refresh_share();
                 if news && !app.settings.quiet {
                     ring();
                 }

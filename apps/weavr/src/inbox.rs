@@ -145,6 +145,9 @@ pub async fn ask_remote(
     timeout: u64,
 ) -> Outcome {
     let session = shared_session(conn, paths, m, target).await?;
+    if crate::team::shown_state(&session) == "no_agent" {
+        eprintln!("{}", m.get("ask.no_agent_there"));
+    }
     let request = Request::AskRemote {
         owner: text_field(&session, "owner"),
         alias: text_field(&session, "alias"),

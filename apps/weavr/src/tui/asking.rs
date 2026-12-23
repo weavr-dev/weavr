@@ -139,7 +139,11 @@ impl App {
             return;
         }
         let title = self.texts.fmt("tui.input.ask", &[("target", &target)]);
-        self.ask_text_titled("ask", title, Purpose::Ask(Box::new(share)), typed);
+        let kind = match share.state.as_str() {
+            "no_agent" => "ask_owner",
+            _ => "ask",
+        };
+        self.ask_text_titled(kind, title, Purpose::Ask(Box::new(share)), typed);
     }
 
     pub(super) fn send_question(
@@ -607,6 +611,27 @@ mod tests {
         );
         let effects = typed(&mut app, "");
         assert!(matches!(&effects[..], [Effect::Ask { text, .. }] if text == "Which fields?"));
+    }
+
+    /// It can be asked all the same: its owner answers, or opens an agent there.
+    #[test]
+    fn whoever_asks_sees_first_that_no_agent_is_open_there() {
+        let mut app = app();
+        app.team_shares[0].state = "no_agent".into();
+        assert_eq!(app.share_row(&app.team_shares[0]), "– @deniz/payments");
+        let hint = |app: &App| match &app.overlay {
+            Some(Overlay::Input(input)) => input.hint.clone(),
+            other => panic!("{other:?}"),
+        };
+        app.on_team_share(0, &mut Vec::new());
+        assert!(
+            hint(&app).contains("No agent is open there"),
+            "{}",
+            hint(&app)
+        );
+        assert!(matches!(&typed(&mut app, "Hi")[..], [Effect::Ask { .. }]));
+        app.on_team_share(1, &mut Vec::new());
+        assert!(hint(&app).contains("goes to the agent there"));
     }
 
     #[test]

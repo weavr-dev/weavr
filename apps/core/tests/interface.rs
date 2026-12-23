@@ -132,6 +132,7 @@ async fn an_answer_that_came_while_the_interface_was_closed_waits_to_be_read() {
         let view = open();
         click_text_when(&view, "@deniz/api");
         shows(&view, "Ask @deniz/api");
+        shows(&view, "No agent is open there now");
         view.write_input(b"Which port?\r").unwrap();
         shows(&view, "? @deniz/api");
         leave(view);
@@ -168,7 +169,7 @@ async fn an_answer_that_came_while_the_interface_was_closed_waits_to_be_read() {
         leave(view);
 
         let view = open();
-        shows(&view, "● @deniz/api");
+        shows(&view, "– @deniz/api");
         assert!(!view.screen_text().contains("to read"));
         leave(view);
     });
