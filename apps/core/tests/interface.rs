@@ -164,6 +164,22 @@ async fn an_answer_that_came_while_the_interface_was_closed_waits_to_be_read() {
         assert!(text(&shown.stdout).contains("Port 8080"));
         assert!(came(), "{}", list());
 
+        // Typed in a pane, where every program is one from inside a session: whoever waited
+        // for the answer and got it has read it.
+        let pane = [("WEAVR_IN_SESSION", "1")];
+        let ask = ["ask", "@deniz/api", "Which branch?"];
+        let asking = run_in_terminal(&elif, &work, &ask, &pane);
+        let next = || id().is_some_and(|id| id != asked);
+        assert!(wait_until(Duration::from_secs(30), next));
+        let release = id().unwrap();
+        let answer = ["--text", "It is main", "--yes"];
+        let release = [&["inbox", "release", &release][..], &answer].concat();
+        ok(&deniz, &release);
+        shows(&asking, "It is main");
+        std::thread::sleep(Duration::from_secs(2));
+        let unread = |n: usize| list()[n]["unread"] == true;
+        assert_eq!((unread(0), unread(1)), (false, true), "{}", list());
+
         // A window that knows nothing of the question.
         let view = open();
         shows(&view, "✓ @deniz/api");

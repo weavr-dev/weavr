@@ -192,7 +192,8 @@ pub enum Request {
         tell: bool,
     },
     /// One request this computer sent. A person who gets one that ended has read it: it is no
-    /// longer `unread`, for any surface. A caller in a session does not change that.
+    /// longer `unread`, for any surface. A caller in a session does not change that, unless it
+    /// asked the question on this same connection: then it waited for the answer.
     Conversation {
         request_id: String,
     },

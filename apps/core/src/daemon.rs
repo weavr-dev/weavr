@@ -2,6 +2,7 @@
 
 mod account;
 mod agents;
+mod asking;
 mod background;
 mod continuing;
 mod person;
@@ -178,6 +179,8 @@ struct DaemonHandler {
     telling: Mutex<Telling>,
     /// The records that name Claude Code's background work, by its process.
     tasks: Mutex<std::collections::HashMap<u32, weavr_adapter::ClaudeTasks>>,
+    /// Who asked the questions whose answers are waited for.
+    askers: asking::Askers,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
@@ -219,6 +222,7 @@ impl DaemonHandler {
             me: me.clone(),
             telling: Mutex::default(),
             tasks: Mutex::default(),
+            askers: asking::Askers::default(),
             told: Mutex::default(),
             sizes,
             remote,
@@ -789,8 +793,16 @@ impl Handler for DaemonHandler {
                     code: "answering_question".into(),
                 }
             }
+            Request::AskRemote { .. } => {
+                let reply = self.handle(request);
+                self.askers.note(&reply, &caller);
+                reply
+            }
             Request::Conversation { request_id } => {
-                let person = || crate::grants::person_check(&caller, &self.session_pids()).is_ok();
+                let person = || {
+                    self.askers.asked(&request_id, &caller)
+                        || crate::grants::person_check(&caller, &self.session_pids()).is_ok()
+                };
                 self.conversations.show_sent(&request_id, person)
             }
             Request::Agents

@@ -3,7 +3,7 @@
 pub mod transport;
 
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -42,6 +42,25 @@ impl Caller {
     /// Whether it was started from one of the service's sessions; `None` when nobody can tell.
     pub(crate) fn in_session(&self) -> Option<bool> {
         self.0.as_ref()?.in_session()
+    }
+
+    /// This connection, without keeping hold of it.
+    pub(crate) fn to_ref(&self) -> CallerRef {
+        CallerRef(self.0.as_ref().map(Arc::downgrade).unwrap_or_default())
+    }
+}
+
+/// Points to the caller of one connection while that is open.
+pub(crate) struct CallerRef(Weak<ClientProcess>);
+
+impl CallerRef {
+    pub(crate) fn is_there(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+
+    pub(crate) fn is(&self, caller: &Caller) -> bool {
+        let same = |c: &Arc<ClientProcess>| std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(c));
+        caller.0.as_ref().is_some_and(same)
     }
 }
 
