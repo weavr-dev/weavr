@@ -316,6 +316,8 @@ pub enum Waited {
     Gone,
     /// Still at work when the time was over.
     Busy,
+    /// When the time was over, its screen did not tell.
+    Unknown,
 }
 
 /// `--json` and MCP form.
@@ -381,7 +383,10 @@ pub async fn wait(
             Err(e) => return Err(e),
         }
         if began.elapsed() + LOOK > timeout {
-            return Ok(Waited::Busy);
+            return Ok(match last {
+                AgentState::Unknown => Waited::Unknown,
+                _ => Waited::Busy,
+            });
         }
         tokio::time::sleep(LOOK).await;
     }

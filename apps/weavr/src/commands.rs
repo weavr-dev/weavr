@@ -284,7 +284,10 @@ async fn with_this_build(
 }
 
 async fn stop_service(paths: &StatePaths, m: &Messages) -> Outcome {
-    ipc::shutdown(paths).await.map_err(|e| unexpected(m, e))?;
+    ipc::shutdown(paths).await.map_err(|e| match e {
+        ConnectError::Answering => failure(EXIT_REFUSED, m.get("error.answering_only")),
+        e => unexpected(m, e),
+    })?;
     if !paths.wait_until_stopped(STOP_TIMEOUT) {
         return Err(unexpected(m, "the local service did not stop"));
     }

@@ -27,6 +27,13 @@ pub struct OwnWord {
     heard: u64,
 }
 
+impl OwnWord {
+    /// Whether nothing was said between the two.
+    pub fn is_same_message(&self, other: &OwnWord) -> bool {
+        self.heard == other.heard
+    }
+}
+
 const MOST_RECORDS: usize = 64;
 const LONGEST: usize = 4096;
 

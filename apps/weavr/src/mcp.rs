@@ -63,7 +63,7 @@ fn tools(startable: &[String]) -> Value {
         },
         {
             "name": "wait_for_agent",
-            "description": "Wait until the agent in a session here stops working. `state` is idle (done), blocked (it asks its user something), gone (it ended) or busy (the time was over).",
+            "description": "Wait until the agent in a session here stops working. `state` is idle (done), blocked (it asks its user something), gone (it ended), busy (the time was over) or unknown (the time was over and its screen does not tell).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

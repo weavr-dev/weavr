@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::Provider;
+use crate::start::NoStart;
 
 /// `WEAVR_PROVIDER_<ID>` (for example `WEAVR_PROVIDER_CLAUDE_CODE`) names another path,
 /// otherwise the program is looked up on `PATH`.
@@ -81,21 +82,27 @@ fn beside(shim: &str) -> impl Iterator<Item = &str> {
     shim.split('"').filter_map(place)
 }
 
-/// Whether Windows starts `program` with `cmd.exe`, which gives signs in an argument a meaning.
-pub(crate) fn goes_through_a_shell(program: &Path) -> bool {
+/// The file that `program` stands for, when it can be started without `cmd.exe`, which gives
+/// signs in an argument a meaning. Exactly this file has to be started: whoever looks for a name
+/// once more may look in other folders.
+pub(crate) fn without_a_shell(program: PathBuf) -> Result<PathBuf, NoStart> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    cfg!(windows) && is_for_a_shell(program, &path)
+    match cfg!(windows) {
+        true => direct(&program, &path),
+        false => Ok(program),
+    }
 }
 
-fn is_for_a_shell(program: &Path, path: &OsStr) -> bool {
-    let batch = |file: &Path| {
-        let end = file.extension().unwrap_or_default();
-        end.eq_ignore_ascii_case("cmd") || end.eq_ignore_ascii_case("bat")
+fn direct(program: &Path, path: &OsStr) -> Result<PathBuf, NoStart> {
+    let name = program.to_string_lossy();
+    let file = match program.components().count() {
+        1 => on_path(path, &name, &WINDOWS).or_else(|| on_path(path, &name, &[""])),
+        _ => Some(program.to_owned()).filter(|p| p.is_absolute() && p.is_file()),
     };
-    if program.extension().is_some() || program.components().count() > 1 {
-        return batch(program);
-    }
-    on_path(path, &program.to_string_lossy(), &WINDOWS).is_some_and(|f| batch(&f))
+    let file = file.ok_or(NoStart::Missing)?;
+    let end = file.extension().unwrap_or_default();
+    let is_program = ["exe", "com"].iter().any(|e| end.eq_ignore_ascii_case(e));
+    is_program.then_some(file).ok_or(NoStart::Shell)
 }
 
 const WINDOWS: [&str; 4] = [".exe", ".com", ".cmd", ".bat"];
@@ -147,9 +154,22 @@ mod tests {
         std::fs::write(npm.join("codex.cmd"), script).unwrap();
         assert_eq!(installed(&path, "codex"), None);
         let named = Path::new("codex");
-        assert!(is_for_a_shell(named, &path));
-        assert!(is_for_a_shell(&npm.join("codex.CMD"), &path));
-        assert!(!is_for_a_shell(&bin.join("opencode.exe"), &path));
+        assert_eq!(direct(named, &path), Err(NoStart::Shell));
+        assert_eq!(direct(&npm.join("codex.cmd"), &path), Err(NoStart::Shell));
+        let exe = bin.join("opencode.exe");
+        assert_eq!(direct(&exe, &path), Ok(exe));
+        // What another search might find is not started with a task.
+        for elsewhere in [
+            Path::new("absent"),
+            &npm.join("codex"),
+            Path::new("x\\codex"),
+        ] {
+            assert_eq!(
+                direct(elsewhere, &path),
+                Err(NoStart::Missing),
+                "{elsewhere:?}"
+            );
+        }
         // It can be started all the same, once Node.js is there.
         let js = npm.join(r"node_modules\x\cli.js");
         std::fs::create_dir_all(js.parent().unwrap()).unwrap();
@@ -164,7 +184,11 @@ mod tests {
         std::fs::write(npm.join("codex.cmd"), older).unwrap();
         assert_eq!(super::script(&path, "codex"), found);
         std::fs::write(dir.path().join("codex.exe"), "").unwrap();
-        assert!(!is_for_a_shell(named, &path));
+        assert_eq!(direct(named, &path), Ok(dir.path().join("codex.exe")));
+        assert_eq!(
+            direct(Path::new("codex.exe"), &path),
+            Ok(dir.path().join("codex.exe"))
+        );
         assert_eq!(super::script(&path, "codex"), None);
         // A program found first counts.
         std::fs::write(dir.path().join("opencode.exe"), "").unwrap();

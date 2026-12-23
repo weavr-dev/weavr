@@ -62,11 +62,24 @@ fn main() {
             }
             return;
         }
+        // `--fake-child <program>`: runs that once a file named `child` lies there.
+        let mut child = None;
+        if let Some(i) = args.iter().position(|a| a == "--fake-child") {
+            let log = std::env::var_os("FAKE_PROVIDER_LOG").map(std::path::PathBuf::from);
+            let sign = log.map(|l| l.with_file_name("child")).unwrap_or_default();
+            while !sign.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let mut command = std::process::Command::new(&args[i + 1]);
+            child = command.arg("--fake-screen").arg("~").spawn().ok();
+            let _ = std::fs::write(sign.with_file_name("runs"), "");
+        }
         // `--with-shell`: Claude Code's footer while a command runs in its background.
         let shell = args.iter().any(|a| a == "--with-shell");
         if !args.iter().any(|a| a.starts_with("--fake-")) {
             agent::run(name.starts_with("claude"), shell);
         }
+        let _child = child;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }

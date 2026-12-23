@@ -307,19 +307,22 @@ struct SeenAgent {
 /// Who was in front when a terminal's word was first looked at, by the session's id.
 type Speakers = std::collections::HashMap<String, (weavr_session::OwnWord, u32)>;
 
-/// Whether `word` can be that of the program `pid`: it was not there already while another one
-/// ran in the same terminal (`adapter-9` P-5).
-fn is_speaker(
+/// Whose word `word` is: that of `front`, unless it was there already while another program was
+/// in front. `None`: that one runs no longer (`adapter-9` P-5).
+fn speaker(
     speakers: &mut Speakers,
     session: &str,
     word: &weavr_session::OwnWord,
-    pid: u32,
-) -> bool {
+    front: &weavr_adapter::ProcInfo,
+    table: &[weavr_adapter::ProcInfo],
+) -> Option<weavr_adapter::ProcInfo> {
     match speakers.get(session) {
-        Some((before, first)) if before == word => *first == pid,
+        Some((before, first)) if before.is_same_message(word) => {
+            table.iter().find(|p| p.pid == *first).cloned()
+        }
         _ => {
-            speakers.insert(session.to_owned(), (word.clone(), pid));
-            true
+            speakers.insert(session.to_owned(), (word.clone(), front.pid));
+            Some(front.clone())
         }
     }
 }
@@ -452,19 +455,26 @@ impl DaemonHandler {
                         process.forget_word(&word);
                         return None;
                     };
-                    if !is_speaker(&mut speakers, s.id.as_str(), &word, program.pid) {
+                    let id = s.id.as_str();
+                    let Some(program) = speaker(&mut speakers, id, &word, program, &table) else {
                         process.forget_word(&word);
                         return None;
-                    }
-                    return Some(SeenAgent::unknown(ipc::view(s), program, word));
+                    };
+                    return Some(SeenAgent::unknown(ipc::view(s), &program, word));
                 };
-                let word = word.filter(|word| {
-                    let own = is_speaker(&mut speakers, s.id.as_str(), word, program.pid);
-                    if !own {
-                        process.forget_word(word);
+                let mut own = None;
+                if let Some(word) = word {
+                    match speaker(&mut speakers, s.id.as_str(), &word, &program, &table) {
+                        None => process.forget_word(&word),
+                        Some(p) if p.pid == program.pid => own = Some(word),
+                        // A program that works has started this tool.
+                        Some(p) if crate::grants::descends_from(&table, program.pid, &[p.pid]) => {
+                            return Some(SeenAgent::unknown(ipc::view(s), &p, word));
+                        }
+                        Some(_) => {}
                     }
-                    own
-                });
+                }
+                let word = own;
                 let screen = process.screen_rows().join("\n");
                 Some(SeenAgent {
                     session: ipc::view(s),
@@ -869,10 +879,21 @@ impl Handler for DaemonHandler {
                 | Request::StartSession { .. }
                 | Request::StartAgain { .. }
                 | Request::StartAgent { .. }
-                | Request::OpenWorkspace { empty: false, .. }
                 | Request::Attach { .. }
                 | Request::Terminate { .. }
                 | Request::StopDaemon
+                // What its owner arranged, and what others asked them.
+                | Request::Rename { .. }
+                | Request::OpenWorkspace { .. }
+                | Request::RenameWorkspace { .. }
+                | Request::OrderWorkspaces { .. }
+                | Request::ForgetWorkspace { .. }
+                | Request::SaveLayout { .. }
+                | Request::CancelRequest { .. }
+                | Request::RemoteForget { .. }
+                | Request::Conversation { .. }
+                | Request::Inbox
+                | Request::InboxShow { .. }
         );
         (reaches && self.is_answering(caller)).then(|| {
             tracing::warn!("a request refused: its session is answering a question");

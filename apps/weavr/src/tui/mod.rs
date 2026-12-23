@@ -533,11 +533,14 @@ impl Service<'_> {
     fn find_tools(&self) {
         let (paths, reports) = (self.paths.clone(), self.reports.clone());
         tokio::spawn(async move {
-            let look = || {
+            // A thread of its own: leaving the interface must not wait for a folder on another
+            // computer.
+            let (tell, told) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
                 let all = weavr_types::Provider::ALL.into_iter();
-                all.filter(|p| launch::find(*p).is_some()).collect()
-            };
-            let found = tokio::task::spawn_blocking(look).await.unwrap_or_default();
+                let _ = tell.send(all.filter(|p| launch::find(*p).is_some()).collect());
+            });
+            let found = told.await.unwrap_or_default();
             // On a connection of its own, so that nothing waits for it. An older service does
             // not name them.
             let asked = async {

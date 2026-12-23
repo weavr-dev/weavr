@@ -234,7 +234,12 @@ async fn handle_connection<S>(
     if let Request::Shutdown { cookie } = &hello {
         if cookie_matches(cookie, &daemon.cookie) {
             let stopper = Arc::clone(&handler);
-            let reply = run_blocking(move || stopper.handle(Request::StopDaemon)).await;
+            // It ends every session, so whoever may not end one may not ask for this either.
+            let stop = move || {
+                let refused = stopper.refuses(&Request::StopDaemon, &caller);
+                refused.unwrap_or_else(|| stopper.handle(Request::StopDaemon))
+            };
+            let reply = run_blocking(stop).await;
             let _ = send_control(&mut stream, &reply.unwrap_or(refusal("internal"))).await;
         }
         return;

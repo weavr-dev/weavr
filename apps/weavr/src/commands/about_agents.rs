@@ -77,6 +77,7 @@ pub(super) async fn agents_wait(
             Ok(())
         }
         agents::Waited::Gone => Err(failure(EXIT_UNREACHABLE, m.fmt("wait.gone", &alias))),
+        agents::Waited::Unknown => Err(failure(EXIT_TIMED_OUT, m.fmt("wait.unknown", &alias))),
         agents::Waited::Busy => Err(failure(EXIT_TIMED_OUT, m.fmt("wait.busy", &alias))),
     }
 }

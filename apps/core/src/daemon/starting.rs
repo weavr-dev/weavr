@@ -76,10 +76,12 @@ impl DaemonHandler {
     pub(super) fn start_agent(&self, wanted: &Wanted, size: TermSize) -> Response {
         let by_id = |p: &Provider| p.id() == wanted.tool;
         let provider = Provider::ALL.into_iter().find(by_id);
-        let provider = provider.or_else(|| Provider::from_program(&wanted.tool));
         let templates = Templates::load(Some(&self.paths.agents_dir()));
-        let named = || templates.by_id(&wanted.tool);
-        let template = named().or_else(|| templates.of_program(&wanted.tool));
+        let named = templates.by_id(&wanted.tool).filter(|_| provider.is_none());
+        // An id says more than the name of a program, which another tool may have as its id.
+        let by_program = || Provider::from_program(&wanted.tool).filter(|_| named.is_none());
+        let provider = provider.or_else(by_program);
+        let template = named.or_else(|| templates.of_program(&wanted.tool));
         let template = template.filter(|t| t.starts());
         let name = match (provider, template) {
             (Some(provider), _) => provider.program(),

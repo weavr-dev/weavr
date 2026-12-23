@@ -397,6 +397,9 @@ fn an_answering_run_asks_nobody() {
         "session start --name yeni -- cmd.exe",
         "agents start claude-code gorev",
         "session terminate ajan --yes",
+        "session rename ajan baska",
+        "inbox",
+        "daemon stop --yes",
     ] {
         let out = home.weavr(&["ask", "ajan", &format!("[does] {reach}")]);
         let answer = text(&out.stdout);
@@ -496,6 +499,35 @@ fn an_agent_is_started_with_a_model_and_a_task_and_waited_for() {
     }
     let out = home.weavr(&["agents", "start", "claude", "--model=--yolo"]);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+}
+
+/// The id of an own template may be the name of a built-in tool's program: the id counts.
+#[test]
+fn an_own_tool_is_started_by_its_id_and_not_the_one_whose_program_has_that_name() {
+    let bin = tempfile::tempdir().unwrap();
+    let program = provider_named(bin.path(), "benim.exe");
+    let home = home_with(&[("WEAVR_PROVIDER_AGY", &program)]);
+    let folder = home.path().join("agents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let template = r#"{"id": "agy", "name": "Mine", "programs": ["benim"],
+        "start": {"task": "{task}"}, "rules": [{"stage": null, "row_starts": ["Settings"]}]}"#;
+    std::fs::write(folder.join("agy.json"), template).unwrap();
+    let started = json(&home, &["agents", "start", "agy", "--json"]);
+    assert_eq!(started["alias"], "benim", "{started}");
+    // Where the screen does not tell what it does, nobody says that it still works.
+    let program = program.display().to_string();
+    let shows = [&program, "--fake-screen", "Settings"];
+    ok(
+        &home,
+        &[&["session", "start", "--name", "ayar", "--"], &shows[..]].concat(),
+    );
+    let out = home.weavr(&["agents", "wait", "ayar", "--timeout", "3"]);
+    let told = text(&out.stderr);
+    assert!(
+        told.contains("cannot be told"),
+        "{told}{}",
+        text(&out.stdout)
+    );
 }
 
 /// `adapter-8` D-1: a tool behind a file that `cmd.exe` runs starts, but gets no task: the shell
@@ -958,6 +990,58 @@ async fn the_word_of_a_program_that_ended_does_not_stick_to_the_next() {
     assert_eq!(seen("planci").await, Some(Stage::Waiting));
     std::fs::write(bin.path().join("exit"), "").unwrap();
     assert_ne!(seen("claude-code").await, Some(Stage::Waiting));
+}
+
+/// `adapter-9` P-5: a program that works starts others, and is still the one that spoke.
+#[tokio::test]
+async fn a_program_that_starts_another_keeps_its_word() {
+    let bin = tempfile::tempdir().unwrap();
+    let planner = provider_named(bin.path(), "planci.exe")
+        .display()
+        .to_string();
+    // One that no template knows, and one that is a tool itself.
+    for child in ["derleyici.exe", "claude.exe"] {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("log");
+        let home = home_with(&[("FAKE_PROVIDER_LOG", &log)]);
+        let child = provider_named(folder.path(), child).display().to_string();
+        let start = [
+            "session",
+            "start",
+            "--name",
+            "is",
+            "--",
+            &planner,
+            "--fake-screen",
+            "\u{1b}]7501;state=blocked\u{7}",
+            "--fake-child",
+            &child,
+        ];
+        ok(&home, &start);
+        let paths = weavr_client::StatePaths::at(home.path());
+        let mut conn = weavr_client::connect(&paths).await.unwrap();
+        let mut seen = async || {
+            let Response::Stages { stages } = conn.call(Request::Stages).await.unwrap() else {
+                panic!("no stages");
+            };
+            stages.into_iter().next().map(|s| (s.agent, s.stage))
+        };
+        let itself = Some(("planci".to_owned(), Some(Stage::Waiting)));
+        for _ in 0..50 {
+            if seen().await == itself {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(seen().await, itself, "before {child}");
+        std::fs::write(folder.path().join("child"), "").unwrap();
+        let runs = folder.path().join("runs");
+        assert!(wait_until(Duration::from_secs(10), || runs.exists()));
+        for _ in 0..5 {
+            assert_eq!(seen().await, itself, "with {child}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }
 
 /// `adapter-9` P-5, G-1: a file that is printed can hold such a message too. Nothing runs below
