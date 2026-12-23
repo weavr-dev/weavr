@@ -68,6 +68,10 @@ pub enum QuestionWay {
     Copy,
     /// No known agent is open there.
     None,
+    /// Not at all: Weavr cannot have this tool answer. Its owner can write the answer, which is
+    /// also right for a way that a surface was built too early to know.
+    #[serde(other)]
+    Yourself,
 }
 
 #[cfg(test)]
@@ -101,6 +105,30 @@ mod tests {
         let view: QuestionView = serde_json::from_value(question.clone()).unwrap();
         assert_eq!(view.way, Some(QuestionWay::Live));
         assert_eq!(json!(view), question);
+    }
+
+    /// One unknown word must not make a whole reply unreadable, which looks like a lost service.
+    #[test]
+    fn a_later_service_may_know_more_words() {
+        let read = |text: &str| json!(text);
+        let way: QuestionWay = serde_json::from_value(read("by_post")).unwrap();
+        assert_eq!(way, QuestionWay::Yourself);
+        let stage: Stage = serde_json::from_value(read("dreaming")).unwrap();
+        assert_eq!(stage, Stage::Working);
+        let kind: Kind = serde_json::from_value(read("robot")).unwrap();
+        assert_eq!(kind, Kind::Task);
+        for way in [QuestionWay::Live, QuestionWay::None, QuestionWay::Yourself] {
+            assert_eq!(
+                serde_json::from_value::<QuestionWay>(json!(way)).unwrap(),
+                way
+            );
+        }
+        for stage in [Stage::Working, Stage::Idle, Stage::Tool] {
+            assert_eq!(
+                serde_json::from_value::<Stage>(json!(stage)).unwrap(),
+                stage
+            );
+        }
     }
 
     #[test]

@@ -162,7 +162,8 @@ try {
         Start-Sleep -Seconds 1
         if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force }
     }
-    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+    # `python` may only be a launcher: what it started has to end with it.
+    if ($server -and -not $server.HasExited) { & taskkill.exe /PID $server.Id /T /F | Out-Null }
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
 if ($failures -gt 0) { Write-Host "$failures failed"; exit 1 }

@@ -110,8 +110,11 @@ If the sender is not connected when the owner approves, the answer waits **on th
 | --- | --- |
 | `live_session` | The answer was produced with the live context of the target session |
 | `selected_summary` | The adapter could not use the live session; the answer came from a summary the owner chose, in a separate agent call |
+| `owner` | The owner wrote the answer; no agent was asked (🟡) |
 
 The two sources look different to the user. Even if `selected_summary` works, live-session integration does not count as verified.
+
+Where Weavr cannot have the agent of a session answer (no verified read-only run, input row unknown), the question is not lost (🟡): it waits, also when the grant accepts by itself, the owner is told why, and writes the answer or declines. The owner may write the answer to any waiting question. The grant is checked as for an agent's answer.
 
 ### 3.5 Remote approval
 

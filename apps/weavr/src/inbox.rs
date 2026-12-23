@@ -35,6 +35,7 @@ pub(crate) fn reply_failure(m: &Messages, id: &str, reply: Response) -> Failure 
                 "expired" | "revoked" => (EXIT_REFUSED, "error.inbox_gone"),
                 "unverified" => (EXIT_UNREACHABLE, "error.inbox_unverified"),
                 "no_agent" => (EXIT_UNREACHABLE, "error.inbox_no_agent"),
+                "cannot_answer" => (EXIT_UNREACHABLE, "error.inbox_cannot_answer"),
                 "answering_question" => (EXIT_REFUSED, "error.answering_question"),
                 "empty_question" => (EXIT_USAGE, "error.empty_question"),
                 _ => return unexpected(m, code),
@@ -60,6 +61,7 @@ async fn json_reply(
 pub(crate) fn source_label(m: &Messages, source: &str) -> String {
     match source {
         "separate_call" | "selected_summary" => m.get("ask.source.separate_call"),
+        "owner" => m.get("ask.source.owner"),
         _ => m.get("ask.source.owner_side"),
     }
 }
@@ -375,6 +377,7 @@ pub async fn inbox(
             let revoked = || failure(EXIT_REFUSED, m.get("inbox.release_revoked"));
             match text_field(&item, "status").as_str() {
                 "draft" | "ready" => {}
+                "delivered" if text.is_some() => {}
                 "revoked" => return Err(revoked()),
                 _ => return Err(failure(EXIT_USAGE, m.get("error.inbox_no_draft"))),
             }

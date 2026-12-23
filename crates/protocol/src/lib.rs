@@ -128,7 +128,7 @@ pub struct From {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnswerBody {
     pub text: String,
-    /// `live_session` or `separate_call` (conversation-1 §3.4).
+    /// `live_session`, `separate_call` or `owner` (conversation-1 §3.4).
     pub source: String,
 }
 

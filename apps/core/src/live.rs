@@ -123,11 +123,20 @@ impl Panes {
         Some(Pane { process, template })
     }
 
-    pub(crate) fn way(&self, session: &str) -> Way {
-        match self.pane(session) {
-            Some(pane) if pane.template.takes_questions() => Way::Live,
-            Some(_) => Way::Copy,
-            None => Way::None,
+    /// How the agent in `session` can be asked. An `automatic` question, which nobody looked
+    /// at, stays with the read-only run and its approval (ADR-0013).
+    pub(crate) fn way(&self, session: &str, automatic: bool) -> Way {
+        let Some(Pane { template, .. }) = self.pane(session) else {
+            return Way::None;
+        };
+        let known = template.programs.iter();
+        let mut known = known.filter_map(|p| weavr_types::Provider::from_program(p));
+        if template.takes_questions() && !automatic {
+            Way::Live
+        } else if known.any(|p| weavr_adapter::can_answer(p).is_ok()) {
+            Way::Copy
+        } else {
+            Way::Yourself
         }
     }
 

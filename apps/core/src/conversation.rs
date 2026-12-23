@@ -404,13 +404,11 @@ impl Conversations {
         if let Err(code) = self.still_allowed(&item) {
             return error(code);
         }
-        // What nobody looked at stays with the read-only run and its approval (ADR-0013).
-        let way = match item.automatic {
-            true => Way::Copy,
-            false => self.panes.way(&item.session_id),
-        };
-        if way == Way::None {
-            return error("no_agent");
+        let way = self.panes.way(&item.session_id, item.automatic);
+        match way {
+            Way::None => return error("no_agent"),
+            Way::Yourself => return error("cannot_answer"),
+            Way::Live | Way::Copy => {}
         }
         // Checked and set at once: two accepts cannot start two model calls.
         let started = self.update(|s| match s.inbox.iter_mut().find(|i| i.request_id == id) {
@@ -568,7 +566,7 @@ impl Conversations {
         list.sort_by_key(|i| i.created_ms);
         let stages = self.stages();
         let shown = list.into_iter().map(|i| {
-            let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id));
+            let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id, i.automatic));
             let step = stages.get(&i.request_id).copied();
             i.shown(step, way)
         });
@@ -656,7 +654,8 @@ impl Conversations {
         self.show_incoming(id)
     }
 
-    /// The release gate: the owner sends the draft, as it is or as they edited it. The relay
+    /// The release gate: the owner sends the draft, as it is or as they edited it, or answers a
+    /// waiting question themselves. The relay
     /// checks the grant once more right before it leaves (K9).
     pub fn release(&self, id: &str, text: Option<String>) -> Response {
         let Some(item) = self.incoming(id) else {
@@ -664,6 +663,17 @@ impl Conversations {
         };
         match item.status.as_str() {
             "draft" | "ready" => {}
+            // Written by the owner, without an agent.
+            "delivered" if text.is_some() => {
+                if let Err(code) = self.still_allowed(&item) {
+                    return error(code);
+                }
+                self.update(|s| {
+                    if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
+                        i.source = Some("owner".into());
+                    }
+                });
+            }
             "revoked" => return self.show_incoming(id),
             _ => return error("no_draft"),
         }
@@ -1100,6 +1110,19 @@ mod tests {
         assert_eq!(status(&f.c), "draft");
         f.c.on_envelope(relay_error("expired"), &[]);
         assert_eq!(status(&f.c), "draft");
+    }
+
+    #[test]
+    fn an_owners_own_answer_needs_the_grant_too() {
+        let f = fixture();
+        f.c.update(|s| s.inbox.push(item("delivered", "grt_gone")));
+        let reply = f.c.release("req_1", Some("Port 8080".into()));
+        assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
+        assert_eq!(status(&f.c), "revoked");
+        // Nothing was written: there is nothing to send.
+        f.c.update(|s| s.inbox[0].status = "delivered".into());
+        assert!(matches!(f.c.release("req_1", None), Response::Error { .. }));
+        assert_eq!(status(&f.c), "delivered");
     }
 
     #[test]

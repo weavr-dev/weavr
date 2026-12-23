@@ -65,11 +65,13 @@ fn setup_drafts(server: &str) -> Pair {
     setup_with(server, &command, &["--auto-accept"])
 }
 
-/// `{claude}` and `{agy}` in `command` stand for the test agents.
+/// `{claude}`, `{agy}` and `{codex}` in `command` stand for the test agents.
 fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     let bin = tempfile::tempdir().unwrap();
     let agy = bin.path().join("agy.exe");
     std::fs::copy(fake_provider(), &agy).unwrap();
+    let codex = bin.path().join("codex.exe");
+    std::fs::copy(fake_provider(), &codex).unwrap();
     let claude = bin.path().join("claude.exe");
     std::fs::copy(fake_provider(), &claude).unwrap();
     let (deniz, elif) = (TestHome::new(), TestHome::new());
@@ -81,6 +83,7 @@ fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     let known = |part: &&str| {
         part.replace("{claude}", &claude.display().to_string())
             .replace("{agy}", &agy.display().to_string())
+            .replace("{codex}", &codex.display().to_string())
     };
     let command: Vec<String> = command.iter().map(known).collect();
     let mut start = vec!["session", "start", "--name", "frontend", "--"];
@@ -431,6 +434,28 @@ async fn a_question_for_a_terminal_whose_agent_was_closed_keeps_waiting() {
         text(&out.stderr)
     );
     assert_eq!(inbox_item(&p.deniz, &id)["status"], "delivered");
+    assert_eq!(separate_runs(&p.deniz), 0);
+}
+
+/// An agent Weavr cannot have answer yet is no dead end, accepted by itself or not: the
+/// question waits, and its owner writes the answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_no_agent_can_answer_is_answered_by_its_owner() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_with(&server, &["{codex}"], &["--auto-accept"]);
+    let id = ask(&p, "Hangi alan?");
+    wait_status(&p.deniz, &id, "delivered", true);
+    let out = weavr(&p.deniz, &["inbox", "accept", &id]);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("Write the answer yourself"));
+    assert_eq!(inbox_item(&p.deniz, &id)["status"], "delivered");
+    let send = ["inbox", "release", &id, "--text", "expiresAt", "--yes"];
+    ok(&p.deniz, &send);
+    let answered = wait_status(&p.elif, &id, "answered", false);
+    assert_eq!(answered["answer"], "expiresAt");
+    assert_eq!(answered["source"], "owner");
     assert_eq!(separate_runs(&p.deniz), 0);
 }
 

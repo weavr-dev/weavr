@@ -481,7 +481,10 @@ impl App {
             }
             _ => {
                 items.push(self.item("tui.team.github", Action::Connect));
-                items.push(self.item("tui.team.other_server", Action::AskServer));
+                // The server is weavr.dev's (ADR-0014); another one is for development only.
+                if self.team.server.is_empty() {
+                    items.push(self.item("tui.team.other_server", Action::AskServer));
+                }
             }
         }
         items.push(self.item("tui.menu.close", Action::Dismiss));

@@ -34,6 +34,8 @@ const SETTLE: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CardButton {
     Yes,
+    /// The owner answers instead of an agent.
+    Write,
     No,
     Read,
     Later,
@@ -74,7 +76,7 @@ pub struct Question {
     pub alias: String,
     pub text: String,
     pub state: State,
-    /// How its session's agent can be asked: "live", "copy" or "none".
+    /// How its session's agent can be asked: "live", "copy", "yourself" or "none".
     way: String,
     /// When it ends unanswered; 0 in a record that does not say.
     expires_ms: i64,
@@ -216,6 +218,7 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
     match &q.state {
         State::Asked => match q.way.as_str() {
             "copy" => texts.get("tui.question.ask_copy"),
+            "yourself" => texts.get("tui.question.ask_yourself"),
             "none" => texts.get("tui.question.ask_none"),
             _ => texts.fmt("tui.question.ask", &login),
         },
@@ -442,6 +445,11 @@ impl App {
                 ("no", CardButton::No),
                 ("later", CardButton::Later),
             ],
+            State::Asked if q.way == "yourself" => &[
+                ("write", CardButton::Write),
+                ("no", CardButton::No),
+                ("later", CardButton::Later),
+            ],
             State::Asked => &[
                 ("yes", CardButton::Yes),
                 ("no", CardButton::No),
@@ -576,10 +584,13 @@ impl App {
         let mut items = vec![self.item("tui.question.menu.later", Action::Later(q.id.clone()))];
         match &q.state {
             _ if deciding => {}
-            State::Asked => items.extend([
-                decide("tui.question.menu.accept", Decision::Accept),
-                decide("tui.question.menu.decline", Decision::Decline),
-            ]),
+            State::Asked => {
+                if q.way != "yourself" {
+                    items.push(decide("tui.question.menu.accept", Decision::Accept));
+                }
+                items.push(self.item("tui.question.menu.own", Action::OwnAnswer(q.id.clone())));
+                items.push(decide("tui.question.menu.decline", Decision::Decline));
+            }
             State::Draft(_) => items.extend([
                 decide("tui.question.menu.send", Decision::Release(None)),
                 self.item("tui.question.menu.own", Action::OwnAnswer(q.id.clone())),
@@ -595,6 +606,7 @@ impl App {
         let id = self.questions.on_card()?.id.clone();
         Some(match button {
             CardButton::Yes => Action::Decide(id, Decision::Accept),
+            CardButton::Write => Action::OwnAnswer(id),
             CardButton::No => Action::Decide(id, Decision::Decline),
             CardButton::Later => Action::Later(id),
             CardButton::Read => {
@@ -772,6 +784,7 @@ mod tests {
         for (way, what) in [
             ("live", "permissions you gave it"),
             ("copy", "You read the answer before"),
+            ("yourself", "write the answer yourself"),
             ("none", "No agent is open"),
         ] {
             let mut app = app();
@@ -782,6 +795,24 @@ mod tests {
             let text: Vec<String> = rows.into_iter().map(|(_, t)| t).collect();
             assert!(text.join(" ").contains(what), "{way}: {text:?}");
         }
+    }
+
+    /// There is no Yes where no agent could answer; its owner writes the answer.
+    #[test]
+    fn a_question_no_agent_can_answer_is_answered_by_hand() {
+        let (mut app, now) = (app(), Instant::now());
+        let mut q = question("r1", "delivered");
+        q["way"] = "yourself".into();
+        give(&mut app, &[q], now);
+        let buttons = app.card(AREA).unwrap().buttons;
+        let yes = Target::Question(CardButton::Yes);
+        assert!(buttons.iter().all(|(_, _, t)| *t != yes));
+        click(&mut app, CardButton::Write, now + SETTLE * 2);
+        assert!(matches!(app.overlay, Some(Overlay::Input(_))));
+        let effects = app.on_keys(b"Port 8080\r", AREA);
+        let decision = Decision::Release(Some("Port 8080".into()));
+        let id = "r1".into();
+        assert_eq!(effects, vec![Effect::Decide { id, decision }]);
     }
 
     #[test]
