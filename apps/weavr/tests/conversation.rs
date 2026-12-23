@@ -500,6 +500,22 @@ async fn a_grant_taken_back_while_the_draft_waits_stops_it() {
     assert!(told["answer"].is_null());
 }
 
+/// Nobody has to press accept to learn that they no longer may.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_ends_with_the_grant_it_came_by() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup(&server);
+    let id = ask(&p, "Hangi alan?");
+    wait_status(&p.deniz, &id, "delivered", true);
+    ok(&p.deniz, &["revoke", "@elif", "frontend"]);
+    let item = inbox_item(&p.deniz, &id);
+    assert_eq!(item["status"], "revoked", "at once: {item}");
+    assert_eq!(item["detail"], "grant_gone");
+    wait_status(&p.elif, &id, "revoked", false);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_declined_question_tells_the_asker_without_a_reason() {
     let Some(server) = test_relay().await else {

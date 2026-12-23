@@ -62,6 +62,9 @@ impl DaemonHandler {
             loop {
                 tokio::time::sleep(SHARES_LOOK).await;
                 let Some(h) = me.upgrade() else { return };
+                // A share also ends by itself, with its time or its session.
+                let conversations = Arc::clone(&h.conversations);
+                let _ = tokio::task::spawn_blocking(move || conversations.end_ungranted()).await;
                 let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
                 if linked && h.sharing() {
                     let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;

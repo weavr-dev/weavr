@@ -100,12 +100,26 @@ fn keep(paths: &StatePaths, wanted: impl Fn(&Held) -> bool) {
     change_copy(paths, |copy| copy.retain(|g| wanted(g)));
 }
 
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The copy, for whoever acts on a grant that is not in it: `None` when it cannot be read,
+/// which says nothing about any grant. No file means no grants.
+pub fn whole_copy(paths: &StatePaths) -> Option<Vec<Held>> {
+    let _one = one_at_a_time();
+    match std::fs::read(grants_file(paths)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(_) => None,
+    }
+}
+
 /// Reads, changes and writes the copy as one step: requests are handled side by side.
 fn change_copy(paths: &StatePaths, change: impl FnOnce(&mut Vec<Held>)) {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = one_at_a_time();
     let mut copy = local_copy(paths);
     change(&mut copy);
     if let Ok(bytes) = serde_json::to_vec_pretty(&copy) {

@@ -361,8 +361,11 @@ pub async fn inbox(
             )
             .await?;
             let outgoing = text.clone().unwrap_or_else(|| text_field(&item, "draft"));
-            if !matches!(text_field(&item, "status").as_str(), "draft" | "ready") {
-                return Err(failure(EXIT_USAGE, m.get("error.inbox_no_draft")));
+            let revoked = || failure(EXIT_REFUSED, m.get("inbox.release_revoked"));
+            match text_field(&item, "status").as_str() {
+                "draft" | "ready" => {}
+                "revoked" => return Err(revoked()),
+                _ => return Err(failure(EXIT_USAGE, m.get("error.inbox_no_draft"))),
             }
             if !yes {
                 // The owner sees exactly what leaves, and that it cannot be taken back (WR-UI-11).
@@ -393,7 +396,7 @@ pub async fn inbox(
             )
             .await?;
             let key = match text_field(&after, "status").as_str() {
-                "revoked" => return Err(failure(EXIT_REFUSED, m.get("inbox.release_revoked"))),
+                "revoked" => return Err(revoked()),
                 _ => "inbox.released",
             };
             println!("{}", m.get(key));

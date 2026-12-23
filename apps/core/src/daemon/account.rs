@@ -28,6 +28,7 @@ impl DaemonHandler {
     pub(super) fn account_changed(&self) {
         self.drop_key(self.remote.account_changed());
         self.link.reload();
+        self.conversations.end_ungranted();
     }
 
     /// What only reads.

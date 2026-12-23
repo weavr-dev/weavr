@@ -536,6 +536,12 @@ impl DaemonHandler {
         });
     }
 
+    /// A person gave or took back a share: questions that came by one that is gone end now.
+    fn shares_changed(&self) {
+        self.conversations.end_ungranted();
+        self.publish();
+    }
+
     /// Tells the relay about the shared sessions; unless `always`, only when that changed.
     fn tell_shares(&self, always: bool) {
         let running = self.running_views();
@@ -705,7 +711,7 @@ impl DaemonHandler {
                     team,
                 };
                 let reply = crate::grants::create(&self.paths, &self.runtime, &grant);
-                self.publish();
+                self.shares_changed();
                 reply
             }
             Request::Revoke {
@@ -714,7 +720,7 @@ impl DaemonHandler {
             } => {
                 let taken = capability.as_deref();
                 let reply = crate::grants::revoke(&self.paths, &self.runtime, &grant_id, taken);
-                self.publish();
+                self.shares_changed();
                 reply
             }
             Request::RevokeSession { target } => {
@@ -725,7 +731,7 @@ impl DaemonHandler {
                     Err(reply) => return reply,
                 };
                 let reply = crate::grants::revoke_session(&self.paths, &self.runtime, &id);
-                self.publish();
+                self.shares_changed();
                 reply
             }
             Request::ReloadAccount => {

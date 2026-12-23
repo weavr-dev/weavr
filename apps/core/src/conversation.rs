@@ -307,6 +307,46 @@ impl Conversations {
         }
     }
 
+    /// Ends the open questions whose grant is gone, however it ended: nobody can accept them
+    /// any more, and their askers are told. An answer already on its way is the relay's to stop.
+    pub fn end_ungranted(&self) {
+        let open = |i: &Incoming| {
+            matches!(
+                i.status.as_str(),
+                "delivered" | "running" | "draft" | "ready"
+            )
+        };
+        if !self.read(|s| s.inbox.iter().any(open)) {
+            return;
+        }
+        let Some(copy) = crate::grants::whole_copy(&self.paths) else {
+            return;
+        };
+        let now = crate::grants::now();
+        let held = |i: &Incoming| {
+            let mut grants = copy.iter();
+            grants.any(|g| lets_ask(g, &i.grant_id, &now) && covers(g, &i.session_id))
+        };
+        let gone = |i: &Incoming| open(i) && !held(i);
+        if !self.read(|s| s.inbox.iter().any(gone)) {
+            return;
+        }
+        let ended: Vec<String> = self.update(|s| {
+            let ending = s.inbox.iter_mut().filter(|i| gone(i));
+            ending
+                .map(|i| {
+                    i.status = "revoked".into();
+                    i.detail = Some("grant_gone".into());
+                    i.updated_ms = now_ms();
+                    i.request_id.clone()
+                })
+                .collect()
+        });
+        for id in ended {
+            self.decline_to_relay(&id, "revoked");
+        }
+    }
+
     fn decline_to_relay(&self, id: &str, reason: &str) -> bool {
         self.link
             .send(&envelope(Kind::Decline, id, json!({"reason": reason})))
@@ -320,8 +360,11 @@ impl Conversations {
         let Some(item) = self.incoming(id) else {
             return Response::NotFound;
         };
-        if item.status != "delivered" {
-            return error("not_waiting");
+        match item.status.as_str() {
+            "delivered" => {}
+            // Its grant ended before the owner came to it.
+            "revoked" => return error("revoked"),
+            _ => return error("not_waiting"),
         }
         if let Err(code) = self.still_allowed(&item) {
             return error(code);
@@ -538,8 +581,11 @@ impl Conversations {
             Err(code) => {
                 // No second model call without the owner (AC-7, WR-SEC-15).
                 tracing::info!(request = id, code = %code, "draft failed");
-                self.set_incoming(id, "failed", Some(&code));
-                self.decline_to_relay(id, "failed");
+                // Unless it was cancelled or revoked meanwhile.
+                if self.incoming(id).is_some_and(|i| i.status == "running") {
+                    self.set_incoming(id, "failed", Some(&code));
+                    self.decline_to_relay(id, "failed");
+                }
             }
         }
     }
@@ -591,8 +637,10 @@ impl Conversations {
         let Some(item) = self.incoming(id) else {
             return Response::NotFound;
         };
-        if item.status != "draft" && item.status != "ready" {
-            return error("no_draft");
+        match item.status.as_str() {
+            "draft" | "ready" => {}
+            "revoked" => return self.show_incoming(id),
+            _ => return error("no_draft"),
         }
         if let Some(edited) = text {
             self.update(|s| {
@@ -891,21 +939,30 @@ fn room_for_automatic(inbox: &[Incoming], now: i64) -> bool {
     running.count() < limits.concurrent as usize && lately.count() < limits.per_hour as usize
 }
 
-/// The device's copy of a grant: present, with `ask`, and not past its end.
-fn asking_grant(paths: &StatePaths, grant: &str) -> Option<crate::grants::Held> {
-    let now = crate::grants::now();
-    crate::grants::local_copy(paths)
-        .into_iter()
-        .find(|g| g.id == grant && g.holds(&now) && g.allows(weavr_policy::Capability::Ask))
+/// Whether this is the grant `id`, with `ask`, and not past its end at `now`.
+fn lets_ask(grant: &crate::grants::Held, id: &str, now: &str) -> bool {
+    grant.id == id && grant.holds(now) && grant.allows(weavr_policy::Capability::Ask)
 }
 
-/// Whether the grant a question came in by still stands. That it reaches the session was
+/// Whether it can have let a question to this session in. That it reaches the session was
 /// settled then; neither the grant's scope nor the session's workspace ever changes.
-pub fn grant_still_held(paths: &StatePaths, grant: &str, session: &str) -> bool {
-    asking_grant(paths, grant).is_some_and(|g| match g.scope() {
+fn covers(grant: &crate::grants::Held, session: &str) -> bool {
+    match grant.scope() {
         Some(weavr_policy::Scope::Session(id)) => id == session,
         wide => wide.is_some(),
-    })
+    }
+}
+
+/// The device's copy of a grant, if it lets ask now.
+fn asking_grant(paths: &StatePaths, grant: &str) -> Option<crate::grants::Held> {
+    let now = crate::grants::now();
+    let mut copy = crate::grants::local_copy(paths).into_iter();
+    copy.find(|g| lets_ask(g, grant, &now))
+}
+
+/// Whether the grant a question came in by still stands.
+pub fn grant_still_held(paths: &StatePaths, grant: &str, session: &str) -> bool {
+    asking_grant(paths, grant).is_some_and(|g| covers(&g, session))
 }
 
 #[cfg(test)]
@@ -1027,6 +1084,63 @@ mod tests {
         // Review I2: the agent never sees it.
         let reply = f.c.accept("req_1");
         assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
+        assert_eq!(status(&f.c), "revoked");
+    }
+
+    #[test]
+    fn a_grant_that_ends_closes_its_open_questions_only() {
+        let f = fixture();
+        let file = weavr_client::grants_file(&f.c.paths);
+        let grant = |end: &str| {
+            json!([{"id": "grt_1", "session_id": "ses_1", "capabilities": ["ask"],
+                    "expires_at": end}])
+        };
+        let write = |text: &str| std::fs::write(&file, text).unwrap();
+        let all = [
+            "delivered",
+            "running",
+            "draft",
+            "ready",
+            "sending",
+            "answered",
+        ];
+        let named = |status: &&str| Incoming {
+            request_id: (*status).into(),
+            ..item(status, "grt_1")
+        };
+        f.c.update(|s| s.inbox = all.iter().map(named).collect());
+        let statuses = || {
+            f.c.read(|s| s.inbox.iter().map(|i| i.status.clone()).collect::<Vec<_>>())
+        };
+
+        write(&grant("2999-01-01T00:00:00Z").to_string());
+        f.c.end_ungranted();
+        assert_eq!(statuses(), all, "the grant stands");
+        // A copy that cannot be read says nothing about any grant.
+        write("[{");
+        f.c.end_ungranted();
+        assert_eq!(statuses(), all);
+
+        write(&grant("2020-01-01T00:00:00Z").to_string());
+        f.c.end_ungranted();
+        let ended = [
+            "revoked", "revoked", "revoked", "revoked", "sending", "answered",
+        ];
+        assert_eq!(statuses(), ended);
+        let why = f.c.incoming("delivered").unwrap().detail;
+        assert_eq!(why.as_deref(), Some("grant_gone"));
+        // Whoever comes to it now hears that, as if they had come first.
+        let refused = |reply| matches!(reply, Response::Error { code } if code == "revoked");
+        assert!(refused(f.c.accept("delivered")));
+        let Response::Json { value } = f.c.release("draft", None) else {
+            panic!("not shown")
+        };
+        assert_eq!(value["status"], "revoked");
+
+        // None is left: the file is gone when the account is.
+        std::fs::remove_file(&file).unwrap();
+        f.c.update(|s| s.inbox.push(item("delivered", "grt_1")));
+        f.c.end_ungranted();
         assert_eq!(status(&f.c), "revoked");
     }
 
