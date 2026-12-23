@@ -476,6 +476,42 @@ fn earlier_requests() -> Vec<serde_json::Value> {
     ]
 }
 
+/// What surfaces look at every second has types; one from before them gets the same as JSON.
+#[tokio::test]
+async fn stages_and_questions_have_types_and_the_same_json_as_before() {
+    let home = TestHome::new();
+    let question = serde_json::json!({
+        "request_id": "req_1", "conversation_id": null, "grant_id": "grt_1", "from": "elif",
+        "from_device": "pc", "session_id": "ses_1", "alias": "api", "question": "Hangi port?",
+        "status": "draft", "draft": "5173", "source": "live_session", "detail": null,
+        "created_ms": 1, "updated_ms": 2,
+    });
+    let grants = serde_json::json!([{
+        "id": "grt_1", "session_id": "ses_1", "capabilities": ["ask"], "unlimited": true,
+    }]);
+    let kept = serde_json::json!({"sent": [], "inbox": [question]});
+    std::fs::write(home.path().join("grants.json"), grants.to_string()).unwrap();
+    std::fs::write(home.path().join("conversations.json"), kept.to_string()).unwrap();
+    ok(&home, &["sessions"]);
+    let mut conn = ipc::connect(&StatePaths::at(home.path())).await.unwrap();
+    let Response::Questions { questions } = conn.call(Request::Questions).await.unwrap() else {
+        panic!("no questions")
+    };
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].draft.as_deref(), Some("5173"));
+    let same = Response::Json {
+        value: serde_json::json!(questions),
+    };
+    assert_eq!(conn.call(Request::OpenQuestions).await.unwrap(), same);
+
+    let stages = conn.call(Request::Stages).await.unwrap();
+    assert_eq!(stages, Response::Stages { stages: Vec::new() });
+    let empty = Response::Json {
+        value: serde_json::json!([]),
+    };
+    assert_eq!(conn.call(Request::AgentStages).await.unwrap(), empty);
+}
+
 /// A connection that says and hears plain JSON, as a program built from other sources does.
 async fn plain_connection(home: &Path) -> (ipc::transport::ClientStream, serde_json::Value) {
     let daemon = std::fs::read(home.join("daemon.json")).unwrap();

@@ -58,6 +58,7 @@ mod paths;
 mod platform;
 mod start;
 pub mod transport;
+mod watched;
 
 pub use account::{Account, account_file, load_account};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
@@ -76,6 +77,7 @@ pub use paths::StatePaths;
 pub use start::{
     UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service, update_alone,
 };
+pub use watched::{QuestionView, QuestionWay, StageView};
 
 /// How long the service lets the relay take over one call. A surface that stops waiting for the
 /// service waits longer than that, to hear what came of it.

@@ -25,6 +25,7 @@ use crate::paths::StatePaths;
 use crate::remote_access::RemoteLimits;
 use crate::remote_access::access::RemoteAccess;
 use crate::sizes::SizeHub;
+use weavr_client::StageView;
 
 /// Runs the service until it is told to stop (`weavr daemon stop`). Returns at once if another instance holds the lock (K-2).
 pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
@@ -330,12 +331,10 @@ impl DaemonHandler {
 
     /// A-1: the stage of each running session whose program has a template, and its work in the
     /// background. That goes to the owner's own interface; teammates get [`SeenAgent::state`].
-    fn agent_stages(&self) -> Response {
-        let Ok(seen) = self.agents_seen() else {
-            return Response::Error {
-                code: "processes_unreadable".into(),
-            };
-        };
+    fn stages(&self) -> Result<Vec<StageView>, Response> {
+        let seen = self.agents_seen().map_err(|_| Response::Error {
+            code: "processes_unreadable".into(),
+        })?;
         let mut tasks = self
             .tasks
             .lock()
@@ -351,19 +350,17 @@ impl DaemonHandler {
                 let record = tasks.entry(a.pid).or_default();
                 shown.named_from(record.read(&home, a.pid, weavr_types::iso8601_utc))
             });
-            serde_json::json!({
-                "session_id": a.session.id,
-                "workspace": a.session.workspace,
-                "alias": a.session.alias,
-                "agent": a.agent,
-                "name": a.name,
-                "stage": a.stage,
-                "background": children,
-            })
+            StageView {
+                session_id: a.session.id,
+                workspace: a.session.workspace,
+                alias: a.session.alias,
+                agent: a.agent,
+                name: a.name,
+                stage: a.stage,
+                background: children,
+            }
         });
-        Response::Json {
-            value: stages.collect(),
-        }
+        Ok(stages.collect())
     }
 
     /// The running sessions with a known agent in them, and what its screen says.
@@ -838,11 +835,25 @@ impl Handler for DaemonHandler {
                 text,
             } => self.conversations.ask(&owner, &alias, &session_id, &text),
             Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
-            Request::AgentStages => self.agent_stages(),
+            Request::Stages => match self.stages() {
+                Ok(stages) => Response::Stages { stages },
+                Err(refused) => refused,
+            },
+            Request::AgentStages => match self.stages() {
+                Ok(stages) => Response::Json {
+                    value: serde_json::json!(stages),
+                },
+                Err(refused) => refused,
+            },
             Request::SharesHere => Response::Shares {
                 shares: crate::grants::local_copy(&self.paths),
             },
-            Request::OpenQuestions => self.conversations.open_questions(),
+            Request::Questions => Response::Questions {
+                questions: self.conversations.questions(),
+            },
+            Request::OpenQuestions => Response::Json {
+                value: serde_json::json!(self.conversations.questions()),
+            },
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
             Request::Inbox => self.conversations.list_inbox(),

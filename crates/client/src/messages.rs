@@ -11,6 +11,7 @@ use weavr_types::{
 
 use crate::account::Account;
 use crate::grants::Held;
+use crate::watched::{QuestionView, StageView};
 
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
@@ -18,7 +19,9 @@ pub const PROTOCOL: u32 = 1;
 /// What this build's service can be asked, as a number: it rises by one whenever a request is
 /// added that a surface relies on. Within one [`PROTOCOL`] requests are only ever added, so a
 /// service with a lower number still answers everything it knows. 0: from before the number.
-pub const CONTRACT: u32 = 1;
+///
+/// 2: [`Request::Stages`], [`Request::Questions`].
+pub const CONTRACT: u32 = 2;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,11 +137,15 @@ pub enum Request {
     /// teammate's (`adapter-3` K-8).
     MayAsk,
     /// What the agents in the running sessions are doing, read from their screens
-    /// (`adapter-2`); the reply holds stages and what each still runs in the background, with
-    /// its name, never other screen text (A-7).
-    AgentStages,
+    /// (`adapter-2`); [`Response::Stages`] has stages and what each still runs in the
+    /// background, with its name, never other screen text (A-7).
+    Stages,
     /// Teammates' questions that wait for the owner, are being answered, or ended just now
-    /// (`conversation-2`), oldest first.
+    /// (`conversation-2`), oldest first; [`Response::Questions`].
+    Questions,
+    /// As [`Request::Stages`] and [`Request::Questions`], with the same objects in
+    /// [`Response::Json`]: for surfaces from before those.
+    AgentStages,
     OpenQuestions,
     /// Asks a teammate's session (`conversation-1`); the answer arrives later.
     AskRemote {
@@ -503,6 +510,12 @@ pub enum Response {
     },
     Shares {
         shares: Vec<Held>,
+    },
+    Stages {
+        stages: Vec<StageView>,
+    },
+    Questions {
+        questions: Vec<QuestionView>,
     },
     Agents {
         agents: Vec<AgentView>,

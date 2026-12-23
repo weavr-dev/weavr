@@ -6,6 +6,8 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+pub(crate) use weavr_client::QuestionWay as Way;
+
 use weavr_adapter::{Asked, Stage, Template, Templates, Turn};
 use weavr_session::{ProcessStatus, PtyProcess, SessionId, SessionRegistry};
 
@@ -27,18 +29,6 @@ const SEARCH_EVERY: u32 = 8;
 const TAKEN_WITHIN: Duration = Duration::from_secs(20);
 /// How long its turn may take, its owner's own prompts included.
 const TURN_LIMIT: Duration = Duration::from_secs(30 * 60);
-
-/// How a session's agent can be asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Way {
-    /// Where it is open.
-    Live,
-    /// Only in a separate read-only run: how its input row looks is not known.
-    Copy,
-    /// No known agent is open there.
-    None,
-}
 
 /// How far a question has come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

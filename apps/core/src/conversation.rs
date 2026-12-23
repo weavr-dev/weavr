@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use weavr_client::now_ms;
+use weavr_client::{QuestionView, now_ms};
 use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
 use weavr_session::{IdSource, RandomIds, SessionInfo, SessionState, workspace_key};
 
@@ -73,6 +73,37 @@ pub struct Incoming {
     /// The draft was cut off by a stop of the service, and the relay has not heard of it yet.
     #[serde(default)]
     pub failure_untold: bool,
+}
+
+impl Incoming {
+    /// As the owner's surfaces see it.
+    fn shown(self, step: Option<Step>, way: Option<Way>) -> QuestionView {
+        QuestionView {
+            request_id: self.request_id,
+            conversation_id: self.conversation_id,
+            grant_id: self.grant_id,
+            from: self.from,
+            from_device: self.from_device,
+            session_id: self.session_id,
+            alias: self.alias,
+            question: self.question,
+            status: self.status,
+            draft: self.draft,
+            source: self.source,
+            detail: self.detail,
+            created_ms: self.created_ms,
+            updated_ms: self.updated_ms,
+            expires_ms: self.expires_ms,
+            automatic: self.automatic,
+            live: self.live,
+            queued: step == Some(Step::Queued),
+            stage: match step {
+                Some(Step::At(stage)) => Some(stage),
+                _ => None,
+            },
+            way,
+        }
+    }
 }
 
 /// How long a question lives (R-12), as the relay keeps it.
@@ -521,7 +552,7 @@ impl Conversations {
     }
 
     /// The questions the interface shows: open ones, and those that ended just now.
-    pub fn open_questions(&self) -> Response {
+    pub fn questions(&self) -> Vec<QuestionView> {
         let fresh = now_ms() - JUST_ENDED_MS;
         let mut list = self.read(|s| {
             let shown = s.inbox.iter().filter(|i| {
@@ -532,22 +563,12 @@ impl Conversations {
         });
         list.sort_by_key(|i| i.created_ms);
         let stages = self.stages();
-        let list = list.into_iter().map(|i| {
-            let mut item = json!(i);
-            let step = stages.get(&i.request_id);
-            item["queued"] = json!(step == Some(&Step::Queued));
-            item["stage"] = match step {
-                Some(Step::At(stage)) => json!(stage),
-                _ => Value::Null,
-            };
-            if i.status == "delivered" {
-                item["way"] = json!(self.panes.way(&i.session_id));
-            }
-            item
+        let shown = list.into_iter().map(|i| {
+            let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id));
+            let step = stages.get(&i.request_id).copied();
+            i.shown(step, way)
         });
-        Response::Json {
-            value: list.collect(),
-        }
+        shown.collect()
     }
 
     async fn make_draft(self: &Arc<Self>, id: &str, item: Incoming) {
@@ -1043,18 +1064,18 @@ mod tests {
         });
         f.c.stages()
             .insert("calisan".into(), Step::At(weavr_adapter::Stage::Tool));
-        let Response::Json { value } = f.c.open_questions() else {
-            panic!("no list")
-        };
-        let seen: Vec<(&str, Option<&str>)> = value
-            .as_array()
-            .unwrap()
+        let questions = f.c.questions();
+        let seen: Vec<(&str, Option<weavr_adapter::Stage>)> = questions
             .iter()
-            .map(|q| (q["request_id"].as_str().unwrap(), q["stage"].as_str()))
+            .map(|q| (q.request_id.as_str(), q.stage))
             .collect();
         assert_eq!(
             seen,
-            [("calisan", Some("tool")), ("bitti", None), ("yeni", None)]
+            [
+                ("calisan", Some(weavr_adapter::Stage::Tool)),
+                ("bitti", None),
+                ("yeni", None)
+            ]
         );
     }
 

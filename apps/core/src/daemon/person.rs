@@ -55,6 +55,8 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::ForgetWorkspace { .. }
         | Request::SaveLayout { .. }
         | Request::MayAsk
+        | Request::Stages
+        | Request::Questions
         | Request::AgentStages
         | Request::OpenQuestions
         | Request::AskRemote { .. }
