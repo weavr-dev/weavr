@@ -811,6 +811,9 @@ impl Handler for DaemonHandler {
             Request::LinkStatus => Response::Link {
                 state: self.link.state(),
             },
+            Request::Unsupported => Response::Error {
+                code: "unsupported_request".into(),
+            },
             Request::Shutdown { .. } => Response::Error {
                 code: "not_first_message".into(),
             },

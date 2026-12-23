@@ -15,6 +15,11 @@ use crate::grants::Held;
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
 
+/// What this build's service can be asked, as a number: it rises by one whenever a request is
+/// added that a surface relies on. Within one [`PROTOCOL`] requests are only ever added, so a
+/// service with a lower number still answers everything it knows. 0: from before the number.
+pub const CONTRACT: u32 = 1;
+
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonFile {
@@ -319,6 +324,10 @@ pub enum Request {
     },
     /// Which AI tools take questions, and which others are followed; [`Response::AgentTools`].
     AgentTools,
+    /// Any request this build does not know; never sent. The service answers it with the code
+    /// `unsupported_request` and goes on.
+    #[serde(other)]
+    Unsupported,
 }
 
 /// Who puts a question, as the asked agent is told.
@@ -393,6 +402,9 @@ pub enum Response {
     Welcome {
         daemon_version: String,
         lost: Vec<SessionView>,
+        /// The service's [`CONTRACT`].
+        #[serde(default)]
+        contract: u32,
     },
     Rejected {
         reason: String,

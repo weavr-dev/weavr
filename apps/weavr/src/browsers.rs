@@ -69,7 +69,7 @@ pub(crate) fn reply_failure(m: &Messages, paths: &StatePaths, reply: Response) -
     let (exit, key) = match code.as_str() {
         "refused_from_session" => (EXIT_REFUSED, "error.refused_from_session"),
         "caller_unverified" => (EXIT_REFUSED, "error.caller_unverified"),
-        "invalid_request" => (EXIT_UNEXPECTED, "error.older_service"),
+        "invalid_request" | "unsupported_request" => (EXIT_UNEXPECTED, "error.older_service"),
         "not_logged_in" => (EXIT_USAGE, "error.login_needed"),
         "credential_missing" => (EXIT_USAGE, "error.credential_missing"),
         "remote_off" => (EXIT_USAGE, "error.remote_off"),

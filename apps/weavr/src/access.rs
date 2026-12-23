@@ -318,7 +318,7 @@ async fn given(
     let device = account_here(paths, m)?.device_name;
     let asked = conn.call(Request::Grants).await;
     if let Ok(Response::Error { code }) = &asked
-        && code == "invalid_request"
+        && crate::commands::unknown_to_service(code)
     {
         let listed = held(conn, paths).await.into_iter().map(|held| {
             let kind = held.scope().map(|s| match s {

@@ -16,9 +16,9 @@ use crate::platform::ClientProcess;
 use crate::sizes::{Seat, SizeHub};
 pub use weavr_client::{
     AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader, AttachWriter, Attached,
-    BUILD, ConnectError, Connection, DaemonFile, FeatureView, LinkState, PROTOCOL, PairCode,
-    PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus, Request,
-    Response, SessionView, ShareWhat, WorkspaceView, connect, frame, messages, other_build,
+    BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView, LinkState, PROTOCOL,
+    PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus,
+    Request, Response, SessionView, ShareWhat, WorkspaceView, connect, frame, messages,
     read_control, send_control, shutdown,
 };
 
@@ -227,6 +227,7 @@ async fn handle_connection<S>(
     let welcome = Response::Welcome {
         daemon_version: daemon.daemon_version.clone(),
         lost,
+        contract: CONTRACT,
     };
     if send_control(&mut stream, &welcome).await.is_err() {
         return;

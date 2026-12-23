@@ -6,6 +6,10 @@
 //! view of one session, so a surface keeps another connection for everything else. The calls
 //! need a Tokio runtime with its input/output and time enabled.
 //!
+//! The running service may be older than the surface: an update leaves it, and its sessions,
+//! alone. It answers a request it does not know with the code `unsupported_request`, one from
+//! before [`CONTRACT`] with `invalid_request`; [`Connection::is_older`] says so beforehand.
+//!
 //! ```no_run
 //! use weavr_client::{AttachEvent, Request, Response, StatePaths, connect_or_start};
 //!
@@ -64,9 +68,9 @@ pub use connection::{
 };
 pub use grants::{Held, grants_file, held_grants};
 pub use messages::{
-    AgentAnswer, AgentView, Asker, DaemonFile, FeatureView, LinkState, PROTOCOL, PairCode,
-    PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus, Request,
-    Response, SessionView, ShareWhat, UpdateView, WorkspaceView,
+    AgentAnswer, AgentView, Asker, CONTRACT, DaemonFile, FeatureView, LinkState, PROTOCOL,
+    PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus,
+    Request, Response, SessionView, ShareWhat, UpdateView, WorkspaceView,
 };
 pub use paths::StatePaths;
 pub use start::{

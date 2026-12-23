@@ -208,7 +208,9 @@ async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>)
                         return;
                     }
                 }
-                Ok(Response::Error { code }) if code == "invalid_request" => return,
+                Ok(Response::Error { code }) if crate::commands::unknown_to_service(&code) => {
+                    return;
+                }
                 Ok(_) => {}
                 Err(_) => {
                     open = None;
@@ -233,7 +235,7 @@ async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report
         if let Some(conn) = &mut open {
             match conn.call(Request::RemoteStatus {}).await {
                 Ok(Response::Remote(status)) => said = Some(*status),
-                Ok(Response::Error { code }) if code == "invalid_request" => {
+                Ok(Response::Error { code }) if crate::commands::unknown_to_service(&code) => {
                     let _ = reports.send(Report::NoBrowsers);
                     return;
                 }

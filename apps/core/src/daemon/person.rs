@@ -80,6 +80,8 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::AgentFeatures { .. }
         | Request::AskAgent { .. }
         | Request::AgentTools
-        | Request::UpdateStatus { .. } => false,
+        | Request::UpdateStatus { .. }
+        // Refused as unknown, whoever asks.
+        | Request::Unsupported => false,
     }
 }

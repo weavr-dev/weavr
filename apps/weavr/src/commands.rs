@@ -134,6 +134,12 @@ pub(crate) fn connect_failure(m: &Messages, paths: &StatePaths, e: ConnectError)
     }
 }
 
+/// Whether a refusal means that the service does not know the request: it was started by an
+/// earlier build. One from before the contract number could not tell it from a broken one.
+pub(crate) fn unknown_to_service(code: &str) -> bool {
+    matches!(code, "invalid_request" | "unsupported_request")
+}
+
 pub(crate) async fn call(
     conn: &mut Connection,
     m: &Messages,
@@ -142,9 +148,7 @@ pub(crate) async fn call(
     match conn.call(request).await {
         // The service could not read the request, so it was started by a `weavr` from before
         // that request existed: an update leaves the running service, and its sessions, alone.
-        Ok(Response::Error { code })
-            if matches!(code.as_str(), "invalid_request" | "unsupported_request") =>
-        {
+        Ok(Response::Error { code }) if unknown_to_service(&code) => {
             Err(failure(EXIT_UNEXPECTED, m.get("error.older_service")))
         }
         reply => reply.map_err(|e| unexpected(m, e)),
@@ -171,14 +175,16 @@ enum AfterUpdate {
     InstallAgain,
 }
 
-/// Compares the build `ours` with the service that runs, and only when they differ with the
-/// one on disk, which has to be started to say its build.
+/// Compares the build `ours` with the service that runs, and only when they differ, or that
+/// service is `older` (lacks something), with the one on disk, which has to be started to say
+/// its build.
 fn after_update(
     ours: &str,
     running: &str,
+    older: bool,
     on_disk: impl FnOnce() -> Option<String>,
 ) -> AfterUpdate {
-    if !ipc::other_build(ours, running) {
+    if !older && !ipc::other_build(ours, running) {
         AfterUpdate::Nothing
     } else if on_disk().as_deref() == Some(ours) {
         AfterUpdate::Restart
@@ -188,7 +194,8 @@ fn after_update(
 }
 
 /// Before the interface opens: a service of another build is restarted, so that an update
-/// takes effect. That ends its running sessions, so with any the person decides.
+/// takes effect. That would end its running sessions: with any it goes on as it is, and the
+/// person is asked only if it lacks something this build needs.
 async fn with_this_build(
     mut conn: Connection,
     paths: &StatePaths,
@@ -198,8 +205,9 @@ async fn with_this_build(
     if !interactive() {
         return Ok(conn);
     }
+    let older = conn.is_older();
     let on_disk = || ipc::installed_service(program);
-    match after_update(ipc::BUILD, &conn.daemon_version, on_disk) {
+    match after_update(ipc::BUILD, &conn.daemon_version, older, on_disk) {
         AfterUpdate::Nothing => return Ok(conn),
         AfterUpdate::InstallAgain => {
             // Waits: the interface would cover it at once.
@@ -214,6 +222,9 @@ async fn with_this_build(
     let running = sessions.iter().filter(|s| s.state == SessionState::Running);
     let names: Vec<&str> = running.map(|s| s.alias.as_str()).collect();
     if !names.is_empty() {
+        if !older {
+            return Ok(conn);
+        }
         let count = names.len().to_string();
         let args = [("count", count.as_str()), ("names", &names.join(", "))];
         if !confirmed(&m.fmt("prompt.other_build", &args)) {
@@ -309,7 +320,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
     );
     if opens {
         conn = with_this_build(conn, &paths, m, program).await?;
-    } else if interactive() && ipc::other_build(ipc::BUILD, &conn.daemon_version) {
+    } else if interactive() && conn.is_older() {
         eprintln!("{}", m.get("notice.other_build"));
     }
     match command {
@@ -1384,14 +1395,18 @@ mod tests {
         const OURS: &str = "0.1.0+7c1b31b";
         const EARLIER: &str = "0.1.0+9c7c432";
         let says = |build: &str| Some(build.to_owned());
-        let nothing = after_update(OURS, OURS, || unreachable!("asked for no reason"));
+        let nothing = after_update(OURS, OURS, false, || unreachable!("asked for no reason"));
         assert_eq!(nothing, AfterUpdate::Nothing);
         assert_eq!(
-            after_update(OURS, EARLIER, || says(OURS)),
+            after_update(OURS, EARLIER, false, || says(OURS)),
             AfterUpdate::Restart
         );
+        // Builds made by hand name no commit; what the service can be asked still tells.
+        const BY_HAND: &str = "0.1.0";
+        let left = after_update(BY_HAND, EARLIER, true, || says(BY_HAND));
+        assert_eq!(left, AfterUpdate::Restart);
         for on_disk in [says(EARLIER), says("0.1.0"), None] {
-            let left = after_update(OURS, EARLIER, || on_disk.clone());
+            let left = after_update(OURS, EARLIER, true, || on_disk.clone());
             assert_eq!(left, AfterUpdate::InstallAgain, "{on_disk:?}");
         }
     }

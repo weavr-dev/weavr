@@ -426,6 +426,107 @@ async fn a_change_the_relay_does_not_answer_may_have_been_made() {
     never_left(one.call(invite()).await.unwrap());
 }
 
+/// Every request of the released build d8def75, as that one wrote it down: a `weavr` that was
+/// not updated yet speaks to this service.
+fn earlier_requests() -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let dir = std::env::temp_dir();
+    let layout = weavr_session::Layout::new(None);
+    vec![
+        json!({"type": "LinkStatus"}),
+        json!({"type": "ReloadAccount"}),
+        json!({"type": "ListSessions"}),
+        json!({"type": "Resolve", "target": "yok"}),
+        json!({"type": "StartSession", "alias": "bir", "program": null, "args": [],
+               "cwd": dir, "cols": 80, "rows": 24}),
+        json!({"type": "Terminate", "target": "yok"}),
+        json!({"type": "Rename", "target": "yok", "alias": "iki"}),
+        json!({"type": "Describe", "target": "yok", "description": "x"}),
+        json!({"type": "Attach", "target": "yok", "cols": 80, "rows": 24}),
+        json!({"type": "Resize", "cols": 80, "rows": 24}),
+        json!({"type": "OpenWorkspace", "path": dir, "cols": 80, "rows": 24}),
+        json!({"type": "ListWorkspaces"}),
+        json!({"type": "RenameWorkspace", "path": dir, "title": "Shop"}),
+        json!({"type": "SaveLayout", "path": dir, "layout": layout}),
+        json!({"type": "ForgetWorkspace", "path": dir}),
+        json!({"type": "Grant", "grantee": "deniz", "what": {"session": "yok"},
+               "capabilities": ["discover"], "duration_secs": 60, "mode": "manual",
+               "team": null}),
+        json!({"type": "Revoke", "grant_id": "grt_1", "capability": null}),
+        json!({"type": "RevokeSession", "target": "yok"}),
+        json!({"type": "PersonCheck"}),
+        json!({"type": "MayAsk"}),
+        json!({"type": "AgentStages"}),
+        json!({"type": "OpenQuestions"}),
+        json!({"type": "AskRemote", "owner": "deniz", "alias": "api", "session_id": "ses_1",
+               "text": "x"}),
+        json!({"type": "Conversation", "request_id": "req_1"}),
+        json!({"type": "Conversations"}),
+        json!({"type": "CancelRequest", "request_id": "req_1"}),
+        json!({"type": "Inbox"}),
+        json!({"type": "InboxShow", "request_id": "req_1"}),
+        json!({"type": "InboxAccept", "request_id": "req_1"}),
+        json!({"type": "InboxDecline", "request_id": "req_1"}),
+        json!({"type": "InboxRelease", "request_id": "req_1", "text": null}),
+        json!({"type": "InboxDiscard", "request_id": "req_1"}),
+        json!({"type": "RemoteStatus", "shows_sign": false, "window": false}),
+        json!({"type": "RemoteSet", "on": false}),
+        json!({"type": "RemotePair"}),
+        json!({"type": "RemoteForget", "browser": "rbr_1"}),
+    ]
+}
+
+/// A connection that says and hears plain JSON, as a program built from other sources does.
+async fn plain_connection(home: &Path) -> (ipc::transport::ClientStream, serde_json::Value) {
+    let daemon = std::fs::read(home.join("daemon.json")).unwrap();
+    let daemon: ipc::DaemonFile = serde_json::from_slice(&daemon).unwrap();
+    let mut pipe = ipc::transport::connect_raw(&daemon.endpoint).await.unwrap();
+    let hello = serde_json::json!({"type": "Hello", "protocol": 1, "client_version": "0.1.0",
+        "cookie": daemon.cookie});
+    let welcome = said(&mut pipe, &hello).await;
+    (pipe, welcome)
+}
+
+async fn said(
+    pipe: &mut ipc::transport::ClientStream,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    ipc::send_control(pipe, request).await.unwrap();
+    ipc::read_control(pipe).await.unwrap()
+}
+
+#[tokio::test]
+async fn requests_of_the_released_build_are_still_understood() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    let (mut pipe, welcome) = plain_connection(home.path()).await;
+    assert_eq!(welcome["type"], "Welcome");
+    assert!(welcome["daemon_version"].is_string() && welcome["lost"].is_array());
+    for request in earlier_requests() {
+        let reply = said(&mut pipe, &request).await;
+        let code = reply["code"].as_str().unwrap_or_default();
+        let unread = ["invalid_request", "unsupported_request"].contains(&code);
+        assert!(!unread, "{request}: {reply}");
+    }
+}
+
+/// A surface may be newer than the service: it is told so, and goes on.
+#[tokio::test]
+async fn an_unknown_request_is_refused_by_name_and_the_connection_stays() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    let (mut pipe, welcome) = plain_connection(home.path()).await;
+    assert_eq!(welcome["contract"], ipc::CONTRACT);
+    let later = serde_json::json!({"type": "FoldTheMap", "size": 3, "how": {"x": []}});
+    let reply = said(&mut pipe, &later).await;
+    assert_eq!(reply["code"], "unsupported_request", "{reply}");
+    // One it knows with a field missing is a mistake, not a newer request.
+    let broken = serde_json::json!({"type": "Resolve"});
+    assert_eq!(said(&mut pipe, &broken).await["code"], "invalid_request");
+    let more = serde_json::json!({"type": "ListSessions", "later": true});
+    assert_eq!(said(&mut pipe, &more).await["type"], "Sessions");
+}
+
 /// Agents are asked through the service too, by whoever speaks to it.
 #[tokio::test]
 async fn an_agent_is_listed_and_asked_over_the_pipe() {

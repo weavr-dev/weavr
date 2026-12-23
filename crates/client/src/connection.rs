@@ -3,11 +3,13 @@
 use std::io;
 
 use crate::frame;
-use crate::messages::{DaemonFile, PROTOCOL, Request, Response, SessionView};
+use crate::messages::{CONTRACT, DaemonFile, PROTOCOL, Request, Response, SessionView};
 use crate::paths::StatePaths;
 use crate::transport::{self, ClientStream};
 
 /// This build: the version, and in a release also the commit it was made from.
+/// A surface that is built in a repository of its own finds that repository's commit here: it
+/// compares the running service with [`installed_service`](crate::installed_service) instead.
 pub const BUILD: &str = env!("WEAVR_BUILD");
 
 /// When this build was made, in seconds after the Unix epoch. `None`: it was made by hand.
@@ -15,11 +17,11 @@ pub fn built_at() -> Option<u64> {
     env!("WEAVR_BUILT_AT").parse().ok()
 }
 
-/// Whether the service runs another build than the release `ours`: an update replaces the
-/// program and leaves the running service, and its sessions, alone. A build made by hand does
-/// not know its commit and never says so.
-pub fn other_build(ours: &str, service: &str) -> bool {
-    ours.contains('+') && ours != service
+/// Whether the running service is of another build than the release `installed`: an update
+/// replaces the program and leaves the running service, and its sessions, alone. A build made
+/// by hand does not know its commit and never says so.
+pub fn other_build(installed: &str, running: &str) -> bool {
+    installed.contains('+') && installed != running
 }
 
 /// Why no connection to the service could be made.
@@ -42,6 +44,8 @@ pub enum ConnectError {
 pub struct Connection {
     pub(crate) stream: ClientStream,
     pub daemon_version: String,
+    /// What the service can be asked; see [`Connection::is_older`].
+    pub contract: u32,
     /// Sessions lost in an earlier crash; shown once (K-13).
     pub lost: Vec<SessionView>,
 }
@@ -68,9 +72,11 @@ pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
         Ok(Response::Welcome {
             daemon_version,
             lost,
+            contract,
         }) => Ok(Connection {
             stream,
             daemon_version,
+            contract,
             lost,
         }),
         Ok(Response::Rejected { daemon_version, .. }) => {
@@ -110,6 +116,12 @@ pub async fn shutdown(paths: &StatePaths) -> Result<(), ConnectError> {
 }
 
 impl Connection {
+    /// Whether the service may lack something this surface asks for. Another build alone is no
+    /// reason to say anything: the two are updated and released apart.
+    pub fn is_older(&self) -> bool {
+        self.contract < CONTRACT
+    }
+
     /// Sends a request and waits for its answer.
     pub async fn call(&mut self, request: Request) -> Result<Response, ConnectError> {
         send_control(&mut self.stream, &request).await?;
