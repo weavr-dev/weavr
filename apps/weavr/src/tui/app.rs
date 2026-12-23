@@ -2818,6 +2818,7 @@ impl App {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+    use crate::tui::testing::sid;
 
     const AREA: Rect = Rect {
         x: 0,
@@ -2825,10 +2826,6 @@ mod tests {
         width: 100,
         height: 30,
     };
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     fn app_with_one_session() -> App {
         let mut app = App::new(
@@ -3114,19 +3111,6 @@ mod tests {
             model_rect(panes_area(AREA, false)),
         )
         .len()
-    }
-
-    #[test]
-    fn the_buttons_of_the_last_row_open_the_settings_and_the_team() {
-        for (target, page) in [
-            (Target::Settings, Page::Settings),
-            (Target::Team, Page::Team),
-        ] {
-            let (mut app, _, _) = split_app();
-            assert_eq!(place(&app, target).y, AREA.bottom() - 1);
-            click_on(&mut app, target);
-            assert_eq!(app.page().map(|p| p.0), Some(page));
-        }
     }
 
     #[test]

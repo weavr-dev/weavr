@@ -8,14 +8,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use weavr_protocol::remote::{
-    ByeReason, ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN, Purpose, VIEW_WINDOW, control_records,
+    ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN, Purpose, VIEW_WINDOW, control_records,
     parse_pair_code,
 };
 use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 
 use super::super::RemoteLimits;
+use super::super::access::Connected;
 use super::super::access::tests::{DEVICE, Home, call, home_with};
-use super::super::access::{Connected, Which};
 use super::super::noise::{DeviceKey, psk_from_code};
 use super::super::testing::{Browser, example_key, prologue};
 use super::*;
@@ -726,7 +726,10 @@ async fn ac_9_no_key_reaches_the_terminal_after_forgetting_or_turning_off() {
         if !stuck {
             assert_eq!(said.last().unwrap()["reason"], reason);
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // Nothing is on its way to the terminal any more, and what came before is on its screen.
+        wait_for("the last key", || home.access.typing() == 0).await;
+        process.write_input(&keys(b"echo bi^tti\r")).unwrap();
+        wait_for("the last word", || process.screen_text().contains("bitti")).await;
         assert!(!process.screen_text().contains("son"), "forget: {forget}");
         process.kill().unwrap();
     }
@@ -768,7 +771,7 @@ async fn ac_9_what_waits_for_the_terminals_writer_is_not_typed_after_the_cut() {
     home.access.set_on(false).unwrap();
     page.end().await;
     drop(turn);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for("the last key", || home.access.typing() == 0).await;
     process.write_input(&keys(b"echo so^n\r")).unwrap();
     wait_for("the last word", || process.screen_text().contains("son")).await;
     let screen = process.screen_text();
@@ -1058,15 +1061,4 @@ async fn a_browser_that_goes_silent_is_not_waited_for() {
         let all: Vec<_> = (0..4).map(|_| home.access.admit(&call()).ok()).collect();
         assert!(all.iter().all(Option::is_some), "its place is free again");
     }
-}
-
-#[tokio::test]
-async fn cutting_one_browser_leaves_the_other() {
-    let home = home();
-    let service = Arc::new(Service::default());
-    let mut a = join(&home, &service, known()).connect().await;
-    home.access
-        .cut(Which::Browser("rbr_baska"), ByeReason::NotPaired);
-    a.say(&json!({"type": "rename", "id": 2, "session_id": SESSION, "name": "x"}));
-    assert_eq!(a.until("ok").await["id"], 2);
 }

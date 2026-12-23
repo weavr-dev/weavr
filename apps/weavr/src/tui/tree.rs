@@ -695,6 +695,7 @@ impl App {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+    use crate::tui::testing::sid;
 
     fn node(index: usize, work: usize, agent: bool, marked: bool, pinned: bool) -> Node {
         Node {
@@ -862,10 +863,6 @@ mod tests {
     fn the_column_is_wide_only_beside_wide_panes() {
         let widths = [71, 72, 109, 110, 200].map(sidebar_width);
         assert_eq!(widths, [0, 22, 22, 28, 28]);
-    }
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
     }
 
     fn elsewhere(c: char, alias: &str, folder: &str) -> Elsewhere {

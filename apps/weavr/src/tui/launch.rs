@@ -468,16 +468,12 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-    use weavr_types::{Layout, SessionId};
+    use crate::tui::testing::{rows as screen, sid};
+
+    use weavr_types::Layout;
 
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
     use super::*;
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     fn area(width: u16, height: u16) -> Rect {
         Rect::new(0, 0, width, height)
@@ -494,16 +490,6 @@ mod tests {
         app.speak(Messages::for_language(lang));
         app.installed = Some(vec![Provider::Antigravity, Provider::OpenCode]);
         app
-    }
-
-    fn screen(app: &App, (width, height): (u16, u16)) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|f| super::super::view::render(app, f))
-            .unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        let row = |y| (0..width).map(|x| buffer[(x, y)].symbol()).collect();
-        (0..height).map(row).collect()
     }
 
     fn started(effects: &[Effect]) -> Vec<What> {

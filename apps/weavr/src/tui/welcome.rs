@@ -340,8 +340,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use crate::tui::testing::{rows, sid, whole};
+
     use weavr_types::{Layout, Provider, SplitDir};
 
     use super::super::keys::{MouseEvent, MouseKind};
@@ -349,15 +349,7 @@ mod tests {
     use super::*;
     use crate::messages::{LANGUAGES, Messages};
 
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
-
     const SMALL: (u16, u16) = (80, 24);
-
-    fn whole((width, height): (u16, u16)) -> Rect {
-        Rect::new(0, 0, width, height)
-    }
 
     /// One terminal, `api`, the first time on this computer.
     fn fresh(language: &str) -> App {
@@ -379,16 +371,6 @@ mod tests {
         app.on_keys(b"\x02x", whole(SMALL));
         assert!(app.layout.active().is_none(), "{pane:?} was the only one");
         app
-    }
-
-    fn rows(app: &App, size: (u16, u16)) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
-        terminal
-            .draw(|f| super::super::view::render(app, f))
-            .unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        let row = |y| (0..size.0).map(|x| buffer[(x, y)].symbol()).collect();
-        (0..size.1).map(row).collect()
     }
 
     fn click(app: &mut App, size: (u16, u16), text: &str) -> Vec<Effect> {

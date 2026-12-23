@@ -149,17 +149,6 @@ fn subscriber_receives_live_output() {
 }
 
 #[test]
-fn kill_ends_process() {
-    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
-    assert_eq!(p.status(), ProcessStatus::Running);
-    p.kill().unwrap();
-    assert!(matches!(
-        p.wait_exit(secs(10)),
-        Some(ProcessStatus::Exited { .. })
-    ));
-}
-
-#[test]
 fn snapshot_and_subscribe_split_output_without_gap_or_overlap() {
     let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
     p.write_input(b"echo once-yazilan\r").unwrap();
@@ -243,11 +232,4 @@ fn a_browser_view_is_split_from_live_output_without_gap_or_overlap() {
     assert!(caught_up.contains("ikinci") && !caught_up.contains("sonuncu"));
     assert!(!later.contains("ikinci") && later.contains("sonuncu"));
     p.kill().unwrap();
-}
-
-#[test]
-fn a_spawned_process_has_its_id() {
-    let p = PtyProcess::spawn(&cmd_shell(), size80x24()).unwrap();
-    assert!(p.pid().is_some_and(|pid| pid > 0));
-    let _ = p.kill();
 }

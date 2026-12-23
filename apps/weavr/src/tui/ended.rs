@@ -496,13 +496,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use crate::tui::testing::{rows, sid};
+
     use weavr_types::{Layout, Provider, SessionState, SplitDir};
 
     use super::super::app::Workspace;
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
-    use super::super::view;
+
     use super::super::watch::Mark;
     use super::*;
     use crate::messages::Messages;
@@ -510,10 +510,6 @@ mod tests {
     const AREA: Rect = Rect::new(0, 0, 80, 24);
     const HERE: &str = "C:/code/shop-api";
     const THERE: &str = "C:/code/shop-web";
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     fn told(id: &SessionId, program: Option<&str>, args: &[&str]) -> SessionView {
         SessionView {
@@ -549,14 +545,6 @@ mod tests {
         };
         app.set_workspaces(vec![workspace(HERE), workspace(THERE)]);
         app
-    }
-
-    fn rows(app: &App, size: (u16, u16)) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
-        terminal.draw(|f| view::render(app, f)).unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        let row = |y| (0..size.0).map(|x| buffer[(x, y)].symbol()).collect();
-        (0..size.1).map(row).collect()
     }
 
     fn click(app: &mut App, text: &str, at: Instant) -> Vec<Effect> {

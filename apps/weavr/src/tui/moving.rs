@@ -129,9 +129,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use crate::tui::testing::sid;
     use std::path::PathBuf;
 
-    use weavr_types::{Layout, SessionId, SplitDir};
+    use weavr_types::{Layout, SplitDir};
 
     use super::super::app::Workspace;
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
@@ -139,10 +140,6 @@ mod tests {
     use super::*;
 
     const AREA: Rect = Rect::new(0, 0, 120, 30);
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     fn workspace(name: &str, place: Option<u32>) -> Workspace {
         Workspace {

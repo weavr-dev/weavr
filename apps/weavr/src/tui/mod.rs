@@ -35,6 +35,8 @@ pub mod questions;
 pub mod shares;
 pub mod sharing;
 pub mod shown;
+#[cfg(test)]
+mod testing;
 pub mod theme;
 pub mod toasts;
 pub mod tree;

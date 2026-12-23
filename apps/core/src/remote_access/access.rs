@@ -53,7 +53,7 @@ fn within_a_minute(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> 
 
 /// Which streams to end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Which<'a> {
+enum Which<'a> {
     All,
     /// By the browser's id.
     Browser(&'a str),
@@ -341,11 +341,6 @@ impl RemoteAccess {
             typed_in: visit.unwrap_or_default().typed_in,
         };
         (left, inner.store.forget(id))
-    }
-
-    /// Ends streams. From here on nothing more of them is carried out.
-    pub fn cut(&self, which: Which<'_>, reason: ByeReason) {
-        self.inner().cut(which, reason);
     }
 
     /// `account.json` was written or deleted. Unless this is still the same computer of the

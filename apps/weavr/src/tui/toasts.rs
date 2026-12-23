@@ -420,14 +420,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use crate::tui::testing::{rows, sid};
+
     use weavr_types::{Layout, Stage, workspace_key};
 
     use super::super::app::Workspace;
     use super::super::hits::Target;
     use super::super::keys::{MouseEvent, MouseKind};
-    use super::super::view;
+
     use super::super::watching::questions_in;
     use super::*;
     use crate::messages::Messages;
@@ -435,10 +435,6 @@ mod tests {
     const AREA: Rect = Rect::new(0, 0, 80, 24);
     const HERE: &str = "C:/code/shop-api";
     const THERE: &str = "C:/code/shop-web";
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     /// `api` in front, `tests` in the second tab; `cart` in another workspace.
     fn app() -> App {
@@ -479,14 +475,6 @@ mod tests {
             ]
         };
         (0..2).filter(|_| app.agents_seen(all(), now)).count()
-    }
-
-    fn rows(app: &App, (cols, rows): (u16, u16)) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-        terminal.draw(|f| view::render(app, f)).unwrap();
-        let cells = terminal.backend().buffer().content().to_vec();
-        let row = |r: &[ratatui::buffer::Cell]| r.iter().map(|c| c.symbol()).collect();
-        cells.chunks(usize::from(cols)).map(row).collect()
     }
 
     fn texts(app: &App) -> Vec<String> {

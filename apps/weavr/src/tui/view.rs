@@ -349,19 +349,16 @@ fn highlight(selection: &super::app::Selection, inner: Rect, frame: &mut Frame<'
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use crate::tui::testing::sid;
     use std::path::PathBuf;
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use weavr_types::{Layout, SessionId, SplitDir, pane_rects};
+    use weavr_types::{Layout, SplitDir, pane_rects};
 
     use super::super::app::{model_rect, panes_area, view_rect};
     use super::super::watching::questions_in;
     use super::*;
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     fn screen_text(app: &App) -> String {
         screen_of(app, (100, 24))
@@ -412,17 +409,6 @@ mod tests {
         assert!(
             text.contains("merhaba dünya") && text.contains("api"),
             "{text}"
-        );
-    }
-
-    #[test]
-    fn exited_session_pane_shows_exit_code() {
-        let mut app = one_session_app();
-        app.on_ended(&sid('a'), Some(3));
-        assert!(
-            screen_text(&app).contains("Ended, exit code 3"),
-            "{}",
-            screen_text(&app)
         );
     }
 

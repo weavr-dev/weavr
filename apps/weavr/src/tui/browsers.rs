@@ -439,11 +439,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-    use weavr_types::{Layout, SessionId, SplitDir};
+    use crate::tui::testing;
+    use crate::tui::testing::sid;
 
-    use super::super::view::render;
+    use weavr_types::{Layout, SplitDir};
+
     use super::*;
     use crate::ipc::RemoteBrowser;
     use crate::messages::Messages;
@@ -457,16 +457,8 @@ mod tests {
     const CUT: &[Effect] = &[Effect::CutBrowsers];
     const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
 
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
-
     fn rows(app: &App, area: Rect) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-        terminal.draw(|f| render(app, f)).unwrap();
-        let buf = terminal.backend().buffer();
-        let row = |y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
-        (0..area.height).map(row).collect()
+        testing::rows(app, (area.width, area.height))
     }
 
     fn screen(app: &App) -> String {

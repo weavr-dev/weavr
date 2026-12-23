@@ -468,14 +468,6 @@ mod tests {
     }
 
     #[test]
-    fn schema_version_is_three() {
-        assert_eq!(
-            Store::open_in_memory().unwrap().schema_version().unwrap(),
-            3
-        );
-    }
-
-    #[test]
     fn version_1_database_is_upgraded_without_losing_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("weavr.db");

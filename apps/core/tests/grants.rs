@@ -181,10 +181,13 @@ async fn an_orphaned_grant_from_inside_a_session_is_refused_too() {
     };
     let (deniz, elif) = setup(&server);
     // The shell in the pane starts weavr and exits at once, so weavr's parent is gone by the
-    // time the service looks (review I-1).
+    // time the service looks. In a console of its own it outlives the pane.
     let exe = cli();
+    let folder = tempfile::tempdir().unwrap();
+    let said = folder.path().join("said.txt");
     let script = format!(
-        "Start-Process -NoNewWindow -FilePath '{exe}' -ArgumentList 'grant','@elif','frontend','--ask','--yes'"
+        "Start-Process -WindowStyle Hidden -FilePath '{exe}' -ArgumentList 'grant','@elif','frontend','--ask','--yes' -RedirectStandardError '{}'",
+        said.display()
     );
     ok(
         &deniz,
@@ -200,9 +203,11 @@ async fn an_orphaned_grant_from_inside_a_session_is_refused_too() {
             &script,
         ],
     );
-    // Long enough for the orphan to have asked and been answered either way.
-    let granted = wait_until(Duration::from_secs(20), || !received(&elif).is_empty());
-    assert!(!granted, "an orphaned process from a session made a grant");
+    // It did ask, and this is what it was told.
+    let told = || std::fs::read_to_string(&said).unwrap_or_default();
+    assert!(wait_until(Duration::from_secs(20), || !told().is_empty()));
+    assert!(told().contains("come from a person"), "{}", told());
+    assert!(received(&elif).is_empty(), "an orphan made a grant");
 }
 
 #[tokio::test(flavor = "multi_thread")]

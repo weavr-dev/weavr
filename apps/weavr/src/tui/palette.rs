@@ -689,10 +689,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use crate::tui::testing::sid;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use weavr_types::Stage;
-    use weavr_types::{Layout, SessionId, workspace_key};
+    use weavr_types::{Layout, workspace_key};
 
     use super::super::app::{Effect, Workspace};
     use super::super::view;
@@ -705,10 +706,6 @@ mod tests {
         width: 80,
         height: 24,
     };
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     fn sample(session: char, folder: &str, alias: &str, stage: Stage) -> Sample {
         Sample {

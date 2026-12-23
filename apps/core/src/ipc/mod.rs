@@ -24,6 +24,9 @@ pub use weavr_client::{
     read_control, send_control, shutdown,
 };
 
+// What a session shows when a surface attaches always fits one frame.
+const _: () = assert!(weavr_session::SNAPSHOT_MAX_BYTES < frame::MAX_PAYLOAD);
+
 /// Who is at the other end of a connection, as the operating system tells it; the default is
 /// one that cannot be told.
 #[derive(Clone, Default)]
@@ -677,11 +680,6 @@ mod tests {
             "the service stopped serving after one failed accept"
         );
         shutdown.notify_one();
-    }
-
-    #[test]
-    fn a_session_snapshot_always_fits_one_frame() {
-        const { assert!(weavr_session::SNAPSHOT_MAX_BYTES < frame::MAX_PAYLOAD) };
     }
 
     /// Attaching gives the keys of a session, so it is refused like any other request.

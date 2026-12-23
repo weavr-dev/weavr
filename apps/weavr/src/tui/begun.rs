@@ -218,6 +218,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use crate::tui::testing::sid;
     use std::time::{Duration, Instant};
 
     use ratatui::layout::Rect;
@@ -231,10 +232,6 @@ mod tests {
     const AREA: Rect = Rect::new(0, 0, 100, 30);
     const GONE: &str = "Pane closed: click where you want to go on";
     const NOTHING: &str = "Nothing started: click where you want to go on";
-
-    fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
-    }
 
     /// "api" has the keyboard, "tests" is beside it, "logs" is in a second tab.
     fn app() -> App {

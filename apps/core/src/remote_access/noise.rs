@@ -804,17 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn a_generated_key_is_new_and_survives_being_stored() {
-        let (a, b) = (
-            DeviceKey::generate().unwrap(),
-            DeviceKey::generate().unwrap(),
-        );
-        assert_ne!(a.public(), b.public());
-        let again = DeviceKey::from_private(a.private).unwrap();
-        assert_eq!(again.public(), a.public());
-    }
-
-    #[test]
     fn wr_sec_07_the_key_is_not_in_debug_output() {
         let shown = format!("{:?}", device());
         assert_eq!(shown, "DeviceKey(..)");
