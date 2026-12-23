@@ -1097,5 +1097,8 @@
   "tui.unsent.no_reply": "Yerel servis zamanında yanıt vermedi. Soru yine de gönderilmiş olabilir.",
   "tui.unsent.state": "gönderilmedi",
   "tui.status.unsent_one": "1 soru gönderilemedi: Ctrl+B q",
-  "tui.status.unsent": "{count} soru gönderilemedi: Ctrl+B q"
+  "tui.status.unsent": "{count} soru gönderilemedi: Ctrl+B q",
+  "tui.status.line_gone": "Önce Esc: yazdığın panel kapandı.",
+  "tui.team.changing": "Son değişiklik hâlâ sürüyor. Birazdan yeniden dene.",
+  "tui.input.answer_to": "@{login} için yanıtın"
 }

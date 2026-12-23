@@ -355,6 +355,73 @@ fn sessions_started_elsewhere_in_the_folder_have_a_tab() {
     leave(&view);
 }
 
+/// A second `weavr` opens a tab in the same workspace: that one is in front there, not here.
+#[test]
+fn a_line_arrives_whole_while_another_surface_opens_a_tab() {
+    let home = TestHome::new();
+    let work = home.path().join("iki-yuzey");
+    std::fs::create_dir_all(&work).unwrap();
+    let ready = |view: &Terminal, count: &str| {
+        let seen = || view.screen_text().contains(count);
+        let ready = wait_until(Duration::from_secs(20), seen);
+        assert!(ready, "no {count}:\n{}", view.screen_text());
+    };
+    let first = open_in_terminal(&home, &work);
+    ready(&first, "1 running");
+    let second = open_in_terminal(&home, &work);
+    ready(&second, "1 running");
+    std::thread::sleep(Duration::from_secs(1));
+
+    first.write_input(b"echo yarim-").unwrap();
+    ready(&first, "yarim-");
+    second.write_input(b"\x02c").unwrap();
+    ready(&second, "2 running");
+    ready(&first, "2 running");
+    // The layout of the other one has arrived.
+    std::thread::sleep(Duration::from_secs(3));
+    first.write_input(b"satir\r").unwrap();
+    let whole = || first.screen_text().matches("yarim-satir").count() >= 2;
+    let whole = wait_until(Duration::from_secs(10), whole);
+    assert!(whole, "{}", first.screen_text());
+    leave(&second);
+    leave(&first);
+}
+
+/// The other one changed a name, which nobody hears of. The new tab is refused for that, and
+/// what was typed ahead is still for the new terminal.
+#[test]
+fn what_is_typed_ahead_goes_to_the_terminal_that_was_started() {
+    let home = TestHome::new();
+    let work = home.path().join("yeni-sekme");
+    std::fs::create_dir_all(&work).unwrap();
+    let ready = |view: &Terminal, text: &str| {
+        let seen = || view.screen_text().contains(text);
+        let ready = wait_until(Duration::from_secs(20), seen);
+        assert!(ready, "no {text}:\n{}", view.screen_text());
+    };
+    let first = open_in_terminal(&home, &work);
+    ready(&first, "1 running");
+    let second = open_in_terminal(&home, &work);
+    ready(&second, "1 running");
+    std::thread::sleep(Duration::from_secs(1));
+    second.write_input(b"\x02,").unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    second.write_input(b"\x15sunucu\r").unwrap();
+    ready(&second, "1 sunucu");
+
+    first.write_input(b"\x02c").unwrap();
+    first.write_input(b"echo onden\r").unwrap();
+    ready(&first, "1 sunucu");
+    ready(&first, "2 running");
+    std::thread::sleep(Duration::from_secs(2));
+    // In front, and not the one that was there before.
+    let text = first.screen_text();
+    assert!(text.contains("2 cmd ") && text.contains("┏ cmd "), "{text}");
+    assert!(text.matches("onden").count() >= 2, "{text}");
+    leave(&second);
+    leave(&first);
+}
+
 #[test]
 fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
     let home = TestHome::new();

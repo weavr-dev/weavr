@@ -393,8 +393,11 @@ impl Questions {
 
     /// The question a key press opens, also one put aside.
     pub fn next(&self) -> Option<&Question> {
-        let waiting = self.list.iter().find(|q| q.needs_owner());
-        waiting.or_else(|| self.list.first())
+        let waiting = |q: &&Question| q.needs_owner();
+        // The card names the key.
+        let card = self.on_card().filter(waiting);
+        card.or_else(|| self.list.iter().find(waiting))
+            .or_else(|| self.list.first())
     }
 
     /// The question an agent works on or is to work on, when the card does not say so.
@@ -1336,6 +1339,34 @@ mod tests {
         assert!(app.overlay.is_none() && app.card(AREA).is_none());
         give(&mut app, &[question("r1", "draft")], start);
         assert!(app.card(AREA).is_some(), "the answer is news");
+    }
+
+    /// @elif's was put aside, so the card is about @can's and says "Ctrl+B q".
+    #[test]
+    fn the_key_on_the_card_opens_the_question_on_the_card() {
+        let (mut app, start) = (app(), Instant::now());
+        let mut other = question("r2", "delivered");
+        other["from"] = "can".into();
+        give(&mut app, &[question("r1", "delivered"), other], start);
+        app.questions.put_aside("r1", start);
+        assert!(app.card(AREA).unwrap().title.contains("@can"));
+        app.on_keys(b"\x02q", AREA);
+        assert!(
+            window(&app).title.contains("@can"),
+            "{}",
+            window(&app).title
+        );
+        // Whom the owner's own words go to is said where they are written.
+        app.act(Action::OwnAnswer("r2".into()), AREA, &mut Vec::new());
+        let Some(Overlay::Input(input)) = &app.overlay else {
+            panic!("{:?}", app.overlay)
+        };
+        assert_eq!(input.title, "Your answer to @can");
+        // Put aside as well: the key still finds the one that waits longest.
+        app.overlay = None;
+        app.questions.put_aside("r2", start);
+        app.on_keys(b"\x02q", AREA);
+        assert!(window(&app).title.contains("@elif"));
     }
 
     #[test]

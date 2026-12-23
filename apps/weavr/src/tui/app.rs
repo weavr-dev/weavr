@@ -13,6 +13,7 @@ use weavr_types::{
 };
 
 use super::asking::Asking;
+use super::begun::Begun;
 use super::browsers::Browsers;
 use super::ended::{Again, Endings};
 use super::find::HISTORY_LINES;
@@ -368,6 +369,7 @@ pub struct App {
     /// When the mouse report being handled arrived.
     pub(super) event_time: std::time::Instant,
     pub(super) meant: Meant,
+    pub(super) begun: Begun,
     /// When the escape sequence waiting in the key parser started waiting.
     escape_since: Option<std::time::Instant>,
     /// Running sessions of this folder started elsewhere: listed, but attached (and so
@@ -425,7 +427,7 @@ pub(crate) fn view_rect(r: weavr_types::Rect) -> Rect {
     }
 }
 
-fn leaf_session(node: &PaneNode, target: PaneId) -> Option<Option<&SessionId>> {
+pub(super) fn leaf_session(node: &PaneNode, target: PaneId) -> Option<Option<&SessionId>> {
     match node {
         PaneNode::Leaf { pane, session } => (*pane == target).then_some(session.as_ref()),
         PaneNode::Split { first, second, .. } => {
@@ -628,6 +630,7 @@ impl App {
             clicks: None,
             event_time: std::time::Instant::now(),
             meant: Meant::default(),
+            begun: Begun::default(),
             escape_since: None,
             unattached: Vec::new(),
             synced: false,
@@ -698,7 +701,7 @@ impl App {
             Overlay::Input(input) => !matches!(input.purpose, Purpose::TabName(_)),
             _ => page,
         });
-        self.switch(self.workspace.clone(), layout);
+        self.stay_in(layout);
         self.overlay = open;
     }
 
@@ -974,14 +977,12 @@ impl App {
                         if key == overlay::Key::Enter && effects.iter().any(completing) {
                             continue;
                         }
-                        if !self.key_is_meant(key) {
+                        if !self.key_is_meant(key, area) {
                             continue;
                         }
-                        let before = self.open_window();
                         let Some(open) = &mut self.overlay else { break };
                         let outcome = open.key(key, windows);
                         self.on_outcome(outcome, area, &mut effects);
-                        self.key_done(key, before.as_deref());
                     }
                 }
                 continue;
@@ -997,14 +998,25 @@ impl App {
             match input {
                 // Pressed for a window that closed by itself in that moment.
                 KeyInput::Forward(bytes) if bytes == b"\r" && self.enter_is_late() => {}
+                KeyInput::Forward(bytes) if self.goes_nowhere(&bytes) => {}
                 KeyInput::Forward(bytes) => {
+                    match bytes.iter().all(|b| *b == b'\r') {
+                        true if !self.enter_is_meant() => continue,
+                        true => {}
+                        false => self.another_key(),
+                    }
                     let Some(pane) = self.focused_pane() else {
                         self.typed_on_empty(&bytes, &mut effects);
                         continue;
                     };
                     match self.session_in(pane) {
+                        None if self.made.contains(&pane) => self.type_early(pane, &bytes),
                         None => self.typed_on_empty(&bytes, &mut effects),
                         Some(_) => {
+                            let ended = self.ended_in(pane).is_some();
+                            if ended && self.ends_a_rest(&bytes) {
+                                continue;
+                            }
                             if bytes == b"\r" && self.enter_on_ended(pane, &mut effects) {
                                 continue;
                             }
@@ -1015,6 +1027,7 @@ impl App {
                                     s.parser.screen_mut().set_scrollback(0);
                                 }
                                 self.agents.looked_at(session.as_str());
+                                self.line_goes_on(&session, &bytes);
                                 effects.push(Effect::Input { session, bytes });
                             }
                         }
@@ -1036,6 +1049,8 @@ impl App {
 
     pub(super) fn command(&mut self, command: TuiCommand, area: Rect, effects: &mut Vec<Effect>) {
         self.welcomed(effects);
+        self.line_is_left();
+        self.another_key();
         let focus = self.focused_pane();
         match command {
             TuiCommand::Detach => effects.push(Effect::Quit),
@@ -1614,12 +1629,12 @@ impl App {
                 self.ask_text("server", Purpose::Server, &server);
             }
             Action::LoadTeam => effects.push(Effect::LoadTeam),
-            Action::UseTeam(id) => effects.push(Effect::ChangeTeam(Change::Use(id))),
+            Action::UseTeam(id) => self.ask_change(Change::Use(id), effects),
             Action::AskTeamName => self.ask_text("team", Purpose::TeamName, ""),
             Action::AskJoinCode => self.ask_text("join", Purpose::JoinCode, ""),
             Action::AskInvite(team) => self.ask_text("invite", Purpose::InviteLogin(team), "@"),
             Action::OpenInvite(team) => {
-                effects.push(Effect::ChangeTeam(Change::Invite { team, login: None }));
+                self.ask_change(Change::Invite { team, login: None }, effects);
             }
             Action::SetTheme(id) => {
                 self.shown_theme = None;
@@ -1638,7 +1653,13 @@ impl App {
             Action::OpenUnsent(key) => self.open_unsent(key),
             Action::ReadAnswer(id) => self.read_answer(id, effects),
             Action::TakeBack(id) => effects.push(Effect::TakeBack { id }),
-            Action::OwnAnswer(id) => self.ask_text("answer", Purpose::OwnAnswer(id), ""),
+            Action::OwnAnswer(id) => {
+                let title = match self.questions.get(&id) {
+                    Some(q) => self.texts.fmt("tui.input.answer_to", &[("login", &q.from)]),
+                    None => self.texts.get("tui.input.answer"),
+                };
+                self.ask_text_titled("answer", title, Purpose::OwnAnswer(id), "");
+            }
             Action::Later(id) => self.questions.put_aside(&id, self.event_time),
             Action::OpenShare(places) => self.open_share(places, effects),
             Action::Choose(choice) => self.share_choose(choice, effects),
@@ -1678,9 +1699,20 @@ impl App {
 
     /// Asks for a change to the team and goes back to its window, which shows the result.
     fn change_team(&mut self, change: Change, effects: &mut Vec<Effect>) {
+        if self.team.changing {
+            self.input_error(self.texts.get("tui.team.changing"));
+            return;
+        }
         self.team.busy = true;
         self.open_page(Page::Team, effects);
-        effects.push(Effect::ChangeTeam(change));
+        self.ask_change(change, effects);
+    }
+
+    /// One at a time: of two links, only the last would be shown.
+    fn ask_change(&mut self, change: Change, effects: &mut Vec<Effect>) {
+        if !std::mem::replace(&mut self.team.changing, true) {
+            effects.push(Effect::ChangeTeam(change));
+        }
     }
 
     /// Takes the value of a text field; a value that cannot be used keeps the field open.
@@ -1785,6 +1817,7 @@ impl App {
         if let Some(s) = self.sessions.get_mut(session) {
             s.parser.screen_mut().set_scrollback(0);
         }
+        self.line_goes_on(session, text.as_bytes());
         self.paste_bytes(session, text)
     }
 
@@ -1870,9 +1903,16 @@ impl App {
 
     /// Shows a running session that no pane shows in a tab of its own and focuses it.
     pub(super) fn bring_back(&mut self, id: SessionId, effects: &mut Vec<Effect>) {
+        let pane = self.empty_tab();
+        self.show_in(pane, id, effects);
+    }
+
+    /// The pane of a new tab, which is in front.
+    pub(super) fn empty_tab(&mut self) -> PaneId {
         let name = (self.layout.tabs.len() + 1).to_string();
         let pane = self.layout.new_tab(&name);
-        self.show_in(pane, id, effects);
+        self.focus(pane);
+        pane
     }
 
     /// Shows a session that no pane shows in `pane`.
@@ -1903,7 +1943,8 @@ impl App {
     pub fn sync_running(&mut self, running: Vec<(SessionId, String)>) -> Vec<Effect> {
         self.sync_unattached(running);
         let opening = !std::mem::replace(&mut self.synced, true);
-        let busy = self.typed_at.is_some_and(|at| at.elapsed() < TYPING);
+        let recent = self.typed_at.is_some_and(|at| at.elapsed() < TYPING);
+        let busy = recent || self.line_is_open() || self.begun.gone;
         let front = !(opening || busy || self.overlay.is_some());
         let mut effects = Vec::new();
         let (known, new): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unattached)
@@ -2114,6 +2155,9 @@ impl App {
         let press = matches!(event.kind, MouseKind::Press(_)).then_some((event.col, event.row));
         if press.is_some_and(|at| !self.press_is_meant(area, at)) {
             return effects;
+        }
+        if press.is_some() {
+            self.line_is_left();
         }
         let effects = self.on_meant_mouse(event, area);
         self.input_done(area, press);

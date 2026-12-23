@@ -1097,5 +1097,8 @@
   "tui.unsent.no_reply": "The local service did not answer in time. The question may have been sent all the same.",
   "tui.unsent.state": "not sent",
   "tui.status.unsent_one": "1 question was not sent: Ctrl+B q",
-  "tui.status.unsent": "{count} questions were not sent: Ctrl+B q"
+  "tui.status.unsent": "{count} questions were not sent: Ctrl+B q",
+  "tui.status.line_gone": "Esc first: your pane was closed.",
+  "tui.team.changing": "The last change is still on its way. Try again in a moment.",
+  "tui.input.answer_to": "Your answer to @{login}"
 }

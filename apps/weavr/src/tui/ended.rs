@@ -169,6 +169,7 @@ impl App {
 
     /// The session's process ended, now or before its workspace was opened.
     pub fn on_ended(&mut self, id: &SessionId, code: Option<i32>) {
+        self.line_is_cut(id);
         let size = self.pane_size(id);
         let Some(session) = self.sessions.get_mut(id) else {
             return;
@@ -720,8 +721,10 @@ mod tests {
         // What was typed or clicked as it ended was meant for the program.
         assert_eq!(app.on_keys_at(b"\r", AREA, after(100)), []);
         assert_eq!(click(&mut app, "[Start again]", after(100)), []);
+        // Nor is the Enter behind letters: that is the end of a line.
         assert_eq!(app.on_keys_at(b"ls", AREA, after(900)), []);
-        assert_eq!(app.on_keys_at(b"\r", AREA, after(900)), again);
+        assert_eq!(app.on_keys_at(b"\r", AREA, after(900)), []);
+        assert_eq!(app.on_keys_at(b"\r", AREA, after(1100)), again);
         assert_eq!(click(&mut app, "[Start again]", after(900)), again);
         app.on_keys(b"\x02m", AREA);
         assert!(rows(&app, (80, 24)).concat().contains("› Start again"));

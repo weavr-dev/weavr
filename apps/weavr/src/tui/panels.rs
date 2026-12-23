@@ -4,7 +4,7 @@
 use weavr_types::Provider;
 
 use super::app::{App, Effect};
-use super::form::{Does, Form};
+use super::form::{Does, Form, Row};
 use super::keys::TuiCommand;
 use super::overlay::{Action, Item, Overlay, Page, Panel};
 use super::theme::Colours;
@@ -38,6 +38,8 @@ pub struct TeamState {
     /// `None` until the relay answered.
     pub overview: Option<Overview>,
     pub busy: bool,
+    /// A change to the team is on its way; the next one waits for it.
+    pub changing: bool,
     /// The result of the last change.
     pub note: Option<String>,
     pub error: Option<String>,
@@ -159,10 +161,17 @@ impl App {
                 return;
             };
             let button = |f: &Form| matches!(f.rows[0].does, Does::Button(_));
+            // Others may have come before it: the row is known by what it does or is called.
+            let chosen = &old.rows[selected.min(old.rows.len() - 1)];
+            let same = |row: &Row| match row.does {
+                Does::Turn(..) => row.label == chosen.label,
+                _ => row.does == chosen.does,
+            };
+            let kept = form.rows.iter().position(same);
             // What was only a sentence and buttons has its rows now.
             let selected = match button(old) && !button(&form) {
                 true => form.first(),
-                false => selected.min(form.rows.len() - 1),
+                false => kept.unwrap_or(selected.min(form.rows.len() - 1)),
             };
             let scroll = old.scroll;
             self.overlay = Some(Overlay::Form(Form {
@@ -538,6 +547,64 @@ mod tests {
 
     fn offers(app: &App) -> Vec<Action> {
         app.team_items().into_iter().map(|i| i.action).collect()
+    }
+
+    /// Only the last link would be shown, and the first stay valid.
+    #[test]
+    fn one_change_to_the_team_at_a_time() {
+        let mut app = app();
+        let (id, name) = ("t1".to_owned(), "Atlas".to_owned());
+        let shown = ShownTeam { id, name };
+        let link = Action::OpenInvite(shown);
+        let asked = |effects: &[Effect]| {
+            let asks = |e: &&Effect| matches!(e, Effect::ChangeTeam(_));
+            effects.iter().filter(asks).count()
+        };
+        let mut effects = Vec::new();
+        app.open_page(Page::Team, &mut Vec::new());
+        app.act(link.clone(), AREA, &mut effects);
+        app.act(link.clone(), AREA, &mut effects);
+        app.act(Action::UseTeam("t2".into()), AREA, &mut effects);
+        assert_eq!(asked(&effects), 1, "{effects:?}");
+        // What was typed meanwhile is not lost.
+        app.act(Action::AskTeamName, AREA, &mut effects);
+        assert_eq!(asked(&app.on_keys(b"Deneme\r", AREA)), 0);
+        let Some(Overlay::Input(input)) = &app.overlay else {
+            panic!("{:?}", app.overlay)
+        };
+        assert_eq!(input.value(), "Deneme");
+        assert!(input.error.as_ref().unwrap().contains("still on its way"));
+        app.team.changing = false;
+        assert_eq!(asked(&app.on_keys(b"\r", AREA)), 1);
+    }
+
+    /// The rows about updates come when the service has answered, before the last one.
+    #[test]
+    fn the_chosen_row_of_a_window_stays_when_others_come() {
+        let mut app = app();
+        app.installed = Some(Vec::new());
+        app.open_page(Page::Settings, &mut Vec::new());
+        let Some(Overlay::Form(form)) = &mut app.overlay else {
+            panic!("no settings")
+        };
+        form.selected = form.rows.len() - 1;
+        assert_eq!(form.rows[form.selected].does, Does::Button(Action::Dismiss));
+        let rows = form.rows.len();
+        app.a_while_later(AREA);
+        let view = weavr_client::UpdateView {
+            automatic: true,
+            running: "0.1.0+aaaaaaa".into(),
+            ..Default::default()
+        };
+        app.updates_told(super::super::updates::UpdateAsk::See, Ok(view));
+        let Some(Overlay::Form(form)) = &app.overlay else {
+            panic!("no settings")
+        };
+        assert!(form.rows.len() > rows);
+        assert_eq!(form.rows[form.selected].does, Does::Button(Action::Dismiss));
+        // And it does at once what it did before.
+        app.on_keys(b"\r", AREA);
+        assert!(app.overlay.is_none());
     }
 
     #[test]

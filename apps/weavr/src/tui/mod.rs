@@ -3,6 +3,7 @@
 mod agent_list;
 pub mod app;
 mod asking;
+mod begun;
 pub mod browsers;
 pub mod clipboard;
 pub mod ended;
@@ -873,11 +874,13 @@ impl Service<'_> {
                 }
             }
             Report::Changed(Ok((note, invite))) => {
+                app.team.changing = false;
                 app.team.note = note;
                 app.team.invite = invite;
                 self.load_team(app);
             }
             Report::Changed(Err(reason)) => {
+                app.team.changing = false;
                 app.team.busy = false;
                 app.team.error = Some(reason);
             }
@@ -1193,18 +1196,42 @@ impl Service<'_> {
         request: Request,
     ) -> std::io::Result<(Option<SessionId>, bool)> {
         let (cols, rows) = terminal::size();
-        let mut started = None;
+        let (mut started, mut alias) = (None, String::new());
         if let Some(Response::Session { session }) = self.ask(app, request).await?
             && let Ok(id) = SessionId::parse(&session.id)
         {
             app.assign(pane, id.clone(), session.alias.clone(), cols, rows);
             self.open_view(app, (&session.id, &session.alias), (cols, rows))
                 .await;
-            started = Some(id);
+            let early = app.typed_early(pane, &id);
+            self.send(&id, &early).await;
+            (started, alias) = (Some(id), session.alias);
         } else {
             app.start_failed(pane);
         }
-        Ok((started, self.save_said(app).await?))
+        let kept = self.save_said(app).await?;
+        if let Some(id) = started.as_ref().filter(|_| !kept) {
+            self.show_started(app, id, &alias).await?;
+        }
+        Ok((started, kept))
+    }
+
+    /// Its pane went with the layout that somebody else changed: what the person types next is
+    /// for what they started.
+    async fn show_started(
+        &mut self,
+        app: &mut App,
+        id: &SessionId,
+        alias: &str,
+    ) -> std::io::Result<()> {
+        if app.pane_of(id).is_some() {
+            return Ok(());
+        }
+        app.bring_back(id.clone(), &mut Vec::new());
+        if !self.views.contains_key(id) {
+            self.attach(app, id, alias).await;
+        }
+        self.save(app).await.map(|_| ())
     }
 
     async fn send(&mut self, session: &SessionId, bytes: &[u8]) {
@@ -1219,8 +1246,7 @@ impl Service<'_> {
         let mut kept = true;
         for effect in effects {
             match effect {
-                Effect::Start { .. } | Effect::StartAgain { .. } | Effect::Attach { .. }
-                    if !kept => {}
+                Effect::StartAgain { .. } | Effect::Attach { .. } if !kept => {}
                 Effect::Input { session, bytes } => self.send(&session, &bytes).await,
                 Effect::Resize {
                     session,
@@ -1255,13 +1281,19 @@ impl Service<'_> {
                     kept = self.start(app, pane, request).await?.1;
                 }
                 Effect::Start { pane, what } => {
+                    // The person may already type for it: it gets a tab of the new layout.
+                    let pane = if kept {
+                        pane
+                    } else {
+                        app.start_elsewhere(pane)
+                    };
                     let mut found = PathBuf::new();
                     if let What::Tool(tool) = what {
                         let Some(file) = launch::find(tool) else {
                             let tool = [("tool", tool.name())];
                             app.tell(app.texts.fmt("tui.launch.gone", &tool));
                             app.start_failed(pane);
-                            kept = self.save_said(app).await?;
+                            kept &= self.save_said(app).await?;
                             continue;
                         };
                         found = file;
@@ -1281,7 +1313,7 @@ impl Service<'_> {
                     if let Some(id) = id {
                         app.started.insert(id, what);
                     }
-                    kept = still;
+                    kept &= still;
                 }
                 Effect::Terminate { session } => {
                     // Beside the interface: a slow program must not hold the screen still.
@@ -1421,7 +1453,7 @@ impl Service<'_> {
                     if !matches!(change, Change::Use(_))
                         && self.ask(app, Request::PersonCheck).await?.is_none()
                     {
-                        app.team.busy = false;
+                        (app.team.busy, app.team.changing) = (false, false);
                         continue;
                     }
                     app.team.busy = true;

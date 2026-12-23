@@ -211,9 +211,13 @@ mod tests {
             panic!("no settings")
         };
         let at = form.rows.iter().position(|r| r.label.starts_with(label));
-        form.selected = at.unwrap_or_else(|| panic!("no row {label}"));
-        let row = &form.rows[form.selected];
-        [row.label.clone(), row.value.clone(), row.about.clone()]
+        let at = at.unwrap_or_else(|| panic!("no row {label}"));
+        let row = &form.rows[at];
+        let said = [row.label.clone(), row.value.clone(), row.about.clone()];
+        if std::mem::replace(&mut form.selected, at) != at {
+            app.a_while_later(AREA);
+        }
+        said
     }
 
     #[test]

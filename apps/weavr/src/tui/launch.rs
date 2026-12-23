@@ -453,6 +453,7 @@ impl App {
 
     /// Nothing could be started in `pane`; one that was opened for it goes again.
     pub fn start_failed(&mut self, pane: PaneId) {
+        self.nothing_started(pane);
         if let Some(at) = self.made.iter().position(|p| *p == pane) {
             self.made.remove(at);
             if self.session_in(pane).is_none() {
