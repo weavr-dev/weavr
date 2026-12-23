@@ -297,6 +297,50 @@ fn the_wheel_and_the_hints_work_while_it_is_open() {
 }
 
 #[test]
+fn a_message_is_seen_while_the_field_is_open() {
+    let mut app = app("en");
+    keys(&mut app, b"\x02ferror");
+    app.notice = Some(Notice::Text("something happened".into()));
+    let (buffer, _) = draw(&mut app, (100, 24));
+    assert!(row(&buffer, 23).starts_with(" something happened "));
+    keys(&mut app, b"\r");
+    let (buffer, _) = draw(&mut app, (100, 24));
+    assert!(
+        row(&buffer, 23).starts_with(" Find: error "),
+        "the next key"
+    );
+}
+
+/// The first snapshot brings the history along; the later ones have the screen alone.
+#[test]
+fn a_later_snapshot_keeps_the_history_the_view_and_the_match() {
+    let mut app = app("en");
+    app.on_snapshot(&sid('a'), b"\x1b[H\x1b[Jwhole");
+    assert_eq!(up_to(&app), 0, "a first one replaces everything");
+    let lines: String = (0..60).map(|i| format!("old {i}\r\n")).collect();
+    app.on_output(&sid('a'), lines.as_bytes());
+    let kept = up_to(&app);
+    keys(&mut app, b"\x02fold 7");
+    let there = up(&app);
+    assert!(there > 0);
+    app.on_snapshot(&sid('a'), b"\x1b[?1049l\x1b[H\x1b[Jnew screen old 7");
+    assert_eq!((up_to(&app), up(&app)), (kept, there));
+    app.settle_find(Instant::now() + AGAIN_AFTER);
+    let (buffer, _) = draw(&mut app, (100, 24));
+    assert_eq!(lit(&buffer).0, "old 7");
+    assert!(
+        row(&buffer, 23).contains(" 2 of 2 "),
+        "{}",
+        row(&buffer, 23)
+    );
+}
+
+/// Lines in the history.
+fn up_to(app: &App) -> usize {
+    app.sessions[&sid('a')].parser.screen().scrollback_len()
+}
+
+#[test]
 fn an_empty_pane_and_an_ended_terminal() {
     let mut app = app("en");
     app.on_ended(&sid('a'), Some(1));

@@ -59,6 +59,8 @@ const WORD_DELIMITERS: &str = "()[]{}<>'\"`,;|│";
 pub struct PaneSession {
     pub alias: String,
     pub parser: vt100::Parser,
+    /// A view was just opened: its first snapshot has the history too.
+    pub(super) opened: bool,
     /// `Some(code)` once the process ended.
     pub ended: Option<Option<i32>>,
 }
@@ -750,6 +752,7 @@ impl App {
             PaneSession {
                 alias,
                 parser,
+                opened: true,
                 ended: None,
             },
         );
@@ -762,12 +765,19 @@ impl App {
         self.add_session(id, alias, cols, rows);
     }
 
+    /// The first snapshot of a view replaces all there is. A later one has only the screen, so
+    /// the history stays (F-19); lines the view was left out of are missing from it.
     pub fn on_snapshot(&mut self, id: &SessionId, bytes: &[u8]) {
-        if let Some(session) = self.sessions.get_mut(id) {
-            let (rows, cols) = session.parser.screen().size();
-            session.parser = vt100::Parser::new(rows, cols, HISTORY_LINES);
-            session.parser.process(bytes);
+        let Some(session) = self.sessions.get_mut(id) else {
+            return;
+        };
+        if !std::mem::take(&mut session.opened) {
+            self.feed(id, bytes);
+            return;
         }
+        let (rows, cols) = session.parser.screen().size();
+        session.parser = vt100::Parser::new(rows, cols, HISTORY_LINES);
+        session.parser.process(bytes);
         self.find_from_scratch(id);
     }
 

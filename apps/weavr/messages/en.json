@@ -778,7 +778,7 @@
   "tui.words.alone": "zoom maximize fullscreen full screen big",
   "tui.cmd.find": "Find in this terminal…",
   "tui.sheet.find": "find text",
-  "tui.words.find": "search text history scroll look grep",
+  "tui.words.find": "search text history scroll look",
   "tui.keys.find": "Enter older   ↓ newer   Esc end",
   "tui.find.name": "Find:",
   "tui.find.count": "{at} of {all}",

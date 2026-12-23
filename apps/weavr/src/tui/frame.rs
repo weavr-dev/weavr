@@ -155,7 +155,7 @@ impl App {
         let text = match (&self.notice, window) {
             (Some(notice), Some(_)) => self.notice_text(notice),
             (None, Some((title, _))) if !title.is_empty() => title,
-            _ if finding => texts.get("tui.find.name"),
+            (None, None) if finding => texts.get("tui.find.name"),
             _ if self.prefix_armed() => texts.get("tui.status.armed"),
             (Some(notice), None) => self.notice_text(notice),
             _ => self.situation(area.width >= ROOMY, space),

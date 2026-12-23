@@ -192,6 +192,8 @@ pub fn address(text: &str) -> Option<String> {
     for c in path.chars() {
         match c {
             c if !goes_on(c) => return None,
+            // To the program that starts the browser on Windows it separates orders.
+            ',' => out.push_str("%2C"),
             c if c.is_ascii() => out.push(c),
             c => {
                 for byte in c.encode_utf8(&mut [0; 4]).bytes() {

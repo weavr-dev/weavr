@@ -349,14 +349,6 @@ impl PtyProcess {
         (crate::snapshot::snapshot(&mut parser), receiver)
     }
 
-    /// Like `snapshot_and_subscribe` but with the screen only, for a view catching up after
-    /// it fell behind: its history is already there.
-    pub fn screen_snapshot_and_subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
-        let parser = lock(&self.inner.parser);
-        let receiver = self.inner.output.subscribe();
-        (parser.screen().contents_formatted().into_bytes(), receiver)
-    }
-
     /// What a browser's view of this terminal starts with (`remote-1` §3.8), and live output
     /// from exactly that point on: recent history, the right screen and the input modes, for an
     /// empty terminal.
@@ -366,8 +358,8 @@ impl PtyProcess {
         (crate::snapshot::view_snapshot(&mut parser), receiver)
     }
 
-    /// Like `view_snapshot_and_subscribe` but without history, for a browser's view that was
-    /// left out of some output; it is written over what that view shows.
+    /// The screen and the input modes without history, for a view that was left out of some
+    /// output, on this computer or in a browser; it is written over what that view shows.
     pub fn view_screen_and_subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
         let parser = lock(&self.inner.parser);
         let receiver = self.inner.output.subscribe();

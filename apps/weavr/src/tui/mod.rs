@@ -967,6 +967,9 @@ impl Service<'_> {
             return;
         };
         app.started_with(id.clone(), &attached.session);
+        if let Some(shown) = app.sessions.get_mut(&id) {
+            shown.opened = true;
+        }
         if attached.session.state != SessionState::Running {
             // Its last screen is drawn at the size it had, not at that of its pane.
             app.expect_last_screen(&id, attached.session.exit_code);

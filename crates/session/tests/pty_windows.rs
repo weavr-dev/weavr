@@ -206,7 +206,7 @@ fn a_screen_snapshot_has_no_history_and_the_full_one_has() {
         full.contains("satir-1\x1b[m") || full.contains("satir-1\r"),
         "history is in the full snapshot"
     );
-    let (screen, _) = p.screen_snapshot_and_subscribe();
+    let (screen, _) = p.view_screen_and_subscribe();
     let screen = String::from_utf8_lossy(&screen).into_owned();
     assert!(screen.contains("satir-200"));
     assert!(

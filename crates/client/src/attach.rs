@@ -10,7 +10,9 @@ use crate::transport::ClientStream;
 /// What an attached view receives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachEvent {
-    /// Redraws the whole screen; comes first, and again after the view fell behind.
+    /// Redraws the whole screen. The first one brings recent history along, for an empty view.
+    /// Each later one, after the view fell behind or got another size, has the screen alone and
+    /// is written over what the view shows: a new, empty view would lose its history.
     Snapshot(Vec<u8>),
     Output(Vec<u8>),
     /// The terminal has another size than this view asked for, or this view's again. The

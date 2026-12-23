@@ -59,6 +59,9 @@ fn only_http_and_https_are_addresses() {
     let turkish = address("https://example.com/şu").unwrap();
     assert_eq!(turkish, "https://example.com/%C5%9Fu");
     assert_eq!(address(&turkish).unwrap(), turkish, "once is enough");
+    // A comma separates orders to the program that starts the browser on Windows.
+    let comma = address("https://example.com/a,b?c=1,2").unwrap();
+    assert_eq!(comma, "https://example.com/a%2Cb?c=1%2C2");
 }
 
 #[test]

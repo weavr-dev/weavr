@@ -80,7 +80,7 @@ pub fn history<CB: vt100::Callbacks>(
 /// line feed, so that the view breaks it itself and knows that its rows belong together.
 struct Line {
     text: String,
-    /// The line goes on in the next row, and nothing is free at the end of this one.
+    /// The line goes on in the next row, and this one is sent whole and up to its end.
     full: bool,
     /// The first column is taken.
     starts: bool,
@@ -92,10 +92,13 @@ impl Line {
             let cell = screen.cell(row, col);
             cell.is_some_and(|c| c.has_contents() || c.is_wide_continuation())
         };
-        let (_, cols) = screen.size();
+        let cols = screen.size().1.get();
+        // The history keeps rows as wide as they were; what no longer fits is not sent.
+        let cut = (cols..).map_while(|col| screen.cell(row, col));
+        let cut = cut.into_iter().any(vt100::Cell::has_contents);
         Line {
             text,
-            full: screen.row_wrapped(row) && taken(cols.get() - 1),
+            full: screen.row_wrapped(row) && taken(cols - 1) && !cut,
             starts: taken(0),
         }
     }
@@ -148,7 +151,7 @@ pub fn view_snapshot<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Ve
     out
 }
 
-/// What brings a browser's view up to date after it was left out of some output: the screen
+/// What brings a view up to date after it was left out of some output: the screen
 /// and the input modes. The view is not empty, so what they do not mention is undone first.
 pub fn view_screen<CB: vt100::Callbacks>(parser: &vt100::Parser<CB>) -> Vec<u8> {
     let screen = parser.screen();
@@ -322,6 +325,23 @@ mod tests {
         // Blank rows push the last one up, so a line that goes on in the screen is cut there.
         let but_last = session.len() - 1;
         assert_eq!(view[..but_last], session[..but_last]);
+    }
+
+    #[test]
+    fn rows_cut_by_a_narrower_terminal_are_not_joined() {
+        let mut session = session_with_lines(0);
+        session.process(b"0123456789abcdefghijKLMNOPQRST\r\n");
+        for i in 0..9 {
+            session.process(format!("{i}\r\n").as_bytes());
+        }
+        let size = |n| std::num::NonZeroU16::new(n).unwrap();
+        session.screen_mut().set_size(size(5), size(12));
+        let mut view = vt100::Parser::new(size(5), size(12), 100);
+        view.process(&snapshot(&mut session));
+        let screen = view.screen_mut();
+        screen.set_scrollback(usize::MAX);
+        assert_eq!(screen.rows(0, 12).next().unwrap(), "0123456789ab");
+        assert!(!screen.row_wrapped(0), "what stood between is not there");
     }
 
     #[test]

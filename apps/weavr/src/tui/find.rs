@@ -412,7 +412,9 @@ impl App {
 
     /// The field, behind its name in the left part of the status bar at `rect`.
     pub(super) fn render_find(&self, frame: &mut Frame<'_>, rect: Rect) {
-        let Some(find) = self.find.as_ref().filter(|_| !self.prefix_armed()) else {
+        // A message takes its place until the next key.
+        let hidden = self.prefix_armed() || self.notice.is_some();
+        let Some(find) = self.find.as_ref().filter(|_| !hidden) else {
             return;
         };
         let name = width(&self.texts.get("tui.find.name")) + 2;
