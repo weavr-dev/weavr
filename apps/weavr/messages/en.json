@@ -199,7 +199,7 @@
   "revoke.capability": "{login} can no longer: {capability} ({alias}).",
   "error.refused_from_session": "Grants and approvals come from a person, not from inside a Weavr session (an agent could run this). Run it in a terminal outside your Weavr sessions.",
   "error.answering_question": "This session is answering a question now, so it cannot ask one itself. Answer with what you know; the person at this computer can ask others.",
-  "error.caller_unverified": "Weavr could not tell which program asked, so it did not change any grant. Run the command again from your own terminal.",
+  "error.caller_unverified": "Weavr could not tell which program asked, so it changed nothing. Run the command again from your own terminal, not one that runs as administrator.",
   "error.grant_not_teammate": "{login} is not in a team with you. Invite them first with weavr team invite.",
   "error.grant_team_required": "You share more than one team with {login}. Add --team <name>.",
   "error.grant_unavailable": "That capability is not available in this version. Discover, status and ask are.",

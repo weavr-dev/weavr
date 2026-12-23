@@ -23,47 +23,47 @@ pub(crate) struct ClientProcess {
     /// While it is open, Windows gives the id to no other process.
     #[cfg(windows)]
     handle: std::os::windows::io::OwnedHandle,
-    /// What was known when it connected.
-    #[cfg(not(windows))]
+    /// Whether it carried the mark of a session when it connected.
     from_session: Option<bool>,
 }
 
 impl ClientProcess {
     /// `None` if the process cannot be looked at, or is gone already.
     pub(crate) fn open(pid: u32) -> Option<ClientProcess> {
-        #[cfg(windows)]
-        let opened = ClientProcess {
+        Some(ClientProcess {
             pid,
+            #[cfg(windows)]
             handle: session_job::open_client(pid)?,
-        };
-        #[cfg(not(windows))]
-        let opened = ClientProcess {
-            pid,
             from_session: marked(pid),
-        };
-        Some(opened)
+        })
     }
 
     pub(crate) fn pid(&self) -> u32 {
         self.pid
     }
 
-    /// Whether it was started from one of this service's sessions, as far as the system knows;
-    /// `None` when that cannot be told, as of a process that ended.
+    /// Whether it was started from a session, as far as the system knows; `None` when that
+    /// cannot be told, as of a process that ended.
     #[cfg(windows)]
     pub(crate) fn in_session(&self) -> Option<bool> {
-        match session_job::contains(&self.handle)? {
-            true => Some(true),
-            false => session_job::runs(&self.handle).then_some(false),
+        if session_job::contains(&self.handle)? {
+            return Some(true);
         }
+        let marked = self.carries_the_mark();
+        session_job::runs(&self.handle).then_some(marked)?
     }
 
-    /// As above, by the mark every session's environment carries: it survives `setsid`, `nohup`
-    /// and a parent that exits, which the process tree does not. It counts if it was there when
-    /// the process connected or is there now. A program that clears its environment on purpose
-    /// and leaves the tree is still missed; there is no session job here.
+    /// As above; there is no session job here.
     #[cfg(not(windows))]
     pub(crate) fn in_session(&self) -> Option<bool> {
+        self.carries_the_mark()
+    }
+
+    /// The mark every session's environment carries survives `setsid`, `nohup`, a parent that
+    /// exits and a Windows app that is started outside the session's job. It counts if it was
+    /// there when the process connected or is there now. A program that clears its environment
+    /// on purpose, and left the tree and the job, is still missed.
+    fn carries_the_mark(&self) -> Option<bool> {
         match (self.from_session, marked(self.pid)) {
             (Some(true), _) | (_, Some(true)) => Some(true),
             (Some(false), Some(false)) => Some(false),
@@ -74,11 +74,12 @@ impl ClientProcess {
 
 /// ADR-0010 · review I-1: every session process goes into one job of this service. Windows keeps
 /// a process's children in its job whatever happens to their parents, so a program started from
-/// a session stays recognisable even after the shell between them exits.
+/// a session stays recognisable even after the shell between them exits. Windows apps started by
+/// their alias are the exception: what they start is known by the mark in its environment.
 #[cfg(windows)]
 mod session_job {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock, PoisonError};
 
     use windows_sys::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
     use windows_sys::Win32::System::JobObjects::{
@@ -88,43 +89,45 @@ mod session_job {
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
-        PROCESS_TERMINATE, WaitForSingleObject,
+        PROCESS_TERMINATE, PROCESS_VM_READ, WaitForSingleObject,
     };
 
     /// The job's handle as an integer, so it can live in a static; 0 when it could not be made.
     static JOB: OnceLock<usize> = OnceLock::new();
+    /// One job each for the programs Windows does not let into that one, kept open like it.
+    static OWN_JOBS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
-    #[allow(unsafe_code)]
     fn job() -> Option<HANDLE> {
-        let raw = *JOB.get_or_init(|| {
-            // SAFETY: no security attributes and no name: an anonymous job.
-            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-            if handle.is_null() {
-                return 0;
-            }
-            // When the service ends, so does everything its sessions started, even what
-            // escaped its parent: a helper left behind could otherwise pass the gates of the
-            // next service (review I1).
-            // SAFETY: a zeroed structure is a valid "no limits" value; one flag is set on it.
-            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            // SAFETY: the handle is the job just created; the pointer and size describe
-            // `limits`, which lives for the call.
-            let ok = unsafe {
-                SetInformationJobObject(
-                    handle,
-                    JobObjectExtendedLimitInformation,
-                    (&raw const limits).cast(),
-                    u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
-                        .unwrap_or(0),
-                )
-            };
-            if ok == 0 {
-                return 0;
-            }
-            handle as usize
-        });
+        let raw = *JOB.get_or_init(|| new_job().map_or(0, |job| job as usize));
         (raw != 0).then_some(raw as HANDLE)
+    }
+
+    /// The handle is never closed: closing it ends what is in the job.
+    #[allow(unsafe_code)]
+    fn new_job() -> Option<HANDLE> {
+        // SAFETY: no security attributes and no name: an anonymous job.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return None;
+        }
+        // When the service ends, so does everything its sessions started, even what
+        // escaped its parent: a helper left behind could otherwise pass the gates of the
+        // next service (review I1).
+        // SAFETY: a zeroed structure is a valid "no limits" value; one flag is set on it.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the handle is the job just created; the pointer and size describe
+        // `limits`, which lives for the call.
+        let ok = unsafe {
+            SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                    .unwrap_or(0),
+            )
+        };
+        (ok != 0).then_some(handle)
     }
 
     #[allow(unsafe_code)]
@@ -140,20 +143,51 @@ mod session_job {
         open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE)
     }
 
-    #[allow(unsafe_code)]
     pub fn mark(pid: u32) -> bool {
         let (Some(job), Some(process)) = (job(), open(pid, PROCESS_SET_QUOTA | PROCESS_TERMINATE))
         else {
             return false;
         };
-        // SAFETY: both handles are valid; the job lives as long as this process and `process`
-        // until the end of this function.
-        unsafe { AssignProcessToJobObject(job, process.as_raw_handle()) != 0 }
+        assign(job, &process) || mark_alone(pid, &process)
+    }
+
+    /// Windows has a job of its own for an app that is started by its alias, and lets it only
+    /// into one that is still empty. What it starts then leaves that job, so this is enough
+    /// only for a process whose environment can be seen to carry the mark.
+    fn mark_alone(pid: u32, process: &OwnedHandle) -> bool {
+        if super::marked(pid) != Some(true) {
+            return false;
+        }
+        let Some(job) = new_job() else {
+            return false;
+        };
+        let mut own = OWN_JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+        own.push(job as usize);
+        assign(job, process)
     }
 
     #[allow(unsafe_code)]
+    fn assign(job: HANDLE, process: &OwnedHandle) -> bool {
+        // SAFETY: both handles are valid: a job is never closed, and `process` is borrowed.
+        unsafe { AssignProcessToJobObject(job, process.as_raw_handle()) != 0 }
+    }
+
+    /// Whether the process is in one of the jobs above; `None` when that cannot be told.
     pub fn contains(process: &OwnedHandle) -> Option<bool> {
-        let job = job()?;
+        if is_in(job()?, process)? {
+            return Some(true);
+        }
+        let own = OWN_JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+        for job in own.iter() {
+            if is_in(*job as HANDLE, process)? {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    #[allow(unsafe_code)]
+    fn is_in(job: HANDLE, process: &OwnedHandle) -> Option<bool> {
         let mut inside = 0;
         // SAFETY: both handles are valid for the call; `inside` is written by it.
         let ok = unsafe { IsProcessInJob(process.as_raw_handle(), job, &raw mut inside) };
@@ -166,6 +200,81 @@ mod session_job {
         // SAFETY: a valid handle opened with the right to wait; no time is spent waiting.
         unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT }
     }
+
+    /// Enough to read the process's memory, not to change it.
+    pub fn open_to_read(pid: u32) -> Option<OwnedHandle> {
+        open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
+    }
+}
+
+/// The environment of `pid`. Windows has no call for it: it is read where the process keeps it,
+/// at places that have been the same in every 64-bit Windows since Windows 7.
+#[cfg(all(windows, target_pointer_width = "64"))]
+#[allow(unsafe_code)]
+fn environment_of(pid: u32) -> Option<Vec<u8>> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Threading::PROCESS_BASIC_INFORMATION;
+
+    /// Where the block with the start parameters is noted, and in it the environment.
+    const PARAMETERS: usize = 0x20;
+    const ENVIRONMENT: usize = 0x80;
+    const ENVIRONMENT_SIZE: usize = 0x3f0;
+    /// Far more than any real one.
+    const MOST: usize = 4 * 1024 * 1024;
+
+    let process = session_job::open_to_read(pid)?;
+    let read = |at: usize, size: usize| {
+        let mut bytes = vec![0_u8; size];
+        let mut done = 0;
+        // SAFETY: the handle may read memory; an address that is not the process's makes the
+        // call fail. It writes at most `size` bytes, into a buffer of that size.
+        let ok = unsafe {
+            ReadProcessMemory(
+                process.as_raw_handle(),
+                at as *const _,
+                bytes.as_mut_ptr().cast(),
+                size,
+                &raw mut done,
+            )
+        };
+        (ok != 0 && done == size).then_some(bytes)
+    };
+    let number = |at: usize| Some(usize::from_ne_bytes(read(at, 8)?.try_into().ok()?));
+
+    // SAFETY: the structure is plain data for which all zeroes is a valid value.
+    let mut basic: PROCESS_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let size = u32::try_from(std::mem::size_of_val(&basic)).ok()?;
+    // SAFETY: the pointer and size describe `basic`, which lives for the call.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process.as_raw_handle(),
+            ProcessBasicInformation,
+            (&raw mut basic).cast(),
+            size,
+            std::ptr::null_mut(),
+        )
+    };
+    if status != 0 || basic.PebBaseAddress.is_null() {
+        return None;
+    }
+    let parameters = number((basic.PebBaseAddress as usize).checked_add(PARAMETERS)?)?;
+    let at = number(parameters.checked_add(ENVIRONMENT)?)?;
+    let size = number(parameters.checked_add(ENVIRONMENT_SIZE)?)?;
+    let wide = read(at, Some(size).filter(|size| *size <= MOST)?)?;
+    let units = wide
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_ne_bytes(*b));
+    Some(String::from_utf16_lossy(&units.collect::<Vec<_>>()).into_bytes())
+}
+
+/// Not known there, so no program passes for a person's.
+#[cfg(all(windows, not(target_pointer_width = "64")))]
+fn environment_of(_pid: u32) -> Option<Vec<u8>> {
+    None
 }
 
 /// This computer's processes: ids, parents and names, without command lines. Cheap enough to
@@ -226,7 +335,6 @@ pub(crate) fn mark_session_process(pid: u32) -> bool {
 
 /// Whether `pid` carries the mark of a session in the environment it was started with; `None`
 /// when that cannot be read, or is empty as that of a process that ended.
-#[cfg(not(windows))]
 fn marked(pid: u32) -> Option<bool> {
     let mark = format!("{}=1", weavr_session::SESSION_MARKER_ENV);
     let environment = environment_of(pid).filter(|e| !e.is_empty())?;
@@ -251,4 +359,35 @@ fn environment_of(pid: u32) -> Option<Vec<u8>> {
         .output()
         .ok()?;
     out.status.success().then_some(out.stdout)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use std::process::{Command, Stdio};
+
+    use super::{ClientProcess, marked};
+
+    fn waiting(mark: Option<&str>) -> std::process::Child {
+        let mut command = Command::new("cmd.exe");
+        command.args(["/d", "/c", "pause"]).stdin(Stdio::piped());
+        command.env_remove(weavr_session::SESSION_MARKER_ENV);
+        if let Some(mark) = mark {
+            command.env(weavr_session::SESSION_MARKER_ENV, mark);
+        }
+        command.stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    fn a_process_shows_the_mark_it_was_started_with() {
+        for (mark, seen) in [(Some("1"), true), (Some("0"), false), (None, false)] {
+            let mut child = waiting(mark);
+            let client = ClientProcess::open(child.id()).unwrap();
+            assert_eq!(marked(child.id()), Some(seen), "{mark:?}");
+            assert_eq!(client.in_session(), Some(seen), "{mark:?}");
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert_eq!(client.in_session(), None, "ended: {mark:?}");
+        }
+    }
 }

@@ -158,6 +158,73 @@ fn a_program_in_a_session_changes_nothing_over_the_pipe() {
     }
 }
 
+/// Not a test of its own: asks whether it counts as a person and writes down the answer.
+#[tokio::test]
+#[ignore = "run by the tests below"]
+async fn asks_whether_it_is_a_person() {
+    let home = std::env::var_os("WEAVR_HOME").unwrap();
+    let home = Path::new(&home);
+    let reply = connected(home).await.call(Request::PersonCheck).await;
+    std::fs::write(home.join("said.part"), format!("{:?}", reply.unwrap())).unwrap();
+    std::fs::rename(home.join("said.part"), home.join("said.txt")).unwrap();
+}
+
+/// What a session starts carries its mark wherever it ends up: the mark alone is enough.
+#[test]
+fn the_mark_of_a_session_counts_outside_its_processes_too() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["asks_whether_it_is_a_person", "--exact", "--ignored"])
+        .env("WEAVR_HOME", home.path())
+        .env("WEAVR_IN_SESSION", "1")
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(ran.success());
+    let said = std::fs::read_to_string(home.path().join("said.txt")).unwrap();
+    assert!(said.contains("refused_from_session"), "{said}");
+}
+
+/// The Python of the Microsoft Store, which Windows starts by an alias; not on every computer.
+fn python_alias() -> Option<std::path::PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let alias = Path::new(&local).join(r"Microsoft\WindowsApps\python.exe");
+    let mut runs = std::process::Command::new(&alias);
+    let runs = runs.args(["-c", ""]).status().ok()?.success();
+    runs.then_some(alias)
+}
+
+/// Issue 43: Windows does not let such a program into the job of the other sessions.
+#[test]
+fn an_app_alias_starts_as_a_session_and_is_no_person() {
+    let Some(python) = python_alias() else {
+        eprintln!("skipped: no Python from the Microsoft Store here");
+        return;
+    };
+    let home = TestHome::new();
+    let this = std::env::current_exe().unwrap();
+    let run = "import subprocess, sys, time; subprocess.Popen(sys.argv[1:]); time.sleep(60)";
+    ok(&home, &["session", "start"]);
+    let inside = [
+        "session",
+        "start",
+        "--",
+        python.to_str().unwrap(),
+        "-c",
+        run,
+        this.to_str().unwrap(),
+        "asks_whether_it_is_a_person",
+        "--exact",
+        "--ignored",
+    ];
+    ok(&home, &inside);
+    let file = home.path().join("said.txt");
+    assert!(wait_until(Duration::from_secs(60), || file.exists()));
+    let said = std::fs::read_to_string(&file).unwrap();
+    assert!(said.contains("refused_from_session"), "{said}");
+}
+
 /// Not a test of its own: opens a connection, hands it to a second program and ends.
 #[tokio::test]
 #[ignore = "run by the test below"]

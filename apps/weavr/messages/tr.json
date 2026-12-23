@@ -199,7 +199,7 @@
   "revoke.capability": "{login} artık şunu yapamaz: {capability} ({alias}).",
   "error.refused_from_session": "Yetki ve onay bir insandan gelir; Weavr oturumunun içinden verilemez (orada bir ajan da çalıştırabilir). Komutu Weavr oturumlarının dışındaki bir terminalde çalıştır.",
   "error.answering_question": "Bu oturum şu an bir soruyu yanıtlıyor; bu sırada kendisi soru soramaz. Bildiğinle yanıtla; başkasına sormayı bu bilgisayarın başındaki kişi yapabilir.",
-  "error.caller_unverified": "Weavr isteği hangi programın gönderdiğini anlayamadı; hiçbir yetkiyi değiştirmedi. Komutu kendi terminalinden yeniden çalıştır.",
+  "error.caller_unverified": "Weavr isteği hangi programın gönderdiğini anlayamadı ve hiçbir şeyi değiştirmedi. Komutu kendi terminalinden yeniden çalıştır; yönetici olarak açılmış bir terminal olmasın.",
   "error.grant_not_teammate": "{login} seninle aynı ekipte değil. Önce weavr team invite ile davet et.",
   "error.grant_team_required": "{login} ile birden fazla ekiptesin. --team <ad> ekle.",
   "error.grant_unavailable": "Bu yetenek bu sürümde yok. Keşif, durum ve soru var.",
