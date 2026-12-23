@@ -473,6 +473,10 @@ mod tests {
         let service = service();
         let before = service.state();
         service.shell("yeni");
+        // Starting a shell can take longer than a look lasts.
+        if let Some((at, _)) = &mut *service.handler.listed.lock().unwrap() {
+            *at = Instant::now();
+        }
         assert_eq!(service.handler.state(), before);
         tokio::time::sleep(LISTED).await;
         assert_eq!(service.handler.state().sessions.len(), 1);
