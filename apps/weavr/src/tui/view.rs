@@ -42,6 +42,7 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     app.render_status(frame, area);
     render_card(app, frame, area);
     app.render_note(frame, area, &app.theme);
+    app.render_toasts(frame, area);
     if app.help {
         app.render_help(frame, windows);
     }
@@ -100,8 +101,22 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
     for (rect, target) in app.tab_bar(area) {
         let line = match target {
             Target::Tab(index) => {
-                let label = clip(&app.tab_label(index), rect.width.saturating_sub(2));
-                let line = Line::from(format!(" {label} "));
+                let text = clip(&app.tab_text(index), rect.width.saturating_sub(2));
+                let sign = app
+                    .tab_sign(index)
+                    .filter(|(sign, _)| text.ends_with(*sign));
+                let label = text.len() - sign.map_or(0, |(sign, _)| sign.len_utf8());
+                let (label, sign_text) = text.split_at(label);
+                // The open tab has a colour of its own, which its sign keeps.
+                let style = match index == app.layout.active_tab {
+                    true => Style::default(),
+                    false => stage_style(sign.and_then(|(_, mark)| mark), &app.theme),
+                };
+                let line = Line::from(vec![
+                    Span::raw(format!(" {label}")),
+                    Span::styled(sign_text.to_owned(), style),
+                    Span::raw(" "),
+                ]);
                 if index == app.layout.active_tab {
                     line.style(app.theme.accent_fill())
                 } else {

@@ -22,6 +22,7 @@ pub mod questions;
 pub mod shares;
 pub mod sharing;
 pub mod theme;
+pub mod toasts;
 pub mod tree;
 pub mod view;
 pub mod watch;
@@ -55,7 +56,7 @@ use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::settings::Settings;
 use crate::team::{Change, Overview, TeamShare};
-use app::{App, Effect, Notice, Workspace};
+use app::{App, Effect, Workspace};
 use launch::What;
 use panels::{Login, TeamState};
 use questions::Decision;
@@ -712,9 +713,8 @@ impl Service<'_> {
             }
             Report::LoginStarted { .. } | Report::LoginEnded { .. } => {}
             Report::Agents(samples) => {
-                let news = app.agents.observe(samples);
-                app.name_agents();
-                if !news.is_empty() && !app.settings.quiet {
+                let news = app.agents_seen(samples, std::time::Instant::now());
+                if news && !app.settings.quiet {
                     ring();
                 }
                 return;
@@ -734,7 +734,7 @@ impl Service<'_> {
                 app.questions
                     .decided(&id, result.as_ref().map_err(String::clone), now);
                 if let Some(text) = said {
-                    app.notice = Some(Notice::Text(text));
+                    app.say(text);
                 }
             }
             Report::Shared { about, result } => {
@@ -770,11 +770,12 @@ impl Service<'_> {
                 self.refresh(app).await;
             }
             Report::Unshared { about, result } => {
-                let said = match result {
-                    Ok(()) => app.texts.fmt("tui.sharing_stopped", &[("about", &about)]),
-                    Err(reason) => reason,
-                };
-                app.notice = Some(Notice::Text(said));
+                match result {
+                    Ok(()) => {
+                        app.say(app.texts.fmt("tui.sharing_stopped", &[("about", &about)]));
+                    }
+                    Err(reason) => app.say_failed(reason),
+                }
                 self.refresh(app).await;
             }
             Report::Team(result) => {

@@ -726,5 +726,17 @@
   "tui.welcome.agent": "Yanında ajan başlat",
   "tui.welcome.commands": "Komut bul",
   "tui.welcome.project": "Başka proje aç",
-  "tui.welcome.got_it": "[Tamam]"
+  "tui.welcome.got_it": "[Tamam]",
+  "tui.toast.finished": "{name} bitirdi",
+  "tui.toast.needs_you": "{name} seni bekliyor",
+  "tui.toast.goes_on": "{name} çalışmaya devam ediyor",
+  "tui.toast.nothing": "Seni bekleyen bir şey yok.",
+  "tui.status.finished": "{count} bitti: Ctrl+B g",
+  "tui.status.needs_one": "{count} terminal bekliyor: Ctrl+B g",
+  "tui.status.needs": "{count} terminal bekliyor: Ctrl+B g",
+  "tui.messages": "Ekrandaki mesajlar",
+  "tui.cmd.attention": "Seni bekleyene git",
+  "tui.sheet.attention": "seni bekleyen",
+  "tui.words.messages": "bildirim uyarı notification",
+  "tui.words.attention": "sonraki bekleyen biten bitti ajan next waiting"
 }

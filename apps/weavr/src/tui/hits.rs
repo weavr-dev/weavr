@@ -148,7 +148,7 @@ pub fn pane_buttons(rect: Rect, pane: PaneId, labels: &Labels) -> Vec<(Rect, Tar
 }
 
 /// Widest one tab's text gets in the tab row.
-const TAB_WIDTH: u16 = 24;
+pub(super) const TAB_WIDTH: u16 = 24;
 
 /// The tab row at `row`: tabs from the left, then the new-tab button. When they do not all fit,
 /// the active one is among those shown and an arrow stands for the rest on each side.

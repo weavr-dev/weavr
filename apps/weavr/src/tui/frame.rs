@@ -198,7 +198,7 @@ impl App {
         let running = self.workspace_running(open).to_string();
         let mut parts = vec![texts.fmt("tui.status.running", &[("running", &running)])];
         match self.questions.waiting() {
-            0 => {}
+            0 => parts.extend(self.wanting_text()),
             1 => parts.push(texts.get("tui.status.question")),
             n => {
                 let waiting = n.to_string();
@@ -209,6 +209,10 @@ impl App {
             && matches!(self.team.link, Some(LinkState::Disconnected { .. }))
         {
             parts.push(texts.get("tui.status.offline"));
+        }
+        // What waits says more than how many run.
+        if parts.len() > 1 && width(&parts.join(" · ")) > room {
+            parts.remove(0);
         }
         let rest = parts.join(" · ");
         let left = room.saturating_sub(width(&rest) + 3);

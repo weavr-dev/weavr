@@ -726,5 +726,17 @@
   "tui.welcome.agent": "Start an agent beside it",
   "tui.welcome.commands": "Find any command",
   "tui.welcome.project": "Open another project",
-  "tui.welcome.got_it": "[Got it]"
+  "tui.welcome.got_it": "[Got it]",
+  "tui.toast.finished": "{name} finished",
+  "tui.toast.needs_you": "{name} needs you",
+  "tui.toast.goes_on": "{name} keeps running",
+  "tui.toast.nothing": "Nothing needs you.",
+  "tui.status.finished": "{count} finished: Ctrl+B g",
+  "tui.status.needs_one": "{count} needs you: Ctrl+B g",
+  "tui.status.needs": "{count} need you: Ctrl+B g",
+  "tui.messages": "Messages on screen",
+  "tui.cmd.attention": "Go to what needs you",
+  "tui.sheet.attention": "what needs you",
+  "tui.words.messages": "notification popup toast",
+  "tui.words.attention": "next waiting finished done agent jump"
 }

@@ -92,6 +92,10 @@ impl App {
         }
     }
 
+    pub(super) fn welcome_rect(&self, area: Rect) -> Option<Rect> {
+        self.welcome_card(area).map(|card| card.outer)
+    }
+
     fn welcome_card(&self, area: Rect) -> Option<Card> {
         let panes = self.panes(area);
         let small = panes.width < ROOM.0 || panes.height < ROOM.1;

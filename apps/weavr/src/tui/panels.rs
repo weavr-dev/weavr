@@ -69,6 +69,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::SetTheme(_)
             | Action::SetLanguage(_)
             | Action::ToggleSound
+            | Action::ToggleMessages
             | Action::ToggleF1
             | Action::Choose(_)
             | Action::ShareNow
@@ -273,6 +274,11 @@ impl App {
         } else {
             "tui.sound.on"
         });
+        let messages = self.texts.get(if self.settings.no_messages {
+            "tui.sound.off"
+        } else {
+            "tui.sound.on"
+        });
         let f1 = self.texts.get(if self.settings.f1_to_programs {
             "tui.sound.off"
         } else {
@@ -284,6 +290,10 @@ impl App {
             Item::new(
                 format!("{}: {sound}", self.texts.get("tui.sound")),
                 Action::ToggleSound,
+            ),
+            Item::new(
+                format!("{}: {messages}", self.texts.get("tui.messages")),
+                Action::ToggleMessages,
             ),
             self.item(
                 "tui.page.integrations",

@@ -25,6 +25,7 @@ use super::questions::{Decision, Questions};
 use super::shares::Shares;
 use super::sharing::ShareForm;
 use super::theme::{self, AUTO, Colours, Theme};
+use super::toasts::Toasts;
 use super::tree::{Elsewhere, sidebar_width};
 use super::watch::{Mark, Watch};
 use super::welcome::Welcome;
@@ -300,6 +301,8 @@ pub struct App {
     pub elsewhere: Vec<Elsewhere>,
     /// Panes opened for a terminal that has not started yet.
     pub(super) made: Vec<PaneId>,
+    /// Short messages over the panes.
+    pub(super) toasts: Toasts,
     /// What terminals nobody named are called on the screen: after the agents in them.
     pub(super) agent_names: HashMap<SessionId, String>,
     /// What the terminals were started with that this interface started.
@@ -320,7 +323,7 @@ pub struct App {
     /// The last left click in a pane: when, where and how many in a row.
     clicks: Option<(std::time::Instant, (u16, u16), u8)>,
     /// When the mouse report being handled arrived.
-    event_time: std::time::Instant,
+    pub(super) event_time: std::time::Instant,
     /// When the escape sequence waiting in the key parser started waiting.
     escape_since: Option<std::time::Instant>,
     /// Running sessions of this folder started elsewhere: listed, but attached (and so
@@ -392,7 +395,7 @@ fn leaf_with(node: &PaneNode, wanted: &SessionId) -> Option<PaneId> {
     }
 }
 
-fn collect_sessions<'a>(node: &'a PaneNode, out: &mut Vec<&'a SessionId>) {
+pub(super) fn collect_sessions<'a>(node: &'a PaneNode, out: &mut Vec<&'a SessionId>) {
     match node {
         PaneNode::Leaf { session, .. } => out.extend(session.iter()),
         PaneNode::Split { first, second, .. } => {
@@ -556,6 +559,7 @@ impl App {
             team_shares: Vec::new(),
             elsewhere: Vec::new(),
             made: Vec::new(),
+            toasts: Toasts::default(),
             agent_names: HashMap::new(),
             started: HashMap::new(),
             welcome: None,
@@ -938,6 +942,7 @@ impl App {
                 }
             }
             TuiCommand::Workspaces => self.overlay = Some(self.workspace_list()),
+            TuiCommand::Attention => self.go_to_wanting(effects),
             TuiCommand::Agents => self.overlay = Some(self.agent_list()),
             TuiCommand::Menu => {
                 let panes = self.panes(area);
@@ -986,7 +991,11 @@ impl App {
             }
             TuiCommand::ClosePane => {
                 if let Some(pane) = focus {
+                    let goes_on = self.running_session_in_focus();
                     self.layout.close(pane);
+                    if let Some(id) = goes_on {
+                        self.say_goes_on(id);
+                    }
                     effects.push(Effect::SaveLayout);
                 }
             }
@@ -1479,6 +1488,10 @@ impl App {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);
             }
+            Action::ToggleMessages => {
+                self.settings.no_messages = !self.settings.no_messages;
+                effects.push(Effect::SaveSettings);
+            }
             Action::MouseHelp => self.open_mouse_help(),
             Action::ToggleF1 => {
                 self.settings.f1_to_programs = !self.settings.f1_to_programs;
@@ -1621,6 +1634,15 @@ impl App {
     /// Whether `Ctrl+B` was pressed and the next key is read as a command.
     pub fn prefix_armed(&self) -> bool {
         self.keys.armed()
+    }
+
+    /// The label of tab `index` as the tab row shows it, with room for its agent's sign.
+    pub(super) fn tab_text(&self, index: usize) -> String {
+        let label = self.tab_label(index);
+        match self.tab_sign(index) {
+            Some((sign, _)) => format!("{} {sign}", hits::clip(&label, hits::TAB_WIDTH - 2)),
+            None => label,
+        }
     }
 
     /// The text of tab `index`: its number and its name, or else the session it shows (F-10).
@@ -1792,7 +1814,7 @@ impl App {
 
     pub fn tab_bar(&self, area: Rect) -> Vec<(Rect, Target)> {
         let labels: Vec<String> = (0..self.layout.tabs.len())
-            .map(|i| self.tab_label(i))
+            .map(|i| self.tab_text(i))
             .collect();
         hits::tab_bar(
             self.tab_row(area),
@@ -1963,7 +1985,9 @@ impl App {
             }
             return;
         }
-        if self.press_on_welcome(button, area, (col, row), effects) {
+        if self.press_on_toast(button, area, (col, row), effects)
+            || self.press_on_welcome(button, area, (col, row), effects)
+        {
             return;
         }
         // Right click copies a selection, like Windows Terminal does (F-14).

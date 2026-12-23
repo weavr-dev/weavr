@@ -119,8 +119,7 @@ mod tests {
     fn seen(app: &mut App, agents: &[(char, &str)]) {
         let samples = agents.iter().map(|(c, tool)| agent(app, *c, tool));
         let samples = samples.collect();
-        app.agents.observe(samples);
-        app.name_agents();
+        app.agents_seen(samples, std::time::Instant::now());
     }
 
     fn text(app: &App) -> String {

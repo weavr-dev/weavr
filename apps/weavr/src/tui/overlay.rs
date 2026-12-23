@@ -177,6 +177,7 @@ pub enum Action {
     SetTheme(&'static str),
     SetLanguage(&'static str),
     ToggleSound,
+    ToggleMessages,
     /// What the owner decided about a teammate's question.
     Decide(String, Decision),
     /// The owner writes the answer to this question.

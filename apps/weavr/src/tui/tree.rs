@@ -299,7 +299,7 @@ impl App {
     }
 
     /// The terminal with the keyboard.
-    fn terminal_in_focus(&self) -> Option<&SessionId> {
+    pub(super) fn terminal_in_focus(&self) -> Option<&SessionId> {
         self.session_in(self.focused_pane()?)
     }
 

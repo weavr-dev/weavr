@@ -189,6 +189,10 @@ impl App {
         (!lines.is_empty()).then(|| (Rect::new(x, top, width, height), lines))
     }
 
+    pub(super) fn note_rect(&self, area: Rect) -> Option<Rect> {
+        self.note_box(area).map(|(outer, _)| outer)
+    }
+
     pub(super) fn render_note(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         let Some((outer, lines)) = self.note_box(area) else {
             return;
@@ -729,7 +733,7 @@ mod tests {
         let mut app = app();
         let _ = app.browsers_told(Some(RemoteStatus::default()));
         app.on_keys(b"\x02s", AREA);
-        app.on_keys(b"\x1b[B\x1b[B\x1b[B\x1b[B\r", AREA);
+        app.on_keys(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r", AREA);
         assert_eq!(app.on_keys(b"\r", AREA), [Effect::TurnBrowsersOn]);
         app.browsers.busy = false;
         let _ = app.browsers_told(Some(status(&[])));

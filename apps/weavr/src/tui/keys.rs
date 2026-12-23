@@ -24,6 +24,8 @@ pub enum TuiCommand {
     Workspaces,
     /// The list of open agents and what they still run.
     Agents,
+    /// The next terminal that waits for you or has finished.
+    Attention,
     /// The focused pane's menu, as a right click opens it.
     Menu,
     RenameTab,

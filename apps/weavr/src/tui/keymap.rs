@@ -102,6 +102,7 @@ pub const COMMANDS: &[Command] = &[
     command(Do::ShareTerminal, (b"S", "S"), "share", Team, Running),
     command(Do::NewWorkspace, (b"N", "N"), "new_workspace", Go, Nothing),
     command(Do::NewTab, (b"c", "c"), "new_tab", Terminals, Nothing),
+    command(Do::Attention, (b"g", "g"), "attention", Go, Nothing),
     command(Do::Agents, (b"a", "a"), "agents", Go, Nothing),
     command(Do::Workspaces, (b"w", "w"), "workspaces", Go, Nothing),
     command(Do::ClosePane, (b"x", "x"), "close_pane", Terminals, Pane),
@@ -224,6 +225,7 @@ pub const ROWS: &[Row] = &[
     row(Tabs, &[Do::NextTab, Do::PreviousTab], "switch"),
     row(Tabs, &[Do::RenameTab], "rename_tab"),
     row(Tabs, &[Do::CloseTab], "close_tab"),
+    row(Go, &[Do::Attention], "attention"),
     row(Go, &[Do::Agents], "agents"),
     row(Go, &[Do::Workspaces], "workspaces"),
     row(Go, &[Do::NewWorkspace], "new_workspace"),
@@ -306,6 +308,7 @@ mod tests {
             | Do::Help
             | Do::Workspaces
             | Do::Agents
+            | Do::Attention
             | Do::Menu
             | Do::RenameTab
             | Do::CloseTab
@@ -318,7 +321,7 @@ mod tests {
             | Do::ShareTerminal
             | Do::NewWorkspace => 1,
         };
-        let kinds = 23 + 2;
+        let kinds = 24 + 2;
         let found: HashSet<_> = COMMANDS
             .iter()
             .map(|c| std::mem::discriminant(&c.id))

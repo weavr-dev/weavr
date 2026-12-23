@@ -18,6 +18,9 @@ pub struct Settings {
     /// No bell when an agent finishes or waits for its owner (`adapter-2` A-6).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// No short messages over the panes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_messages: bool,
     /// F1 goes to the programs instead of opening the command list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub f1_to_programs: bool,
@@ -63,6 +66,7 @@ mod tests {
             theme: Some("night".into()),
             language: None,
             quiet: true,
+            no_messages: true,
             f1_to_programs: true,
             last_start: Some("opencode".into()),
             welcomed: true,

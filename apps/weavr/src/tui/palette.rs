@@ -567,6 +567,14 @@ impl App {
         let sound = other(!self.settings.quiet);
         let words = self.words("sound");
         all.push(set("tui.sound", &sound, words, Action::ToggleSound));
+        let messages = other(!self.settings.no_messages);
+        let words = self.words("messages");
+        all.push(set(
+            "tui.messages",
+            &messages,
+            words,
+            Action::ToggleMessages,
+        ));
         let f1 = other(!self.settings.f1_to_programs);
         all.push(set("tui.f1", &f1, self.words("f1"), Action::ToggleF1));
         all
@@ -870,6 +878,7 @@ mod tests {
                     | Action::SetTheme(_)
                     | Action::SetLanguage(_)
                     | Action::ToggleSound
+                    | Action::ToggleMessages
                     | Action::ToggleF1
                     | Action::Paste(_)
                     | Action::MouseHelp
