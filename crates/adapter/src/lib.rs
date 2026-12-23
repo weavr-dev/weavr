@@ -22,8 +22,8 @@ pub use features::{Refusal, can_answer, support};
 pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use record::{Record, Turn};
-pub use resume::{afresh, continues, continuing, named_conversation, naming};
-pub use tasks::{ClaudeTasks, claude_open};
+pub use resume::{Known, afresh, continues, continuing, named_conversation, naming};
+pub use tasks::{ClaudeTasks, claude_open, claude_open_since};
 pub use template::{Template, Templates};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, claude_dir,

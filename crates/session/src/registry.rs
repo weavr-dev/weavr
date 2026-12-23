@@ -1,5 +1,7 @@
 //! The running service's sessions: start, find, rename, terminate, and their events (G-3).
 
+mod started;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
@@ -7,6 +9,8 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 
+pub use self::started::Conversations;
+use self::started::command_text;
 use crate::workspace_key;
 use crate::{
     Alias, Clock, CommandSpec, Description, IdError, IdSource, LastScreen, Layout, ProcessStatus,
@@ -41,6 +45,8 @@ pub struct SessionRegistry {
     inner: Arc<Inner>,
     /// Hears the id of each new process at once.
     mark: fn(u32) -> bool,
+    /// The conversation that a command line names.
+    named: fn(&CommandSpec) -> Option<String>,
 }
 
 struct Inner {
@@ -68,13 +74,12 @@ struct Entry {
     last: Option<Arc<LastScreen>>,
     /// A layout has had it: whoever closed its pane does not want it back.
     placed: bool,
+    /// The conversation its AI tool was last seen with, as it is written down.
+    open: Option<String>,
 }
 
 /// So many ended sessions keep their last screen.
 const LAST_SCREENS: usize = 32;
-
-/// So many sessions are looked through for what was started in a folder.
-const MOST_COMMANDS: u32 = 1000;
 
 const EVENT_CHANNEL: usize = 256;
 const TERMINATE_WAIT: Duration = Duration::from_secs(5);
@@ -82,29 +87,6 @@ const EXIT_POLL: Duration = Duration::from_secs(3600);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// What was started, as it is written down: the program and its arguments as a JSON list, with
-/// `null` for the default shell.
-fn command_text(spec: &CommandSpec) -> String {
-    let args = spec.args.iter().map(|arg| Some(arg.as_str()));
-    let words: Vec<Option<&str>> = std::iter::once(spec.program.as_deref())
-        .chain(args)
-        .collect();
-    serde_json::to_string(&words).unwrap_or_default()
-}
-
-/// The other way around; `None` for a text of an earlier version, whose words cannot be told
-/// apart, and when it was forgotten.
-fn read_command(text: &str, cwd: PathBuf) -> Option<CommandSpec> {
-    let mut words = serde_json::from_str::<Vec<Option<String>>>(text)
-        .ok()?
-        .into_iter();
-    Some(CommandSpec {
-        program: words.next()?,
-        args: words.collect::<Option<_>>()?,
-        cwd,
-    })
 }
 
 impl Inner {
@@ -172,6 +154,7 @@ impl SessionRegistry {
                 events,
             }),
             mark: |_| true,
+            named: |_| None,
         }
     }
 
@@ -181,6 +164,12 @@ impl SessionRegistry {
     #[must_use]
     pub fn marking(self, mark: fn(u32) -> bool) -> SessionRegistry {
         SessionRegistry { mark, ..self }
+    }
+
+    /// The same sessions, where `named` tells which conversation a command line names.
+    #[must_use]
+    pub fn naming(self, named: fn(&CommandSpec) -> Option<String>) -> SessionRegistry {
+        SessionRegistry { named, ..self }
     }
 
     pub fn start(
@@ -229,6 +218,7 @@ impl SessionRegistry {
             stopping: false,
             last: None,
             placed: false,
+            open: None,
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
 
@@ -295,7 +285,7 @@ impl SessionRegistry {
     /// nor what was started is kept: who ends it has seen it and is done with it.
     pub fn terminate(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
         let ended = self.end(id)?;
-        self.inner.store.forget_command(id)?;
+        self.forget(id)?;
         Ok(ended)
     }
 
@@ -369,6 +359,8 @@ impl SessionRegistry {
         for entry in lock(&self.inner.sessions).iter_mut() {
             entry.placed |= layout.has(&entry.info.id);
         }
+        // The layout is stored; what could not be forgotten now is tried again with the next.
+        let _ = self.forget_unseen();
         Ok(())
     }
 
@@ -386,38 +378,16 @@ impl SessionRegistry {
         Some(entry.spec.clone())
     }
 
-    /// A session that ended, in this instance or an earlier one, and what was started in it;
-    /// not one that its owner ended.
-    pub fn remembered(&self, id: &SessionId) -> Option<(SessionInfo, CommandSpec)> {
-        let (info, command) = self.inner.store.started(id).ok()??;
-        // A session of this instance is known better here: what it was called, how it ended.
-        let info = self.find(id).unwrap_or(info);
-        let spec = read_command(&command, info.workspace.clone())?;
-        let ended = info.state != SessionState::Running;
-        ended.then_some((info, spec))
-    }
-
-    /// What was started in the last sessions of the folder of `path`, and whether it runs.
-    pub fn started_in(&self, path: &Path) -> Vec<(SessionId, CommandSpec, bool)> {
-        let key = workspace_key(path);
-        let commands = self.inner.store.commands(MOST_COMMANDS).unwrap_or_default();
-        let here = commands
-            .into_iter()
-            .filter(|(_, folder, _)| workspace_key(folder) == key);
-        let read = here.filter_map(|(id, folder, text)| {
-            let runs = self.process(&id).is_some();
-            Some((id, read_command(&text, folder)?, runs))
-        });
-        read.collect()
-    }
-
     pub fn events(&self) -> broadcast::Receiver<SessionEvent> {
         self.inner.events.subscribe()
     }
 
     /// Marks sessions left running by earlier service instances as lost (§3.1 item 4).
     pub fn mark_lost_from_previous_instances(&self) -> Result<Vec<SessionInfo>, SessionError> {
-        Ok(self.inner.store.mark_lost_except(&self.inner.instance)?)
+        let lost = self.inner.store.mark_lost_except(&self.inner.instance)?;
+        // A layout that cannot be read is no reason not to start.
+        let _ = self.forget_unseen();
+        Ok(lost)
     }
 
     /// Lost sessions not yet reported to the user; each is returned once.
@@ -519,6 +489,7 @@ impl SessionRegistry {
                     entry.last = None;
                 }
             }
+            let _ = self.forget_unseen();
         }
         Ok(running)
     }

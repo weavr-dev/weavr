@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -25,6 +26,20 @@ fn open_in(claude: &Path, pid: u32) -> Option<(Value, String)> {
 pub fn claude_open(home: &Path, pid: u32) -> Option<String> {
     let (_, id) = open_in(&crate::claude_dir(home), pid)?;
     (!id.is_empty()).then_some(id)
+}
+
+/// The clocks of files and of the service may differ by this much.
+const CLOCKS: Duration = Duration::from_secs(2);
+
+/// As [`claude_open`], of a process in a terminal that started at `started_at_ms`: what an
+/// earlier process with the same number left behind is not its own.
+pub fn claude_open_since(home: &Path, pid: u32, started_at_ms: i64) -> Option<String> {
+    let file = crate::claude_dir(home).join("sessions");
+    let written = std::fs::metadata(file.join(format!("{pid}.json")));
+    let written = written.ok()?.modified().ok()?;
+    let started = Duration::from_millis(u64::try_from(started_at_ms).ok()?);
+    let own = written + CLOCKS >= SystemTime::UNIX_EPOCH + started;
+    claude_open(home, pid).filter(|id| own && crate::resume::is_id(id))
 }
 
 /// The background work of one Claude Code process, followed as its record grows.
@@ -346,5 +361,26 @@ mod tests {
         // Names a file outside the records' folder.
         claude.opens("../../../s-1");
         assert_eq!(claude.names(), ["Shell a[31mb"]);
+    }
+
+    #[test]
+    fn what_an_earlier_process_with_the_same_number_left_is_not_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = crate::claude_dir(home.path()).join("sessions");
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = "11111111-2222-4333-8444-555555555555";
+        let tell = |id: &str| {
+            let said = serde_json::json!({ "sessionId": id }).to_string();
+            std::fs::write(folder.join("4711.json"), said).unwrap();
+        };
+        tell(id);
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let now = i64::try_from(now.unwrap().as_millis()).unwrap();
+        let open = |started| claude_open_since(home.path(), 4711, started);
+        assert_eq!(open(now - 60_000).as_deref(), Some(id));
+        assert_eq!(open(now + 60_000), None);
+        assert_eq!(claude_open_since(home.path(), 4712, now), None);
+        tell("--continue");
+        assert_eq!(open(now - 60_000), None, "goes on a command line");
     }
 }

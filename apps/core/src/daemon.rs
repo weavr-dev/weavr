@@ -80,7 +80,8 @@ fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
         Arc::new(RandomIds),
         Arc::new(SystemClock),
         instance.clone(),
-    );
+    )
+    .naming(continuing::name_in);
     let lost = registry.mark_lost_from_previous_instances()?;
     tracing::info!(
         count = lost.len(),
@@ -353,6 +354,7 @@ impl DaemonHandler {
         let seen = self.agents_seen().map_err(|_| Response::Error {
             code: "processes_unreadable".into(),
         })?;
+        self.note_conversations(&seen);
         let mut tasks = self
             .tasks
             .lock()
@@ -1043,6 +1045,9 @@ impl Handler for DaemonHandler {
                 },
             },
             Request::StopDaemon => {
+                if let Ok(seen) = self.agents_seen() {
+                    self.note_conversations(&seen);
+                }
                 for session in self
                     .registry
                     .list()

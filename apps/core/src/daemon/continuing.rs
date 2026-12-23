@@ -1,15 +1,20 @@
 //! Starting again what ended, with the conversation of an AI tool or a new one. What is known
 //! about a tool's conversations and its options is the adapter's (`weavr_adapter::continues`).
 
-use weavr_adapter::{afresh, continuing, named_conversation, naming};
-use weavr_session::{CommandSpec, IdSource, LastScreen, RandomIds, TermSize};
+use weavr_adapter::{Known, afresh, continuing, named_conversation, naming};
+use weavr_session::{CommandSpec, IdSource, LastScreen, ProcessStatus, RandomIds, TermSize};
 use weavr_types::{Continues, SessionId, SessionState, tool_in};
 
-use super::{DaemonHandler, view_with_program};
+use super::{DaemonHandler, SeenAgent, view_with_program};
 use crate::ipc::{Response, SessionView};
 
 /// The size of the empty screen of a session whose last one is not kept.
 const EMPTY: TermSize = TermSize { cols: 80, rows: 24 };
+
+/// The conversation that a command line names.
+pub(super) fn name_in(spec: &CommandSpec) -> Option<String> {
+    named_conversation(spec.program.as_deref(), &spec.args)
+}
 
 impl DaemonHandler {
     /// An AI tool whose conversation can be named gets a name for it, so that it can go on
@@ -17,9 +22,7 @@ impl DaemonHandler {
     pub(super) fn named(&self, mut spec: CommandSpec) -> CommandSpec {
         // Without one it still starts; it only cannot be told which conversation it had.
         if let Ok(random) = RandomIds.hex128() {
-            let before = self.registry.started_in(&spec.cwd);
-            let name = |s: &CommandSpec| named_conversation(s.program.as_deref(), &s.args);
-            let used: Vec<String> = before.iter().filter_map(|(_, s, _)| name(s)).collect();
+            let used = self.registry.used_names(&spec.cwd);
             spec.args = naming(spec.program.as_deref(), &spec.args, &random, &used);
         }
         spec
@@ -35,24 +38,34 @@ impl DaemonHandler {
     pub(super) fn continues_in(&self, id: &SessionId) -> Option<Continues> {
         let (info, spec) = self.started(id)?;
         tool_in(spec.program.as_deref(), &spec.args)?;
-        let name = |spec: &CommandSpec| named_conversation(spec.program.as_deref(), &spec.args);
-        let own = name(&spec);
-        let others = self.registry.started_in(&info.workspace);
-        let others = others.iter().filter(|(other, ..)| other != id);
-        let named = others.filter_map(|(_, spec, runs)| Some((name(spec)?, *runs)));
-        let named: Vec<(String, bool)> = named.collect();
-        let open = named.iter().filter(|(_, runs)| *runs);
-        let open: Vec<String> = open.map(|(id, _)| id.clone()).collect();
-        let named = named.into_iter().map(|(id, _)| id);
-        let others: Vec<String> = named.filter(|id| Some(id) != own.as_ref()).collect();
+        let had = self.registry.conversations(id, &info.workspace);
+        let known = Known {
+            started_at_ms: info.started_at_ms,
+            last: had.last.as_deref(),
+            others: &had.others,
+            open: &had.open,
+        };
         weavr_adapter::continues(
             &weavr_client::user_home()?,
             &info.workspace,
             (spec.program.as_deref(), &spec.args),
-            info.started_at_ms,
-            &others,
-            &open,
+            known,
         )
+    }
+
+    /// Notes which conversations the tools have open, while they can be asked: `/clear` and
+    /// `/resume` inside them are told nowhere else.
+    pub(super) fn note_conversations(&self, seen: &[SeenAgent]) {
+        let Some(home) = weavr_client::user_home() else {
+            return;
+        };
+        for agent in seen.iter().filter(|a| a.agent == "claude-code") {
+            let started = agent.session.started_at_ms;
+            let open = weavr_adapter::claude_open_since(&home, agent.pid, started);
+            if let Some((name, id)) = open.zip(SessionId::parse(&agent.session.id).ok()) {
+                self.registry.saw_open(&id, &name);
+            }
+        }
     }
 
     /// A session as a surface sees it, with whether it can go on when it ended.
@@ -95,10 +108,18 @@ impl DaemonHandler {
         let Some((info, mut spec)) = known.as_ref().and_then(|id| self.started(id)) else {
             return Response::NotFound;
         };
+        // Its process, not what is written down about it: that follows a moment later.
+        let process = self.registry.process(&info.id);
+        if process.is_some_and(|p| p.status() == ProcessStatus::Running) {
+            return Response::Error {
+                code: "still_running".into(),
+            };
+        }
         let program = spec.program.as_deref();
         let args = if going_on {
             let how = self.continues_in(&info.id).unwrap_or(Continues::No);
-            continuing(program, &spec.args, how)
+            let had = self.registry.conversations(&info.id, &info.workspace);
+            continuing(program, &spec.args, had.last.as_deref(), how)
         } else {
             // Without a new name the tool would refuse the one it had.
             let random = RandomIds.hex128().ok();
@@ -110,6 +131,13 @@ impl DaemonHandler {
             };
         };
         spec.args = args;
-        self.start_session(Some(info.alias), spec, size)
+        let started = self.start_session(Some(info.alias), spec, size);
+        // The new terminal has it now.
+        if matches!(started, Response::Session { .. })
+            && let Err(e) = self.registry.forget(&info.id)
+        {
+            tracing::warn!(error = %e, "what was started again could not be forgotten");
+        }
+        started
     }
 }

@@ -17,7 +17,7 @@ pub use clock::{Clock, SystemClock};
 pub use id::{IdSource, RandomIds};
 pub use info::SessionInfo;
 pub use pty::{CommandSpec, LastScreen, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES};
-pub use registry::{SessionError, SessionEvent, SessionRegistry};
+pub use registry::{Conversations, SessionError, SessionEvent, SessionRegistry};
 pub use resolve::{Resolution, resolve};
 pub use revision::revision;
 pub use size::{Change, LocalView, Owner, RemoteView, SizeArbiter};

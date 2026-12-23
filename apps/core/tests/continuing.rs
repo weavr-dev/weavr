@@ -84,6 +84,30 @@ impl Place {
         self.call(request).await
     }
 
+    /// The workspace has one pane, with this terminal or empty.
+    async fn shows(&self, id: Option<&str>) {
+        let save = Request::SaveLayout {
+            path: self.work.clone(),
+            layout: Layout::new(id.map(|id| SessionId::parse(id).unwrap())),
+            revision: None,
+        };
+        assert_eq!(self.call(save).await, Response::Saved);
+    }
+
+    fn restart(&self) {
+        ok(&self.home, &["daemon", "stop", "--yes"]);
+        self.service();
+    }
+
+    /// Whether `word` is in one of the files of the session database, in use or not.
+    fn on_disk(&self, word: &str) -> bool {
+        let files = std::fs::read_dir(self.home.path()).unwrap().flatten();
+        let files = files.filter(|f| f.file_name().to_string_lossy().starts_with("weavr.db"));
+        files
+            .map(|f| std::fs::read(f.path()).unwrap())
+            .any(|bytes| bytes.windows(word.len()).any(|w| w == word.as_bytes()))
+    }
+
     async fn open(&self) -> (Layout, Vec<SessionView>) {
         let request = Request::OpenWorkspace {
             path: self.work.clone(),
@@ -330,4 +354,117 @@ async fn without_a_conversation_there_is_nothing_to_go_on_with() {
     let task = place.start("task", &["--fake-exit", "tidy"]).await;
     assert_eq!(args(&place, &task.id).await, ["--fake-exit", "tidy"]);
     assert_eq!(place.again("no-such", false).await, Response::NotFound);
+}
+
+/// A conversation of an earlier terminal, taken up inside the tool: the last one that was open
+/// goes on, whoever began it, also when nothing was said in the first one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_conversation_that_was_open_last_goes_on() {
+    let place = Place::new();
+    let yesterday = place.start("api", &[]).await;
+    let old = args(&place, &yesterday.id).await[1].clone();
+    let mut view = place.attach(&yesterday.id).await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    says(&mut view, "/exit").await;
+    how_it_ended(&mut view).await;
+
+    for first in [Some("something else"), None] {
+        let today = place.start("api", &["--model", "opus"]).await;
+        let mut view = place.attach(&today.id).await;
+        if let Some(first) = first {
+            says(&mut view, first).await;
+            sees(&mut view, &format!("LIVE ANSWER: {first}")).await;
+        }
+        says(&mut view, &format!("/resume {old}")).await;
+        sees(&mut view, &format!("Resumed {old}")).await;
+        says(&mut view, "work").await;
+        sees(&mut view, "LIVE ANSWER: work").await;
+        place.shows(Some(&today.id)).await;
+        place.restart();
+
+        let (_, sessions) = place.open().await;
+        assert_eq!(sessions[0].continues, Some(Continues::Yes), "{first:?}");
+        let next = session(place.again(&today.id, true).await);
+        let given = args(&place, &next.id).await;
+        assert_eq!(given, ["--model", "opus", "--resume", &old], "{first:?}");
+        let ended = place.call(Request::Terminate { target: next.id }).await;
+        assert_eq!(session(ended).state, SessionState::Exited);
+    }
+}
+
+/// When the tool ended before it was asked which one is open, an old conversation that was
+/// written to meanwhile may be this terminal's: the person chooses.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_conversation_that_was_written_to_since_is_not_passed_over() {
+    let place = Place::new();
+    let yesterday = place.start("api", &[]).await;
+    let old = args(&place, &yesterday.id).await[1].clone();
+    let mut view = place.attach(&yesterday.id).await;
+    says(&mut view, "/exit").await;
+    how_it_ended(&mut view).await;
+    let today = place.start("api", &[]).await;
+    let mut view = place.attach(&today.id).await;
+    says(&mut view, "something else").await;
+    sees(&mut view, "LIVE ANSWER: something else").await;
+    says(&mut view, &format!("/resume {old}")).await;
+    says(&mut view, "work").await;
+    sees(&mut view, "LIVE ANSWER: work").await;
+    says(&mut view, "/exit").await;
+    assert_eq!(how_it_ended(&mut view).await, Some(Continues::Choose));
+}
+
+/// A command line may hold what is nobody's business: once no pane can show it, it is in no
+/// file any more. That a conversation's name was used stays known.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_line_is_gone_with_its_pane() {
+    let place = Place::new();
+    let word = "zebra-17";
+    let started = place.start("api", &["--append-system-prompt", word]).await;
+    let given = args(&place, &started.id).await;
+    let mut view = place.attach(&started.id).await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    place.shows(Some(&started.id)).await;
+    says(&mut view, "/exit").await;
+    how_it_ended(&mut view).await;
+    assert!(place.on_disk(word), "its pane can start it again");
+
+    // As a surface does that sends back what it was told: first the new one, then the layout
+    // without the old one.
+    let same: Vec<&str> = given.iter().map(String::as_str).collect();
+    let next = place.start("api", &same).await;
+    let now = args(&place, &next.id).await;
+    assert_eq!(now[..3], given[..3]);
+    assert_ne!(now[3], given[3]);
+    place.shows(Some(&next.id)).await;
+    let ended = place.call(Request::Terminate { target: next.id }).await;
+    assert_eq!(session(ended).state, SessionState::Exited);
+    assert!(!place.on_disk(word));
+
+    let third = place.start("api", &same).await;
+    assert_ne!(args(&place, &third.id).await[3], given[3]);
+}
+
+/// What was started again has its new terminal; the old one is not needed twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_started_again_is_forgotten_in_the_old_terminal() {
+    let place = Place::new();
+    let still_running = Response::Error {
+        code: "still_running".into(),
+    };
+    let started = place.start("api", &[]).await;
+    for going_on in [true, false] {
+        assert_eq!(place.again(&started.id, going_on).await, still_running);
+    }
+    assert_eq!(place.home.sessions_json().len(), 1, "nothing began");
+    place.shows(Some(&started.id)).await;
+    let mut view = place.attach(&started.id).await;
+    says(&mut view, "/exit").await;
+    how_it_ended(&mut view).await;
+    let next = session(place.again(&started.id, false).await);
+    assert_ne!(next.id, started.id);
+    place.restart();
+    let (layout, sessions) = place.open().await;
+    assert!(layout.sessions().is_empty() && sessions.is_empty());
 }

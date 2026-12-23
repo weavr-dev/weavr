@@ -337,26 +337,24 @@ async fn conversations_go_on_with_the_real_claude_code() {
     let (_, args) = place.look("web").await;
     assert_eq!(value(&args, "--resume").as_deref(), Some(web_id.as_str()));
 
-    // 2. After `/clear` it is not certain any more: the tool shows its own list.
+    // 2. After `/clear` the new conversation goes on: the tool said that it has it open.
     place.types("api", "/clear").await;
     place.ready("api").await;
-    let said = place.records(api).len();
+    let said = place.records(api);
     place.types("api", "Reply only OK.").await;
     for _ in 0..60 {
-        if place.records(api).len() > said {
+        if place.records(api).len() > said.len() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     tokio::time::sleep(Duration::from_secs(6)).await;
     place.types("api", "/exit").await;
-    press(&view, "[Continue…]");
-    let list = match place.fake {
-        Some(_) => "Pick a conversation",
-        None => "Resume",
-    };
-    let list = place.shows("api", list).await;
-    println!("--- its own list\n{list}");
+    let mut new = place.records(api);
+    new.retain(|r| !said.contains(r));
+    let new = new[0].file_stem().unwrap().to_string_lossy().into_owned();
+    press(&view, "[Continue]");
+    place.ready("api").await;
     let (_, args) = place.look("api").await;
-    assert_eq!(args.last().map(String::as_str), Some("--resume"));
+    assert_eq!(value(&args, "--resume"), Some(new));
 }

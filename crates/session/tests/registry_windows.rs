@@ -338,9 +338,7 @@ fn a_pane_keeps_what_ended_with_the_service() {
     let (info, _) = after.remembered(&failed).unwrap();
     assert_eq!(info.exit_code, Some(3));
     // The one its owner ended is not known any more; the other can be told apart from them.
-    let started = after.started_in(&work);
-    let ids: Vec<_> = started.iter().map(|(id, ..)| id.clone()).collect();
-    assert_eq!(ids, [failed, stopped, crashed.clone()]);
+    assert!(after.remembered(&ended).is_none());
     // Whoever does not ask for ended ones gets empty panes, as before.
     let (_, emptied) = after.open_workspace(&work, None, false).unwrap();
     assert!(emptied.sessions().is_empty());
@@ -418,4 +416,57 @@ fn ac8_restart_keeps_layout_and_empties_panes() {
     for s in before.list() {
         before.terminate(&s.id).unwrap();
     }
+}
+
+/// Whether `word` is in one of the files of the database, in use or not.
+fn on_disk(dir: &tempfile::TempDir, word: &str) -> bool {
+    let files = std::fs::read_dir(dir.path()).unwrap().flatten();
+    let files = files.filter(|f| f.file_name().to_string_lossy().starts_with("weavr.db"));
+    files
+        .map(|f| std::fs::read(f.path()).unwrap())
+        .any(|bytes| bytes.windows(word.len()).any(|w| w == word.as_bytes()))
+}
+
+/// A command line is kept while the session runs, while a pane of any workspace has it, and
+/// while it ended unseen; then no file of the database holds it.
+#[test]
+fn a_command_line_is_kept_only_while_something_can_show_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    let (shop, web) = (folder("shop-api"), folder("web-shop"));
+    let reg = registry(&dir, "before");
+    let run = |how: &str, word: &str| {
+        let mut spec = cmd_shell();
+        spec.args = ["/d", "/q", how, "rem", word].map(str::to_owned).to_vec();
+        spec.cwd.clone_from(&shop);
+        reg.start(None, spec, size80x24()).unwrap().id
+    };
+    let (closed, elsewhere) = (run("/c", "zebra-17"), run("/c", "otter-29"));
+    let (hidden, runs) = (run("/c", "heron-31"), run("/k", "lemur-43"));
+    let over = |id| reg.find(id).unwrap().state == SessionState::Exited;
+    for id in [&closed, &elsewhere, &hidden] {
+        assert!(wait_until(secs(10), || over(id)));
+    }
+    let save = |folder, id: Option<&SessionId>| {
+        let layout = Layout::new(id.cloned());
+        assert!(reg.save_layout(folder, &layout, None).unwrap());
+    };
+    let kept = || ["zebra-17", "otter-29", "heron-31", "lemur-43"].map(|w| on_disk(&dir, w));
+    save(&web, Some(&elsewhere));
+    save(&shop, Some(&closed));
+    assert_eq!(kept(), [true; 4]);
+    save(&shop, None);
+    assert_eq!(kept(), [false, true, true, true]);
+    assert_eq!(reg.forget_workspace(&web).unwrap(), 0);
+    assert_eq!(kept(), [false, false, true, true]);
+    reg.stop(&runs).unwrap();
+
+    // Nothing shows them after the service was gone.
+    let after = registry(&dir, "after");
+    after.mark_lost_from_previous_instances().unwrap();
+    assert_eq!(kept(), [false; 4]);
 }

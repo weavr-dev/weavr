@@ -7,11 +7,15 @@
 //! - The tool writes each conversation to a record of its own, named by the id, once something
 //!   was said in it. Without a record there is nothing to take up.
 //! - `/clear` and `/resume` inside the tool change the conversation, and nothing on the command
-//!   line tells. But then another record of the same folder was written to after the terminal
-//!   started. When there is none, the conversation is the named one: [`Continues::Yes`].
+//!   line tells. While the tool runs, it says itself which one it has open
+//!   ([`crate::claude_open_since`]); the last one it was seen with is the one to take up.
+//! - It may have changed again after that, or was never seen. Then another record of the same
+//!   folder was written to later than that one, or at all since the terminal started. When there
+//!   is none, the conversation is known: [`Continues::Yes`].
 //! - When there is one, it may as well come from another terminal; which it was cannot be told.
 //!   A wrong conversation is worse than none, so the tool shows its own list:
-//!   [`Continues::Choose`]. Conversations that other terminals of Weavr began are not counted.
+//!   [`Continues::Choose`]. Conversations of Weavr's other terminals are not counted, but only of
+//!   those that ran at some time since: what an older one began may have been taken up here.
 //!
 //! The other tools have no such records that Weavr knows, or no way to name a conversation
 //! beforehand: they start again from the beginning.
@@ -65,7 +69,7 @@ struct Line {
 }
 
 /// `8-4-4-4-12` hexadecimal digits: safe in a path and on a command line.
-fn is_id(text: &str) -> bool {
+pub(crate) fn is_id(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     let lengths: Vec<usize> = parts.iter().map(|p| p.len()).collect();
     lengths == [8, 4, 4, 4, 12] && parts.concat().bytes().all(|b| b.is_ascii_hexdigit())
@@ -165,14 +169,25 @@ pub fn afresh(program: Option<&str>, args: &[String], random: &str) -> Vec<Strin
 }
 
 /// The arguments that take up the conversation, or have the tool ask which one; `None` when
-/// there is nothing to take up.
-pub fn continuing(program: Option<&str>, args: &[String], how: Continues) -> Option<Vec<String>> {
+/// there is nothing to take up. `last` is the one the tool was last seen with.
+pub fn continuing(
+    program: Option<&str>,
+    args: &[String],
+    last: Option<&str>,
+    how: Continues,
+) -> Option<Vec<String>> {
     let line = read(program, args)?;
-    match (how, line.id.clone()) {
+    match (how, conversation(&line, last)) {
         (Continues::Yes, Some(id)) => Some(with(args, line, &["--resume", &id])),
         (Continues::Choose, _) => Some(with(args, line, &["--resume"])),
         _ => None,
     }
+}
+
+/// The one the tool was last seen with, or else the one on its command line.
+fn conversation(line: &Line, last: Option<&str>) -> Option<String> {
+    let last = last.filter(|id| is_id(id)).map(str::to_owned);
+    last.or_else(|| line.id.clone())
 }
 
 /// The conversation that a command line names.
@@ -195,16 +210,24 @@ fn records(folder: &Path) -> Vec<(String, SystemTime)> {
     entries.filter_map(|entry| record(entry.path())).collect()
 }
 
-/// Whether the conversation of a tool that ran in `folder` since `started_at_ms` can go on.
-/// `others` are the conversations that other terminals name, `open` those of them that run now.
-/// `None` when it is no tool.
+/// What is known about the conversations of a terminal, and of those beside it.
+#[derive(Debug, Clone, Copy)]
+pub struct Known<'a> {
+    pub started_at_ms: i64,
+    /// The one the tool was last seen with.
+    pub last: Option<&'a str>,
+    /// Those of other terminals that ran at some time since this one started.
+    pub others: &'a [String],
+    /// Those that are open in another terminal now.
+    pub open: &'a [String],
+}
+
+/// Whether the conversation of a tool that ran in `folder` can go on. `None` when it is no tool.
 pub fn continues(
     home: &Path,
     folder: &Path,
     (program, args): (Option<&str>, &[String]),
-    started_at_ms: i64,
-    others: &[String],
-    open: &[String],
+    known: Known<'_>,
 ) -> Option<Continues> {
     tool_in(program, args)?;
     let Some(line) = read(program, args) else {
@@ -218,22 +241,29 @@ pub fn continues(
         let mut folders = folders.map(|f| f.path());
         folders.find(|f| f.join(&name).is_file())
     };
-    let found = line.id.as_ref().and_then(holds);
+    let id = conversation(&line, known.last);
+    let found = id.as_ref().and_then(holds);
     let usual = crate::conversation::folder_name(folder);
     let records = records(&found.clone().unwrap_or_else(|| projects.join(usual)));
     let started = SystemTime::UNIX_EPOCH
-        + Duration::from_millis(u64::try_from(started_at_ms).unwrap_or_default());
-    let another = records.iter().any(|(id, modified)| {
-        *modified >= started && line.id.as_ref() != Some(id) && !others.contains(id)
+        + Duration::from_millis(u64::try_from(known.started_at_ms).unwrap_or_default());
+    let own = records
+        .iter()
+        .find(|(record, _)| Some(record) == id.as_ref());
+    // What was written before the conversation that it was seen with is no news.
+    let seen = known.last.and(own).map(|(_, modified)| *modified);
+    let another = records.iter().any(|(record, modified)| {
+        *modified >= started
+            && seen.is_none_or(|seen| *modified > seen)
+            && Some(record) != id.as_ref()
+            && !known.others.contains(record)
     });
-    let open = line.id.as_ref().is_some_and(|id| open.contains(id));
+    let open = id.as_ref().is_some_and(|id| known.open.contains(id));
     Some(match (found.is_some(), another || open) {
         (true, false) => Continues::Yes,
         (true, true) | (false, true) => Continues::Choose,
         // It was asked to go on with one that is not known here.
-        (false, false) if line.named && line.id.is_none() && !records.is_empty() => {
-            Continues::Choose
-        }
+        (false, false) if line.named && id.is_none() && !records.is_empty() => Continues::Choose,
         (false, false) => Continues::No,
     })
 }
@@ -261,7 +291,7 @@ mod tests {
     }
 
     fn goes_on(line: &str, how: Continues) -> Option<String> {
-        continuing(Some("claude"), &words(line), how).map(|args| args.join(" "))
+        continuing(Some("claude"), &words(line), None, how).map(|args| args.join(" "))
     }
 
     #[test]
@@ -346,12 +376,28 @@ mod tests {
         }
 
         fn say(&self, line: &str, others: &[&str], open: &[&str]) -> Option<Continues> {
+            self.say_seen(line, None, others, open)
+        }
+
+        fn say_seen(
+            &self,
+            line: &str,
+            last: Option<&str>,
+            others: &[&str],
+            open: &[&str],
+        ) -> Option<Continues> {
             let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
             let args = words(line);
             let started = (Some("claude"), args.as_slice());
             let folder = Path::new(FOLDER);
             let (others, open) = (owned(others), owned(open));
-            continues(self.home.path(), folder, started, NOW, &others, &open)
+            let known = Known {
+                started_at_ms: NOW,
+                last,
+                others: &others,
+                open: &open,
+            };
+            continues(self.home.path(), folder, started, known)
         }
     }
 
@@ -374,6 +420,44 @@ mod tests {
         assert_eq!(records.say(&line, &[TWO], &[]), Some(Continues::Yes));
     }
 
+    /// What the tool said it has open counts more than its command line, until something else
+    /// was written later.
+    #[test]
+    fn the_conversation_it_was_seen_with_goes_on() {
+        let records = Records::new();
+        let line = format!("--model opus --session-id {ONE}");
+        let seen =
+            |others: &[&str], open: &[&str]| records.say_seen(&line, Some(TWO), others, open);
+        assert_eq!(seen(&[], &[]), Some(Continues::No));
+        // Nothing was said in the first one, and the other is older than the terminal.
+        records.has(TWO, -60);
+        assert_eq!(seen(&[], &[]), Some(Continues::Yes));
+        records.has(ONE, 60);
+        records.has(TWO, 90);
+        assert_eq!(seen(&[], &[]), Some(Continues::Yes));
+        assert_eq!(seen(&[], &[TWO]), Some(Continues::Choose));
+        assert_eq!(seen(&[], &[ONE]), Some(Continues::Yes));
+        // It went back after it was seen.
+        records.has(ONE, 120);
+        assert_eq!(seen(&[], &[]), Some(Continues::Choose));
+        assert_eq!(seen(&[ONE], &[]), Some(Continues::Yes));
+        // Cleared, and nothing said since: what was there before is the person's to choose.
+        let empty = "11111111-2222-4333-8444-777777777777";
+        let cleared = records.say_seen(&line, Some(empty), &[], &[]);
+        assert_eq!(cleared, Some(Continues::Choose));
+
+        let args = |last, how| {
+            let args = continuing(Some("claude"), &words(&line), last, how);
+            args.map(|args| args.join(" "))
+        };
+        let there = Some(format!("--model opus --resume {TWO}"));
+        assert_eq!(args(Some(TWO), Continues::Yes), there);
+        let first = Some(format!("--model opus --resume {ONE}"));
+        assert_eq!(args(Some("no id"), Continues::Yes), first);
+        let list = Some("--model opus --resume".to_owned());
+        assert_eq!(args(Some(TWO), Continues::Choose), list);
+    }
+
     #[test]
     fn without_a_known_conversation_the_tool_asks_or_begins_anew() {
         let records = Records::new();
@@ -394,24 +478,23 @@ mod tests {
 
     #[test]
     fn a_record_in_a_folder_of_another_name_is_found() {
+        let known = Known {
+            started_at_ms: NOW,
+            last: None,
+            others: &[],
+            open: &[],
+        };
         let records = Records::new();
         records.has(ONE, 60);
         let args = words(&format!("--session-id {ONE}"));
         let long = Path::new("/another/spelling");
         let started = (Some("claude"), args.as_slice());
-        let said = continues(records.home.path(), long, started, NOW, &[], &[]);
+        let said = continues(records.home.path(), long, started, known);
         assert_eq!(said, Some(Continues::Yes));
         let shell = (Some("cmd.exe"), args.as_slice());
-        let said = continues(records.home.path(), long, shell, NOW, &[], &[]);
+        let said = continues(records.home.path(), long, shell, known);
         assert_eq!(said, None);
-        let codex = continues(
-            records.home.path(),
-            long,
-            (Some("codex"), &[]),
-            NOW,
-            &[],
-            &[],
-        );
+        let codex = continues(records.home.path(), long, (Some("codex"), &[]), known);
         assert_eq!(codex, Some(Continues::No));
     }
 }

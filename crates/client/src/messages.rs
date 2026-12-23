@@ -114,7 +114,8 @@ pub enum Request {
         ended: bool,
     },
     /// Starts what ran in a session that ended once more, in a session of its own with the same
-    /// name and folder. [`Response::Session`], or the code `nothing_to_continue`.
+    /// name and folder. [`Response::Session`], or the code `nothing_to_continue`, or
+    /// `still_running` when it has not ended.
     StartAgain {
         session: String,
         /// An AI tool takes up its conversation, as [`SessionView::continues`] says it can;

@@ -3,7 +3,7 @@
 //! like an interactive agent, with an input row that takes a typed or pasted prompt and answers
 //! it on its screen and, as Claude Code, in its record; with them it prints that provider's JSON answer. No model runs.
 //! As Claude Code it takes `--session-id <id>` and `--resume [id]`, tells which conversation it
-//! has open, begins another on `/clear` and ends on `/exit`.
+//! has open, begins another on `/clear`, goes to one on `/resume <id>` and ends on `/exit`.
 
 use std::io::Write;
 
@@ -312,6 +312,12 @@ mod agent {
             let _ = std::fs::write(folder.join(format!("{pid}.json")), open.to_string());
         }
 
+        fn go_to(&mut self, id: &str) {
+            let file = self.record.take();
+            self.record = file.map(|f| f.with_file_name(format!("{id}.jsonl")));
+            self.tell_open();
+        }
+
         fn log(&self, record: &serde_json::Value) {
             let Some(path) = &self.record else { return };
             let file = std::fs::OpenOptions::new()
@@ -375,11 +381,13 @@ mod agent {
                                         &name[16..20],
                                         &name[20..]
                                     );
-                                    let file = self.record.take();
-                                    self.record =
-                                        file.map(|f| f.with_file_name(format!("{id}.jsonl")));
+                                    self.go_to(&id);
                                     self.shown.clear();
-                                    self.tell_open();
+                                }
+                                other if other.starts_with("/resume ") => {
+                                    let id = other.trim_start_matches("/resume ").to_owned();
+                                    self.go_to(&id);
+                                    self.shown = format!("Resumed {id}\n\n");
                                 }
                                 _ => self.answer(&prompt),
                             }

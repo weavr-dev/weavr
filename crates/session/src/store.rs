@@ -1,5 +1,8 @@
 //! Session records in SQLite: what ran, how it ended, and what a crash left behind (§3.1 item 4).
 
+mod started;
+pub(crate) use started::Had;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -84,6 +87,8 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Store, StoreError> {
+        // What is taken out of the file is overwritten in it.
+        conn.execute_batch("PRAGMA secure_delete = ON;")?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(StoreError::Corrupt(format!("schema version {version}")));
@@ -126,6 +131,7 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        started::prepare(&conn)?;
         Ok(Store {
             conn: Mutex::new(conn),
         })
@@ -163,44 +169,6 @@ impl Store {
                 instance,
                 info.description.as_ref().map(Description::as_str)
             ],
-        )?;
-        Ok(())
-    }
-
-    /// A session and what was started in it, as `insert` was told.
-    pub fn started(&self, id: &SessionId) -> Result<Option<(SessionInfo, String)>, StoreError> {
-        let conn = self.conn();
-        let mut query = conn.prepare(&format!(
-            "SELECT {COLUMNS}, command FROM sessions WHERE id = ?1"
-        ))?;
-        let mut rows = query.query([id.as_str()])?;
-        let Some(row) = rows.next()? else {
-            return Ok(None);
-        };
-        Ok(Some((row_to_info(row)??, row.get(8)?)))
-    }
-
-    /// What was started in the last `most` sessions, the newest first, with their folders.
-    pub fn commands(&self, most: u32) -> Result<Vec<(SessionId, PathBuf, String)>, StoreError> {
-        let conn = self.conn();
-        let mut query = conn
-            .prepare("SELECT id, workspace, command FROM sessions ORDER BY rowid DESC LIMIT ?1")?;
-        let mut rows = query.query([most])?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next()? {
-            let (id, folder): (String, String) = (row.get(0)?, row.get(1)?);
-            if let Ok(id) = SessionId::parse(&id) {
-                out.push((id, PathBuf::from(folder), row.get(2)?));
-            }
-        }
-        Ok(out)
-    }
-
-    /// Forgets what was started in a session.
-    pub fn forget_command(&self, id: &SessionId) -> Result<(), StoreError> {
-        self.conn().execute(
-            "UPDATE sessions SET command = '' WHERE id = ?1",
-            params![id.as_str()],
         )?;
         Ok(())
     }
@@ -524,6 +492,55 @@ mod tests {
         assert_eq!(store.schema_version().unwrap(), 3);
         assert_eq!(store.load_instance("i").unwrap(), vec![s]);
         assert_eq!(store.list_workspaces().unwrap().len(), 1);
+    }
+
+    /// Earlier versions kept command lines in words that cannot be told apart, and left the
+    /// bytes of forgotten ones in the file.
+    #[test]
+    fn command_lines_of_earlier_versions_leave_the_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("weavr.db");
+        let kept = r#"["claude","--append-system-prompt","lemur-43"]"#;
+        {
+            let store = Store::open(&path).unwrap();
+            let conn = store.conn();
+            conn.execute_batch(
+                "PRAGMA secure_delete = OFF; PRAGMA application_id = 0;
+                 DROP TABLE IF EXISTS conversations;",
+            )
+            .unwrap();
+            drop(conn);
+            let command = |hex, text: &str| {
+                let session = info(hex, "api", "C:/w");
+                store.insert(&session, text, "i").unwrap();
+                session.id
+            };
+            command('a', "claude --append-system-prompt zebra-17");
+            // Long enough that what is written over it does not reach its beginning.
+            let long = format!(r#"["claude","otter-29","{}"]"#, "x".repeat(300));
+            let forgotten = command('b', &long);
+            command('c', kept);
+            let conn = store.conn();
+            let empty = "UPDATE sessions SET command = '' WHERE id = ?1";
+            conn.execute(empty, [forgotten.as_str()]).unwrap();
+        }
+        let holds = |word: &str| {
+            let bytes = std::fs::read(&path).unwrap();
+            bytes.windows(word.len()).any(|w| w == word.as_bytes())
+        };
+        assert!(holds("zebra-17") && holds("otter-29"));
+        let store = Store::open(&path).unwrap();
+        assert!(!holds("zebra-17"), "in words");
+        assert!(!holds("otter-29"), "forgotten, but still in the file");
+        assert_eq!(store.load_instance("i").unwrap().len(), 3);
+        let id = info('c', "api", "C:/w").id;
+        assert_eq!(store.started(&id).unwrap().unwrap().1, kept);
+        // No second file that would keep old pages while the service runs.
+        let conn = store.conn();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete");
     }
 
     #[test]

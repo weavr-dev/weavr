@@ -1,0 +1,163 @@
+//! What was started in the sessions that ended, for as long as a terminal can show them, and the
+//! conversations that AI tools had in them.
+
+use std::path::{Path, PathBuf};
+
+use super::{SessionError, SessionRegistry, lock};
+use crate::store::Had;
+use crate::{CommandSpec, SessionId, SessionInfo, SessionState, StoreError, workspace_key};
+
+/// So many sessions are looked through for the conversations of a folder.
+const MOST_SESSIONS: u32 = 1000;
+
+/// What is known about the conversations in the folder of a session.
+#[derive(Debug, Default)]
+pub struct Conversations {
+    /// The one its tool was last seen with.
+    pub last: Option<String>,
+    /// Those of the other sessions that ran at some time since this one started.
+    pub others: Vec<String>,
+    /// Those that are open in another session now.
+    pub open: Vec<String>,
+}
+
+/// What was started, as it is written down: the program and its arguments as a JSON list, with
+/// `null` for the default shell.
+pub(super) fn command_text(spec: &CommandSpec) -> String {
+    let args = spec.args.iter().map(|arg| Some(arg.as_str()));
+    let words: Vec<Option<&str>> = std::iter::once(spec.program.as_deref())
+        .chain(args)
+        .collect();
+    serde_json::to_string(&words).unwrap_or_default()
+}
+
+/// The other way around; `None` when it was forgotten.
+fn read_command(text: &str, cwd: PathBuf) -> Option<CommandSpec> {
+    let mut words = serde_json::from_str::<Vec<Option<String>>>(text)
+        .ok()?
+        .into_iter();
+    Some(CommandSpec {
+        program: words.next()?,
+        args: words.collect::<Option<_>>()?,
+        cwd,
+    })
+}
+
+/// The one its tool was last seen with.
+fn last_seen(had: &Had) -> Option<&String> {
+    let last = had.names.last().filter(|(_, seen)| seen.is_some());
+    last.map(|(name, _)| name)
+}
+
+impl SessionRegistry {
+    /// A session that ended, in this instance or an earlier one, and what was started in it;
+    /// not one that its owner ended, or that no terminal can show any more.
+    pub fn remembered(&self, id: &SessionId) -> Option<(SessionInfo, CommandSpec)> {
+        let (info, command) = self.inner.store.started(id).ok()??;
+        // A session of this instance is known better here: what it was called, how it ended.
+        let info = self.find(id).unwrap_or(info);
+        let spec = read_command(&command, info.workspace.clone())?;
+        let ended = info.state != SessionState::Running;
+        ended.then_some((info, spec))
+    }
+
+    /// Forgets what was started in a session: nobody starts it again.
+    pub fn forget(&self, id: &SessionId) -> Result<(), SessionError> {
+        if let Some((_, command)) = self.inner.store.started(id)? {
+            let name = self.name_in(&command);
+            self.inner.store.forget_commands(&[(id.clone(), name)])?;
+        }
+        Ok(())
+    }
+
+    /// The same for all that ended and that no terminal can show any more: no layout has them,
+    /// and they did not end unseen just now.
+    pub(super) fn forget_unseen(&self) -> Result<(), StoreError> {
+        let store = &self.inner.store;
+        let mut ended = store.ended_commands()?;
+        let unplaced = self.unplaced();
+        ended.retain(|(id, _)| !unplaced.contains(id));
+        if ended.is_empty() {
+            return Ok(());
+        }
+        let layouts = store.layouts()?;
+        ended.retain(|(id, _)| !layouts.iter().any(|l| l.has(id)));
+        if ended.is_empty() {
+            return Ok(());
+        }
+        let named = ended.into_iter().map(|(id, command)| {
+            let name = self.name_in(&command);
+            (id, name)
+        });
+        store.forget_commands(&named.collect::<Vec<_>>())
+    }
+
+    /// The conversation that a command line names.
+    fn name_in(&self, command: &str) -> Option<String> {
+        (self.named)(&read_command(command, PathBuf::new())?)
+    }
+
+    /// The sessions of the folder of `path`, the newest first.
+    fn had_in(&self, path: &Path) -> Vec<Had> {
+        let key = workspace_key(path);
+        let mut had = self.inner.store.had(MOST_SESSIONS).unwrap_or_default();
+        had.retain(|h| workspace_key(&h.folder) == key);
+        had
+    }
+
+    fn names(&self, had: &Had) -> Vec<String> {
+        let seen = had.names.iter().map(|(name, _)| name.clone());
+        seen.chain(self.name_in(&had.command)).collect()
+    }
+
+    /// The names of the conversations that sessions had in the folder of `path`.
+    pub fn used_names(&self, path: &Path) -> Vec<String> {
+        let had = self.had_in(path);
+        had.iter().flat_map(|h| self.names(h)).collect()
+    }
+
+    /// The conversations around a session of the folder of `path`.
+    pub fn conversations(&self, id: &SessionId, path: &Path) -> Conversations {
+        let had = self.had_in(path);
+        let Some(own) = had.iter().find(|h| h.id == *id) else {
+            return Conversations::default();
+        };
+        let mut found = Conversations {
+            last: last_seen(own).cloned(),
+            ..Conversations::default()
+        };
+        for other in had.iter().filter(|h| h.id != *id) {
+            let runs = self.process(&other.id).is_some();
+            // One that was lost has no end: it ran until its service was gone.
+            let since = match other.ended_at_ms {
+                Some(ended) => ended >= own.started_at_ms,
+                None => other.instance == own.instance || other.started_at_ms >= own.started_at_ms,
+            };
+            if runs {
+                let now = last_seen(other).cloned();
+                found
+                    .open
+                    .extend(now.or_else(|| self.name_in(&other.command)));
+            }
+            if runs || since {
+                found.others.extend(self.names(other));
+            }
+        }
+        found
+    }
+
+    /// Notes which conversation the tool in a running session has open now.
+    pub fn saw_open(&self, id: &SessionId, name: &str) {
+        let mut sessions = lock(&self.inner.sessions);
+        let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) else {
+            return;
+        };
+        if entry.info.state != SessionState::Running || entry.open.as_deref() == Some(name) {
+            return;
+        }
+        let now = self.inner.clock.now_ms();
+        if self.inner.store.saw_open(id, name, now).is_ok() {
+            entry.open = Some(name.to_owned());
+        }
+    }
+}
