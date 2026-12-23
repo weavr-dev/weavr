@@ -89,17 +89,22 @@ fn as_json(view: &UpdateView) -> serde_json::Value {
         "available": view.available,
         "checked_at": checked,
         "problem": view.problem,
+        "app": view.app,
     })
 }
 
 fn said(m: &Messages, ask: Ask, view: &UpdateView) -> String {
     let with = |key: &str, build: &str| m.fmt(key, &[("build", build)]);
-    match (ask, &view.available, &view.installed) {
+    let ours = match (ask, &view.available, &view.installed) {
         (Ask::Automatic(true), ..) => m.get("update.on"),
         (Ask::Automatic(false), ..) => m.get("update.off"),
         (_, Some(build), _) => with("update.available", build),
         (_, None, Some(build)) => with("update.installed", build),
         (_, None, None) => with("update.current", &view.running),
+    };
+    match &view.app {
+        Some(build) => format!("{ours}\n{}", with("update.app", build)),
+        None => ours,
     }
 }
 
@@ -147,6 +152,12 @@ mod tests {
             &view(Some("0.1.0+ccccccc"), Some("0.1.0+bbbbbbb")),
         );
         assert!(look.contains("0.1.0+ccccccc") && look.contains("weavr update"));
+        let mut app = view(None, None);
+        app.app = Some("0.1.0+ddddddd".into());
+        let both = said(&m, Ask::Now, &app);
+        assert!(
+            both.contains("0.1.0+aaaaaaa") && both.contains("app") && both.contains("+ddddddd")
+        );
         let same = said(&m, Ask::Look, &view(None, None));
         assert!(same.contains("up to date (0.1.0+aaaaaaa)"), "{same}");
     }

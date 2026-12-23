@@ -611,6 +611,7 @@
   "tui.menu.go_there": "Oraya git",
   "update.looking": "Daha yeni bir Weavr aranıyor…",
   "update.current": "Weavr güncel ({build}).",
+  "update.app": "Masaüstü uygulaması {build} kuruldu. Açık olan, yeniden açmayı kendisi önerir.",
   "update.available": "Daha yeni bir Weavr var: {build}. Kurmak için: `weavr update`.",
   "update.installed": "Weavr {build} kuruldu. Şu an çalışanlar eldeki sürümle sürer. `weavr` komutunu yeniden açtığında yerel servisi yeni sürümle başlatmayı önerir.",
   "update.on": "Weavr'ın yeni sürümleri artık kendiliğinden kurulur. Hiçbir terminali kapatmaz.",

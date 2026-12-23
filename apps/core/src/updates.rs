@@ -60,32 +60,31 @@ impl Updates {
     }
 
     /// The app cannot do it itself: it is often closed. What goes wrong here is no reason to
-    /// say that Weavr is not current.
-    async fn renew_app(&self) {
-        let Ok(ours) = self.place() else { return };
-        let Some(installed) = weavr_update::build_of(&ours.folder, APP.1).await else {
-            return;
-        };
+    /// say that Weavr is not current. Returns the build it installed.
+    async fn renew_app(&self) -> Option<String> {
+        let ours = self.place().ok()?;
+        let installed = weavr_update::build_of(&ours.folder, APP.1).await?;
         let app = Place {
             build: installed,
             built_at: None,
             folder: ours.folder.clone(),
             programs: vec![APP.1.to_owned()],
         };
-        if app.updates_itself().is_err() {
-            return;
-        }
+        app.updates_itself().ok()?;
         let done = match Source::from_env() {
             Ok(source) => weavr_update::update(&source.part(APP.0), &self.app, &app).await,
             Err(e) => Err(e),
         };
         match done {
             Ok(Outcome::Updated(release)) => {
-                tracing::info!(build = %build(&release), "a new version of the app is installed");
+                let new = build(&release);
+                tracing::info!(build = %new, "a new version of the app is installed");
+                return Some(new);
             }
             Ok(Outcome::UpToDate) => {}
             Err(e) => tracing::warn!(code = e.code(), "no update of the app"),
         }
+        None
     }
 
     async fn try_now(&self) {
@@ -123,8 +122,9 @@ impl Updates {
 
     pub(crate) async fn now(&self) -> Response {
         let done = self.install().await;
-        self.renew_app().await;
+        let app = self.renew_app().await;
         let mut view = self.view();
+        view.app = app;
         // Also what is not written down: that this copy never updates itself.
         view.problem = done.err().map(|e| e.code().to_owned());
         Response::Update(Box::new(view))
@@ -152,6 +152,7 @@ impl Updates {
             available: None,
             checked_at_ms: state.checked_at_ms,
             problem: state.problem,
+            app: None,
         }
     }
 }

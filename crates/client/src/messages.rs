@@ -612,6 +612,9 @@ pub struct UpdateView {
     pub checked_at_ms: i64,
     /// Why the last look or installation came to nothing: a code.
     pub problem: Option<String>,
+    /// The build of the desktop app that this request installed.
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 /// Remote access as this computer's surfaces show it.

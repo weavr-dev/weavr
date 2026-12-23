@@ -611,6 +611,7 @@
   "tui.menu.go_there": "Go there",
   "update.looking": "Looking for a newer Weavr…",
   "update.current": "Weavr is up to date ({build}).",
+  "update.app": "The desktop app {build} is installed. One that is open offers to reopen.",
   "update.available": "There is a newer Weavr: {build}. `weavr update` installs it.",
   "update.installed": "Weavr {build} is installed. What runs now goes on with the version it has. When you open `weavr` again, it offers to restart the local service with the new one.",
   "update.on": "New versions of Weavr come by themselves now. They never end a terminal.",
