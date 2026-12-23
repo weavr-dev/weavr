@@ -11,8 +11,10 @@ use crate::connection::{ConnectError, Connection, connect};
 use crate::messages::UpdateView;
 use crate::paths::StatePaths;
 
-/// How long a command waits for a freshly started service.
-const START_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a command waits for a freshly started service; one that fails ends the wait at once.
+/// Windows checks a program it has not seen before, as after an update, and on a computer that
+/// is busy building something this takes many times longer than the 1.5 s it takes at rest.
+const START_TIMEOUT: Duration = Duration::from_secs(45);
 const RETRY_EVERY: Duration = Duration::from_millis(50);
 
 /// Connects to the local service; if none runs, starts one in the background, without a window,
