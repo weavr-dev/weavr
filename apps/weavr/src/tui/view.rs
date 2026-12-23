@@ -4,7 +4,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span, Text};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use weavr_types::{SessionId, pane_rects};
 
@@ -14,34 +14,6 @@ use super::pane_widget::draw_screen;
 use super::theme::{Colours, Theme};
 use super::watch::Mark;
 use crate::messages::Messages;
-
-/// Widest the shortcut list gets, border included.
-const HELP_WIDTH: u16 = 64;
-
-const HELP_KEYS: [&str; 22] = [
-    "tui.help.detach",
-    "tui.help.split_side",
-    "tui.help.focus",
-    "tui.help.grow",
-    "tui.help.new_tab",
-    "tui.help.switch_tab",
-    "tui.help.close",
-    "tui.help.workspaces",
-    "tui.help.agents",
-    "tui.help.menu",
-    "tui.help.team",
-    "tui.help.question",
-    "tui.help.cut",
-    "tui.help.prefix",
-    "",
-    "tui.help.mouse_click",
-    "tui.help.mouse_buttons",
-    "tui.help.mouse_drag",
-    "tui.help.mouse_double",
-    "tui.help.mouse_right",
-    "tui.help.mouse_wheel",
-    "tui.help.close_help",
-];
 
 pub fn render(app: &App, frame: &mut Frame<'_>) {
     let messages = &app.texts;
@@ -71,8 +43,9 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     render_card(app, frame, area);
     app.render_note(frame, area, &app.theme);
     if app.help {
-        render_help(frame, windows, messages, &app.theme);
+        app.render_help(frame, windows);
     }
+    app.render_sheet(frame, area);
     if let Some(overlay) = &app.overlay {
         overlay.render(frame, windows, &app.theme);
     }
@@ -304,39 +277,6 @@ fn highlight(selection: &super::app::Selection, inner: Rect, frame: &mut Frame<'
     }
 }
 
-fn render_help(frame: &mut Frame<'_>, area: Rect, messages: &Messages, theme: &Theme) {
-    let lines: Vec<Line<'_>> = HELP_KEYS
-        .iter()
-        .map(|key| {
-            Line::from(if key.is_empty() {
-                String::new()
-            } else {
-                messages.get(key)
-            })
-        })
-        .collect();
-    let width = area.width.saturating_sub(4).min(HELP_WIDTH);
-    let height = area
-        .height
-        .min(u16::try_from(lines.len()).unwrap_or(u16::MAX) + 2);
-    let rect = Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
-        width,
-        height,
-    };
-    frame.render_widget(Clear, rect);
-    frame.render_widget(
-        Paragraph::new(Text::from(lines)).block(
-            Block::bordered()
-                .title(format!(" {} ", messages.get("tui.help_title")))
-                .border_style(theme.focus())
-                .style(theme.raised()),
-        ),
-        rect,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -518,29 +458,10 @@ mod tests {
             vec!["api".into(), "web".into()],
         );
         assert!(
-            screen_text(&app).contains("Lost sessions: api, web"),
+            screen_text(&app).contains("Lost terminals: api, web"),
             "{}",
             screen_text(&app)
         );
-    }
-
-    #[test]
-    fn help_overlay_lists_all_shortcuts() {
-        let mut app = one_session_app();
-        app.help = true;
-        let text = screen_text(&app);
-        for key in [
-            "Ctrl+B d",
-            "Ctrl+B %",
-            "/ \"   split",
-            "Ctrl+B c",
-            "Ctrl+B x",
-            "/ X   close",
-            "Ctrl+B w",
-            "Ctrl+B m",
-        ] {
-            assert!(text.contains(key), "missing {key}:\n{text}");
-        }
     }
 
     #[test]
@@ -834,21 +755,6 @@ mod tests {
     }
 
     #[test]
-    fn help_lists_the_mouse_too() {
-        let mut app = one_session_app();
-        app.help = true;
-        let text = screen_text(&app);
-        for line in [
-            "Drag a border",
-            "Double click",
-            "Right click opens a menu",
-            "Shift+drag",
-        ] {
-            assert!(text.contains(line), "missing {line}:\n{text}");
-        }
-    }
-
-    #[test]
     fn status_bar_says_when_ctrl_b_waits_for_a_command() {
         let mut app = one_session_app();
         app.on_keys(b"\x02", WHOLE);
@@ -902,20 +808,5 @@ mod tests {
             sidebar[2], "  · api             -",
             "no tab shows it: {text}"
         );
-    }
-
-    #[test]
-    fn every_help_line_fits_the_shortcut_box_in_both_languages() {
-        for lang in ["en", "tr"] {
-            let messages = Messages::for_language(lang);
-            for key in HELP_KEYS.iter().filter(|k| !k.is_empty()) {
-                let text = messages.get(key);
-                let width = Line::from(text.as_str()).width();
-                assert!(
-                    width <= usize::from(HELP_WIDTH - 2),
-                    "{lang} {key} is {width} wide: {text}"
-                );
-            }
-        }
     }
 }

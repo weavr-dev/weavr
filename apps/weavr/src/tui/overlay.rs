@@ -12,7 +12,7 @@ use weavr_types::{PaneId, SessionId};
 
 use super::field::{Field, in_sight};
 use super::folders::{Completion, Picker};
-use super::hits::{contains, width};
+use super::hits::{clip, contains, width};
 use super::keys::TuiCommand;
 use super::launch::{Launcher, What, Where};
 use super::palette::Palette;
@@ -210,6 +210,10 @@ pub struct Item {
     pub action: Action,
     /// The current choice, for example the open workspace.
     pub marked: bool,
+    /// The key that does the same, on the right.
+    pub aside: String,
+    /// A line above it sets it apart.
+    pub rule: bool,
 }
 
 impl Item {
@@ -218,7 +222,17 @@ impl Item {
             label,
             action,
             marked: false,
+            aside: String::new(),
+            rule: false,
         }
+    }
+
+    pub fn marked(self, marked: bool) -> Item {
+        Item { marked, ..self }
+    }
+
+    pub fn apart(self) -> Item {
+        Item { rule: true, ..self }
     }
 }
 
@@ -289,6 +303,8 @@ pub struct PanelRects {
     pub lines: Vec<(Rect, String)>,
     /// Visible items by index.
     pub items: Vec<(Rect, usize)>,
+    /// The lines between groups of items.
+    pub rules: Vec<Rect>,
     /// Rows of text shown at once, and how far they can scroll.
     page: usize,
     furthest: usize,
@@ -369,7 +385,10 @@ impl Panel {
         let widest = self
             .items
             .iter()
-            .map(|i| width(&i.label) + 3)
+            .map(|i| {
+                let aside = width(&i.aside);
+                width(&i.label) + 3 + if aside > 0 { aside + 2 } else { 0 }
+            })
             .chain([width(&self.title) + 2])
             .max()
             .unwrap_or(0);
@@ -390,7 +409,16 @@ impl Panel {
             lines.push(String::new());
         }
         let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
-        let height = count(lines.len() + self.items.len()).saturating_add(2);
+        // An item by its index, or a line.
+        let mut listed: Vec<Option<usize>> = Vec::new();
+        for (index, item) in self.items.iter().enumerate() {
+            listed.extend((item.rule && index > 0).then_some(None));
+            listed.push(Some(index));
+        }
+        if lines.len() + listed.len() + 2 > usize::from(area.height) {
+            listed.retain(Option::is_some);
+        }
+        let height = count(lines.len() + listed.len()).saturating_add(2);
         let outer = match self.at {
             None => centred(area, outer_width, height),
             Some((col, row)) => {
@@ -405,7 +433,7 @@ impl Panel {
         };
         let rows = usize::from(outer.height.saturating_sub(2));
         // The choices matter more than the text when the terminal is short.
-        let item_rows = self.items.len().min(rows);
+        let item_rows = listed.len().min(rows);
         let line_rows = lines.len().min(rows - item_rows);
         // Text that does not fit scrolls; its last row says how much more there is.
         let page = if lines.len() > line_rows {
@@ -420,7 +448,10 @@ impl Panel {
             lines = lines.into_iter().skip(scroll).take(page).collect();
             lines.push(more);
         }
-        let first = (self.selected + 1).saturating_sub(item_rows);
+        let chosen = listed.iter().position(|i| *i == Some(self.selected));
+        let first = (chosen.unwrap_or(0) + 1).saturating_sub(item_rows);
+        let shown = listed.iter().skip(first).take(item_rows).enumerate();
+        let shown = shown.map(|(i, item)| (i, *item));
         let row_at = |offset: usize| Rect {
             x: outer.x + 1,
             y: outer.y + 1 + count(offset),
@@ -435,10 +466,12 @@ impl Panel {
                 .enumerate()
                 .map(|(i, l)| (row_at(i), l))
                 .collect(),
-            items: (first..self.items.len())
-                .take(item_rows)
-                .enumerate()
-                .map(|(i, item)| (row_at(line_rows + i), item))
+            rules: (shown.clone())
+                .filter(|(_, item)| item.is_none())
+                .map(|(i, _)| row_at(line_rows + i))
+                .collect(),
+            items: shown
+                .filter_map(|(i, item)| Some((row_at(line_rows + i), item?)))
                 .collect(),
             page,
             furthest,
@@ -682,10 +715,22 @@ impl Overlay {
                 for (rect, line) in rects.lines {
                     frame.render_widget(Paragraph::new(format!(" {line}")), rect);
                 }
+                for rect in rects.rules {
+                    let rule = "─".repeat(usize::from(rect.width));
+                    frame.render_widget(Paragraph::new(rule).style(theme.border()), rect);
+                }
                 for (rect, index) in rects.items {
                     let item = &panel.items[index];
                     let mark = if item.marked { '•' } else { ' ' };
-                    let label = format!("{mark}{}", item.label);
+                    let mut label = format!("{mark}{}", item.label);
+                    if !item.aside.is_empty() {
+                        let aside = width(&item.aside) + 1;
+                        let room = rect.width.saturating_sub(aside + 1);
+                        label = clip(&label, room);
+                        let gap = room.saturating_sub(width(&label));
+                        label += &" ".repeat(usize::from(gap));
+                        label += &item.aside;
+                    }
                     draw_row(frame, rect, &label, index == panel.selected, theme);
                 }
             }

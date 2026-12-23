@@ -10,6 +10,7 @@ pub mod frame;
 pub mod hits;
 pub mod keymap;
 pub mod keys;
+pub mod keysheet;
 pub mod launch;
 pub(crate) mod marker;
 pub mod overlay;
@@ -326,6 +327,7 @@ async fn event_loop(
         if service.apply(app, fitted).await? {
             return Ok(());
         }
+        app.tick(std::time::Instant::now());
         terminal.draw(|frame| view::render(app, frame))?;
         let effects = tokio::select! {
             event = events.recv() => {

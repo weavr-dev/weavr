@@ -16,6 +16,20 @@ pub enum Group {
     Weavr,
 }
 
+impl Group {
+    /// The catalog key of its name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Terminals => "tui.group.terminals",
+            Panes => "tui.group.panes",
+            Tabs => "tui.group.tabs",
+            Go => "tui.group.go",
+            Team => "tui.group.team",
+            Weavr => "tui.group.weavr",
+        }
+    }
+}
+
 /// What must be there for a command to do anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Needs {
@@ -149,6 +163,87 @@ pub const COMMANDS: &[Command] = &[
     command(Do::Question, (b"q", "q"), "question", Team, Question),
     command(Do::Commands, (b" ", "Space"), "commands", Weavr, Nothing),
 ];
+
+/// A row of the key sheet and of the help: one command, or a few that belong together.
+#[derive(Debug, Clone, Copy)]
+pub struct Row {
+    pub group: Group,
+    pub commands: &'static [TuiCommand],
+    /// A key that is no command, but good to know.
+    pub fixed: Option<&'static str>,
+    /// Its text is `tui.sheet.<name>` in the catalogs.
+    pub name: &'static str,
+}
+
+const fn row(group: Group, commands: &'static [TuiCommand], name: &'static str) -> Row {
+    Row {
+        group,
+        commands,
+        fixed: None,
+        name,
+    }
+}
+
+const fn fixed(key: &'static str, name: &'static str) -> Row {
+    Row {
+        group: Weavr,
+        commands: &[],
+        fixed: Some(key),
+        name,
+    }
+}
+
+pub const ROWS: &[Row] = &[
+    row(Terminals, &[Do::NewTab], "new_shell"),
+    row(Terminals, &[Do::NewTerminal], "new_terminal"),
+    row(Terminals, &[Do::RenameTerminal], "rename"),
+    row(Terminals, &[Do::ClosePane], "close_pane"),
+    row(Terminals, &[Do::TerminatePane], "terminate"),
+    row(Panes, &[Do::SplitSideBySide, Do::SplitStacked], "split"),
+    row(
+        Panes,
+        &[
+            Do::Focus(Left),
+            Do::Focus(Up),
+            Do::Focus(Down),
+            Do::Focus(Right),
+        ],
+        "move",
+    ),
+    row(
+        Panes,
+        &[
+            Do::Grow(Left),
+            Do::Grow(Up),
+            Do::Grow(Down),
+            Do::Grow(Right),
+        ],
+        "resize",
+    ),
+    row(Panes, &[Do::Menu], "menu"),
+    row(Tabs, &[Do::NextTab, Do::PreviousTab], "switch"),
+    row(Tabs, &[Do::RenameTab], "rename_tab"),
+    row(Tabs, &[Do::CloseTab], "close_tab"),
+    row(Go, &[Do::Agents], "agents"),
+    row(Go, &[Do::Workspaces], "workspaces"),
+    row(Go, &[Do::NewWorkspace], "new_workspace"),
+    row(Team, &[Do::Question], "question"),
+    row(Team, &[Do::ShareTerminal], "share"),
+    row(Team, &[Do::Team], "team"),
+    row(Team, &[Do::Settings], "settings"),
+    row(Team, &[Do::CutBrowsers], "cut"),
+    row(Weavr, &[Do::Commands], "commands"),
+    row(Weavr, &[Do::Help], "help"),
+    row(Weavr, &[Do::Detach], "leave"),
+    fixed("Ctrl+B", "prefix"),
+    fixed("Esc", "cancel"),
+];
+
+/// What is written on the key of `command`.
+pub fn key_of(command: TuiCommand) -> &'static str {
+    let found = COMMANDS.iter().find(|c| c.id == command);
+    found.map_or("", |c| c.key)
+}
 
 /// The command whose key sends exactly `bytes` after the prefix.
 pub fn command_for(bytes: &[u8]) -> Option<TuiCommand> {

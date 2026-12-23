@@ -568,6 +568,11 @@ mod tests {
         app.overlay = None;
         app.browsers.note = Some((Instant::now(), "y".repeat(400)));
         same(&app, "the note");
+        app.browsers.note = None;
+        app.on_keys(b"\x02", AREA);
+        app.tick(Instant::now() + super::super::keysheet::SHEET_AFTER);
+        assert!(screen(&app).contains("Ctrl+B, sonra"));
+        same(&app, "the key sheet");
     }
 
     /// WR-UI-10: one gesture, whatever is open. Nothing of it reaches a session.

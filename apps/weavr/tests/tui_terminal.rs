@@ -520,7 +520,7 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
     view.write_input(&right_click_at(col + 3, row)).unwrap();
     shows("Take off the list");
     click_text(&view, "Take off the list");
-    shows("Sessions still run in this workspace.");
+    shows("Terminals still run in this workspace.");
     view.write_input(b"\r").unwrap();
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());

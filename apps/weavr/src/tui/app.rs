@@ -16,6 +16,7 @@ use super::browsers::Browsers;
 use super::folders::Completion;
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
+use super::keysheet::{HelpAt, add_keys};
 use super::launch::{What, Where};
 use super::overlay::Page;
 use super::overlay::{self, Action, Input, Item, Outcome, Overlay, Panel, Purpose};
@@ -296,9 +297,13 @@ pub struct App {
     pub elsewhere: Vec<Elsewhere>,
     /// Panes opened for a terminal that has not started yet.
     pub(super) made: Vec<PaneId>,
+    /// Since when the prefix waits for its key, and whether that was long enough for the sheet.
+    pub(super) armed_since: Option<std::time::Instant>,
+    pub(super) sheet: bool,
+    pub(super) help_at: HelpAt,
     /// What the running sessions of this folder are for.
     pub descriptions: HashMap<SessionId, String>,
-    keys: KeyParser,
+    pub(super) keys: KeyParser,
     sizes: HashMap<SessionId, (u16, u16)>,
     /// Sessions whose size a browser has; their screens have that size, not their panes'.
     sized: HashMap<SessionId, (u16, u16)>,
@@ -542,6 +547,9 @@ impl App {
             team_shares: Vec::new(),
             elsewhere: Vec::new(),
             made: Vec::new(),
+            armed_since: None,
+            sheet: false,
+            help_at: HelpAt::default(),
             descriptions: HashMap::new(),
             keys: KeyParser::default(),
             sizes: HashMap::new(),
@@ -804,9 +812,11 @@ impl App {
                 }
             }
         }
-        if !typed.is_empty() {
+        let any = !typed.is_empty();
+        if any {
             effects.extend(self.on_typed(&typed, area));
         }
+        self.note_prefix(now, any);
         effects
     }
 
@@ -828,11 +838,11 @@ impl App {
             return effects;
         }
         let windows = self.window_area(area);
-        if self.help {
-            self.help = false;
-            return Vec::new();
-        }
         let mut effects = Vec::new();
+        if self.help {
+            self.help_input(inputs, area, &mut effects);
+            return effects;
+        }
         for input in inputs.iter().cloned() {
             if self.overlay.is_some() {
                 // The key that opened the command list closes it.
@@ -900,7 +910,7 @@ impl App {
         effects
     }
 
-    fn command(&mut self, command: TuiCommand, area: Rect, effects: &mut Vec<Effect>) {
+    pub(super) fn command(&mut self, command: TuiCommand, area: Rect, effects: &mut Vec<Effect>) {
         let focus = self.focused_pane();
         match command {
             TuiCommand::Detach => effects.push(Effect::Quit),
@@ -971,7 +981,7 @@ impl App {
                     self.act(Action::AskTerminate(id), area, effects);
                 }
             }
-            TuiCommand::Help => self.help = true,
+            TuiCommand::Help => self.open_help(),
             TuiCommand::Team => self.open_page(Page::Team, effects),
             TuiCommand::Settings => self.open_page(Page::Settings, effects),
             TuiCommand::Question => self.read_question(None),
@@ -1020,13 +1030,17 @@ impl App {
             items.push(self.item("tui.menu.rename_session", Action::RenameSession(id.clone())));
             items.push(self.item("tui.menu.describe", Action::DescribeSession(id.clone())));
         }
-        items.push(self.item("tui.menu.close_pane", Action::ClosePane(pane)));
         if let Some(id) = &session {
             items.push(self.share_item(Some(id), &self.workspace));
             items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
-            items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
         items.push(self.item("tui.menu.new_tab", Action::NewTab));
+        let close = Action::ClosePane(pane);
+        items.push(self.item("tui.menu.close_pane", close).apart());
+        if let Some(id) = &session {
+            items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
+        }
+        add_keys(&mut items, self.focused_pane() == Some(pane));
         let title = session.and_then(|id| self.alias_of(&id).map(str::to_owned));
         App::menu(at, title.unwrap_or_default(), items)
     }
@@ -1081,7 +1095,11 @@ impl App {
             items.push(self.share_item(Some(&id), &self.workspace));
             items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
         }
-        items.push(self.item("tui.menu.close_tab", Action::CloseTab(index)));
+        items.push(
+            self.item("tui.menu.close_tab", Action::CloseTab(index))
+                .apart(),
+        );
+        add_keys(&mut items, index == self.layout.active_tab);
         if !self.running_in_tab(index).is_empty() {
             items.push(self.item("tui.menu.terminate_tab", Action::AskTerminateTab(index)));
         }
@@ -1150,6 +1168,7 @@ impl App {
                 Action::OpenWorkspace(path.clone()),
             ));
         }
+        items.push(self.item("tui.menu.new_workspace", Action::NewWorkspace));
         items.push(self.item(
             "tui.menu.rename_workspace",
             Action::RenameWorkspace(path.clone()),
@@ -1158,9 +1177,10 @@ impl App {
         items.extend(self.stop_sharing(self.shares.of_workspace(&workspace_key(&path))));
         // Taking the open one off the list shows another, so there must be another.
         if !open || self.workspaces.len() > 1 {
-            items.push(self.item("tui.menu.forget_workspace", Action::ForgetWorkspace(path)));
+            let forget = Action::ForgetWorkspace(path);
+            items.push(self.item("tui.menu.forget_workspace", forget).apart());
         }
-        items.push(self.item("tui.menu.new_workspace", Action::NewWorkspace));
+        add_keys(&mut items, false);
         Some(App::menu(at, self.workspace_name(index), items))
     }
 
@@ -1173,7 +1193,8 @@ impl App {
         ];
         items.push(self.share_item(Some(&id), &self.workspace));
         items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
-        items.push(self.item("tui.menu.terminate", Action::AskTerminate(id)));
+        let terminate = Action::AskTerminate(id);
+        items.push(self.item("tui.menu.terminate", terminate).apart());
         App::menu(at, title, items)
     }
 
@@ -1181,13 +1202,13 @@ impl App {
     fn workspace_list(&self) -> Overlay {
         let open = self.open_workspace();
         let mut items: Vec<Item> = (0..self.workspaces.len())
-            .map(|i| Item {
-                label: self.workspace_name(i),
-                action: Action::OpenWorkspace(self.workspaces[i].path.clone()),
-                marked: i == open,
+            .map(|i| {
+                let action = Action::OpenWorkspace(self.workspaces[i].path.clone());
+                Item::new(self.workspace_name(i), action).marked(i == open)
             })
             .collect();
         items.push(self.item("tui.menu.new_workspace", Action::NewWorkspace));
+        add_keys(&mut items, false);
         Overlay::Panel(Panel {
             title: self.labels.workspaces.clone(),
             items,
@@ -1550,6 +1571,7 @@ impl App {
     pub fn on_idle(&mut self, area: Rect) -> Vec<Effect> {
         self.escape_since = None;
         let inputs = self.keys.flush_pending();
+        self.note_prefix(std::time::Instant::now(), true);
         if inputs.is_empty() {
             Vec::new()
         } else {
@@ -1778,7 +1800,7 @@ impl App {
     }
 
     /// The button, tab or status-bar target under (`col`, `row`).
-    fn target_at(&self, area: Rect, col: u16, row: u16) -> Option<Target> {
+    pub(super) fn target_at(&self, area: Rect, col: u16, row: u16) -> Option<Target> {
         let mut targets = self.targets(area);
         targets.extend(self.pane_buttons(area));
         targets
@@ -1833,15 +1855,26 @@ impl App {
     ) -> Vec<Effect> {
         self.event_time = now;
         let mut effects = Vec::new();
-        let press = matches!(event.kind, MouseKind::Press(_));
         if event.kind == MouseKind::Press(MouseButton::Left)
             && self.click_marker(area, (event.col, event.row), &mut effects)
         {
             return effects;
         }
         let windows = self.window_area(area);
-        if press && self.help {
-            self.help = false;
+        let at = (event.col, event.row);
+        if let MouseKind::Press(button) = event.kind
+            && self.prefix_armed()
+            && self.press_on_sheet(button, at, area, &mut effects)
+        {
+            return effects;
+        }
+        if self.help {
+            match event.kind {
+                MouseKind::Press(_) => self.press_on_help(windows, event.col, event.row),
+                MouseKind::WheelUp => self.scroll_help(windows, false, 3),
+                MouseKind::WheelDown => self.scroll_help(windows, true, 3),
+                MouseKind::Drag(_) | MouseKind::Release(_) => {}
+            }
             return effects;
         }
         if let Some(open) = &mut self.overlay {
@@ -2008,7 +2041,7 @@ impl App {
         opened
     }
 
-    fn on_target(&mut self, target: Target, area: Rect, effects: &mut Vec<Effect>) {
+    pub(super) fn on_target(&mut self, target: Target, area: Rect, effects: &mut Vec<Effect>) {
         let pane_command = |pane, command| (Some(pane), command);
         let (pane, command) = match target {
             Target::Tab(index) => {
@@ -2392,6 +2425,8 @@ mod tests {
         assert_eq!(app.on_keys(b"\x02?", AREA), vec![]);
         assert!(app.help);
         assert_eq!(app.on_keys(b"q", AREA), vec![]);
+        assert!(app.help, "another key does nothing");
+        assert_eq!(app.on_keys(b"\x02?", AREA), vec![]);
         assert!(!app.help);
         assert_eq!(app.on_keys(b"\x02d", AREA), vec![Effect::Quit]);
     }
@@ -2572,7 +2607,9 @@ mod tests {
         click(&mut app, help.x, help.y);
         assert!(app.help);
         click(&mut app, 50, 11);
-        assert!(!app.help, "any click closes the shortcut list");
+        assert!(app.help, "a click on it does nothing");
+        click(&mut app, 2, 11);
+        assert!(!app.help, "a click beside it closes it");
         assert_eq!(click(&mut app, quit.x, quit.y), vec![Effect::Quit]);
     }
 

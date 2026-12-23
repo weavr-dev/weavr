@@ -575,11 +575,9 @@ impl App {
             about.extend(t.mark.map(|m| self.texts.get(m.key())));
             about.extend(t.agent.clone());
             let sign = t.mark.map_or('·', Mark::symbol);
-            Item {
-                label: format!("{sign} {}", about.join(" · ")),
-                marked: self.terminal_in_focus() == Some(&t.id),
-                action: Action::GoTo(t.id),
-            }
+            let here = self.terminal_in_focus() == Some(&t.id);
+            let label = format!("{sign} {}", about.join(" · "));
+            Item::new(label, Action::GoTo(t.id)).marked(here)
         });
         Overlay::Panel(Panel {
             title: self.workspace_name(self.open_workspace()),

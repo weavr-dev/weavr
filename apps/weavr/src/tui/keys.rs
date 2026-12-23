@@ -116,6 +116,11 @@ impl KeyParser {
         self.armed
     }
 
+    /// The person did something else instead: no command key is awaited any more.
+    pub fn disarm(&mut self) {
+        self.armed = false;
+    }
+
     /// Whether an escape sequence waits for more bytes. A read can end anywhere in a mouse
     /// report or an arrow key, so `ESC` and `ESC [` wait too; the caller flushes them when
     /// nothing follows within a moment (a lone Esc key).

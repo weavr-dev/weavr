@@ -282,11 +282,8 @@ impl App {
         let Some(form) = &self.share else {
             return Vec::new();
         };
-        let item = |label: String, choice, marked| Item {
-            label,
-            action: Action::Choose(choice),
-            marked,
-        };
+        let item =
+            |label: String, choice, marked| Item::new(label, Action::Choose(choice)).marked(marked);
         match page {
             Page::SharePlace => (form.places.iter().enumerate())
                 .map(|(i, (_, name))| item(name.clone(), Choice::Place(i), i == form.place))

@@ -178,18 +178,16 @@ impl App {
             Page::Settings => ("tui.page.settings", Vec::new(), self.settings_items()),
             Page::Theme => {
                 let ids = std::iter::once(AUTO).chain(THEMES.iter().map(|t| t.id));
-                let items = ids.map(|id| Item {
-                    label: self.texts.get(&format!("tui.theme.{id}")),
-                    action: Action::SetTheme(id),
-                    marked: id == self.chosen_theme(),
+                let items = ids.map(|id| {
+                    let label = self.texts.get(&format!("tui.theme.{id}"));
+                    Item::new(label, Action::SetTheme(id)).marked(id == self.chosen_theme())
                 });
                 ("tui.page.theme", Vec::new(), self.with_back(items))
             }
             Page::Language => {
-                let items = LANGUAGES.iter().map(|(id, name)| Item {
-                    label: (*name).to_owned(),
-                    action: Action::SetLanguage(id),
-                    marked: *id == self.texts.language(),
+                let items = LANGUAGES.iter().map(|(id, name)| {
+                    Item::new((*name).to_owned(), Action::SetLanguage(id))
+                        .marked(*id == self.texts.language())
                 });
                 ("tui.page.language", Vec::new(), self.with_back(items))
             }
