@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-23 (v1.3) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-24 (v1.4) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -117,6 +117,11 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
 | [`adapter-4`](../specs/2026-12-23-adapter-4.md) | `adapter` | When an agent is free, and what a question waits for | — | v1, implemented |
 | [`adapter-5`](../specs/2026-12-23-adapter-5.md) | `adapter` | An agent that asks its owner has not finished | — | v1, implemented |
+| [`adapter-6`](../specs/2026-12-23-adapter-6.md) | `adapter` | More tools, and tools that run as scripts | — | v1, implemented |
+| [`adapter-7`](../specs/2026-12-23-adapter-7.md) | `adapter` | One place for each tool | — | v1, implemented |
+| [`adapter-8`](../specs/2026-12-23-adapter-8.md) | `adapter` | Agents that start agents | — | v1, implemented |
+| [`adapter-9`](../specs/2026-12-24-adapter-9.md) | `adapter` | Programs that say themselves what they do | — | v1, implemented |
+| [`adapter-10`](../specs/2026-12-24-adapter-10.md) | `adapter` | Any tool can be started, from its template | — | v1, implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
 | [`protocol-1`](../specs/2026-12-21-protocol-1.md) | `protocol` | Envelope, version, error codes | B3, B4 | v1, B3 part implemented |
 | `relay` slices | `relay` | Link, routing, delivery; then the status feed of shared sessions and resolving an alias to a session id (OQ-18) | B3, B4 | not published (closed service) |
