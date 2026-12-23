@@ -310,6 +310,11 @@ pub enum InboxAction {
 
 #[derive(Debug, Subcommand)]
 pub enum ConversationAction {
+    /// The questions this computer sent, the newest first.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
     /// The question's state and, when it came, the answer.
     Show {
         id: String,

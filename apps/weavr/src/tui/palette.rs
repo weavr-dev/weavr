@@ -468,6 +468,7 @@ impl App {
             (Page::Browsers, "tui.page.browsers", "browsers"),
             (Page::Integrations, "tui.page.integrations", "integrations"),
             (Page::TeamShares, "tui.shares", "share"),
+            (Page::Asked, "tui.page.asked", "asked"),
         ] {
             let action = Action::OpenPage(page);
             all.push(Entry {
@@ -875,7 +876,9 @@ mod tests {
                     | Action::GoTo(_)
                     | Action::GoToTab(_)
                     | Action::OpenWorkspace(_)
-                    | Action::OpenPage(Page::Browsers | Page::Integrations | Page::TeamShares)
+                    | Action::OpenPage(
+                        Page::Browsers | Page::Integrations | Page::TeamShares | Page::Asked
+                    )
                     | Action::SetTheme(_)
                     | Action::SetLanguage(_)
                     | Action::ToggleSound

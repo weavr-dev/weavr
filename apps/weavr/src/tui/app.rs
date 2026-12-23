@@ -12,6 +12,7 @@ use weavr_types::{
     pane_rects, split_border_at, workspace_key,
 };
 
+use super::asking::Asking;
 use super::browsers::Browsers;
 use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
@@ -63,6 +64,14 @@ pub struct PaneSession {
 /// What the interface asks its caller to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    /// Sends a question to a teammate's agent.
+    Ask {
+        share: TeamShare,
+        text: String,
+    },
+    TakeBack {
+        id: String,
+    },
     Input {
         session: SessionId,
         bytes: Vec<u8>,
@@ -296,6 +305,8 @@ pub struct App {
     pub notice: Option<Notice>,
     /// Teammates' questions (`conversation-2`).
     pub questions: Questions,
+    /// Questions to teammates' agents, and what came of them.
+    pub asking: Asking,
     pub shares: Shares,
     /// The person's own browsers (`remote-1`).
     pub browsers: Browsers,
@@ -562,6 +573,7 @@ impl App {
             selection: None,
             notice: None,
             questions: Questions::default(),
+            asking: Asking::default(),
             shares: Shares::default(),
             browsers: Browsers::default(),
             share: None,
@@ -880,9 +892,17 @@ impl App {
                     continue;
                 }
                 if let KeyInput::Forward(bytes) = input {
-                    for key in overlay::decode(&bytes) {
+                    let mut keys = overlay::decode(&bytes).into_iter().peekable();
+                    while let Some(mut key) = keys.next() {
                         // Keys typed after the window closed are dropped, not sent on.
                         let Some(open) = &mut self.overlay else { break };
+                        // An Enter with text right behind it was pasted, not pressed.
+                        if key == overlay::Key::Enter
+                            && matches!(open, Overlay::Input(i) if i.purpose.is_message())
+                            && matches!(keys.peek(), Some(overlay::Key::Char(_)))
+                        {
+                            key = overlay::Key::Char(' ');
+                        }
                         // Enter read together with Tab would open the path not yet completed.
                         let completing = |e: &Effect| matches!(e, Effect::CompleteFolder { .. });
                         if key == overlay::Key::Enter && effects.iter().any(completing) {
@@ -1317,8 +1337,19 @@ impl App {
     }
 
     fn ask_text(&mut self, kind: &str, purpose: Purpose, value: &str) {
+        let title = self.texts.get(&format!("tui.input.{kind}"));
+        self.ask_text_titled(kind, title, purpose, value);
+    }
+
+    pub(super) fn ask_text_titled(
+        &mut self,
+        kind: &str,
+        title: String,
+        purpose: Purpose,
+        value: &str,
+    ) {
         let input = Input::new(
-            self.texts.get(&format!("tui.input.{kind}")),
+            title,
             self.texts.get(&format!("tui.input.{kind}_hint")),
             purpose,
             value,
@@ -1492,6 +1523,9 @@ impl App {
                 self.questions.decide(&id);
                 effects.push(Effect::Decide { id, decision });
             }
+            Action::AskTeammate(share) => self.ask_teammate(share, ""),
+            Action::ReadAnswer(id) => self.read_answer(id, effects),
+            Action::TakeBack(id) => effects.push(Effect::TakeBack { id }),
             Action::OwnAnswer(id) => self.ask_text("answer", Purpose::OwnAnswer(id), ""),
             Action::Later(id) => self.questions.put_aside(&id, self.event_time),
             Action::OpenShare(places) => self.open_share(places, effects),
@@ -1586,6 +1620,7 @@ impl App {
             | Purpose::JoinCode
             | Purpose::InviteLogin
             | Purpose::OwnAnswer(_)
+            | Purpose::Ask(_)
                 if text.trim_start_matches('@').is_empty() =>
             {
                 self.input_error(self.texts.get("tui.input.empty"));
@@ -1605,6 +1640,7 @@ impl App {
                 let decision = Decision::Release(Some(text));
                 effects.push(Effect::Decide { id, decision });
             }
+            Purpose::Ask(share) => self.send_question(*share, text, effects),
             Purpose::TeamName => return self.change_team(Change::Create(text), effects),
             Purpose::JoinCode => return self.change_team(Change::Join(text), effects),
             Purpose::InviteLogin => {
@@ -2204,7 +2240,11 @@ impl App {
                 }
                 return;
             }
-            Target::TeamShares | Target::TeamShare(_) => {
+            Target::TeamShare(index) => {
+                self.on_team_share(index, effects);
+                return;
+            }
+            Target::TeamShares => {
                 self.open_page(Page::TeamShares, effects);
                 return;
             }

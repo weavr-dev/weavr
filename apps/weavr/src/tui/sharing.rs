@@ -375,7 +375,7 @@ impl App {
         lines.push(self.texts.get(if self.team_shares.is_empty() {
             "team.sessions_none"
         } else {
-            "tui.shares.copy"
+            "tui.shares.ask"
         }));
         lines
     }
@@ -384,20 +384,11 @@ impl App {
         let shares = self.team_shares.iter().map(|s| {
             let state = self.texts.get(&format!("session_state.{}", s.state));
             let label = format!("{} · {state} · {}", Self::team_share_label(s), s.device);
-            Item::new(label, Action::Copy(ask_command(s)))
+            Item::new(label, Action::AskTeammate(s.clone()))
         });
+        let asked = self.item("tui.page.asked", Action::OpenPage(Page::Asked));
         let close = self.item("tui.menu.close", Action::Dismiss);
-        shares.chain([close]).collect()
-    }
-}
-
-/// The command that asks a shared session's agent; the question is left to type.
-pub fn ask_command(share: &TeamShare) -> String {
-    let target = format!("@{}/{}", share.owner, share.alias);
-    if target.contains(char::is_whitespace) {
-        format!("weavr ask \"{target}\" ")
-    } else {
-        format!("weavr ask {target} ")
+        shares.chain([asked.apart(), close]).collect()
     }
 }
 
@@ -670,18 +661,5 @@ mod tests {
         app.team.account = None;
         app.on_keys(b"\x02t", AREA);
         assert!(!first(&app).0.contains("share api"));
-    }
-
-    #[test]
-    fn a_shared_session_is_copied_as_a_command() {
-        let share = |alias: &str| TeamShare {
-            owner: "elif".into(),
-            alias: alias.into(),
-            device: "EV".into(),
-            state: "idle".into(),
-        };
-        assert_eq!(ask_command(&share("api")), "weavr ask @elif/api ");
-        assert_eq!(ask_command(&share("ön yüz")), "weavr ask \"@elif/ön yüz\" ");
-        assert_eq!(App::team_share_label(&share("api")), "● @elif/api");
     }
 }

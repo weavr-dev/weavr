@@ -111,6 +111,30 @@ pub fn sessions_table(sessions: &[SessionView], m: &Messages, now_ms: i64) -> St
     aligned(&lines.join("\n"))
 }
 
+/// The questions this computer sent, in columns: id, to whom, state, when, and how it begins.
+pub fn asked_table(sent: &[serde_json::Value], m: &Messages, now_ms: i64) -> String {
+    use crate::commands::{printable, text_field};
+    if sent.is_empty() {
+        return m.get("conversation.none");
+    }
+    let mut lines = vec![m.get("conversation.list_header")];
+    lines.extend(sent.iter().map(|s| {
+        let field = |key: &str| printable(&text_field(s, key));
+        let words = text_field(s, "question");
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        format!(
+            "{}\t@{}/{}\t{}\t{}\t{}",
+            field("request_id"),
+            field("owner"),
+            field("alias"),
+            m.get(&format!("request_state.{}", field("status"))),
+            ago(m, s["created_ms"].as_i64().unwrap_or(now_ms), now_ms),
+            printable(&words).chars().take(60).collect::<String>(),
+        )
+    }));
+    aligned(&lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -150,6 +174,29 @@ mod tests {
         assert_eq!(column(lines[1], "C:/code"), column(lines[2], "C:/code"));
         assert_eq!(column(lines[0], "FOLDER"), column(lines[2], "C:/code"));
         assert!(!table.contains('\t'));
+    }
+
+    #[test]
+    fn asked_questions_stand_in_columns_without_control_characters() {
+        let m = Messages::for_language("en");
+        let sent = |id: &str, question: &str| {
+            serde_json::json!({"request_id": id, "owner": "deniz", "alias": "api",
+                "status": "answered", "question": question, "created_ms": 0})
+        };
+        let list = [
+            sent("req_1", "one\n\ttwo\u{1b}[31m"),
+            sent("req_22", "three"),
+        ];
+        let table = asked_table(&list, &m, 60_000);
+        let lines: Vec<&str> = table.lines().collect();
+        assert_eq!(lines.len(), 3, "{table}");
+        assert!(
+            lines[1].contains("@deniz/api") && lines[1].contains("one two"),
+            "{table}"
+        );
+        assert!(!table.contains(['\t', '\u{1b}']));
+        assert_eq!(lines[1].find("@deniz"), lines[2].find("@deniz"));
+        assert_eq!(asked_table(&[], &m, 0), m.get("conversation.none"));
     }
 
     #[test]

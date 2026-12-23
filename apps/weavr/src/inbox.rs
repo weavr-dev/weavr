@@ -57,7 +57,7 @@ async fn json_reply(
     }
 }
 
-fn source_label(m: &Messages, source: &str) -> String {
+pub(crate) fn source_label(m: &Messages, source: &str) -> String {
     match source {
         "separate_call" | "selected_summary" => m.get("ask.source.separate_call"),
         _ => m.get("ask.source.owner_side"),
@@ -112,9 +112,8 @@ pub(crate) async fn shared_session(
 }
 
 /// What an ended request means for the asker, with its exit code.
-fn ending(m: &Messages, sent: &Value) -> Option<Failure> {
-    let status = text_field(sent, "status");
-    let (exit, key) = match status.as_str() {
+pub(crate) fn ending(m: &Messages, status: &str) -> Option<Failure> {
+    let (exit, key) = match status {
         "answered" => return None,
         "declined" => (EXIT_REFUSED, "ask.declined"),
         "revoked" | "not_available" => (EXIT_REFUSED, "ask.not_available"),
@@ -129,7 +128,7 @@ fn ending(m: &Messages, sent: &Value) -> Option<Failure> {
     Some(failure(exit, m.get(key)))
 }
 
-fn waiting(status: &str) -> bool {
+pub(crate) fn waiting(status: &str) -> bool {
     matches!(status, "sending" | "delivered" | "pending_approval")
 }
 
@@ -175,9 +174,9 @@ pub async fn ask_remote(
     }
     if json {
         print_json(&current, m)?;
-        return ending(m, &current).map_or(Ok(()), Err);
+        return ending(m, &text_field(&current, "status")).map_or(Ok(()), Err);
     }
-    if let Some(f) = ending(m, &current) {
+    if let Some(f) = ending(m, &text_field(&current, "status")) {
         return Err(f);
     }
     // Someone else's text: no escape sequences reach this terminal (review I5, WR-SEC-06).
@@ -192,6 +191,18 @@ pub async fn conversation(
     action: ConversationAction,
 ) -> Outcome {
     match action {
+        ConversationAction::List { json } => {
+            let list = json_reply(conn, m, "", Request::Conversations).await?;
+            if json {
+                return print_json(&list, m);
+            }
+            let sent = list.as_array().map_or(&[][..], Vec::as_slice);
+            println!(
+                "{}",
+                crate::output::asked_table(sent, m, crate::output::now_ms())
+            );
+            Ok(())
+        }
         ConversationAction::Show { id, json } => {
             let sent = json_reply(
                 conn,

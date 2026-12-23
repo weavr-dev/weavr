@@ -831,6 +831,61 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
     steps.await.unwrap();
 }
 
+/// Whoever asks does it on the screen too, and hears there that the answer came.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_is_asked_from_the_screen_and_the_answer_is_read_there() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let p = setup(&server);
+        let credential = p.elif.path().join("credential.test").display().to_string();
+        let view = run_in_terminal(
+            &p.elif,
+            p.elif.path(),
+            &["workspace", "open", &p.elif.path().display().to_string()],
+            &[("WEAVR_CREDENTIAL_FILE", &credential)],
+        );
+        let until = |what: &str| {
+            let there = || view.screen_text().contains(what);
+            let there = wait_until(Duration::from_secs(40), there);
+            assert!(there, "{what:?} is not in:\n{}", view.screen_text());
+        };
+        until("@deniz/front");
+        click_text(&view, "@deniz/front");
+        until("Ask @deniz/frontend");
+        view.write_input("Hangi alan zorunlu?\r".as_bytes())
+            .unwrap();
+        until("You will be told");
+        until("? @deniz/front");
+
+        let mut id = String::new();
+        let arrived = wait_until(Duration::from_secs(30), || {
+            let inbox = json(&p.deniz, &["inbox", "--json"]);
+            id = inbox[0]["request_id"].as_str().unwrap_or_default().into();
+            !id.is_empty()
+        });
+        assert!(arrived, "nothing in the owner's inbox");
+        ok(&p.deniz, &["inbox", "accept", &id]);
+        until("@deniz/frontend answered");
+        assert!(!view.screen_text().contains("You will be told"));
+        std::thread::sleep(Duration::from_millis(700));
+        click_text(&view, "@deniz/frontend answered");
+        until("LIVE ANSWER: Hangi alan zorunlu?");
+        until("Copy the answer");
+        click_text(&view, "My questions");
+        until("answered · Hangi alan zorunlu?");
+        view.write_input(b"\x1b").unwrap();
+        view.write_input(b"\x02d").unwrap();
+
+        let list = ok(&p.elif, &["conversation", "list"]);
+        assert!(list.contains(&id) && list.contains("answered"), "{list}");
+        let list = json(&p.elif, &["conversation", "list", "--json"]);
+        assert_eq!(list[0]["request_id"], id.as_str());
+    });
+    steps.await.unwrap();
+}
+
 /// `policy-2` AC-2, AC-6: a workspace shared with the whole team, without an end, reaches a
 /// session opened later; its question starts by itself and its answer still waits.
 #[tokio::test(flavor = "multi_thread")]

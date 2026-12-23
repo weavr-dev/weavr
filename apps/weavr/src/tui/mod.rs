@@ -2,6 +2,7 @@
 
 mod agent_list;
 pub mod app;
+mod asking;
 pub mod browsers;
 pub mod clipboard;
 pub mod field;
@@ -213,6 +214,7 @@ async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>)
                 (|v| Report::Agents(samples_in(&v))) as fn(Value) -> Report,
             ),
             (Request::OpenQuestions, Report::Questions),
+            (Request::Conversations, Report::Asked),
         ] {
             match conn.call(request).await {
                 Ok(Response::Json { value }) => {
@@ -443,6 +445,16 @@ enum Report {
     Agents(Vec<Sample>),
     /// The open questions, as the service lists them.
     Questions(Value),
+    /// The questions this computer sent.
+    Asked(Value),
+    /// What came of sending one.
+    Sent {
+        share: TeamShare,
+        text: String,
+        result: Result<Value, String>,
+    },
+    /// A question was taken back, or why not.
+    TakenBack(Result<Value, String>),
     /// What came of the owner's decision: the question's new state, or why it was not taken.
     Decided {
         id: String,
@@ -752,6 +764,19 @@ impl Service<'_> {
                     ring();
                 }
             }
+            Report::Asked(list) => {
+                if app.questions_asked(&list) && !app.settings.quiet {
+                    ring();
+                }
+            }
+            Report::Sent {
+                share,
+                text,
+                result,
+            } => app.question_sent(share, &text, result),
+            // What it is now comes with the next list.
+            Report::TakenBack(Ok(_)) => {}
+            Report::TakenBack(Err(reason)) => app.say_failed(reason),
             Report::Decided { id, result } => {
                 let said = result
                     .as_ref()
@@ -1269,6 +1294,21 @@ impl Service<'_> {
                         about,
                         result: result.map(|_| ()),
                     });
+                }
+                Effect::Ask { share, text } => {
+                    let request = asking::request(&share, &text);
+                    let target = format!("@{}/{}", share.owner, share.alias);
+                    self.person_asks(app, target, request, |result| Report::Sent {
+                        share,
+                        text,
+                        result,
+                    });
+                }
+                Effect::TakeBack { id } => {
+                    let request = Request::CancelRequest {
+                        request_id: id.clone(),
+                    };
+                    self.person_asks(app, id, request, Report::TakenBack);
                 }
                 Effect::StopSharing { grant, about } => {
                     let request = Request::Revoke {

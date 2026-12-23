@@ -519,6 +519,9 @@ pub struct TeamShare {
     pub device: String,
     /// As in `session_state.…`.
     pub state: String,
+    pub session_id: String,
+    /// Its agent may be asked, not only its state seen.
+    pub asks: bool,
 }
 
 pub(crate) async fn shared_with_me(
@@ -529,11 +532,14 @@ pub(crate) async fn shared_with_me(
     let list = api.value(m, Request::TeamSessions).await?;
     let share = |s: &Value| {
         let field = |key: &str| printable(&text_field(s, key));
+        let mut may = s["capabilities"].as_array().into_iter().flatten();
         TeamShare {
             owner: field("owner"),
             alias: field("alias"),
             device: field("device"),
             state: shown_state(s).to_owned(),
+            session_id: field("session_id"),
+            asks: may.any(|c| c == "ask"),
         }
     };
     Ok(list.as_array().into_iter().flatten().map(share).collect())

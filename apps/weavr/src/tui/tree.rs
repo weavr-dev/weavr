@@ -475,7 +475,7 @@ impl App {
                 let Some(share) = self.team_shares.get(index) else {
                     return Line::default();
                 };
-                let label = clip(&App::team_share_label(share), room);
+                let label = clip(&self.share_row(share), room);
                 let left = room.saturating_sub(width(&label) + 1);
                 if room + 1 < WIDE || left < TOOL_LEAST {
                     return label.into();

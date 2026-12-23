@@ -65,6 +65,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::Copy(_)
             | Action::Skill { .. }
             | Action::Browse(_)
+            | Action::TakeBack(_)
             | Action::LoadTeam
             | Action::UseTeam(_)
             | Action::OpenInvite
@@ -104,7 +105,7 @@ impl App {
         }
     }
 
-    fn page(&self) -> Option<(Page, usize)> {
+    pub(super) fn page(&self) -> Option<(Page, usize)> {
         match &self.overlay {
             Some(Overlay::Panel(panel)) => Some((panel.page?, panel.selected)),
             Some(Overlay::Form(form)) => Some((form.page, form.selected)),
@@ -241,6 +242,17 @@ impl App {
                 self.team_shares_lines(),
                 self.team_shares_items(),
             ),
+            Page::Asked => ("tui.page.asked", self.asked_lines(), self.asked_items()),
+            Page::Answer => {
+                let (title, lines, items) = self.answer_window(crate::output::now_ms());
+                return Panel {
+                    page: Some(page),
+                    title,
+                    lines,
+                    items,
+                    ..Panel::default()
+                };
+            }
             Page::Browsers => (
                 "tui.page.browsers",
                 self.browsers_lines(),

@@ -21,6 +21,7 @@ use super::questions::Decision;
 use super::sharing::Choice;
 use super::theme::Theme;
 use crate::ipc::ShareWhat;
+use crate::team::TeamShare;
 
 /// Widest a centred window gets, border included.
 const MAX_WIDTH: u16 = 72;
@@ -145,6 +146,9 @@ pub enum Page {
     ShareWho,
     /// What is shared in the team.
     TeamShares,
+    /// The questions this computer sent, and one of them.
+    Asked,
+    Answer,
     /// Remote access for the person's own browsers, and pairing one.
     Browsers,
     PairBrowser,
@@ -181,6 +185,11 @@ pub enum Action {
     OwnAnswer(String),
     /// Puts a question aside until something new happens.
     Later(String),
+    /// A question to the agent in a teammate's terminal.
+    AskTeammate(TeamShare),
+    ReadAnswer(String),
+    /// Takes a question back that has no answer yet.
+    TakeBack(String),
     /// The share window for these places, narrowest first.
     OpenShare(Vec<(ShareWhat, String)>),
     Choose(Choice),
@@ -251,6 +260,14 @@ pub enum Purpose {
     JoinCode,
     InviteLogin,
     OwnAnswer(String),
+    Ask(Box<TeamShare>),
+}
+
+impl Purpose {
+    /// Its value is a message to somebody: pasted line breaks belong to it.
+    pub(super) fn is_message(&self) -> bool {
+        matches!(self, Purpose::OwnAnswer(_) | Purpose::Ask(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

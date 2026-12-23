@@ -33,6 +33,8 @@ const CROSS: &str = " × ";
 struct Toast {
     /// The terminal it is about: a click goes there.
     about: Option<SessionId>,
+    /// The sent question that ended: a click opens it.
+    asked: Option<String>,
     mark: Option<Mark>,
     text: String,
     since: Instant,
@@ -95,6 +97,7 @@ impl App {
         list.retain(|t| t.about != about || (about.is_none() && t.text != text));
         let toast = Toast {
             about,
+            asked: None,
             mark,
             text,
             since,
@@ -119,6 +122,21 @@ impl App {
         } else {
             self.toast(about, None, text, left, Instant::now());
         }
+    }
+
+    /// How a question asked here stands, in place of what was said about it before: a click
+    /// opens it.
+    pub(super) fn say_asked(&mut self, id: String, text: String) {
+        self.forget_answer_toast(&id);
+        self.say_for(None, text.clone(), FAILURE_STAYS);
+        let mut list = self.toasts.list.iter_mut();
+        if let Some(toast) = list.find(|t| t.about.is_none() && t.text == text) {
+            toast.asked = Some(id);
+        }
+    }
+
+    pub(super) fn forget_answer_toast(&mut self, id: &str) {
+        self.toasts.list.retain(|t| t.asked.as_deref() != Some(id));
     }
 
     /// The program of a pane that was closed goes on: says so, and a click brings it back.
@@ -221,9 +239,12 @@ impl App {
             return true;
         }
         let toast = self.toasts.list.remove(hit.index);
-        if !contains(hit.cross, col, row)
-            && let Some(id) = toast.about
-        {
+        if contains(hit.cross, col, row) {
+            return true;
+        }
+        if let Some(id) = toast.asked {
+            self.read_answer(id, effects);
+        } else if let Some(id) = toast.about {
             self.go_to(&id, effects);
         }
         true

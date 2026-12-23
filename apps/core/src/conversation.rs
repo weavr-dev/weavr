@@ -23,6 +23,9 @@ use crate::paths::StatePaths;
 /// How long the owner's agent may take for a draft.
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// How many sent questions a list holds.
+const LISTED: usize = 50;
+
 /// A question this device sent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sent {
@@ -302,9 +305,10 @@ impl Conversations {
         }
     }
 
+    /// The newest first; surfaces look often, so not all there ever were.
     pub fn list_sent(&self) -> Response {
-        let mut list = self.read(|s| s.sent.clone());
-        list.reverse();
+        let newest = |s: &Store| s.sent.iter().rev().take(LISTED).cloned().collect();
+        let list: Vec<Sent> = self.read(newest);
         Response::Json { value: json!(list) }
     }
 

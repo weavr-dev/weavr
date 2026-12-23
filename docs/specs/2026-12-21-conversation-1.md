@@ -152,6 +152,13 @@ Tools offered to local agents (MCP); every call passes the same decision point:
 
 While remote approval is off, the inbox and draft approval on the web show only the summary of the waiting request and explain that approval is given at the computer, or that remote approval can be turned on there (§3.5).
 
+### 4.1 Asking on the screen
+
+- A click on a teammate's terminal in the left column, or choosing it under "Team shares", opens a one-line field for the question. Nothing is typed where asking is not allowed or the computer is offline; the reason is said instead.
+- `?` before that terminal means an answer is awaited, `✓` that it came and nobody read it yet. When a question asked in this window ends, it says so with a bell and a message naming only the terminal; a click opens the question, its state and the answer.
+- "My questions" lists the newest questions of this computer, also those an agent asked. An agent waits for its own answer, so those ring no bell.
+- `weavr conversation list [--json]` shows the newest 50 for scripts.
+
 ## 5. Decisions
 
 | Id | Decision | Status |
