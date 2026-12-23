@@ -3,17 +3,20 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/cli.rs"]
+mod cli;
+
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-const EXE: &str = env!("CARGO_BIN_EXE_weavr");
+use cli::cli;
 
 struct Home(tempfile::TempDir);
 
 impl Home {
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(EXE);
+        let mut command = Command::new(cli());
         command
             .args(args)
             .env("WEAVR_HOME", self.0.path())
@@ -21,6 +24,7 @@ impl Home {
                 "WEAVR_CREDENTIAL_FILE",
                 self.0.path().join("credential.test"),
             )
+            .env("WEAVR_CORE", cli::CORE)
             .env("WEAVR_LANG", "en");
         command
     }
@@ -54,7 +58,7 @@ fn wait_for(file: &Path) -> String {
 #[test]
 fn a_person_asks_an_agent_on_this_computer() {
     let home = Home(tempfile::tempdir().unwrap());
-    let fake = Path::new(EXE)
+    let fake = Path::new(cli())
         .with_file_name("examples")
         .join("fake_provider");
     let claude = home.0.path().join("claude");
@@ -89,8 +93,9 @@ fn a_program_in_a_session_cannot_describe_one() {
     let home = Home(tempfile::tempdir().unwrap());
     let result = home.0.path().join("inside.txt");
     let script = format!(
-        "{EXE} session describe ajan baska > {out}.tmp 2>&1; echo \"exit=$?\" >> {out}.tmp; \
+        "{weavr} session describe ajan baska > {out}.tmp 2>&1; echo \"exit=$?\" >> {out}.tmp; \
          mv {out}.tmp {out}",
+        weavr = cli(),
         out = result.display()
     );
     let start = [
@@ -112,8 +117,9 @@ fn an_orphan_from_a_session_cannot_pass_the_gates() {
     // The pane's shell leaves a program behind and exits: its parent is gone when it asks.
     let result = home.0.path().join("orphan.txt");
     let script = format!(
-        "(trap '' HUP; sleep 1; {EXE} inbox accept req_1 > {out}.tmp 2>&1; \
+        "(trap '' HUP; sleep 1; {weavr} inbox accept req_1 > {out}.tmp 2>&1; \
          echo \"exit=$?\" >> {out}.tmp; mv {out}.tmp {out}) & trap '' HUP; sleep 0.2",
+        weavr = cli(),
         out = result.display()
     );
     let started = home.weavr(&[

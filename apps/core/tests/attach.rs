@@ -7,8 +7,9 @@ mod support;
 use std::time::Duration;
 
 use support::*;
-use weavr_cli::ipc::{self, AttachError, AttachEvent, Attached, Connection, Response};
-use weavr_cli::paths::StatePaths;
+use weavr_client::{
+    self as ipc, AttachError, AttachEvent, Attached, Connection, Response, StatePaths,
+};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()

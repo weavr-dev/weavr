@@ -9,8 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use support::*;
-use weavr_cli::ipc::{self, Asker, Connection, RelayError, Request, Response};
-use weavr_cli::paths::StatePaths;
+use weavr_client::{self as ipc, Asker, Connection, RelayError, Request, Response, StatePaths};
 
 async fn connected(home: &Path) -> Connection {
     ipc::connect(&StatePaths::at(home)).await.unwrap()
@@ -598,9 +597,7 @@ async fn an_unknown_request_is_refused_by_name_and_the_connection_stays() {
 #[tokio::test]
 async fn an_agent_is_listed_and_asked_over_the_pipe() {
     let bin = tempfile::tempdir().unwrap();
-    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
-        .with_file_name("examples")
-        .join("fake_provider.exe");
+    let fake = fake_provider();
     let claude = bin.path().join("claude.exe");
     std::fs::copy(fake, &claude).unwrap();
     let home = TestHome::new();

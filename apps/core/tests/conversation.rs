@@ -10,18 +10,12 @@
 mod screen;
 mod support;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use screen::*;
 use serde_json::Value;
 use support::*;
-
-fn fake_provider() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_weavr"))
-        .with_file_name("examples")
-        .join("fake_provider.exe")
-}
 
 /// Runs `weavr` with what its local service needs, in case this command starts the service.
 fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::process::Output {
@@ -31,7 +25,7 @@ fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::proce
         .env("WEAVR_LINK_TICK_SECS", "1")
         .env("FAKE_PROVIDER_LOG", home.path().join("provider.log"))
         .env("CLAUDE_CONFIG_DIR", home.path().join("claude"))
-        .env("FAKE_PROVIDER_WEAVR", env!("CARGO_BIN_EXE_weavr"))
+        .env("FAKE_PROVIDER_WEAVR", cli())
         .output()
         .unwrap()
 }
@@ -569,7 +563,7 @@ async fn the_gates_refuse_a_program_started_from_a_session() {
     let id = ask(&p, "Hangi alan?");
     wait_status(&p.deniz, &id, "delivered", true);
     // An agent in one of Deniz's panes tries to accept for him (OQ-19).
-    let exe = env!("CARGO_BIN_EXE_weavr");
+    let exe = cli();
     let out = ok(
         &p.deniz,
         &[

@@ -121,7 +121,7 @@ async fn a_grant_from_inside_a_session_is_refused() {
     };
     let (deniz, elif) = setup(&server);
     // What an agent in a pane would do: run weavr grant itself.
-    let exe = env!("CARGO_BIN_EXE_weavr");
+    let exe = cli();
     let out = ok(
         &deniz,
         &[
@@ -182,7 +182,7 @@ async fn an_orphaned_grant_from_inside_a_session_is_refused_too() {
     let (deniz, elif) = setup(&server);
     // The shell in the pane starts weavr and exits at once, so weavr's parent is gone by the
     // time the service looks (review I-1).
-    let exe = env!("CARGO_BIN_EXE_weavr");
+    let exe = cli();
     let script = format!(
         "Start-Process -NoNewWindow -FilePath '{exe}' -ArgumentList 'grant','@elif','frontend','--ask','--yes'"
     );

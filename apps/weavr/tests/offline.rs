@@ -1,13 +1,11 @@
-//! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. Since B3 the service can log in and
-//! link to a relay, but only from its account modules and only when logged in (the behaviour is
-//! tested in `account.rs`). These tests keep network crates out of the local crates, network
-//! code inside those modules, and socket types out of the sources.
+//! AC-2 (WR-PRD-01, WR-ARC-03): `weavr` is a surface of the service on this computer. It reaches
+//! no network and holds nothing of the service, however indirectly.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const FORBIDDEN: &[&str] = &[
+const NETWORK: &[&str] = &[
     "hyper",
     "reqwest",
     "ureq",
@@ -22,51 +20,6 @@ const FORBIDDEN: &[&str] = &[
     "surf",
 ];
 
-const SOCKET_TYPES: &[&str] = &["TcpStream", "TcpListener", "UdpSocket"];
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// Crates of local use; none of them may reach the network.
-const LOCAL_CRATES: &[&str] = &[
-    "weavr-types",
-    "weavr-client",
-    "weavr-session",
-    "weavr-adapter",
-    "weavr-protocol",
-    "weavr-cli",
-];
-
-/// Everything `package` is built with on any system, tests left out.
-fn built_with(package: &str) -> BTreeSet<String> {
-    let out = std::process::Command::new(env!("CARGO"))
-        .current_dir(workspace_root())
-        .args(["tree", "-p", package, "-e", "normal", "--target", "all"])
-        .args(["--prefix", "none", "--format", "{p}"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let tree = String::from_utf8(out.stdout).unwrap();
-    let names = tree.lines().filter_map(|l| l.split_whitespace().next());
-    names.map(str::to_owned).collect()
-}
-
-#[test]
-fn ac2_local_core_crates_have_no_network_dependencies() {
-    for package in LOCAL_CRATES {
-        let built = built_with(package);
-        assert!(built.contains(*package));
-        for name in FORBIDDEN {
-            assert!(!built.contains(*name), "network crate {name} in {package}");
-        }
-    }
-}
-
 /// The service's alone (ADR-0014): the service itself, its rules, and what reaches the relay,
 /// the secure store, the database or a pseudo terminal.
 const THE_CORES: &[&str] = &[
@@ -75,7 +28,6 @@ const THE_CORES: &[&str] = &[
     "weavr-policy",
     "weavr-adapter",
     "weavr-protocol",
-    "reqwest",
     "tokio-tungstenite",
     "keyring",
     "snow",
@@ -83,57 +35,50 @@ const THE_CORES: &[&str] = &[
     "portable-pty",
 ];
 
-/// `weavr` is a surface: however indirectly, it holds nothing of the service.
+const SOCKET_TYPES: &[&str] = &["TcpStream", "TcpListener", "UdpSocket"];
+
+/// Runs cargo on this package.
+fn cargo(args: &[&str]) -> String {
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(args)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Everything `weavr` is built with on any system, tests left out.
+fn built_with() -> BTreeSet<String> {
+    let of = ["tree", "-p", "weavr-cli", "-e", "normal", "--target", "all"];
+    let tree = cargo(&[&of[..], &["--prefix", "none", "--format", "{p}"]].concat());
+    let names = tree.lines().filter_map(|l| l.split_whitespace().next());
+    names.map(str::to_owned).collect()
+}
+
 #[test]
-fn the_command_line_holds_nothing_of_the_core() {
-    for package in ["weavr-cli", "weavr-client", "weavr-types"] {
-        let built = built_with(package);
-        for name in THE_CORES {
-            assert!(!built.contains(*name), "{name} in {package}");
-        }
-    }
-    // The names are right: the service has them all.
-    let core = built_with("weavr-core");
-    for name in THE_CORES {
-        assert!(core.contains(*name), "no {name} in weavr-core");
+fn the_command_line_has_no_network_and_nothing_of_the_core() {
+    let built = built_with();
+    assert!(built.contains("weavr-client"));
+    for name in NETWORK.iter().chain(THE_CORES) {
+        assert!(!built.contains(*name), "{name} in weavr-cli");
     }
 }
 
-/// The only modules of the service that may use network crates (account and relay link). The
-/// `weavr` tool has none.
-const NETWORK_MODULES: &[&str] = &["apps/core/src/relay.rs", "apps/core/src/link.rs"];
-
+/// This package can live in a repository of its own: of ours it needs what surfaces share, in
+/// its tests as well.
 #[test]
-fn network_code_lives_only_in_the_account_modules() {
-    let root = workspace_root();
-    let mut files = Vec::new();
-    for dir in SOURCES {
-        rust_files(&root.join(dir), &mut files);
-    }
-    let allowed: Vec<PathBuf> = NETWORK_MODULES.iter().map(|m| root.join(m)).collect();
-    assert!(allowed.iter().all(|m| files.contains(m)), "they moved");
-    for file in files {
-        if allowed.contains(&file) {
-            continue;
-        }
-        let text = std::fs::read_to_string(&file).unwrap();
-        for krate in ["reqwest", "tokio_tungstenite", "tungstenite", "hyper"] {
-            assert!(
-                !text.contains(&format!("{krate}::")),
-                "{krate} used in {}",
-                file.display()
-            );
-        }
-    }
+fn it_needs_only_the_client_and_the_types_of_the_core() {
+    let read = cargo(&["metadata", "--no-deps", "--format-version", "1"]);
+    let read: serde_json::Value = serde_json::from_str(&read).unwrap();
+    let packages = read["packages"].as_array().unwrap();
+    let ours = packages.iter().find(|p| p["name"] == "weavr-cli").unwrap();
+    let needs = ours["dependencies"].as_array().unwrap().iter();
+    let names = needs.map(|d| d["name"].as_str().unwrap());
+    let of_the_core: BTreeSet<&str> = names.filter(|n| n.starts_with("weavr")).collect();
+    assert_eq!(of_the_core, ["weavr-client", "weavr-types"].into());
 }
-
-/// Everything that runs on a person's computer.
-const SOURCES: &[&str] = &[
-    "apps/core/src",
-    "apps/weavr/src",
-    "crates/client/src",
-    "crates/session/src",
-];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -147,17 +92,23 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn ac2_no_socket_types_in_sources() {
-    let root = workspace_root();
-    let mut files = Vec::new();
-    for dir in SOURCES {
-        rust_files(&root.join(dir), &mut files);
+fn the_sources_stay_inside_and_name_no_socket() {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let up_and_out = concat!("../", "..");
+    let mut files = vec![package.join("build.rs")];
+    for folder in ["src", "tests", "examples"] {
+        rust_files(&package.join(folder), &mut files);
     }
-    assert!(!files.is_empty());
+    assert!(files.len() > 20);
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
-        for ty in SOCKET_TYPES {
-            assert!(!text.contains(ty), "{ty} used in {}", file.display());
+        let shown = file.display();
+        assert!(!text.contains(up_and_out), "{shown} leaves the package");
+        if !file.starts_with(package.join("src")) {
+            continue;
+        }
+        for name in SOCKET_TYPES {
+            assert!(!text.contains(name), "{name} used in {shown}");
         }
     }
 }

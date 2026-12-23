@@ -216,7 +216,7 @@ async fn team_changes_from_inside_a_session_are_refused() {
     };
     let elif = TestHome::new();
     login(&elif, &server, "elif");
-    let exe = env!("CARGO_BIN_EXE_weavr");
+    let exe = cli();
     // What an agent in a pane could try: create a team, or open it to anyone (review I-2).
     let out = ok(
         &elif,

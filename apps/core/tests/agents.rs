@@ -10,19 +10,6 @@ use std::time::Duration;
 
 use support::*;
 
-/// The fake provider, built by `cargo test` as an example of this package.
-fn fake_provider() -> PathBuf {
-    let exe = Path::new(env!("CARGO_BIN_EXE_weavr"))
-        .with_file_name("examples")
-        .join("fake_provider.exe");
-    assert!(
-        exe.exists(),
-        "build it with `cargo test -p weavr-cli` (examples): {}",
-        exe.display()
-    );
-    exe
-}
-
 /// A copy of the fake provider under a provider's program name.
 fn provider_named(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
@@ -220,7 +207,7 @@ fn agents_tells_which_session_the_caller_is_in() {
     let claude = provider_named(bin.path(), "claude.exe");
     let home = home_with(&[("WEAVR_PROVIDER_CLAUDE_CODE", &claude)]);
     start_agent(&home, "diger", &claude, &["--resume", "conv-1"]);
-    let weavr = env!("CARGO_BIN_EXE_weavr");
+    let weavr = cli();
     let script = bin.path().join("ajan.cmd");
     std::fs::write(
         &script,
@@ -269,10 +256,7 @@ fn an_answering_run_asks_nobody() {
     let claude = provider_named(bin.path(), "claude.exe");
     let home = home_with(&[
         ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
-        (
-            "FAKE_PROVIDER_WEAVR",
-            Path::new(env!("CARGO_BIN_EXE_weavr")),
-        ),
+        ("FAKE_PROVIDER_WEAVR", Path::new(cli())),
     ]);
     start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
     // Also not when it hides what it was started for.

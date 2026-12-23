@@ -9,8 +9,8 @@ mod support;
 
 use std::time::Duration;
 
+use support::terminal::Terminal;
 use support::*;
-use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 
 #[test]
 fn cli_attach_prints_what_an_ended_session_said_last() {
@@ -47,19 +47,7 @@ fn cli_attach_in_a_real_terminal_types_and_detaches() {
         "attach".to_owned(),
         "api".to_owned(),
     ];
-    let spec = CommandSpec {
-        program: Some("cmd.exe".into()),
-        args: words.to_vec(),
-        cwd: home.path().to_path_buf(),
-    };
-    let view = PtyProcess::spawn(
-        &spec,
-        TermSize {
-            cols: 100,
-            rows: 30,
-        },
-    )
-    .unwrap();
+    let view = Terminal::spawn("cmd.exe", &words, home.path(), 100, 30);
     let screen = || view.screen_text();
 
     std::thread::sleep(Duration::from_secs(2));
@@ -76,10 +64,7 @@ fn cli_attach_in_a_real_terminal_types_and_detaches() {
 
     view.write_input(&[0x02, b'd']).unwrap();
     assert!(
-        matches!(
-            view.wait_exit(Duration::from_secs(10)),
-            Some(ProcessStatus::Exited { code: Some(0) })
-        ),
+        view.wait_exit(Duration::from_secs(10)) == Some(0),
         "screen:\n{}",
         screen()
     );

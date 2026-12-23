@@ -2,26 +2,28 @@
 #![allow(dead_code)]
 
 use std::path::Path;
+use std::time::Duration;
 
-use weavr_session::{CommandSpec, PtyProcess, TermSize};
+use weavr_types::SESSION_MARKER_ENV;
 
-use super::support::TestHome;
+use super::support::terminal::Terminal;
+use super::support::{TestHome, wait_until};
 
-/// Runs `weavr` with `command` in `cwd` on a terminal of its own. This pseudo terminal marks
-/// its program as inside a Weavr session; the mark is taken off unless `env` sets it.
+/// Runs `weavr` with `command` in `cwd` on a terminal of its own. Whoever runs the tests may do
+/// so inside a Weavr session; its mark is taken off unless `env` sets it.
 pub fn run_in_terminal(
     home: &TestHome,
     cwd: &Path,
     command: &[&str],
     env: &[(&str, &str)],
-) -> PtyProcess {
+) -> Terminal {
     let root = home.path().display().to_string();
     let credential = home.path().join("credential.test").display().to_string();
     let base = [
         ("WEAVR_LANG", "en"),
         ("WEAVR_HOME", root.as_str()),
         ("WEAVR_CREDENTIAL_FILE", credential.as_str()),
-        (weavr_session::SESSION_MARKER_ENV, ""),
+        (SESSION_MARKER_ENV, ""),
     ];
     let mut args = vec!["/d".to_owned(), "/c".to_owned()];
     for (name, value) in base.iter().chain(env) {
@@ -29,19 +31,7 @@ pub fn run_in_terminal(
     }
     args.push(env!("CARGO_BIN_EXE_weavr").to_owned());
     args.extend(command.iter().map(|s| (*s).to_owned()));
-    let spec = CommandSpec {
-        program: Some("cmd.exe".into()),
-        args,
-        cwd: cwd.to_path_buf(),
-    };
-    PtyProcess::spawn(
-        &spec,
-        TermSize {
-            cols: 120,
-            rows: 32,
-        },
-    )
-    .unwrap()
+    Terminal::spawn("cmd.exe", &args, cwd, 120, 32)
 }
 
 /// The rows of the 120-column screen. Its text has a line break only after a row that is not
@@ -66,10 +56,22 @@ pub fn find(screen: &str, text: &str) -> Option<(u16, u16)> {
     })
 }
 
-pub fn click_text(view: &PtyProcess, text: &str) {
+pub fn click_text(view: &Terminal, text: &str) {
     let (col, row) = find(&view.screen_text(), text)
         .unwrap_or_else(|| panic!("no {text:?} in:\n{}", view.screen_text()));
     view.write_input(&click_at(col + 1, row)).unwrap();
+}
+
+/// Clicks `text` once it is on the screen.
+pub fn click_text_when(view: &Terminal, text: &str) {
+    assert!(
+        wait_until(Duration::from_secs(20), || view
+            .screen_text()
+            .contains(text)),
+        "no {text:?} in:\n{}",
+        view.screen_text()
+    );
+    click_text(view, text);
 }
 
 pub fn right_click_at(col: u16, row: u16) -> Vec<u8> {

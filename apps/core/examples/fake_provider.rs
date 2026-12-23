@@ -160,9 +160,9 @@ mod agent {
 
     pub fn run(claude: bool, shell: bool) {
         // Without a terminal it only waits, as before.
-        let Ok(_raw) = weavr_cli::attach::terminal::RawTerminal::enter() else {
+        if raw_terminal().is_err() {
             return;
-        };
+        }
         let (send, keys) = channel();
         std::thread::spawn(move || {
             let mut buffer = [0; 65536];
@@ -189,6 +189,23 @@ mod agent {
             record,
         };
         agent.live();
+    }
+
+    /// Keys arrive one by one and as escape sequences. Never put back: it stays until it is
+    /// ended from outside.
+    fn raw_terminal() -> std::io::Result<()> {
+        crossterm::terminal::enable_raw_mode()?;
+        #[cfg(windows)]
+        {
+            use crossterm_winapi::{ConsoleMode, Handle};
+            const PROCESSED_OUTPUT: u32 = 0x0004;
+            const ESCAPE_SEQUENCES_AS_INPUT: u32 = 0x0200;
+            let input = ConsoleMode::from(Handle::current_in_handle()?);
+            input.set_mode(input.mode()? | ESCAPE_SEQUENCES_AS_INPUT)?;
+            let output = ConsoleMode::from(Handle::current_out_handle()?);
+            output.set_mode(output.mode()? | PROCESSED_OUTPUT)?;
+        }
+        Ok(())
     }
 
     fn draw(text: &str) {

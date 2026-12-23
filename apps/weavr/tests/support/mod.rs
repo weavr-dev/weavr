@@ -1,11 +1,12 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg(windows)]
 
-mod relay;
+pub mod terminal;
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// Console programs started by tests open no window, even when the test runner has no console.
@@ -26,6 +27,7 @@ impl TestHome {
 
     /// As on a computer where Weavr was never used: the interface greets.
     pub fn fresh() -> TestHome {
+        needs_the_service();
         TestHome {
             dir: tempfile::tempdir().unwrap(),
         }
@@ -86,6 +88,39 @@ impl TestHome {
     }
 }
 
+/// The service is a program of another repository (ADR-0014): `WEAVR_CORE` names it. `weavr`
+/// starts one that lies beside it before that, so there must be none, or the same.
+fn needs_the_service() {
+    static LOOKED: OnceLock<()> = OnceLock::new();
+    LOOKED.get_or_init(|| {
+        let beside = Path::new(env!("CARGO_BIN_EXE_weavr")).with_file_name("weavr-core.exe");
+        let named = std::env::var_os("WEAVR_CORE").filter(|v| !v.is_empty());
+        let Some(named) = named.map(PathBuf::from) else {
+            assert!(
+                beside.is_file(),
+                "WEAVR_CORE names no weavr-core to test with"
+            );
+            return;
+        };
+        assert!(named.is_file(), "WEAVR_CORE: no {}", named.display());
+        let real = |path: &Path| path.canonicalize().unwrap();
+        assert!(
+            !beside.exists() || real(&beside) == real(&named),
+            "{} would be used instead of WEAVR_CORE",
+            beside.display()
+        );
+    });
+}
+
+/// A stand-in for an AI tool on the screen, an example of this package.
+pub fn fake_agent() -> PathBuf {
+    let exe = Path::new(env!("CARGO_BIN_EXE_weavr"))
+        .with_file_name("examples")
+        .join("fake_agent.exe");
+    assert!(exe.exists(), "build it first: cargo build --examples");
+    exe
+}
+
 impl Drop for TestHome {
     fn drop(&mut self) {
         let out = self.weavr(&["daemon", "stop", "--yes"]);
@@ -129,25 +164,6 @@ pub fn state_of(home: &TestHome, id: &str) -> Option<String> {
         .map(|s| s["state"].as_str().unwrap().to_owned())
 }
 
-pub fn path_buf(p: &Path) -> PathBuf {
-    p.to_path_buf()
-}
-
-/// A relay with development login on a fresh database; `None` (with a note) without the settings
-/// that `relay.rs` names.
-pub async fn test_relay() -> Option<String> {
-    relay::fresh().await
-}
-
-/// Says that the running test did not look at anything. Straight to the output: the test runner
-/// keeps back what a test that passes prints the usual way.
-pub fn skipped(why: &str) {
-    use std::io::Write;
-    let thread = std::thread::current();
-    let test = thread.name().unwrap_or("a test");
-    let _ = writeln!(std::io::stderr(), "SKIPPED: {test}: {why}");
-}
-
 pub fn weavr(home: &TestHome, args: &[&str]) -> std::process::Output {
     home.weavr(args)
 }
@@ -165,13 +181,4 @@ pub fn ok(home: &TestHome, args: &[&str]) -> String {
 
 pub fn json(home: &TestHome, args: &[&str]) -> serde_json::Value {
     serde_json::from_str(&ok(home, args)).unwrap()
-}
-
-pub fn login(home: &TestHome, server: &str, account: &str) {
-    ok(
-        home,
-        &[
-            "login", "--server", server, "--dev", account, "--name", account,
-        ],
-    );
 }

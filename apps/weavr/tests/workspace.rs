@@ -11,7 +11,7 @@ use std::time::Duration;
 use support::*;
 use weavr_cli::ipc::{Connection, Request, Response};
 use weavr_cli::paths::StatePaths;
-use weavr_session::{Layout, PaneNode, SplitDir};
+use weavr_types::{Layout, PaneNode, SplitDir};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -90,7 +90,7 @@ fn ac8_layout_restored_after_daemon_restart_with_empty_panes() {
             Response::Session { session } => session.id,
             other => panic!("{other:?}"),
         };
-        layout.assign(second, weavr_session::SessionId::parse(&other).unwrap());
+        layout.assign(second, weavr_types::SessionId::parse(&other).unwrap());
         assert_eq!(
             conn.call(Request::SaveLayout {
                 path: work.clone(),
@@ -269,7 +269,7 @@ fn ended_sessions_stay_in_their_panes_when_asked_for() {
 
         let (panes, sessions) = opened(conn.call(open(true)).await.unwrap());
         assert_eq!(panes, [Some(id)]);
-        assert_eq!(sessions[0].state, weavr_session::SessionState::Exited);
+        assert_eq!(sessions[0].state, weavr_types::SessionState::Exited);
         assert_eq!(sessions[0].exit_code, Some(3));
 
         let (panes, sessions) = opened(conn.call(open(false)).await.unwrap());

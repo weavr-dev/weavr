@@ -11,11 +11,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use screen::*;
+use support::terminal::Terminal;
 use support::*;
 use weavr_cli::tui::tree::sidebar_width;
-use weavr_session::{ProcessStatus, PtyProcess};
+use weavr_types::SESSION_MARKER_ENV;
 
-fn open_in_terminal(home: &TestHome, work: &Path) -> PtyProcess {
+fn open_in_terminal(home: &TestHome, work: &Path) -> Terminal {
     let work = work.display().to_string();
     run_in_terminal(home, home.path(), &["workspace", "open", &work], &[])
 }
@@ -55,10 +56,7 @@ fn tui_in_a_real_terminal_types_splits_detaches_and_reopens() {
 
     view.write_input(b"\x02d").unwrap();
     assert!(
-        matches!(
-            view.wait_exit(Duration::from_secs(10)),
-            Some(ProcessStatus::Exited { code: Some(0) })
-        ),
+        view.wait_exit(Duration::from_secs(10)) == Some(0),
         "screen:\n{}",
         screen()
     );
@@ -136,10 +134,7 @@ fn mouse_clicks_split_open_tabs_and_leave_in_a_real_terminal() {
         .0;
     view.write_input(&click_at(leave.x + 1, leave.y)).unwrap();
     assert!(
-        matches!(
-            view.wait_exit(Duration::from_secs(10)),
-            Some(ProcessStatus::Exited { code: Some(0) })
-        ),
+        view.wait_exit(Duration::from_secs(10)) == Some(0),
         "clicking [Leave] leaves the interface:\n{}",
         screen()
     );
@@ -531,16 +526,8 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
 #[test]
 fn a_plain_weavr_inside_a_session_does_not_nest() {
     let home = TestHome::new();
-    let view = run_in_terminal(
-        &home,
-        home.path(),
-        &[],
-        &[(weavr_session::SESSION_MARKER_ENV, "1")],
-    );
-    assert!(matches!(
-        view.wait_exit(Duration::from_secs(10)),
-        Some(ProcessStatus::Exited { code: Some(2) })
-    ));
+    let view = run_in_terminal(&home, home.path(), &[], &[(SESSION_MARKER_ENV, "1")]);
+    assert!(view.wait_exit(Duration::from_secs(10)) == Some(2));
     assert!(
         view.screen_text().contains("already inside Weavr"),
         "{}",
@@ -732,104 +719,6 @@ async fn connecting_never_replaces_an_account_that_works() {
     steps.await.unwrap();
 }
 
-/// The whole team flow of the interface against the real relay, for two people.
-#[tokio::test(flavor = "multi_thread")]
-async fn two_people_meet_in_a_team_through_the_interface() {
-    let Some(server) = test_relay().await else {
-        return;
-    };
-    let steps = tokio::task::spawn_blocking(move || {
-        let open = |account: &str| {
-            let home = TestHome::new();
-            login(&home, &server, account);
-            let work = home.path().join("is");
-            std::fs::create_dir_all(&work).unwrap();
-            let credential = home.path().join("credential.test").display().to_string();
-            let env = [("WEAVR_CREDENTIAL_FILE", credential.as_str())];
-            let view = run_in_terminal(&home, &work, &[], &env);
-            assert!(wait_until(Duration::from_secs(20), || {
-                view.screen_text().contains("1 running")
-            }));
-            view.write_input(b"\x02t").unwrap();
-            (home, view)
-        };
-        let shows = |view: &PtyProcess, text: &str| {
-            assert!(
-                wait_until(Duration::from_secs(20), || view
-                    .screen_text()
-                    .contains(text)),
-                "no {text:?} in:\n{}",
-                view.screen_text()
-            );
-        };
-        let (_elif_home, elif) = open("elif");
-        shows(&elif, "not in a team yet");
-        click_text(&elif, "Create a team");
-        shows(&elif, "Team name");
-        elif.write_input("Ödeme ekibi\r".as_bytes()).unwrap();
-        shows(&elif, "Ödeme ekibi · members: 1");
-        click_text(&elif, "Make a link anyone can use once");
-        shows(&elif, "/join/wvi_");
-        let screen = elif.screen_text();
-        let row = rows(&screen)
-            .into_iter()
-            .find(|r| r.contains("/join/wvi_"))
-            .unwrap();
-        let link = row[row.find("http").unwrap()..]
-            .split([' ', '│'])
-            .next()
-            .unwrap()
-            .to_owned();
-
-        let (_deniz_home, deniz) = open("deniz");
-        shows(&deniz, "not in a team yet");
-        click_text(&deniz, "Join with an invite");
-        shows(&deniz, "Join a team");
-        deniz.write_input(format!("{link}\r").as_bytes()).unwrap();
-        shows(&deniz, "You joined Ödeme ekibi");
-        shows(&deniz, "members: 2");
-        shows(&deniz, "@elif · owner");
-        assert!(
-            !deniz.screen_text().contains("Invite a teammate"),
-            "a member cannot invite"
-        );
-        // A second team becomes the active one; switching goes back.
-        click_text(&deniz, "Create a team");
-        shows(&deniz, "Team name");
-        deniz.write_input(b"Deneme\r").unwrap();
-        shows(&deniz, "Deneme · members: 1");
-        click_text(&deniz, "Switch to Ödeme ekibi");
-        shows(&deniz, "Ödeme ekibi · members: 2");
-
-        // A named invite, and a relay's refusal said in words.
-        click_text_when(&elif, "Refresh");
-        shows(&elif, "@deniz · member");
-        click_text(&elif, "Join with an invite");
-        shows(&elif, "Join a team");
-        elif.write_input(b"wvi_yok\r").unwrap();
-        shows(&elif, "invite");
-        for view in [&elif, &deniz] {
-            view.write_input(b"\x1b").unwrap();
-            std::thread::sleep(Duration::from_millis(300));
-            view.write_input(b"\x02d").unwrap();
-            assert!(view.wait_exit(Duration::from_secs(10)).is_some());
-        }
-    });
-    steps.await.unwrap();
-}
-
-/// Clicks `text` once it is on the screen.
-fn click_text_when(view: &PtyProcess, text: &str) {
-    assert!(
-        wait_until(Duration::from_secs(20), || view
-            .screen_text()
-            .contains(text)),
-        "no {text:?} in:\n{}",
-        view.screen_text()
-    );
-    click_text(view, text);
-}
-
 #[test]
 fn theme_and_language_are_chosen_in_settings_and_kept() {
     let home = TestHome::new();
@@ -851,7 +740,7 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
         view.screen_text().contains("‹ Night ›")
     }));
     click_text_when(&view, "English");
-    let turkish = |view: &PtyProcess| {
+    let turkish = |view: &Terminal| {
         assert!(
             wait_until(Duration::from_secs(20), || view
                 .screen_text()
@@ -878,7 +767,7 @@ fn the_first_run_greets_once_and_leaves_the_keyboard_to_the_shell() {
     let home = TestHome::fresh();
     let work = home.path().join("proje");
     std::fs::create_dir_all(&work).unwrap();
-    let see = |view: &PtyProcess, wanted: &str| {
+    let see = |view: &Terminal, wanted: &str| {
         let seen = wait_until(Duration::from_secs(20), || {
             view.screen_text().contains(wanted)
         });
@@ -963,9 +852,7 @@ fn an_agents_stage_is_followed_on_screen_and_the_bell_rings_when_it_finishes() {
     let work = home.path().join("proje");
     std::fs::create_dir_all(&work).unwrap();
     let agent = home.path().join("claude.exe");
-    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
-        .with_file_name("examples")
-        .join("fake_provider.exe");
+    let fake = fake_agent();
     std::fs::copy(fake, &agent).unwrap();
     let view = open_in_terminal(&home, &work);
     assert!(wait_until(Duration::from_secs(20), || {
@@ -1001,9 +888,7 @@ fn an_agent_whose_shell_still_runs_has_not_finished() {
     let work = home.path().join("proje");
     std::fs::create_dir_all(&work).unwrap();
     let agent = home.path().join("claude.exe");
-    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
-        .with_file_name("examples")
-        .join("fake_provider.exe");
+    let fake = fake_agent();
     std::fs::copy(fake, &agent).unwrap();
     let view = open_in_terminal(&home, &work);
     let sees = |wanted: &str| {
@@ -1053,9 +938,7 @@ fn a_tool_installed_as_a_script_starts_and_leaves_a_shell() {
         std::fs::create_dir_all(&folder).unwrap();
         folder
     });
-    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
-        .with_file_name("examples")
-        .join("fake_provider.exe");
+    let fake = fake_agent();
     let agent = tools.join("claude.exe");
     std::fs::copy(fake, &agent).unwrap();
     let works = "* Pondering (1s - thinking)|esc to interrupt";
@@ -1073,8 +956,8 @@ fn a_tool_installed_as_a_script_starts_and_leaves_a_shell() {
         "{};{system};{system}\\WindowsPowerShell\\v1.0",
         bin.display()
     );
-    let log = home.path().join("calls").display().to_string();
-    let env = [("PATH", path.as_str()), ("FAKE_PROVIDER_LOG", &log)];
+    let exit = home.path().join("exit").display().to_string();
+    let env = [("PATH", path.as_str()), ("FAKE_AGENT_EXIT", &exit)];
     let view = run_in_terminal(&home, &work, &[], &env);
     let sees = |wanted: &str| {
         assert!(
@@ -1115,9 +998,7 @@ fn the_list_of_agents_leads_to_one_in_another_workspace() {
         folder
     });
     let agent = home.path().join("claude.exe");
-    let fake = Path::new(env!("CARGO_BIN_EXE_weavr"))
-        .with_file_name("examples")
-        .join("fake_provider.exe");
+    let fake = fake_agent();
     std::fs::copy(fake, &agent).unwrap();
     let screen = "BURADAYIM|────────|❯~|────────|~~⏵⏵~auto~mode~on~·~2~shells";
     let program = agent.display().to_string();
@@ -1225,7 +1106,7 @@ fn a_change_in_another_window_is_followed_and_not_undone() {
     let work = home.path().join("shop-api");
     std::fs::create_dir_all(&work).unwrap();
     let first = open_in_terminal(&home, &work);
-    let running = |view: &PtyProcess, n: &str| {
+    let running = |view: &Terminal, n: &str| {
         wait_until(Duration::from_secs(20), || view.screen_text().contains(n))
     };
     assert!(running(&first, "1 running"), "{}", first.screen_text());

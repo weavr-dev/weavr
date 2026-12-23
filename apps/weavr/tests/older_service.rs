@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::*;
+use tokio::net::windows::named_pipe::ServerOptions;
 use weavr_client::{PROTOCOL, StatePaths, read_control, send_control};
-use weavr_core::ipc::transport;
 
 /// What that service said to `request`; `None` for one it could not read.
 fn answer(request: &Value) -> Option<Value> {
@@ -46,8 +46,8 @@ fn older_service(home: &TestHome) -> Arc<Mutex<Vec<String>>> {
     lock.try_lock().unwrap();
     let lock = Arc::new(Mutex::new(Some(lock)));
     let name = home.path().file_name().unwrap().to_string_lossy();
-    let endpoint = transport::endpoint_name(&paths, &format!("older-{name}"));
-    let mut listener = transport::bind(&endpoint).unwrap();
+    let endpoint = format!(r"\\.\pipe\weavr-older-{name}");
+    let mut next = ServerOptions::new().create(&endpoint).unwrap();
     let daemon = json!({
         "endpoint": endpoint, "cookie": "synthetic", "pid": std::process::id(),
         "daemon_version": "0.1.0+d8def75", "protocol": PROTOCOL, "instance": "older",
@@ -56,7 +56,9 @@ fn older_service(home: &TestHome) -> Arc<Mutex<Vec<String>>> {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let heard = Arc::clone(&asked);
     tokio::spawn(async move {
-        while let Ok(mut stream) = listener.accept().await {
+        while next.connect().await.is_ok() {
+            let another = ServerOptions::new().create(&endpoint).unwrap();
+            let mut stream = std::mem::replace(&mut next, another);
             let (heard, lock) = (Arc::clone(&heard), Arc::clone(&lock));
             tokio::spawn(async move {
                 while let Ok(request) = read_control::<_, Value>(&mut stream).await {

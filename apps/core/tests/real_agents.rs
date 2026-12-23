@@ -1,6 +1,6 @@
 //! B2 acceptance with real tools (adapter-1 AC-5): one provider asks another through Weavr,
 //! on one computer, without an account. Calls real models, so it runs only on request:
-//! `cargo test -p weavr-cli --test real_agents -- --ignored`.
+//! `cargo test -p weavr-core --test real_agents -- --ignored`.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -26,7 +26,7 @@ fn claude_asks_antigravity_through_weavr_mcp() {
 
     let config = home.path().join("mcp.json");
     let server = serde_json::json!({"mcpServers": {"weavr": {
-        "command": env!("CARGO_BIN_EXE_weavr"),
+        "command": cli(),
         "args": ["mcp"],
         "env": {"WEAVR_HOME": home.path(), "WEAVR_LANG": "en"}
     }}});

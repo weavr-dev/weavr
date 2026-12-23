@@ -1,9 +1,13 @@
 //! Local IPC: handshake, cookie, protocol version (K-1, K-4, AC-6).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/cli.rs"]
+mod cli;
+
 use std::sync::Arc;
 use std::time::Duration;
 
+use cli::cli;
 use tokio::sync::Notify;
 use weavr_core::ipc::{
     self, ConnectError, DaemonFile, Handler, PROTOCOL, Request, Response, SessionView, frame,
@@ -208,7 +212,7 @@ async fn a_request_an_older_service_does_not_know_names_the_older_service() {
     let server = start_server().await;
     let home = server.paths.root.clone();
     let out = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_weavr"))
+        std::process::Command::new(cli())
             .args(["workspace", "list"])
             .env("WEAVR_HOME", home)
             .env("WEAVR_LANG", "en")

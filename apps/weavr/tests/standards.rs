@@ -3,30 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// WR-RS-08: the only files allowed to contain unsafe code (ADR-0007, ADR-0008, ADR-0010).
-const UNSAFE_ALLOWED_IN: &[&str] = &[
-    "crates/session/src/console.rs",
-    "crates/client/src/platform.rs",
-    "apps/core/src/platform.rs",
-];
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
+    for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|n| n == "target") {
-                continue;
-            }
             rust_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "rs") {
             out.push(path);
@@ -34,34 +14,23 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// WR-RS-08: this package has no unsafe code at all; what it needs of that lies in
+/// `weavr-client`.
 #[test]
-fn wr_rs_08_unsafe_code_only_in_the_allowed_modules() {
-    let root = workspace_root();
+fn wr_rs_08_there_is_no_unsafe_code() {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
     let keyword = concat!("un", "safe");
-    let mut files = Vec::new();
-    rust_files(&root.join("crates"), &mut files);
-    rust_files(&root.join("apps"), &mut files);
-    assert!(!files.is_empty());
-    for file in files {
-        let relative = file
-            .strip_prefix(&root)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-        if UNSAFE_ALLOWED_IN.contains(&relative.as_str())
-            || relative.ends_with("tests/standards.rs")
-        {
-            continue;
-        }
-        let text = std::fs::read_to_string(&file).unwrap();
+    let mut files = vec![package.join("build.rs")];
+    for folder in ["src", "tests", "examples"] {
+        rust_files(&package.join(folder), &mut files);
+    }
+    for file in files.iter().filter(|f| !f.ends_with("tests/standards.rs")) {
+        let text = std::fs::read_to_string(file).unwrap();
         let used = text.match_indices(keyword).any(|(i, _)| {
             let after = text[i + keyword.len()..].chars().next();
             let before = text[..i].chars().next_back();
             matches!(after, Some(' ' | '_' | '{')) && !before.is_some_and(|c| c.is_alphanumeric())
         });
-        assert!(
-            !used,
-            "{keyword} used outside {UNSAFE_ALLOWED_IN:?}: {relative}"
-        );
+        assert!(!used, "{keyword} used in {}", file.display());
     }
 }

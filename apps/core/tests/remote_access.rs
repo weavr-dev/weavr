@@ -535,7 +535,7 @@ async fn ac_16_without_an_account_nothing_connects_out() {
 
 /// Runs `weavr` with `args` as a program in a Weavr session would; its exit code.
 fn from_a_session(home: &TestHome, args: &[&str]) -> i64 {
-    let exe = env!("CARGO_BIN_EXE_weavr");
+    let exe = cli();
     let start = ["session", "start", "--json", "--", exe];
     let id = json(home, &[&start, args].concat())["id"].clone();
     let state = || {

@@ -32,16 +32,9 @@ crossterm_winapi.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-weavr-core = { path = "../core" }
-weavr-session.workspace = true
-weavr-protocol = { path = "../../crates/protocol" }
-snow = { version = "0.10.3", default-features = false, features = ["use-curve25519", "use-aes-gcm", "use-sha2", "use-getrandom"] }
-getrandom.workspace = true
-tokio-tungstenite = { version = "0.30", default-features = false }
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
-tokio-postgres = "0.7"
+portable-pty.workspace = true
 axum = "0.8"
-tokio = { workspace = true, features = ["fs", "test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
