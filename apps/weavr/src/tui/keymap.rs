@@ -123,6 +123,20 @@ pub const COMMANDS: &[Command] = &[
     command(Do::CloseTab, (b"&", "&"), "close_tab", Tabs, Pane),
     command(Do::MoveTabLeft, (b"<", "<"), "move_tab_left", Tabs, Pane),
     command(Do::MoveTabRight, (b">", ">"), "move_tab_right", Tabs, Pane),
+    command(
+        Do::MoveWorkspaceUp,
+        (b"{", "{"),
+        "move_workspace_up",
+        Go,
+        Nothing,
+    ),
+    command(
+        Do::MoveWorkspaceDown,
+        (b"}", "}"),
+        "move_workspace_down",
+        Go,
+        Nothing,
+    ),
     command(Do::Focus(Left), (b"\x1b[D", "←"), "focus_left", Panes, Pane),
     command(
         Do::Focus(Right),
@@ -238,6 +252,11 @@ pub const ROWS: &[Row] = &[
     row(Go, &[Do::Agents], "agents"),
     row(Go, &[Do::Workspaces], "workspaces"),
     row(Go, &[Do::NewWorkspace], "new_workspace"),
+    row(
+        Go,
+        &[Do::MoveWorkspaceUp, Do::MoveWorkspaceDown],
+        "move_workspace",
+    ),
     row(Go, &[Do::Column], "column"),
     row(Team, &[Do::Question], "question"),
     row(Team, &[Do::ShareTerminal], "share"),
@@ -327,6 +346,8 @@ mod tests {
             | Do::CloseTab
             | Do::MoveTabLeft
             | Do::MoveTabRight
+            | Do::MoveWorkspaceUp
+            | Do::MoveWorkspaceDown
             | Do::Team
             | Do::Settings
             | Do::Question
@@ -336,7 +357,7 @@ mod tests {
             | Do::ShareTerminal
             | Do::NewWorkspace => 1,
         };
-        let kinds = 29 + 2;
+        let kinds = 31 + 2;
         let found: HashSet<_> = COMMANDS
             .iter()
             .map(|c| std::mem::discriminant(&c.id))

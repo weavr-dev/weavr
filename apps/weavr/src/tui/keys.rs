@@ -32,6 +32,8 @@ pub enum TuiCommand {
     CloseTab,
     MoveTabLeft,
     MoveTabRight,
+    MoveWorkspaceUp,
+    MoveWorkspaceDown,
     Team,
     Settings,
     /// The teammate's question that waits longest.

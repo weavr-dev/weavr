@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use ratatui::layout::Rect;
-use weavr_types::PaneId;
+use weavr_types::{PaneId, workspace_key};
 
 use super::app::{App, Drag, Effect, leaf_session};
 use super::hits::Target;
@@ -89,13 +89,19 @@ impl App {
         to: usize,
         effects: &mut Vec<Effect>,
     ) -> bool {
-        let from = self.workspaces().iter().position(|w| w.path == path);
+        let from = self.place_of(path);
         let Some(from) = from.filter(|from| *from != to && to < self.workspaces().len()) else {
             return false;
         };
         let paths = self.reorder_workspaces(from, to);
         effects.push(Effect::OrderWorkspaces { paths });
         true
+    }
+
+    fn place_of(&self, path: &Path) -> Option<usize> {
+        let key = workspace_key(path);
+        let mut all = self.workspaces().iter();
+        all.position(|w| workspace_key(&w.path) == key)
     }
 
     pub(super) fn move_tab_items(&self, index: usize) -> Vec<Item> {
@@ -327,6 +333,13 @@ mod tests {
         assert_eq!(tabs(&app), ["web", "api", "db"]);
         let moved = choose(&mut app, Target::Workspace(0), "Move down");
         assert!(matches!(moved[..], [Effect::OrderWorkspaces { .. }]));
+        assert_eq!(places(&app), ["mid", "alt", "top"]);
+        // The open one, `mid`.
+        let moved = app.on_keys(b"\x02}", AREA);
+        assert!(matches!(moved[..], [Effect::OrderWorkspaces { .. }]));
+        assert_eq!(places(&app), ["alt", "mid", "top"]);
+        app.on_keys(b"\x02{", AREA);
+        assert_eq!(app.on_keys(b"\x02{", AREA), [], "it is the first one");
         assert_eq!(places(&app), ["mid", "alt", "top"]);
     }
 

@@ -1163,6 +1163,17 @@ impl App {
                 let tab = self.layout.active_tab;
                 self.move_tab(tab, tab + 1, effects);
             }
+            TuiCommand::MoveWorkspaceUp | TuiCommand::MoveWorkspaceDown => {
+                let from = self.open_workspace();
+                let to = match command == TuiCommand::MoveWorkspaceUp {
+                    true => from.checked_sub(1),
+                    false => Some(from + 1),
+                };
+                if let Some(to) = to {
+                    let path = self.workspace.clone();
+                    self.move_workspace(&path, to, effects);
+                }
+            }
             TuiCommand::NextTab | TuiCommand::PreviousTab => {
                 let count = self.layout.tabs.len();
                 if count > 0 {
