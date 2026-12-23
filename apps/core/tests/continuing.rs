@@ -228,6 +228,63 @@ async fn another_conversation_since_is_chosen_by_the_person() {
     sees(&mut view, "Pick a conversation").await;
 }
 
+/// It has no conversation, but its pane says what was there and it starts again.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_no_ai_tool_starts_again_after_the_service_was_gone() {
+    let place = Place::new();
+    let start = |name: &str, program: Option<&str>, args: &[&str]| Request::StartSession {
+        alias: Some(name.to_owned()),
+        program: program.map(str::to_owned),
+        args: args.iter().map(|a| (*a).to_owned()).collect(),
+        cwd: place.work.clone(),
+        cols: 80,
+        rows: 24,
+    };
+    let words = ["/d", "/q", "/k", "echo", "two words"];
+    let server = session(place.call(start("server", Some("cmd.exe"), &words)).await);
+    let shell = session(place.call(start("shell", None, &[])).await);
+    let (mut layout, _) = place.open().await;
+    let pane = layout.tabs[0].focus;
+    layout.assign(pane, SessionId::parse(&server.id).unwrap());
+    let pane = layout.new_tab("2");
+    layout.assign(pane, SessionId::parse(&shell.id).unwrap());
+    let save = Request::SaveLayout {
+        path: place.work.clone(),
+        layout,
+        revision: None,
+    };
+    assert_eq!(place.call(save).await, Response::Saved);
+    ok(&place.home, &["daemon", "stop", "--yes"]);
+    place.service();
+
+    let (_, sessions) = place.open().await;
+    let told: Vec<_> = sessions
+        .iter()
+        .map(|s| {
+            let program = s.program.as_deref();
+            (s.alias.as_str(), program, s.left, s.continues)
+        })
+        .collect();
+    let expected = [
+        ("server", Some("cmd.exe"), true, None),
+        ("shell", None, true, None),
+    ];
+    assert_eq!(told, expected);
+    assert_eq!(sessions[0].args, words);
+    let refused = Response::Error {
+        code: "nothing_to_continue".into(),
+    };
+    assert_eq!(place.again(&server.id, true).await, refused);
+    let next = session(place.again(&server.id, false).await);
+    assert_eq!(
+        (next.alias.as_str(), &next.workspace),
+        ("server", &place.work)
+    );
+    assert_eq!(args(&place, &next.id).await, words);
+    let next = session(place.again(&shell.id, false).await);
+    assert_eq!(next.alias, "shell");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_conversation_there_is_nothing_to_go_on_with() {
     let place = Place::new();

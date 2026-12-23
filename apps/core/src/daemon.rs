@@ -202,7 +202,6 @@ impl DaemonHandler {
         // parent exits (review I-1, OQ-19). A session that cannot be marked does not run:
         // unmarked, it could pass the gates (fails closed).
         let registry = registry.marking(crate::platform::mark_session_process);
-        let registry = registry.keeping(continuing::kept);
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),

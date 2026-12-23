@@ -41,8 +41,6 @@ pub struct SessionRegistry {
     inner: Arc<Inner>,
     /// Hears the id of each new process at once.
     mark: fn(u32) -> bool,
-    /// Whether the pane of what was started here stays after the service that ran it is gone.
-    keep: fn(&CommandSpec) -> bool,
 }
 
 struct Inner {
@@ -174,7 +172,6 @@ impl SessionRegistry {
                 events,
             }),
             mark: |_| true,
-            keep: |_| false,
         }
     }
 
@@ -184,13 +181,6 @@ impl SessionRegistry {
     #[must_use]
     pub fn marking(self, mark: fn(u32) -> bool) -> SessionRegistry {
         SessionRegistry { mark, ..self }
-    }
-
-    /// The same sessions, where a pane also keeps one that ended with an earlier service, or
-    /// without a last screen, if `keep` says so of what was started in it.
-    #[must_use]
-    pub fn keeping(self, keep: fn(&CommandSpec) -> bool) -> SessionRegistry {
-        SessionRegistry { keep, ..self }
     }
 
     pub fn start(
@@ -396,15 +386,15 @@ impl SessionRegistry {
         Some(entry.spec.clone())
     }
 
-    /// A session that ended, in this instance or an earlier one, and what was started in it:
-    /// only what a pane keeps ([`SessionRegistry::keeping`]).
+    /// A session that ended, in this instance or an earlier one, and what was started in it;
+    /// not one that its owner ended.
     pub fn remembered(&self, id: &SessionId) -> Option<(SessionInfo, CommandSpec)> {
         let (info, command) = self.inner.store.started(id).ok()??;
         // A session of this instance is known better here: what it was called, how it ended.
         let info = self.find(id).unwrap_or(info);
         let spec = read_command(&command, info.workspace.clone())?;
         let ended = info.state != SessionState::Running;
-        (ended && (self.keep)(&spec)).then_some((info, spec))
+        ended.then_some((info, spec))
     }
 
     /// What was started in the last sessions of the folder of `path`, and whether it runs.

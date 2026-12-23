@@ -1076,6 +1076,62 @@ fn a_program_that_ended_before_the_interface_was_opened_has_a_tab() {
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
 
+/// After the service was stopped, as with every restart of the computer, each tab still says
+/// what was there and starts it again: a program with its arguments in its folder, or a shell.
+#[test]
+fn after_the_service_stopped_every_tab_keeps_its_name_and_starts_again() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    let folder = work.display().to_string();
+    let script = "echo run>>runs.txt& echo ready& pause>nul";
+    let out = home.weavr(&[
+        "session", "start", "--name", "deploy", "--cwd", &folder, "--", "cmd.exe", "/d", "/c",
+        script,
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let names = || {
+        let list = home.sessions_json();
+        let running = list.iter().filter(|s| s["state"] == "running");
+        let names = running.map(|s| s["alias"].as_str().unwrap_or_default().to_owned());
+        let mut names: Vec<String> = names.collect();
+        names.sort();
+        names
+    };
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    let shows = |text: &str| wait_until(Duration::from_secs(20), || screen().contains(text));
+    assert!(shows("2 deploy"), "{}", screen());
+    let before = names();
+    assert_eq!(before.len(), 2, "{before:?}");
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    assert!(home.weavr(&["daemon", "stop", "--yes"]).status.success());
+
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    let shows = |text: &str| wait_until(Duration::from_secs(20), || screen().contains(text));
+    assert!(shows("2 deploy"), "{}", screen());
+    // The shell in front.
+    assert!(shows("Stopped with Weavr"), "{}", screen());
+    assert!(names().is_empty(), "nothing starts by itself");
+    std::thread::sleep(Duration::from_secs(1));
+    click_text(&view, "[Start again]");
+    let running = |count| wait_until(Duration::from_secs(20), || names().len() == count);
+    assert!(running(1), "{}", screen());
+    click_text(&view, "2 deploy");
+    assert!(shows("Stopped with Weavr"), "{}", screen());
+    std::thread::sleep(Duration::from_secs(1));
+    click_text(&view, "[Start again]");
+    assert!(shows("ready"), "{}", screen());
+    assert!(running(2), "{}", screen());
+    let runs = std::fs::read_to_string(work.join("runs.txt")).unwrap();
+    assert_eq!(runs.lines().count(), 2);
+    assert_eq!(names(), before);
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
 /// What a program said last is there after leaving and coming back, and it starts again with
 /// what it was started with, in its folder.
 #[test]

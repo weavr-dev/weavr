@@ -107,7 +107,7 @@ pub enum Request {
         #[serde(default)]
         empty: bool,
         /// Panes also keep sessions that ended by themselves and whose last screen is still
-        /// there, and the AI tools that ended with the service, whose screen is empty;
+        /// there, and those that ended with the service, whose screen is empty;
         /// `sessions` has them too, and [`Request::Attach`] shows it. Otherwise such panes are
         /// emptied, here and in the stored layout.
         #[serde(default)]
@@ -453,7 +453,7 @@ pub struct SessionView {
     /// here, or the service is an older one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<Continues>,
-    /// It did not end by itself: the service ended, or the computer. Told with `continues`.
+    /// It did not end by itself: the service ended, or the computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left: bool,
 }

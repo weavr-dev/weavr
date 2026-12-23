@@ -294,25 +294,28 @@ fn last_screens_are_few_and_go_with_their_workspace() {
     assert_eq!(kept(&reg), 0);
 }
 
-/// After a crash or a stop of the service, a pane keeps what is worth taking up again, with
-/// every word it was started with; not what its owner ended.
+/// After a crash or a stop of the service, a pane keeps what was in it, with every word it was
+/// started with, and how it ended; not what its owner ended.
 #[test]
 fn a_pane_keeps_what_ended_with_the_service() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("shop-api");
     std::fs::create_dir_all(&work).unwrap();
-    let keep = |spec: &weavr_session::CommandSpec| spec.args.iter().any(|a| a == "worth it");
-    let before = registry(&dir, "before").keeping(keep);
-    let run = |word: &str| {
+    let before = registry(&dir, "before");
+    let run = |last: &[&str]| {
         let mut spec = cmd_shell();
-        spec.args = ["/d", "/q", "/k", "rem", word].map(str::to_owned).to_vec();
+        let args = ["/d", "/q"].iter().chain(last);
+        spec.args = args.map(|a| (*a).to_owned()).collect();
         spec.cwd.clone_from(&work);
         before.start(None, spec, size80x24()).unwrap().id
     };
-    let (crashed, stopped) = (run("worth it"), run("worth it"));
-    let (ended, plain) = (run("worth it"), run("no"));
+    let stays = ["/k", "rem", "in words"];
+    let (crashed, stopped, ended) = (run(&stays), run(&stays), run(&stays));
+    let failed = run(&["/c", "exit", "3"]);
+    let state = |id| before.find(id).unwrap().state;
+    assert!(wait_until(secs(10), || state(&failed) == SessionState::Exited));
     let mut layout = weavr_session::Layout::new(Some(crashed.clone()));
-    for id in [&stopped, &ended, &plain] {
+    for id in [&stopped, &ended, &failed] {
         let pane = layout.new_tab("x");
         layout.assign(pane, id.clone());
     }
@@ -321,25 +324,27 @@ fn a_pane_keeps_what_ended_with_the_service() {
     assert_eq!(before.stop(&stopped).unwrap().exit_code, None);
     before.terminate(&ended).unwrap();
 
-    let after = registry(&dir, "after").keeping(keep);
+    let after = registry(&dir, "after");
     after.mark_lost_from_previous_instances().unwrap();
     let (_, kept) = after.open_workspace(&work, None, true).unwrap();
-    assert_eq!(kept.sessions(), [crashed.clone(), stopped.clone()]);
+    let left = [crashed.clone(), stopped.clone(), failed.clone()];
+    assert_eq!(kept.sessions(), left);
     let (info, spec) = after.remembered(&crashed).unwrap();
     assert_eq!(info.state, SessionState::Lost);
     assert_eq!(spec.program.as_deref(), Some("cmd.exe"));
-    assert_eq!(spec.args, ["/d", "/q", "/k", "rem", "worth it"]);
+    assert_eq!(spec.args, ["/d", "/q", "/k", "rem", "in words"]);
     let (info, _) = after.remembered(&stopped).unwrap();
     assert_eq!((info.state, info.exit_code), (SessionState::Exited, None));
+    let (info, _) = after.remembered(&failed).unwrap();
+    assert_eq!(info.exit_code, Some(3));
     // The one its owner ended is not known any more; the other can be told apart from them.
     let started = after.started_in(&work);
     let ids: Vec<_> = started.iter().map(|(id, ..)| id.clone()).collect();
-    assert_eq!(ids, [plain.clone(), stopped, crashed.clone()]);
+    assert_eq!(ids, [failed, stopped, crashed.clone()]);
     // Whoever does not ask for ended ones gets empty panes, as before.
     let (_, emptied) = after.open_workspace(&work, None, false).unwrap();
     assert!(emptied.sessions().is_empty());
     before.terminate(&crashed).unwrap();
-    before.terminate(&plain).unwrap();
 }
 
 #[test]

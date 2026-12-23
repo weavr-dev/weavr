@@ -11,11 +11,6 @@ use crate::ipc::{Response, SessionView};
 /// The size of the empty screen of a session whose last one is not kept.
 const EMPTY: TermSize = TermSize { cols: 80, rows: 24 };
 
-/// Whether a pane keeps what was started after the service that ran it is gone: an AI tool.
-pub(super) fn kept(spec: &CommandSpec) -> bool {
-    tool_in(spec.program.as_deref(), &spec.args).is_some()
-}
-
 /// An AI tool whose conversation can be named gets a name for it, so that it can go on later.
 pub(super) fn named(mut spec: CommandSpec) -> CommandSpec {
     // Without one it still starts; it only cannot be told which conversation it had.
@@ -35,9 +30,7 @@ impl DaemonHandler {
     /// Whether the conversation of the AI tool in a session goes on, now that it ended.
     pub(super) fn continues_in(&self, id: &SessionId) -> Option<Continues> {
         let (info, spec) = self.started(id)?;
-        if !kept(&spec) {
-            return None;
-        }
+        tool_in(spec.program.as_deref(), &spec.args)?;
         let name = |spec: &CommandSpec| named_conversation(spec.program.as_deref(), &spec.args);
         let own = name(&spec);
         let others = self.registry.started_in(&info.workspace);
@@ -65,7 +58,7 @@ impl DaemonHandler {
             view.continues = self.continues_in(&info.id);
             // The exit code of what the service ended itself is not kept.
             let earlier = self.registry.find(&info.id).is_none();
-            view.left = view.continues.is_some() && earlier && info.exit_code.is_none();
+            view.left = earlier && info.exit_code.is_none();
         }
         view
     }
