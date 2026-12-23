@@ -34,8 +34,8 @@ This file holds the design rules shared by all surfaces. A particular screen or 
 
 1. Workspaces are on the left, panes in the middle, the active device and connection state at the bottom.
 2. The inbox is a view of its own; a waiting request does not mix with the terminal being typed in and does not arrive there as keystrokes.
-3. Every operation can be done with the mouse and with the keyboard. The screen itself names no keys and counts nothing that its lists already show; the keys are listed in a window of their own (✅ 2026-12-23, decided by: founder).
-4. Workspaces and tabs stay where their owner puts them. Using one does not change its place, and every surface shows the same order (✅ 2026-12-23, decided by: founder).
+3. The screen itself names no keys and counts nothing that its lists already show (✅ 2026-12-23, decided by: founder). Every operation can be done with the mouse and with the keyboard, and the keys are listed in a window of their own (🟡).
+4. Workspaces and tabs can be moved and stay where their owner puts them; using one does not change its place (✅ 2026-12-23, decided by: founder). Every surface shows the same order (🟡).
 
 ## Web
 
