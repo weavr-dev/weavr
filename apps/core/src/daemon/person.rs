@@ -53,6 +53,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::OpenWorkspace { .. }
         | Request::ListWorkspaces
         | Request::RenameWorkspace { .. }
+        | Request::OrderWorkspaces { .. }
         | Request::ForgetWorkspace { .. }
         | Request::SaveLayout { .. }
         | Request::MayAsk

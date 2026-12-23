@@ -1000,11 +1000,17 @@ impl Handler for DaemonHandler {
                     Err(e) => session_reply(Err(e), "open_workspace_failed"),
                 }
             }
-            Request::ListWorkspaces => match self.registry.workspaces() {
+            Request::OrderWorkspaces { paths } => match self.registry.order_workspaces(&paths) {
+                Ok(()) => Response::Saved,
+                Err(e) => Response::Error {
+                    code: format!("order_workspaces_failed: {e}"),
+                },
+            },
+            Request::ListWorkspaces => match self.registry.workspaces_with_places() {
                 Ok(list) => Response::Workspaces {
                     workspaces: list
                         .into_iter()
-                        .map(|(path, updated_at_ms)| {
+                        .map(|(path, updated_at_ms, place)| {
                             let layout = self.registry.layout_of(&path).ok().flatten();
                             let tabs = layout.as_ref().map_or(0, |l| l.tabs.len());
                             let sessions_running = self.running_in(&path, layout.as_ref());
@@ -1014,6 +1020,7 @@ impl Handler for DaemonHandler {
                                 tabs,
                                 sessions_running,
                                 updated_at_ms,
+                                place,
                             }
                         })
                         .collect(),

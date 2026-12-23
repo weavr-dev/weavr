@@ -2,6 +2,7 @@
 
 mod started;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
@@ -516,6 +517,24 @@ impl SessionRegistry {
     /// Stored workspaces and when each last changed, most recent first.
     pub fn workspaces(&self) -> Result<Vec<(PathBuf, i64)>, SessionError> {
         Ok(self.inner.store.list_workspaces()?)
+    }
+
+    /// Gives the workspaces their places in the list, in the order of `paths`.
+    pub fn order_workspaces(&self, paths: &[PathBuf]) -> Result<(), SessionError> {
+        let keys: Vec<String> = paths.iter().map(|path| workspace_key(path)).collect();
+        Ok(self.inner.store.order_workspaces(&keys)?)
+    }
+
+    /// The stored workspaces, the latest first, each with the place its owner gave it.
+    #[allow(clippy::type_complexity)]
+    pub fn workspaces_with_places(&self) -> Result<Vec<(PathBuf, i64, Option<u32>)>, SessionError> {
+        let places: HashMap<String, u32> = self.inner.store.places()?;
+        let all = self.workspaces()?.into_iter();
+        let placed = all.map(|(path, at)| {
+            let place = places.get(&workspace_key(&path)).copied();
+            (path, at, place)
+        });
+        Ok(placed.collect())
     }
 
     /// The stored layout of the workspace of `path`, unchanged.

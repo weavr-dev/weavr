@@ -3,6 +3,7 @@
 mod started;
 pub(crate) use started::Had;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -131,6 +132,10 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        // Beside the numbered versions: earlier ones open the file as before and know no places.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS places(key TEXT PRIMARY KEY, place INTEGER NOT NULL);",
+        )?;
         started::prepare(&conn)?;
         Ok(Store {
             conn: Mutex::new(conn),
@@ -306,9 +311,34 @@ impl Store {
 
     /// Forgets a workspace; nothing happens if it is not stored.
     pub fn delete_workspace(&self, key: &str) -> Result<(), StoreError> {
-        self.conn()
-            .execute("DELETE FROM workspaces WHERE key = ?1", params![key])?;
+        let conn = self.conn();
+        conn.execute("DELETE FROM workspaces WHERE key = ?1", params![key])?;
+        conn.execute("DELETE FROM places WHERE key = ?1", params![key])?;
         Ok(())
+    }
+
+    /// Gives the stored workspaces among `keys` their places in this order; all others lose
+    /// theirs.
+    pub fn order_workspaces(&self, keys: &[String]) -> Result<(), StoreError> {
+        let mut conn = self.conn();
+        let change = conn.transaction()?;
+        change.execute("DELETE FROM places", [])?;
+        for (place, key) in (0_i64..).zip(keys) {
+            change.execute(
+                "INSERT OR IGNORE INTO places(key, place) SELECT key, ?2 FROM workspaces WHERE key = ?1",
+                params![key, place],
+            )?;
+        }
+        change.commit()?;
+        Ok(())
+    }
+
+    /// The places given by `order_workspaces`, by key.
+    pub fn places(&self) -> Result<HashMap<String, u32>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT key, place FROM places")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Stored workspaces with the time they last changed, most recent first.
@@ -567,6 +597,37 @@ mod tests {
             store.load_layout("c:/projeler/ön-yüz").unwrap(),
             Some((path, changed))
         );
+    }
+
+    #[test]
+    fn workspaces_keep_the_places_their_owner_gave_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("weavr.db");
+        let layout = Layout::new(None);
+        let keys = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let store = Store::open(&file).unwrap();
+        for (at, name) in (0..).zip(["a", "b", "c"]) {
+            store
+                .save_layout(name, Path::new(name), &layout, at)
+                .unwrap();
+        }
+        assert!(store.places().unwrap().is_empty());
+        store
+            .order_workspaces(&keys(&["c", "unknown", "a", "c"]))
+            .unwrap();
+        // Used again, and after a restart, each stays where it is.
+        store.save_layout("a", Path::new("a"), &layout, 9).unwrap();
+        drop(store);
+        let store = Store::open(&file).unwrap();
+        let places = store.places().unwrap();
+        assert_eq!(places.len(), 2, "{places:?}");
+        assert!(places["c"] < places["a"]);
+        store.delete_workspace("c").unwrap();
+        assert_eq!(store.places().unwrap().len(), 1);
+        store.order_workspaces(&keys(&["b"])).unwrap();
+        assert!(store.places().unwrap().contains_key("b"));
+        // The build before this one refuses a file with a version it does not know.
+        assert_eq!(store.schema_version().unwrap(), 3);
     }
 
     #[test]
