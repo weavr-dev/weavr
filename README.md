@@ -14,7 +14,7 @@
 Coding agents work for minutes at a time, in several projects at once. Weavr keeps their terminals running in the background, shows which one works and which one waits for you, and lets a teammate's agent ask yours a question: only if you allow it, and only for as long as you allow it.
 
 - **Nothing is lost when a window closes.** Terminals belong to a local service. Close the view and open it again tomorrow.
-- **You see who needs you.** Weavr knows Claude Code, Codex, OpenCode and Antigravity, and shows whether each is working, idle or waiting for you.
+- **You see who needs you.** Weavr knows Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, GitHub Copilot, Cursor and Cline, and shows whether each is working, idle or waiting for you.
 - **Teams, with permission.** Share one terminal, a workspace or everything, for two hours or without an end. Take it back at any moment.
 - **After a restart you go on.** Every pane keeps its name and what ran in it, and starts it again with one click. Claude Code goes on with its conversation; the other tools begin a new one.
 - **What a terminal said stays there.** A program that ended keeps its last screen until the service stops; `Ctrl+B`, then `f`, finds a word in the history.

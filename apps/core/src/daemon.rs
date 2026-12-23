@@ -395,7 +395,7 @@ impl DaemonHandler {
             .filter(|s| s.state == SessionState::Running)
             .filter_map(|s| {
                 let process = self.registry.process(&s.id)?;
-                let known = |name: &str| templates.of_program(name);
+                let known = |p: &_| templates.of_process(p, crate::platform::command_line);
                 let (template, program) =
                     weavr_adapter::find_program(&table, process.pid()?, known)?;
                 let screen = process.screen_rows().join("\n");

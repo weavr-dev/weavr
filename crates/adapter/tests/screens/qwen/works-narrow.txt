@@ -1,0 +1,23 @@
+  > SLOW look at the settings        │
+                                     │
+  ◆︎ Looking at line 0 of the         │
+    settings.                        │
+    Looking at line 1 of the         │
+    settings.                        │
+    Looking at line 2 of the         │
+    settings.                        │
+    Looking at line 3 of the         │
+    settings.                        │
+    Looking at line 4 of the         │
+    settings.                        │
+    Looking at line 5 of the         │
+    settings.                        │
+    Looking at line 6 of the         │
+
+  ⠏ (10s · esc to cancel)
+  ──────────────────────────────────
+  >   Type your message or
+    @path/to/file
+  ─ ⏸ Ask permissions (tab to c… ──
+  ➜ api · my-model
+  Enter to steer · Ctrl+Q to queue

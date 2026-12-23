@@ -1,0 +1,16 @@
+  Tips: You can run any shell commands from Qwen Code using ! (e.g. !ls).
+  ●︎ Read context files: ~\.qwen\output-language.md
+
+  > AGENT look for it
+  ? Agent Look at the port ←
+
+     Look at the port
+
+   Do you want to proceed?
+
+   › 1. Yes, allow once
+     2. Always allow use agent "general-purpose" in this project
+     3. Always allow use agent "general-purpose" for this user
+     4. No, suggest changes (esc)
+
+  ⠏ Waiting for user confirmation...

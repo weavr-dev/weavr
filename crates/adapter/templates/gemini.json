@@ -1,0 +1,14 @@
+{
+  "id": "gemini",
+  "name": "Gemini CLI",
+  "programs": ["gemini"],
+  "scripts": ["node_modules/@google/gemini-cli"],
+  "rows": 14,
+  "rules": [
+    { "stage": "waiting", "all": ["1. allow once", "no, suggest changes"] },
+    { "stage": "waiting", "all": ["1. trust folder (", "don't trust"] },
+    { "stage": "waiting", "row_starts": ["│ enter to select ·", "│ enter to submit ·"] },
+    { "stage": null, "row_starts": ["{spinner} initializing", "{spinner} connecting to mcp"] },
+    { "stage": "working", "row_starts": ["{spinner} "] }
+  ]
+}

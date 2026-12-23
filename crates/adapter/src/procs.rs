@@ -14,16 +14,16 @@ pub struct ProcInfo {
 
 /// The provider program running under `root` (the session's own process), nearest first.
 pub fn find_agent(table: &[ProcInfo], root: u32) -> Option<(Provider, ProcInfo)> {
-    find_program(table, root, Provider::from_program)
+    find_program(table, root, |p| Provider::from_program(&p.name))
 }
 
-/// The nearest program under `root`, itself included, whose name `known` recognises.
+/// The nearest program under `root`, itself included, that `known` recognises.
 pub fn find_program<T>(
     table: &[ProcInfo],
     root: u32,
-    known: impl Fn(&str) -> Option<T>,
+    known: impl Fn(&ProcInfo) -> Option<T>,
 ) -> Option<(T, ProcInfo)> {
-    let recognise = |p: &ProcInfo| known(&p.name).map(|found| (found, p.clone()));
+    let recognise = |p: &ProcInfo| known(p).map(|found| (found, p.clone()));
     // `weavr session start -- claude` makes the agent the session's own process.
     if let Some(found) = table.iter().find(|p| p.pid == root).and_then(recognise) {
         return Some(found);
@@ -42,6 +42,54 @@ pub fn find_program<T>(
         seen.extend(&level);
     }
     None
+}
+
+/// The script that a program such as Node.js runs, read from its command line. Many tools are
+/// installed that way, and their process has the other program's name.
+pub(crate) struct Script(String);
+
+impl Script {
+    const RUNNERS: [&str; 3] = ["node", "bun", "deno"];
+
+    pub(crate) fn has_runner_name(program: &str) -> bool {
+        let program = program.rsplit(['/', '\\']).next().unwrap_or(program);
+        let program = program.to_lowercase();
+        let stem = program.strip_suffix(".exe").unwrap_or(&program);
+        Script::RUNNERS.contains(&stem)
+    }
+
+    /// The first word that is no option; `None` when the program runs no scripts.
+    pub(crate) fn of(command_line: &str) -> Option<Script> {
+        let mut words = words(command_line);
+        words
+            .next()
+            .filter(|program| Script::has_runner_name(program))?;
+        let script = words.find(|word| !word.starts_with('-'))?;
+        Some(Script(script.replace('\\', "/").to_lowercase()))
+    }
+
+    /// Whether it lies in a folder whose path ends with `folder`.
+    pub(crate) fn is_in(&self, folder: &str) -> bool {
+        self.0.contains(&format!("/{}/", folder.to_lowercase()))
+    }
+
+    /// Whether it is the command `name` itself, as the links are that npm makes.
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        self.0.rsplit('/').next() == Some(&name.to_lowercase())
+    }
+}
+
+/// The words of a command line; quotes keep the spaces of a path together.
+fn words(line: &str) -> impl Iterator<Item = &str> {
+    let mut rest = line.trim_start();
+    std::iter::from_fn(move || {
+        let (word, after) = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+            None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+        };
+        rest = after.trim_start();
+        (!word.is_empty()).then_some(word)
+    })
 }
 
 /// All processes of this machine: a CIM query on Windows, `ps` elsewhere.
@@ -148,6 +196,31 @@ mod tests {
         let (provider, agent) = find_agent(&table, 10).unwrap();
         assert_eq!((provider, agent.pid), (Provider::ClaudeCode, 11));
         assert!(agent.command_line.ends_with("--resume c-1"));
+    }
+
+    #[test]
+    fn a_script_is_told_by_what_the_program_was_told_to_run() {
+        let runs = |line: &str| Script::of(line);
+        let entry = r"C:\Users\elif\AppData\Roaming\npm\node_modules\@qwen-code\qwen-code\cli.js";
+        for line in [
+            format!(r#""C:\Program Files\nodejs\node.exe"  "{entry}" --resume"#),
+            format!("node --expose-gc {entry}"),
+        ] {
+            let script = runs(&line).unwrap();
+            assert!(script.is_in("node_modules/@qwen-code/qwen-code"), "{line}");
+            assert!(!script.is_in("node_modules/qwen-code"), "{line}");
+            assert!(!script.is_called("cli"), "{line}");
+        }
+        // On Linux and macOS the program is a link to the script.
+        let script = runs("/usr/bin/node /usr/local/bin/qwen --model x").unwrap();
+        assert!(script.is_called("qwen") && !script.is_in("qwen"));
+        // A project's own file, a value that only names the package, and no script at all.
+        assert!(!runs("node qwen.js").unwrap().is_called("qwen"));
+        let other = runs("node build.js node_modules/@qwen-code/qwen-code/cli.js").unwrap();
+        assert!(!other.is_in("@qwen-code/qwen-code"));
+        for line in ["node", "node -v", "", "npm run dev", "\"node"] {
+            assert!(runs(line).is_none(), "{line}");
+        }
     }
 
     #[test]

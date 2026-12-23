@@ -149,7 +149,10 @@ impl Panes {
         let process = self.registry.process(&SessionId::parse(session).ok()?)?;
         let table = crate::platform::processes().ok()?;
         let templates = Templates::load(Some(&self.paths.agents_dir()));
-        let known = |name: &str| templates.of_program(name).cloned();
+        let known = |p: &_| {
+            let found = templates.of_process(p, crate::platform::command_line);
+            found.cloned()
+        };
         let (template, _) = weavr_adapter::find_program(&table, process.pid()?, known)?;
         Some(Pane { process, template })
     }

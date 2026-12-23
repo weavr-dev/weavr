@@ -8,6 +8,7 @@ use serde::Deserialize;
 use weavr_types::Stage;
 
 use crate::background::{Background, BackgroundRows};
+use crate::procs::{ProcInfo, Script};
 
 /// Matches when every text of `all`, one of `any` and a row starting with one of `row_starts`
 /// are there; an empty list asks for nothing. Texts are compared in lower case, and one that the
@@ -40,6 +41,9 @@ pub struct Template {
     pub name: String,
     /// Program names without `.exe`.
     pub programs: Vec<String>,
+    /// The folders its script lies in, for a tool that another program runs.
+    #[serde(default)]
+    scripts: Vec<String>,
     /// How the row a person types into looks. Without it nothing is ever typed into the tool.
     #[serde(default)]
     input: Option<InputRow>,
@@ -349,11 +353,16 @@ impl Template {
     }
 }
 
-const BUILT_IN: [&str; 4] = [
+const BUILT_IN: [&str; 9] = [
     include_str!("../templates/claude-code.json"),
     include_str!("../templates/antigravity.json"),
     include_str!("../templates/opencode.json"),
     include_str!("../templates/codex.json"),
+    include_str!("../templates/qwen.json"),
+    include_str!("../templates/gemini.json"),
+    include_str!("../templates/copilot.json"),
+    include_str!("../templates/cline.json"),
+    include_str!("../templates/cursor.json"),
 ];
 
 impl Templates {
@@ -399,6 +408,30 @@ impl Templates {
         self.list.iter().find(known)
     }
 
+    /// The template of the tool that `process` is. A tool that is a script has the name of the
+    /// program that runs it; then the command line tells, which `command_line` is asked for when
+    /// the list of processes came without it. It is only compared, never kept.
+    pub fn of_process(
+        &self,
+        process: &ProcInfo,
+        command_line: impl Fn(u32) -> Option<String>,
+    ) -> Option<&Template> {
+        if let Some(found) = self.of_program(&process.name) {
+            return Some(found);
+        }
+        let script = if !process.command_line.is_empty() {
+            Script::of(&process.command_line)
+        } else if Script::has_runner_name(&process.name) {
+            Script::of(&command_line(process.pid)?)
+        } else {
+            None
+        }?;
+        self.list.iter().find(|t| {
+            t.scripts.iter().any(|f| script.is_in(f))
+                || t.programs.iter().any(|p| script.is_called(p))
+        })
+    }
+
     pub fn by_id(&self, id: &str) -> Option<&Template> {
         self.list.iter().find(|t| t.id == id)
     }
@@ -414,6 +447,48 @@ mod tests {
             .of_program(program)
             .unwrap()
             .stage(screen)
+    }
+
+    #[test]
+    fn a_tool_that_runs_as_a_script_is_known_by_its_place() {
+        let package = r"C:\npm\node_modules\@qwen-code\qwen-code\cli.js";
+        let process = |name: &str, command_line: &str| crate::ProcInfo {
+            pid: 7,
+            parent: 1,
+            name: name.into(),
+            command_line: command_line.into(),
+        };
+        let templates = Templates::load(None);
+        let id = |process: &crate::ProcInfo, line: Option<&str>| {
+            let asked = std::cell::Cell::new(false);
+            let line = |pid| {
+                assert_eq!(pid, 7);
+                asked.set(true);
+                line.map(str::to_owned)
+            };
+            let found = templates.of_process(process, line).map(|t| t.id.clone());
+            (found, asked.get())
+        };
+        let qwen = Some("qwen".to_owned());
+        let line = format!("node.exe {package}");
+        // Windows lists no command lines, so it is asked for; only for what runs scripts.
+        assert_eq!(
+            id(&process("node.exe", ""), Some(&line)),
+            (qwen.clone(), true)
+        );
+        assert_eq!(id(&process("node.exe", ""), None), (None, true));
+        assert_eq!(id(&process("cmd.exe", ""), Some(&line)), (None, false));
+        let claude = Some("claude-code".to_owned());
+        assert_eq!(id(&process("claude.exe", ""), None), (claude, false));
+        let place = r"C:\Users\elif\AppData\Local\cursor-agent\versions\2026.12.15\index.js";
+        let line = format!(r#""node.exe" "{place}" agent"#);
+        let cursor = Some("cursor".to_owned());
+        assert_eq!(id(&process("node.exe", ""), Some(&line)), (cursor, true));
+        // Elsewhere it is in the list; Node.js gives its main thread another name there.
+        for name in ["node", "MainThread"] {
+            let listed = process(name, "node /usr/local/bin/qwen");
+            assert_eq!(id(&listed, None), (qwen.clone(), false));
+        }
     }
 
     // The screens below were taken from the tools themselves (Claude Code 2.1.355, OpenCode and
@@ -739,11 +814,28 @@ mod tests {
             "  Submit with unanswered questions?\n  › 1. Proceed\n    2. Go back\n  Press enter to confirm or esc to go back",
             "  Implement this plan?\n› 1. Yes, implement this plan\n  2. No, stay in Plan mode\n  Press enter to confirm or esc to go back",
             "  Field 1/1\n  Allow this request?\n  › 1. Allow\n  enter to submit | esc to cancel",
+            "  Folder access\n  /code/api\n  Trust this folder? Codex can read,\n  edit, and run files here.\n› 1. Trust and continue\n  2. Quit\n  enter continue · esc quit",
+            "  Folder access\n  /code/api\n› 1. Open restricted\n  2. Back to Agent Command Center\n  enter continue · esc back",
         ] {
             assert_eq!(stage("codex", asks), Some(Stage::Waiting), "{asks}");
         }
+        let transcript = "/ T R A N S C R I P T / / / /\n• Done.\n─────── 100% ─\n ↑/↓ to scroll · pgup/pg\n q close";
+        assert_eq!(stage("codex", transcript), None, "a turn may go on behind");
         let menu = "  Select Model\n› 1. One\n  2. Two\n  Press enter to confirm or esc to go back";
         assert_eq!(stage("codex", menu), Some(Stage::Idle), "its owner's menu");
+    }
+
+    /// From the words in its published package of December 2026; it was not run.
+    #[test]
+    fn cursors_stages_from_the_words_it_has() {
+        let at = |s: &str| stage("cursor-agent", s);
+        let asks = "  $ cargo test\n  Run this command?\n  → Run (once) (y)\n    Skip (esc or n)";
+        assert_eq!(at(asks), Some(Stage::Waiting));
+        let edit = "  Waiting for approval...\n  → Accept (y)\n    Reject (esc or n or p)";
+        assert_eq!(at(edit), Some(Stage::Waiting));
+        let works = "  ⬢ Reading files\n\n  → Add a follow-up      ctrl+c to stop";
+        assert_eq!(at(works), Some(Stage::Working));
+        assert_eq!(at("  Done.\n\n  → Add a follow-up"), Some(Stage::Idle));
     }
 
     #[test]

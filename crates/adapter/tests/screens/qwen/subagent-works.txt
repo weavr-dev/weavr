@@ -1,0 +1,16 @@
+  Tips: You can run any shell commands from Qwen Code using ! (e.g. !ls).
+  ●︎ Read context files: ~\.qwen\output-language.md
+
+  > AGENT look for it
+  ✓ Agent Look at the port
+
+  ◆︎ Done. The port is 8080.
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  >   Type your message or @path/to/file
+  ─────────────────────────────────────────────────────────────────────────────── ⏸ Ask permissions (tab to cycle) ──
+  ➜ api · my-model
+   · 1 local agent
+
+    main
+    ○︎ Look at the port ▶ 5s

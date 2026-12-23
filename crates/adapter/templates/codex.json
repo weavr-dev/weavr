@@ -7,6 +7,8 @@
     { "stage": "waiting", "any": ["allow command?", "approval required"] },
     { "stage": "waiting", "any": ["enter to confirm or esc to cancel", "enter to submit | esc to cancel"] },
     { "stage": "waiting", "any": ["enter to submit answer", "enter to submit all", "submit with unanswered questions?", "implement this plan?"] },
+    { "stage": "waiting", "all": ["enter continue"], "any": ["trust and continue", "open restricted", "open existing task"] },
+    { "stage": null, "row_starts": ["↑/↓ to scroll"] },
     { "stage": "tool", "all": ["esc to interrupt", "• running"] },
     { "stage": "working", "any": ["esc to interrupt", "working ("] }
   ]

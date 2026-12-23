@@ -1,0 +1,20 @@
+{
+  "id": "qwen",
+  "name": "Qwen Code",
+  "programs": ["qwen"],
+  "scripts": ["node_modules/@qwen-code/qwen-code"],
+  "rows": 20,
+  "background": {
+    "edge": ">",
+    "footer": ["➜", "· "],
+    "counts": { "local agent": "subagent", "shell": "shell", "monitor": "monitor", "workflow": "task" },
+    "rows": [{ "kind": "subagent", "starts": "○", "name": "○{skip} {name} ▶" }]
+  },
+  "rules": [
+    { "stage": "waiting", "row_starts": ["{spinner} waiting for user confirmation"] },
+    { "stage": "waiting", "all": ["1. trust folder (", "don't trust"] },
+    { "stage": null, "row_starts": ["│ enter to select"] },
+    { "stage": null, "row_starts": ["{spinner} initializing", "{spinner} connecting to mcp"] },
+    { "stage": "working", "row_starts": ["{spinner} "] }
+  ]
+}

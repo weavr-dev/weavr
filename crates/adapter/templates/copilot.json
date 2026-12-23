@@ -1,0 +1,23 @@
+{
+  "id": "copilot",
+  "name": "GitHub Copilot",
+  "programs": ["copilot"],
+  "scripts": ["node_modules/@github/copilot"],
+  "rows": 14,
+  "background": {
+    "edge": "❯",
+    "rows": [
+      { "kind": "subagent", "starts": "● Waiting for background agents", "name": "●" },
+      { "kind": "subagent", "starts": "- Waiting for background agents", "name": "-" }
+    ]
+  },
+  "rules": [
+    { "stage": "waiting", "all": ["to navigate · enter to select"] },
+    { "stage": "waiting", "row_starts": ["copilot needs information"] },
+    {
+      "stage": "working",
+      "all": ["ctrl+c interrupt"],
+      "row_starts": ["◎ working", "◉ working", "● working", "○ working"]
+    }
+  ]
+}

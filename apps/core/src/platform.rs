@@ -210,18 +210,28 @@ mod session_job {
     }
 }
 
-/// The environment of `pid`. Windows has no call for it: it is read where the process keeps it,
-/// at places that have been the same in every 64-bit Windows since Windows 7.
+/// What `pid` was started with. Windows has no call for it: it is read where the process keeps
+/// it, at places that have been the same in every 64-bit Windows since Windows 7.
+#[cfg(all(windows, target_pointer_width = "64"))]
+#[derive(Clone, Copy)]
+enum StartedWith {
+    CommandLine,
+    Environment,
+}
+
 #[cfg(all(windows, target_pointer_width = "64"))]
 #[allow(unsafe_code)]
-fn environment_of(pid: u32) -> Option<Vec<u8>> {
+fn started_with(pid: u32, what: StartedWith) -> Option<String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::PROCESS_BASIC_INFORMATION;
 
-    /// Where the block with the start parameters is noted, and in it the environment.
+    /// Where the block with the start parameters is noted, and in it the command line (its
+    /// length in bytes, then its address) and the environment.
     const PARAMETERS: usize = 0x20;
+    const COMMAND_LINE_SIZE: usize = 0x70;
+    const COMMAND_LINE: usize = 0x78;
     const ENVIRONMENT: usize = 0x80;
     const ENVIRONMENT_SIZE: usize = 0x3f0;
     /// Far more than any real one.
@@ -263,20 +273,50 @@ fn environment_of(pid: u32) -> Option<Vec<u8>> {
         return None;
     }
     let parameters = number((basic.PebBaseAddress as usize).checked_add(PARAMETERS)?)?;
-    let at = number(parameters.checked_add(ENVIRONMENT)?)?;
-    let size = number(parameters.checked_add(ENVIRONMENT_SIZE)?)?;
+    let (at, size) = match what {
+        StartedWith::CommandLine => {
+            let size = read(parameters.checked_add(COMMAND_LINE_SIZE)?, 2)?;
+            let size = u16::from_ne_bytes(size.try_into().ok()?);
+            (
+                number(parameters.checked_add(COMMAND_LINE)?)?,
+                usize::from(size),
+            )
+        }
+        StartedWith::Environment => (
+            number(parameters.checked_add(ENVIRONMENT)?)?,
+            number(parameters.checked_add(ENVIRONMENT_SIZE)?)?,
+        ),
+    };
     let wide = read(at, Some(size).filter(|size| *size <= MOST)?)?;
     let units = wide
         .as_chunks::<2>()
         .0
         .iter()
         .map(|b| u16::from_ne_bytes(*b));
-    Some(String::from_utf16_lossy(&units.collect::<Vec<_>>()).into_bytes())
+    Some(String::from_utf16_lossy(&units.collect::<Vec<_>>()))
+}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn environment_of(pid: u32) -> Option<Vec<u8>> {
+    started_with(pid, StartedWith::Environment).map(String::into_bytes)
 }
 
 /// Not known there, so no program passes for a person's.
 #[cfg(all(windows, not(target_pointer_width = "64")))]
 fn environment_of(_pid: u32) -> Option<Vec<u8>> {
+    None
+}
+
+/// The command line of `pid`, which [`processes`] leaves out on Windows. It may hold anything a
+/// person typed, so it is only compared and never kept.
+#[cfg(all(windows, target_pointer_width = "64"))]
+pub(crate) fn command_line(pid: u32) -> Option<String> {
+    started_with(pid, StartedWith::CommandLine)
+}
+
+/// Not known there; elsewhere the list of processes has it.
+#[cfg(not(all(windows, target_pointer_width = "64")))]
+pub(crate) fn command_line(_pid: u32) -> Option<String> {
     None
 }
 
@@ -406,6 +446,16 @@ mod tests {
             command.env(weavr_session::SESSION_MARKER_ENV, mark);
         }
         command.stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    fn a_process_shows_the_command_line_it_was_started_with() {
+        let mut child = waiting(None);
+        let line = super::command_line(child.id()).unwrap();
+        assert!(line.ends_with("/d /c pause"), "{line}");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(super::command_line(0), None);
     }
 
     #[test]

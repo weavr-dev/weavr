@@ -1,6 +1,8 @@
-//! What Weavr makes of whole screens recorded from the tools (`adapter-5` AC-1–AC-3): Claude
-//! Code 2.1.357, OpenCode 2.0.32 and Antigravity 1.6.3, with invented projects. Each is a file
-//! under `screens/<tool>/`, as the terminal had it; the settings and the transcript are shortened.
+//! What Weavr makes of whole screens recorded from the tools (`adapter-5` AC-1–AC-3,
+//! `adapter-6` AC-2–AC-4): Claude Code 2.1.357, OpenCode 2.0.32, Antigravity 1.6.3, Qwen Code
+//! 0.29.4, Gemini CLI 0.74.1, Copilot CLI 1.0.129 and Cline 3.0.77, with invented projects and,
+//! for the last four, an invented model. Each is a file under `screens/<tool>/`, as the terminal
+//! had it; the settings, the transcript and Qwen Code's banner are shortened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use weavr_adapter::{Stage, Templates};
@@ -45,6 +47,22 @@ fn ac_1_an_agent_that_asks_its_owner_waits() {
         ("opencode", "subagent-asks"),
         ("antigravity", "question"),
         ("antigravity", "question-narrow"),
+        ("antigravity", "setup"),
+        ("qwen", "trust"),
+        ("qwen", "command"),
+        ("qwen", "edit"),
+        ("qwen", "question"),
+        ("qwen", "question-narrow"),
+        ("qwen", "subagent-asks"),
+        ("gemini", "command"),
+        ("gemini", "question"),
+        ("gemini", "question-narrow"),
+        ("copilot", "trust"),
+        ("copilot", "command"),
+        ("copilot", "question"),
+        ("cline", "trust"),
+        ("cline", "command"),
+        ("cline", "question"),
     ];
     let wrong = wrong(Some(Stage::Waiting), &asking);
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -57,9 +75,13 @@ fn ac_2_a_view_its_owner_opened_does_not_tell_the_stage() {
         ("claude-code", "settings-menu"),
         ("claude-code", "model-menu"),
         ("claude-code", "rewind-menu"),
+        ("qwen", "model-menu"),
     ];
     let unknown = wrong(None, &opened);
     assert!(unknown.is_empty(), "{unknown:#?}");
+    // Its first idle screen is no finished turn.
+    let starting = wrong(None, &[("qwen", "starts")]);
+    assert!(starting.is_empty(), "{starting:#?}");
     // This one says it itself.
     let working = wrong(Some(Stage::Working), &[("claude-code", "transcript")]);
     assert!(working.is_empty(), "{working:#?}");
@@ -73,6 +95,12 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
         ("claude-code", "agent-in-a-shell"),
         ("opencode", "finished"),
         ("antigravity", "plan-written"),
+        ("qwen", "finished"),
+        ("qwen", "subagent-works"),
+        ("gemini", "finished"),
+        ("copilot", "finished"),
+        ("copilot", "subagent-works"),
+        ("cline", "finished"),
     ];
     let wrong = wrong(Some(Stage::Idle), &done);
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -93,4 +121,34 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
         [named(Kind::Shell, None)],
         "`claude -p` in a shell of its own"
     );
+    let shown = |tool: &str, name: &str| {
+        let template = templates.by_id(tool).unwrap();
+        template.background(&screen(tool, name)).unwrap().children
+    };
+    assert_eq!(shown("qwen", "finished"), []);
+    assert_eq!(
+        shown("qwen", "subagent-works"),
+        [named(Kind::Subagent, Some("Look at the port"))]
+    );
+    assert_eq!(shown("copilot", "finished"), []);
+    // It does not say how many, nor what they are called.
+    assert_eq!(
+        shown("copilot", "subagent-works"),
+        [named(Kind::Subagent, None)]
+    );
+}
+
+#[test]
+fn an_agent_in_the_middle_of_its_turn_works() {
+    let busy = [
+        ("qwen", "works"),
+        ("qwen", "works-narrow"),
+        ("gemini", "works"),
+        ("gemini", "works-narrow"),
+        ("gemini", "tool-works"),
+        ("copilot", "works"),
+        ("cline", "works"),
+    ];
+    let wrong = wrong(Some(Stage::Working), &busy);
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

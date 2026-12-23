@@ -1,0 +1,15 @@
+ ❯ ASK me
+
+ ⠏ ask_question(Which port should it use?)
+
+ Cline is asking a question
+
+ Which port should it use?
+
+  > 8080
+    3000
+    Type a response...
+
+ my-model (0) $0.00                                                                                  ○ Plan ● Act (Tab)
+ C:\code\site2
+ ⏵⏵ Auto-approve all enabled (Shift+Tab)

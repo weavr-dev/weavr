@@ -38,8 +38,8 @@ pub(crate) struct BackgroundRows {
     /// does not say where the footer begins.
     #[serde(default)]
     edge: Option<String>,
-    /// How the footer row starts. While a menu or another view stands in its place nothing can
-    /// be told; without this list every row will do.
+    /// How the footer's rows start. While a menu or another view stands in its place nothing can
+    /// be told; without this list the first row will do.
     #[serde(default)]
     footer: Vec<String>,
     /// Rows starting with one of these mean that another agent's screen is shown.
@@ -94,7 +94,18 @@ impl BackgroundRows {
             return None;
         }
         let footer = |r: &&&str| self.footer.is_empty() || starts(r, &self.footer);
-        let counted: Vec<(Kind, usize)> = numbers(below.iter().find(footer)?)
+        let footers: Vec<&&str> = below.iter().filter(footer).collect();
+        // Without a known beginning only the first row under the input row is one.
+        let last = if self.footer.is_empty() {
+            1
+        } else {
+            footers.len()
+        };
+        let counted: Vec<(Kind, usize)> = footers
+            .get(..last)
+            .filter(|f| !f.is_empty())?
+            .iter()
+            .flat_map(|row| numbers(row))
             .filter_map(|(n, word)| Some((self.kind_of(word)?, n.min(MOST))))
             .collect();
         let mut children: Vec<Child> = Vec::new();

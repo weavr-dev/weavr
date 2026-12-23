@@ -1,0 +1,16 @@
+  Tips: Add a QWEN.md file to give Qwen Code persistent project context.
+  ●︎ Read context files: ~\.qwen\output-language.md
+
+  > RUN the build
+  ? Shell node -e "setTimeout(()=>{},100)" (Wait a little) ←
+
+     node -e "setTimeout(()=>{},100)"
+
+   Allow execution of: 'node'?
+
+   › 1. Yes, allow once
+     2. Always allow run 'node *' commands in this project
+     3. Always allow run 'node *' commands for this user
+     4. No, suggest changes (esc)
+
+  ⠏ Waiting for user confirmation...

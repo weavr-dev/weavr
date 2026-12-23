@@ -1,0 +1,12 @@
+{
+  "id": "cline",
+  "name": "Cline",
+  "programs": ["cline"],
+  "scripts": ["node_modules/cline"],
+  "rows": 20,
+  "rules": [
+    { "stage": "waiting", "row_starts": ["cline needs permission", "cline is asking a question"] },
+    { "stage": "waiting", "all": ["do you trust the files in this folder?", "yes, i trust this folder"] },
+    { "stage": "working", "row_starts": ["{spinner} "] }
+  ]
+}

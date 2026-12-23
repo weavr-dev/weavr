@@ -1,0 +1,40 @@
+ [Current]  Sessions   Issues   Pull requests   Gists
+
+│                                                                                                                    │ ┃
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ┃
+                                                                                                                       ┃
+ ! Model "my-model" is not in the built-in catalog. Using defaults for: prompt tokens                                  ┃
+   (COPILOT_PROVIDER_MAX_PROMPT_TOKENS), output tokens (COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run  copilot help         ┃
+   providers  for configuration details.                                                                               ┃
+                                                                                                                       ┃
+ ● MCP Servers reloaded: 0 servers connected                                                                           ┃
+                                                                                                                       ┃
+ ❯ RUN it                                                                                                        23:05 ┃
+                                                                                                                       ┃
+ ● Wait a little                                                                                                       ┃
+                                                                                                                       ┃
+ Done. The port is 8080.                                                                                               ┃
+                                                                                                                       ┃
+ ❯ ASK me                                                                                                        23:05 ┃
+                                                                                                                       ┃
+ ✗ Asked user … This session uses the structured ask_user format. Call ask_user again with {message, requestedSchema}. ┃
+                                                                                                                       ┃
+ Done. The port is 8080.                                                                                               ┃
+                                                                                                                       ┃
+ ❯ SLOW look                                                                                                     23:05 ┃
+                                                                                                                       ┃
+ Looking at line 0 of the settings.                                                                                    ┃
+ Looking at line 1 of the settings.                                                                                    ┃
+ Looking at line 2 of the settings.                                                                                    ┃
+ Looking at line 3 of the settings.                                                                                    ┃
+ Looking at line 4 of the settings.                                                                                    ┃
+ Looking at line 5 of the settings.                                                                                    ┃
+ Looking at line 6 of the settings.                                                                                    ┃
+ Looking at line 7 of the settings.                                                                                    ┃
+ Looking at line 8 of the settings.                                                                                    ┃
+                                                                                                                       ┃
+ C:\code\app
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ◉ Working · 315 B ctrl+c interrupt                                                                            my-model

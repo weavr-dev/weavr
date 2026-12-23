@@ -1,0 +1,32 @@
+│                                      │
+│ ... 12 hidden (Ctrl+O) ...           │
+│ Reply from 127.0.0.1: bytes=32       │
+│ time<1ms TTL=128                     │
+│ Reply from 127.0.0.1: bytes=32       │
+│ time<1ms TTL=128                     │
+│ Reply from 127.0.0.1: bytes=32       │
+│ time<1ms TTL=128                     │
+│ Reply from 127.0.0.1: bytes=32       │
+│ time<1ms TTL=128                     │
+│                                      │
+╰──────────────────────────────────────╯
+
+✦ Done. The port is 8080.
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > ASK me
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────────────╮
+│ Answer Questions                         │
+│                                          │
+│ Which port should it use?                │
+│                                          │
+│ ● 1.  8080                               │
+│       The usual one                      │
+│   2.  3000                               │
+│       Another one                        │
+│   3.  Enter a custom value               │
+│                                          │
+│ Enter to select · ↑/↓ to navigate · Esc  │
+│ to cancel                                │
+╰──────────────────────────────────────────╯

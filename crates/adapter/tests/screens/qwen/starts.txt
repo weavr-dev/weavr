@@ -1,0 +1,3 @@
+  Tips: Add a QWEN.md file to give Qwen Code persistent project context.
+  ➜ api · my-model
+  ⠙ Initializing...

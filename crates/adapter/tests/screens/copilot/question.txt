@@ -1,0 +1,40 @@
+ [Current]  Sessions   Issues   Pull requests   Gists
+
+                                                                                                                       ┃
+ ✗ Asked user … This session uses the structured ask_user format. Call ask_user again with {message, requestedSchema}. ┃
+                                                                                                                       ┃
+ Done. The port is 8080.                                                                                               ┃
+                                                                                                                       ┃
+ ❯ SLOW look                                                                                                     23:07 ┃
+                                                                                                                       ┃
+ Looking at line 0 of the settings.                                                                                    ┃
+ Looking at line 1 of the settings.                                                                                    ┃
+ Looking at line 2 of the settings.                                                                                    ┃
+ Looking at line 3 of the settings.                                                                                    ┃
+ Looking at line 4 of the settings.                                                                                    ┃
+ Looking at line 5 of the settings.                                                                                    ┃
+ Looking at line 6 of the settings.                                                                                    ┃
+ Looking at line 7 of the settings.                                                                                    ┃
+ Looking at line 8 of the settings.                                                                                    ┃
+ Looking at line 9 of the settings.                                                                                    ┃
+ Looking at line 10 of the settings.                                                                                   ┃
+ Looking at line 11 of the settings.                                                                                   ┃
+ Looking at line 12 of the settings.                                                                                   ┃
+ Looking at line 13 of the settings.                                                                                   ┃
+ Done. The port is 8080.                                                                                               ┃
+                                                                                                                       ┃
+ ❯ ASK me                                                                                                        23:08 ┃
+                                                                                                                       ┃
+ ○ Asking user Which port should it use?                                                                            5s ┃
+                                                                                                                       ┃
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Copilot needs information.
+ Which port should it use?
+
+ Port:
+ ❯ 8080
+   3000
+   Other (type your answer)
+
+ ↑/↓ select · enter accept · ctrl+d decline · esc cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

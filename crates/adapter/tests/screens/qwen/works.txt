@@ -1,0 +1,13 @@
+  > RUN the build                                                                                                      │
+  x Shell {"command":"node -e \"setTimeout(()=>{},100)\"","description":"Wait a little","is_background":false}         │
+    Command: node -e "setTimeout(()=>{},100)"                                                                          │
+    Directory: (root)                                                                                                  │
+    Execution Error: (none)                                                                                            │
+    Exit Code: 1                                                                                                       │
+
+  ⠸ (6s · ↓ 41 tokens · esc to cancel)
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  >   Type your message or @path/to/file
+  ─────────────────────────────────────────────────────────────────────────────── ⏸ Ask permissions (tab to cycle) ──
+  ➜ api · my-model
+  Enter to steer · Ctrl+Q to queue

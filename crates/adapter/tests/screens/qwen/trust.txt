@@ -1,0 +1,16 @@
+  Tips: You can run any shell commands from Qwen Code using ! (e.g. !ls).
+
+           ╭──────────────────────────────────────────────────────────────────────────────────────────────────
+           │
+           │ Do you trust this folder?
+           │ Trusting a folder allows Qwen Code to execute commands it suggests. This is a security feature
+           │ to prevent accidental execution in untrusted directories.
+           │
+           │ › 1. Trust folder (api)
+           │   2. Trust parent folder (work)
+           │   3. Don't trust (esc)
+           │
+           ╰──────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────

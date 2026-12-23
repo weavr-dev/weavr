@@ -1,0 +1,28 @@
+    Exit Code: 1
+    Signal: (none)
+    Process Group PGID: 77388
+
+  ◆︎ Done. The port is 8080.
+
+  > WRITE the port
+  - WriteFile Writing to port.txt
+    1 8080
+
+  > ASK me about the port
+  ? AskUserQuestion Ask user 1  ←
+    question
+
+   Port
+
+   Which port should it use?
+
+   ❯ 1. 8080
+        The usual one
+     2. 3000
+        Another one
+     3. Type something...
+
+   ↑/↓: Navigate | Enter: Select |
+   Esc: Cancel
+
+  ⠏ Waiting for user confirmation...
