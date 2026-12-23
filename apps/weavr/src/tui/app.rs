@@ -1580,6 +1580,7 @@ impl App {
                 // Only what the person was asked about: the tabs may have changed meanwhile.
                 if self.running_in_tab(index) == sessions {
                     for session in sessions {
+                        self.line_is_given_up(&session);
                         self.endings.wanted(&session);
                         effects.push(Effect::Terminate { session });
                     }
@@ -1588,6 +1589,7 @@ impl App {
                 }
             }
             Action::Terminate(session) => {
+                self.line_is_given_up(&session);
                 self.endings.wanted(&session);
                 effects.push(Effect::Terminate { session });
             }
@@ -1944,7 +1946,7 @@ impl App {
         self.sync_unattached(running);
         let opening = !std::mem::replace(&mut self.synced, true);
         let recent = self.typed_at.is_some_and(|at| at.elapsed() < TYPING);
-        let busy = recent || self.line_is_open() || self.begun.gone;
+        let busy = recent || self.is_within_a_line();
         let front = !(opening || busy || self.overlay.is_some());
         let mut effects = Vec::new();
         let (known, new): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unattached)

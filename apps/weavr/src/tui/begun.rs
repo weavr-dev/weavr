@@ -74,6 +74,18 @@ impl App {
         }
     }
 
+    /// The person ended the program in `session` themselves: nothing more comes of its line.
+    pub(super) fn line_is_given_up(&mut self, session: &SessionId) {
+        if self.begun.line.as_ref() == Some(session) {
+            self.begun.line = None;
+        }
+    }
+
+    /// Whether the person is in the middle of a line, also where its program or pane is gone.
+    pub(super) fn is_within_a_line(&self) -> bool {
+        self.line_is_open() || self.begun.gone || self.begun.rest
+    }
+
     /// The person clicked or gave a command: what comes next is for where they are then.
     pub(super) fn line_is_left(&mut self) {
         (self.begun.gone, self.begun.rest) = (false, false);
@@ -236,6 +248,31 @@ mod tests {
             }
         }
         (got, rest)
+    }
+
+    #[test]
+    fn what_was_ended_on_purpose_starts_again_with_the_first_enter() {
+        let past = Instant::now() - Duration::from_secs(20);
+        let mut app = app();
+        typed(&mut app, "fix the", past);
+        app.act(Action::Terminate(sid('a')), AREA, &mut Vec::new());
+        app.on_ended(&sid('a'), Some(1));
+        app.look_at_ended(past);
+        let effects = app.on_keys_at(b"\r", AREA, Instant::now());
+        assert!(matches!(effects[..], [Effect::Start { .. }]), "{effects:?}");
+    }
+
+    #[test]
+    fn the_rest_of_a_line_whose_program_ended_goes_to_no_new_terminal() {
+        let past = Instant::now() - Duration::from_secs(20);
+        let mut app = app();
+        typed(&mut app, "git pu", past);
+        app.typed_at = Some(past);
+        app.on_ended(&sid('a'), Some(1));
+        app.sync_running(running(&['b', 'c', 'd']));
+        app.add_session(sid('d'), "new".into(), 40, 20);
+        assert_eq!(app.terminal_in_focus(), Some(&sid('a')));
+        assert_eq!(typed(&mut app, "sh 1\r", Instant::now()).0, []);
     }
 
     /// Adds the views again, as after `follow`.
