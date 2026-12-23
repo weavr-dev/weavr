@@ -44,6 +44,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::ListSessions
         | Request::Resolve { .. }
         | Request::StartSession { .. }
+        | Request::StartAgain { .. }
         | Request::Terminate { .. }
         | Request::Rename { .. }
         | Request::Attach { .. }

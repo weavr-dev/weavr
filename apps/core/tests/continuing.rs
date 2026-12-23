@@ -1,0 +1,247 @@
+//! An AI tool that ended takes up its conversation again, with a fake one: no model runs, and
+//! its records are in a folder of the test.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use support::*;
+use weavr_client::{AttachEvent, Attached, Connection, Request, Response, SessionView, StatePaths};
+use weavr_session::{Layout, SessionId, SessionState};
+use weavr_types::Continues;
+
+/// A service whose tools keep their records in `claude`, beside a fake `claude.exe`.
+struct Place {
+    home: TestHome,
+    tool: String,
+    work: PathBuf,
+}
+
+impl Place {
+    fn new() -> Place {
+        let home = TestHome::new();
+        let work = home.path().join("shop-api");
+        std::fs::create_dir_all(&work).unwrap();
+        let tool = home.path().join("claude.exe");
+        std::fs::copy(fake_provider(), &tool).unwrap();
+        let tool = tool.display().to_string();
+        let place = Place { home, tool, work };
+        place.service();
+        place
+    }
+
+    /// Starts the service, with the folder of the tool's records.
+    fn service(&self) {
+        let mut command = self.home.command(&["sessions"]);
+        command.env("CLAUDE_CONFIG_DIR", self.home.path().join("claude"));
+        assert!(command.output().unwrap().status.success());
+    }
+
+    fn records(&self) -> Vec<String> {
+        let folder = self.home.path().join("claude/projects/fake");
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let names = files.map(|f| f.path().file_stem().unwrap().to_string_lossy().into_owned());
+        names.collect()
+    }
+
+    async fn connect(&self) -> Connection {
+        weavr_client::connect(&StatePaths::at(self.home.path()))
+            .await
+            .unwrap()
+    }
+
+    async fn call(&self, request: Request) -> Response {
+        self.connect().await.call(request).await.unwrap()
+    }
+
+    async fn start(&self, name: &str, args: &[&str]) -> SessionView {
+        let request = Request::StartSession {
+            alias: Some(name.to_owned()),
+            program: Some(self.tool.clone()),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: self.work.clone(),
+            cols: 80,
+            rows: 24,
+        };
+        session(self.call(request).await)
+    }
+
+    async fn attach(&self, id: &str) -> Attached {
+        self.connect().await.attach(id, 80, 24).await.unwrap()
+    }
+
+    async fn again(&self, id: &str, going_on: bool) -> Response {
+        let request = Request::StartAgain {
+            session: id.to_owned(),
+            going_on,
+            cols: 80,
+            rows: 24,
+        };
+        self.call(request).await
+    }
+
+    async fn open(&self) -> (Layout, Vec<SessionView>) {
+        let request = Request::OpenWorkspace {
+            path: self.work.clone(),
+            cols: 80,
+            rows: 24,
+            empty: true,
+            ended: true,
+        };
+        match self.call(request).await {
+            Response::Workspace {
+                layout, sessions, ..
+            } => (*layout, sessions),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn session(reply: Response) -> SessionView {
+    match reply {
+        Response::Session { session } => *session,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Waits until the screen or the output shows `wanted`.
+async fn sees(view: &mut Attached, wanted: &str) {
+    let mut seen = String::new();
+    let look = async {
+        while !seen.contains(wanted) {
+            match view.next_event().await.unwrap() {
+                AttachEvent::Snapshot(bytes) | AttachEvent::Output(bytes) => {
+                    seen.push_str(&String::from_utf8_lossy(&bytes));
+                }
+                AttachEvent::Resized { .. } => {}
+                AttachEvent::Ended { .. } => break,
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(15), look).await;
+    assert!(seen.contains(wanted), "never {wanted}: {seen}");
+}
+
+async fn says(view: &mut Attached, text: &str) {
+    view.send_input(text.as_bytes()).await.unwrap();
+    view.send_input(b"\r").await.unwrap();
+}
+
+async fn how_it_ended(view: &mut Attached) -> Option<Continues> {
+    let end = async {
+        loop {
+            if let AttachEvent::Ended { continues, .. } = view.next_event().await.unwrap() {
+                return continues;
+            }
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(15), end);
+    ended.await.unwrap()
+}
+
+/// The arguments the tool was started with, as whoever is attached to it is told.
+async fn args(place: &Place, id: &str) -> Vec<String> {
+    place.attach(id).await.session.args
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_goes_on_after_the_service_was_gone() {
+    let place = Place::new();
+    let started = place.start("api", &["--model", "opus"]).await;
+    let given = args(&place, &started.id).await;
+    assert_eq!(given[..3], ["--model", "opus", "--session-id"]);
+    let id = given[3].clone();
+    let mut view = place.attach(&started.id).await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    assert_eq!(place.records(), std::slice::from_ref(&id));
+
+    let (mut layout, _) = place.open().await;
+    let pane = layout.tabs[0].focus;
+    layout.assign(pane, SessionId::parse(&started.id).unwrap());
+    let save = Request::SaveLayout {
+        path: place.work.clone(),
+        layout,
+        revision: None,
+    };
+    assert_eq!(place.call(save).await, Response::Saved);
+    ok(&place.home, &["daemon", "stop", "--yes"]);
+    drop(view);
+    place.service();
+
+    // Nothing started by itself, and the pane still knows what was in it.
+    assert!(place.home.sessions_json().is_empty());
+    let (layout, sessions) = place.open().await;
+    assert_eq!(layout.sessions()[0].as_str(), started.id);
+    let left = &sessions[0];
+    assert_eq!((left.alias.as_str(), left.left), ("api", true));
+    assert_ne!(left.state, SessionState::Running);
+    assert_eq!(left.continues, Some(Continues::Yes));
+    let mut view = place.attach(&started.id).await;
+    assert_eq!(how_it_ended(&mut view).await, Some(Continues::Yes));
+
+    let next = session(place.again(&started.id, true).await);
+    assert_eq!(next.alias, "api");
+    assert_eq!(
+        args(&place, &next.id).await,
+        ["--model", "opus", "--resume", &id]
+    );
+    let mut view = place.attach(&next.id).await;
+    sees(&mut view, &format!("Resumed {id}")).await;
+    says(&mut view, "/exit").await;
+    assert_eq!(how_it_ended(&mut view).await, Some(Continues::Yes));
+
+    // From the beginning: with a name of its own, or the tool would refuse.
+    let fresh = session(place.again(&next.id, false).await);
+    let given = args(&place, &fresh.id).await;
+    assert_eq!(given[..3], ["--model", "opus", "--session-id"]);
+    assert_ne!(given[3], id);
+    let mut view = place.attach(&fresh.id).await;
+    sees(&mut view, "fix lint errors").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_conversation_since_is_chosen_by_the_person() {
+    let place = Place::new();
+    let started = place.start("api", &[]).await;
+    let first = args(&place, &started.id).await[1].clone();
+    let mut view = place.attach(&started.id).await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    says(&mut view, "/clear").await;
+    says(&mut view, "another").await;
+    sees(&mut view, "LIVE ANSWER: another").await;
+
+    // A question to it goes to the conversation that is open now.
+    let open = json(&place.home, &["agents", "--json"])[0]["conversation"].clone();
+    assert_ne!(open, first.as_str());
+    assert!(place.records().contains(&open.as_str().unwrap().to_owned()));
+
+    says(&mut view, "/exit").await;
+    assert_eq!(how_it_ended(&mut view).await, Some(Continues::Choose));
+    let next = session(place.again(&started.id, true).await);
+    assert_eq!(args(&place, &next.id).await, ["--resume"]);
+    let mut view = place.attach(&next.id).await;
+    sees(&mut view, "Pick a conversation").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_conversation_there_is_nothing_to_go_on_with() {
+    let place = Place::new();
+    let started = place.start("api", &[]).await;
+    let mut view = place.attach(&started.id).await;
+    sees(&mut view, "fix lint errors").await;
+    says(&mut view, "/exit").await;
+    assert_eq!(how_it_ended(&mut view).await, Some(Continues::No));
+    let refused = Response::Error {
+        code: "nothing_to_continue".into(),
+    };
+    assert_eq!(place.again(&started.id, true).await, refused);
+    // A task on the command line stays as it is, and is never given twice.
+    let task = place.start("task", &["--fake-exit", "tidy"]).await;
+    assert_eq!(args(&place, &task.id).await, ["--fake-exit", "tidy"]);
+    assert_eq!(place.again("no-such", false).await, Response::NotFound);
+}

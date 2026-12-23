@@ -167,6 +167,44 @@ impl Store {
         Ok(())
     }
 
+    /// A session and what was started in it, as `insert` was told.
+    pub fn started(&self, id: &SessionId) -> Result<Option<(SessionInfo, String)>, StoreError> {
+        let conn = self.conn();
+        let mut query = conn.prepare(&format!(
+            "SELECT {COLUMNS}, command FROM sessions WHERE id = ?1"
+        ))?;
+        let mut rows = query.query([id.as_str()])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some((row_to_info(row)??, row.get(8)?)))
+    }
+
+    /// What was started in the last `most` sessions, the newest first, with their folders.
+    pub fn commands(&self, most: u32) -> Result<Vec<(SessionId, PathBuf, String)>, StoreError> {
+        let conn = self.conn();
+        let mut query = conn
+            .prepare("SELECT id, workspace, command FROM sessions ORDER BY rowid DESC LIMIT ?1")?;
+        let mut rows = query.query([most])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (id, folder): (String, String) = (row.get(0)?, row.get(1)?);
+            if let Ok(id) = SessionId::parse(&id) {
+                out.push((id, PathBuf::from(folder), row.get(2)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Forgets what was started in a session.
+    pub fn forget_command(&self, id: &SessionId) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE sessions SET command = '' WHERE id = ?1",
+            params![id.as_str()],
+        )?;
+        Ok(())
+    }
+
     pub fn set_alias(&self, id: &SessionId, alias: &Alias) -> Result<(), StoreError> {
         self.conn().execute(
             "UPDATE sessions SET alias = ?2 WHERE id = ?1",

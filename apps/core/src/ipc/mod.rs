@@ -58,6 +58,8 @@ pub(crate) fn view(info: &weavr_session::SessionInfo) -> SessionView {
         description: info.description.clone().map(String::from),
         program: None,
         args: Vec::new(),
+        continues: None,
+        left: false,
     }
 }
 
@@ -78,6 +80,10 @@ pub trait Handler: Send + Sync + 'static {
     fn attach_target(&self, target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response>;
     /// What a session that ended last showed, if that is kept.
     fn ended_target(&self, _target: &str) -> Option<(SessionView, Arc<LastScreen>)> {
+        None
+    }
+    /// Whether the conversation of an AI tool that has just ended in a session can go on.
+    fn continues(&self, _session: &str) -> Option<weavr_types::Continues> {
         None
     }
 }
@@ -271,7 +277,12 @@ async fn handle_connection<S>(
                 match found {
                     Some(Ok((session, process))) => {
                         let seat = handler.sizes().local(&session.id, &process);
-                        stream_session(stream, session, process, seat, cols, rows).await;
+                        let (asked, id) = (Arc::clone(&handler), session.id.clone());
+                        let view = View {
+                            process,
+                            continues: Box::new(move || asked.continues(&id)),
+                        };
+                        stream_session(stream, session, view, seat, cols, rows).await;
                         return;
                     }
                     Some(Err(reply)) => {
@@ -338,7 +349,10 @@ async fn send_ended<W: AsyncWrite + Unpin>(
     session: SessionView,
     last: &LastScreen,
 ) -> io::Result<()> {
-    let exit_code = session.exit_code;
+    let ended = Response::Ended {
+        exit_code: session.exit_code,
+        continues: session.continues,
+    };
     let session = Box::new(session);
     send_control(w, &Response::Session { session }).await?;
     let size = Response::Resized {
@@ -348,20 +362,28 @@ async fn send_ended<W: AsyncWrite + Unpin>(
     };
     send_control(w, &size).await?;
     frame::write_frame(w, frame::FrameKind::Snapshot, &last.bytes).await?;
-    send_control(w, &Response::Ended { exit_code }).await
+    send_control(w, &ended).await
+}
+
+/// The session that a view shows.
+struct View {
+    process: Arc<PtyProcess>,
+    /// Asked when the process has ended: whether its conversation can go on.
+    continues: Box<dyn FnOnce() -> Option<weavr_types::Continues> + Send>,
 }
 
 /// Streams one session to an attached view until it detaches or the process ends (K-10).
 async fn stream_session<S>(
     stream: S,
     session: SessionView,
-    process: Arc<PtyProcess>,
+    view: View,
     seat: Seat,
     cols: u16,
     rows: u16,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let process = view.process;
     let (mut read_half, mut write_half) = tokio::io::split(stream);
     if send_control(
         &mut write_half,
@@ -457,7 +479,12 @@ async fn stream_session<S>(
                     while let Ok(chunk) = output.try_recv() {
                         let _ = write_output(&mut write_half, &chunk).await;
                     }
-                    let _ = send_control(&mut write_half, &Response::Ended { exit_code: code }).await;
+                    let told = run_blocking(view.continues).await;
+                    let ended = Response::Ended {
+                        exit_code: code,
+                        continues: told.flatten(),
+                    };
+                    let _ = send_control(&mut write_half, &ended).await;
                     break;
                 }
             }
@@ -560,6 +587,10 @@ mod tests {
         let (service, mut view) = tokio::io::duplex(1 << 20);
         let seat = hub.local("ses_1", &process);
         let (p, cols, rows) = (Arc::clone(&process), DESK.cols, DESK.rows);
+        let p = View {
+            process: p,
+            continues: Box::new(|| None),
+        };
         tokio::spawn(stream_session(service, session, p, seat, cols, rows));
         let phones = (PHONE.cols, PHONE.rows, true);
         assert_eq!(told(&mut view).await, phones);

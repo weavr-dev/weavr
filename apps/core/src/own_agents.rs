@@ -36,6 +36,13 @@ fn state_from_record(home: Option<&PathBuf>, agent: &AgentView) -> AgentState {
     }
 }
 
+/// The conversation a Claude Code has open, as it says itself: the one on its command line may
+/// have been cleared or changed for another one since.
+fn open_now(home: Option<&PathBuf>, provider: Provider, pid: u32) -> Option<String> {
+    let home = home.filter(|_| provider == Provider::ClaudeCode)?;
+    weavr_adapter::claude_open(home, pid)
+}
+
 /// The agents in the running sessions; `caller` is the process that asks. The state is a guess
 /// from files, which the screen corrects where it can be read ([`with_stages`]).
 pub(crate) fn list(
@@ -56,7 +63,8 @@ pub(crate) fn list(
                     ..crate::ipc::view(info)
                 },
                 provider,
-                conversation: weavr_adapter::conversation_from_args(&process.command_line),
+                conversation: open_now(home.as_ref(), provider, process.pid)
+                    .or_else(|| weavr_adapter::conversation_from_args(&process.command_line)),
                 ambiguous: false,
                 state: AgentState::Unknown,
                 current: caller.is_some_and(|c| crate::grants::descends_from(&table, c, &[pid])),

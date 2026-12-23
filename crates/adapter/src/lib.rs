@@ -8,6 +8,7 @@ mod features;
 mod live;
 mod procs;
 mod record;
+mod resume;
 mod tasks;
 mod template;
 
@@ -18,7 +19,8 @@ pub use features::{Refusal, can_answer, support};
 pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use record::{Record, Turn};
-pub use tasks::ClaudeTasks;
+pub use resume::{afresh, continues, continuing, named_conversation, naming};
+pub use tasks::{ClaudeTasks, claude_open};
 pub use template::{Template, Templates};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, claude_dir,

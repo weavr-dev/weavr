@@ -41,6 +41,8 @@ pub struct SessionRegistry {
     inner: Arc<Inner>,
     /// Hears the id of each new process at once.
     mark: fn(u32) -> bool,
+    /// Whether the pane of what was started here stays after the service that ran it is gone.
+    keep: fn(&CommandSpec) -> bool,
 }
 
 struct Inner {
@@ -56,18 +58,23 @@ struct Inner {
 
 struct Entry {
     info: SessionInfo,
-    /// What was started; not written down, as `info` is.
+    /// What was started.
     spec: CommandSpec,
     /// Released when the process ends: its pseudo terminal and screen are no longer needed.
     process: Option<Arc<PtyProcess>>,
     /// Its owner ends it, so nothing of it is kept.
     closing: bool,
+    /// The service ends it because it stops itself: the exit code says nothing.
+    stopping: bool,
     /// Only here, never on the disk: a terminal's output may hold private things.
     last: Option<Arc<LastScreen>>,
 }
 
 /// So many ended sessions keep their last screen.
 const LAST_SCREENS: usize = 32;
+
+/// So many sessions are looked through for what was started in a folder.
+const MOST_COMMANDS: u32 = 1000;
 
 const EVENT_CHANNEL: usize = 256;
 const TERMINATE_WAIT: Duration = Duration::from_secs(5);
@@ -77,12 +84,27 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What was started, as it is written down: the program and its arguments as a JSON list, with
+/// `null` for the default shell.
 fn command_text(spec: &CommandSpec) -> String {
-    let program = spec.program.as_deref().unwrap_or("<default shell>");
-    std::iter::once(program)
-        .chain(spec.args.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ")
+    let args = spec.args.iter().map(|arg| Some(arg.as_str()));
+    let words: Vec<Option<&str>> = std::iter::once(spec.program.as_deref())
+        .chain(args)
+        .collect();
+    serde_json::to_string(&words).unwrap_or_default()
+}
+
+/// The other way around; `None` for a text of an earlier version, whose words cannot be told
+/// apart, and when it was forgotten.
+fn read_command(text: &str, cwd: PathBuf) -> Option<CommandSpec> {
+    let mut words = serde_json::from_str::<Vec<Option<String>>>(text)
+        .ok()?
+        .into_iter();
+    Some(CommandSpec {
+        program: words.next()?,
+        args: words.collect::<Option<_>>()?,
+        cwd,
+    })
 }
 
 impl Inner {
@@ -97,6 +119,7 @@ impl Inner {
             return;
         }
         entry.last = last.filter(|_| !entry.closing).map(Arc::new);
+        let code = code.filter(|_| !entry.stopping);
         let now = self.clock.now_ms();
         entry.info.state = SessionState::Exited;
         entry.info.exit_code = code;
@@ -149,6 +172,7 @@ impl SessionRegistry {
                 events,
             }),
             mark: |_| true,
+            keep: |_| false,
         }
     }
 
@@ -158,6 +182,13 @@ impl SessionRegistry {
     #[must_use]
     pub fn marking(self, mark: fn(u32) -> bool) -> SessionRegistry {
         SessionRegistry { mark, ..self }
+    }
+
+    /// The same sessions, where a pane also keeps one that ended with an earlier service, or
+    /// without a last screen, if `keep` says so of what was started in it.
+    #[must_use]
+    pub fn keeping(self, keep: fn(&CommandSpec) -> bool) -> SessionRegistry {
+        SessionRegistry { keep, ..self }
     }
 
     pub fn start(
@@ -203,6 +234,7 @@ impl SessionRegistry {
             spec,
             process: Some(Arc::clone(&process)),
             closing: false,
+            stopping: false,
             last: None,
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
@@ -266,9 +298,25 @@ impl SessionRegistry {
         Ok(entry.info.clone())
     }
 
-    /// Stops the process and waits up to five seconds for it to end. Its last screen is not
-    /// kept: who ends it has seen it.
+    /// Stops the process and waits up to five seconds for it to end. Neither its last screen
+    /// nor what was started is kept: who ends it has seen it and is done with it.
     pub fn terminate(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
+        let ended = self.end(id)?;
+        self.inner.store.forget_command(id)?;
+        Ok(ended)
+    }
+
+    /// The same because the service stops: its owner did not mean this session.
+    pub fn stop(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
+        let mut sessions = lock(&self.inner.sessions);
+        if let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) {
+            entry.stopping = true;
+        }
+        drop(sessions);
+        self.end(id)
+    }
+
+    fn end(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
         let process = self.process(id).ok_or(SessionError::NotFound)?;
         self.set_closing(id, true);
         if let Err(e) = process.kill() {
@@ -321,11 +369,36 @@ impl SessionRegistry {
             .and_then(|e| e.process.clone())
     }
 
-    /// What was started in a session.
+    /// What was started in a session of this instance.
     pub fn spec(&self, id: &SessionId) -> Option<CommandSpec> {
         let sessions = lock(&self.inner.sessions);
         let entry = sessions.iter().find(|e| &e.info.id == id)?;
         Some(entry.spec.clone())
+    }
+
+    /// A session that ended, in this instance or an earlier one, and what was started in it:
+    /// only what a pane keeps ([`SessionRegistry::keeping`]).
+    pub fn remembered(&self, id: &SessionId) -> Option<(SessionInfo, CommandSpec)> {
+        let (info, command) = self.inner.store.started(id).ok()??;
+        // A session of this instance is known better here: what it was called, how it ended.
+        let info = self.find(id).unwrap_or(info);
+        let spec = read_command(&command, info.workspace.clone())?;
+        let ended = info.state != SessionState::Running;
+        (ended && (self.keep)(&spec)).then_some((info, spec))
+    }
+
+    /// What was started in the last sessions of the folder of `path`, and whether it runs.
+    pub fn started_in(&self, path: &Path) -> Vec<(SessionId, CommandSpec, bool)> {
+        let key = workspace_key(path);
+        let commands = self.inner.store.commands(MOST_COMMANDS).unwrap_or_default();
+        let here = commands
+            .into_iter()
+            .filter(|(_, folder, _)| workspace_key(folder) == key);
+        let read = here.filter_map(|(id, folder, text)| {
+            let runs = self.process(&id).is_some();
+            Some((id, read_command(&text, folder)?, runs))
+        });
+        read.collect()
     }
 
     pub fn events(&self) -> broadcast::Receiver<SessionEvent> {
@@ -345,7 +418,7 @@ impl SessionRegistry {
     /// Opens the workspace of `path` (`Workspaces.open`): the stored layout with panes of
     /// sessions that no longer run emptied (D-5), or a new layout: with the default shell in
     /// the size of `shell`, or empty. With `ended`, panes also keep sessions whose last screen
-    /// is there.
+    /// is there, and those that are [`SessionRegistry::remembered`].
     pub fn open_workspace(
         &self,
         path: &Path,
@@ -356,8 +429,13 @@ impl SessionRegistry {
         let key = workspace_key(path);
         let store = &self.inner.store;
         if let Some((stored_path, mut layout)) = store.load_layout(&key)? {
-            let shown = self.shown(ended).into_iter().map(|s| s.id);
-            layout.clear_sessions_not_in(&shown.collect::<Vec<_>>());
+            let mut shown: Vec<_> = self.shown(ended).into_iter().map(|s| s.id).collect();
+            if ended {
+                let mut others = layout.sessions();
+                others.retain(|id| !shown.contains(id) && self.remembered(id).is_some());
+                shown.extend(others);
+            }
+            layout.clear_sessions_not_in(&shown);
             store.save_layout(&key, &stored_path, &layout, self.inner.clock.now_ms())?;
             return Ok((stored_path, layout));
         }

@@ -152,6 +152,8 @@ mod tests {
             pid: None,
             program: None,
             args: Vec::new(),
+            continues: None,
+            left: false,
         }
     }
 

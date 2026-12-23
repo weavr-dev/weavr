@@ -389,6 +389,24 @@ impl Layout {
         }
     }
 
+    /// The sessions in the panes, tab by tab.
+    pub fn sessions(&self) -> Vec<SessionId> {
+        fn collect(node: &PaneNode, out: &mut Vec<SessionId>) {
+            match node {
+                PaneNode::Leaf { session, .. } => out.extend(session.clone()),
+                PaneNode::Split { first, second, .. } => {
+                    collect(first, out);
+                    collect(second, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        self.tabs
+            .iter()
+            .for_each(|tab| collect(&tab.root, &mut out));
+        out
+    }
+
     /// Empties every pane whose session is not in `alive` (D-5).
     pub fn clear_sessions_not_in(&mut self, alive: &[SessionId]) {
         self.background.retain(|s| alive.contains(s));

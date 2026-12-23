@@ -37,6 +37,7 @@
   "workspaces.empty": "No workspaces yet. Open one with `weavr workspace open .`.",
   "workspaces.header": "FOLDER\tTABS\tRUNNING\tCHANGED",
   "tui.pane_exited": "ended ({code})",
+  "tui.pane_ended": "ended",
   "tui.banner_lost": "The local service restarted. Lost terminals: {aliases}",
   "tui.confirm_terminate": "Terminate {alias}? Its process will stop.",
   "tui.help_title": "Keys",
@@ -1031,5 +1032,18 @@
   "tui.menu.again": "Start again",
   "tui.stage.failed": "ended with an error",
   "tui.stage.ended": "ended",
-  "tui.changed_elsewhere": "This workspace was changed in another window. This is how it is now."
+  "tui.changed_elsewhere": "This workspace was changed in another window. This is how it is now.",
+  "tui.ended.left": "Stopped with Weavr",
+  "tui.ended.continue": "[Continue]",
+  "tui.ended.continue_choose": "[Continue…]",
+  "tui.menu.continue": "Continue the conversation",
+  "tui.menu.continue_choose": "Continue a conversation…",
+  "tui.offer.text": "{count} agents were open here.",
+  "tui.offer.one": "1 agent was open here.",
+  "tui.offer.all": "[Continue all]",
+  "tui.offer.choose": "[Choose]",
+  "tui.offer.title": "Continue which one?",
+  "tui.commands.continue_all": "Continue the agents that were open here",
+  "tui.words.continue": "resume conversation restart",
+  "tui.nothing_to_continue": "That conversation is no longer there. [Start again] begins a new one."
 }

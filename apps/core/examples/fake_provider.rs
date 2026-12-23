@@ -2,6 +2,8 @@
 //! program name (`claude.exe`, `agy.exe`, `opencode.exe`): without `-p`/`run`/`exec` it waits
 //! like an interactive agent, with an input row that takes a typed or pasted prompt and answers
 //! it on its screen and, as Claude Code, in its record; with them it prints that provider's JSON answer. No model runs.
+//! As Claude Code it takes `--session-id <id>` and `--resume [id]`, tells which conversation it
+//! has open, begins another on `/clear` and ends on `/exit`.
 
 use std::io::Write;
 
@@ -173,11 +175,28 @@ mod agent {
             }
         });
         let record = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|_| claude);
+        let record = record.map(std::path::PathBuf::from);
+        let named = |option: &str| {
+            let at = std::env::args().position(|a| a == option)?;
+            std::env::args().nth(at + 1).or(Some(String::new()))
+        };
+        let (new, resumed) = (named("--session-id"), named("--resume"));
+        let id = new.clone().or(resumed.clone());
+        let id = id.filter(|_| record.is_some());
         let record = record.map(|dir| {
-            let dir = std::path::Path::new(&dir).join("projects").join("fake");
-            let _ = std::fs::create_dir_all(&dir);
-            dir.join(format!("{}.jsonl", std::process::id()))
+            let folder = dir.join("projects").join("fake");
+            let _ = std::fs::create_dir_all(&folder);
+            let name = id.clone().unwrap_or_else(|| std::process::id().to_string());
+            folder.join(format!("{name}.jsonl"))
         });
+        // As the real one: an id is used once.
+        if new.is_some() && record.as_ref().is_some_and(|r| r.exists()) {
+            println!(
+                "Error: Session ID {} is already in use.\r",
+                id.unwrap_or_default()
+            );
+            return;
+        }
         let mut agent = Agent {
             claude,
             footer: match shell {
@@ -185,9 +204,16 @@ mod agent {
                 false => "",
             },
             keys,
-            shown: String::new(),
+            shown: match resumed.as_deref() {
+                Some("") => "Pick a conversation\n\n".to_owned(),
+                Some(id) => format!("Resumed {id}\n\n"),
+                None => String::new(),
+            },
             record,
         };
+        if id.is_some() {
+            agent.tell_open();
+        }
         agent.live();
     }
 
@@ -215,6 +241,18 @@ mod agent {
     }
 
     impl Agent {
+        /// Says which conversation is open, where the real one says it.
+        fn tell_open(&self) {
+            let Some(record) = &self.record else { return };
+            let folder = record.ancestors().nth(3).map(|dir| dir.join("sessions"));
+            let folder = folder.unwrap_or_default();
+            let _ = std::fs::create_dir_all(&folder);
+            let id = record.file_stem().unwrap_or_default().to_string_lossy();
+            let pid = std::process::id();
+            let open = serde_json::json!({"pid": pid, "sessionId": id, "startedAt": 0});
+            let _ = std::fs::write(folder.join(format!("{pid}.json")), open.to_string());
+        }
+
         fn log(&self, record: &serde_json::Value) {
             let Some(path) = &self.record else { return };
             let file = std::fs::OpenOptions::new()
@@ -266,7 +304,26 @@ mod agent {
                     match c {
                         '\r' if !typed.is_empty() => {
                             let prompt = std::mem::take(&mut typed);
-                            self.answer(&prompt);
+                            match prompt.as_str() {
+                                "/exit" => std::process::exit(0),
+                                "/clear" => {
+                                    let name = format!("{:032x}", std::process::id());
+                                    let id = format!(
+                                        "{}-{}-{}-{}-{}",
+                                        &name[..8],
+                                        &name[8..12],
+                                        &name[12..16],
+                                        &name[16..20],
+                                        &name[20..]
+                                    );
+                                    let file = self.record.take();
+                                    self.record =
+                                        file.map(|f| f.with_file_name(format!("{id}.jsonl")));
+                                    self.shown.clear();
+                                    self.tell_open();
+                                }
+                                _ => self.answer(&prompt),
+                            }
                         }
                         '\x08' | '\x7f' => {
                             typed.pop();

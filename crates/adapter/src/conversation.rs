@@ -2,15 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-/// Claude Code keeps a folder's conversations in `~/.claude/projects/<folder>`, the folder's
-/// path with every character other than a letter or digit replaced by `-`.
+/// What Claude Code calls the folder with the conversations of `cwd`: its path with every
+/// character other than a letter or digit replaced by `-`.
+pub(crate) fn folder_name(cwd: &Path) -> String {
+    let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+    cwd.to_string_lossy().chars().map(plain).collect()
+}
+
+/// Claude Code keeps a folder's conversations in `~/.claude/projects/<folder>`.
 pub fn claude_project_dir(home: &Path, cwd: &Path) -> PathBuf {
-    let name: String = cwd
-        .to_string_lossy()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    home.join(".claude").join("projects").join(name)
+    home.join(".claude").join("projects").join(folder_name(cwd))
 }
 
 /// The newest conversation of `cwd`; `None` when there is none.

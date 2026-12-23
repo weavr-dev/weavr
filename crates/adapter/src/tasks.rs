@@ -11,6 +11,22 @@ use crate::record::{TAIL_BYTES, read_from};
 use crate::template::plain_name;
 use crate::{Child, Kind};
 
+/// What the Claude Code process `pid` says of itself, and the conversation it has open now: also
+/// after its owner cleared the one it began with.
+fn open_in(claude: &Path, pid: u32) -> Option<(Value, String)> {
+    let session = claude.join("sessions").join(format!("{pid}.json"));
+    let session: Value = serde_json::from_slice(&std::fs::read(session).ok()?).ok()?;
+    let id = session["sessionId"].as_str()?.to_owned();
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    id.chars().all(plain).then_some((session, id))
+}
+
+/// The conversation that the Claude Code process `pid` has open now.
+pub fn claude_open(home: &Path, pid: u32) -> Option<String> {
+    let (_, id) = open_in(&crate::claude_dir(home), pid)?;
+    (!id.is_empty()).then_some(id)
+}
+
 /// The background work of one Claude Code process, followed as its record grows.
 #[derive(Debug, Default)]
 pub struct ClaudeTasks {
@@ -33,18 +49,10 @@ impl ClaudeTasks {
 
     fn follow(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Option<()> {
         let claude = crate::claude_dir(home);
-        let session = claude.join("sessions").join(format!("{pid}.json"));
-        let session: Value = serde_json::from_slice(&std::fs::read(session).ok()?).ok()?;
-        let conversation = session["sessionId"].as_str()?;
-        if !conversation
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-        {
-            return None;
-        }
+        let (session, conversation) = open_in(&claude, pid)?;
         // The work outlives a conversation its owner cleared; its end is told in the next one.
         if conversation != self.conversation {
-            conversation.clone_into(&mut self.conversation);
+            self.conversation.clone_from(&conversation);
             self.record = None;
             self.calls.clear();
         }

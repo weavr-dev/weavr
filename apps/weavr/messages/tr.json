@@ -37,6 +37,7 @@
   "workspaces.empty": "Henüz çalışma alanı yok. `weavr workspace open .` ile açın.",
   "workspaces.header": "KLASÖR\tSEKME\tÇALIŞAN\tDEĞİŞTİ",
   "tui.pane_exited": "bitti ({code})",
+  "tui.pane_ended": "bitti",
   "tui.banner_lost": "Yerel servis yeniden başladı. Kaybolan terminaller: {aliases}",
   "tui.confirm_terminate": "{alias} sonlandırılsın mı? Süreci duracak.",
   "tui.help_title": "Tuşlar",
@@ -1031,5 +1032,18 @@
   "tui.menu.again": "Yeniden başlat",
   "tui.stage.failed": "hatayla bitti",
   "tui.stage.ended": "bitti",
-  "tui.changed_elsewhere": "Bu çalışma alanı başka bir pencerede değişti. Şimdiki hâli bu."
+  "tui.changed_elsewhere": "Bu çalışma alanı başka bir pencerede değişti. Şimdiki hâli bu.",
+  "tui.ended.left": "Weavr ile birlikte durdu",
+  "tui.ended.continue": "[Devam et]",
+  "tui.ended.continue_choose": "[Devam et…]",
+  "tui.menu.continue": "Konuşmaya devam et",
+  "tui.menu.continue_choose": "Bir konuşmaya devam et…",
+  "tui.offer.text": "Burada {count} ajan açıktı.",
+  "tui.offer.one": "Burada 1 ajan açıktı.",
+  "tui.offer.all": "[Hepsine devam et]",
+  "tui.offer.choose": "[Seç]",
+  "tui.offer.title": "Hangisine devam edilsin?",
+  "tui.commands.continue_all": "Burada açık olan ajanlara devam et",
+  "tui.words.continue": "sürdür konuşma yeniden başlat",
+  "tui.nothing_to_continue": "O konuşma artık yok. [Yeniden başlat] yeni bir konuşma açar."
 }

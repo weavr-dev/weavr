@@ -1,4 +1,5 @@
-//! The interface of `weavr` on a real pseudo terminal, where it needs a relay (Windows).
+//! The interface of `weavr` on a real pseudo terminal, where it needs a relay or an AI tool that
+//! answers (Windows).
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -96,4 +97,81 @@ async fn two_people_meet_in_a_team_through_the_interface() {
         }
     });
     steps.await.unwrap();
+}
+
+/// The tools of a workspace were open when the service ended, as with a restart of the computer:
+/// one click and each has its own conversation again. Nothing starts before it.
+#[test]
+fn agents_that_ended_with_the_service_go_on_with_one_click() {
+    let home = TestHome::new();
+    let (work, bin) = (home.path().join("shop-api"), home.path().join("bin"));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(fake_provider(), bin.join("claude.exe")).unwrap();
+    // Nothing else is on it: the tool of whoever runs this test must not start.
+    let system = "%SystemRoot%\\System32";
+    let path = format!(
+        "{};{system};{system}\\WindowsPowerShell\\v1.0",
+        bin.display()
+    );
+    let log = home.path().join("calls").display().to_string();
+    let records = home.path().join("claude").display().to_string();
+    let env = [
+        ("PATH", path.as_str()),
+        ("FAKE_PROVIDER_LOG", &log),
+        ("CLAUDE_CONFIG_DIR", &records),
+    ];
+    // What the tool was started with each time, the last word of it.
+    let started = |option: &str| -> Vec<String> {
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        let calls = calls.split('\u{1e}').map(str::to_owned);
+        let ids =
+            calls.filter_map(|c| Some(c.strip_prefix(option)?.trim_matches('\u{1f}').to_owned()));
+        let mut ids: Vec<String> = ids.collect();
+        ids.sort();
+        ids
+    };
+    let see = |view: &PtyProcess, wanted: &str| {
+        let shown = || view.screen_text().contains(wanted);
+        let seen = wait_until(Duration::from_secs(20), shown);
+        assert!(seen, "never {wanted}:\n{}", view.screen_text());
+    };
+    let view = run_in_terminal(&home, &work, &[], &env);
+    see(&view, "1 running");
+    for (count, said) in [("2 running", "first"), ("3 running", "second")] {
+        click_text(&view, "[+ New]");
+        see(&view, "New terminal");
+        // The second time it is chosen already, and its name is in the left column too.
+        match said {
+            "first" => click_text(&view, "Claude Code"),
+            _ => view.write_input(b"\r").unwrap(),
+        }
+        see(&view, count);
+        see(&view, "fix lint errors");
+        view.write_input(format!("{said}\r").as_bytes()).unwrap();
+        see(&view, &format!("LIVE ANSWER: {said}"));
+    }
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    ok(&home, &["daemon", "stop", "--yes"]);
+    let ids = started("--session-id");
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+
+    let view = run_in_terminal(&home, &work, &[], &env);
+    see(&view, "2 agents were open here.");
+    see(&view, "[Continue] Enter");
+    assert!(started("--resume").is_empty(), "nothing starts by itself");
+    assert!(home.sessions_json().is_empty());
+    click_text(&view, "[Continue all]");
+    let all = || started("--resume") == ids;
+    assert!(
+        wait_until(Duration::from_secs(20), all),
+        "{}",
+        view.screen_text()
+    );
+    see(&view, "Resumed ");
+    assert!(!view.screen_text().contains("were open here"));
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }

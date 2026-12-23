@@ -1,0 +1,118 @@
+//! Starting again what ended, with the conversation of an AI tool or a new one. What is known
+//! about a tool's conversations and its options is the adapter's (`weavr_adapter::continues`).
+
+use weavr_adapter::{afresh, continuing, named_conversation, naming};
+use weavr_session::{CommandSpec, IdSource, LastScreen, RandomIds, TermSize};
+use weavr_types::{Continues, SessionId, SessionState, tool_in};
+
+use super::{DaemonHandler, view_with_program};
+use crate::ipc::{Response, SessionView};
+
+/// The size of the empty screen of a session whose last one is not kept.
+const EMPTY: TermSize = TermSize { cols: 80, rows: 24 };
+
+/// Whether a pane keeps what was started after the service that ran it is gone: an AI tool.
+pub(super) fn kept(spec: &CommandSpec) -> bool {
+    tool_in(spec.program.as_deref(), &spec.args).is_some()
+}
+
+/// An AI tool whose conversation can be named gets a name for it, so that it can go on later.
+pub(super) fn named(mut spec: CommandSpec) -> CommandSpec {
+    // Without one it still starts; it only cannot be told which conversation it had.
+    if let Ok(random) = RandomIds.hex128() {
+        spec.args = naming(spec.program.as_deref(), &spec.args, &random);
+    }
+    spec
+}
+
+impl DaemonHandler {
+    /// What was started in a session that ended, in this service or an earlier one.
+    fn started(&self, id: &SessionId) -> Option<(weavr_session::SessionInfo, CommandSpec)> {
+        let here = self.registry.find(id).zip(self.registry.spec(id));
+        here.or_else(|| self.registry.remembered(id))
+    }
+
+    /// Whether the conversation of the AI tool in a session goes on, now that it ended.
+    pub(super) fn continues_in(&self, id: &SessionId) -> Option<Continues> {
+        let (info, spec) = self.started(id)?;
+        if !kept(&spec) {
+            return None;
+        }
+        let name = |spec: &CommandSpec| named_conversation(spec.program.as_deref(), &spec.args);
+        let own = name(&spec);
+        let others = self.registry.started_in(&info.workspace);
+        let others = others.iter().filter(|(other, ..)| other != id);
+        let named = others.filter_map(|(_, spec, runs)| Some((name(spec)?, *runs)));
+        let named: Vec<(String, bool)> = named.collect();
+        let open = named.iter().filter(|(_, runs)| *runs);
+        let open: Vec<String> = open.map(|(id, _)| id.clone()).collect();
+        let named = named.into_iter().map(|(id, _)| id);
+        let others: Vec<String> = named.filter(|id| Some(id) != own.as_ref()).collect();
+        weavr_adapter::continues(
+            &weavr_client::user_home()?,
+            &info.workspace,
+            (spec.program.as_deref(), &spec.args),
+            info.started_at_ms,
+            &others,
+            &open,
+        )
+    }
+
+    /// A session as a surface sees it, with whether it can go on when it ended.
+    pub(super) fn whole_view(&self, info: &weavr_session::SessionInfo) -> SessionView {
+        let mut view = view_with_program(&self.registry, info);
+        if info.state != SessionState::Running {
+            view.continues = self.continues_in(&info.id);
+            // The exit code of what the service ended itself is not kept.
+            let earlier = self.registry.find(&info.id).is_none();
+            view.left = view.continues.is_some() && earlier && info.exit_code.is_none();
+        }
+        view
+    }
+
+    /// The sessions of an earlier service that a workspace's panes keep.
+    pub(super) fn left_in(&self, ids: &[SessionId]) -> Vec<SessionView> {
+        let kept = ids.iter().filter_map(|id| self.remembered_view(id));
+        kept.collect()
+    }
+
+    fn remembered_view(&self, id: &SessionId) -> Option<SessionView> {
+        let (info, spec) = self.registry.remembered(id)?;
+        let mut view = self.whole_view(&info);
+        (view.program, view.args) = (spec.program, spec.args);
+        Some(view)
+    }
+
+    /// What there is to show of such a session: nothing but how it ended.
+    pub(super) fn without_screen(&self, target: &str) -> Option<(SessionView, LastScreen)> {
+        let view = self.remembered_view(&SessionId::parse(target).ok()?)?;
+        let empty = LastScreen {
+            size: EMPTY,
+            bytes: Vec::new(),
+        };
+        Some((view, empty))
+    }
+
+    pub(super) fn start_again(&self, session: &str, going_on: bool, size: TermSize) -> Response {
+        let known = SessionId::parse(session).ok();
+        let Some((info, mut spec)) = known.as_ref().and_then(|id| self.started(id)) else {
+            return Response::NotFound;
+        };
+        let program = spec.program.as_deref();
+        let args = if going_on {
+            let how = self.continues_in(&info.id).unwrap_or(Continues::No);
+            continuing(program, &spec.args, how)
+        } else {
+            // Without a new name the tool would refuse the one it had.
+            let random = RandomIds.hex128().ok();
+            random.map(|random| afresh(program, &spec.args, &random))
+        };
+        let Some(args) = args else {
+            return Response::Error {
+                code: "nothing_to_continue".into(),
+            };
+        };
+        spec.args = args;
+        self.start_session(Some(info.alias), spec, size)
+    }
+}

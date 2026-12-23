@@ -8,7 +8,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
-use weavr_types::{Alias, PaneId, Provider, SplitDir};
+use weavr_types::{Alias, PaneId, Provider, SplitDir, below_a_shell};
 
 use super::app::{App, Effect};
 use super::hits::{clip, contains, width};
@@ -34,30 +34,20 @@ impl What {
         }
     }
 
-    /// The program the service starts, and its arguments. A tool runs below a shell: one that
-    /// was installed as a script cannot be started directly on Windows, and when it ends the
-    /// shell is left. There it is started from where it was `found`: by its name alone, a file
-    /// of that name in the project would run instead. `shell` is the person's own elsewhere.
+    /// The program the service starts, and its arguments; `None` for the default shell.
     pub fn command(
         self,
         windows: bool,
         found: &Path,
         shell: Option<&str>,
     ) -> (Option<String>, Vec<String>) {
-        let What::Tool(tool) = self else {
-            return (None, Vec::new());
-        };
-        if windows {
-            // Behind `call` the shell leaves the quotes of a path with spaces alone.
-            let found = found.display().to_string();
-            let args = ["/d", "/k", "call", &found].map(str::to_owned);
-            return (Some("cmd.exe".to_owned()), args.to_vec());
+        match self {
+            What::Shell => (None, Vec::new()),
+            What::Tool(tool) => {
+                let (program, args) = below_a_shell(tool, windows, found, shell);
+                (Some(program), args)
+            }
         }
-        let tool = tool.program();
-        let shell = shell.filter(|s| !s.is_empty()).unwrap_or("/bin/sh");
-        let script = format!("{tool}; exec \"$0\" -i");
-        let args = ["-i", "-c", &script, shell].map(str::to_owned);
-        (Some(shell.to_owned()), args.to_vec())
     }
 }
 
@@ -631,7 +621,10 @@ mod tests {
         assert_eq!(Path::new(&args[3]), there);
         let (program, args) = claude.command(false, there, Some("/bin/zsh"));
         assert_eq!(program.as_deref(), Some("/bin/zsh"));
-        assert_eq!(args, ["-i", "-c", "claude; exec \"$0\" -i", "/bin/zsh"]);
+        assert_eq!(
+            args,
+            ["-i", "-c", "claude \"$@\"; exec \"$0\" -i", "/bin/zsh"]
+        );
         assert_eq!(What::Shell.command(true, there, None), (None, Vec::new()));
         // It stands in a shell's command line, so nothing else may ever be in it.
         for tool in Provider::ALL {

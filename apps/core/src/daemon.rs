@@ -3,6 +3,7 @@
 mod account;
 mod agents;
 mod background;
+mod continuing;
 mod person;
 mod streams;
 
@@ -201,6 +202,7 @@ impl DaemonHandler {
         // parent exits (review I-1, OQ-19). A session that cannot be marked does not run:
         // unmarked, it could pass the gates (fails closed).
         let registry = registry.marking(crate::platform::mark_session_process);
+        let registry = registry.keeping(continuing::kept);
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -317,7 +319,12 @@ impl DaemonHandler {
         }
         let shown = self.registry.shown(ended);
         let here = shown.iter().filter(|s| ids.contains(&s.id));
-        here.map(|s| view_with_program(&self.registry, s)).collect()
+        let mut views: Vec<SessionView> = here.map(|s| self.whole_view(s)).collect();
+        if ended {
+            ids.retain(|id| shown.iter().all(|s| s.id != *id));
+            views.extend(self.left_in(&ids));
+        }
+        views
     }
 
     /// How many sessions run in a workspace: also those that none of its panes shows.
@@ -565,7 +572,7 @@ impl DaemonHandler {
 
     /// Starts a session, for this computer's surfaces and for its owner's browsers alike.
     fn start_session(&self, alias: Option<Alias>, spec: CommandSpec, size: TermSize) -> Response {
-        let started = self.registry.start(alias, spec, size);
+        let started = self.registry.start(alias, continuing::named(spec), size);
         // A shared workspace or computer has it at once, not at the link's next beat.
         if started.is_ok() && self.sharing() {
             self.publish();
@@ -810,8 +817,17 @@ impl Handler for DaemonHandler {
     }
 
     fn ended_target(&self, target: &str) -> Option<(SessionView, Arc<weavr_session::LastScreen>)> {
-        let (info, last) = self.registry.ended(target)?;
-        Some((view_with_program(&self.registry, &info), last))
+        match self.registry.ended(target) {
+            Some((info, last)) => Some((self.whole_view(&info), last)),
+            None => {
+                let (view, empty) = self.without_screen(target)?;
+                Some((view, Arc::new(empty)))
+            }
+        }
+    }
+
+    fn continues(&self, session: &str) -> Option<weavr_types::Continues> {
+        self.continues_in(&SessionId::parse(session).ok()?)
     }
 
     fn handle(&self, request: Request) -> Response {
@@ -904,6 +920,12 @@ impl Handler for DaemonHandler {
                 let spec = CommandSpec { program, args, cwd };
                 self.start_session(alias, spec, TermSize { cols, rows })
             }
+            Request::StartAgain {
+                session,
+                going_on,
+                cols,
+                rows,
+            } => self.start_again(&session, going_on, TermSize { cols, rows }),
             Request::Terminate { target } => match self.target(&target) {
                 Ok(info) => session_reply(self.registry.terminate(&info.id), "terminate_failed"),
                 Err(reply) => reply,
@@ -1005,7 +1027,7 @@ impl Handler for DaemonHandler {
                     .into_iter()
                     .filter(|s| s.state == SessionState::Running)
                 {
-                    let _ = self.registry.terminate(&session.id);
+                    let _ = self.registry.stop(&session.id);
                 }
                 let shutdown = Arc::clone(&self.shutdown);
                 std::thread::spawn(move || {

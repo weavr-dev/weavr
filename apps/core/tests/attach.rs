@@ -174,7 +174,7 @@ fn attached_client_learns_when_the_process_exits() {
         attached.send_input(b"exit 5\r").await.unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                if let AttachEvent::Ended { exit_code } = attached.next_event().await.unwrap() {
+                if let AttachEvent::Ended { exit_code, .. } = attached.next_event().await.unwrap() {
                     return exit_code;
                 }
             }
@@ -219,7 +219,13 @@ fn a_session_that_ended_shows_its_last_screen() {
             };
             assert!(text(&bytes).contains("son-soz"), "{}", text(&bytes));
             let end = events.next_event().await.unwrap();
-            assert!(matches!(end, AttachEvent::Ended { exit_code: Some(7) }));
+            assert!(matches!(
+                end,
+                AttachEvent::Ended {
+                    exit_code: Some(7),
+                    ..
+                }
+            ));
         }
     });
     // A running one with the same name comes first.

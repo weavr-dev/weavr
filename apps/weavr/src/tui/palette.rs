@@ -455,6 +455,13 @@ impl App {
                 ..entry(Section::Do, text, String::new(), Action::Paste(session))
             });
         }
+        if self.some_left() {
+            let text = self.texts.get("tui.commands.continue_all");
+            all.push(Entry {
+                words: self.words("continue"),
+                ..entry(Section::Do, text, String::new(), Action::ContinueAll)
+            });
+        }
         for tool in self.installed.iter().flatten() {
             let text = self
                 .texts

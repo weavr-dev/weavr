@@ -14,7 +14,7 @@ use weavr_types::{
 
 use super::asking::Asking;
 use super::browsers::Browsers;
-use super::ended::Endings;
+use super::ended::{Again, Endings};
 use super::find::HISTORY_LINES;
 use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
@@ -89,6 +89,7 @@ pub enum Effect {
     StartAgain {
         pane: PaneId,
         session: SessionId,
+        how: Again,
     },
     Terminate {
         session: SessionId,
@@ -367,7 +368,7 @@ pub struct App {
     /// Whether the service's sessions were listed since this workspace was opened.
     synced: bool,
     /// When a key was last pressed.
-    typed_at: Option<std::time::Instant>,
+    pub(super) typed_at: Option<std::time::Instant>,
     /// By name; the open one is always among them.
     workspaces: Vec<Workspace>,
     /// Workspace folders, the latest used first.
@@ -962,7 +963,7 @@ impl App {
                     match self.session_in(pane) {
                         None => self.typed_on_empty(&bytes, &mut effects),
                         Some(_) => {
-                            if bytes == b"\r" && self.restart(pane, self.typed_at, &mut effects) {
+                            if bytes == b"\r" && self.enter_on_ended(pane, &mut effects) {
                                 continue;
                             }
                             if let Some(session) = self.running_session_in_focus() {
@@ -1122,7 +1123,7 @@ impl App {
             .session_in(pane)
             .filter(|id| self.running(id).is_some())
             .cloned();
-        let mut items: Vec<Item> = self.restart_item(pane).into_iter().collect();
+        let mut items = self.restart_items(pane);
         if let Some(id) = &session {
             items.push(self.item("tui.menu.paste", Action::Paste(id.clone())));
         }
@@ -1421,7 +1422,15 @@ impl App {
             Action::SplitStacked(pane) => on_pane(self, pane, TuiCommand::SplitStacked),
             Action::ClosePane(pane) => on_pane(self, pane, TuiCommand::ClosePane),
             Action::Paste(session) => effects.push(Effect::Paste { session }),
-            Action::Restart(pane) => drop(self.restart(pane, None, effects)),
+            Action::Restart(pane) => {
+                self.restart(pane, Again::FromTheStart, None, effects);
+            }
+            Action::Continue(pane) => {
+                self.restart(pane, Again::GoingOn, None, effects);
+            }
+            Action::ContinueAll => self.continue_all(effects),
+            Action::ChooseToContinue => self.choose_to_go_on(),
+            Action::NoneContinues => self.none_goes_on(effects),
             Action::NewTab => self.command(TuiCommand::NewTab, area, effects),
             Action::NewTerminal(pane) => {
                 self.focus(pane);
@@ -2099,7 +2108,8 @@ impl App {
             }
             return;
         }
-        if self.press_on_toast(button, area, (col, row), effects)
+        if (button == MouseButton::Left && self.press_on_offer(area, (col, row), effects))
+            || self.press_on_toast(button, area, (col, row), effects)
             || self.press_on_welcome(button, area, (col, row), effects)
         {
             return;

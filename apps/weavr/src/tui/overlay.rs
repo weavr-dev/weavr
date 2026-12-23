@@ -226,6 +226,12 @@ pub enum Action {
     Start(What, Where),
     /// Starts in a pane again what ended there.
     Restart(PaneId),
+    /// The same with the conversation it had.
+    Continue(PaneId),
+    /// Goes on with every tool that was open here when the service ended.
+    ContinueAll,
+    ChooseToContinue,
+    NoneContinues,
     RenameTab(usize),
     CloseTab(usize),
     ShowSession(SessionId),

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use weavr_types::{
-    AgentState, AnswerSource, ApprovalMode, Capability, Feature, Layout, Provider, SessionState,
-    Support,
+    AgentState, AnswerSource, ApprovalMode, Capability, Continues, Feature, Layout, Provider,
+    SessionState, Support,
 };
 
 use crate::account::Account;
@@ -25,7 +25,10 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 3: last screens: [`Request::Attach`] to a session that ended, `ended` in
 /// [`Request::OpenWorkspace`].
-pub const CONTRACT: u32 = 3;
+///
+/// 4: [`Request::StartAgain`]; whether an agent's conversation goes on, in a [`SessionView`] and
+/// in [`Response::Ended`]; panes keep the agents that ended with the service.
+pub const CONTRACT: u32 = 4;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,10 +107,21 @@ pub enum Request {
         #[serde(default)]
         empty: bool,
         /// Panes also keep sessions that ended by themselves and whose last screen is still
-        /// there; `sessions` has them too, and [`Request::Attach`] shows it. Otherwise such
-        /// panes are emptied, here and in the stored layout.
+        /// there, and the AI tools that ended with the service, whose screen is empty;
+        /// `sessions` has them too, and [`Request::Attach`] shows it. Otherwise such panes are
+        /// emptied, here and in the stored layout.
         #[serde(default)]
         ended: bool,
+    },
+    /// Starts what ran in a session that ended once more, in a session of its own with the same
+    /// name and folder. [`Response::Session`], or the code `nothing_to_continue`.
+    StartAgain {
+        session: String,
+        /// An AI tool takes up its conversation, as [`SessionView::continues`] says it can;
+        /// otherwise it begins a new one.
+        going_on: bool,
+        cols: u16,
+        rows: u16,
     },
     ListWorkspaces,
     /// Names a stored workspace; an empty title returns it to its folder's name.
@@ -424,6 +438,14 @@ pub struct SessionView {
     pub program: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
+    /// Whether the conversation of the AI tool that ended here can go on: in
+    /// [`Response::Workspace`] and when attaching. `None`: it runs, no such tool was started
+    /// here, or the service is an older one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<Continues>,
+    /// It did not end by itself: the service ended, or the computer. Told with `continues`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,6 +495,9 @@ pub enum Response {
     /// During an attach: the session's process ended.
     Ended {
         exit_code: Option<i32>,
+        /// As in [`SessionView::continues`], now that it ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        continues: Option<Continues>,
     },
     Error {
         code: String,
