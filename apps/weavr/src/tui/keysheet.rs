@@ -793,7 +793,7 @@ mod tests {
         app.overlay = None;
         app.on_keys(b"\x02?", whole(size));
         assert!(
-            rows(&app, size).concat().contains(" 1/2 ┐"),
+            rows(&app, size).concat().contains(" 1/2 [x]┐"),
             "from the start"
         );
         // What it teaches can be tried at once.
