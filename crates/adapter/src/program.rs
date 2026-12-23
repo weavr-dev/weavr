@@ -170,6 +170,10 @@ mod tests {
                 "{elsewhere:?}"
             );
         }
+        // A folder on the `PATH` that depends on where one stands is not looked in.
+        assert!(Path::new("src/lib.rs").is_file());
+        let relative = direct(Path::new("lib.rs"), OsStr::new("src"));
+        assert_eq!(relative, Err(NoStart::Missing));
         // It can be started all the same, once Node.js is there.
         let js = npm.join(r"node_modules\x\cli.js");
         std::fs::create_dir_all(js.parent().unwrap()).unwrap();

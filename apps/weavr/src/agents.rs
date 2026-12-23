@@ -363,12 +363,13 @@ pub async fn wait(
 ) -> Result<Waited, CoreError> {
     let began = Instant::now();
     let (mut last, mut since) = (AgentState::Unknown, began);
-    let mut seen_busy = false;
+    let (mut seen, mut seen_busy) = (false, false);
     loop {
         let age = crate::output::now_ms().saturating_sub(session.started_at_ms);
         let age = Duration::from_millis(u64::try_from(age).unwrap_or_default());
         match state_in(conn, session).await {
             Ok(state) => {
+                seen = true;
                 if state != last {
                     (last, since) = (state, Instant::now());
                 }
@@ -384,7 +385,7 @@ pub async fn wait(
         }
         if began.elapsed() + LOOK > timeout {
             return Ok(match last {
-                AgentState::Unknown => Waited::Unknown,
+                AgentState::Unknown if seen => Waited::Unknown,
                 _ => Waited::Busy,
             });
         }

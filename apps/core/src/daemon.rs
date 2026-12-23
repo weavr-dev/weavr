@@ -307,24 +307,33 @@ struct SeenAgent {
 /// Who was in front when a terminal's word was first looked at, by the session's id.
 type Speakers = std::collections::HashMap<String, (weavr_session::OwnWord, u32)>;
 
-/// Whose word `word` is: that of `front`, unless it was there already while another program was
-/// in front. `None`: that one runs no longer (`adapter-9` P-5).
+/// Whose word `word` is in the terminal `root`: that of `front`, unless it was there already while
+/// another program was in front, or that one started `front`, still runs and no other name comes
+/// with the word. `None`: who said it runs no longer (`adapter-9` P-5).
 fn speaker(
     speakers: &mut Speakers,
     session: &str,
     word: &weavr_session::OwnWord,
     front: &weavr_adapter::ProcInfo,
-    table: &[weavr_adapter::ProcInfo],
+    (table, root): (&[weavr_adapter::ProcInfo], u32),
 ) -> Option<weavr_adapter::ProcInfo> {
-    match speakers.get(session) {
-        Some((before, first)) if before.is_same_message(word) => {
-            table.iter().find(|p| p.pid == *first).cloned()
+    let mut now = front;
+    if let Some((before, first)) = speakers.get(session) {
+        // An id can be another program's by now, somewhere else.
+        let first = table.iter().find(|p| p.pid == *first);
+        let first = first.filter(|p| crate::grants::descends_from(table, p.pid, &[root]));
+        if before.is_same_message(word) {
+            return first.cloned();
         }
-        _ => {
-            speakers.insert(session.to_owned(), (word.clone(), front.pid));
-            Some(front.clone())
-        }
+        let started_it =
+            |p: &&weavr_adapter::ProcInfo| crate::grants::descends_from(table, front.pid, &[p.pid]);
+        now = first
+            .filter(|_| word.app.is_none() || before.app == word.app)
+            .filter(started_it)
+            .unwrap_or(front);
     }
+    speakers.insert(session.to_owned(), (word.clone(), now.pid));
+    Some(now.clone())
 }
 
 impl SeenAgent {
@@ -456,7 +465,8 @@ impl DaemonHandler {
                         return None;
                     };
                     let id = s.id.as_str();
-                    let Some(program) = speaker(&mut speakers, id, &word, program, &table) else {
+                    let Some(program) = speaker(&mut speakers, id, &word, program, (&table, root))
+                    else {
                         process.forget_word(&word);
                         return None;
                     };
@@ -464,13 +474,16 @@ impl DaemonHandler {
                 };
                 let mut own = None;
                 if let Some(word) = word {
-                    match speaker(&mut speakers, s.id.as_str(), &word, &program, &table) {
+                    match speaker(
+                        &mut speakers,
+                        s.id.as_str(),
+                        &word,
+                        &program,
+                        (&table, root),
+                    ) {
                         None => process.forget_word(&word),
                         Some(p) if p.pid == program.pid => own = Some(word),
-                        // A program that works has started this tool.
-                        Some(p) if crate::grants::descends_from(&table, program.pid, &[p.pid]) => {
-                            return Some(SeenAgent::unknown(ipc::view(s), &p, word));
-                        }
+                        // The word of who started this tool says nothing about the tool.
                         Some(_) => {}
                     }
                 }
@@ -765,18 +778,21 @@ impl DaemonHandler {
     /// Whether `caller` answers a teammate's question now: in the session that has it, or in the
     /// separate run this service started for it. That teammate is not to reach further with the
     /// owner's rights (`adapter-3` K-8).
-    fn is_answering(&self, caller: &Caller) -> bool {
+    fn answers(&self, caller: &Caller) -> Answers {
         let (Some(pid), Ok(table)) = (caller.pid(), crate::platform::processes()) else {
-            // Not to be told who asks: refused only while there is an answer it could be part of.
-            return self.conversations.working();
+            // Not to be told who asks: it counts only while there is an answer it could be part of.
+            return match self.conversations.working() {
+                true => Answers::Perhaps,
+                false => Answers::No,
+            };
         };
         let in_session = crate::grants::descends_from(&table, pid, &self.session_pids());
         if !in_session && crate::grants::descends_from(&table, pid, &[std::process::id()]) {
-            return true;
+            return Answers::Yes;
         }
         let answering = self.conversations.answering();
         if answering.is_empty() {
-            return false;
+            return Answers::No;
         }
         let pid_of = |id: &str| {
             let id = weavr_session::SessionId::parse(id).ok()?;
@@ -784,10 +800,23 @@ impl DaemonHandler {
         };
         let answering: Vec<u32> = answering.iter().filter_map(|id| pid_of(id)).collect();
         if crate::grants::descends_from(&table, pid, &answering) {
-            return true;
+            return Answers::Yes;
         }
-        // From some session, but no longer below any: it could be that one.
-        !in_session && caller.in_session() != Some(false)
+        match (in_session, caller.in_session()) {
+            (true, _) | (_, Some(false)) => Answers::No,
+            // From some session, but no longer below any: it could be that one.
+            (_, Some(true)) => Answers::Yes,
+            // Its owner's too, as in a terminal of the administrator.
+            (_, None) => Answers::Perhaps,
+        }
+    }
+
+    /// As [`refused_from`]; what a caller asked itself on this connection it may follow.
+    fn refused_from(&self, request: &Request, caller: &Caller) -> Option<Answers> {
+        match request {
+            Request::Conversation { request_id } if self.askers.asked(request_id, caller) => None,
+            _ => refused_from(request),
+        }
     }
 
     /// The requests only a person may make ([`person::only`]); the caller was checked.
@@ -868,34 +897,56 @@ impl DaemonHandler {
     }
 }
 
+/// Whether a caller is part of an answer to a teammate's question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Answers {
+    No,
+    /// Nobody can tell who it is, and a question is being answered.
+    Perhaps,
+    Yes,
+}
+
+/// From when on `request` is refused to a caller; `None`: never for that reason.
+fn refused_from(request: &Request) -> Option<Answers> {
+    match request {
+        // What reaches other sessions, or ends them.
+        Request::MayAsk
+        | Request::AskRemote { .. }
+        | Request::AskAgent { .. }
+        | Request::StartSession { .. }
+        | Request::StartAgain { .. }
+        | Request::StartAgent { .. }
+        | Request::OpenWorkspace { empty: false, .. }
+        | Request::Attach { .. }
+        | Request::Terminate { .. }
+        | Request::StopDaemon => Some(Answers::Perhaps),
+        // What its owner arranged, and what others asked them. An owner who cannot be told from
+        // others must not lose these while a question is answered.
+        Request::Rename { .. }
+        | Request::OpenWorkspace { .. }
+        | Request::RenameWorkspace { .. }
+        | Request::OrderWorkspaces { .. }
+        | Request::ForgetWorkspace { .. }
+        | Request::SaveLayout { .. }
+        | Request::CancelRequest { .. }
+        | Request::RemoteSet { .. }
+        | Request::RemoteForget { .. }
+        | Request::Conversation { .. }
+        | Request::Conversations
+        | Request::Questions
+        | Request::OpenQuestions
+        | Request::Inbox
+        | Request::InboxShow { .. } => Some(Answers::Yes),
+        _ => None,
+    }
+}
+
 impl Handler for DaemonHandler {
     /// A teammate's question does not reach other sessions with its owner's rights (WR-SEC-03).
     fn refuses(&self, request: &Request, caller: &Caller) -> Option<Response> {
-        let reaches = matches!(
-            request,
-            Request::MayAsk
-                | Request::AskRemote { .. }
-                | Request::AskAgent { .. }
-                | Request::StartSession { .. }
-                | Request::StartAgain { .. }
-                | Request::StartAgent { .. }
-                | Request::Attach { .. }
-                | Request::Terminate { .. }
-                | Request::StopDaemon
-                // What its owner arranged, and what others asked them.
-                | Request::Rename { .. }
-                | Request::OpenWorkspace { .. }
-                | Request::RenameWorkspace { .. }
-                | Request::OrderWorkspaces { .. }
-                | Request::ForgetWorkspace { .. }
-                | Request::SaveLayout { .. }
-                | Request::CancelRequest { .. }
-                | Request::RemoteForget { .. }
-                | Request::Conversation { .. }
-                | Request::Inbox
-                | Request::InboxShow { .. }
-        );
-        (reaches && self.is_answering(caller)).then(|| {
+        let refused = self.refused_from(request, caller);
+        let refused = refused.is_some_and(|from| self.answers(caller) >= from);
+        refused.then(|| {
             tracing::warn!("a request refused: its session is answering a question");
             refusal("answering_question")
         })
@@ -1194,7 +1245,19 @@ impl Handler for DaemonHandler {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{SeenAgent, Telling};
+    use super::{Answers, Request, SeenAgent, Telling};
+
+    /// Who cannot be told from others keeps what is their own, and still cannot end the service
+    /// while a question is answered.
+    #[test]
+    fn an_owner_nobody_can_identify_keeps_their_layout() {
+        let least = |request| super::refused_from(&request);
+        assert_eq!(least(Request::StopDaemon), Some(Answers::Perhaps));
+        assert_eq!(least(Request::Inbox), Some(Answers::Yes));
+        assert_eq!(least(Request::RemoteSet { on: false }), Some(Answers::Yes));
+        assert_eq!(least(Request::ListSessions), None);
+        assert!(Answers::No < Answers::Perhaps && Answers::Perhaps < Answers::Yes);
+    }
 
     /// `adapter-9` G-1: calling itself so makes no program the tool.
     #[test]

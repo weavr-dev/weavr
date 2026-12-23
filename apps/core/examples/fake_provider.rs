@@ -62,7 +62,8 @@ fn main() {
             }
             return;
         }
-        // `--fake-child <program>`: runs that once a file named `child` lies there.
+        // `--fake-child <program> <text>`: runs that once a file named `child` lies there, and
+        // then says the text.
         let mut child = None;
         if let Some(i) = args.iter().position(|a| a == "--fake-child") {
             let log = std::env::var_os("FAKE_PROVIDER_LOG").map(std::path::PathBuf::from);
@@ -72,6 +73,8 @@ fn main() {
             }
             let mut command = std::process::Command::new(&args[i + 1]);
             child = command.arg("--fake-screen").arg("~").spawn().ok();
+            print!("{}", args.get(i + 2).map_or("", String::as_str));
+            let _ = std::io::stdout().flush();
             let _ = std::fs::write(sign.with_file_name("runs"), "");
         }
         // `--with-shell`: Claude Code's footer while a command runs in its background.

@@ -1016,6 +1016,7 @@ async fn a_program_that_starts_another_keeps_its_word() {
             "\u{1b}]7501;state=blocked\u{7}",
             "--fake-child",
             &child,
+            "\u{1b}]7501;state=working\u{7}",
         ];
         ok(&home, &start);
         let paths = weavr_client::StatePaths::at(home.path());
@@ -1027,6 +1028,7 @@ async fn a_program_that_starts_another_keeps_its_word() {
             stages.into_iter().next().map(|s| (s.agent, s.stage))
         };
         let itself = Some(("planci".to_owned(), Some(Stage::Waiting)));
+        let works = Some(("planci".to_owned(), Some(Stage::Working)));
         for _ in 0..50 {
             if seen().await == itself {
                 break;
@@ -1037,10 +1039,26 @@ async fn a_program_that_starts_another_keeps_its_word() {
         std::fs::write(folder.path().join("child"), "").unwrap();
         let runs = folder.path().join("runs");
         assert!(wait_until(Duration::from_secs(10), || runs.exists()));
-        for _ in 0..5 {
-            assert_eq!(seen().await, itself, "with {child}");
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        if child.contains("claude") {
+            // A tool that is known is shown itself, by its screen, and not with that word.
+            for _ in 0..10 {
+                let (agent, stage) = seen().await.unwrap();
+                assert_eq!(agent, "claude-code");
+                assert!(
+                    !matches!(stage, Some(Stage::Waiting | Stage::Working)),
+                    "{stage:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            continue;
         }
+        // What it says from now on is its own word too.
+        for _ in 0..10 {
+            let now = seen().await;
+            assert!(now == itself || now == works, "with {child}: {now:?}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(seen().await, works, "with {child}");
     }
 }
 

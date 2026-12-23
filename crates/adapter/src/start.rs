@@ -48,7 +48,7 @@ impl NoStart {
             NoStart::Refused => "model_refused",
             NoStart::Shell => "task_through_shell",
             NoStart::Script => "script_unknown",
-            NoStart::Missing => "program_missing",
+            NoStart::Missing => "task_program_missing",
         }
     }
 }

@@ -77,7 +77,8 @@ impl DaemonHandler {
         let by_id = |p: &Provider| p.id() == wanted.tool;
         let provider = Provider::ALL.into_iter().find(by_id);
         let templates = Templates::load(Some(&self.paths.agents_dir()));
-        let named = templates.by_id(&wanted.tool).filter(|_| provider.is_none());
+        let named = templates.by_id(&wanted.tool);
+        let named = named.filter(|t| provider.is_none() && t.starts());
         // An id says more than the name of a program, which another tool may have as its id.
         let by_program = || Provider::from_program(&wanted.tool).filter(|_| named.is_none());
         let provider = provider.or_else(by_program);

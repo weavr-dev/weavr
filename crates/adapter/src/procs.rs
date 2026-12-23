@@ -44,8 +44,8 @@ pub fn find_program<T>(
     None
 }
 
-/// The program that a person of the terminal `root` looks at: the nearest one below the shell,
-/// or `root` itself when it is no shell. `None`: the shell waits for a command.
+/// The program that a person of the terminal `root` looks at: `root` itself, or the nearest one
+/// below it that is no shell. `None`: a shell waits for a command.
 pub fn front_program(table: &[ProcInfo], root: u32) -> Option<&ProcInfo> {
     const SHELLS: [&str; 10] = [
         "cmd",
@@ -65,12 +65,17 @@ pub fn front_program(table: &[ProcInfo], root: u32) -> Option<&ProcInfo> {
         let name = name.strip_suffix(".exe").unwrap_or(&name);
         name.trim_start_matches('-').to_owned()
     };
-    // Windows runs one beside every console program.
-    let below = table
-        .iter()
-        .find(|p| p.parent == root && p.pid != root && stem(p) != "conhost");
-    let itself = table.iter().find(|p| p.pid == root);
-    below.or(itself.filter(|p| !SHELLS.contains(&stem(p).as_str())))
+    let mut at = table.iter().find(|p| p.pid == root)?;
+    // Bounded: parent ids can be reused and even form a loop.
+    for _ in 0..64 {
+        if !SHELLS.contains(&stem(at).as_str()) {
+            return Some(at);
+        }
+        // Windows runs a `conhost` beside every console program.
+        let below = |p: &&ProcInfo| p.parent == at.pid && p.pid != at.pid && stem(p) != "conhost";
+        at = table.iter().find(below)?;
+    }
+    None
 }
 
 /// The script that a program such as Node.js runs, read from its command line. Many tools are
@@ -266,6 +271,15 @@ mod tests {
             Some(3)
         );
         assert_eq!(front(&[p(1, 0, "-zsh")]), None);
+        // A shell in a shell is still one; what a program starts is not in front of it.
+        let nested = [p(1, 0, "cmd.exe"), p(3, 1, "bash.exe")];
+        assert_eq!(front(&nested), None);
+        assert_eq!(
+            front(&[&nested[..], &[p(4, 3, "planner.exe")]].concat()),
+            Some(4)
+        );
+        assert_eq!(front(&[p(1, 0, "planner"), p(2, 1, "make")]), Some(1));
+        assert_eq!(front(&[p(1, 2, "sh"), p(2, 1, "sh")]), None);
         assert_eq!(front(&[p(1, 0, "planner")]), Some(1));
     }
 

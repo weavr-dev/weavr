@@ -614,7 +614,11 @@ pub(crate) fn start_failure(m: &Messages, code: &str, program: &str, folder: &Pa
             m.fmt("error.program_missing", &[("program", program)]),
         ),
         "too_many_started" => failure(EXIT_REFUSED, m.get("error.too_many_started")),
-        "invalid_model" | "invalid_task" | "model_refused" | "task_through_shell"
+        "invalid_model"
+        | "invalid_task"
+        | "model_refused"
+        | "task_through_shell"
+        | "task_program_missing"
         | "script_unknown" => {
             let tool = [("tool", &*printable(program))];
             failure(EXIT_USAGE, m.fmt(&format!("error.{code}"), &tool))
