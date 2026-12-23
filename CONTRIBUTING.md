@@ -23,7 +23,7 @@ Changes that do not alter behavior (a typo, a one-line obvious fix) skip the spe
 ## Branches and commits
 
 - Branch from `main`: `feature/<github-user>/<short-description>` or `fix/<github-user>/<short-description>`. Lowercase, ASCII, hyphens.
-- Use Conventional Commits for commit and pull request titles: `feat(policy): …`, `fix(relay): …`, `docs(kb): …`, `docs(spec): …`, `test: …`, `ci: …`. The title says what changed.
+- Use Conventional Commits for commit and pull request titles: `feat(policy): …`, `fix(session): …`, `docs(kb): …`, `docs(spec): …`, `test: …`, `ci: …`. The title says what changed.
 - Keep each change focused on one problem.
 
 ## In every pull request
