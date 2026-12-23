@@ -471,13 +471,29 @@ fn a_command_line_is_kept_only_while_something_can_show_it() {
     assert_eq!(kept(), [false; 4]);
 }
 
-/// The tool in a shell is noted without a word of its command line. One look without it may be
-/// the computer shutting down; the second says that the person left it.
+/// A clock that the test moves.
+struct ByHand(std::sync::atomic::AtomicI64);
+
+impl weavr_session::Clock for ByHand {
+    fn now_ms(&self) -> i64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The tool in a shell is noted without a word of its command line. For a moment without it the
+/// computer may be shutting down, however many windows look; then the person has left it.
 #[test]
 fn a_tool_in_a_shell_is_noted_until_it_is_gone_for_certain() {
     use weavr_session::OpenTool;
     let dir = tempfile::tempdir().unwrap();
-    let reg = registry(&dir, "i");
+    let clock = Arc::new(ByHand(1_000.into()));
+    let later = |ms| clock.0.fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
+    let reg = SessionRegistry::new(
+        Store::open(&dir.path().join("weavr.db")).unwrap(),
+        Arc::new(RandomIds),
+        clock.clone(),
+        "i".into(),
+    );
     let id = reg.start(None, cmd_shell(), size80x24()).unwrap().id;
     let tool = |name: &str| OpenTool {
         provider: weavr_types::Provider::ClaudeCode,
@@ -497,10 +513,15 @@ fn a_tool_in_a_shell_is_noted_until_it_is_gone_for_certain() {
     assert_eq!(beside.open, ["two"]);
 
     reg.saw_tool(&id, None, false);
-    assert_eq!(reg.open_tool(&id), Some(tool("two")), "once");
+    reg.saw_tool(&id, None, false);
+    assert_eq!(reg.open_tool(&id), Some(tool("two")), "two windows");
+    later(10_000);
     reg.saw_tool(&id, Some(tool("two")), false);
     reg.saw_tool(&id, None, false);
-    assert_eq!(reg.open_tool(&id), Some(tool("two")), "once again");
+    later(4_000);
+    reg.saw_tool(&id, None, false);
+    assert_eq!(reg.open_tool(&id), Some(tool("two")), "it was back");
+    later(1_000);
     reg.saw_tool(&id, None, false);
     assert_eq!(reg.open_tool(&id), None);
     assert!(reg.conversations(&other).open.is_empty());

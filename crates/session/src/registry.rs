@@ -76,8 +76,8 @@ struct Entry {
     placed: bool,
     /// The AI tool that was last seen in it, as it is written down.
     tool: Option<OpenTool>,
-    /// It was not there the last time.
-    missed: bool,
+    /// Since when it has not been there.
+    missed_since: Option<i64>,
 }
 
 /// So many ended sessions keep their last screen.
@@ -237,7 +237,7 @@ impl SessionRegistry {
             last: None,
             placed: false,
             tool: None,
-            missed: false,
+            missed_since: None,
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
 

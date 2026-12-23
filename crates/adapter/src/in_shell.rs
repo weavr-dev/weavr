@@ -109,15 +109,16 @@ fn unix(args: &[String], login: bool) -> Option<Vec<String>> {
     all.then(|| login.then(|| "-l".to_owned()).into_iter().collect())
 }
 
+/// Whether a shell reads the path of a folder as one word: none of its own signs is in it.
+fn whole(path: &Path) -> bool {
+    let signs = ['&', '|', '<', '>', '^', '%', '"', ',', ';', '='];
+    !path.to_string_lossy().contains(signs)
+}
+
 /// Where the tool is installed, on the `PATH` of this process.
 fn found(tool: Provider) -> Option<PathBuf> {
-    // A shell would read these in a folder's name as its own signs.
-    let plain = |p: &Path| {
-        let signs = ['&', '|', '<', '>', '^', '%', '"'];
-        !p.to_string_lossy().contains(signs)
-    };
     let path = std::env::var_os("PATH")?;
-    let folders = std::env::split_paths(&path).filter(|f| f.is_absolute() && plain(f));
+    let folders = std::env::split_paths(&path).filter(|f| f.is_absolute() && whole(f));
     let files = folders.flat_map(|folder| {
         let file = move |end| folder.join(format!("{}{end}", tool.program()));
         [".exe", ".cmd", ".bat"].map(file)
@@ -162,6 +163,15 @@ mod tests {
         assert_eq!(bash, format!("bash -l|{}", script("bash")));
         let own = run(None, "", "--resume").unwrap();
         assert_eq!(own, format!("/bin/zsh -l|{}", script("/bin/zsh")));
+    }
+
+    /// `cmd` takes these for the end of a word, also in a path without a space.
+    #[test]
+    fn a_folder_that_a_shell_would_cut_is_passed_over() {
+        for folder in ["C:\\a,b", "C:\\a;b", "C:\\a=b", "C:\\a&b"] {
+            assert!(!whole(Path::new(folder)), "{folder}");
+        }
+        assert!(whole(Path::new("C:\\My tools (new)\\bin")));
     }
 
     #[test]

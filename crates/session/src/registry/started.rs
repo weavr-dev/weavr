@@ -11,6 +11,8 @@ use crate::{
 
 /// So many sessions are looked through for the conversations of a folder.
 const MOST_SESSIONS: u32 = 1000;
+/// A tool that was not seen for so long has been left.
+const GONE_AFTER_MS: i64 = 5_000;
 
 /// An AI tool in a session, also one that the person typed in a shell. Nothing of its command
 /// line is in here.
@@ -161,8 +163,8 @@ impl SessionRegistry {
     }
 
     /// Notes which AI tool runs in a running session now. That there is none any more counts
-    /// from the second time on, or at once when `sure`: when the computer shuts down, a tool may
-    /// end a moment before its session.
+    /// after a while, or at once when `sure`: when the computer shuts down, a tool may end a
+    /// moment before its session, and several windows may look in that moment.
     pub fn saw_tool(&self, id: &SessionId, tool: Option<OpenTool>, sure: bool) {
         let mut sessions = lock(&self.inner.sessions);
         let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) else {
@@ -171,15 +173,18 @@ impl SessionRegistry {
         if entry.info.state != SessionState::Running {
             return;
         }
+        let now = self.inner.clock.now_ms();
         if entry.tool == tool {
-            entry.missed = false;
-        } else if tool.is_none() && !sure && !entry.missed {
-            entry.missed = true;
+            entry.missed_since = None;
+        } else if tool.is_none()
+            && !sure
+            && now - *entry.missed_since.get_or_insert(now) < GONE_AFTER_MS
+        {
+            // It may be back, or the session may end too.
         } else {
-            let now = self.inner.clock.now_ms();
             if self.inner.store.saw_tool(id, tool.as_ref(), now).is_ok() {
                 entry.tool = tool;
-                entry.missed = false;
+                entry.missed_since = None;
             }
         }
     }
