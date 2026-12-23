@@ -1,6 +1,6 @@
 # 30 · Interface standards
 
-> Last updated: 2026-12-22 (v1.1) · Status: 🟡 Proposal · Web technology: closed (OQ-25: TypeScript, React, xterm.js)
+> Last updated: 2026-12-23 (v1.2) · Status: 🟡 Proposal · Web technology: closed (OQ-25: TypeScript, React, xterm.js)
 
 This file holds the design rules shared by all surfaces. A particular screen or command is described in the spec of its module.
 
@@ -17,7 +17,7 @@ This file holds the design rules shared by all surfaces. A particular screen or 
 | WR-UI-07 | **Four states are designed:** loading, empty, error, offline. If the last known state is shown, its time is written |
 | WR-UI-08 | **Text is not embedded in code.** Every text a user sees comes from the message catalog ([`50`](50-coding-standards.md)) |
 | WR-UI-09 | **Notifications carry no private content.** By default a notification or lock-screen summary does not show the text of a question or an answer |
-| WR-UI-10 | **Sharing is visible and can be cut off.** While a session is being viewed or controlled, a constant sign stays on the owner's screen and one action ends the sharing. For a browser connected with the owner's **own** account, ADR-0016 applies instead: an open Weavr interface shows the marker, and no separate window is opened |
+| WR-UI-10 | **Sharing is visible and can be cut off.** While a session is being viewed or controlled, a constant sign stays on the owner's screen and one action ends the sharing. For a browser connected with the owner's **own** account, ADR-0016 applies instead: an open Weavr interface shows a red sign whose menu cuts the browser off, and no separate window is opened (✅ 2026-12-23, decided by: founder) |
 | WR-UI-11 | **What cannot be undone is said.** Next to the send button it says that a delivered answer cannot be taken back |
 
 ## Command line
@@ -34,7 +34,8 @@ This file holds the design rules shared by all surfaces. A particular screen or 
 
 1. Workspaces are on the left, panes in the middle, the active device and connection state at the bottom.
 2. The inbox is a view of its own; a waiting request does not mix with the terminal being typed in and does not arrive there as keystrokes.
-3. Every operation can be done with the keyboard. Shortcuts are listed in the view.
+3. Every operation can be done with the mouse and with the keyboard. The screen itself names no keys and counts nothing that its lists already show; the keys are listed in a window of their own (✅ 2026-12-23, decided by: founder).
+4. Workspaces and tabs stay where their owner puts them. Using one does not change its place, and every surface shows the same order (✅ 2026-12-23, decided by: founder).
 
 ## Web
 

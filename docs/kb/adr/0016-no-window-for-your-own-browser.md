@@ -20,7 +20,7 @@ With remote access, a user opens the terminals of their own computer in a browse
 Option 2, for a browser connected with the owner's own account:
 
 1. No separate window is opened on the computer.
-2. An open Weavr interface still shows the marker, and one action there cuts the browser off and turns remote access off.
+2. An open Weavr interface still shows the marker, and one action there cuts the browser off and turns remote access off. Since 2026-12-23 the marker is a red sign in the last row (decided by: founder): by mouse, its menu says who is connected and cuts off, which is a second click; the key still cuts off at once.
 3. `weavr remote` tells whether a browser is connected.
 4. A connection no longer needs a sign to exist, on any operating system.
 
