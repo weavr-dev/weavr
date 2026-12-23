@@ -55,6 +55,7 @@ pub(crate) fn view(info: &weavr_session::SessionInfo) -> SessionView {
         started_at_ms: info.started_at_ms,
         exit_code: info.exit_code,
         pid: None,
+        unplaced: false,
         description: info.description.clone().map(String::from),
         program: None,
         args: Vec::new(),

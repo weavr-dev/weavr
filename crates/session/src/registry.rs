@@ -68,6 +68,8 @@ struct Entry {
     stopping: bool,
     /// Only here, never on the disk: a terminal's output may hold private things.
     last: Option<Arc<LastScreen>>,
+    /// A layout has had it: whoever closed its pane does not want it back.
+    placed: bool,
 }
 
 /// So many ended sessions keep their last screen.
@@ -236,6 +238,7 @@ impl SessionRegistry {
             closing: false,
             stopping: false,
             last: None,
+            placed: false,
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
 
@@ -362,6 +365,23 @@ impl SessionRegistry {
         shown.map(|e| e.info.clone()).collect()
     }
 
+    /// The sessions that ended before any layout had them, and whose last screen is kept.
+    pub fn unplaced(&self) -> Vec<SessionId> {
+        let sessions = lock(&self.inner.sessions);
+        let unseen = sessions.iter().filter(|e| e.last.is_some() && !e.placed);
+        unseen.map(|e| e.info.id.clone()).collect()
+    }
+
+    /// Writes a layout down; the sessions in it have their place.
+    fn store_layout(&self, key: &str, path: &Path, layout: &Layout) -> Result<(), StoreError> {
+        let now = self.inner.clock.now_ms();
+        self.inner.store.save_layout(key, path, layout, now)?;
+        for entry in lock(&self.inner.sessions).iter_mut() {
+            entry.placed |= layout.has(&entry.info.id);
+        }
+        Ok(())
+    }
+
     pub fn process(&self, id: &SessionId) -> Option<Arc<PtyProcess>> {
         lock(&self.inner.sessions)
             .iter()
@@ -436,7 +456,7 @@ impl SessionRegistry {
                 shown.extend(others);
             }
             layout.clear_sessions_not_in(&shown);
-            store.save_layout(&key, &stored_path, &layout, self.inner.clock.now_ms())?;
+            self.store_layout(&key, &stored_path, &layout)?;
             return Ok((stored_path, layout));
         }
         let first = match shell {
@@ -452,7 +472,7 @@ impl SessionRegistry {
             None => return Err(PtyError::NoFolder.into()),
         };
         let layout = Layout::new(first);
-        store.save_layout(&key, path, &layout, self.inner.clock.now_ms())?;
+        self.store_layout(&key, path, &layout)?;
         Ok((path.to_path_buf(), layout))
     }
 
@@ -473,7 +493,7 @@ impl SessionRegistry {
                 return Ok(false);
             }
         }
-        store.save_layout(&key, path, layout, self.inner.clock.now_ms())?;
+        self.store_layout(&key, path, layout)?;
         Ok(true)
     }
 
@@ -488,7 +508,7 @@ impl SessionRegistry {
         };
         let title = title.trim();
         layout.title = (!title.is_empty()).then(|| title.to_owned());
-        store.save_layout(&key, &stored_path, &layout, self.inner.clock.now_ms())?;
+        self.store_layout(&key, &stored_path, &layout)?;
         Ok(true)
     }
 

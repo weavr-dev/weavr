@@ -1025,6 +1025,57 @@ fn the_list_of_agents_leads_to_one_in_another_workspace() {
     view.write_input(b"\x02d").unwrap();
 }
 
+/// Started on the command line and over before the interface was opened: it has a tab like one
+/// that ended while the interface was there, until that is closed.
+#[test]
+fn a_program_that_ended_before_the_interface_was_opened_has_a_tab() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    let folder = work.display().to_string();
+    let out = home.weavr(&[
+        "session",
+        "start",
+        "--name",
+        "migrate",
+        "--cwd",
+        &folder,
+        "--",
+        "cmd.exe",
+        "/d",
+        "/c",
+        "echo 3 tables changed& exit 4",
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let ended = || home.sessions_json()[0]["state"] == "exited";
+    assert!(wait_until(Duration::from_secs(20), ended));
+
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    let shows = |text: &str| wait_until(Duration::from_secs(20), || screen().contains(text));
+    assert!(shows("2 migrate"), "{}", screen());
+    click_text(&view, "2 migrate");
+    assert!(shows("3 tables changed"), "{}", screen());
+    assert!(shows("Ended, exit code 4"), "{}", screen());
+    std::thread::sleep(Duration::from_secs(1));
+    click_text(&view, "[Close]");
+    let gone = || !screen().contains("migrate");
+    assert!(wait_until(Duration::from_secs(20), gone), "{}", screen());
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+
+    let view = open_in_terminal(&home, &work);
+    // Longer than it takes to look for new ones.
+    std::thread::sleep(Duration::from_secs(4));
+    let screen = view.screen_text();
+    assert!(
+        screen.contains("1 running") && !screen.contains("migrate"),
+        "{screen}"
+    );
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
 /// What a program said last is there after leaving and coming back, and it starts again with
 /// what it was started with, in its folder.
 #[test]

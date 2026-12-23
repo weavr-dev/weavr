@@ -249,6 +249,7 @@ mod tests {
                 started_at_ms: 0,
                 exit_code: None,
                 pid: None,
+                unplaced: false,
                 description: None,
                 program: Some("claude".into()),
                 args: Vec::new(),

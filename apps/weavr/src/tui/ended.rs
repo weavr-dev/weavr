@@ -481,6 +481,7 @@ mod tests {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             continues: None,
             left: false,
+            unplaced: false,
         }
     }
 

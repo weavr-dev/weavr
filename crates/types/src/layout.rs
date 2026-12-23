@@ -372,6 +372,19 @@ impl Layout {
         pane
     }
 
+    /// Whether a pane shows the session, or its pane was closed while it went on.
+    pub fn has(&self, session: &SessionId) -> bool {
+        fn shown(node: &PaneNode, session: &SessionId) -> bool {
+            match node {
+                PaneNode::Leaf { session: here, .. } => here.as_ref() == Some(session),
+                PaneNode::Split { first, second, .. } => {
+                    shown(first, session) || shown(second, session)
+                }
+            }
+        }
+        self.is_background(session) || self.tabs.iter().any(|tab| shown(&tab.root, session))
+    }
+
     /// Whether `session` runs on without a pane because its pane was closed.
     pub fn is_background(&self, session: &SessionId) -> bool {
         self.background.contains(session)

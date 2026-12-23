@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use common::*;
 use weavr_session::{
-    Alias, Description, RandomIds, SessionEvent, SessionRegistry, SessionState, Store, SystemClock,
+    Alias, Description, Layout, RandomIds, SessionEvent, SessionId, SessionRegistry, SessionState,
+    Store, SystemClock,
 };
 
 fn registry(dir: &tempfile::TempDir, instance: &str) -> SessionRegistry {
@@ -229,6 +230,42 @@ fn leaf_sessions(layout: &weavr_session::Layout) -> Vec<Option<weavr_session::Se
         walk(&tab.root, &mut out);
     }
     out
+}
+
+/// Started without a window and over before one opened: known until a layout has had it, so
+/// that closing its pane is not undone.
+#[test]
+fn a_session_that_ended_before_any_layout_had_it_is_told_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let run = |command| reg.start(None, command, size80x24()).unwrap().id;
+    let ended = |id: &SessionId| reg.find(id).unwrap().state == SessionState::Exited;
+    let short = run(cmd_run(&["exit", "3"]));
+    let long = run(cmd_shell());
+    assert!(wait_until(secs(10), || ended(&short)));
+    assert_eq!(
+        reg.unplaced(),
+        std::slice::from_ref(&short),
+        "the other one runs"
+    );
+
+    // Its owner ended this one and has seen it.
+    reg.terminate(&long).unwrap();
+    assert_eq!(reg.unplaced(), std::slice::from_ref(&short));
+
+    let work = reg.find(&short).unwrap().workspace;
+    let (_, mut layout) = reg.open_workspace(&work, None, true).unwrap();
+    assert_eq!(
+        reg.unplaced(),
+        std::slice::from_ref(&short),
+        "an empty layout has nothing"
+    );
+    let pane = layout.new_tab("2");
+    layout.assign(pane, short.clone());
+    assert!(reg.save_layout(&work, &layout, None).unwrap());
+    assert!(reg.unplaced().is_empty());
+    assert!(reg.save_layout(&work, &Layout::new(None), None).unwrap());
+    assert!(reg.unplaced().is_empty(), "its pane was closed");
 }
 
 /// So many are kept, the newest; and none of a workspace that was taken off the list.

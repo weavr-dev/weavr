@@ -1118,10 +1118,15 @@ impl Service<'_> {
                 watching::ask_ending(self.paths.clone(), self.reports.clone(), ended);
             }
             for session in sessions {
+                let key = weavr_types::workspace_key(&session.workspace);
                 if session.state != SessionState::Running {
+                    // It ended before it had a tab, and gets one now.
+                    let id = SessionId::parse(&session.id).ok();
+                    if let Some(id) = id.filter(|_| session.unplaced && key == here) {
+                        running.push((id, session.alias));
+                    }
                     continue;
                 }
-                let key = weavr_types::workspace_key(&session.workspace);
                 if key == here
                     && let Ok(id) = SessionId::parse(&session.id)
                 {

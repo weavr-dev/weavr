@@ -433,6 +433,11 @@ pub struct SessionView {
     /// The session's process id while it runs; lets `weavr agents` find what runs inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// In [`Response::Sessions`]: it ended before any workspace layout had it, and its last
+    /// screen is there. A surface that shows layouts gives it a pane, like a running one that it
+    /// did not know.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unplaced: bool,
     /// What it is for, in its owner's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

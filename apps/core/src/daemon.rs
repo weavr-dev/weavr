@@ -247,12 +247,14 @@ fn views(sessions: &[SessionInfo]) -> Vec<SessionView> {
     sessions.iter().map(ipc::view).collect()
 }
 
-/// Views of running sessions with their process ids.
+/// Views of sessions with what only the list tells: process ids, and which ended unseen.
 fn views_with_pids(registry: &SessionRegistry, sessions: &[SessionInfo]) -> Vec<SessionView> {
+    let unplaced = registry.unplaced();
     sessions
         .iter()
         .map(|info| {
             let mut view = view_with_program(registry, info);
+            view.unplaced = unplaced.contains(&info.id);
             view.pid = registry.process(&info.id).and_then(|p| p.pid());
             view
         })
