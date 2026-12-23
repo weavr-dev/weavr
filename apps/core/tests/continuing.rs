@@ -41,8 +41,9 @@ impl Place {
     }
 
     fn records(&self) -> Vec<String> {
-        let folder = self.home.path().join("claude/projects/fake");
-        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let list = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let folders = list(self.home.path().join("claude/projects"));
+        let files = folders.flat_map(|folder| list(folder.path()));
         let names = files.map(|f| f.path().file_stem().unwrap().to_string_lossy().into_owned());
         names.collect()
     }

@@ -215,7 +215,11 @@ mod agent {
         let id = new.clone().or(resumed.clone());
         let id = id.filter(|_| record.is_some());
         let record = record.map(|dir| {
-            let folder = dir.join("projects").join("fake");
+            // Named after the folder it runs in, as the real one does.
+            let here = std::env::current_dir().unwrap_or_default();
+            let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+            let name: String = here.to_string_lossy().chars().map(plain).collect();
+            let folder = dir.join("projects").join(name);
             let _ = std::fs::create_dir_all(&folder);
             let name = id.clone().unwrap_or_else(|| std::process::id().to_string());
             folder.join(format!("{name}.jsonl"))

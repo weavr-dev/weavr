@@ -165,8 +165,9 @@ fn wait_status(home: &TestHome, id: &str, wanted: &str, owner_side: bool) -> Val
 
 /// What the agent in `home`'s terminal was asked, from its own record.
 fn agent_record(home: &TestHome) -> String {
-    let dir = home.path().join("claude").join("projects").join("fake");
-    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let list = |dir| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let folders = list(home.path().join("claude").join("projects"));
+    let files = folders.flat_map(|folder| list(folder.path()));
     files
         .filter_map(|f| std::fs::read_to_string(f.path()).ok())
         .collect()

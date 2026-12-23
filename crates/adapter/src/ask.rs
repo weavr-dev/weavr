@@ -86,10 +86,10 @@ fn args_for(q: &Question<'_>) -> Vec<String> {
                 "stream-json",
                 "--verbose",
                 "--include-partial-messages",
+                // A record here would look like another conversation of the folder's owner, and
+                // theirs could not be taken up again (`resume`).
+                "--no-session-persistence",
             ]));
-            if q.conversation.is_none() {
-                args.push("--no-session-persistence".to_owned());
-            }
             args
         }
         // No fork: the owner's conversation is left alone by starting a new one (§3.6).
@@ -491,7 +491,8 @@ mod tests {
                 "--output-format",
                 "stream-json",
                 "--verbose",
-                "--include-partial-messages"
+                "--include-partial-messages",
+                "--no-session-persistence"
             ]
         );
         let a = args(Provider::ClaudeCode, None);
