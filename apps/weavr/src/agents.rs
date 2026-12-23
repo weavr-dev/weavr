@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use weavr_types::{AgentState, AnswerSource};
+use weavr_types::{AgentState, AnswerSource, Provider};
 
 use crate::commands::{
-    self, DEFAULT_SIZE, EXIT_REFUSED, EXIT_UNEXPECTED, Failure, bad_alias, failure, start_failure,
-    unexpected,
+    self, DEFAULT_SIZE, EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_USAGE, Failure, bad_alias, failure,
+    printable, start_failure, unexpected,
 };
 pub use crate::ipc::AgentView as Agent;
 use crate::ipc::{AgentAnswer, Asker, Connection, FeatureView, Request, Response, SessionView};
@@ -230,6 +230,30 @@ impl From<Failure> for NotStarted {
     }
 }
 
+/// The stable names of the tools that can be started.
+pub(crate) async fn startable(conn: &mut Connection) -> Vec<String> {
+    match call(conn, Request::AgentTools).await {
+        Ok(Response::AgentTools { starting, .. }) if !starting.is_empty() => starting,
+        _ => Provider::ALL.map(|p| p.id().to_owned()).to_vec(),
+    }
+}
+
+/// What the tool in `session` does, also one that is only followed with a template.
+async fn state_in(conn: &mut Connection, session: &SessionView) -> Result<AgentState, CoreError> {
+    let missing = match agent_in(conn, session).await {
+        Ok(agent) => return Ok(agent.state),
+        Err(missing @ CoreError::NoAgent(_)) => missing,
+        Err(e) => return Err(e),
+    };
+    let stages = match call(conn, Request::Stages).await? {
+        Response::Stages { stages } => stages,
+        other => return Err(refused(other, Some(session))),
+    };
+    let found = stages.into_iter().find(|s| s.session_id == session.id);
+    let stage = found.ok_or(missing)?.stage;
+    Ok(stage.map_or(AgentState::Unknown, AgentState::from))
+}
+
 /// Starts an agent in a terminal of its own (`weavr agents start`, MCP `start_agent`).
 pub(crate) async fn start(
     conn: &mut Connection,
@@ -272,6 +296,12 @@ pub(crate) async fn start(
         Response::Error { code } if code == "invalid_alias" => {
             let name = new.name.as_deref().unwrap_or_default();
             Err(refused(&code, bad_alias(m, name)))
+        }
+        Response::Error { code } if code == "unknown_tool" => {
+            let tools = startable(conn).await.join(", ");
+            let values = [("tool", &*printable(&new.tool)), ("tools", &*tools)];
+            let why = failure(EXIT_USAGE, m.fmt("error.cannot_start", &values));
+            Err(refused(&code, why))
         }
         Response::Error { code } => Err(refused(&code, start_failure(m, &code, &new.tool, &cwd))),
         other => Err(unexpected(m, format!("{other:?}")).into()),
@@ -338,10 +368,10 @@ pub async fn wait(
     loop {
         let age = crate::output::now_ms().saturating_sub(session.started_at_ms);
         let age = Duration::from_millis(u64::try_from(age).unwrap_or_default());
-        match agent_in(conn, session).await {
-            Ok(agent) => {
-                if agent.state != last {
-                    (last, since) = (agent.state, Instant::now());
+        match state_in(conn, session).await {
+            Ok(state) => {
+                if state != last {
+                    (last, since) = (state, Instant::now());
                 }
                 seen_busy |= last == AgentState::Busy;
                 if let Some(done) = is_done(last, since.elapsed(), seen_busy, age) {

@@ -1012,7 +1012,7 @@
   "help.cmd.agents": "List the agents in your terminals and whether one waits for you",
   "help.cmd.agents.start": "Start an agent in a terminal of its own",
   "help.more.agents.start": "An open interface shows it as a new tab. It has your permissions and asks for its own.\nWhich models there are is up to the tool.",
-  "help.arg.agents.start.tool": "The tool: claude-code, codex, opencode or antigravity",
+  "help.arg.agents.start.tool": "The tool: claude-code, codex, opencode, qwen… A wrong name lists all of them",
   "help.arg.agents.start.task": "What it begins with, in quotes",
   "help.arg.agents.start.model": "The model, as the tool calls it; for opencode provider/model",
   "help.arg.agents.start.name": "What to call it; the tool's name if you leave it out",

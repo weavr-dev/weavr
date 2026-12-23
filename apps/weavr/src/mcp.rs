@@ -7,8 +7,6 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use weavr_types::Provider;
-
 use crate::agents::{self, AgentJson, AnswerJson};
 use crate::commands::{Outcome, core_failure, unexpected};
 use crate::ipc::{Asker, Connection, Request, Response};
@@ -21,8 +19,7 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 const ASK_TIMEOUT_SECS: u64 = 300;
 
 /// Tool descriptions are read by agents, not people, so they are not in the catalog.
-fn tools() -> Value {
-    let tools: Vec<_> = Provider::ALL.iter().map(|p| p.id()).collect();
+fn tools(startable: &[String]) -> Value {
     let here = json!({"type": "string", "description": "A session here by alias or id."});
     let target = json!({"type": "string", "description": "A session here by alias or id, or a teammate's shared session as @login/alias."});
     json!([
@@ -55,7 +52,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "tool": {"type": "string", "enum": tools},
+                    "tool": {"type": "string", "enum": startable},
                     "task": {"type": "string"},
                     "model": {"type": "string", "description": "As the tool calls it; for opencode as provider/model. The tool's own choice without it."},
                     "name": {"type": "string", "description": "What to call the terminal."},
@@ -310,7 +307,7 @@ async fn handle(
             )
         }
         "ping" => reply(&id, json!({})),
-        "tools/list" => reply(&id, json!({"tools": tools()})),
+        "tools/list" => reply(&id, json!({"tools": tools(&agents::startable(conn).await)})),
         "tools/call" => {
             let name = params
                 .get("name")

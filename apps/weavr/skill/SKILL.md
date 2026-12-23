@@ -65,7 +65,9 @@ weavr ask stock-review "Give me your whole list of findings." --json
 ```
 
 1. **Start it** with one complete task: it sees neither your conversation nor your plans. The tool
-   is `claude-code`, `codex`, `opencode` or `antigravity`. Always start it this way and not with
+   is `claude-code`, `codex`, `opencode`, `antigravity`, `qwen`, `gemini` or `copilot`; the user
+   may have added others, which a wrong name lists. Only the first four can be asked afterwards:
+   tell any other to write its result to a file. Always start it this way and not with
    `weavr session start`: each tool takes its model and its task differently. `--cwd` is its
    folder. The output has its `id`: use that below when another terminal has the same name.
    Without `--model` the tool chooses; which ones it has it says itself (`opencode models`,

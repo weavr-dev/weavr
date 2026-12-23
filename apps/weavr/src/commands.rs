@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use weavr_types::{AgentState, AnswerSource, Provider, SessionState};
+use weavr_types::{AgentState, AnswerSource, SessionState};
 
 use crate::account::{self, Account};
 use crate::agents::{self, AgentJson, AnswerJson, CoreError};
@@ -879,16 +879,6 @@ pub(crate) fn start_failure(m: &Messages, code: &str, program: &str, folder: &Pa
             m.fmt("error.program_missing", &[("program", program)]),
         ),
         "too_many_started" => failure(EXIT_REFUSED, m.get("error.too_many_started")),
-        "unknown_tool" => failure(
-            EXIT_USAGE,
-            m.fmt(
-                "error.cannot_start",
-                &[
-                    ("tool", &printable(program)),
-                    ("tools", &Provider::ALL.map(Provider::id).join(", ")),
-                ],
-            ),
-        ),
         "invalid_model" | "invalid_task" | "model_refused" => {
             failure(EXIT_USAGE, m.get(&format!("error.{code}")))
         }

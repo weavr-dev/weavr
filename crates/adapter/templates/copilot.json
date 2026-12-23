@@ -3,6 +3,7 @@
   "name": "GitHub Copilot",
   "programs": ["copilot"],
   "scripts": ["node_modules/@github/copilot"],
+  "start": { "model": "--model={model}", "task": "--interactive={task}" },
   "rows": 14,
   "background": {
     "edge": "❯",

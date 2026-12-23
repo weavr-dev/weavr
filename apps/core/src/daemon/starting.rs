@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use weavr_adapter::NewAgent;
+use weavr_adapter::{NewAgent, Templates};
 use weavr_session::{CommandSpec, SessionState, TermSize};
 use weavr_types::{Alias, Provider};
 
@@ -70,23 +70,35 @@ impl DaemonHandler {
     pub(super) fn start_agent(&self, wanted: &Wanted, size: TermSize) -> Response {
         let by_id = |p: &Provider| p.id() == wanted.tool;
         let provider = Provider::ALL.into_iter().find(by_id);
-        let Some(provider) = provider.or_else(|| Provider::from_program(&wanted.tool)) else {
-            return refusal("unknown_tool");
+        let provider = provider.or_else(|| Provider::from_program(&wanted.tool));
+        let templates = Templates::load(Some(&self.paths.agents_dir()));
+        let named = || templates.by_id(&wanted.tool);
+        let template = named().or_else(|| templates.of_program(&wanted.tool));
+        let template = template.filter(|t| t.starts());
+        let name = match (provider, template) {
+            (Some(provider), _) => provider.program(),
+            (None, Some(template)) => &template.programs[0],
+            (None, None) => return refusal("unknown_tool"),
         };
-        let alias = wanted.alias.as_deref().unwrap_or(provider.program());
+        let alias = wanted.alias.as_deref().unwrap_or(name);
         let Ok(alias) = Alias::new(alias) else {
             return refusal("invalid_alias");
         };
         if !wanted.cwd.is_dir() {
             return refusal("folder_missing");
         }
-        let new = NewAgent {
-            provider,
-            model: wanted.model.as_deref(),
-            task: wanted.task.as_deref(),
-            cwd: &wanted.cwd,
+        let (model, task) = (wanted.model.as_deref(), wanted.task.as_deref());
+        let line = match (provider, template) {
+            (None, Some(template)) => weavr_adapter::start_from(template, model, task),
+            (None, None) => return refusal("unknown_tool"),
+            (Some(provider), _) => weavr_adapter::start(&NewAgent {
+                provider,
+                model,
+                task,
+                cwd: &wanted.cwd,
+            }),
         };
-        match weavr_adapter::start(&new) {
+        match line {
             Ok((program, args)) => {
                 let spec = CommandSpec {
                     program: Some(program),

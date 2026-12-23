@@ -1,13 +1,12 @@
 //! Starting a tool with a model and a first task (`adapter-8`).
 
-use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use weavr_types::tool_in;
 
-use crate::Provider;
 use crate::program::to_start;
 use crate::tools::of;
+use crate::{Provider, Template};
 
 /// Windows takes a command line of at most 32,767 characters.
 const LONGEST_TASK: usize = 16_000;
@@ -46,16 +45,38 @@ impl NoStart {
 
 /// The program and the arguments that start `new`.
 pub fn start(new: &NewAgent<'_>) -> Result<(String, Vec<String>), NoStart> {
-    if !new.model.is_none_or(is_model) {
+    check(new.model, new.task)?;
+    let (program, before) = to_start(new.provider.id(), new.provider.program());
+    let own = of(new.provider).starting(&program, new)?;
+    Ok(line(program, before, own))
+}
+
+/// The same for a tool without an adapter, whose template says how (`adapter-10`).
+pub fn start_from(
+    template: &Template,
+    model: Option<&str>,
+    task: Option<&str>,
+) -> Result<(String, Vec<String>), NoStart> {
+    check(model, task)?;
+    let own = template.starting(model, task)?;
+    let name = template.programs.first().map_or("", String::as_str);
+    let (program, before) = to_start(&template.id, name);
+    Ok(line(program, before, own))
+}
+
+fn line(program: PathBuf, before: Vec<String>, own: Vec<String>) -> (String, Vec<String>) {
+    let program = program.to_string_lossy().into_owned();
+    (program, [before, own].concat())
+}
+
+fn check(model: Option<&str>, task: Option<&str>) -> Result<(), NoStart> {
+    if !model.is_none_or(is_model) {
         return Err(NoStart::Model);
     }
-    if !new.task.is_none_or(can_be_given) {
+    if !task.is_none_or(can_be_given) {
         return Err(NoStart::Task);
     }
-    let (program, mut args) = to_start(new.provider);
-    args.extend(of(new.provider).starting(&program, new)?);
-    let program = OsString::from(program).to_string_lossy().into_owned();
-    Ok((program, args))
+    Ok(())
 }
 
 /// The same command line without the task it began with: that is not given a second time.

@@ -685,9 +685,15 @@ async fn an_agent_is_listed_and_asked_over_the_pipe() {
     let reply = conn.call(Request::SharesHere).await.unwrap();
     assert_eq!(reply, Response::Shares { shares: Vec::new() });
     let reply = conn.call(Request::AgentTools).await.unwrap();
-    let Response::AgentTools { answering, .. } = reply else {
+    let Response::AgentTools {
+        answering,
+        starting,
+        ..
+    } = reply
+    else {
         panic!("{reply:?}");
     };
+    assert_eq!(starting[..4], weavr_types::Provider::ALL.map(|p| p.id()));
     let answering: Vec<&str> = answering.iter().map(|p| p.id()).collect();
     assert_eq!(answering, ["claude-code", "antigravity", "opencode"]);
 }

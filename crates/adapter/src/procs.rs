@@ -93,8 +93,11 @@ impl Script {
         words
             .next()
             .filter(|program| Script::has_runner_name(program))?;
-        let script = words.find(|word| !word.starts_with('-'))?;
-        Some(Script(script.replace('\\', "/").to_lowercase()))
+        words.find(|word| !word.starts_with('-')).map(Script::at)
+    }
+
+    pub(crate) fn at(path: &str) -> Script {
+        Script(path.replace('\\', "/").to_lowercase())
     }
 
     /// Whether it lies in a folder whose path ends with `folder`.

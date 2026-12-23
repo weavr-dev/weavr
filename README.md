@@ -78,6 +78,8 @@ Everything works with the mouse. `≡ Weavr` at the top left, or `F1`, opens a l
 | --- | --- |
 | see what runs | `weavr sessions`, `weavr agents` |
 | ask an agent without disturbing its work | `weavr ask api "Where are the migrations?"` |
+| start another agent with its own task | `weavr agents start opencode "Review stock.py"` |
+| know why an agent is shown as busy or waiting | `weavr agents explain api` |
 | teach my agents to use Weavr themselves | `weavr skill install` |
 | work with my team | `weavr login`, `weavr team create "Web"`, `weavr team invite @sam` |
 | let Sam ask one of my agents for two hours | `weavr grant @sam api --ask --duration 2h` |

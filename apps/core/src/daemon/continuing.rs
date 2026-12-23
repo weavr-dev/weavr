@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use weavr_adapter::{Known, afresh, continuing, named_conversation, naming};
+use weavr_adapter::{Known, Templates, afresh, continuing, named_conversation, naming};
 use weavr_session::{
     CommandSpec, IdSource, LastScreen, ProcessStatus, RandomIds, SessionInfo, TermSize,
 };
@@ -171,7 +171,9 @@ impl DaemonHandler {
             let Ok(random) = RandomIds.hex128() else {
                 return nothing;
             };
-            spec.args = afresh(spec.program.as_deref(), &spec.args, &random);
+            let program = spec.program.as_deref();
+            let templates = Templates::load(Some(&self.paths.agents_dir()));
+            spec.args = templates.without_task(program, &afresh(program, &spec.args, &random));
         }
         let started = self.start_session_as(Some(info.alias), spec, run.as_ref(), size);
         // The new terminal has it now.

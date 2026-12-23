@@ -9,6 +9,7 @@ use weavr_types::Stage;
 
 use crate::background::{Background, BackgroundRows};
 use crate::procs::{ProcInfo, Script};
+use crate::start::NoStart;
 
 /// Matches when every text of `all`, one of `any` and a row starting with one of `row_starts`
 /// are there; an empty list asks for nothing. Texts are compared in lower case, and one that the
@@ -50,6 +51,9 @@ pub struct Template {
     /// How its answer is told from the rest of the screen.
     #[serde(default)]
     answer: AnswerRows,
+    /// How it is started with a model and a first task (`adapter-10`).
+    #[serde(default)]
+    start: Option<Starting>,
     /// How many of the last non-empty rows are read.
     #[serde(default = "default_rows")]
     rows: usize,
@@ -99,6 +103,39 @@ struct InputRow {
     prompt: Vec<String>,
     #[serde(default)]
     hint: String,
+}
+
+/// What stands before a value in the one argument that carries it: `--model=` where the file
+/// says `--model={model}`. A value of its own would be taken for an option when it looks like one.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Starting {
+    #[serde(default, deserialize_with = "before_model")]
+    model: Option<String>,
+    /// Empty for `{task}` alone, which is put behind `--`.
+    #[serde(deserialize_with = "before_task")]
+    task: String,
+}
+
+fn before_model<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<String>, D::Error> {
+    before(read, "{model}").map(Some)
+}
+
+fn before_task<'de, D: serde::Deserializer<'de>>(read: D) -> Result<String, D::Error> {
+    before(read, "{task}")
+}
+
+fn before<'de, D: serde::Deserializer<'de>>(read: D, value: &str) -> Result<String, D::Error> {
+    let argument = String::deserialize(read)?;
+    let option = argument.strip_suffix(value).filter(|option| {
+        let alone = value == "{task}" && option.is_empty();
+        alone || (option.starts_with('-') && option.find('=') == Some(option.len() - 1))
+    });
+    option.map(str::to_owned).ok_or_else(|| {
+        serde::de::Error::custom(format!(
+            "`{argument}` has to be written like `--option={value}`"
+        ))
+    })
 }
 
 fn one_or_more<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Vec<String>, D::Error> {
@@ -243,6 +280,30 @@ impl Template {
             template.rules = general_rules();
         }
         Ok(template)
+    }
+
+    /// Whether it says how its tool is started.
+    pub fn starts(&self) -> bool {
+        self.start.is_some() && !self.programs.is_empty()
+    }
+
+    /// The tool's own arguments for `model` and `task`.
+    pub(crate) fn starting(
+        &self,
+        model: Option<&str>,
+        task: Option<&str>,
+    ) -> Result<Vec<String>, NoStart> {
+        let start = self.start.as_ref().ok_or(NoStart::Refused)?;
+        let mut args = Vec::new();
+        if let Some(model) = model {
+            let option = start.model.as_ref().ok_or(NoStart::Model)?;
+            args.push(format!("{option}{model}"));
+        }
+        if let Some(task) = task {
+            args.extend(start.task.is_empty().then(|| "--".to_owned()));
+            args.push(format!("{}{task}", start.task));
+        }
+        Ok(args)
     }
 
     /// Whether a question can be put to the tool where it is open.
@@ -483,10 +544,31 @@ impl Templates {
         } else {
             None
         }?;
+        self.of_script(&script)
+    }
+
+    fn of_script(&self, script: &Script) -> Option<&Template> {
         self.list.iter().find(|t| {
             t.scripts.iter().any(|f| script.is_in(f))
                 || t.programs.iter().any(|p| script.is_called(p))
         })
+    }
+
+    /// `args` without the task that a tool started from its template began with: that is not
+    /// given a second time.
+    pub fn without_task(&self, program: Option<&str>, args: &[String]) -> Vec<String> {
+        let name = |path: &str| path.rsplit(['/', '\\']).next().map(str::to_owned);
+        let found = program.and_then(name).and_then(|name| {
+            let script = args.first().filter(|_| Script::has_runner_name(&name));
+            let of_script = || self.of_script(&Script::at(script?));
+            self.of_program(&name).or_else(of_script)
+        });
+        let Some(start) = found.and_then(|t| t.start.as_ref()) else {
+            return args.to_vec();
+        };
+        let own = args.iter().take_while(|word| *word != "--");
+        let is_task = |word: &&String| !start.task.is_empty() && word.starts_with(&start.task);
+        own.filter(|word| !is_task(word)).cloned().collect()
     }
 
     pub fn by_id(&self, id: &str) -> Option<&Template> {
@@ -506,6 +588,66 @@ mod tests {
             .of_program(program)
             .unwrap()
             .stage(screen)
+    }
+
+    /// `adapter-10` AC-1, AC-4.
+    #[test]
+    fn a_tool_is_started_as_its_template_says_and_gets_its_task_once() {
+        let templates = Templates::load(None);
+        let starts = templates.list.iter().filter(|t| t.starts());
+        let mut ids: Vec<_> = starts.map(|t| t.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["copilot", "gemini", "qwen"]);
+        for (id, option) in [
+            ("qwen", "--prompt-interactive="),
+            ("gemini", "--prompt-interactive="),
+            ("copilot", "--interactive="),
+        ] {
+            let tool = templates.by_id(id).unwrap();
+            let args = tool.starting(Some("m-1"), Some("--yolo; x")).unwrap();
+            assert_eq!(
+                args,
+                ["--model=m-1".to_owned(), format!("{option}--yolo; x")]
+            );
+            assert_eq!(tool.starting(None, None).unwrap(), Vec::<String>::new());
+            let left = templates.without_task(Some(id), &args);
+            assert_eq!(left, ["--model=m-1"]);
+        }
+        // One that Node.js runs, and a program that is no tool.
+        let script = r"C:\npm\node_modules\@qwen-code\qwen-code\cli.js";
+        let args = [script, "--prompt-interactive=x"].map(str::to_owned);
+        let node = Some(r"C:\nodejs\node.exe");
+        assert_eq!(templates.without_task(node, &args), [script]);
+        assert_eq!(templates.without_task(Some("cargo"), &args), args);
+        assert_eq!(templates.without_task(None, &args), args);
+    }
+
+    /// `adapter-10` AC-2.
+    #[test]
+    fn a_way_to_start_that_could_turn_a_task_into_an_option_is_no_template() {
+        let read = |start: &str| {
+            let text =
+                format!(r#"{{"id": "x", "name": "X", "programs": ["x"], "start": {start}}}"#);
+            Template::read(text.as_bytes())
+        };
+        let alone = read(r#"{"task": "{task}"}"#).unwrap();
+        let args = alone.starting(None, Some("--yolo")).unwrap();
+        assert_eq!(args, ["--", "--yolo"]);
+        assert_eq!(alone.starting(Some("m-1"), None), Err(NoStart::Model));
+        let mut one = Templates::default();
+        one.list.push(alone);
+        assert_eq!(one.without_task(Some("x"), &args), Vec::<String>::new());
+        for bad in [
+            r#"{"task": "-i {task}"}"#,
+            r#"{"task": "-i"}"#,
+            r#"{"task": "run={task}"}"#,
+            r#"{"task": "--a=b={task}"}"#,
+            r#"{"task": "{task}", "model": "{model}"}"#,
+            r#"{"model": "--model={model}"}"#,
+            r#"{"task": "{task}", "shell": true}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

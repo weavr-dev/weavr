@@ -144,13 +144,18 @@ impl DaemonHandler {
         let tools = weavr_adapter::Provider::ALL;
         let added = known.list.into_iter();
         let added = added.filter(|t| !tools.iter().any(|p| p.id() == t.id));
+        let added: Vec<_> = added.collect();
+        let by_template = added.iter().filter(|t| t.starts()).map(|t| t.id.clone());
+        let adapted = tools.iter().map(|p| p.id().to_owned());
+        let starting = adapted.chain(by_template).collect();
         Response::AgentTools {
             answering: tools
                 .into_iter()
                 .filter(|p| weavr_adapter::can_answer(*p).is_ok())
                 .collect(),
-            added: added.map(|t| t.name).collect(),
+            added: added.into_iter().map(|t| t.name).collect(),
             broken: known.broken.into_iter().map(|b| b.file).collect(),
+            starting,
         }
     }
 }

@@ -3,6 +3,7 @@
   "name": "Qwen Code",
   "programs": ["qwen"],
   "scripts": ["node_modules/@qwen-code/qwen-code"],
+  "start": { "model": "--model={model}", "task": "--prompt-interactive={task}" },
   "rows": 20,
   "background": {
     "edge": ">",

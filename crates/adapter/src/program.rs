@@ -8,24 +8,27 @@ use crate::Provider;
 /// `WEAVR_PROVIDER_<ID>` (for example `WEAVR_PROVIDER_CLAUDE_CODE`) names another path,
 /// otherwise the program is looked up on `PATH`.
 pub(crate) fn program(provider: Provider) -> PathBuf {
-    let id = provider.id().to_ascii_uppercase().replace('-', "_");
+    program_of(provider.id(), provider.program())
+}
+
+fn program_of(id: &str, name: &str) -> PathBuf {
+    let id = id.to_ascii_uppercase().replace('-', "_");
     if let Some(named) = std::env::var_os(format!("WEAVR_PROVIDER_{id}")) {
         return PathBuf::from(named);
     }
-    let name = provider.program();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let installed = cfg!(windows).then(|| installed(&path, name)).flatten();
     installed.unwrap_or_else(|| PathBuf::from(name))
 }
 
-/// The program that starts `provider` in a terminal, with what has to come before its own
+/// The program that starts the tool `id`, called `name`, in a terminal, with what has to come before its own
 /// arguments: a script that npm installed is run by Node.js, not through a shell, which would
 /// read signs in a task.
-pub(crate) fn to_start(provider: Provider) -> (PathBuf, Vec<String>) {
-    let program = program(provider);
-    let by_name = program.as_os_str() == provider.program();
+pub(crate) fn to_start(id: &str, name: &str) -> (PathBuf, Vec<String>) {
+    let program = program_of(id, name);
+    let by_name = program.as_os_str() == name;
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let script = (cfg!(windows) && by_name).then(|| script(&path, provider.program()));
+    let script = (cfg!(windows) && by_name).then(|| script(&path, name));
     match script.flatten() {
         Some((node, script)) => (node, vec![script.to_string_lossy().into_owned()]),
         None => (program, Vec::new()),

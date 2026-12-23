@@ -3,6 +3,7 @@
   "name": "Gemini CLI",
   "programs": ["gemini"],
   "scripts": ["node_modules/@google/gemini-cli"],
+  "start": { "model": "--model={model}", "task": "--prompt-interactive={task}" },
   "rows": 14,
   "rules": [
     { "stage": "waiting", "all": ["1. allow once", "no, suggest changes"] },

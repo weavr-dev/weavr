@@ -639,6 +639,10 @@ pub enum Response {
         added: Vec<String>,
         /// Such files that cannot be read.
         broken: Vec<String>,
+        /// The stable names of those that [`Request::StartAgent`] takes. Empty from a service
+        /// that does not say.
+        #[serde(default)]
+        starting: Vec<String>,
     },
 }
 

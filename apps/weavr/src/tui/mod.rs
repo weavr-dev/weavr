@@ -1561,6 +1561,7 @@ impl Service<'_> {
                             answering,
                             added,
                             broken,
+                            ..
                         }) => {
                             app.answering = Some(answering);
                             let shown =

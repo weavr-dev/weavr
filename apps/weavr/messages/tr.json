@@ -1012,7 +1012,7 @@
   "help.cmd.agents": "Terminallerindeki ajanları listele; seni bekleyen varsa gör",
   "help.cmd.agents.start": "Kendi terminalinde yeni bir ajan başlat",
   "help.more.agents.start": "Açık arayüzde yeni sekme olarak görünür. Senin yetkilerinle çalışır ve kendi izinlerini sorar.\nHangi modellerin olduğunu araç belirler.",
-  "help.arg.agents.start.tool": "Araç: claude-code, codex, opencode ya da antigravity",
+  "help.arg.agents.start.tool": "Araç: claude-code, codex, opencode, qwen… Yanlış bir ad hepsini sıralar",
   "help.arg.agents.start.task": "Başlayacağı iş, tırnak içinde",
   "help.arg.agents.start.model": "Model, aracın yazdığı gibi; opencode için sağlayıcı/model",
   "help.arg.agents.start.name": "Adı; yazmazsan aracın adı",

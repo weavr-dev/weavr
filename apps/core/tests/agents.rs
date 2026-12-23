@@ -495,6 +495,62 @@ fn an_agent_is_started_with_a_model_and_a_task_and_waited_for() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
 }
 
+/// `adapter-10` AC-3: a file in the person's folder is enough to start a tool, give it work and
+/// wait for it.
+#[test]
+fn a_tool_from_an_own_template_is_started_and_waited_for() {
+    let bin = tempfile::tempdir().unwrap();
+    let program = provider_named(bin.path(), "planci.exe");
+    let log = bin.path().join("log");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_PLANNER", &program),
+        ("FAKE_PROVIDER_LOG", &log),
+    ]);
+    let folder = home.path().join("agents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let template = |start: &str| {
+        let text = format!(
+            r#"{{"id": "planner", "name": "Planner", "programs": ["planci"], {start}
+                "rules": [{{"stage": "waiting", "row_starts": [">"]}}]}}"#
+        );
+        std::fs::write(folder.join("planner.json"), text).unwrap();
+    };
+    template("");
+    let task = "--fix \"it\" & %PATH%";
+    let start = [
+        "agents", "start", "planner", "--model", "m-1", "--json", "--", task,
+    ];
+    let out = home.weavr(&start);
+    assert_eq!(out.status.code(), Some(2), "it does not say how");
+    template(r#""start": {"model": "--model={model}", "task": "--task={task}"},"#);
+    let out = home.weavr(&start);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let session: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(session["alias"], "planci", "{session}");
+    let waited = json(&home, &["agents", "wait", "planci", "--json"]);
+    assert_eq!(waited["state"], "blocked", "{waited}");
+    let given = std::fs::read_to_string(&log).unwrap();
+    let given: Vec<&str> = given.trim_end_matches('\u{1e}').split('\u{1f}').collect();
+    assert_eq!(given, ["--model=m-1", &format!("--task={task}")]);
+
+    // Whoever asks learns that it can be started.
+    let out = home.weavr(&["agents", "start", "vim", "x"]);
+    assert!(
+        text(&out.stderr).contains("planner"),
+        "{}",
+        text(&out.stderr)
+    );
+    let mut mcp = Mcp::start(&home, &[]);
+    let tools = mcp.call("tools/list", serde_json::json!({}));
+    assert!(tools.to_string().contains("\"planner\""), "{tools}");
+    let new = serde_json::json!({"tool": "planner", "task": "x", "name": "iki"});
+    let started = mcp.tool("start_agent", new);
+    assert_eq!(started["structuredContent"]["alias"], "iki", "{started}");
+    let wait = serde_json::json!({"target": "iki", "timeout_seconds": 30});
+    let waited = mcp.tool("wait_for_agent", wait);
+    assert_eq!(waited["structuredContent"]["state"], "blocked", "{waited}");
+}
+
 /// `adapter-8` AC-4: agents that start agents come to an end. A person outside is not counted.
 #[test]
 fn only_so_many_are_started_from_inside_sessions() {
