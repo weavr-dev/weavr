@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-22 (v1.1) · Status: 🟡 Proposal; the only ✅ part is the principle of WR-SEC-03 · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2026-12-23 (v1.2) · Status: 🟡 Proposal; the only ✅ part is the principle of WR-SEC-03 · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -35,6 +35,8 @@ This file holds the security and authorization principles, the data classes and 
 | Account data | Account, device, team membership, grant records | Server | Yes |
 | Operating data | Message id, times, delivery state, decision records | Server and device | Yes; no content |
 | Confidential values | Device credential, login sessions | The operating system's secure store | Only validates what it issued itself |
+
+The last screen of a session that ended by itself stays in the memory of the local service until the service stops, so that its owner can still read why it ended (🟡). It is local private: never written to disk, and not shown to teammates or browsers. A session that its owner ends leaves none.
 
 Transport is protected with WSS. As long as the server handles plain messages it can see shared content; until the end-to-end encryption decision is closed, a pilot uses sample data. Attachments, full history, private files, environment variables, access keys and error dumps are never added to the context automatically; in the preview the last word is the user's. If the local agent uses an external model service, the chosen context goes to that provider too; the approval screen says so (WR-SEC-15).
 
