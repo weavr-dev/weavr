@@ -1419,6 +1419,8 @@ impl Service<'_> {
                     // Shown already; the list as it is kept tells what became of it.
                     let request = Request::OrderWorkspaces { paths };
                     if self.ask(app, request).await?.is_none() {
+                        // Or every step of the mouse would ask again.
+                        app.let_go();
                         self.refresh(app).await;
                     }
                 }

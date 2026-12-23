@@ -756,6 +756,11 @@ impl App {
         self.workspaces.iter().map(|w| w.path.clone()).collect()
     }
 
+    /// What the mouse holds is not held any more.
+    pub(super) fn let_go(&mut self) {
+        self.drag = None;
+    }
+
     /// The workspace that is being moved.
     pub(super) fn held_workspace(&self) -> Option<usize> {
         let Some(Drag::Workspace(path, true)) = &self.drag else {
