@@ -78,3 +78,46 @@ async fn a_program_is_asked_which_build_it_is() {
     assert_eq!(build.as_deref(), Some(weavr_client::BUILD));
     assert_eq!(weavr_update::build_of(folder, "weavr-nothing").await, None);
 }
+
+/// Task managers and the file's properties show whose program it is.
+#[cfg(all(windows, target_env = "msvc"))]
+#[test]
+fn it_carries_its_icon_and_its_version() {
+    let program = std::fs::read(EXE).unwrap();
+    let icon = std::fs::read("../weavr/weavr.ico").unwrap();
+    let number = |at: usize| u32::from_le_bytes(icon[at..at + 4].try_into().unwrap()) as usize;
+    let pictures = usize::from(u16::from_le_bytes([icon[4], icon[5]]));
+    assert_ne!(pictures, 0);
+    for picture in 0..pictures {
+        let entry = 6 + 16 * picture;
+        let (size, start) = (number(entry + 8), number(entry + 12));
+        let picture = &icon[start..start + size];
+        let found = program.windows(size).any(|part| part == picture);
+        assert!(found, "a picture of {size} bytes is missing");
+    }
+    let script = "$v = (Get-Item -LiteralPath $env:PROGRAM).VersionInfo; \
+                  $v.ProductName, $v.FileDescription, $v.FileVersion, $v.ProductVersion, \
+                  $v.OriginalFilename, $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart";
+    let said = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("PROGRAM", EXE)
+        .output()
+        .unwrap();
+    let said = String::from_utf8(said.stdout).unwrap();
+    let said: Vec<&str> = said.lines().collect();
+    let version = env!("CARGO_PKG_VERSION");
+    let names = [
+        "Weavr",
+        "Weavr local service",
+        version,
+        version,
+        "weavr-core.exe",
+    ];
+    assert_eq!(said[..5], names);
+    let numbers = [
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    ];
+    assert_eq!(said[5..], numbers);
+}
