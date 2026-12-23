@@ -1201,6 +1201,64 @@ fn a_program_that_ended_keeps_its_last_screen_and_starts_again() {
     leave(&view);
 }
 
+/// The service keeps last screens only while it runs. A pane that lost its own says so; one of
+/// a program that wrote nothing is just empty.
+#[test]
+fn a_last_screen_that_went_with_the_service_is_told_as_gone() {
+    const GONE: &str = "Its last screen is gone";
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    let folder = work.display().to_string();
+    let out = home.weavr(&[
+        "session",
+        "start",
+        "--name",
+        "quiet",
+        "--cwd",
+        &folder,
+        "--",
+        "cmd.exe",
+        "/d",
+        "/c",
+        "pause>nul& exit 3",
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let shows = |view: &Terminal, text: &str| {
+        let there = wait_until(Duration::from_secs(20), || {
+            view.screen_text().contains(text)
+        });
+        assert!(there, "{text}:\n{}", view.screen_text());
+    };
+    let view = open_in_terminal(&home, &work);
+    shows(&view, "2 quiet");
+    click_text(&view, "2 quiet");
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b" ").unwrap();
+    shows(&view, "Ended, exit code 3");
+    leave(&view);
+
+    let view = open_in_terminal(&home, &work);
+    shows(&view, "Ended, exit code 3");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!view.screen_text().contains(GONE), "it wrote nothing");
+    leave(&view);
+    assert!(home.weavr(&["daemon", "stop", "--yes"]).status.success());
+
+    // What ended before the service, and the shell that went with it.
+    let view = open_in_terminal(&home, &work);
+    shows(&view, "Ended, exit code 3");
+    shows(&view, GONE);
+    click_text(&view, "1 ");
+    shows(&view, "Stopped with Weavr");
+    shows(&view, GONE);
+    std::thread::sleep(Duration::from_secs(1));
+    click_text(&view, "[Start again]");
+    let left = || view.screen_text().contains(GONE);
+    assert!(wait_until(Duration::from_secs(20), || !left()));
+    leave(&view);
+}
+
 /// Two interfaces on one workspace: neither undoes what the other did.
 #[test]
 fn a_change_in_another_window_is_followed_and_not_undone() {

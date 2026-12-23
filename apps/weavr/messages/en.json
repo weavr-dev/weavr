@@ -1056,6 +1056,7 @@
   "tui.stage.ended": "ended",
   "tui.changed_elsewhere": "This workspace was changed in another window. This is how it is now.",
   "tui.ended.left": "Stopped with Weavr",
+  "tui.ended.no_screen": "Its last screen is gone: the local service keeps it only while it runs.",
   "tui.ended.continue": "[Continue]",
   "tui.ended.continue_choose": "[Continue…]",
   "tui.menu.continue": "Continue the conversation",

@@ -1056,6 +1056,7 @@
   "tui.stage.ended": "bitti",
   "tui.changed_elsewhere": "Bu çalışma alanı başka bir pencerede değişti. Şimdiki hâli bu.",
   "tui.ended.left": "Weavr ile birlikte durdu",
+  "tui.ended.no_screen": "Son ekranı artık yok: yerel servis onu yalnızca çalıştığı sürece saklar.",
   "tui.ended.continue": "[Devam et]",
   "tui.ended.continue_choose": "[Devam et…]",
   "tui.menu.continue": "Konuşmaya devam et",

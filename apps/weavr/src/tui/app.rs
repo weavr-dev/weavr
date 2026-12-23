@@ -64,6 +64,8 @@ pub struct PaneSession {
     pub(super) opened: bool,
     /// `Some(code)` once the process ended.
     pub ended: Option<Option<i32>>,
+    /// The service has no last screen of it any more.
+    pub(super) screen_gone: bool,
 }
 
 /// What the interface asks its caller to do.
@@ -781,6 +783,7 @@ impl App {
                 parser,
                 opened: true,
                 ended: None,
+                screen_gone: false,
             },
         );
     }
@@ -802,6 +805,8 @@ impl App {
             self.feed(id, bytes);
             return;
         }
+        // An empty screen that is there comes with the bytes that clear it.
+        session.screen_gone = session.ended.is_some() && bytes.is_empty();
         let (rows, cols) = session.parser.screen().size();
         session.parser = vt100::Parser::new(rows, cols, HISTORY_LINES);
         session.parser.process(bytes);
