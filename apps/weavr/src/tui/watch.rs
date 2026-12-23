@@ -35,6 +35,8 @@ pub enum Mark {
     Thinking,
     /// Finished, and its owner has not looked yet.
     Done,
+    /// Its program ended with an error, and nobody has looked yet.
+    Failed,
     Waiting,
 }
 
@@ -44,6 +46,7 @@ impl Mark {
             Mark::Background => '&',
             Mark::Working | Mark::Tool | Mark::Thinking => '…',
             Mark::Done => '✓',
+            Mark::Failed => '✗',
             Mark::Waiting => '!',
         }
     }
@@ -56,6 +59,7 @@ impl Mark {
             Mark::Tool => "tui.stage.tool",
             Mark::Thinking => "tui.stage.thinking",
             Mark::Done => "tui.stage.done",
+            Mark::Failed => "tui.stage.failed",
             Mark::Waiting => "tui.stage.waiting",
         }
     }

@@ -445,7 +445,7 @@ impl App {
         let tool = || {
             let What::Tool(tool) = what else { return None };
             let running = self.terminals();
-            let taken = |n: &str| running.iter().any(|t| t.alias == n);
+            let taken = |n: &str| running.iter().any(|t| t.alias == n && !t.ended);
             let name = Alias::from_text(tool.program())?;
             Some(name.free(taken).to_string())
         };

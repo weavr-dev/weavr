@@ -267,6 +267,7 @@ mod tests {
 
     use super::super::app::Effect;
     use super::super::view;
+    use super::super::watching::questions_in;
     use super::*;
     use crate::messages::Messages;
 
@@ -304,7 +305,8 @@ mod tests {
             ("questions", |app| {
                 let asked = |id| serde_json::json!({"request_id": id, "status": "delivered"});
                 let list = serde_json::json!([asked("r1"), asked("r2")]);
-                app.questions.update(&list, std::time::Instant::now());
+                app.questions
+                    .update(&questions_in(&list), std::time::Instant::now());
             }),
             ("notice", |app| {
                 app.notice = Some(Notice::Text("çok uzun bir haber ".repeat(9)));

@@ -301,12 +301,15 @@ impl App {
         Some(self.texts.fmt(key, &[("count", &count.to_string())]))
     }
 
-    /// The most pressing sign of a tab with an agent in it, or a space for one.
+    /// The most pressing sign of a tab with an agent in it, or a space for one; also that a
+    /// program in it ended with an error.
     pub(super) fn tab_sign(&self, index: usize) -> Option<(char, Option<Mark>)> {
         let mut shown = Vec::new();
         collect_sessions(&self.layout.tabs.get(index)?.root, &mut shown);
+        let failed = shown.iter().filter(|id| self.endings.has_failed(id));
+        let failed: Vec<Option<Mark>> = failed.map(|_| Some(Mark::Failed)).collect();
         let agents = shown.iter().filter_map(|id| self.agents.of(id.as_str()));
-        let marks: Vec<Option<Mark>> = agents.map(|a| a.mark).collect();
+        let marks: Vec<Option<Mark>> = agents.map(|a| a.mark).chain(failed).collect();
         let mark = *marks.iter().max()?;
         Some((mark.map_or(' ', Mark::symbol), mark))
     }
@@ -323,6 +326,7 @@ mod tests {
     use super::super::hits::Target;
     use super::super::keys::{MouseEvent, MouseKind};
     use super::super::view;
+    use super::super::watching::questions_in;
     use super::*;
     use crate::messages::Messages;
 
@@ -487,7 +491,7 @@ mod tests {
                 "status": status, "live": true, "draft": "8080",
             }]);
             stages(&mut app, [Idle, Tool, Idle], now);
-            app.questions.update(&asked, now);
+            app.questions.update(&questions_in(&asked), now);
             assert!(app.questions.on_card().is_some());
             stages(&mut app, [Idle, Idle, Idle], now);
             assert_eq!(app.toasts.list.len(), told, "{status}");
@@ -504,7 +508,7 @@ mod tests {
             "request_id": "r1", "from": "elif", "from_device": "elif-pc", "alias": "api",
             "session_id": sid('a').to_string(), "question": "Which port?", "status": "delivered",
         }]);
-        app.questions.update(&asked, now);
+        app.questions.update(&questions_in(&asked), now);
         let bar = |cols| rows(&app, (cols, 35)).pop().unwrap();
         let both = ["1 question waits: Ctrl+B q", "1 needs you: Ctrl+B g"];
         assert!(both.iter().all(|t| bar(140).contains(t)), "{}", bar(140));
@@ -592,7 +596,7 @@ mod tests {
                     "from_device": "elif-pc", "alias": "api",
                     "question": "Does the refund endpoint accept partial amounts?",
                 }]);
-                app.questions.update(&asked, now);
+                app.questions.update(&questions_in(&asked), now);
                 app.browser_forgotten("Chrome is forgotten.".into());
                 for n in 0..4 {
                     app.say(format!("{n} {}", "long ".repeat(20)));
@@ -623,7 +627,7 @@ mod tests {
         let asked = serde_json::json!([{
             "request_id": "r1", "status": "delivered", "from": "elif", "question": "Kısmi iade?",
         }]);
-        app.questions.update(&asked, Instant::now());
+        app.questions.update(&questions_in(&asked), Instant::now());
         app.say("x".into());
         let row = app.toasts_shown(AREA)[0].row;
         let card = app.card(AREA).unwrap();

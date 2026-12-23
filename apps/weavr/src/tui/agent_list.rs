@@ -104,7 +104,7 @@ impl App {
         if hidden {
             self.bring_back(id.clone(), effects);
         }
-        hidden
+        hidden || self.show_failed(id, effects)
     }
 }
 

@@ -158,6 +158,7 @@ impl App {
     /// Something happened, or a moment passed: the sheet comes when the prefix waits too long.
     pub fn tick(&mut self, now: Instant) {
         self.age_toasts(now);
+        self.look_at_ended(now);
         let window = self.overlay.is_some() || self.help;
         self.questions.cover(window, now);
         let waited = self.armed_since.is_some_and(|s| now >= s + SHEET_AFTER);

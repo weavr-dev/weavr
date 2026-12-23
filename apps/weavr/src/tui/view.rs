@@ -91,6 +91,7 @@ fn render_card(app: &App, frame: &mut Frame<'_>, area: Rect) {
 pub(super) fn stage_style(stage: Option<Mark>, theme: &Theme) -> Style {
     match stage {
         Some(Mark::Waiting) => theme.warning_sign(),
+        Some(Mark::Failed) => theme.shared(),
         Some(Mark::Done) => theme.done_sign(),
         Some(_) => theme.working_sign(),
         None => Style::default(),
@@ -161,7 +162,11 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, whole: Rect, messages: &Messag
         let end = buttons.first().map_or(rect.right() - 1, |(r, _)| r.x);
         let room = end.saturating_sub(rect.x + if shared { 3 } else { 1 });
         let title = match (app.session_in(pane), session) {
-            (Some(id), Some(s)) => pane_title(app, id, s, room, whole.width < NAMES_FROM),
+            (Some(id), Some(s)) => {
+                let told = app.ended_line(&shown).is_some_and(|l| l.says_how);
+                let narrow = whole.width < NAMES_FROM;
+                pane_title(app, (id, s), room, narrow, told)
+            }
             _ => " — ".to_owned(),
         };
         // The focused pane is told apart by its thick border too, not by colour alone.
@@ -201,10 +206,6 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, whole: Rect, messages: &Messag
         if shown.bordered() {
             frame.render_widget(block, rect);
         }
-        if let Some((rect, text)) = app.restart_hint(&shown) {
-            let hint = Style::default().fg(app.theme.text);
-            frame.render_widget(Paragraph::new(text).style(hint), rect);
-        }
         for (button, target) in buttons {
             let label = match target {
                 Target::PaneMenu(_) => &app.labels.menu,
@@ -236,15 +237,24 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, whole: Rect, messages: &Messag
             }
             None => app.render_empty(frame, inner, true),
         }
+        app.render_ended(frame, &shown);
     }
 }
 
 /// `api · waiting for you · Claude Code — refunds`, as much of it as fits in `room` columns;
 /// what does not is left out from the right.
-fn pane_title(app: &App, id: &SessionId, session: &PaneSession, room: u16, narrow: bool) -> String {
+/// `told`: how its program ended stands below it already.
+fn pane_title(
+    app: &App,
+    (id, session): (&SessionId, &PaneSession),
+    room: u16,
+    narrow: bool,
+    told: bool,
+) -> String {
     let messages = &app.texts;
     let scrolled = session.parser.screen().scrollback();
     let state = match session.ended {
+        Some(_) if told => None,
         Some(code) => {
             let code = code.map_or_else(|| "?".to_owned(), |c| c.to_string());
             Some(messages.fmt("tui.pane_exited", &[("code", &code)]))
@@ -318,6 +328,7 @@ mod tests {
     use weavr_types::{Layout, SessionId, SplitDir, pane_rects};
 
     use super::super::app::{model_rect, panes_area, view_rect};
+    use super::super::watching::questions_in;
     use super::*;
 
     fn sid(c: char) -> SessionId {
@@ -431,7 +442,7 @@ mod tests {
         let mut app = one_session_app();
         app.on_ended(&sid('a'), Some(3));
         assert!(
-            screen_text(&app).contains("exited (code 3)"),
+            screen_text(&app).contains("Ended, exit code 3"),
             "{}",
             screen_text(&app)
         );
@@ -468,15 +479,17 @@ mod tests {
         let mut app = one_session_app();
         let asked = |id: &str| serde_json::json!({"request_id": id, "status": "delivered"});
         let now = std::time::Instant::now();
-        app.questions
-            .update(&serde_json::json!([asked("r1"), asked("r2")]), now);
+        app.questions.update(
+            &questions_in(&serde_json::json!([asked("r1"), asked("r2")])),
+            now,
+        );
         let text = screen_text(&app);
         let status = text.lines().last().unwrap();
         assert!(
             status.contains("2 questions wait") && status.contains("Ctrl+B q"),
             "{status}"
         );
-        app.questions.update(&serde_json::json!([]), now);
+        app.questions.update(&[], now);
         let text = screen_text(&app);
         assert!(!text.lines().last().unwrap().contains("Ctrl+B q"));
     }
@@ -706,7 +719,8 @@ mod tests {
         let mut app = one_session_app();
         let question = serde_json::json!([{"request_id": "r1", "status": "delivered",
             "from": "elif", "from_device": "elif-pc", "alias": "api", "question": "Hazır mı?"}]);
-        app.questions.update(&question, std::time::Instant::now());
+        app.questions
+            .update(&questions_in(&question), std::time::Instant::now());
         let buf = buffer(&app);
         let card = app.card(WHOLE).unwrap();
         assert_eq!(card.buttons.len(), 3);
@@ -812,7 +826,7 @@ mod tests {
         }]);
         app.descriptions.insert(sid('a'), "Ödeme iadeleri".into());
         let session = &app.sessions[&sid('a')];
-        let title = |room| pane_title(&app, &sid('a'), session, room, false);
+        let title = |room| pane_title(&app, (&sid('a'), session), room, false, false);
         assert_eq!(
             title(60),
             " api · waiting for you · OpenCode — Ödeme iadeleri "

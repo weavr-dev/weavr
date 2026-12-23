@@ -5,6 +5,7 @@ pub mod app;
 mod asking;
 pub mod browsers;
 pub mod clipboard;
+pub mod ended;
 pub mod field;
 pub mod folders;
 mod form;
@@ -31,6 +32,7 @@ pub mod tree;
 mod updates;
 pub mod view;
 pub mod watch;
+mod watching;
 pub mod welcome;
 
 use std::collections::HashMap;
@@ -43,7 +45,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use serde_json::Value;
 use tokio::sync::mpsc;
-use weavr_types::{PaneNode, SessionId, SessionState};
+use weavr_types::{Layout, PaneId, PaneNode, SessionId, SessionState};
 
 use crate::account;
 use crate::attach::terminal::{self, RawTerminal};
@@ -53,7 +55,8 @@ use crate::commands::{
     start_failure, unexpected,
 };
 use crate::ipc::{
-    self, AttachEvent, AttachWriter, Connection, RemoteStatus, Request, Response, SessionView,
+    self, AttachEvent, AttachWriter, Connection, QuestionView, RemoteStatus, Request, Response,
+    SessionView,
 };
 use crate::login;
 use crate::messages::Messages;
@@ -68,6 +71,7 @@ use questions::Decision;
 use shares::Shares;
 use tree::Elsewhere;
 use watch::Sample;
+use watching::watch_agents;
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
@@ -97,7 +101,7 @@ pub(crate) async fn run(
             cols,
             rows,
             empty: false,
-            ended: false,
+            ended: true,
         })
         .await
         .map_err(|e| unexpected(m, e))?;
@@ -108,13 +112,15 @@ pub(crate) async fn run(
         path,
         layout,
         sessions,
-        ..
+        revision,
     } = reply
     else {
         return Err(unexpected(m, format!("{reply:?}")));
     };
     if !interactive() || !std::io::stdout().is_terminal() {
         let panes: usize = layout.tabs.iter().map(|t| count_panes(&t.root)).sum();
+        let running = sessions.iter().filter(|s| s.state == SessionState::Running);
+        let running = running.count();
         println!(
             "{}",
             m.fmt(
@@ -123,13 +129,14 @@ pub(crate) async fn run(
                     ("path", &path.display().to_string()),
                     ("tabs", &layout.tabs.len().to_string()),
                     ("panes", &panes.to_string()),
-                    ("running", &sessions.len().to_string()),
+                    ("running", &running.to_string()),
                 ],
             )
         );
         return Ok(());
     }
 
+    let stored = Stored::new(revision, &layout);
     let mut app = App::new(path, *layout, lost);
     app.speak(m.clone());
     app.settings = Settings::load(paths);
@@ -149,6 +156,7 @@ pub(crate) async fn run(
         round: 0,
         shares_asked: None,
         asking_shares: false,
+        stored,
     };
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
     let marker = tokio::spawn(watch_browsers(paths.clone(), service.reports.clone()));
@@ -169,7 +177,7 @@ pub(crate) async fn run(
     };
     watcher.abort();
     marker.abort();
-    let _ = service.save(&app).await;
+    let _ = service.save(&mut app).await;
     result.map_err(|e| unexpected(m, e))?;
     println!(
         "{}",
@@ -192,47 +200,6 @@ const TEAM_SHARES_EVERY: Duration = Duration::from_secs(1);
 fn typed_folder(text: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let path = folders::expand(text, base, home)?;
     std::path::absolute(path).ok().filter(|p| p.is_dir())
-}
-
-/// How often agents' screens and teammates' questions are looked at (`adapter-2` D-1).
-const AGENT_SAMPLE: Duration = Duration::from_secs(1);
-
-/// Asks the service what the agents are doing and which questions are open, on a connection of
-/// its own, and reports it. Ends when the interface does, or when the service is too old to
-/// know these requests.
-async fn watch_agents(paths: StatePaths, reports: mpsc::UnboundedSender<Report>) {
-    let mut open = None;
-    loop {
-        tokio::time::sleep(AGENT_SAMPLE).await;
-        if open.is_none() {
-            open = ipc::connect(&paths).await.ok();
-        }
-        let Some(conn) = &mut open else { continue };
-        for (request, report) in [
-            (
-                Request::AgentStages,
-                (|v| Report::Agents(samples_in(&v))) as fn(Value) -> Report,
-            ),
-            (Request::OpenQuestions, Report::Questions),
-            (Request::Conversations, Report::Asked),
-        ] {
-            match conn.call(request).await {
-                Ok(Response::Json { value }) => {
-                    if reports.send(report(value)).is_err() {
-                        return;
-                    }
-                }
-                Ok(Response::Error { code }) if crate::commands::unknown_to_service(&code) => {
-                    return;
-                }
-                Ok(_) => {}
-                Err(_) => {
-                    open = None;
-                    break;
-                }
-            }
-        }
-    }
 }
 
 /// How often the interface asks who is connected (`remote-1` §3.1).
@@ -262,22 +229,6 @@ async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report
         }
         tokio::time::sleep(BROWSERS_POLL).await;
     }
-}
-
-fn samples_in(value: &Value) -> Vec<Sample> {
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    let list = value.as_array().into_iter().flatten();
-    list.map(|s| Sample {
-        session: text(&s["session_id"]),
-        workspace: weavr_types::workspace_key(Path::new(&text(&s["workspace"]))),
-        folder: text(&s["workspace"]).into(),
-        alias: text(&s["alias"]),
-        agent: text(&s["name"]),
-        stage: serde_json::from_value(s["stage"].clone()).ok(),
-        // Missing from a service of an earlier version.
-        background: serde_json::from_value(s["background"].clone()).ok(),
-    })
-    .collect()
 }
 
 /// Rings the terminal's bell; most terminals also flash their window or taskbar button.
@@ -423,6 +374,24 @@ struct Service<'a> {
     /// When the relay was last asked what teammates share, and whether that is still going on.
     shares_asked: Option<std::time::Instant>,
     asking_shares: bool,
+    stored: Stored,
+}
+
+/// The layout the service has, as far as this interface knows, and its revision. Another
+/// interface or a browser may change it at any time.
+struct Stored {
+    /// `None` with a service from before revisions: the last one to save wins there.
+    revision: Option<u64>,
+    layout: Layout,
+}
+
+impl Stored {
+    fn new(revision: u64, layout: &Layout) -> Stored {
+        Stored {
+            revision: (revision != 0).then_some(revision),
+            layout: layout.clone(),
+        }
+    }
 }
 
 /// How long the team window waits for the service: longer than that waits for the relay, which
@@ -444,7 +413,7 @@ enum Report {
     Team(Result<Overview, String>),
     Agents(Vec<Sample>),
     /// The open questions, as the service lists them.
-    Questions(Value),
+    Questions(Vec<QuestionView>),
     /// The questions this computer sent.
     Asked(Value),
     /// What came of sending one.
@@ -455,6 +424,13 @@ enum Report {
     },
     /// A question was taken back, or why not.
     TakenBack(Result<Value, String>),
+    /// How a terminal of another workspace ended.
+    EndedElsewhere {
+        id: SessionId,
+        alias: String,
+        folder: PathBuf,
+        code: Option<i32>,
+    },
     /// What came of the owner's decision: the question's new state, or why it was not taken.
     Decided {
         id: String,
@@ -777,14 +753,20 @@ impl Service<'_> {
             // What it is now comes with the next list.
             Report::TakenBack(Ok(_)) => {}
             Report::TakenBack(Err(reason)) => app.say_failed(reason),
+            Report::EndedElsewhere {
+                id,
+                alias,
+                folder,
+                code,
+            } => app.ended_elsewhere((&id, alias), folder, code),
             Report::Decided { id, result } => {
                 let said = result
                     .as_ref()
                     .ok()
                     .and_then(|item| decision_said(&app.texts, item));
                 let now = std::time::Instant::now();
-                app.questions
-                    .decided(&id, result.as_ref().map_err(String::clone), now);
+                let result = result.map(|item| watching::question_in(&item));
+                app.questions.decided(&id, result, now);
                 if let Some(text) = said {
                     app.say(text);
                 }
@@ -904,16 +886,63 @@ impl Service<'_> {
         Ok(Some(reply))
     }
 
-    async fn save(&mut self, app: &App) -> std::io::Result<()> {
-        let request = Request::SaveLayout {
-            path: app.workspace.clone(),
-            layout: app.layout.clone(),
-            revision: None,
-        };
-        let reply = self.conn.call(request).await;
-        reply
-            .map(|_| ())
-            .map_err(|e| std::io::Error::other(e.to_string()))
+    /// Stores the layout; `false` when somebody else changed it meanwhile. The interface then
+    /// shows theirs, as the service has it.
+    async fn save(&mut self, app: &mut App) -> std::io::Result<bool> {
+        let failed = |e: ipc::ConnectError| std::io::Error::other(e.to_string());
+        // A new version of the service may number the same layout otherwise, once.
+        for last in [false, true] {
+            let request = Request::SaveLayout {
+                path: app.workspace.clone(),
+                layout: app.layout.clone(),
+                revision: self.stored.revision,
+            };
+            match self.conn.call(request).await.map_err(failed)? {
+                Response::LayoutSaved { revision } => {
+                    self.stored = Stored::new(revision, &app.layout);
+                }
+                Response::Error { code } if code == "layout_changed" => {
+                    let request = Request::OpenWorkspace {
+                        path: app.workspace.clone(),
+                        cols: 80,
+                        rows: 24,
+                        empty: true,
+                        ended: true,
+                    };
+                    let reply = self.conn.call(request).await.map_err(failed)?;
+                    let Response::Workspace {
+                        layout,
+                        sessions,
+                        revision,
+                        ..
+                    } = reply
+                    else {
+                        return Ok(true);
+                    };
+                    let same = *layout == self.stored.layout;
+                    self.stored = Stored::new(revision, &layout);
+                    if same && !last {
+                        continue;
+                    }
+                    self.close_views().await;
+                    app.switch(app.workspace.clone(), *layout);
+                    self.attach_all(app, &sessions).await;
+                    return Ok(false);
+                }
+                _ => {}
+            }
+            break;
+        }
+        Ok(true)
+    }
+
+    /// `save` after something the person did, who is told when it went another way.
+    async fn save_said(&mut self, app: &mut App) -> std::io::Result<bool> {
+        let kept = self.save(app).await?;
+        if !kept {
+            app.say(app.texts.get("tui.changed_elsewhere"));
+        }
+        Ok(kept)
     }
 
     /// Attaches a view to a session and feeds its events into the interface.
@@ -935,6 +964,11 @@ impl Service<'_> {
         let Ok(attached) = conn.attach(session, cols, rows).await else {
             return;
         };
+        app.started_with(id.clone(), &attached.session);
+        if attached.session.state != SessionState::Running {
+            // Its last screen is drawn at the size it had, not at that of its pane.
+            app.expect_last_screen(&id, attached.session.exit_code);
+        }
         let (_, mut reader, writer) = attached.into_split();
         let events = self.events.clone();
         let from = id.clone();
@@ -990,27 +1024,32 @@ impl Service<'_> {
             cols,
             rows,
             empty: false,
-            ended: false,
+            ended: true,
         };
         let Some(Response::Workspace {
             path,
             layout,
             sessions,
-            ..
+            revision,
         }) = self.ask(app, request).await?
         else {
             return Ok(());
         };
+        self.close_views().await;
+        self.stored = Stored::new(revision, &layout);
+        app.switch(path, *layout);
+        self.attach_all(app, &sessions).await;
+        self.refresh(app).await;
+        // Makes it the most recent one, which a plain `weavr` opens (W-1).
+        self.save(app).await.map(|_| ())
+    }
+
+    async fn close_views(&mut self) {
         for (_, view) in self.views.drain() {
             view.reader.abort();
             // Waited for, so nothing of the old view arrives after the new one opens.
             let _ = view.reader.await;
         }
-        app.switch(path, *layout);
-        self.attach_all(app, &sessions).await;
-        self.refresh(app).await;
-        // Makes it the most recent one, which a plain `weavr` opens (W-1).
-        self.save(app).await
     }
 
     /// Brings the lists up to date: workspaces, sessions started or ended elsewhere and the
@@ -1022,7 +1061,15 @@ impl Service<'_> {
             let here = weavr_types::workspace_key(&app.workspace);
             let mut running = Vec::new();
             app.descriptions.clear();
-            app.elsewhere.clear();
+            let before = std::mem::take(&mut app.elsewhere);
+            let runs = |id: &SessionId| {
+                let mut running = sessions.iter().filter(|s| s.state == SessionState::Running);
+                running.any(|s| s.id == id.to_string())
+            };
+            for gone in before.into_iter().filter(|t| !runs(&t.id)) {
+                let ended = (gone.id, gone.alias, gone.folder);
+                watching::ask_ending(self.paths.clone(), self.reports.clone(), ended);
+            }
             for session in sessions {
                 if session.state != SessionState::Running {
                     continue;
@@ -1077,6 +1124,38 @@ impl Service<'_> {
         self.refresh_team(app).await;
     }
 
+    /// Starts a program and shows it in `pane`: its session, and whether the layout was kept.
+    async fn start(
+        &mut self,
+        app: &mut App,
+        pane: PaneId,
+        (program, args): (Option<String>, Vec<String>),
+        alias: Option<String>,
+        cwd: PathBuf,
+    ) -> std::io::Result<(Option<SessionId>, bool)> {
+        let (cols, rows) = terminal::size();
+        let request = Request::StartSession {
+            alias,
+            program,
+            args,
+            cwd,
+            cols,
+            rows,
+        };
+        let mut started = None;
+        if let Some(Response::Session { session }) = self.ask(app, request).await?
+            && let Ok(id) = SessionId::parse(&session.id)
+        {
+            app.assign(pane, id.clone(), session.alias.clone(), cols, rows);
+            self.open_view(app, (&session.id, &session.alias), (cols, rows))
+                .await;
+            started = Some(id);
+        } else {
+            app.start_failed(pane);
+        }
+        Ok((started, self.save_said(app).await?))
+    }
+
     async fn send(&mut self, session: &SessionId, bytes: &[u8]) {
         if let Some(view) = self.views.get_mut(session) {
             let _ = view.writer.send_input(bytes).await;
@@ -1085,8 +1164,12 @@ impl Service<'_> {
 
     /// Carries out the interface's effects; returns `true` when it should close.
     async fn apply(&mut self, app: &mut App, effects: Vec<Effect>) -> std::io::Result<bool> {
+        // Whether the panes the effects name are still those of the layout.
+        let mut kept = true;
         for effect in effects {
             match effect {
+                Effect::Start { .. } | Effect::StartAgain { .. } | Effect::Attach { .. }
+                    if !kept => {}
                 Effect::Input { session, bytes } => self.send(&session, &bytes).await,
                 Effect::Resize {
                     session,
@@ -1097,6 +1180,14 @@ impl Service<'_> {
                         let _ = view.writer.resize(cols, rows).await;
                     }
                 }
+                Effect::StartAgain { pane, session } => {
+                    let Some(again) = app.endings.program(&session).cloned() else {
+                        continue;
+                    };
+                    let command = (again.program, again.args);
+                    let name = app.ended_name(pane);
+                    kept = self.start(app, pane, command, name, again.folder).await?.1;
+                }
                 Effect::Start { pane, what } => {
                     let mut found = PathBuf::new();
                     if let What::Tool(tool) = what {
@@ -1104,33 +1195,20 @@ impl Service<'_> {
                             let tool = [("tool", tool.name())];
                             app.tell(app.texts.fmt("tui.launch.gone", &tool));
                             app.start_failed(pane);
-                            self.save(app).await?;
+                            kept = self.save_said(app).await?;
                             continue;
                         };
                         found = file;
                     }
-                    let (cols, rows) = terminal::size();
                     let shell = std::env::var("SHELL").ok();
-                    let (program, args) = what.command(cfg!(windows), &found, shell.as_deref());
-                    let request = Request::StartSession {
-                        alias: app.name_to_start(pane, what),
-                        program,
-                        args,
-                        cwd: app.workspace.clone(),
-                        cols,
-                        rows,
-                    };
-                    if let Some(Response::Session { session }) = self.ask(app, request).await?
-                        && let Ok(id) = SessionId::parse(&session.id)
-                    {
-                        app.started.insert(id.clone(), what);
-                        app.assign(pane, id, session.alias.clone(), cols, rows);
-                        self.open_view(app, (&session.id, &session.alias), (cols, rows))
-                            .await;
-                    } else {
-                        app.start_failed(pane);
+                    let command = what.command(cfg!(windows), &found, shell.as_deref());
+                    let name = app.name_to_start(pane, what);
+                    let folder = app.workspace.clone();
+                    let (id, still) = self.start(app, pane, command, name, folder).await?;
+                    if let Some(id) = id {
+                        app.started.insert(id, what);
                     }
-                    self.save(app).await?;
+                    kept = still;
                 }
                 Effect::Terminate { session } => {
                     // Beside the interface: a slow program must not hold the screen still.
@@ -1168,7 +1246,7 @@ impl Service<'_> {
                         self.refresh(app).await;
                     }
                 }
-                Effect::SaveLayout => self.save(app).await?,
+                Effect::SaveLayout => kept = self.save_said(app).await?,
                 Effect::AskBackground => mouse(keys::ASK_BACKGROUND),
                 Effect::Attach { session, alias } => self.attach(app, &session, &alias).await,
                 Effect::OpenWorkspace { path } => {

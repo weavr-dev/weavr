@@ -157,16 +157,18 @@ impl App {
             .then(|| Rect::new(area.x, panes.y - 1, BURGER.min(area.width), 1))
     }
 
-    /// How many terminals elsewhere wait or have finished, with the more pressing sign.
+    /// How many terminals elsewhere wait, failed or have finished, with the more pressing sign.
     fn elsewhere(&self) -> Option<(usize, Mark)> {
         let here = self.terminal_in_focus().cloned();
         let all = self.terminals();
         let others = all.iter().filter(|t| Some(&t.id) != here.as_ref());
         let marks: Vec<Mark> = others.filter_map(|t| t.mark).collect();
-        [Mark::Waiting, Mark::Done].into_iter().find_map(|mark| {
-            let count = marks.iter().filter(|m| **m == mark).count();
-            (count > 0).then_some((count, mark))
-        })
+        [Mark::Waiting, Mark::Failed, Mark::Done]
+            .into_iter()
+            .find_map(|mark| {
+                let count = marks.iter().filter(|m| **m == mark).count();
+                (count > 0).then_some((count, mark))
+            })
     }
 
     pub(super) fn render_burger(&self, frame: &mut Frame<'_>, area: Rect) {

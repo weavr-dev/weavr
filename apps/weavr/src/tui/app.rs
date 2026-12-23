@@ -14,6 +14,7 @@ use weavr_types::{
 
 use super::asking::Asking;
 use super::browsers::Browsers;
+use super::ended::Endings;
 use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
@@ -80,6 +81,11 @@ pub enum Effect {
     Start {
         pane: PaneId,
         what: What,
+    },
+    /// Start in `pane` what `session`, which ended there, was started with.
+    StartAgain {
+        pane: PaneId,
+        session: SessionId,
     },
     Terminate {
         session: SessionId,
@@ -325,6 +331,8 @@ pub struct App {
     pub(super) agent_names: HashMap<SessionId, String>,
     /// What the terminals were started with that this interface started.
     pub started: HashMap<SessionId, What>,
+    /// What ended, and what it was started with.
+    pub endings: Endings,
     /// The card of the first run.
     pub(super) welcome: Option<Welcome>,
     /// Since when the prefix waits for its key, and whether that was long enough for the sheet.
@@ -584,6 +592,7 @@ impl App {
             alone: Alone::default(),
             agent_names: HashMap::new(),
             started: HashMap::new(),
+            endings: Endings::default(),
             welcome: None,
             armed_since: None,
             sheet: false,
@@ -704,10 +713,13 @@ impl App {
             .is_some_and(|w| self.shares.in_workspace(&workspace_key(&w.path)))
     }
 
-    /// The most pressing stage among the agents of the workspace at `index`.
+    /// The most pressing sign among the terminals of the workspace at `index`.
     pub fn workspace_mark(&self, index: usize) -> Option<Mark> {
         let workspace = self.workspaces.get(index)?;
-        self.agents.workspace_mark(&workspace_key(&workspace.path))
+        let failed = self.failed_in_workspace(&workspace.path);
+        let failed = failed.then_some(Mark::Failed);
+        let agents = self.agents.workspace_mark(&workspace_key(&workspace.path));
+        agents.max(failed)
     }
 
     /// The name in the list; two alike are told apart by their parent folder (W-2).
@@ -752,7 +764,10 @@ impl App {
 
     /// The session has a browser's size now, or this computer's again. Its screen follows.
     pub fn on_resized(&mut self, id: &SessionId, (cols, rows): (u16, u16), by_browser: bool) {
-        let size = if by_browser {
+        let last_screen = self.sessions.get(id).is_some_and(|s| s.ended.is_some());
+        let size = if last_screen {
+            (cols, rows)
+        } else if by_browser {
             self.sized.insert(id.clone(), (cols, rows));
             (cols, rows)
         } else {
@@ -768,7 +783,7 @@ impl App {
     }
 
     pub fn sized_by_browser(&self, id: &SessionId) -> bool {
-        self.sized.contains_key(id)
+        self.sized.contains_key(id) && self.running(id).is_some()
     }
 
     pub fn on_output(&mut self, id: &SessionId, bytes: &[u8]) {
@@ -777,10 +792,9 @@ impl App {
         }
     }
 
-    pub fn on_ended(&mut self, id: &SessionId, code: Option<i32>) {
-        if let Some(session) = self.sessions.get_mut(id) {
-            session.ended = Some(code);
-        }
+    /// The size of the pane that shows the session, once it was fitted to it.
+    pub(super) fn pane_size(&self, id: &SessionId) -> Option<(u16, u16)> {
+        self.sizes.get(id).copied()
     }
 
     /// Running sessions shown in the workspace's panes.
@@ -928,7 +942,7 @@ impl App {
                     match self.session_in(pane) {
                         None => self.typed_on_empty(&bytes, &mut effects),
                         Some(_) => {
-                            if bytes == b"\r" && self.restart(pane, &mut effects) {
+                            if bytes == b"\r" && self.restart(pane, self.typed_at, &mut effects) {
                                 continue;
                             }
                             if let Some(session) = self.running_session_in_focus() {
@@ -1381,7 +1395,7 @@ impl App {
             Action::SplitStacked(pane) => on_pane(self, pane, TuiCommand::SplitStacked),
             Action::ClosePane(pane) => on_pane(self, pane, TuiCommand::ClosePane),
             Action::Paste(session) => effects.push(Effect::Paste { session }),
-            Action::Restart(pane) => drop(self.restart(pane, effects)),
+            Action::Restart(pane) => drop(self.restart(pane, None, effects)),
             Action::NewTab => self.command(TuiCommand::NewTab, area, effects),
             Action::NewTerminal(pane) => {
                 self.focus(pane);
@@ -1463,13 +1477,18 @@ impl App {
             Action::TerminateTab(index, sessions) => {
                 // Only what the person was asked about: the tabs may have changed meanwhile.
                 if self.running_in_tab(index) == sessions {
-                    let end = |session| Effect::Terminate { session };
-                    effects.extend(sessions.into_iter().map(end));
+                    for session in sessions {
+                        self.endings.wanted(&session);
+                        effects.push(Effect::Terminate { session });
+                    }
                     self.layout.close_tab(index);
                     effects.push(Effect::SaveLayout);
                 }
             }
-            Action::Terminate(session) => effects.push(Effect::Terminate { session }),
+            Action::Terminate(session) => {
+                self.endings.wanted(&session);
+                effects.push(Effect::Terminate { session });
+            }
             Action::OpenWorkspace(path) => {
                 if !self.is_open(&path) {
                     effects.push(Effect::OpenWorkspace { path });
@@ -1914,7 +1933,7 @@ impl App {
     }
 
     /// The pane under (`col`, `row`) and its inner area, in the active tab.
-    fn pane_at(&self, area: Rect, col: u16, row: u16) -> Option<Shown> {
+    pub(super) fn pane_at(&self, area: Rect, col: u16, row: u16) -> Option<Shown> {
         let shown = self.shown_panes(area).into_iter();
         shown.rev().find(|s| hits::contains(s.outer, col, row))
     }
@@ -2085,12 +2104,7 @@ impl App {
                 self.on_target(target, area, effects);
                 return;
             }
-            if let Some(shown) = self.pane_at(area, col, row)
-                && let Some((hint, _)) = self.restart_hint(&shown)
-                && hits::contains(hint, col, row)
-            {
-                self.focus(shown.pane);
-                self.restart(shown.pane, effects);
+            if self.press_on_ended(area, (col, row), effects) {
                 return;
             }
             if self.click_title(area, (col, row)) {
@@ -2455,6 +2469,9 @@ impl App {
             self.sizes.insert(id.clone(), size);
             if self.selection.as_ref().is_some_and(|s| s.session == id) {
                 self.selection = None;
+            }
+            if self.fit_last_screen(&id, size) {
+                continue;
             }
             // While a browser has the size, the service only remembers this one.
             if !self.sized.contains_key(&id)

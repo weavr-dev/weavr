@@ -1,5 +1,5 @@
 //! What is shown where no program is: the card of the first run, what an empty workspace or pane
-//! offers, and the way on from a program that ended.
+//! offers.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -12,8 +12,7 @@ use super::hits::{clip, contains, width};
 use super::keymap::shortcut;
 use super::keys::{MouseButton, TuiCommand};
 use super::launch::{What, Where};
-use super::overlay::{Action, Item, title, wrap};
-use super::shown::Shown;
+use super::overlay::{Action, title, wrap};
 
 const CARD: (u16, u16) = (56, 10);
 /// Smaller than this the panes are left alone.
@@ -342,74 +341,6 @@ impl App {
             (None, _) => {}
         }
     }
-
-    // --- after a program ended ---
-
-    /// Whether `pane` shows the last words of a program that ended.
-    fn ended_in(&self, pane: PaneId) -> bool {
-        let session = self.session_in(pane).and_then(|id| self.sessions.get(id));
-        session.is_some_and(|s| s.ended.is_some())
-    }
-
-    /// What starts in `pane` after its program ended: the same tool, or else a shell. What a
-    /// terminal from elsewhere was started with is not known.
-    fn next_in(&self, pane: PaneId) -> What {
-        let started = self.session_in(pane).and_then(|id| self.started.get(id));
-        started.copied().unwrap_or(What::Shell)
-    }
-
-    /// What starting something in `pane` is called, once its program ended: `tui.<of>.shell`, or
-    /// `tui.<of>.tool` with the name of the tool.
-    fn restart_text(&self, pane: PaneId, of: &str) -> Option<String> {
-        self.ended_in(pane).then(|| match self.next_in(pane) {
-            What::Shell => self.texts.get(&format!("tui.{of}.shell")),
-            What::Tool(tool) => {
-                let args = [("tool", tool.name())];
-                self.texts.fmt(&format!("tui.{of}.tool"), &args)
-            }
-        })
-    }
-
-    /// The first item in the menu of a pane whose program ended.
-    pub(super) fn restart_item(&self, pane: PaneId) -> Option<Item> {
-        let text = self.restart_text(pane, "menu.again")?;
-        Some(Item::new(text, Action::Restart(pane)))
-    }
-
-    /// The name a terminal had whose program ended in `pane`: the next one keeps it.
-    pub(super) fn ended_name(&self, pane: PaneId) -> Option<String> {
-        let id = self.session_in(pane).filter(|_| self.ended_in(pane))?;
-        self.alias_of(id).map(str::to_owned)
-    }
-
-    /// What is written in the lower border of `pane`, at `rect`, once its program ended.
-    pub(super) fn restart_hint(&self, shown: &Shown) -> Option<(Rect, String)> {
-        if !shown.bordered() {
-            return None;
-        }
-        let rect = shown.outer;
-        let what = self.restart_text(shown.pane, "again")?;
-        let args = [("what", what.as_str())];
-        let room = rect.width.saturating_sub(4);
-        let long = format!(" {} ", self.texts.fmt("tui.again.hint", &args));
-        let short = format!(" {} ", self.texts.fmt("tui.again.short", &args));
-        let text = match width(&long) <= room {
-            true => long,
-            false => clip(&short, room),
-        };
-        let row = Rect::new(rect.x + 1, rect.bottom().saturating_sub(1), width(&text), 1);
-        (room > 0 && rect.height > 1).then_some((row, text))
-    }
-
-    /// Starts again in `pane` what ended there; `false` when nothing did.
-    pub(super) fn restart(&mut self, pane: PaneId, effects: &mut Vec<Effect>) -> bool {
-        let ended = self.ended_in(pane);
-        if ended {
-            let what = self.next_in(pane);
-            effects.push(Effect::Start { pane, what });
-        }
-        ended
-    }
 }
 
 #[cfg(test)]
@@ -628,39 +559,5 @@ mod tests {
         // Until the tools were looked for, no number can change its meaning.
         app.installed = None;
         assert_eq!(app.offers().len(), 1);
-    }
-
-    #[test]
-    fn a_program_that_ended_is_started_again_with_enter() {
-        for (what, says) in [
-            (None, "Enter: start a new shell"),
-            (
-                Some(What::Tool(Provider::OpenCode)),
-                "Enter: start OpenCode again",
-            ),
-        ] {
-            let mut app = fresh("en");
-            app.welcome = None;
-            let pane = app.focused_pane().unwrap();
-            if let Some(what) = what {
-                app.started.insert(sid('a'), what);
-            }
-            assert!(!rows(&app, SMALL).concat().contains(says));
-            app.on_ended(&sid('a'), Some(1));
-            let screen = rows(&app, SMALL).concat();
-            assert!(screen.contains(says), "{screen}");
-            assert_eq!(app.on_keys(b"ls", whole(SMALL)), [], "letters do nothing");
-            let what = what.unwrap_or(What::Shell);
-            let again = Effect::Start { pane, what };
-            assert_eq!(
-                app.on_keys(b"\r", whole(SMALL)),
-                std::slice::from_ref(&again)
-            );
-            assert_eq!(click(&mut app, SMALL, says), std::slice::from_ref(&again));
-            // Its menu begins with it.
-            app.on_keys(b"\x02m", whole(SMALL));
-            assert_eq!(app.on_keys(b"\r", whole(SMALL)), [again]);
-            assert_eq!(app.name_to_start(pane, what).as_deref(), Some("api"));
-        }
     }
 }

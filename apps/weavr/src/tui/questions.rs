@@ -9,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use ratatui::layout::Rect;
-use serde_json::Value;
 use weavr_types::Stage;
 
 use super::app::{App, Notice};
@@ -17,6 +16,7 @@ use super::hits::{self, Target, width};
 use super::overlay::{Action, Item, Page, wrap};
 use crate::commands::printable;
 use crate::inbox::printable_text;
+use crate::ipc::{QuestionView, QuestionWay};
 use crate::messages::Messages;
 use crate::output::now_ms;
 
@@ -76,8 +76,8 @@ pub struct Question {
     pub alias: String,
     pub text: String,
     pub state: State,
-    /// How its session's agent can be asked: "live", "copy", "yourself" or "none".
-    way: String,
+    /// How its session's agent can be asked.
+    way: Option<QuestionWay>,
     /// When it ends unanswered; 0 in a record that does not say.
     expires_ms: i64,
     /// Its answer was read from the agent's screen and wants a careful look.
@@ -136,38 +136,33 @@ pub struct Card {
     pub cut: bool,
 }
 
-fn parse(value: &Value) -> Option<Question> {
-    let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
-    let state = match value["status"].as_str()? {
+/// What the interface shows of it; `None` for one that is over and done with.
+fn shown(view: &QuestionView) -> Option<Question> {
+    let draft = || view.draft.clone().unwrap_or_default();
+    let state = match view.status.as_str() {
         "delivered" => State::Asked,
-        "running" => State::Answering(serde_json::from_value(value["stage"].clone()).ok()),
-        "draft" => State::Draft(text("draft")),
-        "sending" | "ready" | "answered" if value["live"] == true => State::Sent(text("draft")),
-        ended @ ("failed" | "cancelled" | "revoked" | "expired") => State::Ended(
-            ended.to_owned(),
-            value["detail"].as_str().map(str::to_owned),
-        ),
+        "running" => State::Answering(view.stage),
+        "draft" => State::Draft(draft()),
+        "sending" | "ready" | "answered" if view.live => State::Sent(draft()),
+        ended @ ("failed" | "cancelled" | "revoked" | "expired") => {
+            State::Ended(ended.to_owned(), view.detail.clone())
+        }
         _ => return None,
     };
     Some(Question {
-        id: text("request_id"),
-        from: printable(&text("from")),
-        device: printable(&text("from_device")),
-        session: text("session_id"),
-        alias: printable(&text("alias")),
-        text: text("question"),
+        id: view.request_id.clone(),
+        from: printable(&view.from),
+        device: printable(&view.from_device),
+        session: view.session_id.clone(),
+        alias: printable(&view.alias),
+        text: view.question.clone(),
         state,
-        way: text("way"),
-        expires_ms: value["expires_ms"].as_i64().unwrap_or_default(),
-        from_screen: value["detail"] == "from_screen",
-        queued: value["queued"] == true,
+        way: view.way,
+        expires_ms: view.expires_ms,
+        from_screen: view.detail.as_deref() == Some("from_screen"),
+        queued: view.queued,
         error: None,
     })
-}
-
-/// When the service last changed this question, in its own clock.
-fn updated(value: &Value) -> i64 {
-    value["updated_ms"].as_i64().unwrap_or_default()
 }
 
 /// Text from someone else as rows of at most `limit` columns, without control characters.
@@ -216,10 +211,10 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
     }
     let login = [("login", q.from.as_str())];
     match &q.state {
-        State::Asked => match q.way.as_str() {
-            "copy" => texts.get("tui.question.ask_copy"),
-            "yourself" => texts.get("tui.question.ask_yourself"),
-            "none" => texts.get("tui.question.ask_none"),
+        State::Asked => match q.way {
+            Some(QuestionWay::Copy) => texts.get("tui.question.ask_copy"),
+            Some(QuestionWay::Yourself) => texts.get("tui.question.ask_yourself"),
+            Some(QuestionWay::None) => texts.get("tui.question.ask_none"),
             _ => texts.fmt("tui.question.ask", &login),
         },
         State::Draft(_) if q.from_screen => texts.get("inbox.card_from_screen"),
@@ -248,16 +243,16 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
 
 impl Questions {
     /// Takes the service's current list; `true` when its owner should hear about it.
-    pub fn update(&mut self, value: &Value, now: Instant) -> bool {
+    pub fn update(&mut self, views: &[QuestionView], now: Instant) -> bool {
         let mut news = false;
         let mut list: Vec<Question> = Vec::new();
-        for item in value.as_array().into_iter().flatten() {
-            let Some(mut new) = parse(item) else { continue };
+        for item in views {
+            let Some(mut new) = shown(item) else { continue };
             let old = self.get(&new.id);
             if self
                 .changed
                 .get(&new.id)
-                .is_some_and(|at| updated(item) < *at)
+                .is_some_and(|at| item.updated_ms < *at)
             {
                 list.extend(old.cloned());
                 continue;
@@ -367,16 +362,23 @@ impl Questions {
     }
 
     /// The service took the decision and says how the question is now, or why not.
-    pub fn decided(&mut self, id: &str, result: Result<&Value, String>, now: Instant) {
+    pub fn decided(
+        &mut self,
+        id: &str,
+        result: Result<Option<QuestionView>, String>,
+        now: Instant,
+    ) {
         self.deciding.remove(id);
         let place = self.list.iter().position(|q| q.id == id);
         match (result, place) {
-            (Ok(item), _) => {
-                self.changed.insert(id.to_owned(), updated(item));
+            (Ok(Some(item)), _) => {
+                self.changed.insert(id.to_owned(), item.updated_ms);
                 if let Some(i) = place {
-                    self.list.splice(i..=i, parse(item));
+                    self.list.splice(i..=i, shown(&item));
                 }
             }
+            // An answer that cannot be read: the next list says how it is.
+            (Ok(None), _) => {}
             (Err(reason), Some(i)) => self.list[i].error = Some(reason),
             (Err(_), None) => {}
         }
@@ -445,7 +447,7 @@ impl App {
                 ("no", CardButton::No),
                 ("later", CardButton::Later),
             ],
-            State::Asked if q.way == "yourself" => &[
+            State::Asked if q.way == Some(QuestionWay::Yourself) => &[
                 ("write", CardButton::Write),
                 ("no", CardButton::No),
                 ("later", CardButton::Later),
@@ -585,7 +587,7 @@ impl App {
         match &q.state {
             _ if deciding => {}
             State::Asked => {
-                if q.way != "yourself" {
+                if q.way != Some(QuestionWay::Yourself) {
                     items.push(decide("tui.question.menu.accept", Decision::Accept));
                 }
                 items.push(self.item("tui.question.menu.own", Action::OwnAnswer(q.id.clone())));
@@ -620,12 +622,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use serde_json::json;
+    use serde_json::{Value, json};
     use weavr_types::{Layout, SessionId};
 
     use super::super::app::Effect;
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
     use super::super::overlay::Overlay;
+    use super::super::watching::question_in;
     use super::*;
 
     const AREA: Rect = Rect {
@@ -651,8 +654,12 @@ mod tests {
         })
     }
 
+    fn views(list: &[Value]) -> Vec<QuestionView> {
+        list.iter().filter_map(question_in).collect()
+    }
+
     fn give(app: &mut App, list: &[Value], at: Instant) -> bool {
-        app.questions.update(&Value::from(list.to_vec()), at)
+        app.questions.update(&views(list), at)
     }
 
     /// Clicks a card button well after the card appeared.
@@ -705,7 +712,8 @@ mod tests {
         };
         give(&mut app, &[at("draft", 10)], now);
         app.questions.decide("r1");
-        app.questions.decided("r1", Ok(&at("sending", 20)), now);
+        app.questions
+            .decided("r1", Ok(question_in(&at("sending", 20))), now);
         assert!(app.card(AREA).is_none());
         assert!(!give(&mut app, &[at("draft", 10)], now));
         assert!(app.card(AREA).is_none());
@@ -720,7 +728,7 @@ mod tests {
         give(&mut app, &[question("r1", "delivered")], now);
         app.questions.decide("r1");
         app.questions
-            .decided("r1", Ok(&question("r1", "running")), now);
+            .decided("r1", Ok(question_in(&question("r1", "running"))), now);
         let state = app.questions.get("r1").map(|q| q.state.clone());
         assert_eq!(state, Some(State::Answering(None)));
     }

@@ -901,7 +901,9 @@ fn the_first_run_greets_once_and_leaves_the_keyboard_to_the_shell() {
     assert!(!view.screen_text().contains("Welcome to Weavr"));
     // A program that ended is replaced with one key.
     view.write_input(b"exit\r").unwrap();
-    see(&view, "Enter: start a new shell");
+    see(&view, "[Start again]");
+    // An Enter in the same moment would have been meant for the program.
+    std::thread::sleep(Duration::from_secs(1));
     view.write_input(b"\r").unwrap();
     see(&view, "1 running");
     view.write_input(b"\x02d").unwrap();
@@ -1143,4 +1145,122 @@ fn the_list_of_agents_leads_to_one_in_another_workspace() {
     sees("BURADAYIM");
     sees("┏ api · background work");
     view.write_input(b"\x02d").unwrap();
+}
+
+/// What a program said last is there after leaving and coming back, and it starts again with
+/// what it was started with, in its folder.
+#[test]
+fn a_program_that_ended_keeps_its_last_screen_and_starts_again() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    let start = |name: &str, script: &str, folder: &Path| {
+        let folder = folder.display().to_string();
+        let out = home.weavr(&[
+            "session", "start", "--name", name, "--cwd", &folder, "--", "cmd.exe", "/d", "/c",
+            script,
+        ]);
+        assert!(out.status.success());
+    };
+    // Each run adds a line; it goes on until a key is pressed.
+    let script = "echo run>>runs.txt& echo refused& pause>nul& exit 3";
+    start("deploy", script, &work);
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    let shows = |text: &str| wait_until(Duration::from_secs(20), || screen().contains(text));
+    assert!(shows("2 deploy"), "{}", screen());
+    click_text(&view, "2 deploy");
+    assert!(shows("refused"), "{}", screen());
+    view.write_input(b" ").unwrap();
+    assert!(shows("Ended, exit code 3"), "{}", screen());
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    let shows = |text: &str| wait_until(Duration::from_secs(20), || screen().contains(text));
+    assert!(shows("Ended, exit code 3"), "{}", screen());
+    assert!(screen().contains("refused"), "{}", screen());
+    std::thread::sleep(Duration::from_secs(1));
+    click_text(&view, "[Start again]");
+    let runs = || std::fs::read_to_string(work.join("runs.txt")).unwrap_or_default();
+    assert!(
+        wait_until(Duration::from_secs(20), || runs().lines().count() == 2
+            && !screen().contains("Ended")),
+        "{}\n{}",
+        runs(),
+        screen()
+    );
+    let sessions = home.sessions_json();
+    let running = sessions.iter().filter(|s| s["state"] == "running");
+    let names: Vec<_> = running.map(|s| s["alias"].clone()).collect();
+    assert_eq!(names.iter().filter(|n| *n == "deploy").count(), 1);
+
+    // One that fails in another folder is a sign in the column that leads to its last screen.
+    let other = home.path().join("handbook");
+    std::fs::create_dir_all(&other).unwrap();
+    let out = home.weavr(&["workspace", "open", &other.display().to_string()]);
+    assert!(out.status.success());
+    start(
+        "build",
+        "echo broken& ping -n 9 127.0.0.1>nul& exit 2",
+        &other,
+    );
+    assert!(shows("· build"), "{}", screen());
+    assert!(shows("✗ build"), "{}", screen());
+    click_text(&view, "✗ build");
+    assert!(
+        shows("broken") && shows("Ended, exit code 2"),
+        "{}",
+        screen()
+    );
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
+/// Two interfaces on one workspace: neither undoes what the other did.
+#[test]
+fn a_change_in_another_window_is_followed_and_not_undone() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    let first = open_in_terminal(&home, &work);
+    let running = |view: &PtyProcess, n: &str| {
+        wait_until(Duration::from_secs(20), || view.screen_text().contains(n))
+    };
+    assert!(running(&first, "1 running"), "{}", first.screen_text());
+    let second = open_in_terminal(&home, &work);
+    assert!(running(&second, "1 running"), "{}", second.screen_text());
+    first.write_input(b"\x02%").unwrap();
+    assert!(running(&first, "2 running"), "{}", first.screen_text());
+    assert!(running(&second, "2 running"), "{}", second.screen_text());
+    std::thread::sleep(Duration::from_secs(1));
+    // The second one's next change is made on a layout that is out of date.
+    second.write_input(b"\x02,").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    second.write_input(b"refunds\r").unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    for view in [&second, &first] {
+        view.write_input(b"\x02d").unwrap();
+        assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    }
+    let out = home.weavr(&["workspace", "open", &work.display().to_string()]);
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains('2'), "{said}");
+    assert_eq!(home.sessions_json().len(), 2);
+    let last = open_in_terminal(&home, &work);
+    let split = || {
+        let rows = rows(&last.screen_text());
+        rows.iter()
+            .filter(|r| r.matches('┃').count() + r.matches('│').count() >= 3)
+            .count()
+            > 10
+    };
+    assert!(
+        wait_until(Duration::from_secs(20), split),
+        "{}",
+        last.screen_text()
+    );
+    last.write_input(b"\x02d").unwrap();
+    assert!(last.wait_exit(Duration::from_secs(10)).is_some());
 }

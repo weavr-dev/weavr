@@ -508,14 +508,16 @@ impl App {
         let here = self.terminal_in_focus().cloned();
         for place in self.terminals() {
             let mut about = vec![place.name];
-            about.extend(place.mark.map(|m| self.texts.get(m.key())));
+            let ended = place.ended.then_some("tui.stage.ended");
+            let state = place.mark.map(Mark::key).or(ended);
+            about.extend(state.map(|key| self.texts.get(key)));
             about.extend(place.agent);
             about.push(place.place);
             let tab = place.tab.map(|tab| self.tab_aside(tab));
             let urgency = match place.mark {
                 _ if here.as_ref() == Some(&place.id) => HERE,
                 Some(Mark::Waiting) => 0,
-                Some(Mark::Done) => 1,
+                Some(Mark::Done | Mark::Failed) => 1,
                 Some(_) => 2,
                 None => 3,
             };
@@ -939,10 +941,16 @@ mod tests {
         let path = "C:/code/shop-web".into();
         assert_eq!(effects, [Effect::OpenWorkspace { path }]);
         app.going_to = None;
-        // It ended while the list was open; its pane still shows its last words.
+        // It ended while the list was open: its pane still shows its last words.
         app.layout.active_tab = 0;
         app.on_keys(b"\x02 dev", AREA);
         app.on_ended(&sid('d'), Some(0));
+        app.on_keys(b"\r", AREA);
+        assert_eq!(app.layout.active_tab, 1);
+        // Its pane was closed, too.
+        app.layout.active_tab = 0;
+        app.on_keys(b"\x02 dev", AREA);
+        app.layout.tabs.truncate(1);
         assert!(app.on_keys(b"\r", AREA).is_empty());
         assert_eq!(app.layout.active_tab, 0, "nothing else happens");
         assert!(rows(&app, (80, 24))[23].contains("It is no longer there"));

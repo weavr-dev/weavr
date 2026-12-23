@@ -3,7 +3,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use weavr_types::Child;
@@ -53,6 +53,8 @@ pub struct Terminal {
     pub place: String,
     /// The tab of the open workspace it is in.
     pub tab: Option<usize>,
+    /// Its program ended; a pane still shows its last screen, or it has a sign.
+    pub ended: bool,
 }
 
 /// A running terminal of another workspace, as the service lists it.
@@ -240,8 +242,9 @@ fn arrange(groups: &[Group], shared: usize, room: usize) -> (Vec<Row>, Vec<Row>)
 }
 
 impl App {
-    /// The running terminals this view knows, in the order of the column: by workspace, those of
-    /// the open one by tab, then by name.
+    /// The terminals this view knows, in the order of the column: by workspace, those of the open
+    /// one by tab, then by name. Of those that ended, the ones a pane shows and the ones that
+    /// ended with an error nobody has seen.
     pub(super) fn terminals(&self) -> Vec<Terminal> {
         let open = self.open_workspace();
         let keys: Vec<String> = self
@@ -252,23 +255,27 @@ impl App {
         let ended = |id: &SessionId| self.sessions.get(id).is_some_and(|s| s.ended.is_some());
         let mut all: Vec<Terminal> = Vec::new();
         let mut add = |id: SessionId, alias: &str, folder: &PathBuf, workspace: Option<usize>| {
-            if ended(&id) || all.iter().any(|t| t.id == id) {
+            let tab = self.pane_of(&id).map(|(tab, _)| tab);
+            let failed = self.endings.has_failed(&id);
+            let ended = failed || ended(&id);
+            if (ended && tab.is_none() && !failed) || all.iter().any(|t| t.id == id) {
                 return;
             }
-            let seen = self.agents.of(id.as_str());
+            let seen = self.agents.of(id.as_str()).filter(|_| !ended);
             let own_name = || folder.file_name().map(|n| n.to_string_lossy().into_owned());
             let place = workspace.map(|w| self.workspace_name(w));
             let name = self.agent_names.get(&id).map_or(alias, String::as_str);
             all.push(Terminal {
                 name: name.to_owned(),
                 alias: alias.to_owned(),
-                mark: seen.and_then(|s| s.mark),
+                mark: seen.and_then(|s| s.mark).or(failed.then_some(Mark::Failed)),
                 agent: seen.map(|s| s.agent.clone()),
                 children: seen.map(|s| s.children.clone()).unwrap_or_default(),
                 folder: folder.clone(),
                 workspace,
                 place: place.or_else(own_name).unwrap_or_default(),
-                tab: self.pane_of(&id).map(|(tab, _)| tab),
+                tab,
+                ended,
                 id,
             });
         };
@@ -289,6 +296,13 @@ impl App {
             // What was open a moment ago may still be on the service's last list.
             if place != Some(open) {
                 add(t.id.clone(), &t.alias, &t.folder, place);
+            }
+        }
+        for failed in self.endings.failed() {
+            let key = workspace_key(&failed.folder);
+            let place = keys.iter().position(|k| *k == key);
+            if place.is_some() {
+                add(failed.id.clone(), &failed.alias, &failed.folder, place);
             }
         }
         all.sort_by_cached_key(|t| {
@@ -427,11 +441,15 @@ impl App {
         let rest = room.saturating_sub(taken + gap + width(&tool));
         let blank = |n: u16| " ".repeat(usize::from(n));
         let sign = terminal.mark.map_or('·', Mark::symbol).to_string();
+        let name_style = match terminal.ended && !here {
+            true => self.theme.muted(),
+            false => Style::default(),
+        };
         let line = Line::from(vec![
             if here { "› " } else { "  " }.into(),
             Span::styled(sign, stage_style(terminal.mark, &self.theme)),
             " ".into(),
-            name.into(),
+            Span::styled(name, name_style),
             Span::styled(shared, self.theme.shared()),
             blank(gap).into(),
             Span::styled(tool, self.theme.muted()),
@@ -565,6 +583,10 @@ impl App {
         }
         if self.hidden_sessions().contains(&id) {
             return Some(self.hidden_menu(id, at));
+        }
+        if terminal.ended {
+            let show = self.item("tui.menu.go_there", Action::GoTo(id));
+            return Some(App::menu(at, terminal.alias, vec![show]));
         }
         let mut items = vec![self.item("tui.menu.go_there", Action::GoTo(id.clone()))];
         items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
