@@ -203,6 +203,34 @@ async fn a_conversation_goes_on_after_the_service_was_gone() {
     sees(&mut view, "fix lint errors").await;
 }
 
+/// A surface that starts it again by sending back what it was told gives the used name too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_used_name_that_is_sent_back_becomes_a_new_one() {
+    let place = Place::new();
+    let started = place.start("api", &["--model", "opus"]).await;
+    let given = args(&place, &started.id).await;
+    let mut view = place.attach(&started.id).await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    says(&mut view, "/exit").await;
+    how_it_ended(&mut view).await;
+
+    let same: Vec<&str> = given.iter().map(String::as_str).collect();
+    let next = place.start("api", &same).await;
+    let now = args(&place, &next.id).await;
+    assert_eq!(now[..3], ["--model", "opus", "--session-id"]);
+    assert_ne!(now[3], given[3]);
+    let mut view = place.attach(&next.id).await;
+    sees(&mut view, "fix lint errors").await;
+
+    // A name that nobody used stays, and so does one to go on with.
+    let own = "0a1b2c3d-0000-4000-8000-00000000abcd";
+    let named = place.start("own", &["--session-id", own]).await;
+    assert_eq!(args(&place, &named.id).await, ["--session-id", own]);
+    let resumed = place.start("back", &["--resume", &given[3]]).await;
+    assert_eq!(args(&place, &resumed.id).await, ["--resume", &given[3]]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_conversation_since_is_chosen_by_the_person() {
     let place = Place::new();

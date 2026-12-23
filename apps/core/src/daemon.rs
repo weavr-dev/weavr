@@ -573,7 +573,7 @@ impl DaemonHandler {
 
     /// Starts a session, for this computer's surfaces and for its owner's browsers alike.
     fn start_session(&self, alias: Option<Alias>, spec: CommandSpec, size: TermSize) -> Response {
-        let started = self.registry.start(alias, continuing::named(spec), size);
+        let started = self.registry.start(alias, self.named(spec), size);
         // A shared workspace or computer has it at once, not at the link's next beat.
         if started.is_ok() && self.sharing() {
             self.publish();

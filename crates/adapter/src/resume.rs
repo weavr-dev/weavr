@@ -60,6 +60,8 @@ struct Line {
     /// Whether an option is about the conversation, and the id it names.
     named: bool,
     id: Option<String>,
+    /// Whether the id is for a new conversation.
+    new: bool,
 }
 
 /// `8-4-4-4-12` hexadecimal digits: safe in a path and on a command line.
@@ -78,6 +80,7 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
         kept: Vec::new(),
         named: false,
         id: None,
+        new: false,
     };
     let mut words = args.get(before..)?.iter().peekable();
     while let Some(word) = words.next() {
@@ -88,7 +91,7 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
         let mut value = || inline.clone().or_else(|| words.next().cloned());
         match option {
             "--session-id" => {
-                line.named = true;
+                (line.named, line.new) = (true, true);
                 line.id = Some(value()?);
             }
             "--resume" | "-r" => {
@@ -135,10 +138,19 @@ fn with(args: &[String], line: Line, more: &[&str]) -> Vec<String> {
 }
 
 /// The arguments to start with, so that the conversation is known from its beginning. Unchanged
-/// when they name one, or when Weavr does not know all of them.
-pub fn naming(program: Option<&str>, args: &[String], random: &str) -> Vec<String> {
+/// when they name one, or when Weavr does not know all of them. A new conversation cannot have
+/// one of the names in `used`: the tool would refuse, so it gets another.
+pub fn naming(
+    program: Option<&str>,
+    args: &[String],
+    random: &str,
+    used: &[String],
+) -> Vec<String> {
+    let again = |line: &Line| line.new && line.id.as_ref().is_some_and(|id| used.contains(id));
     match (read(program, args), new_id(random)) {
-        (Some(line), Some(id)) if !line.named => with(args, line, &["--session-id", &id]),
+        (Some(line), Some(id)) if !line.named || again(&line) => {
+            with(args, line, &["--session-id", &id])
+        }
         _ => args.to_vec(),
     }
 }
@@ -241,7 +253,7 @@ mod tests {
     }
 
     fn named(line: &str) -> String {
-        naming(Some("claude"), &words(line), RANDOM).join(" ")
+        naming(Some("claude"), &words(line), RANDOM, &[]).join(" ")
     }
 
     fn again(line: &str) -> String {
@@ -272,11 +284,11 @@ mod tests {
         let own = format!("--session-id {ONE}");
         assert_eq!(named(&own), own);
         let shell = words("/d /k call C:\\bin\\claude.cmd");
-        let args = naming(Some("cmd.exe"), &shell, RANDOM);
+        let args = naming(Some("cmd.exe"), &shell, RANDOM, &[]);
         assert_eq!(args[4..], ["--session-id", NEW]);
         // No other tool takes one.
-        assert!(naming(Some("codex"), &[], RANDOM).is_empty());
-        assert!(naming(None, &[], RANDOM).is_empty());
+        assert!(naming(Some("codex"), &[], RANDOM, &[]).is_empty());
+        assert!(naming(None, &[], RANDOM, &[]).is_empty());
     }
 
     #[test]

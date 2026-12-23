@@ -11,16 +11,20 @@ use crate::ipc::{Response, SessionView};
 /// The size of the empty screen of a session whose last one is not kept.
 const EMPTY: TermSize = TermSize { cols: 80, rows: 24 };
 
-/// An AI tool whose conversation can be named gets a name for it, so that it can go on later.
-pub(super) fn named(mut spec: CommandSpec) -> CommandSpec {
-    // Without one it still starts; it only cannot be told which conversation it had.
-    if let Ok(random) = RandomIds.hex128() {
-        spec.args = naming(spec.program.as_deref(), &spec.args, &random);
-    }
-    spec
-}
-
 impl DaemonHandler {
+    /// An AI tool whose conversation can be named gets a name for it, so that it can go on
+    /// later. A surface may send back the arguments of a session that ended, with its name.
+    pub(super) fn named(&self, mut spec: CommandSpec) -> CommandSpec {
+        // Without one it still starts; it only cannot be told which conversation it had.
+        if let Ok(random) = RandomIds.hex128() {
+            let before = self.registry.started_in(&spec.cwd);
+            let name = |s: &CommandSpec| named_conversation(s.program.as_deref(), &s.args);
+            let used: Vec<String> = before.iter().filter_map(|(_, s, _)| name(s)).collect();
+            spec.args = naming(spec.program.as_deref(), &spec.args, &random, &used);
+        }
+        spec
+    }
+
     /// What was started in a session that ended, in this service or an earlier one.
     fn started(&self, id: &SessionId) -> Option<(weavr_session::SessionInfo, CommandSpec)> {
         let here = self.registry.find(id).zip(self.registry.spec(id));
