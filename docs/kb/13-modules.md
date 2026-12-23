@@ -116,6 +116,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
 | [`adapter-4`](../specs/2026-12-23-adapter-4.md) | `adapter` | When an agent is free, and what a question waits for | — | v1, implemented |
+| [`adapter-5`](../specs/2026-12-23-adapter-5.md) | `adapter` | An agent that asks its owner has not finished | — | v1, implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
 | [`protocol-1`](../specs/2026-12-21-protocol-1.md) | `protocol` | Envelope, version, error codes | B3, B4 | v1, B3 part implemented |
 | `relay` slices | `relay` | Link, routing, delivery; then the status feed of shared sessions and resolving an alias to a session id (OQ-18) | B3, B4 | not published (closed service) |
