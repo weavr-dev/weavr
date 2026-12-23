@@ -828,5 +828,6 @@
   "tui.updates.about_look": "weavr.dev'e şimdi sorar, henüz bir şey kurmaz.",
   "tui.updates.about_available": "weavr.dev'den indirir ve yerine koyar. Bunun için hiçbir terminal bitmez.",
   "tui.updates.about_ready": "Kuruldu. Çıkıp weavr'ı yeniden aç: yeniden başlatmadan önce sorar, çünkü bu çalışan terminalleri bitirir.",
-  "tui.updates.status": "Yeni sürüm hazır"
+  "tui.updates.status": "Yeni sürüm hazır",
+  "tui.signs": "İşaretler: ! seni bekliyor, ✓ bitirdi, … çalışıyor, · yeni bir şey yok, ● bir ekip arkadaşın ulaşabilir."
 }

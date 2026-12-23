@@ -21,7 +21,9 @@ use crate::messages::{LANGUAGES, Messages};
 const WIDTH: u16 = 72;
 const HEIGHT: u16 = 18;
 /// Terminals shown before anything is typed.
-const FIRST_TERMINALS: usize = 3;
+const FIRST_TERMINALS: usize = 4;
+/// The place of the terminal with the keyboard, after all others.
+const HERE: u8 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -499,9 +501,11 @@ impl App {
             .fmt("tui.commands.tab_number", &[("number", &number)])
     }
 
-    /// Every terminal that is known, the most pressing first.
+    /// Every terminal that is known, the most pressing first and the one with the keyboard last:
+    /// nobody opens the list to go where they are.
     fn terminal_entries(&self) -> Vec<Entry> {
         let mut found = Vec::new();
+        let here = self.terminal_in_focus().cloned();
         for place in self.terminals() {
             let mut about = vec![place.name];
             about.extend(place.mark.map(|m| self.texts.get(m.key())));
@@ -509,6 +513,7 @@ impl App {
             about.push(place.place);
             let tab = place.tab.map(|tab| self.tab_aside(tab));
             let urgency = match place.mark {
+                _ if here.as_ref() == Some(&place.id) => HERE,
                 Some(Mark::Waiting) => 0,
                 Some(Mark::Done) => 1,
                 Some(_) => 2,
@@ -529,7 +534,7 @@ impl App {
         let entries = found.into_iter().enumerate();
         entries
             .map(|(i, (urgency, entry))| Entry {
-                only_found: urgency == 3 || i >= FIRST_TERMINALS,
+                only_found: urgency == HERE || i >= FIRST_TERMINALS,
                 ..entry
             })
             .collect()
@@ -710,14 +715,11 @@ mod tests {
             shown[6].contains("│›! cart · waiting for you · OpenCode · shop-web"),
             "{text}"
         );
-        assert!(
-            shown[7].contains("│ … api · running a tool · OpenCode · shop-api"),
-            "{text}"
-        );
-        assert!(shown[7].contains("tab 1 │"), "{text}");
+        assert!(shown[7].contains("│ · dev · shop-api "), "{text}");
+        assert!(shown[7].contains("tab 2 │"), "{text}");
         assert!(
             shown[8].contains("│ Do  "),
-            "a plain shell is only found by name: {text}"
+            "where one is already is only found by name: {text}"
         );
         assert!(shown[9].contains("New terminal…") && shown[9].contains("Ctrl+B C │"));
         assert!(shown[10].contains("Split side by side") && shown[10].contains("Ctrl+B % │"));

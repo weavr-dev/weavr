@@ -43,13 +43,14 @@ const SINGLE: &[&[Group]] = &[
     &[Group::Weavr],
 ];
 
-const MOUSE: [&str; 6] = [
+const MOUSE: [&str; 7] = [
     "tui.mouse.click",
     "tui.mouse.buttons",
     "tui.mouse.drag",
     "tui.mouse.double",
     "tui.mouse.right",
     "tui.mouse.wheel",
+    "tui.signs",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +158,8 @@ impl App {
     /// Something happened, or a moment passed: the sheet comes when the prefix waits too long.
     pub fn tick(&mut self, now: Instant) {
         self.age_toasts(now);
+        let window = self.overlay.is_some() || self.help;
+        self.questions.cover(window, now);
         let waited = self.armed_since.is_some_and(|s| now >= s + SHEET_AFTER);
         self.sheet = waited && self.overlay.is_none() && !self.help;
     }

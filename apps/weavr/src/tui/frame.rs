@@ -206,12 +206,17 @@ impl App {
         let running = self.workspace_running(open).to_string();
         let mut parts = vec![texts.fmt("tui.status.running", &[("running", &running)])];
         match self.questions.waiting() {
-            0 => parts.extend(self.wanting_text()),
+            0 => {}
             1 => parts.push(texts.get("tui.status.question")),
             n => {
                 let waiting = n.to_string();
                 parts.push(texts.fmt("tui.status.questions", &[("waiting", &waiting)]));
             }
+        }
+        let wanting = self.wanting_text();
+        let both = |w: &String| width(&parts.join(" · ")) + 3 + width(w) <= room;
+        if self.questions.waiting() == 0 || wanting.as_ref().is_some_and(both) {
+            parts.extend(wanting);
         }
         if self.team.account.is_some()
             && matches!(self.team.link, Some(LinkState::Disconnected { .. }))
@@ -230,7 +235,8 @@ impl App {
         }
         let rest = parts.join(" · ");
         let left = room.saturating_sub(width(&rest) + 3);
-        if !name || left < 4 {
+        // A few letters of it say nothing, and the hints stand close by.
+        if !name || left < 8 {
             return rest;
         }
         format!("{} · {rest}", clip(&self.workspace_name(open), left))

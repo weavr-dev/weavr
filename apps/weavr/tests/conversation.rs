@@ -792,13 +792,13 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         until("This answer was sent:", false);
 
         click_text(&view, "2 frontend");
-        until("● frontend", true);
-        let (col, row) = find(&view.screen_text(), "● frontend").unwrap();
+        until("frontend ●", true);
+        let (col, row) = find(&view.screen_text(), "frontend ●").unwrap();
         view.write_input(&right_click_at(col, row)).unwrap();
         until("Stop sharing with @elif", true);
         click_text(&view, "Stop sharing with @elif");
         until("Sharing ended: frontend (@elif)", true);
-        until("● frontend", false);
+        until("frontend ●", false);
         let grants = json(&p.deniz, &["grants", "--json"]);
         assert!(!grants.to_string().contains("frontend"), "{grants}");
 
@@ -818,7 +818,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         until("see that frontend exists", true);
         click_text(&view, "[Share]");
         until("Now shared: frontend (@elif)", true);
-        until("● frontend", true);
+        until("frontend ●", true);
         assert!(
             wait_until(Duration::from_secs(40), || elif_view
                 .screen_text()

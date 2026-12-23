@@ -13,6 +13,7 @@ use weavr_types::SessionId;
 use super::app::{App, Effect, Notice, collect_sessions};
 use super::hits::{clip, contains, width};
 use super::keys::MouseButton;
+use super::questions::State;
 use super::view::stage_style;
 use super::watch::{Mark, News, Sample};
 
@@ -67,6 +68,11 @@ impl App {
                 continue;
             };
             if self.settings.no_messages || self.terminal_in_focus() == Some(&id) {
+                continue;
+            }
+            // Its card says already that the agent works on a question or answered it.
+            let card = self.questions.on_card().filter(|q| q.session == *session);
+            if *news == News::Finished && card.is_some_and(|q| !matches!(q.state, State::Asked)) {
                 continue;
             }
             let (key, mark) = match news {
@@ -467,6 +473,46 @@ mod tests {
         stages(&mut app, [Tool, Idle, Tool], now);
         press(&mut app, "tests fin", later);
         assert_eq!(app.layout.active_tab, 1);
+    }
+
+    /// The card of a question says itself how far the agent is with it.
+    #[test]
+    fn an_answered_question_is_told_once() {
+        for (status, told) in [("running", 0), ("delivered", 1)] {
+            let mut app = app();
+            let now = Instant::now();
+            let asked = serde_json::json!([{
+                "request_id": "r1", "from": "elif", "from_device": "elif-pc", "alias": "tests",
+                "session_id": sid('b').to_string(), "question": "Which port?",
+                "status": status, "live": true, "draft": "8080",
+            }]);
+            stages(&mut app, [Idle, Tool, Idle], now);
+            app.questions.update(&asked, now);
+            assert!(app.questions.on_card().is_some());
+            stages(&mut app, [Idle, Idle, Idle], now);
+            assert_eq!(app.toasts.list.len(), told, "{status}");
+        }
+    }
+
+    /// A question does not keep the need of an own agent from the status bar.
+    #[test]
+    fn a_question_and_a_waiting_agent_are_both_told_where_there_is_room() {
+        let mut app = app();
+        let now = Instant::now();
+        stages(&mut app, [Idle, Idle, Waiting], now);
+        let asked = serde_json::json!([{
+            "request_id": "r1", "from": "elif", "from_device": "elif-pc", "alias": "api",
+            "session_id": sid('a').to_string(), "question": "Which port?", "status": "delivered",
+        }]);
+        app.questions.update(&asked, now);
+        let bar = |cols| rows(&app, (cols, 35)).pop().unwrap();
+        let both = ["1 question waits: Ctrl+B q", "1 needs you: Ctrl+B g"];
+        assert!(both.iter().all(|t| bar(140).contains(t)), "{}", bar(140));
+        assert!(
+            bar(80).contains(both[0]) && !bar(80).contains(both[1]),
+            "{}",
+            bar(80)
+        );
     }
 
     #[test]

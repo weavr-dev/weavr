@@ -340,16 +340,18 @@ fn sessions_started_elsewhere_in_the_folder_have_a_tab() {
         "{}",
         screen()
     );
+    let all = rows(&screen());
     assert!(
-        !screen().contains("baska-klasor"),
-        "only this folder's sessions:\n{}",
+        !all[0].contains("baska-klasor"),
+        "only this folder's sessions have a tab:\n{}",
         screen()
     );
-    // Each terminal has one row, and it says which tab shows it.
-    let column = |row: &&String| row.chars().take(27).any(|c| c == '·');
-    let all = rows(&screen());
-    let listed = all[..29].iter().filter(column).count();
-    assert_eq!(listed, 2, "{}", screen());
+    // Each terminal has one row, those of the other folder below it.
+    let left = |row: &String| row.chars().take(27).collect::<String>();
+    let column = all[..29].iter().map(left);
+    let listed: Vec<String> = column.filter(|row| row.contains('·')).collect();
+    assert_eq!(listed.len(), 3, "{}", screen());
+    assert!(listed[0].contains("baska-klasor"), "{listed:?}");
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }

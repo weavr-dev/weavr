@@ -686,7 +686,7 @@ mod tests {
             "2026-12-22T14:00:00Z",
         );
         let text = screen_text(&app);
-        assert!(text.contains(" ● api "), "a mark, no words: {text}");
+        assert!(text.contains(" api ● "), "a mark, no words: {text}");
         let row = text.lines().find(|l| l.contains("ön-yüz")).unwrap();
         assert!(row.contains("● 1"), "the workspace too: {row}");
         app.on_keys(b"\x02m", WHOLE);

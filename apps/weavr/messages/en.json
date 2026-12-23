@@ -828,5 +828,6 @@
   "tui.updates.about_look": "Asks weavr.dev now, and installs nothing yet.",
   "tui.updates.about_available": "Gets it from weavr.dev and puts it in place. No terminal ends for it.",
   "tui.updates.about_ready": "It is installed. Leave and open weavr again: it asks before the restart, which ends the running terminals.",
-  "tui.updates.status": "A new version is ready"
+  "tui.updates.status": "A new version is ready",
+  "tui.signs": "Signs: ! needs you, ✓ finished, … working, · nothing new, ● a teammate can reach it."
 }

@@ -69,6 +69,8 @@ pub struct Question {
     pub id: String,
     pub from: String,
     pub device: String,
+    /// The terminal it is for, by its id and its alias.
+    pub session: String,
     pub alias: String,
     pub text: String,
     pub state: State,
@@ -114,6 +116,8 @@ pub struct Questions {
     pub reading: Option<String>,
     /// What the card shows, and since when.
     on_card: Option<((String, std::mem::Discriminant<State>), Instant)>,
+    /// A window is open; the card waits until it is closed.
+    covered: bool,
     /// Since when an answer is shown as sent.
     sent: HashMap<String, Instant>,
     /// The first list is how things already were.
@@ -147,6 +151,7 @@ fn parse(value: &Value) -> Option<Question> {
         id: text("request_id"),
         from: printable(&text("from")),
         device: printable(&text("from_device")),
+        session: text("session_id"),
         alias: printable(&text("alias")),
         text: text("question"),
         state,
@@ -333,11 +338,21 @@ impl Questions {
         self.deciding.contains(id)
     }
 
+    /// Whether a window is open. The card counts as new when it comes back after one.
+    pub fn cover(&mut self, open: bool, now: Instant) {
+        if self.covered
+            && !open
+            && let Some((_, since)) = &mut self.on_card
+        {
+            *since = now;
+        }
+        self.covered = open;
+    }
+
     /// Whether the card has been there long enough for a click on it to be meant.
     pub fn settled(&self, now: Instant) -> bool {
-        self.on_card
-            .as_ref()
-            .is_some_and(|(_, since)| now.saturating_duration_since(*since) >= SETTLE)
+        let shown = self.on_card.as_ref().filter(|_| !self.covered);
+        shown.is_some_and(|(_, since)| now.saturating_duration_since(*since) >= SETTLE)
     }
 
     /// A decision is on its way.
@@ -377,10 +392,11 @@ impl Questions {
 }
 
 impl App {
-    /// Where the card goes: over the top right of the panes, below their titles.
+    /// Where the card goes: over the top right of the panes, below their titles. An open window
+    /// has the screen for itself.
     pub fn card(&self, area: Rect) -> Option<Card> {
         let q = self.questions.on_card()?;
-        if area.height < LOW {
+        if area.height < LOW || self.overlay.is_some() || self.help {
             return None;
         }
         let texts = &self.texts;
@@ -645,6 +661,24 @@ mod tests {
             AREA,
             at,
         )
+    }
+
+    /// A window has the screen for itself, and the click that closes it never meets [Yes].
+    #[test]
+    fn the_card_steps_aside_for_a_window_and_takes_no_press_right_after() {
+        let (mut app, start) = (app(), Instant::now());
+        let after = |ms| start + Duration::from_millis(ms);
+        give(&mut app, &[question("r1", "delivered")], start);
+        app.on_keys(b"\x02m", AREA);
+        app.tick(after(5000));
+        assert!(app.card(AREA).is_none(), "the menu is open");
+        app.on_keys(b"\x1b", AREA);
+        app.overlay = None;
+        assert!(click(&mut app, CardButton::Yes, after(5001)).is_empty());
+        app.tick(after(5002));
+        assert!(click(&mut app, CardButton::Yes, after(5400)).is_empty());
+        let effects = click(&mut app, CardButton::Yes, after(5600));
+        assert_eq!(effects, decision("r1", Decision::Accept));
     }
 
     /// The card changes with the decision, not with the next list; and a list that was read

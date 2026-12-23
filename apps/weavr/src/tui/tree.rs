@@ -157,7 +157,7 @@ impl Fold {
 
 /// Which rows a column of `room` rows has, and which of them stand at its bottom. Rows give way
 /// in a fixed order, and each group that does says how many it hides: background work, plain
-/// shells, quiet agents of other workspaces, those workspaces, and what teammates share. The
+/// shells of other workspaces and then of this one, quiet agents of other workspaces, those workspaces, and what teammates share. The
 /// open workspace, what waits for its owner and what has the keyboard stay to the last.
 fn arrange(groups: &[Group], shared: usize, room: usize) -> (Vec<Row>, Vec<Row>) {
     let mut shares = Vec::new();
@@ -207,6 +207,7 @@ fn arrange(groups: &[Group], shared: usize, room: usize) -> (Vec<Row>, Vec<Row>)
             }
         }
     };
+    hide(&mut fold, bottom, &|g, n| !g.open && !n.agent && !n.marked);
     hide(&mut fold, bottom, &|g, n| g.open && !n.agent && !n.marked);
     hide(&mut fold, bottom, &|g, n| !g.open && !n.marked);
     // The furthest from the open one first.
@@ -315,7 +316,6 @@ impl App {
                 .iter()
                 .enumerate()
                 .filter(|(_, t)| t.workspace == Some(index))
-                .filter(|(_, t)| index == open || t.agent.is_some())
                 .map(|(place, t)| Node {
                     index: place,
                     work: t.children.len(),
@@ -390,8 +390,8 @@ impl App {
         width(&terminal.name) + if self.is_shared(terminal) { 2 } else { 0 }
     }
 
-    /// `› ! ● api   Claude Code +2  1`: where the keyboard is, its stage, shared or not, its
-    /// name, the tool on a wide column, folded work, and the number of its tab.
+    /// `› ! api ●   Claude Code +2  1`: where the keyboard is, its stage, its name, shared or
+    /// not, the tool on a wide column, folded work, and the number of its tab.
     fn terminal_row(
         &self,
         terminal: &Terminal,
@@ -400,7 +400,7 @@ impl App {
         longest: u16,
     ) -> Line<'static> {
         let here = self.terminal_in_focus() == Some(&terminal.id);
-        let shared = if self.is_shared(terminal) { "● " } else { "" };
+        let shared = if self.is_shared(terminal) { " ●" } else { "" };
         let mut aside = match folded {
             0 => String::new(),
             n => format!(" +{n}"),
@@ -431,8 +431,9 @@ impl App {
             if here { "› " } else { "  " }.into(),
             Span::styled(sign, stage_style(terminal.mark, &self.theme)),
             " ".into(),
+            name.into(),
             Span::styled(shared, self.theme.shared()),
-            format!("{name}{}", blank(gap)).into(),
+            blank(gap).into(),
             Span::styled(tool, self.theme.muted()),
             format!("{}{aside}", blank(rest)).into(),
         ]);
@@ -810,9 +811,15 @@ mod tests {
             _ => None,
         });
         let names: Vec<_> = names.collect();
-        // Shells of other workspaces are only counted there.
-        assert_eq!(names, [("api", Some(0)), ("web", Some(1)), ("old", None)]);
-        assert_eq!(terminals.len(), 5, "the command list has them all");
+        let here = [("api", Some(0)), ("web", Some(1)), ("old", None)];
+        assert_eq!(names, [&here[..], &[("dev", None), ("log", None)]].concat());
+        // Where there is little room, those of the other workspace are only counted there.
+        let rows = app.column_rows(Rect::new(0, 0, WIDE, 11), &terminals);
+        let there = rows.iter().filter(|(_, (t, _))| match t {
+            Target::Terminal(i) => terminals[*i].workspace != Some(app.open_workspace()),
+            _ => false,
+        });
+        assert!(there.count() < 2);
     }
 
     #[test]
