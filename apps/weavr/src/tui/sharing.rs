@@ -40,7 +40,8 @@ pub struct ShareForm {
     asks: bool,
     /// Questions reach the agent without the owner's yes.
     automatic: bool,
-    pub busy: bool,
+    /// What was asked for and is not answered yet, as the notice names it.
+    busy: Option<String>,
     pub error: Option<String>,
 }
 
@@ -63,7 +64,7 @@ impl ShareForm {
             length: 0,
             asks: true,
             automatic: false,
-            busy: false,
+            busy: None,
             error: None,
         }
     }
@@ -162,7 +163,7 @@ impl App {
             return;
         };
         let team = team.to_owned();
-        let Some(form) = self.share.as_ref().filter(|f| !f.busy) else {
+        let Some(form) = self.share.as_ref().filter(|f| f.busy.is_none()) else {
             return;
         };
         let Some(who) = Self::chosen_who(form, &team, &people) else {
@@ -187,7 +188,7 @@ impl App {
             team: Some(team),
         };
         if let Some(form) = &mut self.share {
-            form.busy = true;
+            form.busy = Some(about.clone());
             form.error = None;
         }
         effects.push(Effect::Share {
@@ -196,22 +197,29 @@ impl App {
         });
     }
 
-    /// What came of it: the window closes, or says why not and keeps the choices.
+    /// What came of it: the window closes, or says why not and keeps the choices. A window
+    /// that was opened since then waits for its own reply.
     pub fn shared(&mut self, about: &str, result: Result<(), String>) {
-        let Some(form) = &mut self.share else { return };
-        form.busy = false;
+        let asked = |f: &&mut ShareForm| f.busy.as_deref() == Some(about);
+        let form = self.share.as_mut().filter(asked);
+        let its_own = form.is_some();
+        if let Some(form) = form {
+            form.busy = None;
+            form.error = result.as_ref().err().cloned();
+        }
         match result {
             Ok(()) => {
-                self.share = None;
-                if self.on_share_page() {
-                    self.overlay = None;
+                if its_own {
+                    self.share = None;
+                    if self.on_share_page() {
+                        self.overlay = None;
+                    }
                 }
                 let said = self.texts.fmt("tui.share.done", &[("about", about)]);
                 self.notice = Some(super::app::Notice::Text(said));
             }
             Err(reason) => {
-                form.error = Some(reason.clone());
-                if !self.on_share_page() {
+                if !its_own || !self.on_share_page() {
                     self.notice = Some(super::app::Notice::Text(reason));
                 }
             }
@@ -310,7 +318,7 @@ impl App {
             return window(rows, vec![Said { text, wide: true }]);
         };
         rows.push(button(
-            match form.busy {
+            match form.busy.is_some() {
                 true => "tui.share.busy",
                 false => "tui.share.now",
             },
@@ -556,7 +564,7 @@ mod tests {
         assert!(items.contains(&"With: everyone on Ödeme".to_owned()));
 
         let effects = act(&mut app, Action::ShareNow);
-        let [Effect::Share { request, .. }] = &effects[..] else {
+        let [Effect::Share { request, about }] = &effects[..] else {
             panic!("{effects:?}")
         };
         assert_eq!(
@@ -574,7 +582,7 @@ mod tests {
             act(&mut app, Action::ShareNow).is_empty(),
             "a second click does not share twice"
         );
-        app.shared("x", Err("The server is away.".into()));
+        app.shared(about, Err("The server is away.".into()));
         app.refresh_page();
         let Some(Overlay::Form(form)) = &app.overlay else {
             panic!("no window")
@@ -585,7 +593,12 @@ mod tests {
                 .1
                 .contains(&"With: everyone on Ödeme".to_owned())
         );
-        app.shared("x", Ok(()));
+        assert_eq!(
+            act(&mut app, Action::ShareNow).len(),
+            1,
+            "it can be tried again"
+        );
+        app.shared(about, Ok(()));
         assert!(app.overlay.is_none());
     }
 
@@ -711,6 +724,29 @@ mod tests {
         };
         assert_eq!(*mode, ApprovalMode::Manual);
         assert!(!capabilities.contains(&Capability::Ask));
+    }
+
+    #[test]
+    fn a_late_reply_does_not_reach_the_window_opened_since() {
+        for late in [Ok(()), Err("Refused.".to_owned())] {
+            let mut app = app();
+            act(&mut app, Action::OpenShare(places()));
+            let first = act(&mut app, Action::ShareNow);
+            let [Effect::Share { about, .. }] = &first[..] else {
+                panic!("{first:?}")
+            };
+            app.overlay = None;
+            act(&mut app, Action::OpenShare(places()));
+            act(&mut app, Action::Choose(Choice::Who(Some("can".into()))));
+            assert_eq!(act(&mut app, Action::ShareNow).len(), 1);
+
+            app.shared(about, late);
+            let form = app.share.as_ref().expect("its own reply is still to come");
+            assert_eq!(form.error, None);
+            assert!(matches!(&app.overlay, Some(Overlay::Form(_))));
+            assert!(app.notice.is_some(), "what came of the first is said");
+            assert!(act(&mut app, Action::ShareNow).is_empty(), "once is enough");
+        }
     }
 
     #[test]
