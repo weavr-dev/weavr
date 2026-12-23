@@ -9,8 +9,8 @@ use tokio::sync::broadcast;
 
 use crate::workspace_key;
 use crate::{
-    Alias, Clock, CommandSpec, Description, IdError, IdSource, Layout, ProcessStatus, PtyError,
-    PtyProcess, SessionId, SessionInfo, SessionState, Store, StoreError, TermSize,
+    Alias, Clock, CommandSpec, Description, IdError, IdSource, LastScreen, Layout, ProcessStatus,
+    PtyError, PtyProcess, SessionId, SessionInfo, SessionState, Store, StoreError, TermSize,
 };
 
 /// `session.started` and `session.ended` (spec §1.3).
@@ -60,7 +60,14 @@ struct Entry {
     spec: CommandSpec,
     /// Released when the process ends: its pseudo terminal and screen are no longer needed.
     process: Option<Arc<PtyProcess>>,
+    /// Its owner ends it, so nothing of it is kept.
+    closing: bool,
+    /// Only here, never on the disk: a terminal's output may hold private things.
+    last: Option<Arc<LastScreen>>,
 }
+
+/// So many ended sessions keep their last screen.
+const LAST_SCREENS: usize = 32;
 
 const EVENT_CHANNEL: usize = 256;
 const TERMINATE_WAIT: Duration = Duration::from_secs(5);
@@ -81,6 +88,7 @@ fn command_text(spec: &CommandSpec) -> String {
 impl Inner {
     /// Records the end of a session once; later calls for the same session do nothing.
     fn record_exit(&self, id: &SessionId, code: Option<i32>) {
+        let last = self.last_screen(id);
         let mut sessions = lock(&self.sessions);
         let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) else {
             return;
@@ -88,11 +96,18 @@ impl Inner {
         if entry.info.state != SessionState::Running {
             return;
         }
+        entry.last = last.filter(|_| !entry.closing).map(Arc::new);
         let now = self.clock.now_ms();
         entry.info.state = SessionState::Exited;
         entry.info.exit_code = code;
         entry.info.ended_at_ms = Some(now);
         entry.process = None;
+        let kept = sessions.iter_mut().rev().filter(|e| e.last.is_some());
+        let mut kept: Vec<&mut Entry> = kept.collect();
+        kept.sort_by_key(|e| std::cmp::Reverse(e.info.ended_at_ms));
+        for older in kept.into_iter().skip(LAST_SCREENS) {
+            older.last = None;
+        }
         // The in-memory record is the truth for this instance; a failed write only means a
         // later instance may report the session as lost instead of exited.
         let _ = self.store.mark_exited(id, code, now);
@@ -100,6 +115,18 @@ impl Inner {
             id: id.clone(),
             code,
         });
+    }
+}
+
+impl Inner {
+    /// Made without holding up the other sessions.
+    fn last_screen(&self, id: &SessionId) -> Option<LastScreen> {
+        let process = {
+            let sessions = lock(&self.sessions);
+            let entry = sessions.iter().find(|e| &e.info.id == id)?;
+            entry.process.clone().filter(|_| !entry.closing)
+        };
+        process?.last_screen()
     }
 }
 
@@ -175,6 +202,8 @@ impl SessionRegistry {
             info: info.clone(),
             spec,
             process: Some(Arc::clone(&process)),
+            closing: false,
+            last: None,
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
 
@@ -237,17 +266,52 @@ impl SessionRegistry {
         Ok(entry.info.clone())
     }
 
-    /// Stops the process and waits up to five seconds for it to end.
+    /// Stops the process and waits up to five seconds for it to end. Its last screen is not
+    /// kept: who ends it has seen it.
     pub fn terminate(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
         let process = self.process(id).ok_or(SessionError::NotFound)?;
-        process.kill()?;
+        self.set_closing(id, true);
+        if let Err(e) = process.kill() {
+            self.set_closing(id, false);
+            return Err(e.into());
+        }
         match process.wait_exit(TERMINATE_WAIT) {
             Some(ProcessStatus::Exited { code }) => {
                 self.inner.record_exit(id, code);
                 self.find(id).ok_or(SessionError::NotFound)
             }
-            _ => Err(SessionError::StillRunning),
+            _ => {
+                self.set_closing(id, false);
+                Err(SessionError::StillRunning)
+            }
         }
+    }
+
+    fn set_closing(&self, id: &SessionId, closing: bool) {
+        let mut sessions = lock(&self.inner.sessions);
+        if let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) {
+            entry.closing = closing;
+        }
+    }
+
+    /// The session that `query` names among those that ended and whose last screen is kept: by
+    /// its id, or the last one with that alias.
+    pub fn ended(&self, query: &str) -> Option<(SessionInfo, Arc<LastScreen>)> {
+        let sessions = lock(&self.inner.sessions);
+        let kept = || sessions.iter().filter(|e| e.last.is_some());
+        let named = || kept().filter(|e| e.info.alias.as_str() == query);
+        let found = kept().find(|e| e.info.id.as_str() == query);
+        let found = found.or_else(|| named().max_by_key(|e| e.info.ended_at_ms))?;
+        Some((found.info.clone(), Arc::clone(found.last.as_ref()?)))
+    }
+
+    /// Running sessions; with `ended` also those whose last screen is kept.
+    pub fn shown(&self, ended: bool) -> Vec<SessionInfo> {
+        let sessions = lock(&self.inner.sessions);
+        let shown =
+            |e: &&Entry| e.info.state == SessionState::Running || (ended && e.last.is_some());
+        let shown = sessions.iter().filter(shown);
+        shown.map(|e| e.info.clone()).collect()
     }
 
     pub fn process(&self, id: &SessionId) -> Option<Arc<PtyProcess>> {
@@ -280,23 +344,20 @@ impl SessionRegistry {
 
     /// Opens the workspace of `path` (`Workspaces.open`): the stored layout with panes of
     /// sessions that no longer run emptied (D-5), or a new layout: with the default shell in
-    /// the size of `shell`, or empty.
+    /// the size of `shell`, or empty. With `ended`, panes also keep sessions whose last screen
+    /// is there.
     pub fn open_workspace(
         &self,
         path: &Path,
         shell: Option<TermSize>,
+        ended: bool,
     ) -> Result<(PathBuf, Layout), SessionError> {
         let _alone = lock(&self.inner.layouts);
         let key = workspace_key(path);
         let store = &self.inner.store;
         if let Some((stored_path, mut layout)) = store.load_layout(&key)? {
-            let running: Vec<SessionId> = self
-                .list()
-                .into_iter()
-                .filter(|s| s.state == SessionState::Running)
-                .map(|s| s.id)
-                .collect();
-            layout.clear_sessions_not_in(&running);
+            let shown = self.shown(ended).into_iter().map(|s| s.id);
+            layout.clear_sessions_not_in(&shown.collect::<Vec<_>>());
             store.save_layout(&key, &stored_path, &layout, self.inner.clock.now_ms())?;
             return Ok((stored_path, layout));
         }
@@ -365,6 +426,11 @@ impl SessionRegistry {
             .count();
         if running == 0 {
             self.inner.store.delete_workspace(&key)?;
+            for entry in lock(&self.inner.sessions).iter_mut() {
+                if workspace_key(&entry.info.workspace) == key {
+                    entry.last = None;
+                }
+            }
         }
         Ok(running)
     }

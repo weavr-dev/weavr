@@ -9,7 +9,9 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
-use weavr_session::{Change, IdSource, Owner, ProcessStatus, PtyProcess, RandomIds, TermSize};
+use weavr_session::{
+    Change, IdSource, LastScreen, Owner, ProcessStatus, PtyProcess, RandomIds, TermSize,
+};
 
 use crate::paths::StatePaths;
 use crate::platform::ClientProcess;
@@ -74,6 +76,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// The session a view asks to attach to, or the reply that refuses it.
     fn attach_target(&self, target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response>;
+    /// What a session that ended last showed, if that is kept.
+    fn ended_target(&self, _target: &str) -> Option<(SessionView, Arc<LastScreen>)> {
+        None
+    }
 }
 
 /// A bound endpoint whose `daemon.json` is written.
@@ -248,7 +254,21 @@ async fn handle_connection<S>(
             }
             Ok(Request::Attach { target, cols, rows }) => {
                 let lookup = Arc::clone(&handler);
-                match run_blocking(move || lookup.attach_target(&target)).await {
+                let found = run_blocking(move || {
+                    let found = lookup.attach_target(&target);
+                    let missing = matches!(found, Err(Response::NotFound));
+                    let ended = missing.then(|| lookup.ended_target(&target)).flatten();
+                    (found, ended)
+                });
+                let found = match found.await {
+                    Some((_, Some((session, last)))) => {
+                        let _ = send_ended(&mut stream, session, &last).await;
+                        return;
+                    }
+                    Some((found, None)) => Some(found),
+                    None => None,
+                };
+                match found {
                     Some(Ok((session, process))) => {
                         let seat = handler.sizes().local(&session.id, &process);
                         stream_session(stream, session, process, seat, cols, rows).await;
@@ -310,6 +330,25 @@ fn resized(change: &Change) -> Response {
         rows: change.size.rows,
         by_browser: by_browser(change),
     }
+}
+
+/// All there is to say about a session that ended: its last screen, for the size it had.
+async fn send_ended<W: AsyncWrite + Unpin>(
+    w: &mut W,
+    session: SessionView,
+    last: &LastScreen,
+) -> io::Result<()> {
+    let exit_code = session.exit_code;
+    let session = Box::new(session);
+    send_control(w, &Response::Session { session }).await?;
+    let size = Response::Resized {
+        cols: last.size.cols,
+        rows: last.size.rows,
+        by_browser: false,
+    };
+    send_control(w, &size).await?;
+    frame::write_frame(w, frame::FrameKind::Snapshot, &last.bytes).await?;
+    send_control(w, &Response::Ended { exit_code }).await
 }
 
 /// Streams one session to an attached view until it detaches or the process ends (K-10).

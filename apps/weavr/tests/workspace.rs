@@ -36,6 +36,7 @@ async fn open(conn: &mut Connection, path: &std::path::Path) -> (Layout, Vec<Str
             cols: 80,
             rows: 24,
             empty: false,
+            ended: false,
         })
         .await
         .unwrap()
@@ -139,6 +140,7 @@ fn a_new_folder_can_be_opened_without_a_shell() {
             cols: 80,
             rows: 24,
             empty,
+            ended: false,
         };
         // Once it is stored, the choice of the first time does not come up again.
         for empty in [true, false] {
@@ -225,6 +227,7 @@ async fn open_empty(conn: &mut Connection, path: &std::path::Path) -> (Layout, u
         cols: 80,
         rows: 24,
         empty: true,
+        ended: false,
     };
     match conn.call(open).await.unwrap() {
         Response::Workspace {
@@ -232,6 +235,47 @@ async fn open_empty(conn: &mut Connection, path: &std::path::Path) -> (Layout, u
         } => (*layout, revision),
         other => panic!("{other:?}"),
     }
+}
+
+/// A surface that shows ended terminals asks for them; for the others their panes are empty.
+#[test]
+fn ended_sessions_stay_in_their_panes_when_asked_for() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    runtime().block_on(async {
+        let mut conn = connect(&home).await;
+        let open = |ended| Request::OpenWorkspace {
+            path: work.clone(),
+            cols: 80,
+            rows: 24,
+            empty: false,
+            ended,
+        };
+        let opened = |reply| match reply {
+            Response::Workspace {
+                layout, sessions, ..
+            } => (pane_sessions(&layout), sessions),
+            other => panic!("{other:?}"),
+        };
+        let (panes, sessions) = opened(conn.call(open(true)).await.unwrap());
+        let id = sessions[0].id.clone();
+        assert_eq!(panes, [Some(id.clone())]);
+        let mut attached = connect(&home).await.attach(&id, 80, 24).await.unwrap();
+        attached.send_input(b"exit 3\r").await.unwrap();
+        assert!(wait_until(Duration::from_secs(15), || {
+            home.sessions_json()[0]["state"] == "exited"
+        }));
+
+        let (panes, sessions) = opened(conn.call(open(true)).await.unwrap());
+        assert_eq!(panes, [Some(id)]);
+        assert_eq!(sessions[0].state, weavr_session::SessionState::Exited);
+        assert_eq!(sessions[0].exit_code, Some(3));
+
+        let (panes, sessions) = opened(conn.call(open(false)).await.unwrap());
+        assert_eq!(panes, [None]);
+        assert!(sessions.is_empty());
+    });
 }
 
 #[test]

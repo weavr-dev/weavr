@@ -1,5 +1,6 @@
 //! Attaching a view to a running session (`weavr session attach`, K-10).
 
+mod ended;
 pub mod prefix;
 pub mod terminal;
 
@@ -12,6 +13,7 @@ use crate::commands::{EXIT_USAGE, Outcome, failure, interactive, resolve_target,
 use crate::ipc::{AttachEvent, AttachReader, AttachWriter, Connection};
 use crate::messages::Messages;
 use prefix::{PrefixAction, PrefixFilter};
+use weavr_types::SessionState;
 
 /// How often the view checks whether the terminal changed size (K-11).
 const SIZE_POLL: Duration = Duration::from_millis(250);
@@ -28,13 +30,22 @@ pub(crate) async fn run(mut conn: Connection, m: &Messages, target: &str) -> Out
     if !interactive() || !std::io::stdout().is_terminal() {
         return Err(failure(EXIT_USAGE, m.get("error.attach_needs_terminal")));
     }
-    let session = resolve_target(&mut conn, m, target).await?;
     let (cols, rows) = terminal::size();
-    let attached = conn
-        .attach(&session.id, cols, rows)
-        .await
-        .map_err(|e| unexpected(m, e))?;
+    let attached = match resolve_target(&mut conn, m, target).await {
+        Ok(session) => conn
+            .attach(&session.id, cols, rows)
+            .await
+            .map_err(|e| unexpected(m, e))?,
+        // No running session; one that ended is known only when attaching.
+        Err(missing) => match conn.attach(target, cols, rows).await {
+            Ok(attached) => attached,
+            Err(_) => return Err(missing),
+        },
+    };
     let (session, reader, writer) = attached.into_split();
+    if session.state != SessionState::Running {
+        return ended::print(reader, m, &session).await;
+    }
     let end = {
         let _raw = terminal::RawTerminal::enter().map_err(|e| unexpected(m, e))?;
         pump(reader, writer, (cols, rows)).await
@@ -42,13 +53,7 @@ pub(crate) async fn run(mut conn: Connection, m: &Messages, target: &str) -> Out
     let alias = session.alias.as_str();
     match end {
         End::Detached => println!("{}", m.fmt("session.detached", &[("alias", alias)])),
-        End::Ended(code) => {
-            let code = code.map_or_else(|| "?".to_owned(), |c| c.to_string());
-            println!(
-                "{}",
-                m.fmt("session.ended", &[("alias", alias), ("code", &code)])
-            );
-        }
+        End::Ended(code) => println!("{}", ended::line(m, alias, code)),
         End::ConnectionLost => {
             eprintln!("{}", m.fmt("session.connection_lost", &[("alias", alias)]))
         }

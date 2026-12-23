@@ -310,17 +310,14 @@ impl SeenAgent {
 
 impl DaemonHandler {
     /// Running sessions shown in `layout`'s panes.
-    fn sessions_in(&self, layout: &Layout) -> Vec<SessionView> {
+    fn sessions_in(&self, layout: &Layout, ended: bool) -> Vec<SessionView> {
         let mut ids = Vec::new();
         for tab in &layout.tabs {
             collect_sessions(&tab.root, &mut ids);
         }
-        self.registry
-            .list()
-            .iter()
-            .filter(|s| s.state == SessionState::Running && ids.contains(&s.id))
-            .map(|s| view_with_program(&self.registry, s))
-            .collect()
+        let shown = self.registry.shown(ended);
+        let here = shown.iter().filter(|s| ids.contains(&s.id));
+        here.map(|s| view_with_program(&self.registry, s)).collect()
     }
 
     /// How many sessions run in a workspace: also those that none of its panes shows.
@@ -812,6 +809,11 @@ impl Handler for DaemonHandler {
         Ok((view_with_program(&self.registry, &info), process))
     }
 
+    fn ended_target(&self, target: &str) -> Option<(SessionView, Arc<weavr_session::LastScreen>)> {
+        let (info, last) = self.registry.ended(target)?;
+        Some((view_with_program(&self.registry, &info), last))
+    }
+
     fn handle(&self, request: Request) -> Response {
         // Only answered through `handle_from`, which checks the caller first.
         if person::only(&request) {
@@ -924,11 +926,12 @@ impl Handler for DaemonHandler {
                 cols,
                 rows,
                 empty,
+                ended,
             } => {
                 let shell = (!empty).then_some(TermSize { cols, rows });
-                match self.registry.open_workspace(&path, shell) {
+                match self.registry.open_workspace(&path, shell, ended) {
                     Ok((path, layout)) => {
-                        let sessions = self.sessions_in(&layout);
+                        let sessions = self.sessions_in(&layout, ended);
                         Response::Workspace {
                             path,
                             revision: weavr_session::revision(&layout),

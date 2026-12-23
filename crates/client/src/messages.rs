@@ -22,7 +22,10 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 2: [`Request::Stages`], [`Request::Questions`]; what a [`SessionView`] was started with;
 /// `empty` in [`Request::OpenWorkspace`]; revisions of layouts.
-pub const CONTRACT: u32 = 2;
+///
+/// 3: last screens: [`Request::Attach`] to a session that ended, `ended` in
+/// [`Request::OpenWorkspace`].
+pub const CONTRACT: u32 = 3;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +81,9 @@ pub enum Request {
         target: String,
         description: String,
     },
-    /// Turns the connection into a view of one session (PR-3).
+    /// Turns the connection into a view of one session (PR-3). A running one comes first, then
+    /// the last one that ended by itself and whose last screen is still there: its stream is the
+    /// size it was drawn for, that screen, and [`Response::Ended`].
     Attach {
         target: String,
         cols: u16,
@@ -98,6 +103,11 @@ pub enum Request {
         /// A folder that is not stored yet begins without a shell.
         #[serde(default)]
         empty: bool,
+        /// Panes also keep sessions that ended by themselves and whose last screen is still
+        /// there; `sessions` has them too, and [`Request::Attach`] shows it. Otherwise such
+        /// panes are emptied, here and in the stored layout.
+        #[serde(default)]
+        ended: bool,
     },
     ListWorkspaces,
     /// Names a stored workspace; an empty title returns it to its folder's name.

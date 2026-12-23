@@ -3,12 +3,33 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/screen.rs"]
+mod screen;
 mod support;
 
 use std::time::Duration;
 
 use support::*;
 use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
+
+#[test]
+fn cli_attach_prints_what_an_ended_session_said_last() {
+    let home = TestHome::new();
+    let run = ["session", "start", "--name", "derleme", "--"];
+    let program = ["cmd.exe", "/d", "/c", "echo son-soz& exit 7"];
+    ok(&home, &[&run[..], &program].concat());
+    assert!(wait_until(Duration::from_secs(15), || {
+        home.sessions_json()[0]["state"] == "exited"
+    }));
+    let attach = ["session", "attach", "derleme"];
+    let view = screen::run_in_terminal(&home, home.path(), &attach, &[]);
+    assert!(wait_until(Duration::from_secs(20), || view
+        .screen_text()
+        .contains("derleme ended (exit code 7).")));
+    let shown = view.screen_text();
+    let place = |text: &str| shown.find(text).unwrap_or_else(|| panic!("{shown}"));
+    assert!(place("son-soz") < place("derleme ended"), "{shown}");
+}
 
 #[test]
 fn cli_attach_in_a_real_terminal_types_and_detaches() {

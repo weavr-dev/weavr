@@ -82,6 +82,22 @@ pub fn snapshot<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8>
     out
 }
 
+/// Bytes that are kept of a session that ended.
+pub const LAST_BYTES: usize = 128 * 1024;
+
+/// What is kept of a session that ended: a snapshot with as much history as fits. A screen that
+/// is too large by itself is kept as plain text; `None` if even that is.
+pub fn last<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Option<Vec<u8>> {
+    let screen = parser.screen().contents_formatted().into_bytes();
+    let Some(left) = LAST_BYTES.checked_sub(screen.len()) else {
+        let plain = parser.screen().contents().replace('\n', "\r\n");
+        return (plain.len() <= LAST_BYTES).then(|| plain.into_bytes());
+    };
+    let mut out = history(parser, SNAPSHOT_HISTORY_LINES, left);
+    out.extend_from_slice(&screen);
+    Some(out)
+}
+
 /// What a browser's view of the session starts with (`remote-1` §3.8), for an empty terminal:
 /// the recent history, the alternate screen if a program uses it, the screen, the input modes.
 ///
@@ -178,6 +194,29 @@ mod tests {
         }
         view.screen_mut().set_scrollback(0);
         (lines, screen, view)
+    }
+
+    #[test]
+    fn a_last_screen_is_bounded() {
+        let mut short = session_with_lines(30);
+        let screen = short.screen().contents();
+        let (history, shown, _) = replay(&last(&mut short).unwrap());
+        assert_eq!(shown, screen);
+        assert!(history.iter().any(|line| line.trim_end() == "satir 25"));
+
+        let mut long = session_with_lines(9_000);
+        assert!(last(&mut long).unwrap().len() <= LAST_BYTES);
+
+        // Every cell in a colour of its own: more than is kept, so the colours go.
+        let side = |n| std::num::NonZeroU16::new(n).unwrap();
+        let mut full = vt100::Parser::new(side(200), side(400), 0);
+        for n in 0..80_000_u32 {
+            let (r, g) = (n % 251, n % 241);
+            full.process(format!("\x1b[38;2;{r};{g};7mx").as_bytes());
+        }
+        let plain = last(&mut full).unwrap();
+        assert!(plain.len() <= LAST_BYTES);
+        assert!(plain.starts_with(b"xxx"));
     }
 
     #[test]

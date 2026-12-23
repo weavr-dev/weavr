@@ -231,13 +231,39 @@ fn leaf_sessions(layout: &weavr_session::Layout) -> Vec<Option<weavr_session::Se
     out
 }
 
+/// So many are kept, the newest; and none of a workspace that was taken off the list.
+#[test]
+fn last_screens_are_few_and_go_with_their_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let mut ids = Vec::new();
+    for _ in 0..34 {
+        let run = cmd_run(&["exit", "0"]);
+        let info = reg.start(None, run, size80x24()).unwrap();
+        let ended = || reg.find(&info.id).unwrap().state == SessionState::Exited;
+        assert!(wait_until(secs(10), ended));
+        ids.push((info.id, info.workspace));
+    }
+    let kept = |reg: &SessionRegistry| {
+        let kept = ids
+            .iter()
+            .filter(|(id, _)| reg.ended(id.as_str()).is_some());
+        kept.count()
+    };
+    assert_eq!(kept(&reg), 32);
+    assert!(reg.ended(ids[1].0.as_str()).is_none());
+    assert!(reg.ended(ids[33].0.as_str()).is_some());
+    assert_eq!(reg.forget_workspace(&ids[0].1).unwrap(), 0);
+    assert_eq!(kept(&reg), 0);
+}
+
 #[test]
 fn opening_a_new_folder_starts_a_shell_and_stores_the_layout() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("ön-yüz");
     std::fs::create_dir_all(&work).unwrap();
     let reg = registry(&dir, "i");
-    let (path, layout) = reg.open_workspace(&work, Some(size80x24())).unwrap();
+    let (path, layout) = reg.open_workspace(&work, Some(size80x24()), false).unwrap();
     assert_eq!(path, work);
     let sessions = leaf_sessions(&layout);
     assert_eq!(sessions.len(), 1);
@@ -255,9 +281,13 @@ fn opening_a_new_folder_starts_a_shell_and_stores_the_layout() {
 fn reopening_returns_the_stored_layout_without_new_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let reg = registry(&dir, "i");
-    let (_, first) = reg.open_workspace(dir.path(), Some(size80x24())).unwrap();
+    let (_, first) = reg
+        .open_workspace(dir.path(), Some(size80x24()), false)
+        .unwrap();
     let upper = std::path::PathBuf::from(dir.path().to_string_lossy().to_uppercase());
-    let (_, second) = reg.open_workspace(&upper, Some(size80x24())).unwrap();
+    let (_, second) = reg
+        .open_workspace(&upper, Some(size80x24()), false)
+        .unwrap();
     assert_eq!(first, second);
     assert_eq!(reg.list().len(), 1);
     reg.terminate(&reg.list()[0].id).unwrap();
@@ -268,7 +298,7 @@ fn ac8_restart_keeps_layout_and_empties_panes() {
     let dir = tempfile::tempdir().unwrap();
     let before = registry(&dir, "before");
     let (path, mut layout) = before
-        .open_workspace(dir.path(), Some(size80x24()))
+        .open_workspace(dir.path(), Some(size80x24()), false)
         .unwrap();
     let focus = layout.active().unwrap().focus;
     let second = layout
@@ -286,7 +316,9 @@ fn ac8_restart_keeps_layout_and_empties_panes() {
 
     let after = registry(&dir, "after");
     assert_eq!(after.mark_lost_from_previous_instances().unwrap().len(), 2);
-    let (_, restored) = after.open_workspace(dir.path(), Some(size80x24())).unwrap();
+    let (_, restored) = after
+        .open_workspace(dir.path(), Some(size80x24()), false)
+        .unwrap();
     assert_eq!(restored.tabs.len(), 1);
     assert_eq!(leaf_sessions(&restored), vec![None, None]);
     assert!(

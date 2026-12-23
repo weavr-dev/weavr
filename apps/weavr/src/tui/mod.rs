@@ -92,6 +92,7 @@ pub(crate) async fn run(
             cols,
             rows,
             empty: false,
+            ended: false,
         })
         .await
         .map_err(|e| unexpected(m, e))?;
@@ -936,6 +937,7 @@ impl Service<'_> {
             cols,
             rows,
             empty: false,
+            ended: false,
         };
         let Some(Response::Workspace {
             path,

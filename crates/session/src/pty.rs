@@ -107,6 +107,13 @@ fn pty_size(size: TermSize) -> PtySize {
     }
 }
 
+/// What a session that ended last showed: escape sequences for an empty terminal of `size`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastScreen {
+    pub size: TermSize,
+    pub bytes: Vec<u8>,
+}
+
 impl PtyProcess {
     pub fn spawn(spec: &CommandSpec, size: TermSize) -> Result<PtyProcess, PtyError> {
         PtyProcess::spawn_marked(spec, size, |_| true)
@@ -323,6 +330,13 @@ impl PtyProcess {
     /// redraw the current screen.
     pub fn snapshot(&self) -> Vec<u8> {
         crate::snapshot::snapshot(&mut lock(&self.inner.parser))
+    }
+
+    /// What is kept of it once it ended, if that is not too much.
+    pub fn last_screen(&self) -> Option<LastScreen> {
+        let size = self.size();
+        let bytes = crate::snapshot::last(&mut lock(&self.inner.parser))?;
+        Some(LastScreen { size, bytes })
     }
 
     /// The current screen and live output from exactly that point on: nothing in between is

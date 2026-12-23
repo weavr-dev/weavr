@@ -184,6 +184,67 @@ fn attached_client_learns_when_the_process_exits() {
     });
 }
 
+/// Nobody looked when it ended: what it said last is still there, with its exit code.
+#[test]
+fn a_session_that_ended_shows_its_last_screen() {
+    let home = TestHome::new();
+    home.start_shell("derleme", None);
+    let id = home.sessions_json()[0]["id"].as_str().unwrap().to_owned();
+    runtime().block_on(async {
+        let mut attached = attach(&home, "derleme", 90, 20).await;
+        attached
+            .send_input(b"echo son-soz& exit 7\r")
+            .await
+            .unwrap();
+        // It arrived, and then nobody looks any more.
+        read_until(&mut attached, 10, |t| t.contains("exit 7")).await;
+        drop(attached);
+        assert!(wait_until(Duration::from_secs(15), || {
+            home.sessions_json()[0]["state"] == "exited"
+        }));
+        for target in ["derleme", id.as_str()] {
+            let attached = attach(&home, target, 80, 24).await;
+            let (session, mut events, _writer) = attached.into_split();
+            assert_eq!((session.id.as_str(), session.exit_code), (&*id, Some(7)));
+            // It is drawn for the size it had.
+            let size = events.next_event().await.unwrap();
+            let AttachEvent::Resized { cols, rows, .. } = size else {
+                panic!("{size:?}")
+            };
+            assert_eq!((cols, rows), (90, 20));
+            let screen = events.next_event().await.unwrap();
+            let AttachEvent::Snapshot(bytes) = screen else {
+                panic!("{screen:?}")
+            };
+            assert!(text(&bytes).contains("son-soz"), "{}", text(&bytes));
+            let end = events.next_event().await.unwrap();
+            assert!(matches!(end, AttachEvent::Ended { exit_code: Some(7) }));
+        }
+    });
+    // A running one with the same name comes first.
+    home.start_shell("derleme", None);
+    runtime().block_on(async {
+        let (session, ..) = attach(&home, "derleme", 80, 24).await.into_split();
+        assert_ne!(session.id, id);
+    });
+}
+
+/// Who closes a terminal has seen the last of it.
+#[test]
+fn a_session_its_owner_closed_leaves_no_screen() {
+    let home = TestHome::new();
+    home.start_shell("kapanan", None);
+    ok(&home, &["session", "terminate", "kapanan", "--yes"]);
+    runtime().block_on(async {
+        let result = connect(&home).await.attach("kapanan", 80, 24).await;
+        assert!(
+            matches!(result, Err(AttachError::Refused(Response::NotFound))),
+            "{:?}",
+            result.err()
+        );
+    });
+}
+
 #[test]
 fn attach_to_unknown_target_is_refused() {
     let home = TestHome::new();
