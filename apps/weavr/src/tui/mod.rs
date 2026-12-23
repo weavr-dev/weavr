@@ -20,6 +20,7 @@ pub mod links;
 pub(crate) mod marker;
 pub mod names;
 pub mod overlay;
+mod page;
 pub mod palette;
 pub mod pane_widget;
 pub mod panels;
@@ -42,11 +43,12 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
+use ratatui::{Terminal, TerminalOptions, Viewport};
 use serde_json::Value;
 use tokio::sync::mpsc;
+use tokio::time::MissedTickBehavior;
 use weavr_types::{Layout, PaneId, PaneNode, SessionId, SessionState};
 
 use crate::account;
@@ -68,6 +70,7 @@ use crate::settings::Settings;
 use crate::team::{Change, Overview, TeamShare};
 use app::{App, Effect, Workspace};
 use launch::What;
+use page::Page;
 use panels::{Login, TeamState};
 use questions::Decision;
 use shares::Shares;
@@ -77,6 +80,8 @@ use watching::watch_agents;
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
+/// While keys or output wait, they are taken in first; a frame is put off at most this long.
+const DRAW_WITHIN: Duration = Duration::from_millis(33);
 /// Mouse reports for presses, releases and drags, in the SGR encoding (session-3 F-1).
 const MOUSE_ON: &[u8] = b"\x1b[?1002h\x1b[?1006h";
 const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1002l";
@@ -256,11 +261,11 @@ fn count_panes(node: &PaneNode) -> usize {
     }
 }
 
-fn whole(terminal: &Terminal<CrosstermBackend<std::io::Stdout>>) -> Rect {
-    terminal
-        .size()
-        .map(|s| Rect::new(0, 0, s.width, s.height))
-        .unwrap_or_default()
+/// The whole terminal. Asked with every `TICK` only: on Windows each question is several round
+/// trips to the console.
+fn whole() -> Rect {
+    let (cols, rows) = terminal::size();
+    Rect::new(0, 0, cols, rows)
 }
 
 async fn event_loop(
@@ -269,7 +274,12 @@ async fn event_loop(
     mut events: mpsc::Receiver<(SessionId, Option<AttachEvent>)>,
     mut reports: mpsc::UnboundedReceiver<Report>,
 ) -> std::io::Result<()> {
-    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
+    let mut page = Page::new(std::io::stdout());
+    let mut area = whole();
+    let options = TerminalOptions {
+        viewport: Viewport::Fixed(area),
+    };
+    let mut terminal = Terminal::with_options(CrosstermBackend::new(page.pen()), options)?;
     terminal.clear()?;
     // Input is timed when it is read, so clicks keep their spacing even if handling lags.
     let (keys_tx, mut keys) = mpsc::channel::<(std::time::Instant, Vec<u8>)>(256);
@@ -285,9 +295,12 @@ async fn event_loop(
     });
     let mut tick = tokio::time::interval(TICK);
     let mut refresh = tokio::time::interval(BACKGROUND_REFRESH);
+    // What was missed while the computer was busy is not made up for.
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
     refresh.tick().await;
+    let mut drawn: Option<std::time::Instant> = None;
     loop {
-        let area = whole(&terminal);
         let mut fitted = app.arrive();
         fitted.extend(app.fit_sessions(area));
         if service.apply(app, fitted).await? {
@@ -295,7 +308,12 @@ async fn event_loop(
         }
         app.tick(std::time::Instant::now());
         service.look_into(app);
-        terminal.draw(|frame| view::render(app, frame))?;
+        let waiting = !keys.is_empty() || !events.is_empty();
+        if !waiting || drawn.is_none_or(|at| at.elapsed() >= DRAW_WITHIN) {
+            terminal.draw(|frame| view::render(app, frame))?;
+            page.send()?;
+            drawn = Some(std::time::Instant::now());
+        }
         let effects = tokio::select! {
             event = events.recv() => {
                 match event {
@@ -325,7 +343,14 @@ async fn event_loop(
                 service.refresh(app).await;
                 Vec::new()
             }
-            _ = tick.tick() => Vec::new(),
+            _ = tick.tick() => {
+                let now = whole();
+                if now != area {
+                    area = now;
+                    terminal.resize(area)?;
+                }
+                Vec::new()
+            }
         };
         if service.apply(app, effects).await? {
             return Ok(());

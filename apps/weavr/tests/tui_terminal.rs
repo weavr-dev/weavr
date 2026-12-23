@@ -21,6 +21,13 @@ fn open_in_terminal(home: &TestHome, work: &Path) -> Terminal {
     run_in_terminal(home, home.path(), &["workspace", "open", &work], &[])
 }
 
+/// Leaves the interface; its sessions go on.
+fn leave(view: &Terminal) {
+    view.write_input(b"\x02d").unwrap();
+    let left = view.wait_exit(Duration::from_secs(10)).is_some();
+    assert!(left, "it is still open:\n{}", view.screen_text());
+}
+
 #[test]
 fn tui_in_a_real_terminal_types_splits_detaches_and_reopens() {
     let home = TestHome::new();
@@ -73,8 +80,7 @@ fn tui_in_a_real_terminal_types_splits_detaches_and_reopens() {
         2,
         "reopening must not start new sessions"
     );
-    again.write_input(b"\x02d").unwrap();
-    assert!(again.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&again);
 }
 
 #[test]
@@ -298,8 +304,7 @@ fn a_closed_pane_can_be_brought_back_from_the_sidebar() {
         screen()
     );
     assert_eq!(home.sessions_json().len(), 2, "no new session was started");
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 }
 
 #[test]
@@ -347,8 +352,7 @@ fn sessions_started_elsewhere_in_the_folder_have_a_tab() {
     let listed: Vec<String> = column.filter(|row| row.contains('·')).collect();
     assert_eq!(listed.len(), 3, "{}", screen());
     assert!(listed[0].contains("baska-klasor"), "{listed:?}");
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 }
 
 #[test]
@@ -367,8 +371,7 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
         "{}",
         screen()
     );
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 
     let again = open_in_terminal(&home, &work);
     let screen = || again.screen_text();
@@ -420,8 +423,7 @@ fn reopening_a_workspace_brings_the_history_back_for_the_wheel() {
         numbered.len(),
         "a gap between history and screen:\n{pane:#?}"
     );
-    again.write_input(b"\x02d").unwrap();
-    assert!(again.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&again);
 }
 
 #[test]
@@ -451,8 +453,7 @@ fn a_session_started_while_the_interface_is_open_comes_to_the_front() {
         "{}",
         screen()
     );
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 }
 
 #[test]
@@ -519,8 +520,7 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
     click_text(&view, "Take off the list");
     shows("Terminals still run in this workspace.");
     view.write_input(b"\r").unwrap();
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 }
 
 #[test]
@@ -671,8 +671,7 @@ async fn a_team_is_connected_and_created_without_leaving_the_interface() {
         shows("Invite a teammate");
         view.write_input(b"\x1b").unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        view.write_input(b"\x02d").unwrap();
-        assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+        leave(&view);
     });
     steps.await.unwrap();
 }
@@ -713,8 +712,7 @@ async fn connecting_never_replaces_an_account_that_works() {
         assert!(home.path().join("account.json").exists());
         view.write_input(b"\x1b").unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        view.write_input(b"\x02d").unwrap();
-        assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+        leave(&view);
     });
     steps.await.unwrap();
 }
@@ -752,14 +750,12 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
     turkish(&view);
     view.write_input(b"\x1b").unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
     let saved = std::fs::read_to_string(home.path().join("settings.json")).unwrap();
     assert!(saved.contains("night") && saved.contains("tr"), "{saved}");
     let again = run_in_terminal(&home, &work, &[], &[("WEAVR_LANG", "")]);
     turkish(&again);
-    again.write_input(b"\x02d").unwrap();
-    assert!(again.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&again);
 }
 
 #[test]
@@ -783,8 +779,7 @@ fn the_first_run_greets_once_and_leaves_the_keyboard_to_the_shell() {
     click_text(&view, "[Got it]");
     let gone = || !view.screen_text().contains("Welcome to Weavr");
     assert!(wait_until(Duration::from_secs(5), gone));
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
     let view = open_in_terminal(&home, &work);
     see(&view, "go-Windows_NT");
     assert!(!view.screen_text().contains("Welcome to Weavr"));
@@ -795,8 +790,7 @@ fn the_first_run_greets_once_and_leaves_the_keyboard_to_the_shell() {
     std::thread::sleep(Duration::from_secs(1));
     view.write_input(b"\r").unwrap();
     see(&view, "1 running");
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 }
 
 /// Nothing is told by colour alone: without any, bold, reversed and signs are left.
@@ -842,8 +836,7 @@ fn no_color_draws_no_colour_and_keeps_everything_apart() {
     assert!(saved.contains("night"), "{saved}");
     view.write_input(b"\x1b").unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 }
 
 #[test]
@@ -1054,8 +1047,7 @@ fn a_program_that_ended_keeps_its_last_screen_and_starts_again() {
     assert!(shows("refused"), "{}", screen());
     view.write_input(b" ").unwrap();
     assert!(shows("Ended, exit code 3"), "{}", screen());
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 
     let view = open_in_terminal(&home, &work);
     let screen = || view.screen_text();
@@ -1095,8 +1087,7 @@ fn a_program_that_ended_keeps_its_last_screen_and_starts_again() {
         "{}",
         screen()
     );
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
 }
 
 /// Two interfaces on one workspace: neither undoes what the other did.
@@ -1122,8 +1113,7 @@ fn a_change_in_another_window_is_followed_and_not_undone() {
     second.write_input(b"refunds\r").unwrap();
     std::thread::sleep(Duration::from_secs(3));
     for view in [&second, &first] {
-        view.write_input(b"\x02d").unwrap();
-        assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+        leave(view);
     }
     let out = home.weavr(&["workspace", "open", &work.display().to_string()]);
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -1142,8 +1132,7 @@ fn a_change_in_another_window_is_followed_and_not_undone() {
         "{}",
         last.screen_text()
     );
-    last.write_input(b"\x02d").unwrap();
-    assert!(last.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&last);
 }
 
 /// Broken lines as the system's own pseudo terminal reports them, and as they come back after
@@ -1156,31 +1145,43 @@ fn a_line_broken_at_the_pane_edge_is_one_in_a_real_terminal() {
     let view = open_in_terminal(&home, &work);
     let screen = || view.screen_text();
     let sees = |view: &Terminal, text: &str| {
-        let seen = wait_until(Duration::from_secs(20), || {
+        // On a busy computer the 60 rows below take their time.
+        let seen = wait_until(Duration::from_secs(60), || {
             view.screen_text().contains(text)
         });
         assert!(seen, "no {text:?} on:\n{}", view.screen_text());
     };
+    let gone = |view: &Terminal, text: &str| {
+        let gone = wait_until(Duration::from_secs(20), || {
+            !view.screen_text().contains(text)
+        });
+        assert!(gone, "still {text:?} on:\n{}", view.screen_text());
+    };
+    let prompts = |n| {
+        let ready = wait_until(Duration::from_secs(20), || {
+            screen().matches("proje>").count() >= n
+        });
+        assert!(ready, "not {n} prompts on:\n{}", screen());
+    };
     sees(&view, "1 running");
     view.write_input(b"\x02%").unwrap();
     sees(&view, "2 running");
-    std::thread::sleep(Duration::from_secs(1));
+    prompts(2);
     let address = "https://example.com/orders/2026/december/overview/page";
     view.write_input(format!("echo {address}\r").as_bytes())
         .unwrap();
-    std::thread::sleep(Duration::from_secs(2));
+    prompts(3);
     assert!(!screen().contains(address), "it is broken:\n{}", screen());
     view.write_input(b"\x02m").unwrap();
     sees(&view, &format!("Open {address}"));
     view.write_input(b"\x1b").unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    gone(&view, &format!("Open {address}"));
 
     // Far up in the history, seen again by a new view.
     view.write_input(b"cmd /c \"for /l %i in (1,1,60) do @echo row %i\"\r")
         .unwrap();
     sees(&view, "row 60");
-    view.write_input(b"\x02d").unwrap();
-    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    leave(&view);
     let again = open_in_terminal(&home, &work);
     sees(&again, "row 60");
     again.write_input(b"\x02f").unwrap();
@@ -1188,7 +1189,6 @@ fn a_line_broken_at_the_pane_edge_is_one_in_a_real_terminal() {
     sees(&again, " of ");
     sees(&again, "history:");
     again.write_input(b"\x1b").unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    again.write_input(b"\x02d").unwrap();
-    assert!(again.wait_exit(Duration::from_secs(10)).is_some());
+    gone(&again, " of ");
+    leave(&again);
 }
