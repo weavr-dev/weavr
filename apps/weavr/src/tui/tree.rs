@@ -525,7 +525,7 @@ impl App {
         }
     }
 
-    /// `▸ shop-api  ● ! 4`: open or not, its name, shared, the most pressing stage in it, and
+    /// `► shop-api  ● ! 4`: open or not, its name, shared, the most pressing stage in it, and
     /// how many terminals run there.
     fn workspace_row(&self, index: usize, folded: usize, room: u16) -> Line<'static> {
         let open = index == self.open_workspace();
@@ -551,7 +551,7 @@ impl App {
         let room = room.saturating_sub(2 + taken);
         let name = clip(&self.workspace_name(index), room);
         let gap = usize::from(room.saturating_sub(width(&name)));
-        let mark = if open { '▸' } else { ' ' };
+        let mark = if open { '►' } else { ' ' };
         let line = Line::from(vec![
             format!("{mark} {name}").into(),
             Span::styled(more, self.theme.muted()),

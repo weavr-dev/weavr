@@ -473,7 +473,7 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
         );
     };
     shows("1 running");
-    shows("▸ birinci");
+    shows("► birinci");
     std::thread::sleep(Duration::from_secs(1));
     view.write_input(b"echo birinci-alan\r").unwrap();
     shows("birinci-alan");
@@ -484,7 +484,7 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
     view.write_input(b"yok\r").unwrap();
     shows("There is no such folder.");
     view.write_input(b"\x7f\x7f\x7fikinci\r").unwrap();
-    shows("▸ ikinci");
+    shows("► ikinci");
     assert!(
         wait_until(Duration::from_secs(20), || home.sessions_json().len() == 2
             && screen().contains("1 running")),
@@ -508,7 +508,7 @@ fn a_plain_weavr_opens_the_interface_and_workspaces_are_switched_with_the_mouse(
 
     // Back to the first: its session never stopped and its screen comes back.
     click_text(&view, "  birinci");
-    shows("▸ birinci");
+    shows("► birinci");
     shows("birinci-alan");
     let running = |v: &serde_json::Value| v["state"] == "running";
     assert!(home.sessions_json().iter().filter(|s| running(s)).count() >= 2);
@@ -1014,12 +1014,12 @@ fn the_list_of_agents_leads_to_one_in_another_workspace() {
         );
     };
     sees("& api");
-    sees("▸ proje");
+    sees("► proje");
     assert!(!view.screen_text().contains("BURADAYIM"));
     view.write_input(b"\x02a").unwrap();
     sees("api · Claude Code · background work running · sunucu");
     view.write_input(b"\r").unwrap();
-    sees("▸ sunucu");
+    sees("► sunucu");
     sees("BURADAYIM");
     sees("┏ api · background work");
     view.write_input(b"\x02d").unwrap();
