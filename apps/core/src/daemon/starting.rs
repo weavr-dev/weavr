@@ -49,10 +49,16 @@ impl Starts {
             tracing::warn!("a start refused: too many were started from inside sessions");
             return refusal("too_many_started");
         }
+        let before: HashSet<String> = list.iter().map(|s| s.id.to_string()).collect();
         let reply = start();
-        if let Response::Session { session } = &reply {
-            started.insert(session.id.clone());
-        }
+        let sessions = match &reply {
+            Response::Session { session } => std::slice::from_ref(&**session),
+            // Opening a workspace starts a shell where there was nothing.
+            Response::Workspace { sessions, .. } => sessions,
+            _ => &[],
+        };
+        let new = sessions.iter().filter(|s| !before.contains(&s.id));
+        started.extend(new.map(|s| s.id.clone()));
         reply
     }
 }
@@ -89,7 +95,7 @@ impl DaemonHandler {
         }
         let (model, task) = (wanted.model.as_deref(), wanted.task.as_deref());
         let line = match (provider, template) {
-            (None, Some(template)) => weavr_adapter::start_from(template, model, task),
+            (None, Some(template)) => weavr_adapter::start_from(&templates, template, model, task),
             (None, None) => return refusal("unknown_tool"),
             (Some(provider), _) => weavr_adapter::start(&NewAgent {
                 provider,

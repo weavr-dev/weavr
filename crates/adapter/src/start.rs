@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use weavr_types::tool_in;
 
-use crate::program::to_start;
+use crate::program::{goes_through_a_shell, to_start};
 use crate::tools::of;
-use crate::{Provider, Template};
+use crate::{Provider, Template, Templates};
 
 /// Windows takes a command line of at most 32,767 characters.
 const LONGEST_TASK: usize = 16_000;
@@ -31,6 +31,11 @@ pub enum NoStart {
     Task,
     /// The tool itself did not take the model.
     Refused,
+    /// Only a file that `cmd.exe` runs is there, and that would read signs in the task.
+    Shell,
+    /// It runs as a script that would not be recognised as this tool afterwards, so that its
+    /// task would be given again with every new start.
+    Script,
 }
 
 impl NoStart {
@@ -39,6 +44,8 @@ impl NoStart {
             NoStart::Model => "invalid_model",
             NoStart::Task => "invalid_task",
             NoStart::Refused => "model_refused",
+            NoStart::Shell => "task_through_shell",
+            NoStart::Script => "script_unknown",
         }
     }
 }
@@ -47,12 +54,19 @@ impl NoStart {
 pub fn start(new: &NewAgent<'_>) -> Result<(String, Vec<String>), NoStart> {
     check(new.model, new.task)?;
     let (program, before) = to_start(new.provider.id(), new.provider.program());
+    if new.task.is_some() {
+        let named = program.to_string_lossy();
+        safe(&program, &before, || {
+            tool_in(Some(&named), &before).is_some()
+        })?;
+    }
     let own = of(new.provider).starting(&program, new)?;
     Ok(line(program, before, own))
 }
 
 /// The same for a tool without an adapter, whose template says how (`adapter-10`).
 pub fn start_from(
+    templates: &Templates,
     template: &Template,
     model: Option<&str>,
     task: Option<&str>,
@@ -61,7 +75,25 @@ pub fn start_from(
     let own = template.starting(model, task)?;
     let name = template.programs.first().map_or("", String::as_str);
     let (program, before) = to_start(&template.id, name);
+    if task.is_some() {
+        let named = program.to_string_lossy();
+        let found = || templates.started_by(Some(&named), &before);
+        safe(&program, &before, || {
+            found().is_some_and(|t| t.id == template.id)
+        })?;
+    }
     Ok(line(program, before, own))
+}
+
+/// Whether a task can be given to `program`, which runs the script in `before` if there is one.
+fn safe(program: &Path, before: &[String], recognised: impl Fn() -> bool) -> Result<(), NoStart> {
+    if goes_through_a_shell(program) {
+        return Err(NoStart::Shell);
+    }
+    if !before.is_empty() && !recognised() {
+        return Err(NoStart::Script);
+    }
+    Ok(())
 }
 
 fn line(program: PathBuf, before: Vec<String>, own: Vec<String>) -> (String, Vec<String>) {
@@ -171,6 +203,22 @@ mod tests {
             let refused = start(&new(Provider::ClaudeCode, None, Some(bad)));
             assert_eq!(refused, Err(NoStart::Task), "{:.20}", bad);
         }
+    }
+
+    /// `adapter-10` G-2: a script that is not recognised would get its task again and again.
+    #[test]
+    fn a_task_needs_a_program_that_is_recognised_afterwards() {
+        let templates = Templates::load(None);
+        let node = Path::new("/usr/bin/node");
+        let given = |script: &str| {
+            let before = [script.to_owned()];
+            let found = templates.started_by(Some("node"), &before);
+            safe(node, &before, || found.is_some_and(|t| t.id == "qwen"))
+        };
+        let folder = "/usr/lib/node_modules/@qwen-code/qwen-code";
+        assert_eq!(given(&format!("{folder}/cli.js")), Ok(()));
+        assert_eq!(given("/opt/other/cli.js"), Err(NoStart::Script));
+        assert_eq!(safe(Path::new("/opt/bin/qwen"), &[], || false), Ok(()));
     }
 
     /// D-2: what is left starts the same agent with the same model.

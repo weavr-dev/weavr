@@ -214,6 +214,8 @@
   "error.cannot_start": "Weavr cannot start '{tool}'. It can start: {tools}.",
   "error.invalid_model": "This is not the name of a model. Write it as the tool does; for opencode as provider/model.",
   "error.invalid_task": "The task is empty or too long. Put a long one into a file and name the file.",
+  "error.task_through_shell": "Here '{tool}' is a .cmd file, and the shell that runs it would read signs in the task as commands. Start it without a task and give it the task in its terminal, or install the tool as a program.",
+  "error.script_unknown": "'{tool}' runs as a script that its template does not recognise. Add the script's folder to `scripts` in the template, or start it without a task.",
   "error.model_refused": "The tool did not take this model. Ask the tool itself which ones it has, for example: opencode models",
   "wait.idle": "{alias} is done.",
   "wait.blocked": "{alias} waits for a person: it asks something in its terminal.",

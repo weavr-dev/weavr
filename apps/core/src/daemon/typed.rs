@@ -40,7 +40,7 @@ impl DaemonHandler {
         for info in running {
             // Only a tool whose conversations are known can take one up again.
             let known = |a: &SeenAgent| {
-                let provider = Provider::ALL.into_iter().find(|p| p.id() == a.agent)?;
+                let provider = a.provider()?;
                 Some((provider, a.pid, weavr_adapter::conversations(provider)?))
             };
             let mut here = seen.iter().filter(|a| a.session.id == info.id.as_str());

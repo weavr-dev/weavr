@@ -87,11 +87,18 @@ pub(crate) fn list(
     Ok(found)
 }
 
-/// The screen says more than a file's time: working, waiting for the owner, or idle.
-pub(crate) fn with_stages(agents: &mut [AgentView], stage_of: impl Fn(&str) -> Option<Stage>) {
+/// The screen says more than a file's time: working, waiting for the owner, or idle. `stage_of`
+/// gives `None` for a session whose screen was not read, and a stage of `None` where the screen
+/// does not tell. Then nothing is known of an agent whose file has just not grown.
+pub(crate) fn with_stages(
+    agents: &mut [AgentView],
+    stage_of: impl Fn(&str) -> Option<Option<Stage>>,
+) {
     for agent in agents {
-        if let Some(stage) = stage_of(&agent.session.id) {
-            agent.state = stage.into();
+        match stage_of(&agent.session.id) {
+            Some(Some(stage)) => agent.state = stage.into(),
+            Some(None) if agent.state == AgentState::Idle => agent.state = AgentState::Unknown,
+            _ => {}
         }
     }
 }
@@ -153,4 +160,32 @@ pub(crate) fn ask(
         AskError::Refused(refusal) => NotAnswered::refused(refusal.code),
         AskError::Failed { code, detail } => NotAnswered { code, detail },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// A file that does not grow is a sign of rest only where no screen was read.
+    #[test]
+    fn a_screen_that_does_not_tell_makes_nobody_idle() {
+        let agent = |state: &str| -> AgentView {
+            let session = serde_json::json!({"id": "ses_1", "alias": "a", "workspace": "/w",
+                "pid": 7, "state": "running", "started_at_ms": 0, "exit_code": null});
+            let agent = serde_json::json!({"session": session, "provider": "claude-code",
+                "conversation": null, "ambiguous": false, "state": state, "current": false});
+            serde_json::from_value(agent).unwrap()
+        };
+        for (record, screen, wanted) in [
+            ("idle", None, AgentState::Idle),
+            ("idle", Some(None), AgentState::Unknown),
+            ("busy", Some(None), AgentState::Busy),
+            ("idle", Some(Some(Stage::Working)), AgentState::Busy),
+        ] {
+            let mut agents = [agent(record)];
+            with_stages(&mut agents, |_| screen);
+            assert_eq!(agents[0].state, wanted, "{record} {screen:?}");
+        }
+    }
 }

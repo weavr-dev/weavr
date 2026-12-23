@@ -214,6 +214,8 @@
   "error.cannot_start": "Weavr '{tool}' aracını başlatamıyor. Başlatabildikleri: {tools}.",
   "error.invalid_model": "Bu bir model adı değil. Aracın yazdığı gibi yaz; opencode için sağlayıcı/model biçiminde.",
   "error.invalid_task": "Görev boş ya da çok uzun. Uzun bir görevi dosyaya yaz ve dosyanın adını ver.",
+  "error.task_through_shell": "'{tool}' burada bir .cmd dosyası; onu çalıştıran kabuk, görevdeki işaretleri komut sanır. Görev vermeden başlatıp görevi terminaline yaz ya da aracı program olarak kur.",
+  "error.script_unknown": "'{tool}', şablonunun tanımadığı bir betik olarak çalışıyor. Betiğin klasörünü şablondaki `scripts` alanına ekle ya da görev vermeden başlat.",
   "error.model_refused": "Araç bu modeli kabul etmedi. Hangi modellerin olduğunu aracın kendisine sor, örneğin: opencode models",
   "wait.idle": "{alias} işini bitirdi.",
   "wait.blocked": "{alias} birini bekliyor: terminalinde bir şey soruyor.",

@@ -68,7 +68,8 @@ impl DaemonHandler {
         })?;
         if let Ok(seen) = self.agents_seen() {
             own_agents::with_stages(&mut agents, |id| {
-                seen.iter().find(|s| s.session.id == id)?.stage
+                let found = seen.iter().find(|s| s.session.id == id);
+                found.map(|s| s.stage)
             });
         }
         Ok(agents)

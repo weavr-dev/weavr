@@ -175,6 +175,7 @@ struct DaemonHandler {
     /// The records that name an agent's background work, by its process; `None` for one that
     /// keeps none.
     tasks: Mutex<std::collections::HashMap<u32, Option<Box<dyn weavr_adapter::Tasks>>>>,
+    speakers: Mutex<Speakers>,
     /// Who asked the questions whose answers are waited for.
     askers: asking::Askers,
     /// Which sessions were started from inside one.
@@ -220,6 +221,7 @@ impl DaemonHandler {
             me: me.clone(),
             telling: Mutex::default(),
             tasks: Mutex::default(),
+            speakers: Mutex::default(),
             askers: asking::Askers::default(),
             starts: starting::Starts::default(),
             told: Mutex::default(),
@@ -302,6 +304,26 @@ struct SeenAgent {
     background: Option<weavr_adapter::Background>,
 }
 
+/// Who was in front when a terminal's word was first looked at, by the session's id.
+type Speakers = std::collections::HashMap<String, (weavr_session::OwnWord, u32)>;
+
+/// Whether `word` can be that of the program `pid`: it was not there already while another one
+/// ran in the same terminal (`adapter-9` P-5).
+fn is_speaker(
+    speakers: &mut Speakers,
+    session: &str,
+    word: &weavr_session::OwnWord,
+    pid: u32,
+) -> bool {
+    match speakers.get(session) {
+        Some((before, first)) if before == word => *first == pid,
+        _ => {
+            speakers.insert(session.to_owned(), (word.clone(), pid));
+            true
+        }
+    }
+}
+
 impl SeenAgent {
     /// A program without a template, of which only its own word is known (`adapter-9` P-3).
     fn unknown(
@@ -310,7 +332,8 @@ impl SeenAgent {
         word: weavr_session::OwnWord,
     ) -> SeenAgent {
         let file = program.name.strip_suffix(".exe").unwrap_or(&program.name);
-        let name = word.app.unwrap_or_else(|| file.chars().take(32).collect());
+        let file = || weavr_types::shown_text(file).chars().take(32).collect();
+        let name = word.app.unwrap_or_else(file);
         SeenAgent {
             session,
             agent: name.to_lowercase(),
@@ -320,6 +343,13 @@ impl SeenAgent {
             stage: Some(word.said.into()),
             background: Some(weavr_adapter::Background::default()),
         }
+    }
+
+    /// The tool, when a template says that it is one. A name that a program gives itself does
+    /// not count.
+    fn provider(&self) -> Option<weavr_types::Provider> {
+        let all = weavr_types::Provider::ALL.into_iter();
+        all.filter(|_| self.known).find(|p| p.id() == self.agent)
     }
 
     /// Its state as teammates see it.
@@ -407,6 +437,9 @@ impl DaemonHandler {
             .collect();
         let table = crate::platform::processes()?;
         let templates = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
+        let speakers = self.speakers.lock();
+        let mut speakers = speakers.unwrap_or_else(std::sync::PoisonError::into_inner);
+        speakers.retain(|id, _| words.iter().any(|(s, ..)| s.id.as_str() == id));
         let seen = words
             .into_iter()
             .filter_map(|(s, process, word)| {
@@ -419,8 +452,19 @@ impl DaemonHandler {
                         process.forget_word(&word);
                         return None;
                     };
+                    if !is_speaker(&mut speakers, s.id.as_str(), &word, program.pid) {
+                        process.forget_word(&word);
+                        return None;
+                    }
                     return Some(SeenAgent::unknown(ipc::view(s), program, word));
                 };
+                let word = word.filter(|word| {
+                    let own = is_speaker(&mut speakers, s.id.as_str(), word, program.pid);
+                    if !own {
+                        process.forget_word(word);
+                    }
+                    own
+                });
                 let screen = process.screen_rows().join("\n");
                 Some(SeenAgent {
                     session: ipc::view(s),
@@ -825,6 +869,7 @@ impl Handler for DaemonHandler {
                 | Request::StartSession { .. }
                 | Request::StartAgain { .. }
                 | Request::StartAgent { .. }
+                | Request::OpenWorkspace { empty: false, .. }
                 | Request::Attach { .. }
                 | Request::Terminate { .. }
                 | Request::StopDaemon
@@ -849,7 +894,8 @@ impl Handler for DaemonHandler {
         match request {
             Request::StartSession { .. }
             | Request::StartAgent { .. }
-            | Request::StartAgain { .. } => {
+            | Request::StartAgain { .. }
+            | Request::OpenWorkspace { empty: false, .. } => {
                 self.starts.counted(self, &caller, || self.handle(request))
             }
             Request::AskRemote { .. } => {
@@ -1126,7 +1172,27 @@ impl Handler for DaemonHandler {
 
 #[cfg(test)]
 mod tests {
-    use super::Telling;
+    #![allow(clippy::unwrap_used)]
+    use super::{SeenAgent, Telling};
+
+    /// `adapter-9` G-1: calling itself so makes no program the tool.
+    #[test]
+    fn a_name_that_a_program_gives_itself_is_not_the_tool() {
+        let session = serde_json::json!({"id": "ses_1", "alias": "a", "workspace": "/w",
+            "pid": 7, "state": "running", "started_at_ms": 0, "exit_code": null});
+        let mut seen = SeenAgent {
+            session: serde_json::from_value(session).unwrap(),
+            agent: "claude-code".into(),
+            name: "claude-code".into(),
+            known: false,
+            pid: 7,
+            stage: None,
+            background: None,
+        };
+        assert_eq!(seen.provider(), None);
+        seen.known = true;
+        assert_eq!(seen.provider(), Some(weavr_types::Provider::ClaudeCode));
+    }
 
     #[test]
     fn one_listing_at_a_time_and_the_last_request_is_never_lost() {

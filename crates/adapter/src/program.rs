@@ -45,8 +45,8 @@ fn script(path: &OsStr, name: &str) -> Option<(PathBuf, PathBuf)> {
         let Ok(shim) = std::fs::read_to_string(folder.join(format!("{name}.cmd"))) else {
             continue;
         };
-        let mut quoted = shim.split('"').filter_map(|q| q.strip_prefix("%dp0%\\"));
-        let script = folder.join(quoted.find(|q| q.ends_with(".js"))?);
+        let is_script = |q: &&str| [".js", ".mjs", ".cjs"].iter().any(|end| q.ends_with(end));
+        let script = folder.join(beside(&shim).find(is_script)?);
         // As the `.cmd` file does: the one beside it, or else the one on the `PATH`.
         let beside = std::iter::once(folder.clone()).chain(folders());
         let node = beside.map(|f| f.join("node.exe")).find(|n| n.is_file())?;
@@ -72,9 +72,37 @@ fn installed(path: &OsStr, name: &str) -> Option<PathBuf> {
 /// The program `name` that npm's `.cmd` file starts: `"%dp0%\node_modules\…\name.exe"   %*`.
 fn behind(shim: &str, folder: &Path, name: &str) -> Option<PathBuf> {
     let end = format!("\\{name}.exe");
-    let mut quoted = shim.split('"').filter_map(|q| q.strip_prefix("%dp0%\\"));
-    let inside = quoted.find(|q| q.ends_with(&end))?;
-    Some(folder.join(inside))
+    Some(folder.join(beside(shim).find(|q| q.ends_with(&end))?))
+}
+
+/// The files that a `.cmd` file names by their place beside it, as npm and others write it.
+fn beside(shim: &str) -> impl Iterator<Item = &str> {
+    let place = |q| str::strip_prefix(q, "%dp0%\\").or_else(|| q.strip_prefix("%~dp0\\"));
+    shim.split('"').filter_map(place)
+}
+
+/// Whether Windows starts `program` with `cmd.exe`, which gives signs in an argument a meaning.
+pub(crate) fn goes_through_a_shell(program: &Path) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    cfg!(windows) && is_for_a_shell(program, &path)
+}
+
+fn is_for_a_shell(program: &Path, path: &OsStr) -> bool {
+    let batch = |file: &Path| {
+        let end = file.extension().unwrap_or_default();
+        end.eq_ignore_ascii_case("cmd") || end.eq_ignore_ascii_case("bat")
+    };
+    if program.extension().is_some() || program.components().count() > 1 {
+        return batch(program);
+    }
+    let folders = std::env::split_paths(path).filter(|f| f.is_absolute());
+    let files = folders.flat_map(|folder| {
+        ["exe", "com", "cmd", "bat"].map(|end| folder.join(program).with_extension(end))
+    });
+    files
+        .into_iter()
+        .find(|f| f.is_file())
+        .is_some_and(|f| batch(&f))
 }
 
 #[cfg(all(test, windows))]
@@ -101,6 +129,10 @@ mod tests {
         let script = "\"%_prog%\"  \"%dp0%\\node_modules\\x\\cli.js\" %*\r\n";
         std::fs::write(npm.join("codex.cmd"), script).unwrap();
         assert_eq!(installed(&path, "codex"), None);
+        let named = Path::new("codex");
+        assert!(is_for_a_shell(named, &path));
+        assert!(is_for_a_shell(&npm.join("codex.CMD"), &path));
+        assert!(!is_for_a_shell(&bin.join("opencode.exe"), &path));
         // It can be started all the same, once Node.js is there.
         let js = npm.join(r"node_modules\x\cli.js");
         std::fs::create_dir_all(js.parent().unwrap()).unwrap();
@@ -108,9 +140,14 @@ mod tests {
         assert_eq!(super::script(&path, "codex"), None);
         std::fs::write(npm.join("node.exe"), "").unwrap();
         let found = Some((npm.join("node.exe"), js));
-        assert_eq!(super::script(&path, "codex"), found);
+        assert_eq!(super::script(&path, "codex").as_ref(), found.as_ref());
         assert_eq!(super::script(&path, "opencode"), None);
+        // As older ones and other installers write it.
+        let older = "\"%~dp0\\node.exe\"  \"%~dp0\\node_modules\\x\\cli.js\" %*\r\n";
+        std::fs::write(npm.join("codex.cmd"), older).unwrap();
+        assert_eq!(super::script(&path, "codex"), found);
         std::fs::write(dir.path().join("codex.exe"), "").unwrap();
+        assert!(!is_for_a_shell(named, &path));
         assert_eq!(super::script(&path, "codex"), None);
         // A program found first counts.
         std::fs::write(dir.path().join("opencode.exe"), "").unwrap();

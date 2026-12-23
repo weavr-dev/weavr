@@ -554,15 +554,18 @@ impl Templates {
         })
     }
 
+    /// The template of the tool that `program` with `args` runs, itself or as a script.
+    pub(crate) fn started_by(&self, program: Option<&str>, args: &[String]) -> Option<&Template> {
+        let name = program?.rsplit(['/', '\\']).next()?;
+        let script = args.first().filter(|_| Script::has_runner_name(name));
+        let of_script = || self.of_script(&Script::at(script?));
+        self.of_program(name).or_else(of_script)
+    }
+
     /// `args` without the task that a tool started from its template began with: that is not
     /// given a second time.
     pub fn without_task(&self, program: Option<&str>, args: &[String]) -> Vec<String> {
-        let name = |path: &str| path.rsplit(['/', '\\']).next().map(str::to_owned);
-        let found = program.and_then(name).and_then(|name| {
-            let script = args.first().filter(|_| Script::has_runner_name(&name));
-            let of_script = || self.of_script(&Script::at(script?));
-            self.of_program(&name).or_else(of_script)
-        });
+        let found = self.started_by(program, args);
         let Some(start) = found.and_then(|t| t.start.as_ref()) else {
             return args.to_vec();
         };

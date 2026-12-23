@@ -238,19 +238,16 @@ pub(crate) async fn startable(conn: &mut Connection) -> Vec<String> {
     }
 }
 
-/// What the tool in `session` does, also one that is only followed with a template.
+/// What the tool in `session` does, as its screen shows it. Asked again and again, so it is the
+/// question that costs the service least.
 async fn state_in(conn: &mut Connection, session: &SessionView) -> Result<AgentState, CoreError> {
-    let missing = match agent_in(conn, session).await {
-        Ok(agent) => return Ok(agent.state),
-        Err(missing @ CoreError::NoAgent(_)) => missing,
-        Err(e) => return Err(e),
-    };
     let stages = match call(conn, Request::Stages).await? {
         Response::Stages { stages } => stages,
         other => return Err(refused(other, Some(session))),
     };
     let found = stages.into_iter().find(|s| s.session_id == session.id);
-    let stage = found.ok_or(missing)?.stage;
+    let missing = || CoreError::NoAgent(Box::new(session.clone()));
+    let stage = found.ok_or_else(missing)?.stage;
     Ok(stage.map_or(AgentState::Unknown, AgentState::from))
 }
 

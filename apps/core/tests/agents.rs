@@ -390,7 +390,11 @@ fn an_answering_run_asks_nobody() {
     assert!(answer.contains("exit 3 "), "{answer}{}", text(&out.stderr));
     assert!(agents_json(&home)[0]["description"].is_null());
     // Nor does it start, open or end another session with its owner's rights (WR-SEC-03).
+    let new = home.path().join("yeni");
+    std::fs::create_dir_all(&new).unwrap();
+    let opens = format!("workspace open {}", new.display());
     for reach in [
+        &opens,
         "session start --name yeni -- cmd.exe",
         "agents start claude-code gorev",
         "session terminate ajan --yes",
@@ -495,6 +499,29 @@ fn an_agent_is_started_with_a_model_and_a_task_and_waited_for() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
 }
 
+/// `adapter-8` D-1: a tool behind a file that `cmd.exe` runs starts, but gets no task: the shell
+/// would read it.
+#[test]
+fn a_task_never_goes_through_a_shell() {
+    let bin = tempfile::tempdir().unwrap();
+    std::fs::write(bin.path().join("codex.cmd"), "@echo off\r\n").unwrap();
+    let system = std::env::var("PATH").unwrap();
+    let path = format!("{};{system}", bin.path().display());
+    let home = home_with(&[("PATH", Path::new(&path))]);
+    let leaked = bin.path().join("leaked");
+    let task = format!("x\" & echo x> {} & \"", leaked.display());
+    let out = home.weavr(&["agents", "start", "codex", &task]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!leaked.exists(), "the shell ran a part of the task");
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("without a task"),
+        "{}",
+        text(&out.stderr)
+    );
+    ok(&home, &["agents", "start", "codex"]);
+}
+
 /// `adapter-10` AC-3: a file in the person's folder is enough to start a tool, give it work and
 /// wait for it.
 #[test]
@@ -563,13 +590,18 @@ fn only_so_many_are_started_from_inside_sessions() {
             "@\"{weavr}\" session start --name {name} -- cmd.exe > \"{dir}\\{name}.txt\" 2>&1\r\n@echo %errorlevel% >> \"{dir}\\{name}.txt\"\r\n"
         )
     };
-    let end = format!("@\"{weavr}\" session terminate bir --yes >nul 2>&1\r\n");
+    let end = |name: &str| format!("@\"{weavr}\" session terminate {name} --yes >nul 2>&1\r\n");
+    // A workspace that is opened for the first time begins with a shell, which counts as well.
+    let open = format!("@\"{weavr}\" workspace open \"{dir}\" >nul 2>&1\r\n");
     let script_text = [
         start("bir"),
         start("iki"),
-        end,
+        end("bir"),
         start("son"),
-        format!("@ren \"{dir}\\son.txt\" bitti.txt\r\n@pause\r\n"),
+        end("son"),
+        open,
+        start("dort"),
+        format!("@ren \"{dir}\\dort.txt\" bitti.txt\r\n@pause\r\n"),
     ]
     .concat();
     std::fs::write(&script, script_text).unwrap();
@@ -601,7 +633,12 @@ fn only_so_many_are_started_from_inside_sessions() {
         said("iki.txt")
     );
     assert!(
-        said("bitti.txt").contains("Started son"),
+        said("son.txt").contains("Started son"),
+        "{}",
+        said("son.txt")
+    );
+    assert!(
+        said("bitti.txt").contains("Too many terminals"),
         "{}",
         said("bitti.txt")
     );
@@ -864,6 +901,45 @@ async fn a_program_that_reports_its_state_is_seen_without_a_template() {
     ok(&home, &["session", "terminate", "plan", "--yes"]);
     let gone = conn.call(Request::Stages).await.unwrap();
     assert_eq!(gone, Response::Stages { stages: Vec::new() });
+}
+
+/// `adapter-9` P-5: what one program said is not taken for the word of the next one.
+#[tokio::test]
+async fn the_word_of_a_program_that_ended_does_not_stick_to_the_next() {
+    let bin = tempfile::tempdir().unwrap();
+    let log = bin.path().join("log");
+    let home = home_with(&[("FAKE_PROVIDER_LOG", &log)]);
+    let first = provider_named(bin.path(), "planci.exe");
+    let claude = provider_named(bin.path(), "claude.exe");
+    let script = bin.path().join("work.cmd");
+    let text = format!(
+        "@\"{}\" --fake-exit --fake-screen \"\u{1b}]7501;state=blocked\u{7}\"\r\n@\"{}\"\r\n",
+        first.display(),
+        claude.display()
+    );
+    std::fs::write(&script, text).unwrap();
+    let script = script.display().to_string();
+    let start = [
+        "session", "start", "--name", "is", "--", "cmd.exe", "/d", "/c", &script,
+    ];
+    ok(&home, &start);
+    let paths = weavr_client::StatePaths::at(home.path());
+    let mut conn = weavr_client::connect(&paths).await.unwrap();
+    let mut seen = async |agent: &str| {
+        for _ in 0..75 {
+            let Response::Stages { stages } = conn.call(Request::Stages).await.unwrap() else {
+                panic!("no stages");
+            };
+            if let Some(found) = stages.into_iter().find(|s| s.agent == agent) {
+                return found.stage;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("{agent} was not seen");
+    };
+    assert_eq!(seen("planci").await, Some(Stage::Waiting));
+    std::fs::write(bin.path().join("exit"), "").unwrap();
+    assert_ne!(seen("claude-code").await, Some(Stage::Waiting));
 }
 
 /// `adapter-9` P-5, G-1: a file that is printed can hold such a message too. Nothing runs below
