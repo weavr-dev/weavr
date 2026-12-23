@@ -15,7 +15,7 @@ use super::app::{App, Notice};
 use super::hits::{self, Target, width};
 use super::overlay::{Action, Item, Page, wrap};
 use crate::commands::printable;
-use crate::inbox::printable_text;
+use crate::inbox::{printable_text, why_text};
 use crate::ipc::{QuestionView, QuestionWay};
 use crate::messages::Messages;
 use crate::output::now_ms;
@@ -82,6 +82,8 @@ pub struct Question {
     expires_ms: i64,
     /// Its answer was read from the agent's screen and wants a careful look.
     from_screen: bool,
+    /// Why an agent that tried gave no answer; it waits for its owner again.
+    back: Option<String>,
     /// Accepted, but the agent is busy or its owner is typing.
     queued: bool,
     /// Why the owner's last decision could not be carried out.
@@ -165,6 +167,7 @@ fn shown(view: &QuestionView) -> Option<Question> {
         way: view.way,
         expires_ms: view.expires_ms,
         from_screen: view.detail.as_deref() == Some("from_screen"),
+        back: view.detail.clone().filter(|_| view.status == "delivered"),
         queued: view.queued,
         error: None,
     })
@@ -223,7 +226,14 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
                 Some(QuestionWay::None) => "tui.question.ask_none",
                 _ => "tui.question.ask",
             };
-            texts.fmt(key, &[login[0], ("alias", &q.alias)])
+            let ask = texts.fmt(key, &[login[0], ("alias", &q.alias)]);
+            match &q.back {
+                Some(why) => {
+                    let why = why_text(texts, why);
+                    format!("{} {ask}", texts.fmt("inbox.card_back", &[("why", &why)]))
+                }
+                None => ask,
+            }
         }
         State::Draft(_) if q.from_screen => texts.get("inbox.card_from_screen"),
         State::Draft(_) => texts.get("tui.question.ready"),
@@ -238,11 +248,7 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
         State::Ended(status, detail) => {
             let status = texts.get(&format!("inbox_state.{status}"));
             match detail {
-                Some(detail) => {
-                    let key = format!("tui.question.why.{detail}");
-                    let why = Some(texts.get(&key)).filter(|t| *t != key);
-                    format!("{status} ({})", why.unwrap_or_else(|| printable(detail)))
-                }
+                Some(detail) => format!("{status} ({})", why_text(texts, detail)),
                 None => status,
             }
         }
@@ -1101,6 +1107,19 @@ mod tests {
         assert!(card.title.contains("2 of 3"), "{}", card.title);
     }
 
+    /// The tool could not answer: the question waits again, and says why.
+    #[test]
+    fn a_question_that_comes_back_says_why() {
+        let (mut app, start) = (app(), Instant::now());
+        give(&mut app, &[question("r1", "running")], start);
+        let mut back = question("r1", "delivered");
+        back["detail"] = "provider_error: Key limit exceeded".into();
+        assert!(give(&mut app, &[back], start), "its owner hears of it");
+        let rows = app.card(AREA).unwrap().rows;
+        let text: Vec<String> = rows.into_iter().map(|(_, t)| t).collect();
+        assert!(text.join(" ").contains("Key limit exceeded"), "{text:?}");
+    }
+
     #[test]
     fn an_answer_that_failed_is_told_and_one_ended_before_is_not() {
         let (mut app, start) = (app(), Instant::now());
@@ -1116,7 +1135,7 @@ mod tests {
                 .unwrap()
                 .rows
                 .iter()
-                .any(|(_, t)| t.contains("timed_out"))
+                .any(|(_, t)| t.contains("did not answer in time"))
         );
         // It stays after the service stops listing it, until its owner closes it.
         give(&mut app, &[], start);

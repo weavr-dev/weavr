@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use weavr_types::SESSION_MARKER_ENV;
 
+use crate::opencode::{Known, Own};
 use crate::program::program;
 use crate::{ANSWERING_ENV, AnswerSource, Provider, Refusal, Stage};
 
@@ -23,6 +24,9 @@ pub struct Question<'a> {
     /// Who asks, for the provider's context (for example "the session `api`").
     pub from: &'a str,
     pub timeout: Duration,
+    /// When the session's terminal started, in milliseconds since 1970; what was open in it may
+    /// have changed since.
+    pub since_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -106,7 +110,8 @@ fn args_for(q: &Question<'_>) -> Vec<String> {
             ]));
             args
         }
-        Provider::OpenCode => crate::opencode::args(text, q.conversation),
+        // In a new conversation; [`ask`] looks first whether the open one can be copied.
+        Provider::OpenCode => Own::new().args(text),
         Provider::Codex => {
             let mut args = owned(&["exec", "--sandbox", "read-only", "--json"]);
             args.push(text);
@@ -330,9 +335,11 @@ fn printed(reader: std::thread::JoinHandle<String>) -> String {
 }
 
 /// Whether the installed version of `provider` is one whose read-only run was tried. Only
-/// OpenCode is asked: what holds its run are settings, which an older one may not know.
+/// OpenCode is asked: what holds its run are settings, which an older one may not know. Another
+/// version 2 says yes here and shows it in [`ask`], which takes a few seconds.
 pub fn version_was_tried(provider: Provider) -> bool {
-    provider != Provider::OpenCode || crate::opencode::known(&program(provider)) != Some(false)
+    provider != Provider::OpenCode
+        || crate::opencode::known(&program(provider)) != Some(Known::Other)
 }
 
 /// What `command` prints, when it ends within `timeout`.
@@ -358,26 +365,43 @@ pub fn ask(
     crate::can_answer(q.provider).map_err(AskError::Refused)?;
     let mut q = q.clone();
     let program = program(q.provider);
-    let not_installed = || failed("not_installed", program.display().to_string());
-    if q.provider == Provider::OpenCode {
-        match crate::opencode::known(&program) {
-            None => return Err(not_installed()),
-            Some(false) => {
-                return Err(AskError::Refused(Refusal {
-                    code: "read_only_unverified",
-                    provider: q.provider,
-                }));
-            }
-            Some(true) => {}
-        }
-        let open = q.conversation;
-        q.conversation = open.filter(|id| crate::opencode::may_fork(&program, &q, id));
+    if q.provider != Provider::OpenCode {
+        return run(&program, &q, args_for(&q), started, progress);
     }
-    let q = &q;
-    let mut command = command(&program, q);
-    let mut child = command.args(args_for(q)).spawn().map_err(|e| {
+    let kept = match crate::opencode::known(&program) {
+        None => return Err(not_installed(&program)),
+        Some(Known::Tried) => true,
+        Some(Known::Near(version)) => crate::trial::passes(&program, &version),
+        Some(Known::Other) => false,
+    };
+    if !kept {
+        return Err(AskError::Refused(Refusal {
+            code: "read_only_unverified",
+            provider: q.provider,
+        }));
+    }
+    let own = Own::of(&program, &q);
+    q.conversation = q.conversation.filter(|_| own.copy);
+    let answer = run(&program, &q, own.args(prompt(&q)), started, progress);
+    own.forget(&program, &q);
+    answer
+}
+
+fn not_installed(program: &Path) -> AskError {
+    failed("not_installed", program.display().to_string())
+}
+
+fn run(
+    program: &Path,
+    q: &Question<'_>,
+    args: Vec<String>,
+    started: impl FnOnce(u32) -> bool,
+    progress: impl Fn(Stage) + Send + 'static,
+) -> Result<Answer, AskError> {
+    let mut command = command(program, q);
+    let mut child = command.args(args).spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            not_installed()
+            not_installed(program)
         } else {
             failed("provider_error", e.to_string())
         }
@@ -394,9 +418,6 @@ pub fn ask(
         Some(_) => stdout.join().unwrap_or_default(),
         None => printed(stdout),
     };
-    if q.provider == Provider::OpenCode {
-        crate::opencode::forget(&program, q, &json_lines(&stdout));
-    }
     let Some(status) = ended else {
         return Err(failed("timed_out", format!("{}s", q.timeout.as_secs())));
     };
@@ -426,6 +447,7 @@ mod tests {
             text: "Form hangi alanları zorunlu tutuyor?",
             from: "the session `api`",
             timeout: Duration::from_secs(120),
+            since_ms: None,
         }
     }
 
@@ -535,16 +557,12 @@ mod tests {
 
     #[test]
     fn opencode_and_codex_command_lines() {
-        let a = args(Provider::OpenCode, Some("ses_1"));
-        let ours = ["--agent", "weavr-question", "--format", "json"];
-        assert_eq!(a[..2], ["run", "--standalone"]);
-        assert_eq!(a[2..5], ["-s", "ses_1", "--fork"]);
-        assert_eq!(a[5..9], ours);
-        assert!(a[9].contains("Form hangi alanları zorunlu tutuyor?"));
-        assert_eq!(a.len(), 10);
         let a = args(Provider::OpenCode, None);
-        assert_eq!(a[2..4], ["--title", "Weavr"]);
-        assert_eq!(a[4..8], ours);
+        assert_eq!(a[..3], ["run", "--standalone", "--session"]);
+        assert_eq!(a[4..6], ["--title", "Weavr"]);
+        assert_eq!(a[6..10], ["--agent", "weavr-question", "--format", "json"]);
+        assert!(a[10].contains("Form hangi alanları zorunlu tutuyor?"));
+        assert_eq!(a.len(), 11);
         let a = args(Provider::Codex, None);
         assert_eq!(a[..4], ["exec", "--sandbox", "read-only", "--json"]);
     }

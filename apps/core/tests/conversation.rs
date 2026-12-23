@@ -459,6 +459,37 @@ async fn a_question_to_a_version_that_was_not_tried_waits_for_its_owner() {
     answered_by_its_owner(&setup_with(&server, &["{opencode}"], &["--auto-accept"]));
 }
 
+/// The tool cannot answer at all, for example because its account is at its limit: the question
+/// goes back to its owner with the reason, and the asker keeps waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_the_tool_failed_on_waits_for_its_owner() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_drafts(&server);
+    let id = ask(&p, "[broken] Hangi alan?");
+    let tried = || separate_runs(&p.deniz) == 1;
+    assert!(wait_until(Duration::from_secs(20), tried));
+    let item = wait_status(&p.deniz, &id, "delivered", true);
+    let why = item["detail"].as_str().unwrap();
+    assert!(why.contains("Key limit exceeded"), "{why}");
+    assert!(!why.contains("example.com"), "{why}");
+    assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
+    let card = ok(&p.deniz, &["inbox", "show", &id]);
+    assert!(card.contains("Key limit exceeded"), "{card}");
+    assert!(card.contains(&format!("release {id} --text")), "{card}");
+
+    // It is not tried again by itself, and the next question is not held up by it.
+    let next = ask(&p, "Hangi port?");
+    wait_status(&p.deniz, &next, "draft", true);
+    assert_eq!(separate_runs(&p.deniz), 2);
+    let send = ["inbox", "release", &id, "--text", "expiresAt", "--yes"];
+    ok(&p.deniz, &send);
+    let answered = wait_status(&p.elif, &id, "answered", false);
+    assert_eq!(answered["answer"], "expiresAt");
+    assert_eq!(answered["source"], "owner");
+}
+
 fn answered_by_its_owner(p: &Pair) {
     let id = ask(p, "Hangi alan?");
     wait_status(&p.deniz, &id, "delivered", true);

@@ -81,6 +81,14 @@ fn main() {
     let prompt = prompt.cloned().unwrap_or_default();
     let question = prompt.lines().last().unwrap_or_default();
     // A question the "model" is still working on, for tests that interrupt it.
+    if question.contains("[broken]") {
+        let error = "Key limit exceeded. Manage it at https://example.com/keys/k-123";
+        println!(
+            "{}",
+            serde_json::json!({"type": "result", "is_error": true, "result": error})
+        );
+        std::process::exit(1);
+    }
     if question.contains("[slow]") {
         std::thread::sleep(std::time::Duration::from_secs(120));
     }
@@ -107,7 +115,7 @@ fn main() {
         serde_json::json!({"conversation_id": "c-1", "status": "SUCCESS", "response": text})
     } else if name.starts_with("opencode") {
         let part = serde_json::json!({"messageID": "m1", "type": "text", "text": text});
-        serde_json::json!({"type": "text", "sessionID": "ses_question", "part": part})
+        serde_json::json!({"type": "text", "sessionID": "ses_run", "part": part})
     } else {
         serde_json::json!({"type": "error", "error": {"message": "fake provider cannot answer"}})
     };
@@ -126,9 +134,25 @@ fn opencode(args: &[String]) -> bool {
             let id = path.rsplit('/').next().unwrap_or_default();
             let rule = serde_json::json!({"action": "*", "resource": "*", "effect": "allow"});
             let rules = Vec::from_iter((id == "ses_rules").then_some(rule));
+            // The folder of `ses_left` has a conversation that was written to since.
             println!(
                 "{}",
-                serde_json::json!({"data": {"id": id, "permissions": rules}})
+                serde_json::json!({"data": {"id": id, "permissions": rules,
+                    "location": {"directory": id}}})
+            );
+        }
+        ["api", "--standalone", "session.list", "--param", folder, ..] => {
+            let own = serde_json::json!({"id": "ses_own", "time": {"updated": u32::MAX}});
+            let new = serde_json::json!({"id": "ses_new", "time": {"updated": i64::MAX}});
+            let mut list = Vec::from_iter((folder == "directory=ses_left").then_some(new));
+            list.push(own);
+            println!("{}", serde_json::json!({"data": list}));
+        }
+        ["api", "--standalone", "POST", path, ..] => {
+            let id = path.rsplit('/').nth(1).unwrap_or_default();
+            println!(
+                "{}",
+                serde_json::json!({"data": {"id": "ses_copy", "fork": {"sessionID": id}}})
             );
         }
         ["session", "delete", ..] => {}

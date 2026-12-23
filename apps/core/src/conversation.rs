@@ -88,6 +88,11 @@ pub struct Incoming {
 }
 
 impl Incoming {
+    /// Let in by the grant and not put to its owner yet, as it is once an agent failed on it.
+    fn unseen(&self) -> bool {
+        self.automatic && self.detail.is_none()
+    }
+
     /// As the owner's surfaces see it.
     fn shown(self, step: Option<Step>, way: Option<Way>) -> QuestionView {
         QuestionView {
@@ -446,7 +451,7 @@ impl Conversations {
         if let Err(code) = self.still_allowed(&item) {
             return error(code);
         }
-        let way = self.panes.way(&item.session_id, item.automatic);
+        let way = self.panes.way(&item.session_id, item.unseen());
         match way {
             Way::None => return error("no_agent"),
             Way::Yourself => return error("cannot_answer"),
@@ -458,6 +463,7 @@ impl Conversations {
             Some(i) if i.status == "delivered" => {
                 i.status = "running".into();
                 i.live = way == Way::Live;
+                i.detail = None;
                 i.updated_ms = now_ms();
                 true
             }
@@ -609,7 +615,7 @@ impl Conversations {
         list.sort_by_key(|i| i.created_ms);
         let stages = self.stages();
         let shown = list.into_iter().map(|i| {
-            let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id, i.automatic));
+            let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id, i.unseen()));
             let step = stages.get(&i.request_id).copied();
             i.shown(step, way)
         });
@@ -649,8 +655,13 @@ impl Conversations {
                 tracing::info!(request = id, code = %code, "draft failed");
                 // Unless it was cancelled or revoked meanwhile.
                 if self.incoming(id).is_some_and(|i| i.status == "running") {
-                    self.set_incoming(id, "failed", Some(&code));
-                    self.decline_to_relay(id, "failed");
+                    if code == "session_changed" {
+                        self.set_incoming(id, "failed", Some(&code));
+                        self.decline_to_relay(id, "failed");
+                    } else {
+                        // Its owner can still write the answer, or let the agent try again.
+                        self.set_incoming(id, "delivered", Some(&code));
+                    }
                 }
             }
         }
@@ -680,7 +691,7 @@ impl Conversations {
             this.stages().insert(request.clone(), Step::At(stage));
         };
         crate::own_agents::ask(agent, &item.question, &from, ANSWER_TIMEOUT, progress)
-            .map_err(|e| e.code.to_owned())
+            .map_err(|e| e.reason())
     }
 
     pub fn decline(&self, id: &str, discard: bool) -> Response {
@@ -714,6 +725,7 @@ impl Conversations {
                 self.update(|s| {
                     if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
                         i.source = Some("owner".into());
+                        i.detail = None;
                     }
                 });
             }
@@ -1012,7 +1024,10 @@ async fn relay_holds(paths: &StatePaths, grant: &str) -> Option<bool> {
 fn room_for_automatic(inbox: &[Incoming], now: i64) -> bool {
     let limits = weavr_policy::Limits::default();
     let mine = || inbox.iter().filter(|i| i.automatic);
-    let running = mine().filter(|i| matches!(i.status.as_str(), "delivered" | "running"));
+    let running = mine().filter(|i| match i.status.as_str() {
+        "delivered" => i.unseen(),
+        status => status == "running",
+    });
     let lately = mine().filter(|i| i.created_ms > now - 3_600_000);
     running.count() < limits.concurrent as usize && lately.count() < limits.per_hour as usize
 }
@@ -1351,6 +1366,14 @@ mod tests {
         let room = |inbox: &[Incoming]| room_for_automatic(inbox, now_ms());
         assert!(room(&[of("running", true, 1), of("running", false, 1)]));
         assert!(!room(&[of("running", true, 1), of("delivered", true, 1)]));
+        let back = Incoming {
+            detail: Some("provider_error".into()),
+            ..of("delivered", true, 1)
+        };
+        assert!(
+            room(&[of("running", true, 1), back]),
+            "it waits for a person"
+        );
         let hour = |age| -> Vec<Incoming> { (0..30).map(|_| of("released", true, age)).collect() };
         assert!(!room(&hour(59)));
         assert!(room(&hour(61)) && room(&hour(59)[1..]));

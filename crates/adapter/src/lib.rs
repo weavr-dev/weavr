@@ -13,6 +13,7 @@ mod record;
 mod resume;
 mod tasks;
 mod template;
+mod trial;
 
 pub use ask::{Answer, AskError, Question, ask, command_for, parse_output, version_was_tried};
 pub use background::Background;

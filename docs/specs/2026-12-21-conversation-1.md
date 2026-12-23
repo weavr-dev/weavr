@@ -88,7 +88,7 @@ The rule of the gates (`intake_gate`, `release_gate`) is in `policy`; this modul
 | `cancelled` | The sender cancelled | — | Yes |
 | `expired` | The request or the grant ran out of time | Ask for a new grant | Yes |
 | `revoked` | The grant was revoked or became void | Ask for a new grant | Yes |
-| `failed` | An error while the agent was running, or the result is unclear | Wait; the owner decides to run it again or decline | No |
+| `failed` | The agent was stopped or its terminal ended while it ran, or the result is unclear | Wait; the owner decides to run it again or decline | No |
 
 Delivery states (`accepted`, `delivered`, `offline`, `rejected`, `unknown`) belong to `relay`; `delivered` marks the same moment in both. The sender does not see at which gate a request waits; both appear as `pending_approval`.
 
@@ -98,6 +98,7 @@ Rules:
 2. **Cancelling is a separate command.** It does not delete an answer that was sent; delivered content cannot be taken back (WR-UI-11).
 3. **If the grant ends, the request ends.** A pending request tied to a revoked, expired or void grant does not go on; an answer approved but not sent does not leave. A new grant does not send an old draft (WR-SEC-05).
 4. **An unclear result is not run again.** If the process crashes while the agent is running, the request becomes `failed`. No second model call starts without the owner's decision (WR-SEC-15). The request stays `failed` until the owner decides or its time runs out.
+   - 🟡 **A run for a draft that ends without an answer gives the question back,** for example when the tool's account is at its limit. The request waits for the owner as before (`pending_approval` for the sender), and the owner sees the reason. They can write the answer, decline, or let the agent try once more; nothing is tried again by itself.
 5. **One question, one answer.** An answer does not trigger another tool or a new request by itself (WR-SEC-14). A follow-up question is a new request in the same conversation.
 
 ### 3.3 Where does an approved answer wait?

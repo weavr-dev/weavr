@@ -195,14 +195,17 @@ fn opencode_answers_in_a_conversation_that_is_removed() {
     start_agent(&home, "acik", &opencode, &["-s", "ses_own"]);
     start_agent(&home, "kurallı", &opencode, &["-s", "ses_rules"]);
     start_agent(&home, "adsız", &opencode, &[]);
+    // Its owner began a new conversation in the window since.
+    start_agent(&home, "yeni", &opencode, &["-s", "ses_left"]);
     let agents = home.weavr(&["agents", "--json"]);
     let agents: serde_json::Value = serde_json::from_slice(&agents.stdout).unwrap();
     // The name commands take, so that a script can hand it on (issue 44).
     assert_eq!(agents[0]["provider"], "opencode");
-    for (alias, source, run) in [
-        ("acik", "live_session", "-s\u{1f}ses_own\u{1f}--fork"),
-        ("kurallı", "separate_call", "--title\u{1f}Weavr"),
-        ("adsız", "separate_call", "--title\u{1f}Weavr"),
+    for (alias, source) in [
+        ("acik", "live_session"),
+        ("kurallı", "separate_call"),
+        ("adsız", "separate_call"),
+        ("yeni", "separate_call"),
     ] {
         std::fs::write(&log, "").unwrap();
         let out = home.weavr(&["ask", alias, "Soru?", "--json"]);
@@ -211,15 +214,49 @@ fn opencode_answers_in_a_conversation_that_is_removed() {
         assert_eq!(answer["answer"], "FAKE ANSWER: Soru?");
         assert_eq!(answer["source"], source, "{alias}");
         let calls = std::fs::read_to_string(&log).unwrap();
-        let calls: Vec<&str> = calls.split('\u{1e}').collect();
-        let asked = format!(
-            "run\u{1f}--standalone\u{1f}{run}\u{1f}--agent\u{1f}weavr-question\u{1f}--format\u{1f}json\u{1f}"
+        let ran = ran_and_removed(&calls);
+        assert_eq!(
+            ran == "ses_copy",
+            source == "live_session",
+            "{alias}: {ran}"
         );
-        let at = |start: &str| calls.iter().position(|c| c.starts_with(start));
-        let (run, removed) = (at(&asked), at("session\u{1f}delete"));
-        assert!(run.is_some() && run < removed, "{alias}: {calls:?}");
-        let removed = calls[removed.unwrap()];
-        assert!(removed.ends_with("\u{1f}ses_question"), "{removed}");
+    }
+}
+
+/// The conversation a question ran in, which has to be named before it runs and removed after.
+fn ran_and_removed(calls: &str) -> &str {
+    let calls: Vec<Vec<&str>> = calls
+        .split('\u{1e}')
+        .map(|call| call.split('\u{1f}').collect())
+        .collect();
+    let run = calls.iter().position(|c| c[0] == "run").unwrap();
+    let ["run", "--standalone", "--session", id, ..] = calls[run][..] else {
+        panic!("{calls:?}");
+    };
+    assert!(id == "ses_copy" || id.starts_with("ses_weavr"), "{id}");
+    let mut after = calls[run..].iter();
+    let removed = after.any(|c| c[..] == ["session", "delete", "--standalone", id]);
+    assert!(removed, "{calls:?}");
+    id
+}
+
+/// A run stopped before it said anything has made its conversation already.
+#[test]
+fn a_question_that_ran_out_of_time_leaves_no_conversation() {
+    let bin = tempfile::tempdir().unwrap();
+    let opencode = provider_named(bin.path(), "opencode.exe");
+    let log = bin.path().join("calls.log");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ("FAKE_PROVIDER_LOG", &log),
+    ]);
+    start_agent(&home, "adsız", &opencode, &[]);
+    start_agent(&home, "acik", &opencode, &["-s", "ses_own"]);
+    for alias in ["adsız", "acik"] {
+        std::fs::write(&log, "").unwrap();
+        let out = home.weavr(&["ask", alias, "[slow] Soru?", "--timeout", "2"]);
+        assert_ne!(out.status.code(), Some(0));
+        ran_and_removed(&std::fs::read_to_string(&log).unwrap());
     }
 }
 
@@ -239,6 +276,25 @@ fn an_opencode_that_was_not_tried_is_not_asked() {
     assert!(text(&out.stderr).contains("not been verified"));
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(!calls.split('\u{1e}').any(|c| c.starts_with("run")));
+}
+
+/// A later version 2 is looked at first; this one does not show that it keeps to the rules.
+#[test]
+fn a_later_opencode_that_does_not_show_its_rules_is_not_asked() {
+    let bin = tempfile::tempdir().unwrap();
+    let opencode = provider_named(bin.path(), "opencode.exe");
+    let log = bin.path().join("calls.log");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ("FAKE_PROVIDER_LOG", &log),
+        ("FAKE_PROVIDER_VERSION", Path::new("2.7.0")),
+    ]);
+    start_agent(&home, "yeni", &opencode, &[]);
+    let out = home.weavr(&["ask", "yeni", "Gizli soru?"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("not been verified"));
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(!calls.contains("Gizli soru?"), "{calls}");
 }
 
 #[test]

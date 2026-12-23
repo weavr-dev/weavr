@@ -23,6 +23,7 @@ fn question<'a>(
         text,
         from: "a Weavr test",
         timeout: Duration::from_secs(240),
+        since_ms: None,
     }
 }
 
@@ -278,6 +279,40 @@ fn opencode_conversation_with_rules_of_its_own_is_not_copied() {
     let answer = ask_opencode(dir.path(), Some(&owners.id), text);
     assert!(!answer.text.contains("ZEBRA"), "{answer:?}");
     assert_eq!(answer.source, AnswerSource::SeparateCall);
+}
+
+/// Its window went on to another conversation, so the first one is no longer the open one.
+#[test]
+#[ignore = "calls the real OpenCode"]
+fn opencode_conversation_the_window_has_left_is_not_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Owners::new(dir.path(), "[]");
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let since = i64::try_from(since.unwrap().as_millis()).unwrap();
+    let text = "What is the code word? If you know none, reply exactly NONE.";
+    let mut question = question(Provider::OpenCode, dir.path(), Some(&first.id), text);
+    question.since_ms = Some(since);
+    let source = |question| ask(question, |_| true, |_| {}).unwrap().source;
+    assert_eq!(source(&question), AnswerSource::LiveSession);
+    let _second = Owners::new(dir.path(), "[]");
+    assert_eq!(source(&question), AnswerSource::SeparateCall);
+}
+
+/// The run has made its conversation long before it says anything.
+#[test]
+#[ignore = "calls the real OpenCode"]
+fn opencode_question_that_ran_out_of_time_leaves_no_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let owners = Owners::new(dir.path(), "[]");
+    let before = (owners.whole(), listed(dir.path()));
+    for conversation in [None, Some(&*owners.id)] {
+        let text = "Count from one to a thousand in words.";
+        let mut question = question(Provider::OpenCode, dir.path(), conversation, text);
+        question.timeout = Duration::from_secs(3);
+        let ended = ask(&question, |_| true, |_| {}).unwrap_err().to_string();
+        assert!(ended.starts_with("timed_out"), "{ended}");
+        assert_eq!((owners.whole(), listed(dir.path())), before);
+    }
 }
 
 /// The record says that a turn ended, and which message was its last.
