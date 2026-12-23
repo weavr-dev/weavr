@@ -40,12 +40,11 @@ fn behind(shim: &str, folder: &Path, name: &str) -> Option<PathBuf> {
     Some(folder.join(inside))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn the_program_behind_npms_cmd_file_is_found() {
         let dir = tempfile::tempdir().unwrap();

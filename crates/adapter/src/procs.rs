@@ -60,7 +60,9 @@ fn parse_table(text: &str) -> Vec<ProcInfo> {
             let mut fields = line.splitn(4, '\t');
             let pid = fields.next()?.trim().parse().ok()?;
             let parent = fields.next()?.trim().parse().ok()?;
-            let name = fields.next()?.trim().to_owned();
+            // On macOS this is the program as it was called, often with its path.
+            let name = fields.next()?.trim();
+            let name = name.rsplit('/').next().unwrap_or(name).to_owned();
             let command_line = fields.next().unwrap_or("").trim().to_owned();
             Some(ProcInfo {
                 pid,
@@ -137,13 +139,23 @@ mod tests {
         assert_eq!(find_agent(&table, 30).unwrap().1.pid, 30);
     }
 
+    /// `ps` of macOS prints the program as it was called, often with its whole path.
+    #[test]
+    fn a_program_is_known_by_the_last_part_of_its_path() {
+        let ps = "10\t1\t-zsh\t-zsh\n\
+            11\t10\t/Users/elif/.local/bin/claude\t/Users/elif/.local/bin/claude --resume c-1\n";
+        let table = parse_table(ps);
+        let (provider, agent) = find_agent(&table, 10).unwrap();
+        assert_eq!((provider, agent.pid), (Provider::ClaudeCode, 11));
+        assert!(agent.command_line.ends_with("--resume c-1"));
+    }
+
     #[test]
     fn a_cycle_in_the_table_does_not_hang() {
         let table = vec![p(1, 2, "cmd.exe"), p(2, 1, "cmd.exe")];
         assert!(find_agent(&table, 1).is_none());
     }
 
-    #[cfg(windows)]
     #[test]
     fn the_real_table_contains_this_process() {
         let me = std::process::id();

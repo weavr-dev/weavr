@@ -60,7 +60,8 @@ fn working_program() -> PathBuf {
         // curl knows `--version` and needs nothing beside it.
         PathBuf::from(std::env::var("SystemRoot").unwrap()).join(r"System32\curl.exe")
     } else {
-        "/bin/true".into()
+        // Not in /bin on macOS.
+        "/usr/bin/true".into()
     }
 }
 
