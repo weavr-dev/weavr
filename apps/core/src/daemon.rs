@@ -826,7 +826,9 @@ impl Handler for DaemonHandler {
             Request::Agents
             | Request::AgentFeatures { .. }
             | Request::AskAgent { .. }
-            | Request::AgentTools => self.agents_request(request, &caller),
+            | Request::AgentTools
+            | Request::AgentExplain { .. }
+            | Request::AgentTemplate { .. } => self.agents_request(request, &caller),
             other => self.handle(other),
         }
     }

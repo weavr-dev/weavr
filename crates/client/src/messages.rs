@@ -30,7 +30,7 @@ pub const PROTOCOL: u32 = 1;
 /// in [`Response::Ended`]; panes keep the agents that ended with the service.
 ///
 /// 5: [`Request::OrderWorkspaces`]; the place of a workspace in a [`WorkspaceView`].
-pub const CONTRACT: u32 = 5;
+pub const CONTRACT: u32 = 6;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +379,14 @@ pub enum Request {
     },
     /// Which AI tools take questions, and which others are followed; [`Response::AgentTools`].
     AgentTools,
+    /// How the screen of the agent in a session is read (`adapter-7`); [`Response::Json`].
+    AgentExplain {
+        target: String,
+    },
+    /// The built-in template of a tool, by its name or its program's; [`Response::Json`].
+    AgentTemplate {
+        tool: String,
+    },
     /// Any request this build does not know; never sent. The service answers it with the code
     /// `unsupported_request` and goes on.
     #[serde(other)]

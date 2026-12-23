@@ -2,9 +2,9 @@
 //! (`adapter-2`). A template is data: a new tool needs a file, not code. The screen is only
 //! read; nothing on it is ever followed as an instruction (WR-SEC-06).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use weavr_types::Stage;
 
 use crate::background::{Background, BackgroundRows};
@@ -13,7 +13,7 @@ use crate::procs::{ProcInfo, Script};
 /// Matches when every text of `all`, one of `any` and a row starting with one of `row_starts`
 /// are there; an empty list asks for nothing. Texts are compared in lower case, and one that the
 /// window breaks into two rows is still found.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
     /// `null`: a view its owner opened, behind which the agent may be doing anything.
@@ -21,14 +21,14 @@ struct Rule {
     stage: Option<Stage>,
     /// Only while something else stands where the tool's input row is. A tool draws its questions
     /// there, so that an answer with the same words is not taken for one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     covered: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     all: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     any: Vec<String>,
     /// Patterns, see [`read_row`].
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     row_starts: Vec<String>,
 }
 
@@ -59,6 +59,34 @@ pub struct Template {
     /// The first match wins. Without rules the general ones below are used.
     #[serde(default)]
     rules: Vec<Rule>,
+    /// The person's own file that it was read from; `None` for a built-in one.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
+}
+
+/// What a template reads on a screen, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    /// `None` when the screen does not tell.
+    pub stage: Option<Stage>,
+    /// The first rule that fits; without one, a screen that is not empty shows an idle tool.
+    pub rule: Option<Fitting>,
+}
+
+/// A rule, for whoever writes a template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fitting {
+    /// Its place among the template's rules, from 1. A file without rules gets general ones.
+    pub number: usize,
+    /// The rule as JSON.
+    pub words: String,
+}
+
+/// A file that is no template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Broken {
+    pub file: String,
+    pub reason: String,
 }
 
 /// The row a person types into: what stands before the cursor when nothing is typed, and how
@@ -126,7 +154,7 @@ fn default_rows() -> usize {
 #[derive(Debug, Clone, Default)]
 pub struct Templates {
     pub list: Vec<Template>,
-    pub broken: Vec<String>,
+    pub broken: Vec<Broken>,
 }
 
 /// Longer names are cut; no list has room for more.
@@ -209,12 +237,12 @@ fn general_rules() -> Vec<Rule> {
 }
 
 impl Template {
-    fn read(bytes: &[u8]) -> Option<Template> {
-        let mut template: Template = serde_json::from_slice(bytes).ok()?;
+    fn read(bytes: &[u8]) -> Result<Template, serde_json::Error> {
+        let mut template: Template = serde_json::from_slice(bytes)?;
         if template.rules.is_empty() {
             template.rules = general_rules();
         }
-        Some(template)
+        Ok(template)
     }
 
     /// Whether a question can be put to the tool where it is open.
@@ -311,6 +339,26 @@ impl Template {
     /// The stage `screen` shows, one row per line; `None` when it does not tell: it is empty, or
     /// its owner opened a view over it.
     pub fn stage(&self, screen: &str) -> Option<Stage> {
+        match self.rule_for(screen)? {
+            Some((_, rule)) => rule.stage,
+            None => Some(Stage::Idle),
+        }
+    }
+
+    /// The stage, and the rule that decided it.
+    pub fn reading(&self, screen: &str) -> Reading {
+        let rule = self.rule_for(screen).flatten();
+        Reading {
+            stage: self.stage(screen),
+            rule: rule.map(|(at, rule)| Fitting {
+                number: at + 1,
+                words: serde_json::to_string(rule).unwrap_or_default(),
+            }),
+        }
+    }
+
+    /// The first rule that fits `screen`, and its place; `None` for an empty screen.
+    fn rule_for(&self, screen: &str) -> Option<Option<(usize, &Rule)>> {
         let rows: Vec<String> = screen
             .lines()
             .map(str::trim)
@@ -323,8 +371,8 @@ impl Template {
         let covered = !self.shows_input(&rows);
         let rows = &rows[rows.len().saturating_sub(self.rows)..];
         let text = rows.join(" ");
-        let rule = self.rules.iter().find(|r| r.matches(rows, &text, covered));
-        rule.map_or(Some(Stage::Idle), |r| r.stage)
+        let mut rules = self.rules.iter().enumerate();
+        Some(rules.find(|(_, r)| r.matches(rows, &text, covered)))
     }
 
     /// Whether the tool's input row is among `rows`. Never for a tool that is not known to have
@@ -353,7 +401,7 @@ impl Template {
     }
 }
 
-const BUILT_IN: [&str; 9] = [
+const BUILT_IN: &[&str] = &[
     include_str!("../templates/claude-code.json"),
     include_str!("../templates/antigravity.json"),
     include_str!("../templates/opencode.json"),
@@ -365,13 +413,19 @@ const BUILT_IN: [&str; 9] = [
     include_str!("../templates/cursor.json"),
 ];
 
+/// The text of the built-in template `id`, to begin a file of one's own with.
+pub fn built_in(id: &str) -> Option<&'static str> {
+    let is_it = |text: &&&str| Template::read(text.as_bytes()).is_ok_and(|t| t.id == id);
+    BUILT_IN.iter().find(is_it).copied()
+}
+
 impl Templates {
     /// The built-in templates, then those in `folder` (`*.json`).
     pub fn load(folder: Option<&Path>) -> Templates {
         let mut found = Templates {
             list: BUILT_IN
                 .iter()
-                .filter_map(|text| Template::read(text.as_bytes()))
+                .filter_map(|text| Template::read(text.as_bytes()).ok())
                 .collect(),
             broken: Vec::new(),
         };
@@ -384,17 +438,20 @@ impl Templates {
             .collect();
         files.sort();
         for file in files {
-            let read = std::fs::read(&file).ok();
-            match read.and_then(|bytes| Template::read(&bytes)) {
-                Some(new) => {
+            let read = std::fs::read(&file).map_err(|e| e.to_string());
+            match read.and_then(|bytes| Template::read(&bytes).map_err(|e| e.to_string())) {
+                Ok(mut new) => {
+                    new.file = Some(file);
                     found.list.retain(|t| t.id != new.id);
                     found.list.push(new);
                 }
-                None => found.broken.push(
-                    file.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                ),
+                Err(reason) => {
+                    let name = file.file_name().unwrap_or_default();
+                    found.broken.push(Broken {
+                        file: name.to_string_lossy().into_owned(),
+                        reason,
+                    });
+                }
             }
         }
         found
@@ -440,6 +497,8 @@ impl Templates {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use serde_json::Value;
+
     use super::*;
 
     fn stage(program: &str, screen: &str) -> Option<Stage> {
@@ -868,7 +927,12 @@ mod tests {
         );
         write("not.txt", "şablon değil");
         let found = Templates::load(Some(dir.path()));
-        assert_eq!(found.broken, ["bozuk.json", "eksik.json"]);
+        let broken: Vec<&str> = found.broken.iter().map(|b| b.file.as_str()).collect();
+        assert_eq!(broken, ["bozuk.json", "eksik.json"]);
+        assert!(
+            found.broken[1].reason.contains("missing field"),
+            "{found:?}"
+        );
         let new = found.of_program("yeni-cli.exe").unwrap();
         // Without rules of its own, the general ones: a turning sign or "esc to interrupt".
         assert_eq!(new.stage("⠹ okuyor\n> "), Some(Stage::Working));
@@ -888,6 +952,44 @@ mod tests {
             let template = built_in.by_id(provider.id()).unwrap();
             assert_eq!(template.programs, [provider.program()]);
             assert_eq!(template.name, provider.name());
+        }
+    }
+
+    #[test]
+    fn the_rule_that_decided_is_named() {
+        let screen = "● Bash(cargo test)\n\n✻ Working… (esc to interrupt)\n❯ ";
+        let templates = Templates::load(None);
+        let claude = templates.of_program("claude").unwrap();
+        let read = claude.reading(screen);
+        assert_eq!(read.stage, Some(Stage::Working));
+        let rule = read.rule.unwrap();
+        let words: Value = serde_json::from_str(&rule.words).unwrap();
+        assert_eq!(words["any"][0], "esc to interrupt");
+        assert_eq!(words["stage"], "working");
+        assert!(words.get("all").is_none(), "only what it asks for: {words}");
+        // Counted as they stand in the file.
+        let rules: Value = serde_json::from_str(built_in("claude-code").unwrap()).unwrap();
+        assert_eq!(rules["rules"][rule.number - 1]["any"], words["any"]);
+        let idle = claude.reading("● OK\n❯ ");
+        assert_eq!((idle.stage, idle.rule), (Some(Stage::Idle), None));
+        assert_eq!(claude.reading("").stage, None);
+    }
+
+    #[test]
+    fn a_template_knows_the_file_it_came_from_and_a_built_in_one_can_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(built_in("nobody"), None);
+        for template in Templates::load(None).list {
+            assert_eq!(template.file, None);
+            let text = built_in(&template.id).unwrap();
+            std::fs::write(dir.path().join(format!("{}.json", template.id)), text).unwrap();
+        }
+        let own = Templates::load(Some(dir.path()));
+        assert!(own.broken.is_empty(), "{:?}", own.broken);
+        assert_eq!(own.list.len(), BUILT_IN.len());
+        for template in own.list {
+            let file = dir.path().join(format!("{}.json", template.id));
+            assert_eq!(template.file, Some(file));
         }
     }
 }

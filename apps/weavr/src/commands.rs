@@ -369,6 +369,14 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             action: Some(AgentsAction::Features { target, json }),
             ..
         } => agents_features(&mut conn, m, &target, json).await,
+        Command::Agents {
+            action: Some(AgentsAction::Explain { target, json }),
+            ..
+        } => agents_explain(&mut conn, m, &target, json).await,
+        Command::Agents {
+            action: Some(AgentsAction::Template { tool }),
+            ..
+        } => agents_template(&mut conn, m, &tool).await,
         Command::Ask {
             target,
             question,
@@ -602,6 +610,97 @@ async fn agents_features(conn: &mut Connection, m: &Messages, target: &str, json
             m.get(&format!("support.{support}"))
         );
     }
+    Ok(())
+}
+
+/// What the service answers to a request about a tool as JSON.
+async fn about_agent(
+    conn: &mut Connection,
+    m: &Messages,
+    request: Request,
+) -> Result<serde_json::Value, Failure> {
+    match call(conn, m, request).await? {
+        Response::Json { value } => Ok(value),
+        Response::Error { code } => Err(match code.as_str() {
+            "unsupported_request" | "invalid_request" => {
+                failure(EXIT_UNEXPECTED, m.get("error.older_service"))
+            }
+            "unknown_tool" => failure(EXIT_UNREACHABLE, m.get("error.unknown_tool")),
+            _ => unexpected(m, code),
+        }),
+        other => Err(unexpected(m, format!("{other:?}"))),
+    }
+}
+
+/// `weavr agents explain`: which rule says what the agent does, for whoever writes a template.
+async fn agents_explain(conn: &mut Connection, m: &Messages, target: &str, json: bool) -> Outcome {
+    let session = resolve_target(conn, m, target).await?;
+    let target = session.id;
+    let value = about_agent(conn, m, Request::AgentExplain { target }).await?;
+    if json {
+        return print_json(&value, m);
+    }
+    for line in explained(&value, m) {
+        println!("{}", printable(&line));
+    }
+    Ok(())
+}
+
+fn explained(value: &serde_json::Value, m: &Messages) -> Vec<String> {
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+    let list = |v: &serde_json::Value, of: &dyn Fn(&serde_json::Value) -> String| {
+        let items: Vec<String> = v.as_array().into_iter().flatten().map(of).collect();
+        items.join(", ")
+    };
+    let mut lines = Vec::new();
+    let mut say = |key: &str, args: &[(&str, &str)]| lines.push(m.fmt(key, args));
+    if value["tool"].is_null() {
+        let programs = list(&value["programs"], &text);
+        say("explain.no_tool", &[("programs", &programs)]);
+    } else {
+        say("explain.tool", &[("tool", &text(&value["name"]))]);
+        match value["template"].as_str() {
+            Some(file) => say("explain.own_template", &[("file", file)]),
+            None => say("explain.built_in", &[("tool", &text(&value["tool"]))]),
+        }
+        let stage = value["stage"].as_str().unwrap_or("unknown");
+        say(
+            "explain.stage",
+            &[("stage", &m.get(&format!("explain.stage.{stage}")))],
+        );
+        let number = value["rule"]["number"].to_string();
+        match value["rule"]["words"].as_str() {
+            Some(words) => say("explain.rule", &[("number", &number), ("words", words)]),
+            None => say("explain.no_rule", &[]),
+        }
+        say(&format!("explain.input.{}", text(&value["input"])), &[]);
+        let child = |c: &serde_json::Value| match c["name"].as_str() {
+            Some(name) => format!("{} ({name})", text(&c["kind"])),
+            None => text(&c["kind"]),
+        };
+        match value["background"].as_array() {
+            None => say("explain.background.unseen", &[]),
+            Some(b) if b.is_empty() => say("explain.background.none", &[]),
+            Some(_) => {
+                let work = list(&value["background"], &child);
+                say("explain.background", &[("work", &work)]);
+            }
+        }
+    }
+    for broken in value["broken"].as_array().into_iter().flatten() {
+        let (file, reason) = (text(&broken["file"]), text(&broken["reason"]));
+        say("explain.broken", &[("file", &file), ("reason", &reason)]);
+    }
+    lines
+}
+
+/// `weavr agents template`: the text alone on stdout, so that it can be written to a file.
+async fn agents_template(conn: &mut Connection, m: &Messages, tool: &str) -> Outcome {
+    let tool = tool.to_owned();
+    let value = about_agent(conn, m, Request::AgentTemplate { tool }).await?;
+    print!("{}", value["text"].as_str().unwrap_or_default());
+    let file = value["file"].as_str().unwrap_or_default();
+    eprintln!("{}", m.fmt("template.place", &[("file", file)]));
     Ok(())
 }
 

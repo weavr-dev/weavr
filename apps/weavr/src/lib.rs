@@ -384,6 +384,14 @@ pub enum AgentsAction {
         #[arg(long)]
         json: bool,
     },
+    Explain {
+        target: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Template {
+        tool: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

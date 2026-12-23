@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use weavr_adapter::{Input, Templates};
+
 use super::DaemonHandler;
 use crate::ipc::{AgentAnswer, AgentView, Asker, Caller, FeatureView, Request, Response};
 use crate::own_agents;
@@ -56,6 +58,8 @@ impl DaemonHandler {
                 }
             }),
             Request::AgentTools => Ok(self.agent_tools()),
+            Request::AgentExplain { target } => self.explained(&target),
+            Request::AgentTemplate { tool } => self.template(&tool),
             _ => Err(error("unsupported_request")),
         };
         reply.unwrap_or_else(|refused| refused)
@@ -81,8 +85,66 @@ impl DaemonHandler {
         found.ok_or_else(|| error("no_agent"))
     }
 
+    /// Which rule of which template says what the agent in a session does (`adapter-7`). Nothing
+    /// that stands on the screen is in it (WR-SEC-07).
+    fn explained(&self, target: &str) -> Result<Response, Response> {
+        let info = self.target(target)?;
+        let process = self.registry.process(&info.id).ok_or(Response::NotFound)?;
+        let unreadable = |_| error("processes_unreadable");
+        let table = crate::platform::processes().map_err(unreadable)?;
+        let templates = Templates::load(Some(&self.paths.agents_dir()));
+        // Those below the session's own program, for whoever writes a template for one of them.
+        let programs = std::cell::RefCell::new(Vec::new());
+        let known = |p: &weavr_adapter::ProcInfo| {
+            programs.borrow_mut().push(p.name.clone());
+            templates.of_process(p, crate::platform::command_line)
+        };
+        let pid = process.pid().ok_or(Response::NotFound)?;
+        let found = weavr_adapter::find_program(&table, pid, known);
+        let mut value = serde_json::json!({
+            "session_id": info.id.as_str(), "alias": info.alias.as_str(),
+            "tool": null, "programs": programs.into_inner(),
+            "broken": templates.broken.iter()
+                .map(|b| serde_json::json!({"file": b.file, "reason": b.reason}))
+                .collect::<Vec<_>>(),
+        });
+        if let Some((template, _)) = found {
+            let screen = process.screen_rows().join("\n");
+            let read = template.reading(&screen);
+            let (before, after) = process.cursor_line();
+            let after = after.iter().map(|(t, s)| (t.as_str(), s.as_str()));
+            value["tool"] = template.id.clone().into();
+            value["name"] = template.name.clone().into();
+            value["template"] = serde_json::json!(template.file);
+            value["stage"] = serde_json::json!(read.stage);
+            value["rule"] = read.rule.map_or(
+                serde_json::Value::Null,
+                |rule| serde_json::json!({"number": rule.number, "words": rule.words}),
+            );
+            value["input"] = match template.input_row(&before, after) {
+                Input::Empty => "empty",
+                Input::Typed => "typed",
+                Input::Unseen => "unseen",
+            }
+            .into();
+            value["background"] =
+                serde_json::json!(template.background(&screen).map(|b| b.children));
+        }
+        Ok(Response::Json { value })
+    }
+
+    fn template(&self, tool: &str) -> Result<Response, Response> {
+        let known = Templates::load(None);
+        let found = known.by_id(tool).or_else(|| known.of_program(tool));
+        let text = found.and_then(|t| weavr_adapter::built_in(&t.id).map(|text| (&t.id, text)));
+        let (id, text) = text.ok_or_else(|| error("unknown_tool"))?;
+        let file = self.paths.agents_dir().join(format!("{id}.json"));
+        let value = serde_json::json!({"tool": id, "text": text, "file": file});
+        Ok(Response::Json { value })
+    }
+
     fn agent_tools(&self) -> Response {
-        let known = weavr_adapter::Templates::load(Some(&self.paths.agents_dir()));
+        let known = Templates::load(Some(&self.paths.agents_dir()));
         let tools = weavr_adapter::Provider::ALL;
         let added = known.list.into_iter();
         let added = added.filter(|t| !tools.iter().any(|p| p.id() == t.id));
@@ -92,7 +154,7 @@ impl DaemonHandler {
                 .filter(|p| weavr_adapter::can_answer(*p).is_ok())
                 .collect(),
             added: added.map(|t| t.name).collect(),
-            broken: known.broken,
+            broken: known.broken.into_iter().map(|b| b.file).collect(),
         }
     }
 }

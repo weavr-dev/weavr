@@ -21,7 +21,7 @@ pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, process_table};
 pub use record::{Record, Turn};
-pub use template::{Input, Template, Templates};
+pub use template::{Broken, Fitting, Input, Reading, Template, Templates, built_in};
 pub use tools::claude::{
     ClaudeOpen, Known, afresh, claude_open_since, claude_project_dir, continues, continuing,
     named_conversation, naming,

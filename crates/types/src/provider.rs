@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Gives an AI tool Weavr's own tools (`adapter-1`), as the interface shows it for an example.
+pub const ADD_MCP_TOOLS: &str = "claude mcp add weavr -- weavr mcp";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Provider {

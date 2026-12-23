@@ -557,3 +557,50 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
     );
     assert!(unknown["error"].is_object(), "{unknown}");
 }
+
+/// `adapter-7` AC-3, AC-4: which rule decides is said for a built-in template and for a person's
+/// own file, which is used as soon as it is there.
+#[test]
+fn explain_names_the_rule_that_decided_and_ones_own_file_takes_over() {
+    let home = TestHome::new();
+    let bin = tempfile::tempdir().unwrap();
+    let program = provider_named(bin.path(), "claude.exe");
+    let screen = "Gizli: 1234|Working (esc to interrupt)";
+    start_agent(&home, "ajan", &program, &["--fake-screen", screen]);
+    let explain = || json(&home, &["agents", "explain", "ajan", "--json"]);
+    assert!(wait_until(Duration::from_secs(10), || {
+        explain()["stage"] == "working"
+    }));
+    let built_in = explain();
+    assert_eq!(built_in["tool"], "claude-code");
+    assert!(built_in["template"].is_null(), "{built_in}");
+    let words = built_in["rule"]["words"].as_str().unwrap();
+    assert!(words.contains("esc to interrupt"), "{built_in}");
+    assert!(
+        !built_in.to_string().contains("1234"),
+        "nothing of the screen"
+    );
+
+    let printed = home.weavr(&["agents", "template", "claude"]);
+    let saved = text(&printed.stdout).replace("\"working\"", "\"waiting\"");
+    let folder = home.path().join("agents");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("claude-code.json"), saved).unwrap();
+    std::fs::write(folder.join("bozuk.json"), "{").unwrap();
+    let own = explain();
+    assert_eq!(own["stage"], "waiting", "{own}");
+    let file = own["template"].as_str().unwrap();
+    assert!(file.ends_with("claude-code.json"), "{own}");
+    assert_eq!(own["broken"][0]["file"], "bozuk.json");
+    assert!(own["broken"][0]["reason"].as_str().unwrap().contains("EOF"));
+    let human = ok(&home, &["agents", "explain", "ajan"]);
+    assert!(human.contains("waits for you"), "{human}");
+    assert!(human.contains("bozuk.json"), "{human}");
+
+    home.start_shell("kabuk", None);
+    let shell = json(&home, &["agents", "explain", "kabuk", "--json"]);
+    assert!(shell["tool"].is_null(), "{shell}");
+    assert!(shell["programs"].to_string().contains(".exe"), "{shell}");
+    let unknown = home.weavr(&["agents", "template", "nobody"]);
+    assert_eq!(unknown.status.code(), Some(4));
+}

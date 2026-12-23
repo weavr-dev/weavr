@@ -65,3 +65,45 @@ fn wr_rs_08_unsafe_code_only_in_the_allowed_modules() {
         );
     }
 }
+
+/// `adapter-7` T-1: what is particular to one AI tool lies in its own files, so that a new tool or
+/// a new version of one is a change in one place.
+#[test]
+fn a_tool_is_named_only_in_its_own_places() {
+    let own = |file: &str| {
+        file == "crates/types/src/provider.rs"
+            || file.starts_with("crates/adapter/src/tools/")
+            || file.ends_with("/tests.rs")
+            || !file.contains("/src/")
+    };
+    let root = workspace_root();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    rust_files(&root.join("apps"), &mut files);
+    let names = weavr_types::Provider::ALL.map(|p| {
+        let variant = format!("Provider::{p:?}");
+        [
+            variant,
+            format!("\"{}", p.id()),
+            format!("\"{}", p.program()),
+        ]
+    });
+    let mut found = Vec::new();
+    for file in files {
+        let relative = file.strip_prefix(&root).unwrap().to_string_lossy();
+        let relative = relative.replace('\\', "/");
+        if own(&relative) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        // Tests may name them.
+        let code = text.split("\nmod tests {").next().unwrap();
+        for (at, line) in code.lines().enumerate() {
+            let line = line.split("//").next().unwrap();
+            if names.iter().flatten().any(|n| line.contains(n.as_str())) {
+                found.push(format!("{relative}:{}: {}", at + 1, line.trim()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
