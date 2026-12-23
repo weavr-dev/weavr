@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 
-pub use self::started::Conversations;
 use self::started::command_text;
+pub use self::started::{Conversations, OpenTool};
 use crate::workspace_key;
 use crate::{
     Alias, Clock, CommandSpec, Description, IdError, IdSource, LastScreen, Layout, ProcessStatus,
@@ -74,8 +74,10 @@ struct Entry {
     last: Option<Arc<LastScreen>>,
     /// A layout has had it: whoever closed its pane does not want it back.
     placed: bool,
-    /// The conversation its AI tool was last seen with, as it is written down.
-    open: Option<String>,
+    /// The AI tool that was last seen in it, as it is written down.
+    tool: Option<OpenTool>,
+    /// It was not there the last time.
+    missed: bool,
 }
 
 /// So many ended sessions keep their last screen.
@@ -178,6 +180,18 @@ impl SessionRegistry {
         spec: CommandSpec,
         size: TermSize,
     ) -> Result<SessionInfo, SessionError> {
+        self.start_as(alias, spec, None, size)
+    }
+
+    /// Starts a session of `spec` that begins by running `run` instead: a shell with something
+    /// in it, perhaps in another folder. Later it is started again as `spec`.
+    pub fn start_as(
+        &self,
+        alias: Option<Alias>,
+        spec: CommandSpec,
+        run: Option<&CommandSpec>,
+        size: TermSize,
+    ) -> Result<SessionInfo, SessionError> {
         let inner = &self.inner;
         let id = inner.ids.session_id()?;
         // What was said about this name in this folder still holds; only a name someone chose
@@ -192,7 +206,11 @@ impl SessionRegistry {
             let taken = |name: &str| running.clone().any(|s| s.alias.as_str() == name);
             Alias::of_program(spec.program.as_deref()).free(taken)
         });
-        let process = Arc::new(PtyProcess::spawn_marked(&spec, size, self.mark)?);
+        let process = Arc::new(PtyProcess::spawn_marked(
+            run.unwrap_or(&spec),
+            size,
+            self.mark,
+        )?);
         let info = SessionInfo {
             id: id.clone(),
             alias,
@@ -218,7 +236,8 @@ impl SessionRegistry {
             stopping: false,
             last: None,
             placed: false,
-            open: None,
+            tool: None,
+            missed: false,
         });
         let _ = inner.events.send(SessionEvent::Started(id.clone()));
 

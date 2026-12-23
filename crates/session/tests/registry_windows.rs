@@ -470,3 +470,47 @@ fn a_command_line_is_kept_only_while_something_can_show_it() {
     after.mark_lost_from_previous_instances().unwrap();
     assert_eq!(kept(), [false; 4]);
 }
+
+/// The tool in a shell is noted without a word of its command line. One look without it may be
+/// the computer shutting down; the second says that the person left it.
+#[test]
+fn a_tool_in_a_shell_is_noted_until_it_is_gone_for_certain() {
+    use weavr_session::OpenTool;
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let id = reg.start(None, cmd_shell(), size80x24()).unwrap().id;
+    let tool = |name: &str| OpenTool {
+        provider: weavr_types::Provider::ClaudeCode,
+        conversation: Some(name.to_owned()),
+        folder: Some("C:/shop-api".into()),
+    };
+    assert_eq!(reg.open_tool(&id), None);
+    for name in ["one", "two"] {
+        reg.saw_tool(&id, Some(tool(name)), false);
+        assert_eq!(reg.open_tool(&id), Some(tool(name)));
+    }
+    let had = reg.conversations(&id);
+    assert_eq!(had.last.as_deref(), Some("two"));
+    let other = reg.start(None, cmd_shell(), size80x24()).unwrap().id;
+    let beside = reg.conversations(&other);
+    assert_eq!(beside.others, ["one", "two"]);
+    assert_eq!(beside.open, ["two"]);
+
+    reg.saw_tool(&id, None, false);
+    assert_eq!(reg.open_tool(&id), Some(tool("two")), "once");
+    reg.saw_tool(&id, Some(tool("two")), false);
+    reg.saw_tool(&id, None, false);
+    assert_eq!(reg.open_tool(&id), Some(tool("two")), "once again");
+    reg.saw_tool(&id, None, false);
+    assert_eq!(reg.open_tool(&id), None);
+    assert!(reg.conversations(&other).open.is_empty());
+    reg.saw_tool(&id, Some(tool("two")), false);
+    reg.saw_tool(&id, None, true);
+    assert_eq!(reg.open_tool(&id), None, "the sessions end now");
+
+    reg.saw_tool(&id, Some(tool("two")), false);
+    reg.terminate(&id).unwrap();
+    assert_eq!(reg.open_tool(&id), None, "its owner ended it");
+    assert_eq!(reg.conversations(&id).last.as_deref(), Some("two"));
+    reg.terminate(&other).unwrap();
+}

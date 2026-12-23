@@ -7,19 +7,24 @@ use std::path::PathBuf;
 use rusqlite::{Connection, params};
 
 use super::{COLUMNS, Store, StoreError, row_to_info};
-use crate::{Layout, SessionId, SessionInfo};
+use crate::{Layout, OpenTool, Provider, SessionId, SessionInfo};
 
 /// In the header of a file that was written anew without what earlier versions left in it.
 const CLEAN: i64 = 0x5765_6176;
 
-/// An older version leaves the table alone and still reads the rest, so the schema version stays.
+/// An older version leaves the tables alone and still reads the rest, so the schema version stays.
 pub(super) fn prepare(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS conversations(
              session TEXT NOT NULL,
              name TEXT NOT NULL,
              seen_ms INTEGER,
-             PRIMARY KEY(session, name));",
+             PRIMARY KEY(session, name));
+         CREATE TABLE IF NOT EXISTS open_tools(
+             session TEXT PRIMARY KEY,
+             provider TEXT NOT NULL,
+             conversation TEXT,
+             folder TEXT);",
     )?;
     let mark: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     if mark == CLEAN {
@@ -50,6 +55,8 @@ pub(crate) struct Had {
     /// The names that were written down, and when the tool was seen to have it open; the last
     /// one it was seen with comes last.
     pub names: Vec<(String, Option<i64>)>,
+    /// The one that is open in the tool that runs in it, or did when it ended.
+    pub open: Option<String>,
 }
 
 impl Store {
@@ -71,9 +78,10 @@ impl Store {
         let conn = self.conn();
         let mut query = conn.prepare(
             "SELECT s.id, s.workspace, s.command, s.started_at_ms, s.ended_at_ms,
-                    s.daemon_instance, c.name, c.seen_ms
+                    s.daemon_instance, c.name, c.seen_ms, t.conversation
              FROM (SELECT rowid AS number, * FROM sessions ORDER BY rowid DESC LIMIT ?1) s
              LEFT JOIN conversations c ON c.session = s.id
+             LEFT JOIN open_tools t ON t.session = s.id
              ORDER BY s.number DESC, c.seen_ms",
         )?;
         let mut rows = query.query([most])?;
@@ -95,6 +103,7 @@ impl Store {
                     ended_at_ms: row.get(4)?,
                     instance: row.get(5)?,
                     names: name.into_iter().collect(),
+                    open: row.get(8)?,
                 }),
             }
         }
@@ -151,23 +160,57 @@ impl Store {
                 "UPDATE sessions SET command = '' WHERE id = ?1",
                 [id.as_str()],
             )?;
+            tx.execute("DELETE FROM open_tools WHERE session = ?1", [id.as_str()])?;
         }
         tx.commit()?;
         Ok(())
     }
 
-    /// The tool in a session has this conversation open.
-    pub(crate) fn saw_open(
+    /// Which tool runs in a session now, and what it has open.
+    pub(crate) fn saw_tool(
         &self,
         id: &SessionId,
-        name: &str,
+        tool: Option<&OpenTool>,
         at_ms: i64,
     ) -> Result<(), StoreError> {
-        self.conn().execute(
-            "INSERT INTO conversations(session, name, seen_ms) VALUES (?1, ?2, ?3)
-             ON CONFLICT(session, name) DO UPDATE SET seen_ms = excluded.seen_ms",
-            params![id.as_str(), name, at_ms],
-        )?;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM open_tools WHERE session = ?1", [id.as_str()])?;
+        if let Some(tool) = tool {
+            let folder = tool.folder.as_ref().map(|f| f.to_string_lossy());
+            tx.execute(
+                "INSERT INTO open_tools(session, provider, conversation, folder)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![id.as_str(), tool.provider.id(), tool.conversation, folder],
+            )?;
+        }
+        if let Some(name) = tool.and_then(|t| t.conversation.as_ref()) {
+            tx.execute(
+                "INSERT INTO conversations(session, name, seen_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(session, name) DO UPDATE SET seen_ms = excluded.seen_ms",
+                params![id.as_str(), name, at_ms],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    /// The tool that ran in a session when it was last looked at.
+    pub(crate) fn open_tool(&self, id: &SessionId) -> Result<Option<OpenTool>, StoreError> {
+        let conn = self.conn();
+        let mut query = conn
+            .prepare("SELECT provider, conversation, folder FROM open_tools WHERE session = ?1")?;
+        let mut rows = query.query([id.as_str()])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let (provider, folder): (String, Option<String>) = (row.get(0)?, row.get(2)?);
+        let conversation = row.get(1)?;
+        let provider = Provider::ALL.into_iter().find(|p| p.id() == provider);
+        Ok(provider.map(|provider| OpenTool {
+            provider,
+            conversation,
+            folder: folder.map(PathBuf::from),
+        }))
     }
 }

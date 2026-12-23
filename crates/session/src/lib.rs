@@ -17,14 +17,14 @@ pub use clock::{Clock, SystemClock};
 pub use id::{IdSource, RandomIds};
 pub use info::SessionInfo;
 pub use pty::{CommandSpec, LastScreen, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES};
-pub use registry::{Conversations, SessionError, SessionEvent, SessionRegistry};
+pub use registry::{Conversations, OpenTool, SessionError, SessionEvent, SessionRegistry};
 pub use resolve::{Resolution, resolve};
 pub use revision::revision;
 pub use size::{Change, LocalView, Owner, RemoteView, SizeArbiter};
 pub use store::{Store, StoreError};
 pub use weavr_types::{
     Alias, AliasError, DESCRIPTION_MAX_CHARS, Description, DescriptionError, Direction, IdError,
-    Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SERVICE_MARKER_ENV, SESSION_MARKER_ENV,
-    SessionId, SessionState, SplitDir, SplitHandle, Tab, TermSize, default_name, is_shown,
-    pane_rects, split_border_at, workspace_key,
+    Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Provider, Rect, SERVICE_MARKER_ENV,
+    SESSION_MARKER_ENV, SessionId, SessionState, SplitDir, SplitHandle, Tab, TermSize,
+    default_name, is_shown, pane_rects, split_border_at, workspace_key,
 };

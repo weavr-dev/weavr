@@ -31,15 +31,32 @@ pub fn claude_open(home: &Path, pid: u32) -> Option<String> {
 /// The clocks of files and of the service may differ by this much.
 const CLOCKS: Duration = Duration::from_secs(2);
 
-/// As [`claude_open`], of a process in a terminal that started at `started_at_ms`: what an
-/// earlier process with the same number left behind is not its own.
-pub fn claude_open_since(home: &Path, pid: u32, started_at_ms: i64) -> Option<String> {
-    let file = crate::claude_dir(home).join("sessions");
-    let written = std::fs::metadata(file.join(format!("{pid}.json")));
+/// What a Claude Code in a terminal says of itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeOpen {
+    pub conversation: String,
+    /// Where it runs; only from there it finds the conversation again.
+    pub folder: Option<PathBuf>,
+    /// A person talks to it, and no program that wants one answer.
+    pub interactive: bool,
+}
+
+/// What the Claude Code process `pid` says of itself, in a terminal that started at
+/// `started_at_ms`: what an earlier process with the same number left behind is not its own.
+pub fn claude_open_since(home: &Path, pid: u32, started_at_ms: i64) -> Option<ClaudeOpen> {
+    let claude = crate::claude_dir(home);
+    let written = std::fs::metadata(claude.join("sessions").join(format!("{pid}.json")));
     let written = written.ok()?.modified().ok()?;
     let started = Duration::from_millis(u64::try_from(started_at_ms).ok()?);
     let own = written + CLOCKS >= SystemTime::UNIX_EPOCH + started;
-    claude_open(home, pid).filter(|id| own && crate::resume::is_id(id))
+    let (said, id) = open_in(&claude, pid).filter(|_| own)?;
+    let is = |field: &str, wanted: &str| said[field].as_str().is_none_or(|v| v == wanted);
+    let folder = said["cwd"].as_str().map(PathBuf::from);
+    crate::resume::is_id(&id).then(|| ClaudeOpen {
+        folder: folder.filter(|f| f.is_absolute()),
+        interactive: is("kind", "interactive") && is("entrypoint", "cli"),
+        conversation: id,
+    })
 }
 
 /// The background work of one Claude Code process, followed as its record grows.
@@ -370,14 +387,20 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let id = "11111111-2222-4333-8444-555555555555";
         let tell = |id: &str| {
-            let said = serde_json::json!({ "sessionId": id }).to_string();
+            let said =
+                json!({"sessionId": id, "cwd": home.path(), "entrypoint": "sdk"}).to_string();
             std::fs::write(folder.join("4711.json"), said).unwrap();
         };
         tell(id);
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         let now = i64::try_from(now.unwrap().as_millis()).unwrap();
         let open = |started| claude_open_since(home.path(), 4711, started);
-        assert_eq!(open(now - 60_000).as_deref(), Some(id));
+        let said = ClaudeOpen {
+            conversation: id.to_owned(),
+            folder: Some(home.path().to_owned()),
+            interactive: false,
+        };
+        assert_eq!(open(now - 60_000), Some(said));
         assert_eq!(open(now + 60_000), None);
         assert_eq!(claude_open_since(home.path(), 4712, now), None);
         tell("--continue");

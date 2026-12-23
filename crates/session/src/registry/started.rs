@@ -5,12 +5,25 @@ use std::path::{Path, PathBuf};
 
 use super::{SessionError, SessionRegistry, lock};
 use crate::store::Had;
-use crate::{CommandSpec, SessionId, SessionInfo, SessionState, StoreError, workspace_key};
+use crate::{
+    CommandSpec, Provider, SessionId, SessionInfo, SessionState, StoreError, workspace_key,
+};
 
 /// So many sessions are looked through for the conversations of a folder.
 const MOST_SESSIONS: u32 = 1000;
 
-/// What is known about the conversations in the folder of a session.
+/// An AI tool in a session, also one that the person typed in a shell. Nothing of its command
+/// line is in here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTool {
+    pub provider: Provider,
+    /// The conversation it has open, if it says that.
+    pub conversation: Option<String>,
+    /// The folder it runs in, if it says that: a shell may have gone elsewhere.
+    pub folder: Option<PathBuf>,
+}
+
+/// What is known about the conversations of a session and of the others.
 #[derive(Debug, Default)]
 pub struct Conversations {
     /// The one its tool was last seen with.
@@ -116,9 +129,10 @@ impl SessionRegistry {
         had.iter().flat_map(|h| self.names(h)).collect()
     }
 
-    /// The conversations around a session of the folder of `path`.
-    pub fn conversations(&self, id: &SessionId, path: &Path) -> Conversations {
-        let had = self.had_in(path);
+    /// The conversations of a session and of the others, in whatever folder: a shell may have
+    /// gone to another one.
+    pub fn conversations(&self, id: &SessionId) -> Conversations {
+        let had = self.inner.store.had(MOST_SESSIONS).unwrap_or_default();
         let Some(own) = had.iter().find(|h| h.id == *id) else {
             return Conversations::default();
         };
@@ -134,7 +148,7 @@ impl SessionRegistry {
                 None => other.instance == own.instance || other.started_at_ms >= own.started_at_ms,
             };
             if runs {
-                let now = last_seen(other).cloned();
+                let now = other.open.clone();
                 found
                     .open
                     .extend(now.or_else(|| self.name_in(&other.command)));
@@ -146,18 +160,32 @@ impl SessionRegistry {
         found
     }
 
-    /// Notes which conversation the tool in a running session has open now.
-    pub fn saw_open(&self, id: &SessionId, name: &str) {
+    /// Notes which AI tool runs in a running session now. That there is none any more counts
+    /// from the second time on, or at once when `sure`: when the computer shuts down, a tool may
+    /// end a moment before its session.
+    pub fn saw_tool(&self, id: &SessionId, tool: Option<OpenTool>, sure: bool) {
         let mut sessions = lock(&self.inner.sessions);
         let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) else {
             return;
         };
-        if entry.info.state != SessionState::Running || entry.open.as_deref() == Some(name) {
+        if entry.info.state != SessionState::Running {
             return;
         }
-        let now = self.inner.clock.now_ms();
-        if self.inner.store.saw_open(id, name, now).is_ok() {
-            entry.open = Some(name.to_owned());
+        if entry.tool == tool {
+            entry.missed = false;
+        } else if tool.is_none() && !sure && !entry.missed {
+            entry.missed = true;
+        } else {
+            let now = self.inner.clock.now_ms();
+            if self.inner.store.saw_tool(id, tool.as_ref(), now).is_ok() {
+                entry.tool = tool;
+                entry.missed = false;
+            }
         }
+    }
+
+    /// The AI tool that ran in a session when it ended.
+    pub fn open_tool(&self, id: &SessionId) -> Option<OpenTool> {
+        self.inner.store.open_tool(id).ok()?
     }
 }

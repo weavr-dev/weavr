@@ -238,6 +238,13 @@ fn agents_that_ended_with_the_service_go_on_with_one_click() {
     };
     let view = run_in_terminal(&home, &work, &[], &env);
     see(&view, "1 running");
+    // In the shell that opened with the workspace; with its folder, or the tool of whoever runs
+    // this test would start.
+    let typed = format!("\"{}\"\r", bin.join("claude.exe").display());
+    view.write_input(typed.as_bytes()).unwrap();
+    see(&view, "fix lint errors");
+    view.write_input(b"typed\r").unwrap();
+    see(&view, "LIVE ANSWER: typed");
     for (count, said) in [("2 running", "first"), ("3 running", "second")] {
         click_text(&view, "[+ New]");
         see(&view, "New terminal");
@@ -256,12 +263,16 @@ fn agents_that_ended_with_the_service_go_on_with_one_click() {
     assert_ne!(ids[0], ids[1]);
 
     let view = run_in_terminal(&home, &work, &[], &env);
-    see(&view, "2 agents were open here.");
+    see(&view, "3 agents were open here.");
     see(&view, "[Continue] Enter");
     assert!(started("--resume").is_empty(), "nothing starts by itself");
     assert!(home.sessions_json().is_empty());
     click_text(&view, "[Continue all]");
-    let all = || started("--resume") == ids;
+    let all = || {
+        let mut resumed = started("--resume");
+        let typed = resumed.iter().position(|id| !ids.contains(id));
+        typed.map(|at| resumed.remove(at)).is_some() && resumed == ids
+    };
     assert!(
         wait_until(Duration::from_secs(20), all),
         "{}",

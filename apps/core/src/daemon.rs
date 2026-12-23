@@ -7,6 +7,7 @@ mod background;
 mod continuing;
 mod person;
 mod streams;
+mod typed;
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, Mutex};
@@ -354,7 +355,7 @@ impl DaemonHandler {
         let seen = self.agents_seen().map_err(|_| Response::Error {
             code: "processes_unreadable".into(),
         })?;
-        self.note_conversations(&seen);
+        self.note_tools(&seen, false);
         let mut tasks = self
             .tasks
             .lock()
@@ -579,7 +580,18 @@ impl DaemonHandler {
 
     /// Starts a session, for this computer's surfaces and for its owner's browsers alike.
     fn start_session(&self, alias: Option<Alias>, spec: CommandSpec, size: TermSize) -> Response {
-        let started = self.registry.start(alias, self.named(spec), size);
+        self.start_session_as(alias, spec, None, size)
+    }
+
+    /// As [`SessionRegistry::start_as`].
+    fn start_session_as(
+        &self,
+        alias: Option<Alias>,
+        spec: CommandSpec,
+        run: Option<&CommandSpec>,
+        size: TermSize,
+    ) -> Response {
+        let started = self.registry.start_as(alias, self.named(spec), run, size);
         // A shared workspace or computer has it at once, not at the link's next beat.
         if started.is_ok() && self.sharing() {
             self.publish();
@@ -1046,7 +1058,7 @@ impl Handler for DaemonHandler {
             },
             Request::StopDaemon => {
                 if let Ok(seen) = self.agents_seen() {
-                    self.note_conversations(&seen);
+                    self.note_tools(&seen, true);
                 }
                 for session in self
                     .registry

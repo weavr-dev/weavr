@@ -37,6 +37,15 @@ impl Place {
     fn service(&self) {
         let mut command = self.home.command(&["sessions"]);
         command.env("CLAUDE_CONFIG_DIR", self.home.path().join("claude"));
+        // The service finds only this tool. A shell in a terminal still has the `PATH` of
+        // whoever runs this test, so there the tool is typed with its folder.
+        let system = std::env::var("SystemRoot").unwrap();
+        let home = self.home.path().display().to_string();
+        let shells = format!("{system}\\System32\\WindowsPowerShell\\v1.0");
+        command.env(
+            "PATH",
+            format!("{home};{system}\\System32;{system};{shells}"),
+        );
         assert!(command.output().unwrap().status.success());
     }
 
@@ -467,4 +476,111 @@ async fn what_was_started_again_is_forgotten_in_the_old_terminal() {
     place.restart();
     let (layout, sessions) = place.open().await;
     assert!(layout.sessions().is_empty() && sessions.is_empty());
+}
+
+impl Place {
+    async fn shell(&self, program: Option<&str>, args: &[&str]) -> SessionView {
+        let request = Request::StartSession {
+            alias: Some("api".to_owned()),
+            program: program.map(str::to_owned),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: self.work.clone(),
+            cols: 80,
+            rows: 24,
+        };
+        session(self.call(request).await)
+    }
+
+    /// The one terminal of the workspace, after the service was gone.
+    async fn left(&self) -> SessionView {
+        self.restart();
+        let (_, mut sessions) = self.open().await;
+        assert_eq!(sessions.len(), 1);
+        sessions.remove(0)
+    }
+}
+
+/// Whoever types the name of the tool in a shell gets its conversation back too, where the tool
+/// ran, and the shell behind it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_typed_in_a_shell_goes_on_in_that_shell() {
+    let place = Place::new();
+    let deeper = place.work.join("otter-29");
+    std::fs::create_dir_all(&deeper).unwrap();
+    let tool = format!("\"{}\" --append-system-prompt zebra-17", place.tool);
+    for (program, args, tool, asks) in [
+        (None, vec![], tool.clone(), "echo heron-%OS%"),
+        (
+            Some("powershell.exe"),
+            vec!["-NoLogo", "-NoProfile"],
+            format!("& {tool}"),
+            "echo heron-$env:OS",
+        ),
+    ] {
+        let known = place.records();
+        let started = place.shell(program, &args).await;
+        let mut view = place.attach(&started.id).await;
+        says(&mut view, "cd otter-29").await;
+        says(&mut view, &tool).await;
+        sees(&mut view, "fix lint errors").await;
+        says(&mut view, "hello").await;
+        sees(&mut view, "LIVE ANSWER: hello").await;
+        let mut new = place.records();
+        new.retain(|id| !known.contains(id));
+        place.shows(Some(&started.id)).await;
+
+        let left = place.left().await;
+        assert_eq!(left.continues, Some(Continues::Yes), "{program:?}");
+        assert_eq!((left.program.as_deref(), left.left), (program, true));
+        assert!(place.on_disk("otter-29") && !place.on_disk("zebra-17"));
+        let next = session(place.again(&started.id, true).await);
+        assert_eq!((next.alias.as_str(), &next.workspace), ("api", &place.work));
+        assert_eq!(self::args(&place, &next.id).await, args, "it is a shell");
+        let mut view = place.attach(&next.id).await;
+        sees(&mut view, &format!("Resumed {}", new[0])).await;
+
+        // Once more, without a word said since.
+        place.shows(Some(&next.id)).await;
+        assert_eq!(place.left().await.continues, Some(Continues::Yes));
+        let next = session(place.again(&next.id, true).await);
+        let mut view = place.attach(&next.id).await;
+        sees(&mut view, &format!("Resumed {}", new[0])).await;
+
+        // Leaving the tool leaves the shell, and then only that comes back.
+        says(&mut view, "/exit").await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        says(&mut view, asks).await;
+        sees(&mut view, "heron-Windows_NT").await;
+        place.shows(Some(&next.id)).await;
+        let left = place.left().await;
+        assert_eq!((left.continues, left.left), (None, true));
+        let nothing = Response::Error {
+            code: "nothing_to_continue".into(),
+        };
+        assert_eq!(place.again(&next.id, true).await, nothing);
+        let plain = session(place.again(&next.id, false).await);
+        let mut view = place.attach(&plain.id).await;
+        says(&mut view, "echo lemur-43").await;
+        sees(&mut view, "lemur-43").await;
+        let end = Request::Terminate { target: plain.id };
+        assert_eq!(session(place.call(end).await).state, SessionState::Exited);
+        assert!(!place.on_disk("otter-29"));
+    }
+}
+
+/// What the shell itself was started for would be lost or run twice, so it stays as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_that_was_started_with_a_command_is_only_started_again() {
+    let place = Place::new();
+    let words = ["/d", "/k", "echo", "heron-31"];
+    let started = place.shell(Some("cmd.exe"), &words).await;
+    let mut view = place.attach(&started.id).await;
+    says(&mut view, &format!("\"{}\"", place.tool)).await;
+    sees(&mut view, "fix lint errors").await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    place.shows(Some(&started.id)).await;
+    let left = place.left().await;
+    assert!(place.on_disk(&place.records()[0]), "the tool was seen");
+    assert_eq!((left.continues, left.left), (None, true));
 }

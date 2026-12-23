@@ -236,8 +236,9 @@ mod agent {
             std::env::args().nth(at + 1).or(Some(String::new()))
         };
         let (new, resumed) = (named("--session-id"), named("--resume"));
+        // Started with neither it begins one of its own, as the real one does.
         let id = new.clone().or(resumed.clone());
-        let id = id.filter(|_| record.is_some());
+        let id = id.or_else(|| Some(own_id(0))).filter(|_| record.is_some());
         let record = record.map(|dir| {
             // Named after the folder it runs in, as the real one does.
             let here = std::env::current_dir().unwrap_or_default();
@@ -276,6 +277,14 @@ mod agent {
         agent.live();
     }
 
+    /// An id for a conversation that nobody named, another one for each `count`.
+    fn own_id(count: u8) -> String {
+        let name = format!("{count:02x}{:030x}", std::process::id());
+        let part = |from: usize, to: usize| &name[from..to];
+        let parts = [part(0, 8), part(8, 12), part(12, 16), part(16, 20)];
+        format!("{}-{}", parts.join("-"), part(20, 32))
+    }
+
     /// Keys arrive one by one and as escape sequences. Never put back: it stays until it is
     /// ended from outside.
     fn raw_terminal() -> std::io::Result<()> {
@@ -308,7 +317,14 @@ mod agent {
             let _ = std::fs::create_dir_all(&folder);
             let id = record.file_stem().unwrap_or_default().to_string_lossy();
             let pid = std::process::id();
-            let open = serde_json::json!({"pid": pid, "sessionId": id, "startedAt": 0});
+            let open = serde_json::json!({
+                "pid": pid,
+                "sessionId": id,
+                "cwd": std::env::current_dir().unwrap_or_default(),
+                "startedAt": 0,
+                "kind": "interactive",
+                "entrypoint": "cli",
+            });
             let _ = std::fs::write(folder.join(format!("{pid}.json")), open.to_string());
         }
 
@@ -372,16 +388,7 @@ mod agent {
                             match prompt.as_str() {
                                 "/exit" => std::process::exit(0),
                                 "/clear" => {
-                                    let name = format!("{:032x}", std::process::id());
-                                    let id = format!(
-                                        "{}-{}-{}-{}-{}",
-                                        &name[..8],
-                                        &name[8..12],
-                                        &name[12..16],
-                                        &name[16..20],
-                                        &name[20..]
-                                    );
-                                    self.go_to(&id);
+                                    self.go_to(&own_id(1));
                                     self.shown.clear();
                                 }
                                 other if other.starts_with("/resume ") => {
