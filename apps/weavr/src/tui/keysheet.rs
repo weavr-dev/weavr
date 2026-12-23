@@ -13,7 +13,7 @@ use super::app::{App, Effect};
 use super::hits::{clip, contains, width};
 use super::keymap::{self, Group, ROWS};
 use super::keys::{KeyInput, MouseButton, TuiCommand};
-use super::overlay::{Action, Item, Key, decode, title, wrap};
+use super::overlay::{Action, Item, Key, decode, key_in, title, wrap};
 use super::theme::Theme;
 
 /// Whoever knows the key has pressed it by then and never sees the sheet.
@@ -276,6 +276,12 @@ impl App {
         self.help_at = HelpAt::default();
     }
 
+    /// The help at its second page.
+    pub(super) fn open_mouse_help(&mut self) {
+        self.open_help();
+        self.help_at.mouse = true;
+    }
+
     fn help_parts(&self, area: Rect) -> Help {
         let wide = HELP_WIDTH.min(area.width);
         let inner = wide.saturating_sub(2);
@@ -363,15 +369,7 @@ impl App {
             }
         }
         if help.outer.height > 2 {
-            let mut keys = self.texts.get("tui.keys.help");
-            if furthest > 0 {
-                keys = format!("↑ {scroll} ↓ {}   {keys}", furthest - scroll);
-            }
-            let row = Rect {
-                y: help.outer.bottom() - 2,
-                height: 1,
-                ..help.body
-            };
+            let (row, keys) = self.help_keys(&help);
             let keys = Paragraph::new(clip(&keys, row.width)).style(theme.muted());
             frame.render_widget(keys, row);
         }
@@ -442,10 +440,33 @@ impl App {
         };
     }
 
-    /// A press while the help is open: outside of it, it closes.
+    /// The last row of the help: what its keys do.
+    fn help_keys(&self, help: &Help) -> (Rect, String) {
+        let mut keys = self.texts.get("tui.keys.help");
+        let furthest = help.rows - usize::from(help.body.height).min(help.rows);
+        if furthest > 0 {
+            let scroll = self.help_at.scroll.min(furthest);
+            keys = format!("↑ {scroll} ↓ {}   {keys}", furthest - scroll);
+        }
+        let row = Rect {
+            y: help.outer.bottom().saturating_sub(2),
+            height: 1,
+            ..help.body
+        };
+        (row, keys)
+    }
+
+    /// A press while the help is open: outside of it, it closes, and what its last row says is
+    /// done.
     pub(super) fn press_on_help(&mut self, windows: Rect, col: u16, row: u16) {
-        if !contains(self.help_parts(windows).outer, col, row) {
+        let help = self.help_parts(windows);
+        let (keys, text) = self.help_keys(&help);
+        if !contains(help.outer, col, row) {
             self.help = false;
+        } else if contains(keys, col, row)
+            && let Some(key) = key_in(&text, col - keys.x)
+        {
+            self.help_key(key, windows);
         }
     }
 }

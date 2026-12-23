@@ -7,7 +7,8 @@ use ratatui::style::Modifier;
 use ratatui::widgets::Paragraph;
 
 use super::app::{App, Notice};
-use super::hits::{Labels, Target, clip, width};
+use super::hits::{Labels, Target, clip, contains, width};
+use super::overlay::{HINT_GAP, Key, hint_key};
 use crate::ipc::LinkState;
 
 /// From this width on the bar names the workspace and spreads its hints.
@@ -112,7 +113,15 @@ impl App {
         let row = last_row(area);
         let texts = &self.texts;
         let said = |key: &str| {
-            let mut parts = vec![(format!("{} ", texts.get(key)), None)];
+            let text = texts.get(key);
+            let mut parts = Vec::new();
+            for hint in text.split(HINT_GAP) {
+                if !parts.is_empty() {
+                    parts.push((HINT_GAP.to_owned(), None));
+                }
+                parts.push((hint.to_owned(), hint_key(hint).map(Target::Press)));
+            }
+            parts.push((" ".to_owned(), None));
             if total(&parts) + LEFT_LEAST > row.width {
                 parts.clear();
             }
@@ -144,6 +153,20 @@ impl App {
             left: (room, format!(" {}", clip(&text, space))),
             right,
         }
+    }
+
+    /// The hint of the open window at (`col`, `row`), as the key it stands for.
+    pub(super) fn hint_at(&self, area: Rect, (col, row): (u16, u16)) -> Option<Key> {
+        if row + 1 != area.bottom() || (self.overlay.is_none() && !self.help) {
+            return None;
+        }
+        let right = self.status_bar(area).right;
+        right
+            .into_iter()
+            .find_map(|(rect, _, target)| match target {
+                Some(Target::Press(key)) if contains(rect, col, row) => Some(key),
+                _ => None,
+            })
     }
 
     /// The open window's title, and the catalog key of what its keys do.

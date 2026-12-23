@@ -12,7 +12,7 @@ use weavr_types::{Alias, PaneId, Provider, SplitDir};
 
 use super::app::{App, Effect};
 use super::hits::{clip, contains, width};
-use super::overlay::{Action, Key, Outcome, Overlay, title};
+use super::overlay::{Action, Key, Outcome, Overlay, key_in, title};
 use super::theme::Theme;
 use crate::messages::Messages;
 
@@ -247,6 +247,10 @@ impl Launcher {
         let hit = parts.iter().find(|(r, _)| contains(*r, col, row));
         match hit {
             Some((_, Part::Choice(index))) => return self.start(*index),
+            Some((rect, Part::Keys)) => {
+                let key = key_in(&self.keys, col.saturating_sub(rect.x + 1));
+                return key.map_or(Outcome::Stay, |key| self.key(key));
+            }
             Some((rect, Part::Places)) => {
                 let words = self.place_words(*rect);
                 let hit = words.iter().find(|(r, ..)| contains(*r, col, row));

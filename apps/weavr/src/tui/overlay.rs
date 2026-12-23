@@ -13,7 +13,7 @@ use weavr_types::{PaneId, SessionId};
 use super::field::{Field, in_sight};
 use super::folders::{Completion, Picker};
 use super::hits::{clip, contains, width};
-use super::keys::TuiCommand;
+use super::keys::{KeyInput, TuiCommand};
 use super::launch::{Launcher, What, Where};
 use super::palette::Palette;
 use super::questions::Decision;
@@ -43,6 +43,51 @@ pub enum Key {
     PageUp,
     PageDown,
     Char(char),
+}
+
+impl Key {
+    /// What a terminal sends for it, for the few that a hint can stand for.
+    fn sent(self) -> &'static [u8] {
+        match self {
+            Key::Enter => b"\r",
+            Key::Esc => b"\x1b",
+            Key::Tab => b"\t",
+            Key::Char(' ') => b" ",
+            _ => b"",
+        }
+    }
+
+    /// The key as input of the interface.
+    pub(super) fn typed(self) -> KeyInput {
+        KeyInput::Forward(self.sent().to_vec())
+    }
+}
+
+/// What stands between two hints in a row of them.
+pub(super) const HINT_GAP: &str = "   ";
+
+/// The key a hint such as `Enter accept` begins with, when a click on it can stand for it.
+pub(super) fn hint_key(hint: &str) -> Option<Key> {
+    match hint.split(' ').next()? {
+        "Enter" => Some(Key::Enter),
+        "Esc" => Some(Key::Esc),
+        "Tab" => Some(Key::Tab),
+        "Space" => Some(Key::Char(' ')),
+        _ => None,
+    }
+}
+
+/// The key of the hint that is `col` columns into the row `hints`.
+pub(super) fn key_in(hints: &str, col: u16) -> Option<Key> {
+    let mut from = 0;
+    for hint in hints.split(HINT_GAP) {
+        let to = from + width(hint);
+        if (from..to).contains(&col) {
+            return hint_key(hint);
+        }
+        from = to + width(HINT_GAP);
+    }
+    None
 }
 
 /// The keys in terminal input. Escape sequences this interface does not use are dropped whole.
@@ -183,6 +228,8 @@ pub enum Action {
     GoTo(SessionId),
     GoToTab(usize),
     ToggleF1,
+    /// What the mouse does, in the help.
+    MouseHelp,
     OpenWorkspace(PathBuf),
     NewWorkspace,
     RenameWorkspace(PathBuf),
@@ -271,6 +318,10 @@ pub struct Input {
     /// Why the last value was not accepted.
     pub error: Option<String>,
     field: Field,
+    /// What the field held at first.
+    began: String,
+    /// What Enter and Esc do, for the mouse.
+    buttons: [String; 2],
     /// The list under a folder field, and what it says while it is looked for.
     picker: Option<(Picker, String)>,
 }
@@ -513,7 +564,17 @@ impl Input {
             purpose,
             error: None,
             field: Field::new(text),
+            began: text.to_owned(),
+            buttons: Default::default(),
             picker: None,
+        }
+    }
+
+    /// The buttons under the field.
+    pub fn with_buttons(self, accept: String, cancel: String) -> Input {
+        Input {
+            buttons: [accept, cancel],
+            ..self
         }
     }
 
@@ -583,7 +644,24 @@ impl Input {
 
     fn rect(&self, area: Rect) -> Rect {
         let list = if self.picker.is_some() { LIST_ROWS } else { 0 };
-        centred(area, MAX_WIDTH, 5 + list)
+        centred(area, MAX_WIDTH, 6 + list)
+    }
+
+    /// The buttons with the key each stands for, in the last row inside the border.
+    fn button_rects(&self, area: Rect) -> Vec<(Rect, &str, Key)> {
+        let outer = self.rect(area);
+        if outer.height < 4 {
+            return Vec::new();
+        }
+        let mut x = outer.x + 2;
+        let end = outer.right().saturating_sub(1);
+        let each = self.buttons.iter().zip([Key::Enter, Key::Esc]);
+        each.filter_map(|(label, key)| {
+            let rect = Rect::new(x, outer.bottom() - 2, width(label), 1);
+            x = rect.right() + 2;
+            (rect.width > 0 && rect.right() <= end).then_some((rect, label.as_str(), key))
+        })
+        .collect()
     }
 
     /// The visible rows of the list by index, under the field and the two rows of the hint.
@@ -592,7 +670,7 @@ impl Input {
             return Vec::new();
         };
         let outer = self.rect(area);
-        let shown = usize::from(outer.height.saturating_sub(5));
+        let shown = usize::from(outer.height.saturating_sub(6));
         in_sight(picker.rows.len(), picker.selected, shown)
             .zip(outer.y + 4..)
             .map(|(row, y)| {
@@ -643,7 +721,7 @@ impl Overlay {
                 Key::Tab => return input.tab(),
                 Key::Up | Key::Down => {
                     // No row is picked that a short terminal cannot show.
-                    let listed = input.rect(area).height > 5;
+                    let listed = input.rect(area).height > 6;
                     if let Some((picker, _)) = input.picker.as_mut().filter(|_| listed) {
                         picker.step(key == Key::Down);
                         input.error = None;
@@ -687,6 +765,11 @@ impl Overlay {
                 }
             }
             Overlay::Input(input) if contains(input.rect(area), col, row) => {
+                let buttons = input.button_rects(area);
+                let pressed = buttons.iter().find(|(r, ..)| contains(*r, col, row));
+                if let Some(key) = pressed.map(|(.., key)| *key) {
+                    return self.key(key, area);
+                }
                 let rows = input.rows(area);
                 let hit = rows.iter().find(|(r, _)| contains(*r, col, row));
                 let picked = hit.and_then(|(_, i)| input.picker.as_ref()?.0.rows.get(*i));
@@ -694,6 +777,8 @@ impl Overlay {
                     Outcome::Submit(input.purpose.clone(), r.value.clone())
                 })
             }
+            // A click beside it must not throw away what was typed.
+            Overlay::Input(input) if input.value() != input.began => Outcome::Stay,
             Overlay::Input(_) => Outcome::Close,
             Overlay::Palette(palette) => palette.click(area, col, row),
             Overlay::Launcher(launcher) => launcher.click(area, col, row),
@@ -759,12 +844,16 @@ impl Overlay {
                         .wrap(ratatui::widgets::Wrap { trim: true })
                         .style(style),
                     Rect {
-                        height: inner.height.saturating_sub(1).min(2),
+                        height: inner.height.saturating_sub(2).min(2),
                         ..row(1)
                     },
                 );
+                for (rect, label, _) in input.button_rects(area) {
+                    let button = Paragraph::new(label).style(theme.accent_fill());
+                    frame.render_widget(button, rect);
+                }
                 if let Some((picker, looking)) = &input.picker {
-                    if picker.looking() && picker.rows.is_empty() {
+                    if picker.looking() && picker.rows.is_empty() && inner.height > 4 {
                         frame.render_widget(
                             Paragraph::new(looking.as_str()).style(theme.muted()),
                             row(3),
@@ -883,6 +972,51 @@ mod tests {
             overlay.key(Key::Enter, AREA),
             Outcome::Submit(Purpose::Folder, "xçb".into())
         );
+    }
+
+    fn field(began: &str) -> Overlay {
+        let new = Input::new("t".into(), "h".into(), Purpose::Server, began);
+        Overlay::Input(new.with_buttons("[Save]".into(), "[Cancel]".into()))
+    }
+
+    #[test]
+    fn a_text_field_has_buttons_for_the_mouse() {
+        for area in [AREA, Rect::new(0, 0, 30, 4)] {
+            let mut overlay = field("a");
+            overlay.key(Key::Char('b'), area);
+            let Overlay::Input(input) = &overlay else {
+                panic!("not a field")
+            };
+            let places: Vec<_> = input.button_rects(area).iter().map(|b| b.0).collect();
+            let [save, cancel] = places[..] else {
+                panic!("{places:?}")
+            };
+            let outer = input.rect(area);
+            assert_eq!(save.y, outer.bottom() - 2, "inside the border");
+            let saved = Outcome::Submit(Purpose::Server, "ab".into());
+            assert_eq!(overlay.click(area, save.right() - 1, save.y), saved);
+            assert_eq!(overlay.click(area, cancel.x, cancel.y), Outcome::Close);
+        }
+    }
+
+    #[test]
+    fn a_click_beside_a_field_keeps_what_was_typed() {
+        let mut overlay = field("a");
+        assert_eq!(overlay.click(AREA, 0, 0), Outcome::Close, "nothing is lost");
+        overlay.key(Key::Char('b'), AREA);
+        assert_eq!(overlay.click(AREA, 0, 0), Outcome::Stay);
+    }
+
+    #[test]
+    fn a_hint_is_found_by_its_column() {
+        let row = "↑↓ seç   Enter yap   Esc kapat";
+        let at = |text: &str| u16::try_from(row[..row.find(text).unwrap()].chars().count());
+        assert_eq!(key_in(row, 0), None, "no single key");
+        assert_eq!(key_in(row, at("Enter").unwrap()), Some(Key::Enter));
+        assert_eq!(key_in(row, at("yap").unwrap() + 2), Some(Key::Enter));
+        assert_eq!(key_in(row, at("Esc").unwrap() - 1), None, "between two");
+        assert_eq!(key_in(row, at("kapat").unwrap()), Some(Key::Esc));
+        assert_eq!(key_in(row, 99), None);
     }
 
     #[test]

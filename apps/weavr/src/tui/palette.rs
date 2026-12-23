@@ -13,7 +13,7 @@ use super::hits::{clip, contains, width};
 use super::keymap::{self, COMMANDS, Needs};
 use super::keys::TuiCommand;
 use super::launch::{What, Where};
-use super::overlay::{Action, Key, Outcome, Overlay, Page, draw_row, title};
+use super::overlay::{Action, Key, Outcome, Overlay, Page, draw_row, key_in, title};
 use super::theme::{AUTO, THEMES, Theme};
 use super::watch::Mark;
 use crate::messages::{LANGUAGES, Messages};
@@ -53,6 +53,8 @@ pub struct Entry {
     pub action: Action,
     /// Not shown until something is typed.
     only_found: bool,
+    /// Other words people look for it with; never shown.
+    words: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,22 +107,24 @@ fn fold(text: &str) -> String {
         .collect()
 }
 
-/// How well folded `text` matches folded `typed`, 0 being best; `None` when a word is not in it.
-fn rank(text: &str, typed: &str) -> Option<u8> {
+/// How well an entry with folded `text` and other `words` matches folded `typed`, 0 being best;
+/// `None` when a typed word is in neither. Letters scattered through it are no match: Enter
+/// would do something nobody asked for.
+fn rank(text: &str, words: &str, typed: &str) -> Option<u8> {
     let typed = typed.trim();
     if text.starts_with(typed) {
         return Some(0);
     }
     let one = |word: &str| {
-        let mut starts = text.split(|c: char| !c.is_alphanumeric());
-        if starts.any(|w| w.starts_with(word)) {
-            return Some(1);
+        let starts = |text: &str| {
+            let mut each = text.split(|c: char| !c.is_alphanumeric());
+            each.any(|w| w.starts_with(word))
+        };
+        match () {
+            () if starts(text) => Some(1),
+            () if starts(words) => Some(2),
+            () => text.contains(word).then_some(3),
         }
-        if text.contains(word) {
-            return Some(2);
-        }
-        let mut letters = text.chars();
-        word.chars().all(|c| letters.any(|t| t == c)).then_some(3)
     };
     let ranks: Option<Vec<u8>> = typed.split_whitespace().map(one).collect();
     ranks?.into_iter().max()
@@ -162,7 +166,10 @@ impl Palette {
             self.found = shown.map(|(i, _)| i).collect();
             return;
         }
-        let ranked = all.filter_map(|(i, e)| Some((rank(&fold(&e.text), &typed)?, i)));
+        let ranked = all.filter_map(|(i, e)| {
+            let rank = rank(&fold(&e.text), &fold(&e.words), &typed)?;
+            Some((rank, i))
+        });
         let mut ranked: Vec<(u8, usize)> = ranked.collect();
         ranked.sort_unstable();
         self.found = ranked.into_iter().map(|(_, i)| i).collect();
@@ -279,8 +286,12 @@ impl Palette {
         };
     }
 
-    pub fn click(&self, area: Rect, col: u16, row: u16) -> Outcome {
+    pub fn click(&mut self, area: Rect, col: u16, row: u16) -> Outcome {
         let rects = self.rects(area);
+        if contains(rects.keys, col, row) {
+            let key = key_in(&self.keys, col.saturating_sub(rects.keys.x + 1));
+            return key.map_or(Outcome::Stay, |key| self.key(key, area));
+        }
         let hit = rects.rows.iter().find(|(r, _)| contains(*r, col, row));
         match hit {
             Some((_, Row::Entry(index))) => Outcome::Run(self.entries[*index].action.clone()),
@@ -386,6 +397,7 @@ impl App {
             aside,
             action,
             only_found: false,
+            words: String::new(),
         };
         let commands = |section| {
             let mine = COMMANDS.iter().filter(move |c| {
@@ -394,9 +406,16 @@ impl App {
                     && self.possible(c.needs)
             });
             mine.map(move |c| {
-                let text = self.texts.get(&format!("tui.cmd.{}", c.name));
+                let ended = c.id == TuiCommand::ClosePane && !self.possible(Needs::Running);
+                let text = match ended {
+                    true => "tui.menu.close_ended".to_owned(),
+                    false => format!("tui.cmd.{}", c.name),
+                };
                 let keys = keymap::shortcut(c.id).unwrap_or_default();
-                entry(section, text, keys, Action::Do(c.id))
+                Entry {
+                    words: self.words(c.name),
+                    ..entry(section, self.texts.get(&text), keys, Action::Do(c.id))
+                }
             })
         };
         let mut all = self.terminal_entries();
@@ -424,6 +443,13 @@ impl App {
             });
         }
         all.extend(commands(Section::Do));
+        if let Some(session) = self.running_session_in_focus() {
+            let text = self.texts.get("tui.menu.paste");
+            all.push(Entry {
+                words: self.words("paste"),
+                ..entry(Section::Do, text, String::new(), Action::Paste(session))
+            });
+        }
         for tool in self.installed.iter().flatten() {
             let text = self
                 .texts
@@ -435,21 +461,32 @@ impl App {
             });
         }
         all.extend(commands(Section::Open));
-        for (page, key) in [
-            (Page::Browsers, "tui.page.browsers"),
-            (Page::Integrations, "tui.page.integrations"),
-            (Page::TeamShares, "tui.shares"),
+        for (page, key, words) in [
+            (Page::Browsers, "tui.page.browsers", "browsers"),
+            (Page::Integrations, "tui.page.integrations", "integrations"),
+            (Page::TeamShares, "tui.shares", "share"),
         ] {
             let action = Action::OpenPage(page);
-            all.push(entry(
-                Section::Open,
-                self.texts.get(key),
-                String::new(),
-                action,
-            ));
+            all.push(Entry {
+                words: self.words(words),
+                ..entry(Section::Open, self.texts.get(key), String::new(), action)
+            });
         }
+        let mouse = self.texts.get("tui.commands.mouse");
+        all.push(Entry {
+            only_found: true,
+            words: self.words("mouse"),
+            ..entry(Section::Open, mouse, String::new(), Action::MouseHelp)
+        });
         all.extend(self.setting_entries());
         all
+    }
+
+    /// The other words for what is called `name` in the catalogs, if it has any.
+    fn words(&self, name: &str) -> String {
+        let key = format!("tui.words.{name}");
+        let words = self.texts.get(&key);
+        if words == key { String::new() } else { words }
     }
 
     fn tab_aside(&self, index: usize) -> String {
@@ -480,6 +517,7 @@ impl App {
                 aside: tab.unwrap_or_default(),
                 action: Action::GoTo(place.id),
                 only_found: false,
+                words: String::new(),
             };
             found.push((urgency, entry));
         }
@@ -494,33 +532,41 @@ impl App {
     }
 
     fn setting_entries(&self) -> Vec<Entry> {
-        let set = |title: &str, value: &str, action| Entry {
+        let set = |title: &str, value: &str, words: String, action| Entry {
             section: Section::Set,
             sign: None,
             text: format!("{}: {value}", self.texts.get(title)),
             aside: String::new(),
             action,
             only_found: false,
+            words,
         };
         let themes = std::iter::once(AUTO).chain(THEMES.iter().map(|t| t.id));
         let themes = themes.map(|id| {
             let name = self.texts.get(&format!("tui.theme.{id}"));
-            set("tui.page.theme", &name, Action::SetTheme(id))
+            let ground = match id {
+                "light" => self.words("light"),
+                AUTO | "terminal" => String::new(),
+                _ => self.words("dark"),
+            };
+            let words = format!("{} {ground}", self.words("theme"));
+            set("tui.page.theme", &name, words, Action::SetTheme(id))
         });
         let mut all: Vec<Entry> = themes.collect();
-        let languages = LANGUAGES.iter();
-        all.extend(
-            languages.map(|(id, name)| set("tui.page.language", name, Action::SetLanguage(id))),
-        );
+        all.extend(LANGUAGES.iter().map(|(id, name)| {
+            let words = self.words(&format!("language_{id}"));
+            set("tui.page.language", name, words, Action::SetLanguage(id))
+        }));
         // What choosing it does, not how it is now.
         let other = |on: bool| {
             self.texts
                 .get(if on { "tui.sound.off" } else { "tui.sound.on" })
         };
         let sound = other(!self.settings.quiet);
-        all.push(set("tui.sound", &sound, Action::ToggleSound));
+        let words = self.words("sound");
+        all.push(set("tui.sound", &sound, words, Action::ToggleSound));
         let f1 = other(!self.settings.f1_to_programs);
-        all.push(set("tui.f1", &f1, Action::ToggleF1));
+        all.push(set("tui.f1", &f1, self.words("f1"), Action::ToggleF1));
         all
     }
 
@@ -719,11 +765,13 @@ mod tests {
 
     #[test]
     fn the_better_match_comes_first_and_every_word_counts() {
-        assert_eq!(rank("close the tab", "close the"), Some(0));
-        assert_eq!(rank("rename the tab", "tab ren"), Some(1));
-        assert_eq!(rank("workspaces", "space"), Some(2));
-        assert_eq!(rank("split side", "spd"), Some(3));
-        assert_eq!(rank("split side", "split x"), None);
+        assert_eq!(rank("close the tab", "", "close the"), Some(0));
+        assert_eq!(rank("rename the tab", "", "tab ren"), Some(1));
+        assert_eq!(rank("leave weavr", "quit exit", "ex"), Some(2));
+        assert_eq!(rank("leave weavr", "quit exit", "weavr quit"), Some(2));
+        assert_eq!(rank("workspaces", "", "space"), Some(3));
+        assert_eq!(rank("split side", "", "spd"), None, "scattered letters");
+        assert_eq!(rank("split side", "", "split x"), None);
         let mut app = app("en");
         app.on_keys(b"\x02 cart", AREA);
         assert_eq!(
@@ -732,6 +780,75 @@ mod tests {
         );
         app.on_keys(b" web", AREA);
         assert_eq!(found(&app).len(), 1);
+    }
+
+    /// What people typed when they saw it for the first time.
+    #[test]
+    fn the_words_people_use_lead_to_what_they_mean() {
+        let action = |language: &str, typed: &str| {
+            let mut app = app(language);
+            app.on_keys(b"\x02 ", AREA);
+            app.on_keys(typed.as_bytes(), AREA);
+            let palette = palette(&app);
+            let first = palette.found.first();
+            first.map(|i| palette.entries[*i].action.clone())
+        };
+        let leave = Action::Do(TuiCommand::Detach);
+        let end = Action::Do(TuiCommand::TerminatePane);
+        let folder = Action::Do(TuiCommand::NewWorkspace);
+        let paste = Action::Paste(sid('a'));
+        for (language, typed, wanted) in [
+            ("en", "quit", &leave),
+            ("en", "exit", &leave),
+            ("en", "kill", &end),
+            ("en", "stop", &end),
+            ("en", "paste", &paste),
+            ("en", "clipboard", &paste),
+            ("en", "copy", &Action::MouseHelp),
+            ("en", "folder", &folder),
+            ("en", "project", &folder),
+            ("en", "dark", &Action::SetTheme("weavr")),
+            ("en", "turkish", &Action::SetLanguage("tr")),
+            ("tr", "çıkış", &leave),
+            ("tr", "quit", &leave),
+            ("tr", "bitir", &end),
+            ("tr", "durdur", &end),
+            ("tr", "yapıştır", &paste),
+            ("tr", "yapistir", &paste),
+            ("tr", "kopyala", &Action::MouseHelp),
+            ("tr", "klasör", &folder),
+            ("tr", "koyu", &Action::SetTheme("weavr")),
+            ("tr", "ingilizce", &Action::SetLanguage("en")),
+        ] {
+            assert_eq!(
+                action(language, typed).as_ref(),
+                Some(wanted),
+                "{language}: {typed}"
+            );
+        }
+        // There is no such thing here, and nothing else is offered for it.
+        for typed in ["font", "search", "xterm"] {
+            assert_eq!(action("en", typed), None, "{typed}");
+        }
+        // Words nobody sees are not on the screen.
+        let mut app = app("en");
+        app.on_keys(b"\x02 quit", AREA);
+        let text = rows(&app, (80, 24)).join("\n");
+        assert!(
+            text.contains("Leave Weavr") && !text.contains("exit"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn copy_leads_to_the_page_about_the_mouse() {
+        let mut app = app("en");
+        app.on_keys(b"\x02 copy\r", AREA);
+        let text = rows(&app, (80, 24)).join("\n");
+        assert!(
+            app.help && text.contains("Drag in a pane to copy"),
+            "{text}"
+        );
     }
 
     /// Whatever it offers, the decision itself is made in a window of its own.
@@ -752,6 +869,8 @@ mod tests {
                     | Action::SetLanguage(_)
                     | Action::ToggleSound
                     | Action::ToggleF1
+                    | Action::Paste(_)
+                    | Action::MouseHelp
             );
             assert!(harmless, "{entry:?}");
         }

@@ -116,7 +116,8 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
 fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
     let Some(tab) = app.layout.active() else {
         frame.render_widget(
-            Paragraph::new(messages.get("tui.empty_workspace")).wrap(Wrap { trim: true }),
+            Paragraph::new(messages.fmt("tui.empty_workspace", &[("button", &app.labels.new_tab)]))
+                .wrap(Wrap { trim: true }),
             area,
         );
         return;

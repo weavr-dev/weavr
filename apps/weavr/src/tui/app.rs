@@ -1036,12 +1036,17 @@ impl App {
         }
         items.push(self.item("tui.menu.new_tab", Action::NewTab));
         let close = Action::ClosePane(pane);
-        items.push(self.item("tui.menu.close_pane", close).apart());
+        let close_text = match session {
+            Some(_) => "tui.menu.close_pane",
+            None => "tui.menu.close_ended",
+        };
+        items.push(self.item(close_text, close).apart());
         if let Some(id) = &session {
             items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
         add_keys(&mut items, self.focused_pane() == Some(pane));
-        let title = session.and_then(|id| self.alias_of(&id).map(str::to_owned));
+        let title = self.session_in(pane).and_then(|id| self.alias_of(id));
+        let title = title.map(str::to_owned);
         App::menu(at, title.unwrap_or_default(), items)
     }
 
@@ -1252,12 +1257,15 @@ impl App {
     }
 
     fn ask_text(&mut self, kind: &str, purpose: Purpose, value: &str) {
-        self.overlay = Some(Overlay::Input(Input::new(
+        let input = Input::new(
             self.texts.get(&format!("tui.input.{kind}")),
             self.texts.get(&format!("tui.input.{kind}_hint")),
             purpose,
             value,
-        )));
+        );
+        let accept = self.texts.get(&format!("tui.input.{kind}_ok"));
+        let cancel = self.texts.get("tui.button.cancel");
+        self.overlay = Some(Overlay::Input(input.with_buttons(accept, cancel)));
     }
 
     fn on_outcome(&mut self, outcome: Outcome, area: Rect, effects: &mut Vec<Effect>) {
@@ -1441,6 +1449,7 @@ impl App {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);
             }
+            Action::MouseHelp => self.open_mouse_help(),
             Action::ToggleF1 => {
                 self.settings.f1_to_programs = !self.settings.f1_to_programs;
                 effects.push(Effect::SaveSettings);
@@ -1868,6 +1877,11 @@ impl App {
         {
             return effects;
         }
+        if event.kind == MouseKind::Press(MouseButton::Left)
+            && let Some(key) = self.hint_at(area, at)
+        {
+            return self.on_typed(&[key.typed()], area);
+        }
         if self.help {
             match event.kind {
                 MouseKind::Press(_) => self.press_on_help(windows, event.col, event.row),
@@ -2107,6 +2121,8 @@ impl App {
                 self.overlay = Some(self.pane_menu(pane, at));
                 return;
             }
+            // Only while a window is open, and then `on_mouse_at` has it.
+            Target::Press(_) => return,
             Target::NewTab => (None, TuiCommand::NewTerminal),
             Target::Commands => (None, TuiCommand::Commands),
             Target::Help => (None, TuiCommand::Help),
@@ -2416,6 +2432,61 @@ mod tests {
         assert_eq!(
             app.on_keys(b"\x1b[B\r", AREA),
             vec![Effect::Terminate { session: sid('a') }]
+        );
+    }
+
+    #[test]
+    fn the_hints_in_the_last_row_do_what_they_say() {
+        let hint = |app: &App, key| {
+            let bar = app.status_bar(AREA).right;
+            let found = bar.iter().find(|(.., t)| *t == Some(Target::Press(key)));
+            let rect = found.unwrap_or_else(|| panic!("no {key:?}")).0;
+            (rect.x + rect.width - 1, rect.y)
+        };
+        let renaming = || {
+            let mut app = app_with_one_session();
+            app.on_keys(b"\x02r", AREA);
+            app.on_keys(b"\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7fpayments", AREA);
+            app
+        };
+        let mut app = renaming();
+        let (x, y) = hint(&app, overlay::Key::Enter);
+        let effects = app.on_mouse(press(x, y), AREA);
+        let named =
+            |e: &Effect| matches!(e, Effect::RenameSession { alias, .. } if alias == "payments");
+        assert!(effects.iter().any(named), "{effects:?}");
+        let mut app = renaming();
+        let (x, y) = hint(&app, overlay::Key::Esc);
+        assert_eq!(app.on_mouse(press(x, y), AREA), []);
+        assert!(app.overlay.is_none(), "Esc closes it");
+        // In a list, and in the help.
+        app.on_keys(b"\x02w", AREA);
+        let (x, y) = hint(&app, overlay::Key::Esc);
+        app.on_mouse(press(x, y), AREA);
+        assert!(app.overlay.is_none());
+        app.on_keys(b"\x02?", AREA);
+        let (x, y) = hint(&app, overlay::Key::Char(' '));
+        app.on_mouse(press(x, y), AREA);
+        assert!(!app.help && matches!(app.overlay, Some(Overlay::Palette(_))));
+    }
+
+    #[test]
+    fn the_menu_of_an_ended_terminal_does_not_say_that_it_runs() {
+        let mut app = app_with_one_session();
+        let text = |app: &App| {
+            let Overlay::Panel(menu) = app.pane_menu(app.focused_pane().unwrap(), (30, 3)) else {
+                panic!("no menu")
+            };
+            assert!(!menu.title.is_empty(), "it says whose menu it is");
+            menu.items.last().unwrap().label.clone() + &menu.items[menu.items.len() - 2].label
+        };
+        assert!(text(&app).contains("its terminal keeps running"));
+        let id = app.session_in(app.focused_pane().unwrap()).unwrap().clone();
+        app.on_ended(&id, Some(0));
+        let said = text(&app);
+        assert!(
+            said.contains("Close the pane") && !said.contains("running"),
+            "{said}"
         );
     }
 

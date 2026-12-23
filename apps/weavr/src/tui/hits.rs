@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use weavr_types::PaneId;
 
+use super::overlay::Key;
 use super::questions::CardButton;
 use crate::messages::Messages;
 
@@ -85,6 +86,8 @@ pub enum Target {
     Work(usize, usize),
     /// The row that says how many terminals of the open workspace are not shown.
     MoreTerminals,
+    /// A hint of an open window that stands for this key.
+    Press(Key),
 }
 
 /// Columns `text` takes on the screen.
