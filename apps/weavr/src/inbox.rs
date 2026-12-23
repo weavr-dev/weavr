@@ -1,6 +1,7 @@
 //! `weavr ask @login/session`, `weavr inbox …` and `weavr conversation …` (`conversation-1`
 //! §4). The rules live in the local service and the relay; this surface says them.
 
+use std::io::IsTerminal;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -149,6 +150,8 @@ pub async fn ask_remote(
         alias: text_field(&session, "alias"),
         session_id: text_field(&session, "session_id"),
         text: question.to_owned(),
+        // A script or an agent looks for the answer itself.
+        tell: std::io::stdout().is_terminal(),
     };
     let sent = json_reply(conn, m, target, request).await?;
     let id = text_field(&sent, "request_id");

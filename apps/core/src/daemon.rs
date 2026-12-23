@@ -860,7 +860,10 @@ impl Handler for DaemonHandler {
                 alias,
                 session_id,
                 text,
-            } => self.conversations.ask(&owner, &alias, &session_id, &text),
+                tell,
+            } => self
+                .conversations
+                .ask((&owner, &alias, &session_id), &text, tell),
             Request::Conversation { request_id } => self.conversations.show_sent(&request_id),
             Request::Stages => match self.stages() {
                 Ok(stages) => Response::Stages { stages },

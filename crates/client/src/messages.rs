@@ -186,8 +186,13 @@ pub enum Request {
         alias: String,
         session_id: String,
         text: String,
+        /// A person asks and wants to hear how it ends: it is then `unread` in
+        /// [`Request::Conversations`] until a surface has shown it. An agent looks itself.
+        #[serde(default)]
+        tell: bool,
     },
-    /// One request this computer sent.
+    /// One request this computer sent. Whoever gets one that ended has read it: it is no longer
+    /// `unread`, for any surface.
     Conversation {
         request_id: String,
     },

@@ -553,6 +553,8 @@
   "tui.status.running": "{running} çalışıyor",
   "tui.status.question": "1 soru bekliyor: Ctrl+B q",
   "tui.status.questions": "{waiting} soru bekliyor: Ctrl+B q",
+  "tui.status.answer": "1 yanıt okunmadı: Ctrl+B q",
+  "tui.status.answers": "{count} yanıt okunmadı: Ctrl+B q",
   "tui.status.offline": "ekibe ulaşılamıyor, yeniden deneniyor",
   "tui.status.armed": "Ctrl+B: şimdi bir tuş",
   "tui.status.then": "Ctrl+B sonra",

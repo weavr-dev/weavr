@@ -99,6 +99,82 @@ async fn two_people_meet_in_a_team_through_the_interface() {
     steps.await.unwrap();
 }
 
+/// Asked in the interface, left, answered meanwhile, opened again: the answer is still there to
+/// be found, and once it was read it is no news anywhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_came_while_the_interface_was_closed_waits_to_be_read() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let steps = tokio::task::spawn_blocking(move || {
+        let (deniz, elif) = (TestHome::new(), TestHome::new());
+        login(&deniz, &server, "deniz");
+        login(&elif, &server, "elif");
+        ok(&deniz, &["team", "create", "Atlas"]);
+        let invite = json(&deniz, &["team", "invite", "@elif", "--json"]);
+        ok(&elif, &["team", "join", invite["code"].as_str().unwrap()]);
+        deniz.start_shell("api", None);
+        ok(&deniz, &["grant", "@elif", "api", "--ask", "--yes"]);
+
+        let work = elif.path().join("is");
+        std::fs::create_dir_all(&work).unwrap();
+        let open = || run_in_terminal(&elif, &work, &[], &[]);
+        let leave = |view: PtyProcess| {
+            view.write_input(b"\x02d").unwrap();
+            assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+        };
+        let shows = |view: &PtyProcess, text: &str| {
+            let there = || view.screen_text().contains(text);
+            let seen = wait_until(Duration::from_secs(30), there);
+            assert!(seen, "no {text:?} in:\n{}", view.screen_text());
+        };
+
+        let view = open();
+        click_text_when(&view, "@deniz/api");
+        shows(&view, "Ask @deniz/api");
+        view.write_input(b"Which port?\r").unwrap();
+        shows(&view, "? @deniz/api");
+        leave(view);
+
+        let id = || {
+            let inbox = json(&deniz, &["inbox", "--json"]);
+            Some(inbox[0]["request_id"].as_str()?.to_owned())
+        };
+        assert!(wait_until(Duration::from_secs(30), || id().is_some()));
+        ok(
+            &deniz,
+            &[
+                "inbox",
+                "release",
+                &id().unwrap(),
+                "--text",
+                "Port 8080",
+                "--yes",
+            ],
+        );
+        let list = || json(&elif, &["conversation", "list", "--json"]);
+        let came = || list()[0]["unread"] == true;
+        assert!(wait_until(Duration::from_secs(30), came), "{}", list());
+
+        // A window that knows nothing of the question.
+        let view = open();
+        shows(&view, "✓ @deniz/api");
+        shows(&view, "1 answer to read: Ctrl+B q");
+        view.write_input(b"\x02q").unwrap();
+        shows(&view, "Port 8080");
+        assert!(wait_until(Duration::from_secs(10), || !came()));
+        view.write_input(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        leave(view);
+
+        let view = open();
+        shows(&view, "● @deniz/api");
+        assert!(!view.screen_text().contains("to read"));
+        leave(view);
+    });
+    steps.await.unwrap();
+}
+
 /// The tools of a workspace were open when the service ended, as with a restart of the computer:
 /// one click and each has its own conversation again. Nothing starts before it.
 #[test]

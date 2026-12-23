@@ -76,6 +76,10 @@ pub enum Effect {
     TakeBack {
         id: String,
     },
+    /// An answer was opened: it is read now, in every surface.
+    AnswerRead {
+        id: String,
+    },
     Input {
         session: SessionId,
         bytes: Vec<u8>,
@@ -1096,7 +1100,7 @@ impl App {
                 self.open_page(Page::Team, effects);
             }
             TuiCommand::Settings => self.open_page(Page::Settings, effects),
-            TuiCommand::Question => self.read_question(None),
+            TuiCommand::Question => self.open_waiting(effects),
             TuiCommand::CutBrowsers => self.cut_browsers(effects),
             TuiCommand::Commands => self.open_commands(area),
             TuiCommand::NewWorkspace => self.act(Action::NewWorkspace, area, effects),
@@ -2343,6 +2347,10 @@ impl App {
             Target::Press(_) => return,
             Target::Updates => {
                 self.open_updates(effects);
+                return;
+            }
+            Target::Answers => {
+                self.open_answers(effects);
                 return;
             }
             Target::Do(command) => (None, command),

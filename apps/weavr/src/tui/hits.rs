@@ -93,6 +93,8 @@ pub enum Target {
     Do(TuiCommand),
     /// Weavr's own version, in the settings.
     Updates,
+    /// The answers nobody has read.
+    Answers,
 }
 
 /// Columns `text` takes on the screen.

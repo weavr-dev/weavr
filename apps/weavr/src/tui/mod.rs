@@ -563,6 +563,11 @@ impl Service<'_> {
 
     /// Sends a request that only a person may make, beside the interface: checking who asks and
     /// reaching the relay both take a moment.
+    /// Whoever asks the service for an answer has read it, for every surface.
+    async fn answer_read(&mut self, request_id: String) {
+        let _ = self.conn.call(Request::Conversation { request_id }).await;
+    }
+
     fn person_asks(
         &self,
         app: &App,
@@ -777,6 +782,9 @@ impl Service<'_> {
             Report::Asked(list) => {
                 if app.questions_asked(&list) && !app.settings.quiet {
                     ring();
+                }
+                if let Some(id) = app.read_as_it_came() {
+                    self.answer_read(id).await;
                 }
             }
             Report::Sent {
@@ -1437,6 +1445,7 @@ impl Service<'_> {
                         result,
                     });
                 }
+                Effect::AnswerRead { id } => self.answer_read(id).await,
                 Effect::TakeBack { id } => {
                     let request = Request::CancelRequest {
                         request_id: id.clone(),

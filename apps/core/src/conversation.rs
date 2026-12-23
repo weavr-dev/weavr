@@ -23,6 +23,9 @@ use crate::paths::StatePaths;
 /// How long the owner's agent may take for a draft.
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// Whoever waits for an answer gets it within this time; only then does it count as unread.
+const FETCHED_WITHIN_MS: i64 = 1_500;
+
 /// How many sent questions a list holds.
 const LISTED: usize = 50;
 
@@ -42,6 +45,12 @@ pub struct Sent {
     pub source: Option<String>,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// A person asked it and wants to hear how it ends.
+    #[serde(default)]
+    pub tell: bool,
+    /// It ended, and no surface has shown that yet.
+    #[serde(default)]
+    pub unread: bool,
 }
 
 /// A question that came to one of this device's sessions.
@@ -249,7 +258,12 @@ impl Conversations {
     fn set_sent(&self, id: &str, change: impl FnOnce(&mut Sent)) -> bool {
         self.update(|s| match s.sent.iter_mut().find(|x| x.request_id == id) {
             Some(x) => {
+                let open = !final_sent(&x.status);
                 change(x);
+                // Whoever took it back knows that it ended.
+                if open && final_sent(&x.status) && x.status != "cancelled" {
+                    x.unread = x.tell;
+                }
                 x.updated_ms = now_ms();
                 true
             }
@@ -259,8 +273,13 @@ impl Conversations {
 
     // ---- The asker's side -------------------------------------------------------------------
 
-    /// Sends a question to a teammate's session (`Conversations.ask`).
-    pub fn ask(&self, owner: &str, alias: &str, session_id: &str, text: &str) -> Response {
+    /// Sends a question to a teammate's session (`Conversations.ask`): its owner, name and id.
+    pub fn ask(
+        &self,
+        (owner, alias, session_id): (&str, &str, &str),
+        text: &str,
+        tell: bool,
+    ) -> Response {
         if text.trim().is_empty() {
             return error("empty_question");
         }
@@ -289,26 +308,47 @@ impl Conversations {
             source: None,
             created_ms: now_ms(),
             updated_ms: now_ms(),
+            tell,
+            unread: false,
         };
         self.update(|s| s.sent.push(sent.clone()));
         if !self.link.send(&e) {
-            self.set_sent(&request, |x| x.status = "offline".into());
+            self.set_sent(&request, |x| {
+                x.status = "offline".into();
+                // It is said right here.
+                x.tell = false;
+            });
             return error("not_linked");
         }
         Response::Json { value: json!(sent) }
     }
 
+    /// One of them, to be shown: if it ended it has been read now, in every surface.
     pub fn show_sent(&self, id: &str) -> Response {
-        match self.read(|s| s.sent.iter().find(|x| x.request_id == id).cloned()) {
-            Some(x) => Response::Json { value: json!(x) },
-            None => Response::NotFound,
+        let found = self.read(|s| s.sent.iter().find(|x| x.request_id == id).cloned());
+        let Some(mut sent) = found else {
+            return Response::NotFound;
+        };
+        if sent.unread {
+            sent.unread = false;
+            self.update(|s| {
+                let mut all = s.sent.iter_mut();
+                if let Some(x) = all.find(|x| x.request_id == id) {
+                    x.unread = false;
+                }
+            });
         }
+        Response::Json { value: json!(sent) }
     }
 
     /// The newest first; surfaces look often, so not all there ever were.
     pub fn list_sent(&self) -> Response {
         let newest = |s: &Store| s.sent.iter().rev().take(LISTED).cloned().collect();
-        let list: Vec<Sent> = self.read(newest);
+        let mut list: Vec<Sent> = self.read(newest);
+        let settled = now_ms() - FETCHED_WITHIN_MS;
+        for sent in &mut list {
+            sent.unread &= sent.updated_ms <= settled;
+        }
         Response::Json { value: json!(list) }
     }
 
@@ -1092,6 +1132,109 @@ mod tests {
                 ("yeni", None)
             ]
         );
+    }
+
+    fn asked(id: &str, tell: bool) -> Sent {
+        Sent {
+            request_id: id.into(),
+            conversation_id: "cnv_1".into(),
+            owner: "deniz".into(),
+            alias: "api".into(),
+            session_id: "ses_1".into(),
+            question: "Which port?".into(),
+            status: "pending_approval".into(),
+            answer: None,
+            source: None,
+            created_ms: now_ms(),
+            updated_ms: now_ms(),
+            tell,
+            unread: false,
+        }
+    }
+
+    fn answered(id: &str) -> Envelope {
+        let body = json!({"text": "Port 8080", "source": "live_session"});
+        envelope(Kind::Answer, id, body)
+    }
+
+    /// The sent questions that a list calls unread, once whoever waits for one had the time to
+    /// fetch it.
+    fn unread(c: &Conversations) -> Vec<String> {
+        c.update(|s| {
+            s.sent
+                .iter_mut()
+                .for_each(|x| x.updated_ms -= FETCHED_WITHIN_MS);
+        });
+        let Response::Json { value } = c.list_sent() else {
+            panic!("no list")
+        };
+        let list = value.as_array().unwrap().iter();
+        let list = list.filter(|x| x["unread"] == true);
+        list.map(|x| x["request_id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn an_ended_question_stays_unread_until_a_surface_shows_it() {
+        let f = fixture();
+        let all = ["req_1", "req_2", "req_3"].map(|id| asked(id, true));
+        f.c.update(|s| s.sent = all.to_vec());
+        assert!(unread(&f.c).is_empty(), "they are open");
+        f.c.on_envelope(answered("req_1"), &[]);
+        let declined = envelope(Kind::Decline, "req_2", json!({"status": "declined"}));
+        f.c.on_envelope(declined, &[]);
+        // A command that waits for the answer fetches it before it counts as unread.
+        let Response::Json { value } = f.c.list_sent() else {
+            panic!("no list")
+        };
+        assert!(
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|x| x["unread"] == false)
+        );
+        assert_eq!(unread(&f.c), ["req_2", "req_1"]);
+
+        let Response::Json { value } = f.c.show_sent("req_1") else {
+            panic!("not shown")
+        };
+        assert_eq!(
+            (&value["answer"], &value["unread"]),
+            (&json!("Port 8080"), &json!(false))
+        );
+        assert_eq!(unread(&f.c), ["req_2"]);
+        // The same answer once more, as after a break in the connection, is no news.
+        f.c.on_envelope(answered("req_1"), &[]);
+        assert_eq!(unread(&f.c), ["req_2"]);
+
+        // A service that starts later still knows.
+        let kept = std::fs::read(Conversations::file_of(&f.c.paths)).unwrap();
+        let kept: Store = serde_json::from_slice(&kept).unwrap();
+        let kept: Vec<bool> = kept.sent.iter().map(|x| x.unread).collect();
+        assert_eq!(kept, [false, true, false]);
+    }
+
+    #[test]
+    fn what_an_agent_asked_or_a_person_took_back_is_never_unread() {
+        let f = fixture();
+        f.c.update(|s| s.sent = vec![asked("req_1", false), asked("req_2", true)]);
+        f.c.on_envelope(answered("req_1"), &[]);
+        f.c.set_sent("req_2", |x| x.status = "cancelled".into());
+        assert!(unread(&f.c).is_empty());
+        // Said at once to whoever asks: there is no connection here.
+        let to = ("deniz", "api", "ses_1");
+        assert!(matches!(
+            f.c.ask(to, "Which port?", true),
+            Response::Error { .. }
+        ));
+        assert!(unread(&f.c).is_empty());
+        // Records from before this was kept hold no old news.
+        let old = json!({"request_id": "req_0", "conversation_id": "c", "owner": "deniz",
+            "alias": "api", "session_id": "ses_1", "question": "?", "status": "answered",
+            "answer": "8080", "source": "owner", "created_ms": 0, "updated_ms": 0});
+        let old: Sent = serde_json::from_value(old).unwrap();
+        assert!(!old.unread && !old.tell);
     }
 
     fn status(c: &Conversations) -> String {

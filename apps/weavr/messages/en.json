@@ -553,6 +553,8 @@
   "tui.status.running": "{running} running",
   "tui.status.question": "1 question waits: Ctrl+B q",
   "tui.status.questions": "{waiting} questions wait: Ctrl+B q",
+  "tui.status.answer": "1 answer to read: Ctrl+B q",
+  "tui.status.answers": "{count} answers to read: Ctrl+B q",
   "tui.status.offline": "team offline, trying again",
   "tui.status.armed": "Ctrl+B: now a key",
   "tui.status.then": "Ctrl+B then",

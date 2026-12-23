@@ -254,12 +254,19 @@ impl App {
                 parts.push((texts.fmt("tui.status.questions", &waiting), question));
             }
         }
-        let wanting = self.wanting_text();
+        // The first of these is always said, another one where both have room.
         let taken = |parts: &[Said]| width(&joined(parts)) + width(BETWEEN);
-        let both = |w: &String| taken(&parts) + width(w) <= room;
-        if self.questions.waiting() == 0 || wanting.as_ref().is_some_and(both) {
-            let there = Target::Do(TuiCommand::Attention);
-            parts.extend(wanting.map(|text| (text, there)));
+        let mut said = self.questions.waiting() > 0;
+        let others = [
+            (self.unread_text(), Target::Answers),
+            (self.wanting_text(), Target::Do(TuiCommand::Attention)),
+        ];
+        for (text, target) in others {
+            let Some(text) = text else { continue };
+            if !said || taken(&parts) + width(&text) <= room {
+                parts.push((text, target));
+                said = true;
+            }
         }
         if self.team.account.is_some()
             && matches!(self.team.link, Some(LinkState::Disconnected { .. }))
@@ -317,6 +324,7 @@ mod tests {
     use weavr_types::{Layout, PaneId, SessionId, SplitDir};
 
     use super::super::app::Effect;
+    use super::super::overlay::Page;
     use super::super::view;
     use super::super::watching::questions_in;
     use super::*;
@@ -351,13 +359,17 @@ mod tests {
     #[test]
     fn the_two_parts_of_the_status_bar_never_overlap() {
         type Case = (&'static str, fn(&mut App));
-        let cases: [Case; 6] = [
+        let cases: [Case; 7] = [
             ("normal", |_| {}),
             ("questions", |app| {
                 let asked = |id| serde_json::json!({"request_id": id, "status": "delivered"});
                 let list = serde_json::json!([asked("r1"), asked("r2")]);
                 app.questions
                     .update(&questions_in(&list), std::time::Instant::now());
+            }),
+            ("answers", |app| {
+                let ended = |id| serde_json::json!({"request_id": id, "status": "answered", "unread": true});
+                app.questions_asked(&serde_json::json!([ended("r1"), ended("r2")]));
             }),
             ("notice", |app| {
                 app.notice = Some(Notice::Text("çok uzun bir haber ".repeat(9)));
@@ -433,6 +445,35 @@ mod tests {
             press(&mut app, cols, "team offline");
             let page = app.page().map(|p| p.0);
             assert_eq!(page, Some(super::super::overlay::Page::Team), "{cols}");
+        }
+        // An answer leads to itself and several to their list, also beside a waiting question.
+        let ended = |id| {
+            let owner = ("deniz", "api");
+            serde_json::json!({"request_id": id, "owner": owner.0, "alias": owner.1,
+                "status": "answered", "answer": "8080", "unread": true})
+        };
+        for (cols, ids, asked, said, leads) in [
+            (58, &["r1"][..], false, "1 answer to read", Page::Answer),
+            (120, &["r1"][..], true, "1 answer to read", Page::Answer),
+            (
+                80,
+                &["r1", "r2"][..],
+                false,
+                "2 answers to read",
+                Page::Asked,
+            ),
+        ] {
+            let mut app = app("en", "shop-api");
+            if asked {
+                let list = serde_json::json!([{"request_id": "q1", "status": "delivered"}]);
+                app.questions
+                    .update(&questions_in(&list), std::time::Instant::now());
+                app.questions.put_aside("q1", std::time::Instant::now());
+            }
+            let list: Vec<_> = ids.iter().map(ended).collect();
+            app.questions_asked(&serde_json::json!(list));
+            press(&mut app, cols, said);
+            assert_eq!(app.page().map(|p| p.0), Some(leads), "{cols} {said}");
         }
         // What leads nowhere stays quiet, and so does the room behind the words.
         let mut app = app("en", "shop-api");
