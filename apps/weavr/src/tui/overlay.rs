@@ -213,6 +213,8 @@ pub enum Action {
     /// Asks what to start beside a pane.
     NewTerminal(PaneId),
     Start(What, Where),
+    /// Starts in a pane again what ended there.
+    Restart(PaneId),
     RenameTab(usize),
     CloseTab(usize),
     ShowSession(SessionId),

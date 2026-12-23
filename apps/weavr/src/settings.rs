@@ -24,6 +24,9 @@ pub struct Settings {
     /// What the last terminal was started with (`shell`, `claude-code`, …).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_start: Option<String>,
+    /// The card of the first run has been seen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub welcomed: bool,
 }
 
 fn file(paths: &StatePaths) -> PathBuf {
@@ -62,6 +65,7 @@ mod tests {
             quiet: true,
             f1_to_programs: true,
             last_start: Some("opencode".into()),
+            welcomed: true,
         };
         chosen.save(&paths).unwrap();
         assert_eq!(Settings::load(&paths), chosen);

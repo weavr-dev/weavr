@@ -449,7 +449,9 @@ impl App {
             let name = Alias::from_text(tool.program())?;
             Some(name.free(taken).to_string())
         };
-        self.name_for(pane).or_else(tool)
+        self.ended_name(pane)
+            .or_else(|| self.name_for(pane))
+            .or_else(tool)
     }
 }
 

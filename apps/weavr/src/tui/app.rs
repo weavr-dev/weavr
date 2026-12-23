@@ -27,6 +27,7 @@ use super::sharing::ShareForm;
 use super::theme::{self, AUTO, Colours, Theme};
 use super::tree::{Elsewhere, sidebar_width};
 use super::watch::{Mark, Watch};
+use super::welcome::Welcome;
 use weavr_types::Scope;
 
 use crate::ipc::{Request, ShareWhat};
@@ -135,6 +136,8 @@ pub enum Effect {
     LoadTeam,
     ChangeTeam(Change),
     SaveSettings,
+    /// The card of the first run was closed for good.
+    Welcomed,
     /// Tell the service what the owner decided about a question.
     Decide {
         id: String,
@@ -297,6 +300,10 @@ pub struct App {
     pub elsewhere: Vec<Elsewhere>,
     /// Panes opened for a terminal that has not started yet.
     pub(super) made: Vec<PaneId>,
+    /// What the terminals were started with that this interface started.
+    pub started: HashMap<SessionId, What>,
+    /// The card of the first run.
+    pub(super) welcome: Option<Welcome>,
     /// Since when the prefix waits for its key, and whether that was long enough for the sheet.
     pub(super) armed_since: Option<std::time::Instant>,
     pub(super) sheet: bool,
@@ -547,6 +554,8 @@ impl App {
             team_shares: Vec::new(),
             elsewhere: Vec::new(),
             made: Vec::new(),
+            started: HashMap::new(),
+            welcome: None,
             armed_since: None,
             sheet: false,
             help_at: HelpAt::default(),
@@ -876,16 +885,17 @@ impl App {
             match input {
                 KeyInput::Forward(bytes) => {
                     let Some(pane) = self.focused_pane() else {
+                        self.typed_on_empty(&bytes, &mut effects);
                         continue;
                     };
                     match self.session_in(pane) {
-                        None if bytes.contains(&b'\r') => {
-                            let what = What::Shell;
-                            effects.push(Effect::Start { pane, what });
-                        }
-                        None => {}
+                        None => self.typed_on_empty(&bytes, &mut effects),
                         Some(_) => {
+                            if bytes == b"\r" && self.restart(pane, &mut effects) {
+                                continue;
+                            }
                             if let Some(session) = self.running_session_in_focus() {
+                                self.typed_behind_welcome(&bytes, &mut effects);
                                 // Typing returns a scrolled pane to its live screen (F-8).
                                 if let Some(s) = self.sessions.get_mut(&session) {
                                     s.parser.screen_mut().set_scrollback(0);
@@ -911,6 +921,7 @@ impl App {
     }
 
     pub(super) fn command(&mut self, command: TuiCommand, area: Rect, effects: &mut Vec<Effect>) {
+        self.welcomed(effects);
         let focus = self.focused_pane();
         match command {
             TuiCommand::Detach => effects.push(Effect::Quit),
@@ -1019,7 +1030,7 @@ impl App {
             .session_in(pane)
             .filter(|id| self.running(id).is_some())
             .cloned();
-        let mut items = Vec::new();
+        let mut items: Vec<Item> = self.restart_item(pane).into_iter().collect();
         if let Some(id) = &session {
             items.push(self.item("tui.menu.paste", Action::Paste(id.clone())));
         }
@@ -1290,6 +1301,7 @@ impl App {
             Action::SplitStacked(pane) => on_pane(self, pane, TuiCommand::SplitStacked),
             Action::ClosePane(pane) => on_pane(self, pane, TuiCommand::ClosePane),
             Action::Paste(session) => effects.push(Effect::Paste { session }),
+            Action::Restart(pane) => drop(self.restart(pane, effects)),
             Action::NewTab => self.command(TuiCommand::NewTab, area, effects),
             Action::NewTerminal(pane) => {
                 self.focus(pane);
@@ -1644,6 +1656,11 @@ impl App {
     pub(super) fn bring_back(&mut self, id: SessionId, effects: &mut Vec<Effect>) {
         let name = (self.layout.tabs.len() + 1).to_string();
         let pane = self.layout.new_tab(&name);
+        self.show_in(pane, id, effects);
+    }
+
+    /// Shows a session that no pane shows in `pane`.
+    pub(super) fn show_in(&mut self, pane: PaneId, id: SessionId, effects: &mut Vec<Effect>) {
         self.layout.assign(pane, id.clone());
         self.focus(pane);
         effects.push(Effect::SaveLayout);
@@ -1932,6 +1949,9 @@ impl App {
             }
             return;
         }
+        if self.press_on_welcome(button, area, (col, row), effects) {
+            return;
+        }
         // Right click copies a selection, like Windows Terminal does (F-14).
         if button == MouseButton::Right
             && self
@@ -1959,6 +1979,14 @@ impl App {
                 self.on_target(target, area, effects);
                 return;
             }
+            if let Some((pane, rect, _)) = self.pane_at(area, col, row)
+                && let Some((hint, _)) = self.restart_hint(pane, rect)
+                && hits::contains(hint, col, row)
+            {
+                self.focus(pane);
+                self.restart(pane, effects);
+                return;
+            }
             if let Some(tab) = self.layout.active() {
                 let panes = self.panes(area);
                 if let Some(handle) = split_border_at(tab, model_rect(panes), col, row) {
@@ -1973,16 +2001,18 @@ impl App {
             }
         }
         let Some((pane, _, inner)) = self.pane_at(area, col, row) else {
+            if button == MouseButton::Left && self.layout.active().is_none() {
+                self.press_on_empty(self.panes(area), None, (col, row), effects);
+            }
             return;
         };
         if button == MouseButton::Left {
             self.focus(pane);
         }
         let Some(session) = self.session_in(pane).cloned() else {
-            // An empty pane (for example after a restart) starts its shell on a click.
+            // An empty pane (for example after a restart) offers what to start.
             if button == MouseButton::Left {
-                let what = What::Shell;
-                effects.push(Effect::Start { pane, what });
+                self.press_on_empty(inner, Some(pane), (col, row), effects);
             }
             return;
         };
@@ -2851,7 +2881,8 @@ mod tests {
     #[test]
     fn click_in_an_empty_pane_starts_a_shell_there() {
         let (mut app, _, right) = split_app();
-        let effects = click(&mut app, 80, 11);
+        assert_eq!(click(&mut app, 80, 11), [], "beside what it offers");
+        let effects = click(&mut app, 68, 4);
         assert_eq!(
             effects,
             vec![Effect::Start {

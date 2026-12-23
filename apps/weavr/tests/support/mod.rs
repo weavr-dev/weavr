@@ -16,6 +16,14 @@ pub struct TestHome {
 
 impl TestHome {
     pub fn new() -> TestHome {
+        let home = TestHome::fresh();
+        let seen = r#"{"welcomed":true}"#;
+        std::fs::write(home.path().join("settings.json"), seen).unwrap();
+        home
+    }
+
+    /// As on a computer where Weavr was never used: the interface greets.
+    pub fn fresh() -> TestHome {
         TestHome {
             dir: tempfile::tempdir().unwrap(),
         }

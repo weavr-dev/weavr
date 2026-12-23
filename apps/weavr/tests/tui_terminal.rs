@@ -869,6 +869,41 @@ fn theme_and_language_are_chosen_in_settings_and_kept() {
     assert!(again.wait_exit(Duration::from_secs(10)).is_some());
 }
 
+#[test]
+fn the_first_run_greets_once_and_leaves_the_keyboard_to_the_shell() {
+    let home = TestHome::fresh();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let see = |view: &PtyProcess, wanted: &str| {
+        let seen = wait_until(Duration::from_secs(20), || {
+            view.screen_text().contains(wanted)
+        });
+        assert!(seen, "never {wanted}:\n{}", view.screen_text());
+    };
+    let view = open_in_terminal(&home, &work);
+    see(&view, "1 running");
+    see(&view, "Welcome to Weavr");
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"echo go-%OS%\r").unwrap();
+    see(&view, "go-Windows_NT");
+    see(&view, "Welcome to Weavr");
+    click_text(&view, "[Got it]");
+    let gone = || !view.screen_text().contains("Welcome to Weavr");
+    assert!(wait_until(Duration::from_secs(5), gone));
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    let view = open_in_terminal(&home, &work);
+    see(&view, "go-Windows_NT");
+    assert!(!view.screen_text().contains("Welcome to Weavr"));
+    // A program that ended is replaced with one key.
+    view.write_input(b"exit\r").unwrap();
+    see(&view, "Enter: start a new shell");
+    view.write_input(b"\r").unwrap();
+    see(&view, "1 running");
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
 /// Nothing is told by colour alone: without any, bold, reversed and signs are left.
 #[test]
 fn no_color_draws_no_colour_and_keeps_everything_apart() {

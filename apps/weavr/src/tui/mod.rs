@@ -24,6 +24,7 @@ pub mod theme;
 pub mod tree;
 pub mod view;
 pub mod watch;
+pub mod welcome;
 
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
@@ -122,6 +123,7 @@ pub(crate) async fn run(
     let mut app = App::new(path, *layout, lost);
     app.speak(m.clone());
     app.settings = Settings::load(paths);
+    app.greet();
     app.colours = theme::Colours::of(cfg!(windows), |name| std::env::var(name).ok());
     app.colour();
     app.team.server = login::default_server();
@@ -1035,6 +1037,7 @@ impl Service<'_> {
                     if let Some(Response::Session { session }) = self.ask(app, request).await?
                         && let Ok(id) = SessionId::parse(&session.id)
                     {
+                        app.started.insert(id.clone(), what);
                         app.assign(pane, id, session.alias.clone(), cols, rows);
                         self.open_view(app, (&session.id, &session.alias), (cols, rows))
                             .await;
@@ -1232,7 +1235,11 @@ impl Service<'_> {
                         drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
                     }
                 }
+                // Saved by the way: when that fails, it is only said again next time.
+                Effect::Welcomed => drop(app.settings.save(self.paths)),
                 Effect::SaveSettings => {
+                    // Another window may have closed the card of the first run meanwhile.
+                    app.settings.welcomed |= Settings::load(self.paths).welcomed;
                     if let Err(e) = app.settings.save(self.paths) {
                         let detail = e.to_string();
                         app.tell(app.texts.fmt("error.unexpected", &[("detail", &detail)]));

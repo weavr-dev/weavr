@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use weavr_types::{SessionId, pane_rects};
 
 use super::app::{App, PaneSession, model_rect, view_rect};
@@ -44,6 +44,9 @@ pub fn render(app: &App, frame: &mut Frame<'_>) {
     app.render_note(frame, area, &app.theme);
     if app.help {
         app.render_help(frame, windows);
+    }
+    if !app.help {
+        app.render_welcome(frame, area);
     }
     app.render_sheet(frame, area);
     if let Some(overlay) = &app.overlay {
@@ -115,11 +118,7 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
 
 fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Messages) {
     let Some(tab) = app.layout.active() else {
-        frame.render_widget(
-            Paragraph::new(messages.fmt("tui.empty_workspace", &[("button", &app.labels.new_tab)]))
-                .wrap(Wrap { trim: true }),
-            area,
-        );
+        app.render_empty(frame, area, false);
         return;
     };
     for (pane, rect) in pane_rects(tab, model_rect(area)) {
@@ -180,6 +179,10 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
         };
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
+        if let Some((rect, text)) = app.restart_hint(pane, rect) {
+            let hint = Style::default().fg(app.theme.text);
+            frame.render_widget(Paragraph::new(text).style(hint), rect);
+        }
         for (button, target) in buttons {
             let label = match target {
                 Target::PaneMenu(_) => &app.labels.menu,
@@ -209,10 +212,7 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, area: Rect, messages: &Message
                     }
                 }
             }
-            None => frame.render_widget(
-                Paragraph::new(messages.get("tui.pane_empty")).wrap(Wrap { trim: true }),
-                inner,
-            ),
+            None => app.render_empty(frame, inner, true),
         }
     }
 }
@@ -379,7 +379,7 @@ mod tests {
         layout.close(only);
         let app = App::new(PathBuf::from("C:/proje"), layout, Vec::new());
         assert!(
-            screen_text(&app).contains("Ctrl+B c"),
+            screen_text(&app).contains("1  Shell"),
             "{}",
             screen_text(&app)
         );
@@ -411,7 +411,7 @@ mod tests {
     fn restored_empty_pane_says_session_not_running() {
         let app = App::new(PathBuf::from("C:/proje"), Layout::new(None), Vec::new());
         assert!(
-            screen_text(&app).contains("Press Enter or click to start a shell"),
+            screen_text(&app).contains("No program runs here."),
             "{}",
             screen_text(&app)
         );
