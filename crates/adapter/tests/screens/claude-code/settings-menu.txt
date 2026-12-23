@@ -1,0 +1,18 @@
+❯ Run "sleep 35" with the Bash tool in the foreground, then reply OK.
+
+● Bash(sleep 35)
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ /config
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Settings  Status   Config   Usage   Stats
+
+  ⌕ Search settings…
+
+  ❯ First setting                               on
+    Second setting                              off
+    Third setting                               auto ›
+    ↓ 25 more
+
+  ↓ to navigate · ↑ to switch tabs · esc to go back

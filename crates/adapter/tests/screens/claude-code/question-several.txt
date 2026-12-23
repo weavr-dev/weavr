@@ -1,0 +1,22 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 with medium effort
+ ▝▝   ▝▝   ~\code\shop
+
+> Use the AskUserQuestion tool once with a single multi-select question: which sizes (S, M, L)? Then reply OK.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Planning: C:\Users\elif\.claude\plans\set-the-port.md
+
+  Ask · Sizes
+
+  Which sizes (S, M, L)?
+  > 1. [ ] S
+           Small
+    2. [ ] M
+           Medium
+    3. [ ] L
+           Large
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

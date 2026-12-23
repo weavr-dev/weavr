@@ -1,0 +1,38 @@
+● The sub-agent is running sleep 25 in the background and hasn't reported back yet. I'll reply OK once it finishes and
+  confirms DONE.
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Run sleep 25 and answer DONE" finished · 27s
+
+● OK
+
+✻ Cogitated for 30s · done 21:38
+
+❯ Use the Agent tool once (general-purpose) with the task: run "sleep 8", then run "mkdir demo2", then answer DONE.
+  Then reply OK.
+
+● Agent(Run sleep 8 and mkdir demo2)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+● The sub-agent is running in the background: sleep 8, then mkdir demo2. It hasn't reported back yet, so I'll reply OK
+  once it finishes and confirms DONE.
+
+✻ Waiting for 1 background agent to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command · from the general-purpose agent                                       ctrl+x r to report unwanted prompt
+ Create demo2 directory
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ mkdir demo2
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to
+      C:\code\shop from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel

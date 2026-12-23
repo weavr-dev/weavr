@@ -1,0 +1,31 @@
+❯ Use the Agent tool once (general-purpose) with the task: run "sleep 8", then run "mkdir demo2", then answer DONE.
+  Then reply OK.
+
+● Agent(Run sleep 8 and mkdir demo2)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+● The sub-agent is running in the background: sleep 8, then mkdir demo2. It hasn't reported back yet, so I'll reply OK
+  once it finishes and confirms DONE.
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Run sleep 8 and mkdir demo2" finished · 56s
+
+● OK
+
+✻ Cogitated for 58s · done 21:40
+
+❯ Run this with the Bash tool, run_in_background true, then reply STARTED at once: claude -p "Use Bash to run: sleep
+  20. Then reply OK" --model haiku --allowedTools "Bash(sleep:*)"
+
+● Bash(claude -p "Use Bash to run: sleep 20. Then reply OK" --model haiku --allowedTools "Bash(sleep:*)")
+  ⎿  Running in the background (↓ to manage)
+
+● STARTED
+
+✻ Crunched for 2s · done 21:40 · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 1 shell · /tasks to see subagents · ↓ to manage

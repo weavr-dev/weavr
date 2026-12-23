@@ -1,0 +1,39 @@
+ ! Creating demo directory       +
+  ┃  Continue?
+  ┃  evet
+  ┃
+
+     OK
+
+     Build · Claude Haiku 5.5 · 32.4s · 73.7 tok/s
+
+  ┃
+  ┃  Start one general subagent with this task: run "sleep 15", then run "mkdir demo2" as a second command, then
+  ┃  answer DONE. Then reply OK.
+  ┃
+
+     ✓ General Subagent — Sleep then mkdir demo2
+
+     OK
+
+     Build · Claude Haiku 5.5 · 19.1s · 86.6 tok/s
+
+  ┃
+  ┃  Start one general subagent in the background with this task: run "sleep 10", then run "git init demo3" as a
+  ┃  second command, then answer DONE. Then reply OK at once.
+  ┃
+
+     ⠹ General Subagent — Sleep then git init demo3  Background
+
+     OK
+
+     Build · Claude Haiku 5.5 · 1.9s · 97.7 tok/s
+
+  ┃
+  ┃  △ Permission required
+  ┃
+  ┃  $ git init demo3
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃

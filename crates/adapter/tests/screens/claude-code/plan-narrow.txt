@@ -1,0 +1,15 @@
+ = "shop" and port = 9090.
+ Only this file was read, so other places that
+ may refer to 8080 have not been checked.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+──────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ↑ 25 more lines
+ ctrl+g to edit in Notepad · …the-port.md · esc
+ to cancel

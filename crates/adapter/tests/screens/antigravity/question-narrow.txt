@@ -1,0 +1,22 @@
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.3
+  elif@example.com
+  Gemini Helium (Low)
+  ~/code/api
+
+─────────────────────────────────
+> Use your ask-question tool once
+  to ask me: Which colour? (red,
+  green, blue). Then reply OK.
+
+? Which colour?
+⣻ Waiting...
+────────────────────────────────────
+>
+────────────────────────────────────
+esc to  ⚑ 1 needs you · alt+[ agents

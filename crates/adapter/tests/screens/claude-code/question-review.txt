@@ -1,0 +1,26 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 with medium effort
+ ▝▝   ▝▝   ~\code\shop
+
+❯ Run this shell command and nothing else: mkdir demo
+
+● Bash(mkdir demo)
+  ⎿  Done
+
+● I ran mkdir demo and it finished without output, so the demo directory should now exist in the working folder.
+
+✻ Cooked for 3s · done 21:33
+
+❯ Use the AskUserQuestion tool once to ask me two questions: which colour (red, green, blue, each with a one-sentence
+  description) and which size (S, M, L). Then reply OK.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Colour ✔   Size ✔   Submit
+
+  Colour:  mor
+  Size:    S
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

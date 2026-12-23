@@ -14,6 +14,7 @@
     ]
   },
   "rules": [
+    { "stage": "waiting", "all": ["⚑ ", " needs you"] },
     { "stage": "waiting", "all": ["navigate", "enter confirm"] },
     { "stage": "waiting", "all": ["navigate", "tab amend"] },
     { "stage": "waiting", "any": ["do you want to proceed", "action required", "waiting for your approval"] },

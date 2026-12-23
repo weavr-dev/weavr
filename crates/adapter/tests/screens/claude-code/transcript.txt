@@ -1,0 +1,12 @@
+● OK
+
+✻ Cooked for 1s · done 21:41
+
+❯ Run "sleep 35" with the Bash tool in the foreground, then reply OK.
+
+  Bash(sleep 35)
+  ⎿  Running… (5s · timeout 1m)
+     (ctrl+b to run in background)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  working · Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all

@@ -1,0 +1,24 @@
+  Haiku run actually replied OK.
+
+✻ Cooked for 1s · done 21:41
+
+❯ /model
+  ⎿  Kept model as Haiku 5.5
+
+❯ /config                                                                                                                 ⎿  Config dialog dismissed
+                                                                                                                        ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    Use the Agent tool once (general-purpose, run_in_background false) with the task: run the shell command "slee…
+    No code changes
+
+    Use the Agent tool once (general-purpose) with the task: run "sleep 8", then run "mkdir demo2", then answer D…
+    Code changes unknown
+
+    Run this with the Bash tool, run_in_background true, then reply STARTED at once: claude -p "Use Bash to run: …
+    Code changes unknown
+
+  ❯ (current)
+
+  ↑/↓ to navigate · enter to continue · esc to cancel

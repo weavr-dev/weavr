@@ -12,9 +12,16 @@
     "rows": [{ "kind": "subagent", "starts": "◯ ", "name": "◯ {skip}  {name}  " }]
   },
   "rules": [
-    { "stage": "waiting", "all": ["enter to confirm", "esc to cancel"] },
-    { "stage": "waiting", "all": ["enter to select", "esc to cancel"] },
-    { "stage": "waiting", "all": ["do you want to", "1. yes"] },
+    { "stage": "waiting", "all": ["esc to cancel"], "any": ["enter to confirm", "enter to select"], "covered": true },
+    { "stage": "waiting", "all": ["1. yes"], "any": ["do you want to", "would you like to"], "covered": true },
+    { "stage": "waiting", "all": ["dialog waiting · showing detailed transcript"], "covered": true },
+    { "stage": "working", "all": ["working · showing detailed transcript"], "covered": true },
+    {
+      "stage": null,
+      "any": ["showing detailed transcript", "esc to close", "esc to go back", "esc to clear", "enter to save", "enter to continue"],
+      "covered": true
+    },
+    { "stage": "waiting", "any": ["esc to cancel"], "covered": true },
     { "stage": "thinking", "all": ["esc to interrupt"], "any": ["thinking)", "thinking…"] },
     { "stage": "tool", "all": ["esc to interrupt", "⎿"] },
     { "stage": "working", "any": ["esc to interrupt", "ctrl+c to interrupt"] },

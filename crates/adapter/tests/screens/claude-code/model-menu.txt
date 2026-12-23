@@ -1,0 +1,31 @@
+  20. Then reply OK" --model haiku --allowedTools "Bash(sleep:*)"
+
+● Bash(claude -p "Use Bash to run: sleep 20. Then reply OK" --model haiku --allowedTools "Bash(sleep:*)")
+  ⎿  Running in the background (↓ to manage)
+
+● STARTED
+
+✻ Crunched for 2s · done 21:40
+
+● Background command "Run nested claude -p job that sleeps 20 seconds" completed (exit code 0)
+
+● The background job finished with exit code 0. I didn't open its output file, so I haven't checked that the nested
+  Haiku run actually replied OK.
+
+✻ Cooked for 1s · done 21:41
+
+❯ /model
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.6 · For complex work and everyday tasks
+    2.  Opus 5.6               For complex work and everyday tasks
+    3.  Fable 5.2              For your toughest challenges
+    4.  Sonnet 5.6             Most efficient for simpler tasks
+  ❯ 5.  Haiku 5.5 ✔            Fastest for quick answers
+    ▸   More models
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel

@@ -1,0 +1,36 @@
+     Context
+
+     You asked for the port in settings.toml to be 9090. It is currently 8080.
+
+     Change
+
+     File: C:\code\shop\settings.toml
+
+     Line 2: port = 8080 → port = 9090
+
+     Nothing else changes.
+
+     Verification
+
+     Re-read settings.toml and confirm it shows name = "shop" and port = 9090.
+     Only this file was read, so other places that may refer to 8080 have not been checked.
+
+● Update(settings.toml)
+  ⎿  Added 1 line, removed 1 line
+      1  name = "shop"
+      2 -port = 8080
+      2 +port = 9090
+
+  Read 1 file (ctrl+o to expand)
+
+● I changed port in settings.toml from 8080 to 9090. Re-reading the file shows name = "shop" and port = 9090, and
+  nothing else in the file changed.
+
+  I only read settings.toml, so I haven't checked whether anything else in the project still refers to 8080.
+
+✻ Worked for 7s · done 21:36
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────── set-port-9090 ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on

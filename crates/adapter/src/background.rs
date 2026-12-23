@@ -72,17 +72,23 @@ struct NameRow {
 }
 
 impl BackgroundRows {
+    /// The place in `rows` of the input row, or of the last row of what is drawn around it.
+    pub(crate) fn input_at(&self, rows: &[&str], signs: &[String]) -> Option<usize> {
+        let sign = |row: &str| signs.iter().any(|s| row.starts_with(s.as_str()));
+        match &self.edge {
+            Some(edge) => rows.iter().rposition(|r| r.starts_with(edge.as_str())),
+            // A rule stands above the input row, and above nothing else that begins like it.
+            None => (1..rows.len())
+                .rev()
+                .find(|i| sign(rows[*i]) && rows[*i - 1].starts_with('─')),
+        }
+    }
+
     /// `rows` are the screen's non-empty rows without the space around them; one of `signs` starts
     /// the input row. `None` when the screen does not tell.
     pub(crate) fn read(&self, rows: &[&str], signs: &[String]) -> Option<Background> {
         let starts = |row: &str, with: &[String]| with.iter().any(|w| row.starts_with(w.as_str()));
-        let top = match &self.edge {
-            Some(edge) => rows.iter().rposition(|r| r.starts_with(edge.as_str()))?,
-            // A rule stands above the input row, and above nothing else that begins like it.
-            None => (1..rows.len())
-                .rev()
-                .find(|i| starts(rows[*i], signs) && rows[*i - 1].starts_with('─'))?,
-        };
+        let top = self.input_at(rows, signs)?;
         let (above, below) = rows.split_at(top + 1);
         if below.iter().any(|r| starts(r, &self.hidden)) {
             return None;

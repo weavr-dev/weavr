@@ -1,0 +1,39 @@
+     Context
+
+     You asked for the port in settings.toml to be 9090. It is currently 8080.
+
+     Change
+
+     File: C:\code\shop\settings.toml
+
+     Line 2: port = 8080 → port = 9090
+
+     Nothing else changes.
+
+     Verification
+
+     Re-read settings.toml and confirm it shows name = "shop" and port = 9090.
+     Only this file was read, so other places that may refer to 8080 have not been checked.
+
+● Update(settings.toml)
+
+● Reading 1 file… (ctrl+o to expand)
+  ⎿  settings.toml
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ settings.toml
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1  name = "shop"
+ 2 -port = 8080
+ 2 +port = 9090
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to settings.toml?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+──────────────────────────────────────────────────────────────────────────────────────────────────────── set-port-9090 ─

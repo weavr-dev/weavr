@@ -16,6 +16,7 @@
   "rules": [
     { "stage": "waiting", "all": ["allow once", "reject"] },
     { "stage": "waiting", "all": ["permission required"] },
+    { "stage": "waiting", "any": ["dismiss", "esc close"], "row_starts": ["┃  questions"], "covered": true },
     { "stage": "tool", "all": ["esc interrupt"], "row_starts": ["┃  {spinner}"] },
     { "stage": "working", "all": ["esc interrupt"] }
   ]

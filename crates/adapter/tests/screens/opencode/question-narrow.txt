@@ -1,0 +1,39 @@
+ ? Creating demo directory       +
+
+    I ran mkdir demo. It finished
+    with no output, so the demo
+    folder should now exist in the
+    working directory.
+
+    Build · Claude Haiku 5.5 · 1m
+    2s · 37.1 tok/s
+
+ ┃
+ ┃  Use the question tool once to
+ ┃  ask me two questions: which
+ ┃  colour (red, green, blue) and
+ ┃  which size (S, M, L). Then
+ ┃  reply OK.
+ ┃
+
+    → Asked 2 questions
+
+ ┃
+ ┃  Questions
+ ┃
+ ┃  Colour  Size  Submit
+ ┃
+ ┃  Which colour do you want?
+ ┃
+ ┃  1. Red
+ ┃     Red
+ ┃  2. Green
+ ┃     Green
+ ┃  3. Blue
+ ┃     Blue
+ ┃  4. Type your own answer
+ ┃
+ ┃  ⇆   ↑↓      enter    esc
+ ┃  tab select  confirm  dismiss
+ ┃
+ ┃

@@ -1,0 +1,20 @@
+ ! Creating demo directory       +
+
+  ┃
+  ┃  Run this shell command and nothing else: mkdir demo
+  ┃
+
+  ┃
+  ┃  ⠹ mkdir demo
+  ┃
+
+     Press ctrl+b to move running work to the background
+
+  ┃
+  ┃  △ Permission required
+  ┃
+  ┃  $ mkdir demo
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃

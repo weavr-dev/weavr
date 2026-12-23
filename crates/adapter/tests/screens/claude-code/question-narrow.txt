@@ -1,0 +1,28 @@
+  with a one-sentence
+  description) and which size
+  (S, M, L). Then reply OK.
+
+──────────────────────────────
+  Ask  Colour   Size
+   Submit
+
+  Which colour do you want?
+  ❯ 1. Red
+       A warm, bold colour
+       that draws the eye
+       and signals energy or
+       urgency.
+    2. Green
+       A natural, calming
+       colour often
+       associated with
+       growth, balance and
+       nature.
+    3. Blue
+       A cool, steady colour
+       that suggests trust,
+       calm and
+       professionalism.
+    4. Type something else
+
+  esc to cancel

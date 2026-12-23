@@ -10,11 +10,18 @@ use weavr_types::Stage;
 use crate::background::{Background, BackgroundRows};
 
 /// Matches when every text of `all`, one of `any` and a row starting with one of `row_starts`
-/// are there; an empty list asks for nothing. Texts are compared in lower case.
+/// are there; an empty list asks for nothing. Texts are compared in lower case, and one that the
+/// window breaks into two rows is still found.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
-    stage: Stage,
+    /// `null`: a view its owner opened, behind which the agent may be doing anything.
+    #[serde(deserialize_with = "Option::deserialize")]
+    stage: Option<Stage>,
+    /// Only while something else stands where the tool's input row is. A tool draws its questions
+    /// there, so that an answer with the same words is not taken for one.
+    #[serde(default)]
+    covered: bool,
     #[serde(default)]
     all: Vec<String>,
     #[serde(default)]
@@ -168,13 +175,15 @@ pub(crate) fn read_row(mut pattern: &str, mut row: &str) -> Option<Option<String
 }
 
 impl Rule {
-    fn matches(&self, rows: &[String], text: &str) -> bool {
+    /// `text` is `rows` on one row; `covered`: the input row is not among them.
+    fn matches(&self, rows: &[String], text: &str, covered: bool) -> bool {
         let has = |s: &String| text.contains(&s.to_lowercase());
         let starts = |pattern: &String| {
             let pattern = pattern.to_lowercase();
             rows.iter().any(|row| read_row(&pattern, row).is_some())
         };
-        self.all.iter().all(has)
+        (covered || !self.covered)
+            && self.all.iter().all(has)
             && (self.any.is_empty() || self.any.iter().any(has))
             && (self.row_starts.is_empty() || self.row_starts.iter().any(starts))
     }
@@ -183,7 +192,8 @@ impl Rule {
 /// Rules for a tool whose file has none.
 fn general_rules() -> Vec<Rule> {
     let working = |any: &[&str], row_starts: &[&str]| Rule {
-        stage: Stage::Working,
+        stage: Some(Stage::Working),
+        covered: false,
         all: Vec::new(),
         any: any.iter().map(|s| (*s).to_owned()).collect(),
         row_starts: row_starts.iter().map(|s| (*s).to_owned()).collect(),
@@ -294,7 +304,8 @@ impl Template {
         (!text.is_empty() && !typed_since).then(|| text.to_owned())
     }
 
-    /// The stage `screen` shows, one row per line; `None` when it is empty.
+    /// The stage `screen` shows, one row per line; `None` when it does not tell: it is empty, or
+    /// its owner opened a view over it.
     pub fn stage(&self, screen: &str) -> Option<Stage> {
         let rows: Vec<String> = screen
             .lines()
@@ -305,10 +316,25 @@ impl Template {
         if rows.is_empty() {
             return None;
         }
+        let covered = !self.shows_input(&rows);
         let rows = &rows[rows.len().saturating_sub(self.rows)..];
-        let text = rows.join("\n");
-        let rule = self.rules.iter().find(|r| r.matches(rows, &text));
-        Some(rule.map_or(Stage::Idle, |r| r.stage))
+        let text = rows.join(" ");
+        let rule = self.rules.iter().find(|r| r.matches(rows, &text, covered));
+        rule.map_or(Some(Stage::Idle), |r| r.stage)
+    }
+
+    /// Whether the tool's input row is among `rows`. Never for a tool that is not known to have
+    /// one.
+    fn shows_input(&self, rows: &[String]) -> bool {
+        let Some(shown) = &self.background else {
+            return false;
+        };
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        shown.input_at(&rows, self.signs()).is_some()
+    }
+
+    fn signs(&self) -> &[String] {
+        self.input.as_ref().map_or(&[][..], |i| &i.prompt)
     }
 
     /// The work `screen` shows in the background; `None` when it cannot be told now, as while a
@@ -319,8 +345,7 @@ impl Template {
         };
         let rows: Vec<&str> = screen.lines().map(str::trim).collect();
         let rows: Vec<&str> = rows.into_iter().filter(|r| !r.is_empty()).collect();
-        let signs = self.input.as_ref().map_or(&[][..], |i| &i.prompt);
-        shown.read(&rows, signs)
+        shown.read(&rows, self.signs())
     }
 }
 
@@ -446,6 +471,33 @@ mod tests {
     fn a_question_inside_an_answer_is_not_a_prompt() {
         let prose = "● The script prints \"Do you want to continue?\" before it deletes.\n────\n❯\n────\n  ? for shortcuts";
         assert_eq!(stage("claude", prose), Some(Stage::Idle));
+    }
+
+    #[test]
+    fn a_tools_own_words_in_an_answer_ask_nothing_while_its_input_row_is_there() {
+        let at = |body: &str| {
+            let input = "────\n❯\n────\n  ⏵⏵ auto mode on (shift+tab to cycle)";
+            stage("claude", &format!("● {body}\n{input}"))
+        };
+        for body in [
+            "Would you like to proceed?\n  1. Yes\n  2. No",
+            "Its footer reads: enter to select, or esc\n  to cancel.",
+            "Showing detailed transcript · esc to close",
+        ] {
+            assert_eq!(at(body), Some(Stage::Idle), "{body}");
+        }
+        let quoted = "  ┃  Questions about esc dismiss\n     OK\n  ┃\n  ╹▀▀▀▀\n   ctrl+p commands";
+        assert_eq!(stage("opencode", quoted), Some(Stage::Idle));
+        let agy = "  This needs you to decide.\n────\n>\n────\n? for shortcuts     auto · high";
+        assert_eq!(stage("agy", agy), Some(Stage::Idle));
+    }
+
+    /// A subagent that waits for a permission while the main turn is over.
+    #[test]
+    fn antigravitys_flag_in_the_footer_means_its_owner() {
+        let footer = "? for shortcuts   auto · high · 1 subagent · /agents · ⚑ 1 needs you";
+        let screen = format!("  OK\n────\n>\n────\n{footer}");
+        assert_eq!(stage("agy", &screen), Some(Stage::Waiting));
     }
 
     fn empty(program: &str, before: &str, after: &str, style: &str) -> bool {
@@ -678,6 +730,22 @@ mod tests {
         );
     }
 
+    /// The words are from Codex's public source of December 2026; it was not run.
+    #[test]
+    fn codexs_questions_as_its_source_has_them() {
+        for asks in [
+            "  Would you like to run the following command?\n  $ cargo test\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n  Press enter to confirm or esc to cancel",
+            "  Question 1/2 (2 unanswered)\n  Which one?\n  › 1. A\n    2. B\n  tab to add notes | enter to submit answer\n  ←/→ to navigate questions | esc to interrupt",
+            "  Submit with unanswered questions?\n  › 1. Proceed\n    2. Go back\n  Press enter to confirm or esc to go back",
+            "  Implement this plan?\n› 1. Yes, implement this plan\n  2. No, stay in Plan mode\n  Press enter to confirm or esc to go back",
+            "  Field 1/1\n  Allow this request?\n  › 1. Allow\n  enter to submit | esc to cancel",
+        ] {
+            assert_eq!(stage("codex", asks), Some(Stage::Waiting), "{asks}");
+        }
+        let menu = "  Select Model\n› 1. One\n  2. Two\n  Press enter to confirm or esc to go back";
+        assert_eq!(stage("codex", menu), Some(Stage::Idle), "its owner's menu");
+    }
+
     #[test]
     fn an_empty_screen_says_nothing_and_old_rows_do_not_count() {
         assert_eq!(stage("claude", "  \n\n "), None);
@@ -702,9 +770,13 @@ mod tests {
                 "rules": [{"stage": "tool", "any": ["MEŞGUL"]}]}"#,
         );
         write("bozuk.json", "{bozuk");
+        write(
+            "eksik.json",
+            r#"{"id": "eksik", "name": "Eksik", "programs": ["eksik"], "rules": [{"any": ["x"]}]}"#,
+        );
         write("not.txt", "şablon değil");
         let found = Templates::load(Some(dir.path()));
-        assert_eq!(found.broken, ["bozuk.json"]);
+        assert_eq!(found.broken, ["bozuk.json", "eksik.json"]);
         let new = found.of_program("yeni-cli.exe").unwrap();
         // Without rules of its own, the general ones: a turning sign or "esc to interrupt".
         assert_eq!(new.stage("⠹ okuyor\n> "), Some(Stage::Working));

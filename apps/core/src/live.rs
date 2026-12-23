@@ -101,7 +101,7 @@ impl Pane {
             Some(Stage::Waiting) => return Some(Wait::NeedsOwner),
             Some(Stage::Idle) => {}
             Some(Stage::Thinking | Stage::Tool | Stage::Working) => return Some(Wait::Busy),
-            // An empty screen.
+            // An empty screen, or a view its owner opened.
             None => return Some(Wait::Unseen),
         }
         let (before, after) = self.process.cursor_line();

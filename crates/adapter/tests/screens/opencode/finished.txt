@@ -1,0 +1,39 @@
+   Creating demo directory       +
+  ┃  Then reply OK.
+  ┃
+
+  ┃
+  ┃  # Questions
+  ┃
+  ┃  Which colour do you want?
+  ┃  mor1
+  ┃
+  ┃  Which size do you want?
+  ┃  S
+  ┃
+
+     OK
+
+     Build · Claude Haiku 5.5 · 1m 2s · 101.1 tok/s
+
+  ┃
+  ┃  Use the question tool to ask me one single yes/no question: Continue? Then reply OK.
+  ┃
+
+  ┃
+  ┃  # Questions
+  ┃
+  ┃  Continue?
+  ┃  evet
+  ┃
+
+     OK
+
+     Build · Claude Haiku 5.5 · 32.4s · 73.7 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Claude Haiku 5.5 Anthropic
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ~/code/web        13.4K (1%) · $0.00  ctrl+p commands

@@ -1,0 +1,19 @@
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       elif@example.com
+    ▀▀▀▀▀▀▀▀      Gemini Helium (Low)
+   ▄▀▀    ▀▀▄     ~/code/api
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> /plan Add one line "hello" to README.md. Keep the plan to two lines, ask nothing, then present it for approval.
+
+● Explored 1 file (README.md)
+● Edited 1 file (implementation_plan.md) (ctrl+o to expand)
+
+  I have created the two-line plan in ~/.gemini/antigravity-cli/brain/1/implementation_plan.md (you can also
+  view it with /artifact). Please reply to approve it so I can proceed.
+                                                                                                                      1 artifact · /artifact to review
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                             plan · Gemini Helium · low

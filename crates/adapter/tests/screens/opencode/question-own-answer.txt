@@ -1,0 +1,39 @@
+ ? Creating demo directory       +
+  ┃
+  ┃  Use the question tool once to ask me two questions: which colour (red, green, blue) and which size (S, M, L).
+  ┃  Then reply OK.
+  ┃
+
+  ┃
+  ┃  # Questions
+  ┃
+  ┃  Which colour do you want?
+  ┃  mor1
+  ┃
+  ┃  Which size do you want?
+  ┃  S
+  ┃
+
+     OK
+
+     Build · Claude Haiku 5.5 · 1m 2s · 101.1 tok/s
+
+  ┃
+  ┃  Use the question tool to ask me one single yes/no question: Continue? Then reply OK.
+  ┃
+
+     → Asked 1 question
+
+  ┃
+  ┃  Questions
+  ┃
+  ┃  Continue?
+  ┃
+  ┃  1. Yes
+  ┃     Continue
+  ┃  2. No
+  ┃     Do not continue
+  ┃  3. Type your own answer
+  ┃
+  ┃  enter submit  esc close
+  ┃
