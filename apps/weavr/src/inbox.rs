@@ -407,8 +407,7 @@ fn print_card(m: &Messages, item: &Value) {
         ("alias", printable(&text_field(item, "alias"))),
         ("status", state_text(m, item)),
     ];
-    let borrowed: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    println!("{}", m.fmt("inbox.card", &borrowed));
+    println!("{}", crate::team::fmt_owned(m, "inbox.card", &args));
     println!("? {}", printable_text(&text_field(item, "question")));
     match text_field(item, "status").as_str() {
         "delivered" => {

@@ -150,12 +150,7 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
     let duration_secs = match w.duration.as_deref() {
         None => Some(DEFAULT_SECS),
         Some("unlimited") => None,
-        Some(text) => Some(crate::team::duration_secs(text).ok_or_else(|| {
-            failure(
-                EXIT_USAGE,
-                m.fmt("error.duration", &[("value", &printable(text))]),
-            )
-        })?),
+        Some(text) => Some(crate::team::duration(m, text)?),
     };
     // What it names, as the preview says it; the service looks it up again when it saves.
     let (what, name) = match &w.what {

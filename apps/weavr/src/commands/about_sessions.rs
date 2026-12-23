@@ -3,9 +3,9 @@
 use weavr_types::SessionState;
 
 use super::{
-    DEFAULT_SIZE, EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_USAGE, Outcome, bad_alias, call, confirmed,
-    connect_failure, failure, interactive, not_found, print_json, resolve_target, start_failure,
-    stop_service, unexpected,
+    DEFAULT_SIZE, EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_USAGE, Outcome, bad_alias, call, confirm,
+    connect_failure, failure, not_found, print_json, resolve_target, start_failure, stop_service,
+    unexpected,
 };
 use crate::ipc::{self, ConnectError, Connection, Request, Response, SessionView};
 use crate::messages::Messages;
@@ -79,15 +79,9 @@ pub(super) async fn terminate(
     yes: bool,
 ) -> Outcome {
     let session = resolve_target(conn, m, target).await?;
-    if session.state == SessionState::Running && !yes {
-        let args = [("alias", session.alias.as_str())];
-        if !interactive() {
-            return Err(failure(EXIT_USAGE, m.fmt("error.confirm_terminate", &args)));
-        }
-        if !confirmed(&m.fmt("prompt.terminate", &args)) {
-            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
-        }
-    }
+    let ended = session.state != SessionState::Running;
+    let texts = ("error.confirm_terminate", "prompt.terminate");
+    confirm(m, yes || ended, texts, &[("alias", &session.alias)])?;
     match call(
         conn,
         m,
@@ -239,27 +233,15 @@ pub(super) async fn daemon_stop(paths: &StatePaths, m: &Messages, yes: bool) -> 
         Err(ConnectError::Incompatible { .. }) => None,
         Err(e) => return Err(connect_failure(m, paths, e)),
     };
-    if running != Some(0) && !yes {
-        let (prompt, refusal, count) = match running {
-            Some(count) => (
-                "prompt.daemon_stop",
-                "error.confirm_daemon_stop",
-                count.to_string(),
-            ),
-            None => (
-                "prompt.daemon_stop_other_version",
-                "error.confirm_daemon_stop_other_version",
-                String::new(),
-            ),
-        };
-        let args = [("count", count.as_str())];
-        if !interactive() {
-            return Err(failure(EXIT_USAGE, m.fmt(refusal, &args)));
-        }
-        if !confirmed(&m.fmt(prompt, &args)) {
-            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
-        }
-    }
+    let texts = match running {
+        Some(_) => ("error.confirm_daemon_stop", "prompt.daemon_stop"),
+        None => (
+            "error.confirm_daemon_stop_other_version",
+            "prompt.daemon_stop_other_version",
+        ),
+    };
+    let count = running.unwrap_or_default().to_string();
+    confirm(m, yes || running == Some(0), texts, &[("count", &count)])?;
     stop_service(paths, m).await?;
     println!("{}", m.get("daemon.stopped"));
     Ok(())

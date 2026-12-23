@@ -125,6 +125,27 @@ pub(crate) fn confirmed(prompt: &str) -> bool {
     ask(prompt).is_some_and(|a| matches!(a.to_lowercase().as_str(), "y" | "yes" | "e" | "evet"))
 }
 
+/// Asks before something that cannot be taken back or that others feel. `yes` skips it, and a
+/// script without it is refused. `refusal` and `prompt` are the messages for the two.
+pub(crate) fn confirm(
+    m: &Messages,
+    yes: bool,
+    (refusal, prompt): (&str, &str),
+    args: &[(&str, &str)],
+) -> Outcome {
+    if yes {
+        return Ok(());
+    }
+    if !interactive() {
+        return Err(failure(EXIT_USAGE, m.fmt(refusal, args)));
+    }
+    if confirmed(&m.fmt(prompt, args)) {
+        Ok(())
+    } else {
+        Err(failure(EXIT_USAGE, m.get("error.cancelled")))
+    }
+}
+
 pub(crate) fn unexpected(m: &Messages, detail: impl std::fmt::Display) -> Failure {
     failure(
         EXIT_UNEXPECTED,

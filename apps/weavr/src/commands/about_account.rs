@@ -1,9 +1,8 @@
 //! Logging in and out, the devices of the account, and `weavr status`.
 
 use super::{
-    EXIT_USAGE, Failure, Outcome, account_failure, account_here, browser_url, call, confirmed,
-    failure, interactive, open_browser, print_json, printable, remote_failure, text_field,
-    unexpected,
+    Failure, Outcome, account_failure, account_here, browser_url, call, confirm, open_browser,
+    print_json, printable, remote_failure, text_field, unexpected,
 };
 use crate::ipc::{Connection, Request, Response};
 use crate::messages::Messages;
@@ -182,17 +181,8 @@ pub(super) async fn devices_remove(
 ) -> Outcome {
     let server = account_here(paths, m)?.server;
     let (id, name) = device(conn, m, &server, wanted).await?;
-    if !yes {
-        if !interactive() {
-            return Err(failure(
-                EXIT_USAGE,
-                m.fmt("error.confirm_device_remove", &[("name", &name)]),
-            ));
-        }
-        if !confirmed(&m.fmt("prompt.device_remove", &[("name", &name)])) {
-            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
-        }
-    }
+    let texts = ("error.confirm_device_remove", "prompt.device_remove");
+    confirm(m, yes, texts, &[("name", &name)])?;
     account_call(
         conn,
         m,
