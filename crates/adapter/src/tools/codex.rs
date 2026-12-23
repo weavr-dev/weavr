@@ -20,10 +20,8 @@ impl Tool for Codex {
         Ok(super::option_and_words(new))
     }
 
-    fn args(&self, _q: &Question<'_>, prompt: String) -> Vec<String> {
-        let mut args = owned(&["exec", "--sandbox", "read-only", "--json"]);
-        args.push(prompt);
-        args
+    fn args(&self, _q: &Question<'_>) -> Vec<String> {
+        owned(&["exec", "--sandbox", "read-only", "--json"])
     }
 
     fn answer(&self, printed: &[Value]) -> Result<Said, NoAnswer> {

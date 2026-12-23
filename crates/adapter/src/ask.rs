@@ -1,6 +1,7 @@
 //! A read-only question to a provider (§3.2, §3.6): the command line, running it with a time
 //! limit, and reading the answer out of the provider's JSON output.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -66,7 +67,10 @@ pub fn command_for(q: &Question<'_>) -> (PathBuf, Vec<String>) {
 }
 
 fn args_for(q: &Question<'_>) -> Vec<String> {
-    of(q.provider).args(q, prompt(q))
+    let tool = of(q.provider);
+    let mut args = tool.args(q);
+    args.extend((!tool.reads_input()).then(|| prompt(q)));
+    args
 }
 
 fn failed(code: &'static str, detail: impl Into<String>) -> AskError {
@@ -99,6 +103,9 @@ pub(crate) fn kind(value: &serde_json::Value) -> Option<&str> {
 /// Reads the answer out of what the provider printed.
 pub fn parse_output(q: &Question<'_>, stdout: &str) -> Result<Answer, AskError> {
     match of(q.provider).answer(&json_lines(stdout)) {
+        Ok(said) if said.text.trim().is_empty() => {
+            Err(failed("provider_error", "the answer was empty"))
+        }
         Ok(said) => Ok(Answer {
             text: said.text,
             source: source(q),
@@ -245,7 +252,13 @@ fn run(
     progress: impl Fn(Stage) + Send + 'static,
 ) -> Result<Answer, AskError> {
     let mut command = command(program, q);
-    let mut child = command.args(args).spawn().map_err(|e| {
+    command.args(args);
+    let input = of(q.provider).reads_input().then(|| prompt(q));
+    match input {
+        Some(_) => command.stdin(Stdio::piped()),
+        None => command.arg(prompt(q)),
+    };
+    let mut child = command.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             not_installed(program)
         } else {
@@ -256,6 +269,10 @@ fn run(
         let _ = child.kill();
         let _ = child.wait();
         return Err(failed("provider_error", "the run could not be marked"));
+    }
+    if let Some((input, mut pipe)) = input.zip(child.stdin.take()) {
+        // A tool that has ended already says why on its other pipes.
+        std::thread::spawn(move || pipe.write_all(input.as_bytes()));
     }
     let stdout = read_events(child.stdout.take(), q.provider, progress);
     let stderr = read_all(child.stderr.take());
@@ -303,8 +320,7 @@ mod tests {
 
     #[test]
     fn the_prompt_carries_the_question_as_data_and_forbids_changes() {
-        let a = args(Provider::ClaudeCode, None);
-        let prompt = &a[1];
+        let prompt = prompt(&q(Provider::ClaudeCode, None));
         assert!(prompt.contains("Form hangi alanları zorunlu tutuyor?"));
         assert!(prompt.contains("the session `api`"));
         assert!(prompt.to_lowercase().contains("do not change"));
@@ -342,13 +358,23 @@ mod tests {
         assert_eq!(answer.text, "Üç alan.");
     }
 
+    /// The list of processes shows arguments to every user of the computer, and Windows takes no
+    /// more than 32,767 characters of them.
+    #[test]
+    fn a_question_is_no_argument_where_the_tool_reads_its_input() {
+        let shown = |provider| args(provider, None).concat().contains("Form hangi");
+        assert!(!shown(Provider::ClaudeCode));
+        assert!(!shown(Provider::OpenCode));
+        assert!(shown(Provider::Antigravity));
+    }
+
     #[test]
     fn claude_question_forks_the_conversation_in_plan_mode() {
         let a = args(Provider::ClaudeCode, Some("conv-1"));
-        assert_eq!(a[0], "-p");
         assert_eq!(
-            a[2..],
+            a,
             [
+                "-p",
                 "--resume",
                 "conv-1",
                 "--fork-session",
@@ -368,8 +394,9 @@ mod tests {
         );
         let a = args(Provider::ClaudeCode, None);
         assert_eq!(
-            a[2..],
+            a,
             [
+                "-p",
                 "--permission-mode",
                 "plan",
                 "--tools",
@@ -393,18 +420,19 @@ mod tests {
     #[test]
     fn agy_question_runs_in_a_new_conversation() {
         let a = args(Provider::Antigravity, Some("conv-9"));
-        assert_eq!(a[0], "-p");
         assert_eq!(
-            a[2..],
+            a[..7],
             [
                 "--mode",
                 "plan",
                 "--output-format",
                 "json",
                 "--print-timeout",
-                "120s"
+                "120s",
+                "-p"
             ]
         );
+        assert_eq!(a.len(), 8);
     }
 
     #[test]
@@ -413,10 +441,20 @@ mod tests {
         assert_eq!(a[..3], ["run", "--standalone", "--session"]);
         assert_eq!(a[4..6], ["--title", "Weavr"]);
         assert_eq!(a[6..10], ["--agent", "weavr-question", "--format", "json"]);
-        assert!(a[10].contains("Form hangi alanları zorunlu tutuyor?"));
-        assert_eq!(a.len(), 11);
+        assert_eq!(a.len(), 10);
         let a = args(Provider::Codex, None);
         assert_eq!(a[..4], ["exec", "--sandbox", "read-only", "--json"]);
+    }
+
+    /// Antigravity was seen to end well and say nothing.
+    #[test]
+    fn an_answer_without_words_is_none() {
+        let out = r#"{"conversation_id":"c-1","status":"SUCCESS","response":"\n"}"#;
+        let answer = parse_output(&q(Provider::Antigravity, None), out);
+        assert_eq!(
+            answer,
+            Err(failed("provider_error", "the answer was empty"))
+        );
     }
 
     #[test]

@@ -296,7 +296,8 @@ fn a_later_opencode_that_does_not_show_its_rules_is_not_asked() {
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("not been verified"));
     let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(!calls.contains("Gizli soru?"), "{calls}");
+    let mut runs = calls.split('\u{1e}').filter(|c| c.starts_with("run"));
+    assert!(runs.all(|c| c.ends_with("A trial.")), "{calls}");
 }
 
 #[test]

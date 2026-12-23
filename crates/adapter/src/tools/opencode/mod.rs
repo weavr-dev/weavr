@@ -14,7 +14,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use super::{Keeps, NoAnswer, Run, Said, Tool};
-use crate::ask::{self, Answer, AskError, Question, command, prompt, quiet};
+use crate::ask::{self, Answer, AskError, Question, command, quiet};
 use crate::record::{Event, string, texts};
 use crate::start::{NewAgent, NoStart};
 use crate::{Feature, Provider, Refusal, Support};
@@ -103,8 +103,12 @@ impl Tool for OpenCode {
     }
 
     /// In a new conversation; [`Tool::ask`] looks first whether the open one can be copied.
-    fn args(&self, _q: &Question<'_>, prompt: String) -> Vec<String> {
-        Own::new().args(prompt)
+    fn args(&self, _q: &Question<'_>) -> Vec<String> {
+        Own::new().args()
+    }
+
+    fn reads_input(&self) -> bool {
+        true
     }
 
     /// Without the conversation: it is removed after the run.
@@ -146,7 +150,7 @@ impl Tool for OpenCode {
         let mut q = q.clone();
         let own = Own::of(program, &q);
         q.conversation = q.conversation.filter(|_| own.copy);
-        let answer = run(&q, own.args(prompt(&q)));
+        let answer = run(&q, own.args());
         own.forget(program, &q);
         answer
     }
@@ -211,16 +215,14 @@ impl Own {
 
     /// `--standalone`: the background service of the owner's windows does not see our
     /// environment.
-    fn args(&self, prompt: String) -> Vec<String> {
+    fn args(&self) -> Vec<String> {
         let mut args = vec!["run", "--standalone", "--session", &self.id];
         if !self.copy {
             // With a title it does not ask a model for one.
             args.extend(["--title", "Weavr"]);
         }
         args.extend(["--agent", AGENT, "--format", "json"]);
-        let mut args: Vec<String> = args.into_iter().map(str::to_owned).collect();
-        args.push(prompt);
-        args
+        args.into_iter().map(str::to_owned).collect()
     }
 
     fn forget(&self, program: &Path, q: &Question<'_>) {
@@ -517,7 +519,7 @@ mod tests {
             id: open.into(),
             copy: true,
         };
-        run.args(this.args(tries.into()));
+        run.args(this.args()).arg(tries);
         let printed = run.output();
         // Before anything can fail: it is in the list of whoever runs this.
         let removed = said(&program, &q, &["session", "delete", "--standalone", open]);
@@ -569,10 +571,7 @@ mod tests {
     fn a_question_runs_in_a_conversation_of_its_own() {
         let (one, two) = (Own::new(), Own::new());
         assert!(is_id(&one.id) && one.id != two.id && !one.copy);
-        assert_eq!(
-            one.args("Port?".into())[2..6],
-            ["--session", &one.id, "--title", "Weavr"]
-        );
+        assert_eq!(one.args()[2..6], ["--session", &one.id, "--title", "Weavr"]);
         let made = |id: &str, of: &str| json!({"id": id, "fork": {"sessionID": of}});
         assert_eq!(copied(&made("ses_2", "ses_1"), "ses_1"), Some("ses_2"));
         assert_eq!(copied(&made("ses_1", "ses_1"), "ses_1"), None);

@@ -71,14 +71,10 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     }
-    let prompt = match name.starts_with("opencode") {
-        true => args.last(),
-        false => args
-            .iter()
-            .position(|a| a == "-p")
-            .and_then(|i| args.get(i + 1)),
+    let prompt = match name.starts_with("agy") {
+        true => args.last().cloned().unwrap_or_default(),
+        false => std::io::read_to_string(std::io::stdin()).unwrap_or_default(),
     };
-    let prompt = prompt.cloned().unwrap_or_default();
     let question = prompt.lines().last().unwrap_or_default();
     // A question the "model" is still working on, for tests that interrupt it.
     if question.contains("[broken]") {

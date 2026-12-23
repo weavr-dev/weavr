@@ -167,8 +167,8 @@ fn look_in(program: &Path, place: &Place, folder: &Path, calls: &[(&str, Value)]
         .envs(["HTTP_PROXY", "HTTPS_PROXY"].map(|name| (name, "http://127.0.0.1:9")))
         .env("NO_PROXY", "127.0.0.1")
         .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
-        .args(Own::new().args("A trial.".into()))
-        .args(["--model", "weavr/trial"]);
+        .args(Own::new().args())
+        .args(["--model", "weavr/trial", "A trial."]);
     let (done, seen) = (AtomicBool::new(false), Mutex::new(Seen::default()));
     let ran = std::thread::scope(|scope| {
         scope.spawn(|| {

@@ -917,7 +917,7 @@ async fn a_draft_cut_off_by_a_crash_fails_and_the_asker_is_told() {
         std::fs::read_to_string(p.deniz.path().join("provider.log"))
             .unwrap_or_default()
             .split('\u{1e}')
-            .filter(|call| call.contains("[slow]"))
+            .filter(|call| call.starts_with("-p"))
             .count()
     };
     assert!(wait_until(Duration::from_secs(20), || model_calls() == 1));

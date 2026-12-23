@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use crate::ask::{Answer, AskError, Question, prompt};
+use crate::ask::{Answer, AskError, Question};
 use crate::record::Event;
 use crate::start::{NewAgent, NoStart};
 use crate::{Child, Feature, Provider, Stage, Support};
@@ -59,8 +59,14 @@ pub(crate) trait Tool: Sync {
     /// Every `Yes` rests on a real test (§3.3).
     fn support(&self, feature: Feature) -> Support;
 
-    /// The arguments that ask `prompt` read-only.
-    fn args(&self, q: &Question<'_>, prompt: String) -> Vec<String>;
+    /// The arguments that ask read-only. What is asked comes after them.
+    fn args(&self, q: &Question<'_>) -> Vec<String>;
+
+    /// Whether it reads what is asked from its standard input. Arguments can be seen by other
+    /// users of a computer, and Windows limits their length.
+    fn reads_input(&self) -> bool {
+        false
+    }
 
     /// The answer in the lines of JSON it printed.
     fn answer(&self, printed: &[Value]) -> Result<Said, NoAnswer>;
@@ -97,7 +103,7 @@ pub(crate) trait Tool: Sync {
 
     /// Asks `q` with `run`, for a tool that needs something before or after it.
     fn ask(&self, _program: &Path, q: &Question<'_>, run: Run<'_>) -> Result<Answer, AskError> {
-        run(q, self.args(q, prompt(q)))
+        run(q, self.args(q))
     }
 
     /// `None` when Weavr cannot read what it keeps.

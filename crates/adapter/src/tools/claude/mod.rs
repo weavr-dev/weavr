@@ -34,8 +34,8 @@ impl Tool for Claude {
         Ok(super::option_and_words(new))
     }
 
-    fn args(&self, q: &Question<'_>, prompt: String) -> Vec<String> {
-        let mut args = vec!["-p".to_owned(), prompt];
+    fn args(&self, q: &Question<'_>) -> Vec<String> {
+        let mut args = vec!["-p".to_owned()];
         if let Some(id) = q.conversation {
             args.extend(owned(&["--resume", id, "--fork-session"]));
         }
@@ -60,6 +60,10 @@ impl Tool for Claude {
             "--no-session-persistence",
         ]));
         args
+    }
+
+    fn reads_input(&self) -> bool {
+        true
     }
 
     fn answer(&self, printed: &[Value]) -> Result<Said, NoAnswer> {

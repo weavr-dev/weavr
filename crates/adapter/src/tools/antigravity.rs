@@ -38,11 +38,10 @@ impl Tool for Antigravity {
         own.cloned().collect()
     }
 
-    fn args(&self, q: &Question<'_>, prompt: String) -> Vec<String> {
+    fn args(&self, q: &Question<'_>) -> Vec<String> {
         let timeout = format!("{}s", q.timeout.as_secs());
-        let mut args = vec!["-p".to_owned(), prompt];
-        args.extend(owned(&["--mode", "plan", "--output-format", "json"]));
-        args.extend(["--print-timeout".to_owned(), timeout]);
+        let mut args = owned(&["--mode", "plan", "--output-format", "json"]);
+        args.extend(["--print-timeout".to_owned(), timeout, "-p".to_owned()]);
         args
     }
 
