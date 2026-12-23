@@ -812,6 +812,7 @@ mod tests {
         let leave = Action::Do(TuiCommand::Detach);
         let end = Action::Do(TuiCommand::TerminatePane);
         let folder = Action::Do(TuiCommand::NewWorkspace);
+        let find = Action::Do(TuiCommand::Find);
         let paste = Action::Paste(sid('a'));
         for (language, typed, wanted) in [
             ("en", "quit", &leave),
@@ -823,6 +824,7 @@ mod tests {
             ("en", "copy", &Action::MouseHelp),
             ("en", "folder", &folder),
             ("en", "project", &folder),
+            ("en", "search", &find),
             ("en", "dark", &Action::SetTheme("weavr")),
             ("en", "turkish", &Action::SetLanguage("tr")),
             ("tr", "çıkış", &leave),
@@ -833,6 +835,7 @@ mod tests {
             ("tr", "yapistir", &paste),
             ("tr", "kopyala", &Action::MouseHelp),
             ("tr", "klasör", &folder),
+            ("tr", "bul", &find),
             ("tr", "koyu", &Action::SetTheme("weavr")),
             ("tr", "ingilizce", &Action::SetLanguage("en")),
         ] {
@@ -843,7 +846,7 @@ mod tests {
             );
         }
         // There is no such thing here, and nothing else is offered for it.
-        for typed in ["font", "search", "xterm"] {
+        for typed in ["font", "xterm"] {
             assert_eq!(action("en", typed), None, "{typed}");
         }
         // Words nobody sees are not on the screen.

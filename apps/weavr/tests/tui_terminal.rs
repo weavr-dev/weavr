@@ -1145,3 +1145,50 @@ fn a_change_in_another_window_is_followed_and_not_undone() {
     last.write_input(b"\x02d").unwrap();
     assert!(last.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+/// Broken lines as the system's own pseudo terminal reports them, and as they come back after
+/// the interface was left. Nothing is opened: that would start this computer's browser.
+#[test]
+fn a_line_broken_at_the_pane_edge_is_one_in_a_real_terminal() {
+    let home = TestHome::new();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    let sees = |view: &Terminal, text: &str| {
+        let seen = wait_until(Duration::from_secs(20), || {
+            view.screen_text().contains(text)
+        });
+        assert!(seen, "no {text:?} on:\n{}", view.screen_text());
+    };
+    sees(&view, "1 running");
+    view.write_input(b"\x02%").unwrap();
+    sees(&view, "2 running");
+    std::thread::sleep(Duration::from_secs(1));
+    let address = "https://example.com/orders/2026/december/overview/page";
+    view.write_input(format!("echo {address}\r").as_bytes())
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!screen().contains(address), "it is broken:\n{}", screen());
+    view.write_input(b"\x02m").unwrap();
+    sees(&view, &format!("Open {address}"));
+    view.write_input(b"\x1b").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+
+    // Far up in the history, seen again by a new view.
+    view.write_input(b"cmd /c \"for /l %i in (1,1,60) do @echo row %i\"\r")
+        .unwrap();
+    sees(&view, "row 60");
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    let again = open_in_terminal(&home, &work);
+    sees(&again, "row 60");
+    again.write_input(b"\x02f").unwrap();
+    again.write_input(address.as_bytes()).unwrap();
+    sees(&again, " of ");
+    sees(&again, "history:");
+    again.write_input(b"\x1b").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    again.write_input(b"\x02d").unwrap();
+    assert!(again.wait_exit(Duration::from_secs(10)).is_some());
+}

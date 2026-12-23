@@ -43,12 +43,13 @@ const SINGLE: &[&[Group]] = &[
     &[Group::Weavr],
 ];
 
-const MOUSE: [&str; 7] = [
+const MOUSE: [&str; 8] = [
     "tui.mouse.click",
     "tui.mouse.buttons",
     "tui.mouse.drag",
     "tui.mouse.double",
     "tui.mouse.right",
+    "tui.mouse.link",
     "tui.mouse.wheel",
     "tui.signs",
 ];
@@ -161,6 +162,7 @@ impl App {
         self.look_at_ended(now);
         let window = self.overlay.is_some() || self.help;
         self.questions.cover(window, now);
+        self.settle_find(now);
         let waited = self.armed_since.is_some_and(|s| now >= s + SHEET_AFTER);
         self.sheet = waited && self.overlay.is_none() && !self.help;
     }
@@ -487,6 +489,7 @@ pub(super) fn add_keys(items: &mut [Item], here: bool) {
             Action::SplitSide(_) => Some(TuiCommand::SplitSideBySide),
             Action::SplitStacked(_) => Some(TuiCommand::SplitStacked),
             Action::RenameSession(_) => Some(TuiCommand::RenameTerminal),
+            Action::Do(command) => Some(*command),
             Action::OpenShare(_) => Some(TuiCommand::ShareTerminal),
             Action::ClosePane(_) => Some(TuiCommand::ClosePane),
             Action::AskTerminate(_) => Some(TuiCommand::TerminatePane),
@@ -799,7 +802,7 @@ mod tests {
             assert_eq!(by_menu, typed.on_keys(&keys, whole(size)), "{}", item.label);
             assert_eq!(chosen.layout, typed.layout, "{}", item.label);
         }
-        assert_eq!(with_key, 7, "{:?}", menu.items);
+        assert_eq!(with_key, 8, "{:?}", menu.items);
         // The menu of a pane that is not in use: its key would act on another one.
         app.overlay = None;
         app.layout.move_focus(

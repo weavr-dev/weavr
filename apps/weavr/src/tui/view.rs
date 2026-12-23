@@ -228,6 +228,9 @@ fn render_panes(app: &App, frame: &mut Frame<'_>, whole: Rect, messages: &Messag
                 {
                     highlight(selection, inner, frame);
                 }
+                if let Some(id) = app.session_in(pane) {
+                    app.light_up(id, inner, frame);
+                }
                 if focused && s.ended.is_none() && app.overlay.is_none() {
                     let (row, col) = s.parser.screen().cursor_position();
                     if row < inner.height && col < inner.width {

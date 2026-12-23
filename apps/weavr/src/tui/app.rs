@@ -15,6 +15,7 @@ use weavr_types::{
 use super::asking::Asking;
 use super::browsers::Browsers;
 use super::ended::Endings;
+use super::find::HISTORY_LINES;
 use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
 use super::keys::{KeyInput, KeyParser, MouseButton, MouseEvent, MouseKind, TuiCommand};
@@ -149,6 +150,10 @@ pub enum Effect {
     CancelLogin,
     Browse {
         url: String,
+    },
+    /// Open an address that stands in a terminal.
+    OpenLink {
+        address: String,
     },
     LoadTeam,
     ChangeTeam(Change),
@@ -308,6 +313,8 @@ pub struct App {
     pub skill: Vec<crate::skill::Place>,
     pub labels: Labels,
     pub selection: Option<Selection>,
+    /// The field that finds text in the terminal in use.
+    pub(super) find: Option<super::find::Find>,
     pub notice: Option<Notice>,
     /// Teammates' questions (`conversation-2`).
     pub questions: Questions,
@@ -579,6 +586,7 @@ impl App {
             labels: Labels::from_messages(&texts),
             texts,
             selection: None,
+            find: None,
             notice: None,
             questions: Questions::default(),
             asking: Asking::default(),
@@ -736,7 +744,7 @@ impl App {
     }
 
     pub fn add_session(&mut self, id: SessionId, alias: String, cols: u16, rows: u16) {
-        let parser = vt100::Parser::new(nonzero(rows), nonzero(cols), 1000);
+        let parser = vt100::Parser::new(nonzero(rows), nonzero(cols), HISTORY_LINES);
         self.sessions.insert(
             id,
             PaneSession {
@@ -757,9 +765,10 @@ impl App {
     pub fn on_snapshot(&mut self, id: &SessionId, bytes: &[u8]) {
         if let Some(session) = self.sessions.get_mut(id) {
             let (rows, cols) = session.parser.screen().size();
-            session.parser = vt100::Parser::new(rows, cols, 1000);
+            session.parser = vt100::Parser::new(rows, cols, HISTORY_LINES);
             session.parser.process(bytes);
         }
+        self.find_from_scratch(id);
     }
 
     /// The session has a browser's size now, or this computer's again. Its screen follows.
@@ -787,9 +796,7 @@ impl App {
     }
 
     pub fn on_output(&mut self, id: &SessionId, bytes: &[u8]) {
-        if let Some(session) = self.sessions.get_mut(id) {
-            session.parser.process(bytes);
-        }
+        self.feed(id, bytes);
     }
 
     /// The size of the pane that shows the session, once it was fitted to it.
@@ -928,6 +935,9 @@ impl App {
                 }
                 continue;
             }
+            let Some(input) = self.typed_in_find(input) else {
+                continue;
+            };
             let input = match input {
                 KeyInput::F1(_) if self.f1_is_ours() => KeyInput::Command(TuiCommand::Commands),
                 KeyInput::F1(bytes) => KeyInput::Forward(bytes),
@@ -1000,10 +1010,13 @@ impl App {
             }
             TuiCommand::Attention => self.go_to_wanting(effects),
             TuiCommand::Agents => self.overlay = Some(self.agent_list()),
+            TuiCommand::Find => self.open_find(area),
             TuiCommand::Menu => {
                 let shown = self.shown_panes(area);
                 if let Some(shown) = shown.into_iter().find(|s| Some(s.pane) == focus) {
-                    self.overlay = Some(self.pane_menu(shown.pane, (shown.inner.x, shown.inner.y)));
+                    let at = (shown.inner.x, shown.inner.y);
+                    self.overlay = Some(self.pane_menu(shown.pane, at));
+                    self.offer_links(area, at);
                 }
             }
             TuiCommand::RenameTab => {
@@ -1113,6 +1126,9 @@ impl App {
         if let Some(id) = &session {
             items.push(self.share_item(Some(id), &self.workspace));
             items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
+        }
+        if self.session_in(pane).is_some() {
+            items.push(self.item("tui.cmd.find", Action::Do(TuiCommand::Find)));
         }
         items.push(self.item("tui.menu.new_tab", Action::NewTab));
         let close = Action::ClosePane(pane);
@@ -1516,6 +1532,7 @@ impl App {
                 effects.push(Effect::Copy { text });
             }
             Action::Browse(url) => effects.push(Effect::Browse { url }),
+            Action::OpenLink(address) => self.open_link(address, effects),
             Action::Connect => effects.push(Effect::Connect {
                 server: self.team.server.clone(),
             }),
@@ -2141,6 +2158,9 @@ impl App {
             }
             return;
         };
+        if button == MouseButton::Left && self.press_on_link(&session, inner, event, effects) {
+            return;
+        }
         if self.wants_mouse(&session) {
             self.forward(&session, inner, event, effects);
             self.drag = Some(Drag::Program { session, inner });
@@ -2207,6 +2227,7 @@ impl App {
         let opened = menu.is_some();
         if opened {
             self.overlay = menu;
+            self.offer_links(area, at);
         }
         opened
     }
@@ -2279,6 +2300,7 @@ impl App {
                 let at = button.map_or((area.x, area.y), |(r, _)| (r.x, r.y + 1));
                 self.focus(pane);
                 self.overlay = Some(self.pane_menu(pane, at));
+                self.offer_links(area, at);
                 return;
             }
             // Only while a window is open, and then `on_mouse_at` has it.

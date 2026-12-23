@@ -166,6 +166,8 @@ pub enum Action {
     Copy(String),
     /// Open an address in the browser.
     Browse(String),
+    /// The same for one that stands in a terminal.
+    OpenLink(String),
     Connect,
     CancelLogin,
     AskServer,

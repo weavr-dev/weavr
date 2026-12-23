@@ -136,7 +136,10 @@ impl App {
             right_aligned(row, parts)
         };
         let window = self.window_name(area.width >= ROOMY);
+        let find = self.find_hints(row.width).filter(|_| window.is_none());
+        let finding = find.is_some();
         let right = match &window {
+            None if finding => right_aligned(row, find.unwrap_or_default()),
             Some((_, keys)) => said(keys),
             None if self.prefix_armed() => {
                 armed_hints(row, &self.labels, &texts.get("tui.keys.armed"))
@@ -152,6 +155,7 @@ impl App {
         let text = match (&self.notice, window) {
             (Some(notice), Some(_)) => self.notice_text(notice),
             (None, Some((title, _))) if !title.is_empty() => title,
+            _ if finding => texts.get("tui.find.name"),
             _ if self.prefix_armed() => texts.get("tui.status.armed"),
             (Some(notice), None) => self.notice_text(notice),
             _ => self.situation(area.width >= ROOMY, space),
@@ -165,7 +169,8 @@ impl App {
 
     /// The hint of the open window at (`col`, `row`), as the key it stands for.
     pub(super) fn hint_at(&self, area: Rect, (col, row): (u16, u16)) -> Option<Key> {
-        if row + 1 != area.bottom() || (self.overlay.is_none() && !self.help) {
+        if row + 1 != area.bottom() || (self.overlay.is_none() && !self.help && self.find.is_none())
+        {
             return None;
         }
         let right = self.status_bar(area).right;
@@ -248,6 +253,7 @@ impl App {
         frame.render_widget(Paragraph::new("").style(style), bar.row);
         let (rect, text) = bar.left;
         frame.render_widget(Paragraph::new(text).style(style), rect);
+        self.render_find(frame, rect);
         for (rect, text, target) in bar.right {
             let style = match target {
                 Some(_) => style.add_modifier(Modifier::BOLD),

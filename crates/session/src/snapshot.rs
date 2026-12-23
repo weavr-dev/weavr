@@ -35,7 +35,12 @@ pub fn history<CB: vt100::Callbacks>(
     while offset > 0 {
         screen.set_scrollback(offset);
         let page = offset.min(page_rows);
-        lines.extend(screen.rows_formatted(0, cols.get()).take(page));
+        let rows = screen.rows_formatted(0, cols.get()).take(page);
+        lines.extend(
+            (0..)
+                .zip(rows)
+                .map(|(row, text)| Line::of(screen, row, text)),
+        );
         offset -= page;
     }
     screen.set_scrollback(0);
@@ -48,7 +53,7 @@ pub fn history<CB: vt100::Callbacks>(
         .iter()
         .rev()
         .take_while(|line| {
-            size += line.len() + LINE_END.len();
+            size += line.text.len() + LINE_END.len();
             size <= budget
         })
         .count();
@@ -56,11 +61,13 @@ pub fn history<CB: vt100::Callbacks>(
         return Vec::new();
     }
     let mut out = Vec::with_capacity(size.min(budget) + closing);
-    for line in &lines[lines.len() - keep..] {
-        out.extend_from_slice(line.as_bytes());
+    let mut kept = lines[lines.len() - keep..].iter().peekable();
+    while let Some(line) = kept.next() {
+        out.extend_from_slice(line.text.as_bytes());
         // Plain colours before the line feed: a terminal fills the new line with the current
         // background.
-        out.extend_from_slice(LINE_END);
+        let goes_on = line.full && kept.peek().is_some_and(|next| next.starts);
+        out.extend_from_slice(if goes_on { PLAIN } else { LINE_END });
     }
     // Scroll the last of them off the screen too, so the redraw that follows does not erase
     // them.
@@ -69,6 +76,32 @@ pub fn history<CB: vt100::Callbacks>(
     out
 }
 
+/// A row of the history. A line that was broken only because its row was full is sent without a
+/// line feed, so that the view breaks it itself and knows that its rows belong together.
+struct Line {
+    text: String,
+    /// The line goes on in the next row, and nothing is free at the end of this one.
+    full: bool,
+    /// The first column is taken.
+    starts: bool,
+}
+
+impl Line {
+    fn of(screen: &vt100::Screen, row: u16, text: String) -> Line {
+        let taken = |col| {
+            let cell = screen.cell(row, col);
+            cell.is_some_and(|c| c.has_contents() || c.is_wide_continuation())
+        };
+        let (_, cols) = screen.size();
+        Line {
+            text,
+            full: screen.row_wrapped(row) && taken(cols.get() - 1),
+            starts: taken(0),
+        }
+    }
+}
+
+const PLAIN: &[u8] = b"\x1b[m";
 /// A history line's end: plain colours, then a line feed.
 const LINE_END: &[u8] = b"\x1b[m\r\n";
 
@@ -260,6 +293,35 @@ mod tests {
         let cell = view.screen().cell(0, 0).unwrap();
         assert_eq!(cell.contents(), "s");
         assert_eq!(cell.fgcolor(), vt100::Color::Idx(1));
+    }
+
+    #[test]
+    fn rows_of_one_long_line_still_belong_together() {
+        let mut session = session_with_lines(0);
+        for i in 0..9 {
+            // Wide letters, colours, a gap where a row begins, and exactly full rows.
+            session.process(format!("\x1b[4{i}m{}{i}\x1b[m\r\n", "abcdefg".repeat(6)).as_bytes());
+            session.process(format!("{}\r\n", "日".repeat(23)).as_bytes());
+            session.process(format!("{}\x1b[5C{i}\r\n", "x".repeat(20)).as_bytes());
+            session.process(format!("{}{i}\r\n", " ".repeat(25)).as_bytes());
+        }
+        let rows = |parser: &mut vt100::Parser| {
+            let screen = parser.screen_mut();
+            let mut rows = Vec::new();
+            for up in (1..=screen.scrollback_len()).rev() {
+                screen.set_scrollback(up);
+                rows.push((screen.rows_formatted(0, 20).next(), screen.row_wrapped(0)));
+            }
+            screen.set_scrollback(0);
+            rows
+        };
+        let sent = snapshot(&mut session);
+        let (_, _, mut view) = replay(&sent);
+        let (view, session) = (rows(&mut view), rows(&mut session));
+        assert!(session.iter().filter(|(_, wrapped)| *wrapped).count() > 20);
+        // Blank rows push the last one up, so a line that goes on in the screen is cut there.
+        let but_last = session.len() - 1;
+        assert_eq!(view[..but_last], session[..but_last]);
     }
 
     #[test]

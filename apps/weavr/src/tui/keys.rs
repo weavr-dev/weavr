@@ -41,6 +41,8 @@ pub enum TuiCommand {
     RenameTerminal,
     ShareTerminal,
     NewWorkspace,
+    /// Finds text in the terminal in use.
+    Find,
     /// Shows the focused pane alone, or all of them again.
     Alone,
     /// Hides or shows the left column.

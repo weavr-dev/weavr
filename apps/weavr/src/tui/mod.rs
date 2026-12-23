@@ -7,6 +7,7 @@ pub mod browsers;
 pub mod clipboard;
 pub mod ended;
 pub mod field;
+pub mod find;
 pub mod folders;
 mod form;
 pub mod frame;
@@ -15,6 +16,7 @@ pub mod keymap;
 pub mod keys;
 pub mod keysheet;
 pub mod launch;
+pub mod links;
 pub(crate) mod marker;
 pub mod names;
 pub mod overlay;
@@ -1334,6 +1336,11 @@ impl Service<'_> {
                 Effect::Browse { url } => {
                     if let Some(safe) = browser_url(&url) {
                         open_browser(safe);
+                    }
+                }
+                Effect::OpenLink { address } => {
+                    if let Some(address) = links::address(&address) {
+                        open_browser(&address);
                     }
                 }
                 Effect::LoadTeam => self.load_team(app),

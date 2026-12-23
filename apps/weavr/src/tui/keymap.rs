@@ -99,6 +99,7 @@ pub const COMMANDS: &[Command] = &[
         Terminals,
         Running,
     ),
+    command(Do::Find, (b"f", "f"), "find", Terminals, Pane),
     command(Do::ShareTerminal, (b"S", "S"), "share", Team, Running),
     command(Do::NewWorkspace, (b"N", "N"), "new_workspace", Go, Nothing),
     command(Do::NewTab, (b"c", "c"), "new_tab", Terminals, Nothing),
@@ -200,6 +201,7 @@ pub const ROWS: &[Row] = &[
     row(Terminals, &[Do::NewTab], "new_shell"),
     row(Terminals, &[Do::NewTerminal], "new_terminal"),
     row(Terminals, &[Do::RenameTerminal], "rename"),
+    row(Terminals, &[Do::Find], "find"),
     row(Terminals, &[Do::ClosePane], "close_pane"),
     row(Terminals, &[Do::TerminatePane], "terminate"),
     row(Panes, &[Do::SplitSideBySide, Do::SplitStacked], "split"),
@@ -320,6 +322,7 @@ mod tests {
             | Do::Workspaces
             | Do::Agents
             | Do::Alone
+            | Do::Find
             | Do::Column
             | Do::Attention
             | Do::Menu
@@ -334,7 +337,7 @@ mod tests {
             | Do::ShareTerminal
             | Do::NewWorkspace => 1,
         };
-        let kinds = 26 + 2;
+        let kinds = 27 + 2;
         let found: HashSet<_> = COMMANDS
             .iter()
             .map(|c| std::mem::discriminant(&c.id))
