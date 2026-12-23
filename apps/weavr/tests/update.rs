@@ -8,10 +8,19 @@ mod support;
 
 use support::*;
 
+/// Asks again while another update runs, as the words for that advise: the tests share the
+/// folder of the programs, and a released service that cannot start looks for an update itself.
 fn asked(home: &TestHome, words: &[&str]) -> (i32, serde_json::Value, String) {
-    let out = home.weavr(&[&["update", "--json"], words].concat());
-    let said = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    (out.status.code().unwrap(), said, text(&out.stderr))
+    let since = std::time::Instant::now();
+    loop {
+        let out = home.weavr(&[&["update", "--json"], words].concat());
+        let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let busy = said["problem"] == "update_busy";
+        if !busy || since.elapsed() > std::time::Duration::from_secs(30) {
+            return (out.status.code().unwrap(), said, text(&out.stderr));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 #[test]

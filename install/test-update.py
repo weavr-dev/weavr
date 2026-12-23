@@ -6,6 +6,7 @@
 A release is installed by the one before it, and its service opens what that one left. If either
 fails, people cannot be helped by yet another release. So: the live release gets some state, looks
 at a list on this computer, installs the new build, and that one has to start on the same state.
+<commit> is the one the release is listed under; its programs may come from others.
 """
 
 import datetime
@@ -53,9 +54,14 @@ def main(live, new, commit):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     sha = hashlib.sha256(build.read_bytes()).hexdigest()
+    inside = {name: hashlib.sha256((fresh / (name + EXE)).read_bytes()).hexdigest()
+              for name in ("weavr-core", "weavr")}
+    said = subprocess.run([str(fresh / f"weavr-core{EXE}"), "--version"], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=60, check=True).stdout
+    core = said.split()[1]
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     offer = {"version": "0", "commit": commit, "date": now,
-             "targets": {target(): {"url": f"{base}/{build.name}", "sha256": sha}}}
+             "targets": {target(): {"url": f"{base}/{build.name}", "sha256": sha, "programs": inside}}}
     (web / "latest.json").write_text(json.dumps(offer))
 
     env = dict(os.environ, WEAVR_HOME=str(home), WEAVR_LANG="en", WEAVR_RELEASES_URL=base,
@@ -93,7 +99,10 @@ def main(live, new, commit):
         weavr("sessions")
         after = running()
         print(f"{before} -> {after}")
-        assert after.endswith("+" + commit), "the new service did not start on the old state"
+        assert after == core, f"the new service ({core}) did not start on the old state"
+        for _ in range(2):
+            again = json.loads(weavr("update", "--check", "--json").stdout)
+            assert again["available"] is None, "the release that is here is offered again"
         weavr("session", "start", "--name", "next", "--", *stay)
         assert "next" in weavr("sessions").stdout
         left = sorted(p.name for p in programs.iterdir() if p.name.startswith(".weavr"))

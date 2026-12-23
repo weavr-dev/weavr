@@ -48,7 +48,11 @@ release() { # name sha-or-empty url-or-empty [a release from before weavr-core]
     "$target": {
       "version": "0.1.0-$1",
       "url": "$url",
-      "sha256": "$sha"
+      "sha256": "$sha",
+      "programs": {
+        "weavr-core": "1111111111111111111111111111111111111111111111111111111111111111",
+        "weavr": "2222222222222222222222222222222222222222222222222222222222222222"
+      }
     }
   }
 }

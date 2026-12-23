@@ -20,7 +20,7 @@
   "daemon.not_running": "The local service is not running.",
   "prompt.daemon_stop": "{count} sessions are still running and will be terminated. Stop the local service? [y/N] ",
   "prompt.other_build": "Weavr was updated, but its local service is still another build, so what is new does not work yet. Restarting it ends {count} running sessions: {names}. Restart it now? [y/N] ",
-  "prompt.install_again": "Weavr was updated only in part: `weavr` and the `weavr-core` next to it are of different builds. Install Weavr again: the two belong together. Your sessions go on. Press Enter to open Weavr. ",
+  "prompt.install_again": "Weavr was updated only in part: the `weavr-core` next to `weavr` is too old for it, so what is new does not work yet. Install Weavr again. Your sessions go on. Press Enter to open Weavr. ",
   "notice.other_build": "Weavr was updated, but its local service is still another build. Run `weavr` to restart it.",
   "error.confirm_daemon_stop": "{count} sessions are still running. Run the command again with --yes to stop the local service and terminate them.",
   "error.invalid_alias": "'{alias}' cannot be used as a session name: use 1 to 64 characters without spaces, invisible characters, '@' or '/'.",

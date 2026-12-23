@@ -175,6 +175,58 @@ async fn a_new_release_is_installed_once() {
     assert_eq!(again, Outcome::UpToDate);
 }
 
+/// The programs come from different repositories, so the commit of a release need not be the one
+/// that the core names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_of_two_commits_is_installed_once() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+c0c0c0c");
+    let source = Source::new(&base, TARGET).unwrap();
+    let core = std::fs::read(working_program()).unwrap();
+    // The same program with another content.
+    let (first, second) = ([&core[..], b"1"].concat(), [&core[..], b"2"].concat());
+    let release = |commit: &str, date: &str, weavr: &[u8]| {
+        let archive = pack(&[("weavr-core", core.clone()), ("weavr", weavr.to_vec())]);
+        let sha = hash(&archive);
+        offer(&files, &base, commit, date, archive, &sha);
+        let mut files = files.lock().unwrap();
+        let list = files.get_mut("/latest.json").unwrap();
+        let mut said: serde_json::Value = serde_json::from_slice(list).unwrap();
+        said["targets"][TARGET]["programs"] =
+            serde_json::json!({"weavr-core": hash(&core), "weavr": hash(weavr)});
+        *list = said.to_string().into_bytes();
+    };
+    let look = async || look(&source, &home.store, &home.place).await.unwrap();
+
+    // Put there by the installer, which notes nothing.
+    std::fs::write(home.place.folder.join(exe("weavr-core")), &core).unwrap();
+    std::fs::write(home.place.folder.join(exe("weavr")), &first).unwrap();
+    release("aaaaaaa", "2026-12-23T10:00:00Z", &first);
+    assert_eq!(look().await, None, "it is here already");
+
+    // Only `weavr` is new; the core even names the commit of this release.
+    release("c0c0c0c", "2026-12-23T11:00:00Z", &second);
+    assert!(look().await.is_some());
+    let done = update(&source, &home.store, &home.place).await.unwrap();
+    assert!(matches!(done, Outcome::Updated(_)));
+    assert_eq!(installed(&home, "weavr"), second);
+    for _ in 0..2 {
+        let again = update(&source, &home.store, &home.place).await.unwrap();
+        assert_eq!(again, Outcome::UpToDate);
+    }
+    // Also when what was noted is lost.
+    std::fs::remove_dir_all(home.dir.path().join("state")).unwrap();
+    assert_eq!(look().await, None);
+    // The list of an old copy brings nothing back.
+    release("aaaaaaa", "2026-12-23T10:00:00Z", &first);
+    let dated = Place {
+        built_at: Some(1_798_023_600), // 2026-12-23T11:00:00Z
+        ..home.place.clone()
+    };
+    let old = weavr_update::look(&source, &home.store, &dated).await;
+    assert_eq!(old.unwrap(), None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_download_installs_nothing() {
     let (base, files) = serve().await;

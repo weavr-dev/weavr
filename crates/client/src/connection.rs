@@ -8,8 +8,9 @@ use crate::paths::StatePaths;
 use crate::transport::{self, ClientStream};
 
 /// This build: the version, and in a release also the commit it was made from.
-/// A surface that is built in a repository of its own finds that repository's commit here: it
-/// compares the running service with [`installed_service`](crate::installed_service) instead.
+/// A surface is built in a repository of its own and finds that repository's commit here, so
+/// a service of another build is nothing to act on: what it can do is said by [`CONTRACT`], and
+/// whether a newer one was installed by [`installed_service`](crate::installed_service).
 pub const BUILD: &str = env!("WEAVR_BUILD");
 
 /// When this build was made, in seconds after the Unix epoch. `None`: it was made by hand.

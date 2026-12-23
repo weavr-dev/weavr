@@ -1,14 +1,15 @@
 //! The list of releases, and getting one.
 
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::time::{A_DAY, iso_date, now_secs};
-use crate::{Installed, Place, UpdateError};
+use crate::{Installed, Place, UpdateError, file_name};
 
 const RELEASES: &str = "https://weavr.dev/releases";
 /// Far above any build; stops a wrong address from filling the disk.
@@ -27,6 +28,9 @@ pub struct Release {
     pub date: String,
     pub url: String,
     pub sha256: String,
+    /// The SHA-256 of each program in it, by its name without `.exe`; may be left out.
+    #[serde(default)]
+    pub programs: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -34,7 +38,7 @@ struct List {
     version: String,
     commit: String,
     date: String,
-    targets: std::collections::BTreeMap<String, Target>,
+    targets: BTreeMap<String, Target>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +49,8 @@ struct Target {
     date: Option<String>,
     url: String,
     sha256: String,
+    #[serde(default)]
+    programs: BTreeMap<String, String>,
 }
 
 /// The commit of a released build; `None` for one built by hand.
@@ -60,17 +66,48 @@ impl Release {
     /// Releases between two version numbers differ in their commit only, so the date decides
     /// what is newer: a list served from an old copy must not bring an older build back. A date
     /// that is still to come is a mistake, and once kept it would hide every later release.
+    ///
+    /// The programs come from different repositories, and only the core names its commit. So
+    /// whether a release is here already is told by the programs themselves, if the list knows
+    /// them, and by commits only otherwise.
     pub(crate) fn newer_than(&self, place: &Place, installed: Option<&Installed>) -> bool {
         let Some(running) = commit_of(&place.build) else {
             return false;
         };
-        if self.commit == running || self.date > iso_date(now_secs() + A_DAY) {
+        if self.date > iso_date(now_secs() + A_DAY) {
+            return false;
+        }
+        let named = || self.commit == running || installed.is_some_and(|i| i.commit == self.commit);
+        if self.is_in(place).unwrap_or_else(named) {
             return false;
         }
         let built = place.built_at.map(iso_date);
-        built.is_none_or(|built| built < self.date)
-            && installed.is_none_or(|i| i.commit != self.commit && i.date < self.date)
+        built.is_none_or(|built| built < self.date) && installed.is_none_or(|i| i.date < self.date)
     }
+
+    /// Whether the programs of `place` are those of this release. `None`: the list does not
+    /// say what they are.
+    fn is_in(&self, place: &Place) -> Option<bool> {
+        let known = |program: &String| {
+            Some((
+                place.folder.join(file_name(program)),
+                self.programs.get(program)?,
+            ))
+        };
+        let known: Vec<_> = place.programs.iter().filter_map(known).collect();
+        let same = |(file, hash): &(_, &String)| {
+            hash_of(file).is_some_and(|h| h.eq_ignore_ascii_case(hash))
+        };
+        (!known.is_empty()).then(|| known.iter().all(same))
+    }
+}
+
+fn hash_of(file: &PathBuf) -> Option<String> {
+    Some(hex(&Sha256::digest(std::fs::read(file).ok()?)))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Where releases come from, and for which system.
@@ -203,6 +240,7 @@ impl Source {
             date,
             url: ours.url,
             sha256: hash,
+            programs: ours.programs,
         })
     }
 
@@ -221,7 +259,7 @@ impl Source {
         }
         out.sync_all()?;
         drop(out);
-        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let got = hex(&hash.finalize());
         if length > LARGEST || got != release.sha256 {
             std::fs::remove_file(file)?;
             return Err(UpdateError::Checksum);
@@ -248,6 +286,7 @@ mod tests {
             date: date.into(),
             url: "https://weavr.dev/x".into(),
             sha256: "0".repeat(64),
+            programs: BTreeMap::new(),
         }
     }
 

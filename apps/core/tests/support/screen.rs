@@ -20,6 +20,8 @@ pub fn run_in_terminal(
     let credential = home.path().join("credential.test").display().to_string();
     let base = [
         ("WEAVR_LANG", "en"),
+        // No test looks for releases on the internet.
+        ("WEAVR_RELEASES_URL", "http://127.0.0.1:9"),
         ("WEAVR_HOME", root.as_str()),
         ("WEAVR_CORE", CORE),
         ("WEAVR_CREDENTIAL_FILE", credential.as_str()),

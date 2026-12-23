@@ -177,13 +177,14 @@ enum AfterUpdate {
     Nothing,
     /// The service's program was replaced too: a restart brings the new one.
     Restart,
-    /// It was not: a restart would end the sessions and bring the same service again.
+    /// It was not, and it lacks something: a restart would only bring the same service again.
     InstallAgain,
 }
 
-/// Compares the build `ours` with the service that runs, and only when they differ, or that
-/// service is `older` (lacks something), with the one on disk, which has to be started to say
-/// its build.
+/// Compares the service that runs with the one on disk. That one has to be started to say its
+/// build, so it is left alone while the running one is of the build `ours`. Otherwise nothing
+/// follows from two builds that differ: the programs come from different repositories, and
+/// whether they fit is said by `older` (the service lacks something `weavr` needs).
 fn after_update(
     ours: &str,
     running: &str,
@@ -191,17 +192,22 @@ fn after_update(
     on_disk: impl FnOnce() -> Option<String>,
 ) -> AfterUpdate {
     if !older && !ipc::other_build(ours, running) {
-        AfterUpdate::Nothing
-    } else if on_disk().as_deref() == Some(ours) {
-        AfterUpdate::Restart
-    } else {
-        AfterUpdate::InstallAgain
+        return AfterUpdate::Nothing;
+    }
+    let on_disk = on_disk();
+    let same = on_disk.as_deref().is_none_or(|disk| disk == running);
+    // Without a commit, equal builds need not be the same program.
+    let unsure = on_disk.is_some_and(|disk| !disk.contains('+'));
+    match (same, older) {
+        (true, false) => AfterUpdate::Nothing,
+        (true, true) if !unsure => AfterUpdate::InstallAgain,
+        _ => AfterUpdate::Restart,
     }
 }
 
-/// Before the interface opens: a service of another build is restarted, so that an update
-/// takes effect. That would end its running sessions: with any it goes on as it is, and the
-/// person is asked only if it lacks something this build needs.
+/// Before the interface opens: if another service was installed than the one that runs, it is
+/// restarted, so that an update takes effect. That would end its running sessions: with any it
+/// goes on as it is, and the person is asked only if it lacks something this build needs.
 async fn with_this_build(
     mut conn: Connection,
     paths: &StatePaths,
@@ -1396,24 +1402,31 @@ mod safety_tests {
 mod tests {
     use super::*;
 
+    /// The two programs come from different repositories: that their builds differ says nothing.
     #[test]
-    fn a_restart_is_offered_only_if_it_brings_this_build() {
+    fn a_restart_is_offered_only_if_it_brings_another_service() {
         const OURS: &str = "0.1.0+7c1b31b";
-        const EARLIER: &str = "0.1.0+9c7c432";
-        let says = |build: &str| Some(build.to_owned());
-        let nothing = after_update(OURS, OURS, false, || unreachable!("asked for no reason"));
-        assert_eq!(nothing, AfterUpdate::Nothing);
-        assert_eq!(
-            after_update(OURS, EARLIER, false, || says(OURS)),
-            AfterUpdate::Restart
-        );
-        // Builds made by hand name no commit; what the service can be asked still tells.
+        const RUNNING: &str = "0.1.0+9c7c432";
+        const NEXT: &str = "0.2.0+1f2e3d4";
         const BY_HAND: &str = "0.1.0";
-        let left = after_update(BY_HAND, EARLIER, true, || says(BY_HAND));
-        assert_eq!(left, AfterUpdate::Restart);
-        for on_disk in [says(EARLIER), says("0.1.0"), None] {
-            let left = after_update(OURS, EARLIER, true, || on_disk.clone());
-            assert_eq!(left, AfterUpdate::InstallAgain, "{on_disk:?}");
+        let says = |build: &str| Some(build.to_owned());
+        let same = after_update(OURS, OURS, false, || unreachable!("asked for no reason"));
+        assert_eq!(same, AfterUpdate::Nothing);
+        // `older`: it lacks something this build needs.
+        for (running, older, on_disk, left) in [
+            (RUNNING, false, says(RUNNING), AfterUpdate::Nothing),
+            (RUNNING, false, None, AfterUpdate::Nothing),
+            (RUNNING, false, says(NEXT), AfterUpdate::Restart),
+            (RUNNING, true, says(NEXT), AfterUpdate::Restart),
+            (RUNNING, true, says(OURS), AfterUpdate::Restart),
+            (RUNNING, true, says(RUNNING), AfterUpdate::InstallAgain),
+            (RUNNING, true, None, AfterUpdate::InstallAgain),
+            // Builds made by hand name no commit, so equal ones need not be the same.
+            (BY_HAND, true, says(BY_HAND), AfterUpdate::Restart),
+        ] {
+            let shown = format!("{running} {older} {on_disk:?}");
+            let found = after_update(OURS, running, older, || on_disk);
+            assert_eq!(found, left, "{shown}");
         }
     }
 
