@@ -300,6 +300,8 @@ pub struct App {
     pub elsewhere: Vec<Elsewhere>,
     /// Panes opened for a terminal that has not started yet.
     pub(super) made: Vec<PaneId>,
+    /// What terminals nobody named are called on the screen: after the agents in them.
+    pub(super) agent_names: HashMap<SessionId, String>,
     /// What the terminals were started with that this interface started.
     pub started: HashMap<SessionId, What>,
     /// The card of the first run.
@@ -554,6 +556,7 @@ impl App {
             team_shares: Vec::new(),
             elsewhere: Vec::new(),
             made: Vec::new(),
+            agent_names: HashMap::new(),
             started: HashMap::new(),
             welcome: None,
             armed_since: None,
@@ -1056,8 +1059,8 @@ impl App {
             items.push(self.item("tui.menu.terminate", Action::AskTerminate(id.clone())));
         }
         add_keys(&mut items, self.focused_pane() == Some(pane));
-        let title = self.session_in(pane).and_then(|id| self.alias_of(id));
-        let title = title.map(str::to_owned);
+        let named = |id| Some(self.full_name(id, self.alias_of(id)?));
+        let title = self.session_in(pane).and_then(named);
         App::menu(at, title.unwrap_or_default(), items)
     }
 
@@ -1201,7 +1204,7 @@ impl App {
     }
 
     pub(super) fn hidden_menu(&self, id: SessionId, at: (u16, u16)) -> Overlay {
-        let title = self.alias_of(&id).unwrap_or_default().to_owned();
+        let title = self.full_name(&id, self.alias_of(&id).unwrap_or_default());
         let mut items = vec![
             self.item("tui.menu.show_session", Action::ShowSession(id.clone())),
             self.item("tui.menu.rename_session", Action::RenameSession(id.clone())),
@@ -1337,15 +1340,16 @@ impl App {
                 }
             }
             Action::RenameSession(id) => {
-                let alias = self.alias_of(&id).unwrap_or_default().to_owned();
-                self.ask_text("session", Purpose::SessionName(id), &alias);
+                // Saved as it is, the shown name is the one commands use from then on.
+                let name = self.name_of(&id).unwrap_or_default().to_owned();
+                self.ask_text("session", Purpose::SessionName(id), &name);
             }
             Action::DescribeSession(id) => {
                 let now = self.descriptions.get(&id).cloned().unwrap_or_default();
                 self.ask_text("description", Purpose::SessionDescription(id), &now);
             }
             Action::AskTerminate(id) => {
-                let alias = self.alias_of(&id).unwrap_or_default().to_owned();
+                let alias = self.full_name(&id, self.alias_of(&id).unwrap_or_default());
                 self.overlay = Some(Overlay::Panel(Panel {
                     title: self.texts.get("tui.terminate_title"),
                     lines: vec![
@@ -1361,7 +1365,7 @@ impl App {
             }
             Action::AskTerminateTab(index) => {
                 let sessions = self.running_in_tab(index);
-                let names = sessions.iter().filter_map(|id| self.alias_of(id));
+                let names = sessions.iter().filter_map(|id| self.name_of(id));
                 let names = names.collect::<Vec<_>>().join(", ");
                 self.overlay = Some(Overlay::Panel(Panel {
                     title: self.texts.get("tui.terminate_tab_title"),
@@ -1613,18 +1617,14 @@ impl App {
         let mut shown = Vec::new();
         collect_sessions(&tab.root, &mut shown);
         let focused = leaf_session(&tab.root, tab.focus).flatten();
-        let alias = focused
+        let name = focused
             .or_else(|| shown.first().copied())
-            .and_then(|id| self.sessions.get(id))
-            .map(|s| s.alias.clone());
-        format!(
-            "{} {}",
-            index + 1,
-            tab.title
-                .clone()
-                .or(alias)
-                .unwrap_or_else(|| tab.name.clone())
-        )
+            .and_then(|id| self.name_of(id));
+        let number = index + 1;
+        match tab.title.as_deref().or(name) {
+            Some(name) => format!("{number} {name}"),
+            None => number.to_string(),
+        }
     }
 
     /// Running sessions of this view that no pane shows (for example after `[x]`), by name.

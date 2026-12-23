@@ -232,7 +232,7 @@ fn pane_title(app: &App, id: &SessionId, session: &PaneSession, room: u16) -> St
         }
         None => None,
     };
-    let mut title = format!(" {}", session.alias);
+    let mut title = format!(" {}", app.full_name(id, &session.alias));
     let mut rest = Vec::new();
     if let Some(state) = state {
         rest.push(format!(" — {state}"));

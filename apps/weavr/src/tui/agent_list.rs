@@ -48,16 +48,16 @@ impl App {
     pub(super) fn agent_list(&self) -> Overlay {
         let mut items = Vec::new();
         for agent in self.agents.agents() {
+            let Ok(id) = SessionId::parse(&agent.session) else {
+                continue;
+            };
             let state = agent.mark.map_or("tui.stage.idle", Mark::key);
             let mut about = vec![
-                agent.alias.clone(),
+                self.full_name(&id, &agent.alias),
                 agent.agent.clone(),
                 self.texts.get(state),
             ];
             about.extend(self.agent_place(agent));
-            let Ok(id) = SessionId::parse(&agent.session) else {
-                continue;
-            };
             let show = || Action::GoTo(id.clone());
             let label = format!("{} {}", sign(agent), about.join(" · "));
             items.push(Item::new(label, show()));

@@ -13,6 +13,7 @@ pub mod keys;
 pub mod keysheet;
 pub mod launch;
 pub(crate) mod marker;
+pub mod names;
 pub mod overlay;
 pub mod palette;
 pub mod pane_widget;
@@ -694,7 +695,9 @@ impl Service<'_> {
             }
             Report::LoginStarted { .. } | Report::LoginEnded { .. } => {}
             Report::Agents(samples) => {
-                if !app.agents.observe(samples).is_empty() && !app.settings.quiet {
+                let news = app.agents.observe(samples);
+                app.name_agents();
+                if !news.is_empty() && !app.settings.quiet {
                     ring();
                 }
                 return;

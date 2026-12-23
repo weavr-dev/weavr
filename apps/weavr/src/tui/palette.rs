@@ -117,8 +117,8 @@ fn rank(text: &str, words: &str, typed: &str) -> Option<u8> {
     }
     let one = |word: &str| {
         let starts = |text: &str| {
-            let mut each = text.split(|c: char| !c.is_alphanumeric());
-            each.any(|w| w.starts_with(word))
+            let mut at = text.match_indices(word).map(|(at, _)| &text[..at]);
+            at.any(|before| !before.ends_with(char::is_alphanumeric))
         };
         match () {
             () if starts(text) => Some(1),
@@ -421,7 +421,9 @@ impl App {
         let mut all = self.terminal_entries();
         for index in 0..self.layout.tabs.len() {
             let label = self.tab_label(index);
-            let name = label.split_once(' ').map_or("", |(_, name)| name);
+            let name = label
+                .split_once(' ')
+                .map_or(label.as_str(), |(_, name)| name);
             let text = self.texts.fmt("tui.commands.tab", &[("name", name)]);
             all.push(Entry {
                 only_found: true,
@@ -499,7 +501,7 @@ impl App {
     fn terminal_entries(&self) -> Vec<Entry> {
         let mut found = Vec::new();
         for place in self.terminals() {
-            let mut about = vec![place.alias];
+            let mut about = vec![place.name];
             about.extend(place.mark.map(|m| self.texts.get(m.key())));
             about.extend(place.agent);
             about.push(place.place);
@@ -517,7 +519,7 @@ impl App {
                 aside: tab.unwrap_or_default(),
                 action: Action::GoTo(place.id),
                 only_found: false,
-                words: String::new(),
+                words: place.alias,
             };
             found.push((urgency, entry));
         }

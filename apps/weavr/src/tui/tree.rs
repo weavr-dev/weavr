@@ -40,6 +40,8 @@ pub fn sidebar_width(total: u16) -> u16 {
 pub struct Terminal {
     pub id: SessionId,
     pub alias: String,
+    /// What it is called on the screen.
+    pub name: String,
     pub mark: Option<Mark>,
     /// Its tool, when an agent runs in it.
     pub agent: Option<String>,
@@ -254,15 +256,17 @@ impl App {
             }
             let seen = self.agents.of(id.as_str());
             let own_name = || folder.file_name().map(|n| n.to_string_lossy().into_owned());
-            let name = workspace.map(|w| self.workspace_name(w));
+            let place = workspace.map(|w| self.workspace_name(w));
+            let name = self.agent_names.get(&id).map_or(alias, String::as_str);
             all.push(Terminal {
+                name: name.to_owned(),
                 alias: alias.to_owned(),
                 mark: seen.and_then(|s| s.mark),
                 agent: seen.map(|s| s.agent.clone()),
                 children: seen.map(|s| s.children.clone()).unwrap_or_default(),
                 folder: folder.clone(),
                 workspace,
-                place: name.or_else(own_name).unwrap_or_default(),
+                place: place.or_else(own_name).unwrap_or_default(),
                 tab: self.pane_of(&id).map(|(tab, _)| tab),
                 id,
             });
@@ -383,7 +387,7 @@ impl App {
     }
 
     fn name_width(&self, terminal: &Terminal) -> u16 {
-        width(&terminal.alias) + if self.is_shared(terminal) { 2 } else { 0 }
+        width(&terminal.name) + if self.is_shared(terminal) { 2 } else { 0 }
     }
 
     /// `› ! ● api   Claude Code +2  1`: where the keyboard is, its stage, shared or not, its
@@ -414,7 +418,7 @@ impl App {
         let tool = tool.filter(|_| room + 1 + 4 + width(&aside) >= WIDE);
         let names = longest.min(room.saturating_sub(12).max(room / 2));
         let name_room = if tool.is_some() { names } else { room };
-        let name = clip(&terminal.alias, name_room.saturating_sub(width(shared)));
+        let name = clip(&terminal.name, name_room.saturating_sub(width(shared)));
         let taken = width(shared) + width(&name);
         let gap = name_room.saturating_sub(taken);
         let left = room.saturating_sub(name_room + 1);
@@ -563,7 +567,8 @@ impl App {
         }
         let mut items = vec![self.item("tui.menu.go_there", Action::GoTo(id.clone()))];
         items.extend(self.stop_sharing(self.shares.of_session(id.as_str())));
-        Some(App::menu(at, terminal.alias, items))
+        let title = self.full_name(&id, &terminal.alias);
+        Some(App::menu(at, title, items))
     }
 
     /// The terminals of the open workspace in a window, for a column too low for them.
@@ -571,7 +576,7 @@ impl App {
         let open = Some(self.open_workspace());
         let here = self.terminals().into_iter().filter(|t| t.workspace == open);
         let items = here.map(|t| {
-            let mut about = vec![t.alias.clone()];
+            let mut about = vec![self.full_name(&t.id, &t.alias)];
             about.extend(t.mark.map(|m| self.texts.get(m.key())));
             about.extend(t.agent.clone());
             let sign = t.mark.map_or('·', Mark::symbol);
