@@ -123,6 +123,17 @@ impl Panes {
         Some(Pane { process, template })
     }
 
+    /// Whether a read-only run was tried with the version of the agent installed here. It is
+    /// started for that, so this is asked only when a question is about to go to it.
+    pub(crate) fn was_tried(&self, session: &str) -> bool {
+        let Some(Pane { template, .. }) = self.pane(session) else {
+            return true;
+        };
+        let known = template.programs.iter();
+        let mut known = known.filter_map(|p| weavr_types::Provider::from_program(p));
+        known.any(weavr_adapter::version_was_tried)
+    }
+
     /// How the agent in `session` can be asked. An `automatic` question, which nobody looked
     /// at, stays with the read-only run and its approval (ADR-0013).
     pub(crate) fn way(&self, session: &str, automatic: bool) -> Way {

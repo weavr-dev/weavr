@@ -408,6 +408,7 @@ impl Conversations {
         match way {
             Way::None => return error("no_agent"),
             Way::Yourself => return error("cannot_answer"),
+            Way::Copy if !self.panes.was_tried(&item.session_id) => return error("cannot_answer"),
             Way::Live | Way::Copy => {}
         }
         // Checked and set at once: two accepts cannot start two model calls.

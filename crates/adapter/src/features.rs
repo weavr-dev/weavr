@@ -29,9 +29,16 @@ pub fn support(provider: Provider, feature: Feature) -> Support {
             MatchAnswer | WaitWhenBusy | ReadOnly | NoContextPollution => Yes,
             FindSession | AskInSession | ResumeContext => No,
         },
-        // No answer could be obtained on the test machine (provider key limit) or the tool is
-        // not installed there: nothing is claimed (WR-TEST-10).
-        Provider::OpenCode | Provider::Codex => Unverified,
+        // Real tests: tests/real_providers.rs (opencode_*), with 2.0.32; that a busy conversation
+        // can be copied was tried by hand. It is asked in a copy of the conversation only when
+        // the command line in the terminal names it.
+        Provider::OpenCode => match feature {
+            AskInSession | MatchAnswer | WaitWhenBusy | ReadOnly | NoContextPollution
+            | ResumeContext => Yes,
+            FindSession => No,
+        },
+        // Not installed on the test machine: nothing is claimed (WR-TEST-10).
+        Provider::Codex => Unverified,
     }
 }
 
@@ -63,16 +70,29 @@ mod tests {
     fn only_verified_read_only_providers_answer() {
         assert!(can_answer(Provider::ClaudeCode).is_ok());
         assert!(can_answer(Provider::Antigravity).is_ok());
-        for p in [Provider::OpenCode, Provider::Codex] {
-            assert_eq!(support(p, Feature::ReadOnly), Support::Unverified);
-            assert_eq!(
-                can_answer(p),
-                Err(Refusal {
-                    code: "read_only_unverified",
-                    provider: p
-                })
-            );
-        }
+        assert!(can_answer(Provider::OpenCode).is_ok());
+        let codex = Provider::Codex;
+        assert_eq!(support(codex, Feature::ReadOnly), Support::Unverified);
+        assert_eq!(
+            can_answer(codex),
+            Err(Refusal {
+                code: "read_only_unverified",
+                provider: codex
+            })
+        );
+    }
+
+    /// Its window does not say which conversation is open, unless its command line does.
+    #[test]
+    fn opencode_does_not_claim_to_find_the_conversation() {
+        assert_eq!(
+            support(Provider::OpenCode, Feature::FindSession),
+            Support::No
+        );
+        assert_eq!(
+            support(Provider::OpenCode, Feature::AskInSession),
+            Support::Yes
+        );
     }
 
     #[test]

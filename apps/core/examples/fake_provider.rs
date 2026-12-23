@@ -22,6 +22,9 @@ fn main() {
         .ok()
         .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
         .unwrap_or_default();
+    if name.starts_with("opencode") && opencode(&args) {
+        return;
+    }
     let asks = args.iter().any(|a| a == "-p" || a == "run" || a == "exec");
     if !asks {
         // `--fake-screen <text>` draws an agent's screen (lines split at `|`) for state tests.
@@ -68,12 +71,14 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     }
-    let prompt = args
-        .iter()
-        .position(|a| a == "-p" || a == "run")
-        .and_then(|i| args.get(i + 1))
-        .cloned()
-        .unwrap_or_default();
+    let prompt = match name.starts_with("opencode") {
+        true => args.last(),
+        false => args
+            .iter()
+            .position(|a| a == "-p")
+            .and_then(|i| args.get(i + 1)),
+    };
+    let prompt = prompt.cloned().unwrap_or_default();
     let question = prompt.lines().last().unwrap_or_default();
     // A question the "model" is still working on, for tests that interrupt it.
     if question.contains("[slow]") {
@@ -100,10 +105,36 @@ fn main() {
         serde_json::json!({"type": "result", "is_error": false, "result": text, "session_id": "fork-1"})
     } else if name.starts_with("agy") {
         serde_json::json!({"conversation_id": "c-1", "status": "SUCCESS", "response": text})
+    } else if name.starts_with("opencode") {
+        let part = serde_json::json!({"messageID": "m1", "type": "text", "text": text});
+        serde_json::json!({"type": "text", "sessionID": "ses_question", "part": part})
     } else {
         serde_json::json!({"type": "error", "error": {"message": "fake provider cannot answer"}})
     };
     println!("{out}");
+}
+
+/// What Weavr asks OpenCode besides its question; `false` when it is something else.
+fn opencode(args: &[String]) -> bool {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words[..] {
+        ["--version"] => {
+            let version = std::env::var("FAKE_PROVIDER_VERSION");
+            println!("opencode v{}", version.as_deref().unwrap_or("2.0.32"));
+        }
+        ["api", "--standalone", "GET", path] => {
+            let id = path.rsplit('/').next().unwrap_or_default();
+            let rule = serde_json::json!({"action": "*", "resource": "*", "effect": "allow"});
+            let rules = Vec::from_iter((id == "ses_rules").then_some(rule));
+            println!(
+                "{}",
+                serde_json::json!({"data": {"id": id, "permissions": rules}})
+            );
+        }
+        ["session", "delete", ..] => {}
+        _ => return false,
+    }
+    true
 }
 
 /// Asks the session named after `[asks]` and tells how that ended, on one line.

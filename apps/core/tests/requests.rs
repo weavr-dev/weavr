@@ -646,5 +646,5 @@ async fn an_agent_is_listed_and_asked_over_the_pipe() {
         panic!("{reply:?}");
     };
     let answering: Vec<&str> = answering.iter().map(|p| p.id()).collect();
-    assert_eq!(answering, ["claude-code", "antigravity"]);
+    assert_eq!(answering, ["claude-code", "antigravity", "opencode"]);
 }

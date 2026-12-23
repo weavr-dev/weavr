@@ -17,4 +17,4 @@
 | M-3 | Every pane title has a `≡` menu button. While an agent is open, a right click inside the pane opens the Weavr menu, whose first row is "Paste" |
 | P-1 | A new name, a session that closed and the agent's state show on the other side within a few seconds |
 
-Acceptance: at least one test per row; also an end-to-end trial with real agents (2026-12-22: Claude Code 2.1.355, Antigravity 1.6.2, OpenCode 2.0.32; in a pane of 58 columns an answer of 45 lines went out complete; an answer stopped with Esc was not sent in Claude Code and Antigravity, and in OpenCode stopping was verified only with a test on its record).
+Acceptance: at least one test per row; also an end-to-end trial with real agents (2026-12-22: Claude Code 2.1.355, Antigravity 1.6.2, OpenCode 2.0.32; in a pane of 58 columns an answer of 45 lines went out complete; an answer stopped with Esc was not sent in Claude Code and Antigravity, and OpenCode 2.0.32 wrote `interrupted` into its record when its own server was told to stop a turn, 2026-12-23; there the Esc key itself was not tried).

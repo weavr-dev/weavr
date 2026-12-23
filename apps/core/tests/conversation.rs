@@ -22,6 +22,11 @@ fn with_service_env(home: &TestHome, claude: &Path, args: &[&str]) -> std::proce
     home.command(args)
         .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
         .env("WEAVR_PROVIDER_CLAUDE_CODE", claude)
+        .env(
+            "WEAVR_PROVIDER_OPENCODE",
+            claude.with_file_name("opencode.exe"),
+        )
+        .env("FAKE_PROVIDER_VERSION", "1.4.3")
         .env("WEAVR_LINK_TICK_SECS", "1")
         .env("FAKE_PROVIDER_LOG", home.path().join("provider.log"))
         .env("CLAUDE_CONFIG_DIR", home.path().join("claude"))
@@ -66,6 +71,8 @@ fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     std::fs::copy(fake_provider(), &agy).unwrap();
     let codex = bin.path().join("codex.exe");
     std::fs::copy(fake_provider(), &codex).unwrap();
+    let opencode = bin.path().join("opencode.exe");
+    std::fs::copy(fake_provider(), &opencode).unwrap();
     let claude = bin.path().join("claude.exe");
     std::fs::copy(fake_provider(), &claude).unwrap();
     let (deniz, elif) = (TestHome::new(), TestHome::new());
@@ -78,6 +85,7 @@ fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
         part.replace("{claude}", &claude.display().to_string())
             .replace("{agy}", &agy.display().to_string())
             .replace("{codex}", &codex.display().to_string())
+            .replace("{opencode}", &opencode.display().to_string())
     };
     let command: Vec<String> = command.iter().map(known).collect();
     let mut start = vec!["session", "start", "--name", "frontend", "--"];
@@ -168,7 +176,7 @@ fn agent_record(home: &TestHome) -> String {
 fn separate_runs(home: &TestHome) -> usize {
     let log = std::fs::read_to_string(home.path().join("provider.log")).unwrap_or_default();
     log.split('\u{1e}')
-        .filter(|c| c.contains("-p\u{1f}"))
+        .filter(|c| c.contains("-p\u{1f}") || c.starts_with("run\u{1f}"))
         .count()
 }
 
@@ -438,8 +446,20 @@ async fn a_question_no_agent_can_answer_is_answered_by_its_owner() {
     let Some(server) = test_relay().await else {
         return;
     };
-    let p = setup_with(&server, &["{codex}"], &["--auto-accept"]);
-    let id = ask(&p, "Hangi alan?");
+    answered_by_its_owner(&setup_with(&server, &["{codex}"], &["--auto-accept"]));
+}
+
+/// The same when the agent answers questions, but not in the version installed here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_to_a_version_that_was_not_tried_waits_for_its_owner() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    answered_by_its_owner(&setup_with(&server, &["{opencode}"], &["--auto-accept"]));
+}
+
+fn answered_by_its_owner(p: &Pair) {
+    let id = ask(p, "Hangi alan?");
     wait_status(&p.deniz, &id, "delivered", true);
     let out = weavr(&p.deniz, &["inbox", "accept", &id]);
     assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));

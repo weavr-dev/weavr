@@ -2,12 +2,14 @@
 //! limit, and reading the answer out of the provider's JSON output.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use weavr_types::SESSION_MARKER_ENV;
 
+use crate::program::program;
 use crate::{ANSWERING_ENV, AnswerSource, Provider, Refusal, Stage};
 
 #[derive(Debug, Clone)]
@@ -57,24 +59,18 @@ fn prompt(q: &Question<'_>) -> String {
         .replace("{question}", q.text)
 }
 
-/// The provider's program: `WEAVR_PROVIDER_<ID>` (for example `WEAVR_PROVIDER_CLAUDE_CODE`)
-/// names another path, otherwise the program is looked up on `PATH`.
-fn program(provider: Provider) -> PathBuf {
-    let key = format!(
-        "WEAVR_PROVIDER_{}",
-        provider.id().to_ascii_uppercase().replace('-', "_")
-    );
-    std::env::var_os(key).map_or_else(|| PathBuf::from(provider.program()), PathBuf::from)
-}
-
 fn owned(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
 /// The program and arguments that ask `q` read-only.
 pub fn command_for(q: &Question<'_>) -> (PathBuf, Vec<String>) {
+    (program(q.provider), args_for(q))
+}
+
+fn args_for(q: &Question<'_>) -> Vec<String> {
     let text = prompt(q);
-    let args = match q.provider {
+    match q.provider {
         Provider::ClaudeCode => {
             let mut args = vec!["-p".to_owned(), text];
             if let Some(id) = q.conversation {
@@ -110,21 +106,13 @@ pub fn command_for(q: &Question<'_>) -> (PathBuf, Vec<String>) {
             ]));
             args
         }
-        Provider::OpenCode => {
-            let mut args = vec!["run".to_owned(), text];
-            if let Some(id) = q.conversation {
-                args.extend(owned(&["-s", id, "--fork"]));
-            }
-            args.extend(owned(&["--agent", "plan", "--format", "json"]));
-            args
-        }
+        Provider::OpenCode => crate::opencode::args(text, q.conversation),
         Provider::Codex => {
             let mut args = owned(&["exec", "--sandbox", "read-only", "--json"]);
             args.push(text);
             args
         }
-    };
-    (program(q.provider), args)
+    }
 }
 
 fn failed(code: &'static str, detail: impl Into<String>) -> AskError {
@@ -143,7 +131,7 @@ fn source(q: &Question<'_>) -> AnswerSource {
     }
 }
 
-fn json_lines(stdout: &str) -> Vec<serde_json::Value> {
+pub(crate) fn json_lines(stdout: &str) -> Vec<serde_json::Value> {
     stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
@@ -203,25 +191,12 @@ pub fn parse_output(q: &Question<'_>, stdout: &str) -> Result<Answer, AskError> 
                 text_of(result, "conversation_id"),
             ))
         }
-        Provider::OpenCode => {
-            if let Some(error) = values.iter().find(|v| kind(v) == Some("error")) {
-                let message = error
-                    .pointer("/error/message")
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("error");
-                return Err(failed("provider_error", message));
-            }
-            let text: String = values
-                .iter()
-                .filter(|v| kind(v) == Some("text"))
-                .filter_map(|v| v.pointer("/part/text").and_then(|t| t.as_str()))
-                .collect();
-            if text.is_empty() {
-                return Err(unreadable());
-            }
-            let session = values.iter().find_map(|v| text_of(v, "sessionID"));
-            Ok(answer(text.trim_end().to_owned(), session))
-        }
+        Provider::OpenCode => match crate::opencode::answer(&values) {
+            // Its conversation is removed after the run.
+            Ok(text) => Ok(answer(text, None)),
+            Err(Some(message)) => Err(failed("provider_error", message)),
+            Err(None) => Err(unreadable()),
+        },
         Provider::Codex => {
             if let Some(error) = values
                 .iter()
@@ -299,6 +274,76 @@ fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::J
     })
 }
 
+/// `program` for a question: in its folder, marked as a run of Weavr's.
+pub(crate) fn command(program: &Path, q: &Question<'_>) -> Command {
+    let mut command = quiet(program);
+    // OpenCode goes by `PWD`; ours is that of whoever started the local service.
+    command.current_dir(q.cwd).env("PWD", q.cwd);
+    if q.provider == Provider::OpenCode {
+        command.envs(crate::opencode::ENVIRONMENT);
+    }
+    command
+}
+
+/// `program` marked as a run of Weavr's, without a window.
+pub(crate) fn quiet(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env(ANSWERING_ENV, "1")
+        .env(SESSION_MARKER_ENV, "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// The program's end; `None` when it took too long and was stopped.
+fn wait(child: &mut Child, timeout: Duration) -> std::io::Result<Option<ExitStatus>> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if started.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// What a stopped program had printed. Something it started may hold its output open.
+fn printed(reader: std::thread::JoinHandle<String>) -> String {
+    let started = Instant::now();
+    while !reader.is_finished() && started.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let done = reader.is_finished().then(|| reader.join());
+    done.and_then(Result::ok).unwrap_or_default()
+}
+
+/// Whether the installed version of `provider` is one whose read-only run was tried. Only
+/// OpenCode is asked: what holds its run are settings, which an older one may not know.
+pub fn version_was_tried(provider: Provider) -> bool {
+    provider != Provider::OpenCode || crate::opencode::known(&program(provider)) != Some(false)
+}
+
+/// What `command` prints, when it ends within `timeout`.
+pub(crate) fn said(mut command: Command, timeout: Duration) -> Option<(ExitStatus, String)> {
+    let mut child = command.spawn().ok()?;
+    let stdout = read_all(child.stdout.take());
+    let _ = read_all(child.stderr.take());
+    let status = wait(&mut child, timeout).ok()??;
+    Some((status, printed(stdout)))
+}
+
 /// Asks `q` and waits for the answer, at most `q.timeout`; `progress` hears what the provider
 /// is doing meanwhile, when it says so.
 ///
@@ -311,25 +356,28 @@ pub fn ask(
     progress: impl Fn(Stage) + Send + 'static,
 ) -> Result<Answer, AskError> {
     crate::can_answer(q.provider).map_err(AskError::Refused)?;
-    let (program, args) = command_for(q);
-    let mut command = std::process::Command::new(&program);
-    command
-        .args(&args)
-        .current_dir(q.cwd)
-        .env(ANSWERING_ENV, "1")
-        .env(SESSION_MARKER_ENV, "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+    let mut q = q.clone();
+    let program = program(q.provider);
+    let not_installed = || failed("not_installed", program.display().to_string());
+    if q.provider == Provider::OpenCode {
+        match crate::opencode::known(&program) {
+            None => return Err(not_installed()),
+            Some(false) => {
+                return Err(AskError::Refused(Refusal {
+                    code: "read_only_unverified",
+                    provider: q.provider,
+                }));
+            }
+            Some(true) => {}
+        }
+        let open = q.conversation;
+        q.conversation = open.filter(|id| crate::opencode::may_fork(&program, &q, id));
     }
-    let mut child = command.spawn().map_err(|e| {
+    let q = &q;
+    let mut command = command(&program, q);
+    let mut child = command.args(args_for(q)).spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            failed("not_installed", program.display().to_string())
+            not_installed()
         } else {
             failed("provider_error", e.to_string())
         }
@@ -341,31 +389,26 @@ pub fn ask(
     }
     let stdout = read_events(child.stdout.take(), q.provider, progress);
     let stderr = read_all(child.stderr.take());
-    let started = std::time::Instant::now();
-    let status = loop {
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|e| failed("provider_error", e.to_string()))?
-        {
-            break status;
-        }
-        if started.elapsed() > q.timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(failed("timed_out", format!("{}s", q.timeout.as_secs())));
-        }
-        std::thread::sleep(Duration::from_millis(100));
+    let ended = wait(&mut child, q.timeout).map_err(|e| failed("provider_error", e.to_string()))?;
+    let stdout = match ended {
+        Some(_) => stdout.join().unwrap_or_default(),
+        None => printed(stdout),
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
+    if q.provider == Provider::OpenCode {
+        crate::opencode::forget(&program, q, &json_lines(&stdout));
+    }
+    let Some(status) = ended else {
+        return Err(failed("timed_out", format!("{}s", q.timeout.as_secs())));
+    };
     match parse_output(q, &stdout) {
         Err(AskError::Failed {
             code: "unreadable_output",
             ..
-        }) if !status.success() => Err(failed(
-            "provider_error",
-            stderr.trim().chars().take(500).collect::<String>(),
-        )),
+        }) if !status.success() => {
+            let stderr = stderr.join().unwrap_or_default();
+            let said = stderr.trim().chars().take(500).collect::<String>();
+            Err(failed("provider_error", said))
+        }
         other => other,
     }
 }
@@ -492,13 +535,15 @@ mod tests {
     #[test]
     fn opencode_and_codex_command_lines() {
         let a = args(Provider::OpenCode, Some("ses_1"));
-        assert_eq!(a[0], "run");
-        assert_eq!(
-            a[2..],
-            [
-                "-s", "ses_1", "--fork", "--agent", "plan", "--format", "json"
-            ]
-        );
+        let ours = ["--agent", "weavr-question", "--format", "json"];
+        assert_eq!(a[..2], ["run", "--standalone"]);
+        assert_eq!(a[2..5], ["-s", "ses_1", "--fork"]);
+        assert_eq!(a[5..9], ours);
+        assert!(a[9].contains("Form hangi alanları zorunlu tutuyor?"));
+        assert_eq!(a.len(), 10);
+        let a = args(Provider::OpenCode, None);
+        assert_eq!(a[2..4], ["--title", "Weavr"]);
+        assert_eq!(a[4..8], ours);
         let a = args(Provider::Codex, None);
         assert_eq!(a[..4], ["exec", "--sandbox", "read-only", "--json"]);
     }
@@ -551,7 +596,34 @@ mod tests {
     }
 
     #[test]
-    fn opencode_error_events_are_reported() {
+    fn a_program_that_does_not_end_is_not_waited_for() {
+        let shell = |line: &str| {
+            let (program, option) = if cfg!(windows) {
+                ("cmd", "/c")
+            } else {
+                ("sh", "-c")
+            };
+            let mut asked = q(Provider::Codex, None);
+            asked.cwd = Path::new(".");
+            let mut shell = command(Path::new(program), &asked);
+            shell.args([option, line]);
+            shell
+        };
+        let (status, text) = said(shell("echo hi"), Duration::from_secs(20)).unwrap();
+        assert!(status.success());
+        assert_eq!(text.trim(), "hi");
+        let endless = if cfg!(windows) {
+            "ping -n 30 127.0.0.1"
+        } else {
+            "sleep 30"
+        };
+        let started = Instant::now();
+        assert!(said(shell(endless), Duration::from_millis(300)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn opencode_output_is_read() {
         let question = q(Provider::OpenCode, None);
         let out = r#"{"type":"error","sessionID":"ses_1","error":{"type":"provider.auth","message":"Key limit exceeded"}}"#;
         match parse_output(&question, out) {
@@ -561,6 +633,19 @@ mod tests {
             }) => assert!(detail.contains("Key limit")),
             other => panic!("{other:?}"),
         }
+        let text = |message: &str, words: &str| {
+            format!(
+                r#"{{"type":"text","sessionID":"ses_1","part":{{"messageID":"{message}","text":"{words}"}}}}"#
+            )
+        };
+        let out = [text("m1", "Bakıyorum."), text("m2", "8080")].join("\n");
+        let answer = parse_output(&question, &out).unwrap();
+        assert_eq!(answer.text, "8080", "the last message alone");
+        assert_eq!(answer.source, AnswerSource::SeparateCall);
+        assert_eq!(answer.conversation, None, "it is removed after the run");
+        let forked = q(Provider::OpenCode, Some("ses_0"));
+        let answer = parse_output(&forked, &out).unwrap();
+        assert_eq!(answer.source, AnswerSource::LiveSession);
     }
 
     #[test]

@@ -153,14 +153,14 @@ fn ask_answers_through_the_provider_read_only() {
 #[test]
 fn an_unverified_provider_is_refused_with_its_reason() {
     let bin = tempfile::tempdir().unwrap();
-    let opencode = provider_named(bin.path(), "opencode.exe");
+    let codex = provider_named(bin.path(), "codex.exe");
     let log = bin.path().join("calls.log");
     let home = home_with(&[
-        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ("WEAVR_PROVIDER_CODEX", &codex),
         ("FAKE_PROVIDER_LOG", &log),
     ]);
-    start_agent(&home, "oc", &opencode, &[]);
-    let out = home.weavr(&["ask", "oc", "Soru?"]);
+    start_agent(&home, "cx", &codex, &[]);
+    let out = home.weavr(&["ask", "cx", "Soru?"]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("not been verified"),
@@ -169,17 +169,76 @@ fn an_unverified_provider_is_refused_with_its_reason() {
     );
     let asked = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
-        !asked.split('\u{1e}').any(|l| l.starts_with("run")),
+        !asked.split('\u{1e}').any(|l| l.starts_with("exec")),
         "nothing was sent to the provider"
     );
-    let features = home.weavr(&["agents", "features", "oc", "--json"]);
+    let features = home.weavr(&["agents", "features", "cx", "--json"]);
     let features: serde_json::Value = serde_json::from_slice(&features.stdout).unwrap();
     assert_eq!(features["read_only"], "unverified");
-    // The name commands take, so that a script can hand it on (issue 44).
-    assert_eq!(features["provider"], "opencode");
+    assert_eq!(features["provider"], "codex");
     let agents = home.weavr(&["agents", "--json"]);
     let agents: serde_json::Value = serde_json::from_slice(&agents.stdout).unwrap();
+    assert_eq!(agents[0]["provider"], "codex");
+}
+
+/// The whole way of a question to OpenCode: a copy of the conversation, or a new one when that has
+/// rules of its own, and neither is left in its owner's list.
+#[test]
+fn opencode_answers_in_a_conversation_that_is_removed() {
+    let bin = tempfile::tempdir().unwrap();
+    let opencode = provider_named(bin.path(), "opencode.exe");
+    let log = bin.path().join("calls.log");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ("FAKE_PROVIDER_LOG", &log),
+    ]);
+    start_agent(&home, "acik", &opencode, &["-s", "ses_own"]);
+    start_agent(&home, "kurallı", &opencode, &["-s", "ses_rules"]);
+    start_agent(&home, "adsız", &opencode, &[]);
+    let agents = home.weavr(&["agents", "--json"]);
+    let agents: serde_json::Value = serde_json::from_slice(&agents.stdout).unwrap();
+    // The name commands take, so that a script can hand it on (issue 44).
     assert_eq!(agents[0]["provider"], "opencode");
+    for (alias, source, run) in [
+        ("acik", "live_session", "-s\u{1f}ses_own\u{1f}--fork"),
+        ("kurallı", "separate_call", "--title\u{1f}Weavr"),
+        ("adsız", "separate_call", "--title\u{1f}Weavr"),
+    ] {
+        std::fs::write(&log, "").unwrap();
+        let out = home.weavr(&["ask", alias, "Soru?", "--json"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(answer["answer"], "FAKE ANSWER: Soru?");
+        assert_eq!(answer["source"], source, "{alias}");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let calls: Vec<&str> = calls.split('\u{1e}').collect();
+        let asked = format!(
+            "run\u{1f}--standalone\u{1f}{run}\u{1f}--agent\u{1f}weavr-question\u{1f}--format\u{1f}json\u{1f}"
+        );
+        let at = |start: &str| calls.iter().position(|c| c.starts_with(start));
+        let (run, removed) = (at(&asked), at("session\u{1f}delete"));
+        assert!(run.is_some() && run < removed, "{alias}: {calls:?}");
+        let removed = calls[removed.unwrap()];
+        assert!(removed.ends_with("\u{1f}ses_question"), "{removed}");
+    }
+}
+
+#[test]
+fn an_opencode_that_was_not_tried_is_not_asked() {
+    let bin = tempfile::tempdir().unwrap();
+    let opencode = provider_named(bin.path(), "opencode.exe");
+    let log = bin.path().join("calls.log");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ("FAKE_PROVIDER_LOG", &log),
+        ("FAKE_PROVIDER_VERSION", Path::new("1.4.3")),
+    ]);
+    start_agent(&home, "eski", &opencode, &[]);
+    let out = home.weavr(&["ask", "eski", "Soru?"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("not been verified"));
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(!calls.split('\u{1e}').any(|c| c.starts_with("run")));
 }
 
 #[test]
@@ -350,13 +409,13 @@ impl Drop for Mcp {
 fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
     let bin = tempfile::tempdir().unwrap();
     let claude = provider_named(bin.path(), "claude.exe");
-    let opencode = provider_named(bin.path(), "opencode.exe");
+    let codex = provider_named(bin.path(), "codex.exe");
     let home = home_with(&[
         ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
-        ("WEAVR_PROVIDER_OPENCODE", &opencode),
+        ("WEAVR_PROVIDER_CODEX", &codex),
     ]);
     start_agent(&home, "ajan", &claude, &["--resume", "conv-42"]);
-    start_agent(&home, "oc", &opencode, &[]);
+    start_agent(&home, "cx", &codex, &[]);
     let describe = ["session", "describe", "ajan", "Ödeme servisi"];
     assert!(home.weavr(&describe).status.success());
     let mut mcp = Mcp::start(&home, &[]);
@@ -392,7 +451,7 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
     };
     for list in [agents.clone(), agents_json(&home)] {
         assert_eq!(about(&list, "ajan"), "Ödeme servisi");
-        assert!(about(&list, "oc").is_null());
+        assert!(about(&list, "cx").is_null());
     }
 
     let status = mcp.tool("get_agent_status", serde_json::json!({"target": "ajan"}));
@@ -414,14 +473,14 @@ fn mcp_and_cli_give_the_same_answer_and_the_same_refusal() {
 
     let refused = mcp.tool(
         "ask_agent",
-        serde_json::json!({"target": "oc", "question": "Soru?"}),
+        serde_json::json!({"target": "cx", "question": "Soru?"}),
     );
     assert_eq!(refused["isError"], true, "{refused}");
     assert_eq!(
         refused["structuredContent"]["error"],
         "read_only_unverified"
     );
-    let cli = home.weavr(&["ask", "oc", "Soru?"]);
+    let cli = home.weavr(&["ask", "cx", "Soru?"]);
     assert_eq!(cli.status.code(), Some(3));
     assert_eq!(
         refused["structuredContent"]["message"],

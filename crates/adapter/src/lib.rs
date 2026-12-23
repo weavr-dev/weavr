@@ -6,13 +6,15 @@ mod background;
 mod conversation;
 mod features;
 mod live;
+mod opencode;
 mod procs;
+mod program;
 mod record;
 mod resume;
 mod tasks;
 mod template;
 
-pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
+pub use ask::{Answer, AskError, Question, ask, command_for, parse_output, version_was_tried};
 pub use background::Background;
 pub use conversation::{claude_conversation, claude_project_dir, conversation_from_args};
 pub use features::{Refusal, can_answer, support};
