@@ -190,6 +190,14 @@ pub fn stamp_sender(envelope: &mut Envelope, account_id: &str, device_id: &str) 
     envelope.sender_device_id = Some(device_id.to_owned());
 }
 
+/// Whether `text` is an id with `prefix`. Ids of others reach terminals and agents, so they have
+/// only letters, digits, `-` and `_`.
+pub fn is_id(text: &str, prefix: &str) -> bool {
+    let rest = text.strip_prefix(prefix).unwrap_or_default();
+    let fits = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    !rest.is_empty() && text.len() <= 64 && rest.bytes().all(fits)
+}
+
 /// An envelope from the relay to a device.
 pub fn from_relay(kind: Kind, message_id: String, sent_at: String, body: Value) -> Envelope {
     Envelope {
@@ -285,5 +293,24 @@ mod tests {
         stamp_sender(&mut envelope, "acc_elif", "dev_a");
         assert_eq!(envelope.sender_account_id.as_deref(), Some("acc_elif"));
         assert_eq!(envelope.sender_device_id.as_deref(), Some("dev_a"));
+    }
+
+    #[test]
+    fn an_id_is_its_prefix_and_plain_characters() {
+        for id in ["req_1", "req_0aF-b_9", &format!("req_{}", "a".repeat(60))] {
+            assert!(is_id(id, "req_"), "{id}");
+        }
+        let long = format!("req_{}", "a".repeat(61));
+        for id in [
+            "req_",
+            "ses_1",
+            "req_1] x",
+            "req_\u{1b}]0;x\u{7}",
+            "req_ı",
+            "",
+            &long,
+        ] {
+            assert!(!is_id(id, "req_"), "{id:?}");
+        }
     }
 }

@@ -28,16 +28,9 @@ Reply in the question's language: your reply is sent to @{from}. A teammate asks
 owner, who only let the question in: change nothing for it, and leave out keys and other \
 private data.\n";
 
-/// `text` without control characters, characters that turn the writing direction around, and
-/// anything that reads as the frame's own mark.
+/// `text` without what cannot be seen, and without anything that reads as the frame's own mark.
 fn plain(text: &str) -> String {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let kept: String = text
-        .chars()
-        .map(|c| if c == '\t' { ' ' } else { c })
-        .filter(|c| *c == '\n' || !(c.is_control() || turns(*c)))
-        .collect();
+    let kept = weavr_types::shown_text(text).replace('\t', " ");
     let mut out = String::with_capacity(kept.len());
     for (i, c) in kept.char_indices() {
         let is_mark = c == '[' && {
@@ -132,5 +125,16 @@ mod tests {
             sent.contains("Vec<String> [x]"),
             "code stays readable: {sent}"
         );
+    }
+
+    /// Its owner saw the question without them, so the agent gets it without them too.
+    #[test]
+    fn what_the_owner_could_not_see_does_not_reach_the_agent() {
+        let text = frame(&Asked {
+            from: "el\u{200b}if",
+            ..asked("Which port?\u{e0070}\u{e0075}\u{200b}\u{e0101}")
+        });
+        assert!(text.contains("│ Which port?\n"), "{text:?}");
+        assert!(text.starts_with("Question from @elif,"), "{text:?}");
     }
 }

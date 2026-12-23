@@ -39,6 +39,12 @@ impl Tool for Claude {
             "plan",
             "--tools",
             READ_TOOLS,
+            // `--tools` leaves out only its own: a question would start the programs that the
+            // project names as servers, without asking, and have the tools of all of them. Its
+            // owner's hooks stay on: they may be what keeps a file from being read.
+            "--strict-mcp-config",
+            "--disallowedTools",
+            "mcp__*",
             // Events while it works, then the same result line as plain `json`.
             "--output-format",
             "stream-json",

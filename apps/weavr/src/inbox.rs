@@ -103,7 +103,10 @@ pub(crate) async fn shared_session(
             ),
         )),
         many => {
-            let ids: Vec<String> = many.iter().map(|s| text_field(s, "session_id")).collect();
+            let ids: Vec<String> = many
+                .iter()
+                .map(|s| printable(&text_field(s, "session_id")))
+                .collect();
             Err(failure(
                 EXIT_USAGE,
                 m.fmt(
@@ -273,12 +276,10 @@ pub async fn conversation(
     }
 }
 
-/// Text from another person, shown in this terminal without control characters but with its
+/// Text from another person, shown in this terminal without what cannot be seen but with its
 /// line breaks (WR-SEC-06).
 pub(crate) fn printable_text(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
-        .collect()
+    weavr_types::shown_text(text)
 }
 
 pub async fn inbox(
@@ -305,7 +306,7 @@ pub async fn inbox(
                 .collect();
             println!(
                 "{}\t@{}\t{}\t{}\t{}",
-                text_field(i, "request_id"),
+                printable(&text_field(i, "request_id")),
                 printable(&text_field(i, "from")),
                 printable(&text_field(i, "alias")),
                 state_text(m, i),

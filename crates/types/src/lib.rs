@@ -31,7 +31,7 @@ mod state;
 mod time;
 
 pub use agent::{AgentState, AnswerSource, Child, Kind, Stage};
-pub use alias::{Alias, AliasError, default_name, is_shown};
+pub use alias::{Alias, AliasError, default_name, is_shown, shown_text};
 pub use capability::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };

@@ -1139,9 +1139,10 @@ pub(crate) fn browser_url(url: &str) -> Option<&str> {
     (url.starts_with("https://") || local).then_some(url)
 }
 
-/// Text from the relay without control characters, so it cannot steer the terminal.
+/// Text from the relay on one line, without what cannot be seen or would steer the terminal.
 pub(crate) fn printable(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+    let shown = weavr_types::shown_text(text);
+    shown.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// Opens `url` in the default browser; nothing happens if that fails (the address is printed).
@@ -1491,6 +1492,7 @@ mod safety_tests {
     fn server_text_loses_control_characters_before_printing() {
         assert_eq!(printable("AB\u{1b}[31mCD\u{7}\r\n"), "AB[31mCD");
         assert_eq!(printable("çğü İ 1234-ABCD"), "çğü İ 1234-ABCD");
+        assert_eq!(printable("el\u{202e}if\u{200b}\t\u{e0070}"), "elif");
     }
 }
 
