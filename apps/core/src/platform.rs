@@ -49,6 +49,9 @@ impl ClientProcess {
         if session_job::contains(&self.handle)? {
             return Some(true);
         }
+        if !session_job::runs(&self.handle) {
+            return None;
+        }
         let marked = self.carries_the_mark();
         session_job::runs(&self.handle).then_some(marked)?
     }
@@ -335,14 +338,41 @@ pub(crate) fn mark_session_process(pid: u32) -> bool {
 
 /// Whether `pid` carries the mark of a session in the environment it was started with; `None`
 /// when that cannot be read, or is empty as that of a process that ended.
+#[cfg(not(windows))]
 fn marked(pid: u32) -> Option<bool> {
+    environment_of(pid)
+        .filter(|e| !e.is_empty())
+        .map(|e| carries_mark(&e))
+}
+
+/// As above. Here the environment lies where the process itself moves it about, most of all
+/// while it starts, so one reading may fail or be of something else: the mark counts as soon as
+/// it is seen, its absence only when two readings in a row are the same.
+#[cfg(windows)]
+fn marked(pid: u32) -> Option<bool> {
+    const READINGS: u32 = 40;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(2);
+
+    let mut before = None;
+    for _ in 0..READINGS {
+        let now = environment_of(pid).filter(|e| !e.is_empty());
+        if now.as_deref().is_some_and(carries_mark) {
+            return Some(true);
+        }
+        if now.is_some() && now == before {
+            return Some(false);
+        }
+        before = now;
+        std::thread::sleep(PAUSE);
+    }
+    None
+}
+
+fn carries_mark(environment: &[u8]) -> bool {
     let mark = format!("{}=1", weavr_session::SESSION_MARKER_ENV);
-    let environment = environment_of(pid).filter(|e| !e.is_empty())?;
-    Some(
-        environment
-            .split(|b| *b == 0 || b.is_ascii_whitespace())
-            .any(|entry| entry == mark.as_bytes()),
-    )
+    environment
+        .split(|b| *b == 0 || b.is_ascii_whitespace())
+        .any(|entry| entry == mark.as_bytes())
 }
 
 /// The environment `pid` was started with; entries end with a zero byte.
@@ -388,6 +418,34 @@ mod tests {
             child.kill().unwrap();
             child.wait().unwrap();
             assert_eq!(client.in_session(), None, "ended: {mark:?}");
+        }
+    }
+
+    /// The environment changes while it is read. It may then not be told, but a program from a
+    /// session never passes for another one.
+    #[test]
+    fn a_changing_environment_never_hides_the_mark() {
+        let changing = |mark: Option<&str>| {
+            let mut command = Command::new("cmd.exe");
+            // `A` comes before the mark, which therefore moves each time.
+            let long = "x".repeat(2000);
+            let step = format!("for /L %i in (0,0,1) do @(set A={long}) & (set A=)");
+            command.args(["/d", "/c", &step]);
+            command.env_remove(weavr_session::SESSION_MARKER_ENV);
+            if let Some(mark) = mark {
+                command.env(weavr_session::SESSION_MARKER_ENV, mark);
+            }
+            command.stdout(Stdio::null()).spawn().unwrap()
+        };
+        for (mark, readings) in [(Some("1"), 20_000), (None, 100)] {
+            let mut child = changing(mark);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let told: Vec<_> = (0..readings).map(|_| marked(child.id())).collect();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let wrong = told.iter().filter(|t| **t == Some(mark.is_none())).count();
+            assert_eq!(wrong, 0, "{mark:?}");
+            assert!(told.contains(&Some(mark.is_some())), "{mark:?}");
         }
     }
 }
