@@ -541,7 +541,7 @@ impl Service<'_> {
             let (tell, told) = tokio::sync::oneshot::channel();
             std::thread::spawn(move || {
                 let all = weavr_types::Provider::ALL.into_iter();
-                let _ = tell.send(all.filter(|p| launch::find(*p).is_some()).collect());
+                let _ = tell.send(all.filter(|p| weavr_client::find(*p).is_some()).collect());
             });
             let found = told.await.unwrap_or_default();
             // On a connection of its own, so that nothing waits for it. An older service does
@@ -1322,7 +1322,7 @@ impl Service<'_> {
                     };
                     let mut found = PathBuf::new();
                     if let What::Tool(tool) = what {
-                        let Some(file) = launch::find(tool) else {
+                        let Some(file) = weavr_client::find(tool) else {
                             let tool = [("tool", tool.name())];
                             app.tell(app.texts.fmt("tui.launch.gone", &tool));
                             app.start_failed(pane);
