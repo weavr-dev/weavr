@@ -69,6 +69,17 @@ Code, file, message-field and command names are in English, and so are the docum
 | Release | `release` | A published build of Weavr for one system, named by version and commit (🟡) | `update` |
 | Update | `update` | Putting the programs of a newer release in place of the installed ones (🟡) | `update` |
 
+## Mods and designs
+
+A surface concept: only the desktop app knows them (ADR-0019, 🟡).
+
+| Term | Code name | Meaning |
+| --- | --- | --- |
+| Mod | `mod` (in Rust `mods`) | A folder with a manifest and a script that adds a panel, commands or notices to the app |
+| Design | `design` | How the whole window looks and which mods stand where. Data only. Not a `layout`: that is the tree of tabs and panes and belongs to `session` |
+| Permission | `permission` | Something a mod may do beyond drawing, agreed to by its owner. Not a `grant`: that is between people |
+| Gallery | `gallery` | The public list of mods and designs |
+
 ## Surfaces
 
 A surface is the place where a person or an agent reaches Weavr. A surface carries no rules (WR-ARC-02).
