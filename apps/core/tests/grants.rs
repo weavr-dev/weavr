@@ -226,7 +226,8 @@ async fn a_wide_grant_says_what_it_means_and_the_narrower_one_said_last_holds() 
             "--ask",
             "--duration",
             "unlimited",
-            "--auto-accept",
+            "--approve",
+            "nothing",
         ],
     );
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
@@ -246,16 +247,16 @@ async fn a_wide_grant_says_what_it_means_and_the_narrower_one_said_last_holds() 
         args.extend(more);
         ok(&deniz, &args);
     };
-    grant(&["--duration", "unlimited", "--auto-accept"]);
+    grant(&["--duration", "unlimited", "--approve", "nothing"]);
     let got = received(&elif);
     assert_eq!(got[0]["scope"]["kind"], "device");
-    assert_eq!(got[0]["approval_mode"], "auto-accept");
+    assert_eq!(got[0]["approval_mode"], "auto");
     assert!(got[0]["expires_at"].is_null());
     // The same people and place with less: the earlier grant does not stay beside it.
     grant(&["--duration", "2h"]);
     let got = received(&elif);
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!(got[0]["approval_mode"], "manual");
+    assert_eq!(got[0]["approval_mode"], "auto-release");
     assert!(got[0]["expires_at"].is_string());
 
     let out = ok(&deniz, &["revoke", "--all", "frontend"]);

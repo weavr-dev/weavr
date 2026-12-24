@@ -131,11 +131,7 @@ impl Tool for OpenCode {
     }
 
     /// What holds its run are settings, which an older version may not know. Another version 2
-    /// says yes here and shows it in [`Tool::ask`], which takes a few seconds.
-    fn version_was_tried(&self, program: &Path) -> bool {
-        known(program) != Some(Known::Other)
-    }
-
+    /// has to show first that it keeps to them, which takes a few seconds.
     fn ask(&self, program: &Path, q: &Question<'_>, run: Run<'_>) -> Result<Answer, AskError> {
         let kept = match known(program) {
             None => return Err(ask::not_installed(program)),

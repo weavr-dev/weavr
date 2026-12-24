@@ -72,29 +72,36 @@ impl Capability {
     }
 }
 
-/// How a capability's gates are passed (§3.3).
+/// Which of the two gates its owner holds (`policy-3`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalMode {
-    #[default]
-    Manual,
-    AutoAccept,
+    /// An accepted question's answer goes by itself.
+    AutoRelease,
+    /// Questions are accepted by themselves; each answer waits.
+    AutoIntake,
     Auto,
+    /// The owner is asked at both, also for a name that is not known here.
+    #[default]
+    #[serde(other)]
+    Manual,
 }
 
 impl ApprovalMode {
     pub fn as_str(self) -> &'static str {
         match self {
             ApprovalMode::Manual => "manual",
-            ApprovalMode::AutoAccept => "auto-accept",
+            ApprovalMode::AutoRelease => "auto-release",
+            ApprovalMode::AutoIntake => "auto-intake",
             ApprovalMode::Auto => "auto",
         }
     }
 
-    /// Anything unknown asks the owner.
+    /// Anything unknown asks the owner at both gates.
     pub fn parse(text: &str) -> ApprovalMode {
         match text {
-            "auto-accept" => ApprovalMode::AutoAccept,
+            "auto-release" => ApprovalMode::AutoRelease,
+            "auto-intake" => ApprovalMode::AutoIntake,
             "auto" => ApprovalMode::Auto,
             _ => ApprovalMode::Manual,
         }

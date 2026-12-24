@@ -97,7 +97,7 @@ Every command has `--help`.
 
 A grant names a person or your team, what is shared, and until when. It lets them see the name and state of a terminal and ask its agent. It does not let them type, watch the screen or read your files themselves.
 
-You accept each question unless you chose otherwise. An accepted question goes to the agent open in that terminal, with the rights that agent has there, and its answer goes back by itself. With `--auto-accept` questions are answered in a separate read-only run instead, and every answer waits for you.
+Questions go to the agent open in that terminal, with the rights that agent has there. You choose what you approve: each question (the default), each answer, both, or nothing (`--approve`). Think twice before you choose `answers` or `nothing`: a question then reaches your agent before you have read it, and can lead it to use a tool.
 
 A program running inside a Weavr terminal is not meant to give permission in your name: commands that change your account, your team or a grant are refused there. The rules and their limits are in [the security document](docs/kb/60-security.md).
 

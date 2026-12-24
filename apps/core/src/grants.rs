@@ -71,8 +71,16 @@ fn wider_than(one: &Held, other: &Held) -> bool {
     };
     longer
         || one.capabilities.iter().any(|c| !other.allows(*c))
-        || (one.approval_mode != ApprovalMode::Manual
-            && other.approval_mode == ApprovalMode::Manual)
+        || opens(one)
+            .iter()
+            .zip(opens(other))
+            .any(|(one, other)| *one && !other)
+}
+
+/// Which of the two gates of a question are open.
+fn opens(grant: &Held) -> [bool; 2] {
+    let plan = weavr_policy::gate_plan(Capability::Ask, grant.approval_mode);
+    [plan.intake, plan.release].map(|gate| gate == weavr_policy::Gate::Auto)
 }
 
 pub fn now() -> String {
@@ -441,7 +449,7 @@ mod tests {
         let mut everyone = new_grant(session(), Length::Secs(60));
         everyone.grantee = None;
         let mut accepting = new_grant(session(), Length::Secs(60));
-        accepting.mode = ApprovalMode::AutoAccept;
+        accepting.mode = ApprovalMode::AutoRelease;
         for g in [
             everyone,
             accepting,
@@ -474,7 +482,7 @@ mod tests {
         let reply = json!({"id": "grt_1", "team_id": "team_1", "team": "Ödeme", "grantee": null,
             "everyone": true, "scope": {"kind": "device"}, "session_id": null,
             "capabilities": ["discover", "status", "ask", "control"],
-            "approval_mode": "auto-accept", "expires_at": null, "unlimited": true});
+            "approval_mode": "auto", "expires_at": null, "unlimited": true});
         let held = new_grant(Scope::Session("ses_1".into()), Length::Secs(60)).held(&reply);
         assert_eq!((held.id.as_str(), held.team.as_str()), ("grt_1", "Ödeme"));
         assert_eq!(held.grantee.as_deref(), Some("elif"));
@@ -519,11 +527,24 @@ mod tests {
             !wider_than(&hour, &endless),
             "a wider one leaves the narrower to run out"
         );
-        let accepting = Held {
-            approval_mode: ApprovalMode::AutoAccept,
+        // Each gate counts for itself: neither of the two in the middle holds the other.
+        let modes = [
+            ApprovalMode::Manual,
+            ApprovalMode::AutoRelease,
+            ApprovalMode::AutoIntake,
+            ApprovalMode::Auto,
+        ];
+        let [asks, releases, accepts, all] = modes.map(|approval_mode| Held {
+            approval_mode,
             ..hour.clone()
-        };
-        assert!(wider_than(&accepting, &hour) && !wider_than(&hour, &accepting));
+        });
+        for wide in [&releases, &accepts, &all] {
+            assert!(wider_than(wide, &asks) && !wider_than(&asks, wide));
+        }
+        for one in [&releases, &accepts] {
+            assert!(wider_than(&all, one) && !wider_than(one, &all));
+        }
+        assert!(wider_than(&releases, &accepts) && wider_than(&accepts, &releases));
         let more = Held {
             capabilities: Capability::ALL.to_vec(),
             ..hour.clone()

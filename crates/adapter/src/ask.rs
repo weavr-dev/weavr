@@ -209,11 +209,6 @@ fn printed(reader: std::thread::JoinHandle<String>) -> String {
     done.and_then(Result::ok).unwrap_or_default()
 }
 
-/// Whether the installed version of `provider` is one whose read-only run was tried.
-pub fn version_was_tried(provider: Provider) -> bool {
-    of(provider).version_was_tried(&program(provider))
-}
-
 /// What `command` prints, when it ends within `timeout`.
 pub(crate) fn said(mut command: Command, timeout: Duration) -> Option<(ExitStatus, String)> {
     let mut child = command.spawn().ok()?;

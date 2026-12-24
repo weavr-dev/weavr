@@ -15,7 +15,7 @@ mod template;
 mod tools;
 mod work;
 
-pub use ask::{Answer, AskError, Question, ask, command_for, parse_output, version_was_tried};
+pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
 pub use background::Background;
 pub use conversation::conversation_from_args;
 pub use features::{Refusal, can_answer, support};

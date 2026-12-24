@@ -58,10 +58,15 @@ fn setup(server: &str) -> Pair {
     setup_with(server, &["{claude}", "--resume", "conv-42"], &[])
 }
 
-/// Questions start by themselves in a separate run, and their answers wait as drafts.
-fn setup_drafts(server: &str) -> Pair {
+/// The same with one of the four choices of `--approve`.
+fn setup_approving(server: &str, what: &str) -> Pair {
     let command = ["{claude}", "--resume", "conv-42"];
-    setup_with(server, &command, &["--auto-accept"])
+    setup_with(server, &command, &["--approve", what])
+}
+
+/// Questions start by themselves, and their answers wait as drafts.
+fn setup_drafts(server: &str) -> Pair {
+    setup_approving(server, "answers")
 }
 
 /// `{claude}`, `{agy}` and `{codex}` in `command` stand for the test agents.
@@ -227,6 +232,47 @@ async fn an_accepted_question_is_answered_by_the_open_agent() {
     assert!(record.contains("Question from @elif"), "{record}");
 }
 
+/// `policy-3` AC-3: with both steps kept, the owner is asked twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_who_approves_both_reads_the_answer_too() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_approving(&server, "both");
+    let id = ask(&p, "Hangi port?");
+    wait_status(&p.deniz, &id, "delivered", true);
+    let card = ok(&p.deniz, &["inbox", "show", &id]);
+    assert!(card.contains("you read the answer before"), "{card}");
+    ok(&p.deniz, &["inbox", "accept", &id]);
+    let draft = wait_status(&p.deniz, &id, "draft", true);
+    assert_eq!(draft["draft"], "LIVE ANSWER: Hangi port?");
+    assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
+    ok(&p.deniz, &["inbox", "release", &id, "--yes"]);
+    let answered = wait_status(&p.elif, &id, "answered", false);
+    assert_eq!(answered["answer"], "LIVE ANSWER: Hangi port?");
+}
+
+/// `policy-3` AC-3: an owner who approves nothing is not asked; the open agent answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_who_approves_nothing_is_not_asked() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_approving(&server, "nothing");
+    let id = ask(&p, "Hangi port?");
+    let answered = wait_status(&p.elif, &id, "answered", false);
+    assert_eq!(answered["answer"], "LIVE ANSWER: Hangi port?");
+    assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
+    // It can be read afterwards what was asked and what left.
+    let card = ok(&p.deniz, &["inbox", "show", &id]);
+    assert!(card.contains("LIVE ANSWER"), "{card}");
+    // WR-SEC-14: a question that has the agent ask on goes no further.
+    let id = ask(&p, "[asks] @elif/ci");
+    let answered = wait_status(&p.elif, &id, "answered", false);
+    let answer = answered["answer"].as_str().unwrap();
+    assert!(answer.contains("answering a question"), "{answer}");
+}
+
 /// Who asks Deniz's agent does not reach further with Deniz's rights: while it answers, the
 /// session can ask nobody, here or in the team (`adapter-3` K-8).
 #[tokio::test(flavor = "multi_thread")]
@@ -245,23 +291,6 @@ async fn a_session_answering_a_question_asks_nobody() {
         assert!(answer.contains("answering a question"), "{answer}");
     }
     assert_eq!(separate_runs(&p.deniz), 0, "nothing was asked");
-}
-
-/// Nor does the separate run that drafts an answer, even one that hides what it is: the service
-/// knows what it started itself.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_run_drafting_an_answer_asks_nobody() {
-    let Some(server) = test_relay().await else {
-        return;
-    };
-    let p = setup_drafts(&server);
-    for target in ["@elif/ci", "unmarked @elif/ci"] {
-        let id = ask(&p, &format!("[asks] {target}"));
-        let item = wait_status(&p.deniz, &id, "draft", true);
-        let draft = item["draft"].as_str().unwrap_or_default();
-        assert!(draft.contains("exit 3 "), "{target}: {item}");
-        assert!(draft.contains("answering a question"), "{item}");
-    }
 }
 
 /// Scripts and agents that read `--json` learn from the exit code, too, that no answer came.
@@ -342,6 +371,19 @@ async fn an_answer_is_read_from_the_screen_of_an_agent_without_a_record() {
         ok(&p.deniz, &["inbox", "release", &id, "--yes"]);
         wait_status(&p.elif, &id, "answered", false);
     }
+}
+
+/// `policy-3` AC-5: also where the owner approves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_read_from_the_screen_never_goes_by_itself() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let p = setup_with(&server, &["{agy}"], &["--approve", "nothing"]);
+    let id = ask(&p, "Port kaç?");
+    let draft = wait_status(&p.deniz, &id, "draft", true);
+    assert_eq!(draft["draft"], "LIVE ANSWER: Port kaç?");
+    assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
 }
 
 /// L-2: nothing is mixed into what the owner is writing; the question waits its turn, and a
@@ -573,47 +615,11 @@ async fn a_question_no_agent_can_answer_is_answered_by_its_owner() {
     let Some(server) = test_relay().await else {
         return;
     };
-    answered_by_its_owner(&setup_with(&server, &["{codex}"], &["--auto-accept"]));
-}
-
-/// The same when the agent answers questions, but not in the version installed here.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_question_to_a_version_that_was_not_tried_waits_for_its_owner() {
-    let Some(server) = test_relay().await else {
-        return;
-    };
-    answered_by_its_owner(&setup_with(&server, &["{opencode}"], &["--auto-accept"]));
-}
-
-/// The tool cannot answer at all, for example because its account is at its limit: the question
-/// goes back to its owner with the reason, and the asker keeps waiting.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_question_the_tool_failed_on_waits_for_its_owner() {
-    let Some(server) = test_relay().await else {
-        return;
-    };
-    let p = setup_drafts(&server);
-    let id = ask(&p, "[broken] Hangi alan?");
-    let tried = || separate_runs(&p.deniz) == 1;
-    assert!(wait_until(Duration::from_secs(20), tried));
-    let item = wait_status(&p.deniz, &id, "delivered", true);
-    let why = item["detail"].as_str().unwrap();
-    assert!(why.contains("Key limit exceeded"), "{why}");
-    assert!(!why.contains("example.com"), "{why}");
-    assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
-    let card = ok(&p.deniz, &["inbox", "show", &id]);
-    assert!(card.contains("Key limit exceeded"), "{card}");
-    assert!(card.contains(&format!("release {id} --text")), "{card}");
-
-    // It is not tried again by itself, and the next question is not held up by it.
-    let next = ask(&p, "Hangi port?");
-    wait_status(&p.deniz, &next, "draft", true);
-    assert_eq!(separate_runs(&p.deniz), 2);
-    let send = ["inbox", "release", &id, "--text", "expiresAt", "--yes"];
-    ok(&p.deniz, &send);
-    let answered = wait_status(&p.elif, &id, "answered", false);
-    assert_eq!(answered["answer"], "expiresAt");
-    assert_eq!(answered["source"], "owner");
+    answered_by_its_owner(&setup_with(
+        &server,
+        &["{codex}"],
+        &["--approve", "nothing"],
+    ));
 }
 
 fn answered_by_its_owner(p: &Pair) {
@@ -632,7 +638,7 @@ fn answered_by_its_owner(p: &Pair) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_nobody_accepted_by_hand_is_drafted_released_and_answered() {
+async fn a_question_nobody_accepted_by_hand_is_answered_and_released() {
     let Some(server) = test_relay().await else {
         return;
     };
@@ -642,9 +648,10 @@ async fn a_question_nobody_accepted_by_hand_is_drafted_released_and_answered() {
     let item = wait_status(&p.deniz, &id, "draft", true);
     let draft = item["draft"].as_str().unwrap().to_owned();
     assert!(
-        draft.contains("FAKE ANSWER: Giriş yanıtında hangi alan zorunlu?"),
+        draft.contains("LIVE ANSWER: Giriş yanıtında hangi alan zorunlu?"),
         "{draft}"
     );
+    assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
     // The draft has not left: the asker still waits (WR-SEC-08).
     assert_eq!(sent(&p.elif, &id)["status"], "pending_approval");
 
@@ -909,14 +916,9 @@ async fn a_draft_cut_off_by_a_crash_fails_and_the_asker_is_told() {
     };
     let p = setup_drafts(&server);
     let id = ask(&p, "Hangi alan? [slow]");
-    let model_calls = || {
-        std::fs::read_to_string(p.deniz.path().join("provider.log"))
-            .unwrap_or_default()
-            .split('\u{1e}')
-            .filter(|call| call.starts_with("-p"))
-            .count()
-    };
-    assert!(wait_until(Duration::from_secs(20), || model_calls() == 1));
+    let asked = || agent_record(&p.deniz).matches("Hangi alan?").count();
+    assert!(wait_until(Duration::from_secs(20), || asked() > 0));
+    let before = asked();
     assert_eq!(inbox_item(&p.deniz, &id)["status"], "running");
 
     let pid = p.deniz.daemon_pid();
@@ -932,7 +934,7 @@ async fn a_draft_cut_off_by_a_crash_fails_and_the_asker_is_told() {
 
     wait_status(&p.elif, &id, "failed", false);
     assert_eq!(inbox_item(&p.deniz, &id)["status"], "failed");
-    assert_eq!(model_calls(), 1, "no second model call");
+    assert_eq!(asked(), before, "not asked a second time");
 }
 
 /// `conversation-2` AC-1, AC-2 and AC-4: the whole way of a question on the owner's own screen.
@@ -1107,7 +1109,8 @@ async fn a_shared_workspace_reaches_later_sessions_and_accepts_by_itself() {
                 "--ask",
                 "--duration",
                 "unlimited",
-                "--auto-accept",
+                "--approve",
+                "answers",
                 "--yes",
             ],
         );
@@ -1148,7 +1151,7 @@ async fn a_shared_workspace_reaches_later_sessions_and_accepts_by_itself() {
 
         let id = ask(&p, "Form hazır mı?");
         let item = wait_status(&p.deniz, &id, "draft", true);
-        assert!(item["draft"].as_str().unwrap().contains("FAKE ANSWER"));
+        assert!(item["draft"].as_str().unwrap().contains("LIVE ANSWER"));
         assert_ne!(
             sent(&p.elif, &id)["status"],
             "answered",

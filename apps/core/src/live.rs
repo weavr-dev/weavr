@@ -1,6 +1,7 @@
 //! Putting an accepted question to the agent that is open in the session, and waiting for its
-//! answer (ADR-0013). Only the service does this, for a question its owner accepted: there is
-//! no request that types into a session, so an agent cannot ask for it either (OQ-19).
+//! answer (ADR-0013). Only the service does this, for a question that its owner or their grant
+//! let in: there is no request that types into a session, so an agent cannot ask for it either
+//! (OQ-19).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -132,10 +133,6 @@ impl Panes {
         }
     }
 
-    pub(crate) fn registry(&self) -> &SessionRegistry {
-        &self.registry
-    }
-
     fn busy(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.at_work.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -157,31 +154,12 @@ impl Panes {
         Some(Pane { process, template })
     }
 
-    /// Whether a read-only run was tried with the version of the agent installed here. It is
-    /// started for that, so this is asked only when a question is about to go to it.
-    pub(crate) fn was_tried(&self, session: &str) -> bool {
-        let Some(Pane { template, .. }) = self.pane(session) else {
-            return true;
-        };
-        let known = template.programs.iter();
-        let mut known = known.filter_map(|p| weavr_types::Provider::from_program(p));
-        known.any(weavr_adapter::version_was_tried)
-    }
-
-    /// How the agent in `session` can be asked. An `automatic` question, which nobody looked
-    /// at, stays with the read-only run and its approval (ADR-0013).
-    pub(crate) fn way(&self, session: &str, automatic: bool) -> Way {
-        let Some(Pane { template, .. }) = self.pane(session) else {
-            return Way::None;
-        };
-        let known = template.programs.iter();
-        let mut known = known.filter_map(|p| weavr_types::Provider::from_program(p));
-        if template.takes_questions() && !automatic {
-            Way::Live
-        } else if known.any(|p| weavr_adapter::can_answer(p).is_ok()) {
-            Way::Copy
-        } else {
-            Way::Yourself
+    /// How the agent in `session` can be asked.
+    pub(crate) fn way(&self, session: &str) -> Way {
+        match self.pane(session) {
+            None => Way::None,
+            Some(pane) if pane.template.takes_questions() => Way::Live,
+            Some(_) => Way::Yourself,
         }
     }
 

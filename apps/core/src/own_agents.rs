@@ -111,18 +111,6 @@ pub(crate) struct NotAnswered {
 }
 
 impl NotAnswered {
-    /// For the owner of the agent: the code, and what the tool said itself without its links,
-    /// which can name an account.
-    pub(crate) fn reason(&self) -> String {
-        let words = self.detail.split_whitespace();
-        let words: Vec<&str> = words.filter(|w| !w.contains("://")).collect();
-        let words: String = words.join(" ").chars().take(160).collect();
-        match self.code {
-            "provider_error" if !words.is_empty() => format!("{}: {words}", self.code),
-            code => code.to_owned(),
-        }
-    }
-
     fn refused(code: &'static str) -> NotAnswered {
         NotAnswered {
             code,

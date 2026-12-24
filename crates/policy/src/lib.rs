@@ -8,12 +8,16 @@ pub use weavr_types::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };
 
-/// The modes a capability may use in this release (`policy-2` P-4); `auto` is allowed nowhere
-/// (§12).
+/// The modes a capability may use (`policy-3` A-1).
 pub fn allowed_modes(capability: Capability) -> &'static [ApprovalMode] {
     match capability {
         Capability::Discover | Capability::Status => &[],
-        Capability::Ask => &[ApprovalMode::Manual, ApprovalMode::AutoAccept],
+        Capability::Ask => &[
+            ApprovalMode::Manual,
+            ApprovalMode::AutoRelease,
+            ApprovalMode::AutoIntake,
+            ApprovalMode::Auto,
+        ],
         _ => &[ApprovalMode::Manual],
     }
 }
@@ -36,7 +40,12 @@ pub struct GatePlan {
 
 pub fn gate_plan(capability: Capability, mode: ApprovalMode) -> GatePlan {
     // A mode the capability does not allow asks the owner.
-    let accepts = mode == ApprovalMode::AutoAccept && allowed_modes(capability).contains(&mode);
+    let open_in = |modes: [ApprovalMode; 2]| match modes.contains(&mode)
+        && allowed_modes(capability).contains(&mode)
+    {
+        true => Gate::Auto,
+        false => Gate::Human,
+    };
     match capability {
         Capability::Discover | Capability::Status => GatePlan {
             intake: Gate::None,
@@ -48,8 +57,8 @@ pub fn gate_plan(capability: Capability, mode: ApprovalMode) -> GatePlan {
             release: Gate::None,
         },
         Capability::Ask | Capability::Task => GatePlan {
-            intake: if accepts { Gate::Auto } else { Gate::Human },
-            release: Gate::Human,
+            intake: open_in([ApprovalMode::AutoIntake, ApprovalMode::Auto]),
+            release: open_in([ApprovalMode::AutoRelease, ApprovalMode::Auto]),
         },
     }
 }

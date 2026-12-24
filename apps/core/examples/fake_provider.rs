@@ -93,14 +93,6 @@ fn main() {
     };
     let question = prompt.lines().last().unwrap_or_default();
     // A question the "model" is still working on, for tests that interrupt it.
-    if question.contains("[broken]") {
-        let error = "Key limit exceeded. Manage it at https://example.com/keys/k-123";
-        println!(
-            "{}",
-            serde_json::json!({"type": "result", "is_error": true, "result": error})
-        );
-        std::process::exit(1);
-    }
     if question.contains("[slow]") {
         std::thread::sleep(std::time::Duration::from_secs(120));
     }

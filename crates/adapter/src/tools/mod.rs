@@ -96,11 +96,6 @@ pub(crate) trait Tool: Sync {
         &[]
     }
 
-    /// Whether the installed version is one whose read-only run was tried.
-    fn version_was_tried(&self, _program: &Path) -> bool {
-        true
-    }
-
     /// Asks `q` with `run`, for a tool that needs something before or after it.
     fn ask(&self, _program: &Path, q: &Question<'_>, run: Run<'_>) -> Result<Answer, AskError> {
         run(q, self.args(q))

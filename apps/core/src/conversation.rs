@@ -1,9 +1,7 @@
 //! Questions between teammates at the device (`conversation-1`): the owner's inbox with its two
-//! gates, and the asker's sent requests. A question never reaches an agent before the owner
-//! accepts it (D-1). An accepted one goes to the agent open in the session, and its answer goes
-//! back by itself (ADR-0013); a draft made for a question nobody saw first never leaves before
-//! the owner releases it (WR-SEC-08). Kept in `conversations.json`, readable only by
-//! its user.
+//! gates, and the asker's sent requests. The grant says at which of the two the owner is asked
+//! (`policy-3`). Whoever lets a question in, only the agent open in its session answers it
+//! (ADR-0013, ADR-0018). Kept in `conversations.json`, readable only by its user.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,16 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use weavr_client::{QuestionView, now_ms};
 use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
-use weavr_session::{IdSource, RandomIds, SessionInfo, SessionState, workspace_key};
+use weavr_session::{IdSource, RandomIds, workspace_key};
 use weavr_types::shown_text;
 
 use crate::ipc::{Response, SessionView, refusal};
 use crate::link::Link;
 use crate::live::{Check, Outcome, Panes, Step, Wait, Way};
 use crate::paths::StatePaths;
-
-/// How long the owner's agent may take for a draft.
-const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Whoever waits for an answer gets it within this time; only then does it count as unread.
 const FETCHED_WITHIN_MS: i64 = 1_500;
@@ -77,10 +72,14 @@ pub struct Incoming {
     /// When the request ends unanswered (R-12); 0 in records from before it was kept.
     #[serde(default)]
     pub expires_ms: i64,
-    /// The grant let it in without asking (`auto-accept`); the answer still waits for the owner.
+    /// The grant let it in without asking its owner.
     #[serde(default)]
     pub automatic: bool,
-    /// Accepted by its owner for the agent open in the session: the answer goes by itself.
+    /// The agent's answer waits for the owner. In records from before it was a choice, an
+    /// accepted question's answer goes by itself.
+    #[serde(default)]
+    pub approve_answer: bool,
+    /// The agent open in the session has it.
     #[serde(default)]
     pub live: bool,
     /// The draft was cut off by a stop of the service, and the relay has not heard of it yet.
@@ -113,6 +112,7 @@ impl Incoming {
             updated_ms: self.updated_ms,
             expires_ms: self.expires_ms,
             automatic: self.automatic,
+            approve_answer: self.approve_answer,
             live: self.live,
             queued: matches!(step, Some(Step::Queued(_))),
             waits_for: match step {
@@ -521,20 +521,16 @@ impl Conversations {
         if let Err(code) = self.still_allowed(&item) {
             return refusal(code);
         }
-        let way = self.panes.way(&item.session_id, item.unseen());
-        match way {
+        match self.panes.way(&item.session_id) {
             Way::None => return refusal("no_agent"),
             Way::Yourself => return refusal("cannot_answer"),
-            Way::Copy if !self.panes.was_tried(&item.session_id) => {
-                return refusal("cannot_answer");
-            }
-            Way::Live | Way::Copy => {}
+            Way::Live => {}
         }
-        // Checked and set at once: two accepts cannot start two model calls.
+        // Checked and set at once: two accepts cannot put it to the agent twice.
         let started = self.update(|s| match s.inbox.iter_mut().find(|i| i.request_id == id) {
             Some(i) if i.status == "delivered" => {
                 i.status = "running".into();
-                i.live = way == Way::Live;
+                i.live = true;
                 i.detail = None;
                 i.updated_ms = now_ms();
                 true
@@ -544,22 +540,15 @@ impl Conversations {
         if !started {
             return refusal("not_waiting");
         }
-        if way == Way::Live {
-            let first = Step::Queued(Wait::Busy);
-            self.stages().insert(id.to_owned(), first);
-        }
+        let first = Step::Queued(Wait::Busy);
+        self.stages().insert(id.to_owned(), first);
         let shown = self.show_incoming(id);
         let this = Arc::clone(self);
         let owned = id.to_owned();
-        if way == Way::Live {
-            self.runtime.spawn_blocking(move || {
-                this.ask_live(&owned, &item);
-                this.stages().remove(&owned);
-            });
-        } else {
-            self.runtime
-                .spawn(async move { this.make_draft(&owned, item).await });
-        }
+        self.runtime.spawn_blocking(move || {
+            this.ask_live(&owned, &item);
+            this.stages().remove(&owned);
+        });
         shown
     }
 
@@ -585,8 +574,9 @@ impl Conversations {
         }
     }
 
-    /// Puts the question to the agent open in its session and sends what it answers. Its owner
-    /// accepted that (ADR-0013); nothing is sent when they stop it, or the grant ends, meanwhile.
+    /// Puts the question to the agent open in its session and sends what it answers, or shows it
+    /// to its owner first, as the grant says (`policy-3`). Nothing is sent when they stop it, or
+    /// the grant ends, meanwhile.
     fn ask_live(&self, id: &str, item: &Incoming) {
         // For a person: "2026-12-23 09:15 UTC".
         let at = weavr_types::iso8601_utc(item.created_ms).replace('T', " ");
@@ -630,6 +620,9 @@ impl Conversations {
         match outcome {
             // The same gate as a release by hand: the grant is looked at once more, and an
             // answer that cannot leave now waits as `ready` for the link.
+            Outcome::Answer(text) if item.approve_answer => {
+                finish("draft", text, None);
+            }
             Outcome::Answer(text) => {
                 if finish("ready", text, None) {
                     self.release(id, None);
@@ -653,8 +646,8 @@ impl Conversations {
                     self.decline_to_relay(id, "failed");
                 }
             }
-            // As after a separate run that failed: its owner can let the agent try again, or
-            // write the answer; the asker keeps waiting.
+            // Its owner can let the agent try again, or write the answer; the asker keeps
+            // waiting.
             Outcome::NotAsked(code) => {
                 tracing::info!(
                     request = id,
@@ -692,7 +685,7 @@ impl Conversations {
         self.panes.at_work()
     }
 
-    /// Whether an answer is being made now, in a session or in a separate run.
+    /// Whether an answer is being made now.
     pub fn working(&self) -> bool {
         !self.answering().is_empty() || self.read(|s| s.inbox.iter().any(|i| i.status == "running"))
     }
@@ -710,83 +703,11 @@ impl Conversations {
         list.sort_by_key(|i| i.created_ms);
         let stages = self.stages();
         let shown = list.into_iter().map(|i| {
-            let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id, i.unseen()));
+            let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id));
             let step = stages.get(&i.request_id).copied();
             i.shown(step, way)
         });
         shown.collect()
-    }
-
-    async fn make_draft(self: &Arc<Self>, id: &str, item: Incoming) {
-        self.draft(id, item).await;
-        self.stages().remove(id);
-    }
-
-    async fn draft(self: &Arc<Self>, id: &str, item: Incoming) {
-        let (this, request) = (Arc::clone(self), id.to_owned());
-        let result = tokio::task::spawn_blocking(move || this.answer_apart(&request, &item))
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-        match result {
-            Ok(answer) => {
-                let source = serde_json::to_value(answer.source)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_else(|| "live_session".into());
-                self.update(|s| {
-                    if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
-                        // Cancelled or revoked while the agent worked: the draft is not kept.
-                        if i.status == "running" {
-                            i.status = "draft".into();
-                            i.draft = Some(answer.text);
-                            i.source = Some(source);
-                            i.updated_ms = now_ms();
-                        }
-                    }
-                });
-            }
-            Err(code) => {
-                // No second model call without the owner (AC-7, WR-SEC-15).
-                tracing::info!(request = id, code = %code, "draft failed");
-                // Unless it was cancelled or revoked meanwhile.
-                if self.incoming(id).is_some_and(|i| i.status == "running") {
-                    if code == "session_changed" {
-                        self.set_incoming(id, "failed", Some(&code));
-                        self.decline_to_relay(id, "failed");
-                    } else {
-                        // Its owner can still write the answer, or let the agent try again.
-                        self.set_incoming(id, "delivered", Some(&code));
-                    }
-                }
-            }
-        }
-    }
-
-    /// Has the agent of the question's session answer it in a separate run.
-    fn answer_apart(
-        self: &Arc<Self>,
-        id: &str,
-        item: &Incoming,
-    ) -> Result<weavr_adapter::Answer, String> {
-        let registry = self.panes.registry();
-        let runs = |s: &SessionInfo| s.id.to_string() == item.session_id;
-        if !registry
-            .list()
-            .iter()
-            .any(|s| s.state == SessionState::Running && runs(s))
-        {
-            return Err("session_changed".into());
-        }
-        let agents = crate::own_agents::list(registry, None).map_err(|e| e.to_string())?;
-        let agent = agents.iter().find(|a| a.session.id == item.session_id);
-        let agent = agent.ok_or("no_agent")?;
-        let from = format!("@{} (a teammate, through Weavr)", item.from);
-        let (this, request) = (Arc::clone(self), id.to_owned());
-        let progress = move |stage| {
-            this.stages().insert(request.clone(), Step::At(stage));
-        };
-        crate::own_agents::ask(agent, &item.question, &from, ANSWER_TIMEOUT, progress)
-            .map_err(|e| e.reason())
     }
 
     pub fn decline(&self, id: &str, discard: bool) -> Response {
@@ -1013,11 +934,9 @@ impl Conversations {
             (Some(s), Some(g)) if g.reaches(&s.id, &workspace_key(&s.workspace)) => None,
             _ => Some("unverified"),
         };
-        let opens = |g: crate::grants::Held| {
-            let plan = weavr_policy::gate_plan(weavr_policy::Capability::Ask, g.approval_mode);
-            plan.intake == weavr_policy::Gate::Auto
-        };
-        let opens = reason.is_none() && held.is_some_and(opens);
+        let mode = held.map(|g| g.approval_mode).unwrap_or_default();
+        let plan = weavr_policy::gate_plan(weavr_policy::Capability::Ask, mode);
+        let opens = reason.is_none() && plan.intake == weavr_policy::Gate::Auto;
         let item = Incoming {
             request_id: request.into(),
             conversation_id: e.conversation_id.clone(),
@@ -1039,6 +958,7 @@ impl Conversations {
             updated_ms: now_ms(),
             expires_ms: now_ms() + REQUEST_TTL_MS,
             automatic: false,
+            approve_answer: plan.release != weavr_policy::Gate::Auto,
             live: false,
             failure_untold: false,
         };
@@ -1262,6 +1182,7 @@ mod tests {
             updated_ms: now_ms(),
             expires_ms: now_ms() + 3_600_000,
             automatic: false,
+            approve_answer: false,
             live: false,
             failure_untold: false,
         }

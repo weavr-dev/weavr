@@ -428,43 +428,43 @@ fn the_preview_says_what_will_and_will_not_be_possible() {
 
 #[test]
 fn gates_follow_the_capability() {
-    // Ask: the owner accepts the question and approves the answer.
-    assert_eq!(
-        gate_plan(Capability::Ask, ApprovalMode::Manual),
-        GatePlan {
-            intake: Gate::Human,
-            release: Gate::Human
+    use ApprovalMode::{Auto, AutoIntake, AutoRelease, Manual};
+    // `policy-3`: each gate is the owner's or open; for `ask` only.
+    let modes = [
+        (Manual, Gate::Human, Gate::Human),
+        (AutoRelease, Gate::Human, Gate::Auto),
+        (AutoIntake, Gate::Auto, Gate::Human),
+        (Auto, Gate::Auto, Gate::Auto),
+    ];
+    assert_eq!(allowed_modes(Capability::Ask), modes.map(|m| m.0));
+    for (mode, intake, release) in modes {
+        let plan = |c| gate_plan(c, mode);
+        assert_eq!(plan(Capability::Ask), GatePlan { intake, release });
+        let (none, human) = (Gate::None, Gate::Human);
+        for c in [Capability::Discover, Capability::Status] {
+            assert_eq!((plan(c).intake, plan(c).release), (none, none), "{c:?}");
         }
-    );
-    assert_eq!(
-        gate_plan(Capability::Discover, ApprovalMode::Manual),
-        GatePlan {
-            intake: Gate::None,
-            release: Gate::None
-        }
-    );
-    // P-4: accepting by itself opens the way in only; what leaves still needs the owner.
-    assert_eq!(
-        gate_plan(Capability::Ask, ApprovalMode::AutoAccept),
-        GatePlan {
-            intake: Gate::Auto,
-            release: Gate::Human
-        }
-    );
-    assert_eq!(
-        allowed_modes(Capability::Ask),
-        &[ApprovalMode::Manual, ApprovalMode::AutoAccept]
-    );
-    // A mode the capability does not allow falls back to asking.
-    for c in [Capability::Task, Capability::View, Capability::Control] {
-        for mode in [ApprovalMode::AutoAccept, ApprovalMode::Auto] {
-            assert_eq!(gate_plan(c, mode).intake, Gate::Human, "{c:?} {mode:?}");
+        assert_eq!(plan(Capability::Task).intake, human, "{mode:?}");
+        assert_eq!(plan(Capability::Task).release, human, "{mode:?}");
+        for c in [Capability::View, Capability::Control] {
+            assert_eq!(plan(c).intake, human, "{c:?} {mode:?}");
         }
     }
-    assert_eq!(
-        gate_plan(Capability::Ask, ApprovalMode::Auto).release,
-        Gate::Human
-    );
+}
+
+/// An unknown name asks most. The `auto-accept` of earlier grants is one: it promised a
+/// read-only run, so it never becomes a question to the open agent.
+#[test]
+fn an_unknown_mode_asks_at_both_gates() {
+    for name in ["auto-accept", "always", ""] {
+        assert_eq!(ApprovalMode::parse(name), ApprovalMode::Manual, "{name}");
+        let kept: ApprovalMode = serde_json::from_value(name.into()).unwrap();
+        assert_eq!(kept, ApprovalMode::Manual, "{name}");
+    }
+    for mode in allowed_modes(Capability::Ask) {
+        assert_eq!(ApprovalMode::parse(mode.as_str()), *mode);
+        assert_eq!(serde_json::to_value(mode).unwrap(), mode.as_str());
+    }
 }
 
 #[test]
