@@ -35,7 +35,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 8: `go_on` in [`Request::OpenWorkspace`]; [`Request::GoingOn`]; the starter and the home of a
 /// session in a [`SessionView`]; `app_available` in an [`UpdateView`].
-pub const CONTRACT: u32 = 8;
+///
+/// 9: [`Request::Talk`], [`Request::TalkSend`], [`Request::TalkRead`].
+pub const CONTRACT: u32 = 9;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +264,24 @@ pub enum Request {
     InboxDiscard {
         request_id: String,
     },
+    /// What people of the account's teams wrote (`conversation-4`); [`Response::Talk`].
+    Talk {
+        /// The revision the surface has: while it is still that one, `messages` stay out.
+        #[serde(default)]
+        known: Option<u64>,
+    },
+    /// Writes to a teammate, or to the whole team. A person's; [`Response::Saved`].
+    TalkSend {
+        team: String,
+        /// An account id; `None`: everybody.
+        #[serde(default)]
+        to: Option<String>,
+        text: String,
+    },
+    /// A person has read what is in this room. A person's.
+    TalkRead {
+        room: String,
+    },
     /// Who may reach this computer from a browser (`remote-1`), and who does now. A new code
     /// and turning remote access on are a person's (OQ-19), the rest is not.
     RemoteStatus {},
@@ -424,6 +444,56 @@ pub enum Request {
     /// `unsupported_request` and goes on.
     #[serde(other)]
     Unsupported,
+}
+
+/// What people of a team wrote to each other.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkList {
+    pub revision: u64,
+    /// The relay carries messages. `None`: not known while there is no link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<bool>,
+    /// The oldest first; `None`: as at the revision the surface has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<TalkView>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkView {
+    pub id: String,
+    pub team: String,
+    /// The team's id for the room of everybody, or the account id of the other person.
+    pub room: String,
+    /// Who wrote it, as the relay knows them.
+    pub login: String,
+    /// The person of this computer wrote it, here or on another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
+    /// As it was written; a surface shows no control characters of it.
+    pub text: String,
+    pub at_ms: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+    #[serde(default)]
+    pub state: TalkState,
+    /// Accounts of which no computer was on yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<String>,
+}
+
+/// How far a message of one's own came.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "is", content = "why")]
+pub enum TalkState {
+    /// It is where it can be now.
+    #[default]
+    Sent,
+    /// It has not left this computer.
+    Sending,
+    /// Those it still waits for did not come in time.
+    GivenUp,
+    /// The relay took it from nobody, with its code.
+    Refused(String),
 }
 
 /// Who puts a question, as the asked agent is told.
@@ -608,6 +678,7 @@ pub enum Response {
     Error {
         code: String,
     },
+    Talk(Box<TalkList>),
     /// A relay answer passed on as it came.
     Json {
         value: serde_json::Value,

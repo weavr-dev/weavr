@@ -169,6 +169,7 @@ struct DaemonHandler {
     /// The relay link; only active while this computer is logged in (WR-ARC-03).
     link: Arc<crate::link::Link>,
     conversations: Arc<crate::conversation::Conversations>,
+    talk: crate::talk::Talk,
     paths: StatePaths,
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
@@ -207,6 +208,8 @@ impl DaemonHandler {
         // parent exits (OQ-19). A session that cannot be marked does not run:
         // unmarked, it could pass the gates (fails closed).
         let registry = registry.marking(crate::platform::mark_session_process);
+        let carry = Arc::clone(link);
+        let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |e| carry.send(e)));
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -220,6 +223,7 @@ impl DaemonHandler {
             shutdown,
             link: Arc::clone(link),
             conversations,
+            talk,
             paths: paths.clone(),
             me: me.clone(),
             telling: Mutex::default(),
@@ -957,6 +961,8 @@ impl DaemonHandler {
                 self.conversations.release(&request_id, text)
             }
             Request::RemoteSet { on } => self.remote_set(on),
+            Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
+            Request::TalkRead { room } => self.talk.read(&room),
             Request::RemotePair => self.remote_pair(),
             Request::Describe {
                 target,
@@ -1006,7 +1012,8 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::Questions
         | Request::OpenQuestions
         | Request::Inbox
-        | Request::InboxShow { .. } => Some(Answers::Yes),
+        | Request::InboxShow { .. }
+        | Request::Talk { .. } => Some(Answers::Yes),
         _ => None,
     }
 }
@@ -1182,6 +1189,7 @@ impl Handler for DaemonHandler {
             },
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
+            Request::Talk { known } => self.talk.list(known),
             Request::Inbox => self.conversations.list_inbox(),
             Request::InboxShow { request_id } => self.conversations.show_incoming(&request_id),
             Request::Hello { .. } => refusal("already_connected"),

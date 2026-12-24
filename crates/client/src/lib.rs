@@ -72,8 +72,8 @@ pub use grants::{Held, grants_file, held_grants, question_ends};
 pub use messages::{
     AgentAnswer, AgentView, Asker, CONTRACT, DaemonFile, FeatureView, GoingOnView, LinkState,
     OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
-    RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat, UpdateView, WentOn,
-    WorkspaceView,
+    RemoteCut, RemoteStatus, Request, Response, SessionView, ShareWhat, TalkList, TalkState,
+    TalkView, UpdateView, WentOn, WorkspaceView,
 };
 pub use paths::StatePaths;
 pub use search::{find, installed, search_path};

@@ -31,7 +31,15 @@ pub enum Kind {
     RemoteOpen,
     /// The device's answer when it will not join that stream.
     RemoteRefuse,
+    /// What a person writes to their team, or to one of it (`conversation-4`). Only between
+    /// sides that named [`TALK`].
+    Talk,
+    /// A teammate's device has just linked, and can take what waits for them.
+    Present,
 }
+
+/// The name of the feature with [`Kind::Talk`] and [`Kind::Present`], in `hello` and `welcome`.
+pub const TALK: &str = "talk";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelope {
@@ -94,12 +102,43 @@ pub struct WelcomeBody {
     pub server_time: String,
     pub account_id: String,
     pub device_id: String,
+    /// What else the relay can do; one from before it says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptBody {
     pub message_id: String,
     pub state: String,
+    /// Of a [`Kind::Talk`]: the accounts of which a device took it, and the teammates of whom
+    /// none is linked. Whoever is in neither is no reader any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reached: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+}
+
+/// The longest text of a [`TalkBody`], in bytes.
+pub const LONGEST_TALK: usize = 8 * 1024;
+
+/// What a person wrote. Its id is the envelope's `message_id`, also when it is sent again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkBody {
+    pub text: String,
+    /// It stands in the room of the whole team, also when it is sent again to some of them.
+    pub to_all: bool,
+    /// The accounts it goes to; with `to_all`, none means everybody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    /// Written by the relay, never taken from the sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<From>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentBody {
+    pub account: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,7 +275,7 @@ mod tests {
 
     #[test]
     fn version_1_contract_examples_parse_and_round_trip() {
-        for name in ["hello", "welcome", "error", "receipt"] {
+        for name in ["hello", "welcome", "error", "receipt", "talk", "present"] {
             let text = contract(name);
             let envelope = parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             let again: serde_json::Value = serde_json::to_value(&envelope).unwrap();
@@ -249,6 +288,12 @@ mod tests {
         let error: ErrorBody =
             serde_json::from_value(parse(&contract("error")).unwrap().body).unwrap();
         assert_eq!(error.code, ErrorCode::TargetOffline);
+        let talk: TalkBody =
+            serde_json::from_value(parse(&contract("talk")).unwrap().body).unwrap();
+        assert!(talk.to_all && talk.to.is_empty());
+        let present: PresentBody =
+            serde_json::from_value(parse(&contract("present")).unwrap().body).unwrap();
+        assert!(is_id(&present.account, "acc_"));
     }
 
     #[test]

@@ -18,6 +18,7 @@ mod platform;
 mod relay;
 pub mod remote_access;
 pub mod sizes;
+mod talk;
 mod teams;
 mod updates;
 
