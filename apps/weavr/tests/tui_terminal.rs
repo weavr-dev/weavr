@@ -1652,5 +1652,10 @@ fn esc_reaches_the_program_in_a_real_terminal() {
     sees(&view, "got-UpArrow-0");
     view.write_input(b"\x1b").unwrap();
     sees(&view, "got-Escape-0");
+    // Alt with a key begins with the same byte; agents take Alt+Enter for a new line.
+    view.write_input(b"\x1bw").unwrap();
+    sees(&view, "got-W-Alt");
+    view.write_input(b"\x1b\r").unwrap();
+    sees(&view, "got-Enter-Alt");
     leave(&view);
 }
