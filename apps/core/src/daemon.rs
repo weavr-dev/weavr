@@ -411,16 +411,22 @@ impl DaemonHandler {
         tasks.retain(|pid, _| seen.iter().any(|a| a.pid == *pid));
         let home = weavr_client::user_home().unwrap_or_default();
         let stages = seen.into_iter().map(|a| {
-            // The record is read only while there is something in it to name.
+            // A record is read once there was something in it to name; from then on also to
+            // learn that this ended.
             let children = a.background.map(|shown| {
-                if shown.children.is_empty() {
-                    return shown.children;
-                }
-                let record = tasks.entry(a.pid);
-                let Some(record) = record.or_insert_with(|| weavr_adapter::tasks(&a.agent)) else {
+                let record = match shown.children.is_empty() {
+                    true => tasks.get_mut(&a.pid),
+                    false => Some(
+                        tasks
+                            .entry(a.pid)
+                            .or_insert_with(|| weavr_adapter::tasks(&a.agent)),
+                    ),
+                };
+                let Some(record) = record.and_then(Option::as_mut) else {
                     return shown.children;
                 };
-                shown.named_from(record.read(&home, a.pid, weavr_types::iso8601_utc))
+                let named = record.read(&home, a.pid, &shown.children, weavr_types::iso8601_utc);
+                shown.named_from(named)
             });
             StageView {
                 session_id: a.session.id,
@@ -1061,6 +1067,12 @@ impl Handler for DaemonHandler {
                 Ok(stages) => Response::Stages { stages },
                 Err(refused) => refused,
             },
+            Request::Work { id } => {
+                let tasks = self.tasks.lock();
+                let tasks = tasks.unwrap_or_else(std::sync::PoisonError::into_inner);
+                let work = tasks.values().flatten().find_map(|t| t.look(&id));
+                work.map_or(Response::NotFound, |work| Response::Work { work })
+            }
             Request::AgentStages => match self.stages() {
                 Ok(stages) => Response::Json {
                     value: serde_json::json!(stages),

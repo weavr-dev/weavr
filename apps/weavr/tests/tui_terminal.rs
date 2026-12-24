@@ -1279,6 +1279,54 @@ fn the_list_of_agents_leads_to_one_in_another_workspace() {
     view.write_input(b"\x02d").unwrap();
 }
 
+/// `adapter-11` AC-1, AC-3: from the click to the tool's own record, and again while it grows.
+#[test]
+fn a_click_on_background_work_shows_its_command_and_its_output() {
+    let home = TestHome::new();
+    let work = home.path().join("proje");
+    std::fs::create_dir_all(&work).unwrap();
+    let own = home
+        .path()
+        .join(".gemini/antigravity-cli/brain/c-1/.system_generated");
+    for folder in ["logs", "tasks"] {
+        std::fs::create_dir_all(own.join(folder)).unwrap();
+    }
+    let began = serde_json::json!({"type": "GENERIC", "content": "Tool is running as a background \
+        task with task id: c-1/task-2\nTask Description: ping -n 45 localhost; echo SONU-DA-VAR\n\
+        Task logs are available at: file:///x/task-2.log"});
+    std::fs::write(own.join("logs/transcript_full.jsonl"), format!("{began}\n")).unwrap();
+    let output = own.join("tasks/task-2.log");
+    std::fs::write(&output, "ilk satir\n").unwrap();
+    let agent = home.path().join("agy.exe");
+    std::fs::copy(fake_agent(), &agent).unwrap();
+    let screen = "TAMAM|────────|>|────────|~~●~[18:11:34]~ping~-n~45~localhost~running|\
+        ────────|?~for~shortcuts~~~auto~·~Gemini";
+    let program = agent.display().to_string();
+    let start = ["session", "start", "--name", "api", "--"];
+    let start = [&start[..], &[&program, "--fake-stages", screen]].concat();
+    let mut start = home.command(&start);
+    start.env("WEAVR_USER_HOME", home.path()).current_dir(&work);
+    let out = start.output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let view = open_in_terminal(&home, &work);
+    sees(&view, "$ ping -n 45");
+    click_text(&view, "$ ping -n 45");
+    sees(&view, "SONU-DA-VAR");
+    sees(&view, "ilk satir");
+    std::fs::write(&output, "ilk satir\nikinci satir\n").unwrap();
+    sees(&view, "ikinci satir");
+    view.write_input(b"\r").unwrap();
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            !view.screen_text().contains("ikinci satir")
+        }),
+        "{}",
+        view.screen_text()
+    );
+    sees(&view, "TAMAM");
+    leave(&view);
+}
+
 /// Started on the command line and over before the interface was opened: it has a tab like one
 /// that ended while the interface was there, until that is closed.
 #[test]

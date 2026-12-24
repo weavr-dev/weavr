@@ -86,6 +86,10 @@ pub enum Effect {
     AnswerRead {
         id: String,
     },
+    /// Ask what this background work did so far.
+    LookAt {
+        id: String,
+    },
     Input {
         session: SessionId,
         bytes: Vec<u8>,
@@ -343,6 +347,8 @@ pub struct App {
     pub questions: Questions,
     /// Questions to teammates' agents, and what came of them.
     pub asking: Asking,
+    /// The background work in the open window.
+    pub(super) looked: Option<super::work::Looked>,
     pub shares: Shares,
     /// The person's own browsers (`remote-1`).
     pub browsers: Browsers,
@@ -481,6 +487,7 @@ impl App {
             notice: None,
             questions: Questions::default(),
             asking: Asking::default(),
+            looked: None,
             shares: Shares::default(),
             browsers: Browsers::default(),
             share: None,

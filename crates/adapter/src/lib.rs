@@ -13,6 +13,7 @@ mod record;
 mod start;
 mod template;
 mod tools;
+mod work;
 
 pub use ask::{Answer, AskError, Question, ask, command_for, parse_output, version_was_tried};
 pub use background::Background;
@@ -30,5 +31,5 @@ pub use tools::claude::{
 };
 pub use tools::{Conversations, Tasks, conversations, tasks};
 pub use weavr_types::{
-    ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, claude_dir,
+    ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, Work, claude_dir,
 };

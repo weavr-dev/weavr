@@ -24,8 +24,9 @@ impl Background {
     /// The same work as the agent's own record has it, with names. The screen has the last word
     /// on how much there is: a record that disagrees names nothing.
     pub fn named_from(self, record: Vec<Child>) -> Vec<Child> {
-        let agrees = record.len() == self.children.len()
-            || (!self.exact && record.len() > self.children.len());
+        let cut = !self.exact && !self.children.is_empty();
+        let agrees =
+            record.len() == self.children.len() || (cut && record.len() > self.children.len());
         if agrees { record } else { self.children }
     }
 }
@@ -112,10 +113,7 @@ impl BackgroundRows {
         for row in below {
             if let Some(known) = self.rows.iter().find(|k| row.starts_with(&k.starts)) {
                 let name = read_row(&known.name, row).flatten();
-                children.push(Child {
-                    kind: known.kind,
-                    name,
-                });
+                children.push(Child::new(known.kind, name));
             }
         }
         for &(kind, number) in &counted {
@@ -128,10 +126,7 @@ impl BackgroundRows {
                 .collect();
             let known = names.len() == missing;
             let mut names = names.into_iter().filter(|_| known);
-            children.extend((0..missing).map(|_| Child {
-                kind,
-                name: names.next(),
-            }));
+            children.extend((0..missing).map(|_| Child::new(kind, names.next())));
         }
         Some(Background {
             children,
@@ -183,14 +178,11 @@ mod tests {
     }
 
     fn some(kind: Kind, name: &str) -> Child {
-        Child {
-            kind,
-            name: Some(name.into()),
-        }
+        Child::new(kind, Some(name.into()))
     }
 
     fn unnamed(kind: Kind) -> Child {
-        Child { kind, name: None }
+        Child::new(kind, None)
     }
 
     // The screens below were taken from the tools themselves (Claude Code 2.1.355,
@@ -372,5 +364,7 @@ mod tests {
         let listed = "⏵⏵ auto mode on\n● main\n◯ general-purpose  Agent one   15s";
         assert_eq!(shown(listed).named_from(two.clone()), two);
         assert_eq!(shown("⏵⏵ auto mode on").named_from(vec![]), []);
+        // Nothing runs any more, whatever a record has not heard of yet.
+        assert_eq!(shown("⏵⏵ auto mode on").named_from(one), []);
     }
 }

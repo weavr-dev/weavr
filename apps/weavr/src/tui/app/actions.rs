@@ -93,6 +93,11 @@ impl App {
             }
             Action::Do(command) => self.command(command, area, effects),
             Action::GoTo(id) => self.go_to(&id, effects),
+            Action::LookAt(id, child) => {
+                if !self.look_at(&id, &child, effects) {
+                    self.go_to(&id, effects);
+                }
+            }
             Action::GoToTab(index) => {
                 if index < self.layout.tabs.len() && index != self.layout.active_tab {
                     self.layout.active_tab = index;

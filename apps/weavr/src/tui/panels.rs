@@ -281,6 +281,7 @@ impl App {
                     ..Panel::default()
                 };
             }
+            Page::Work => return self.work_window(),
             Page::Connected => return self.connected_panel(),
             Page::Browsers => (
                 "tui.page.browsers",

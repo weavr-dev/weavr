@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::ask::{Answer, AskError, Question};
 use crate::record::Event;
 use crate::start::{NewAgent, NoStart};
-use crate::{Child, Feature, Provider, Stage, Support};
+use crate::{Child, Feature, Provider, Stage, Support, Work};
 
 /// The run of a question, once the tool has said how: in which conversation and with which
 /// arguments.
@@ -139,8 +139,19 @@ pub trait Conversations: Sync {
 
 /// The background work of one process, followed as its record grows.
 pub trait Tasks: Send {
-    /// What runs now, oldest first. `utc` writes milliseconds since 1970 as ISO 8601.
-    fn read(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Vec<Child>;
+    /// What runs now, oldest first; `shown` is what the screen says of it. `utc` writes
+    /// milliseconds since 1970 as ISO 8601.
+    fn read(
+        &mut self,
+        home: &Path,
+        pid: u32,
+        shown: &[Child],
+        utc: fn(i64) -> String,
+    ) -> Vec<Child>;
+
+    /// What the work with this [`Child::id`] did so far (`adapter-11`), also when it has ended
+    /// lately.
+    fn look(&self, id: &str) -> Option<Work>;
 }
 
 pub(crate) fn of(provider: Provider) -> &'static dyn Tool {

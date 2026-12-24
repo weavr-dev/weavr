@@ -107,10 +107,7 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
     let templates = Templates::load(None);
     let claude = templates.by_id("claude-code").unwrap();
     let started = |name: &str| claude.background(&screen("claude-code", name)).unwrap();
-    let named = |kind, name: Option<&str>| Child {
-        kind,
-        name: name.map(str::to_owned),
-    };
+    let named = |kind, name: Option<&str>| Child::new(kind, name.map(str::to_owned));
     assert_eq!(started("finished").children, []);
     assert_eq!(
         started("subagent-works").children,

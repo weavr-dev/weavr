@@ -1,11 +1,13 @@
 //! Antigravity: `agy`. It cannot copy a conversation, so the owner's is left alone and a
 //! question starts a new one (§3.6).
 
+mod tasks;
+
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Keeps, NoAnswer, Said, Tool, last_with, owned, text_of};
+use super::{Keeps, NoAnswer, Said, Tasks, Tool, last_with, owned, text_of};
 use crate::ask::Question;
 use crate::record::{Event, inside, string};
 use crate::start::{NewAgent, NoStart};
@@ -62,12 +64,20 @@ impl Tool for Antigravity {
     fn keeps(&self) -> Option<Keeps> {
         Some(Keeps::Lines { files, read: event })
     }
+
+    fn tasks(&self) -> Option<Box<dyn Tasks>> {
+        Some(Box::new(tasks::AntigravityTasks::default()))
+    }
+}
+
+/// The folders of its conversations.
+fn conversations(home: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    inside(&home.join(".gemini").join("antigravity-cli").join("brain"))
 }
 
 fn files(home: &Path) -> Vec<PathBuf> {
-    let brain = home.join(".gemini").join("antigravity-cli").join("brain");
     let logs = |folder: PathBuf| folder.join(".system_generated").join("logs");
-    let folders = inside(&brain).map(logs);
+    let folders = conversations(home).map(logs);
     folders.map(|f| f.join("transcript_full.jsonl")).collect()
 }
 

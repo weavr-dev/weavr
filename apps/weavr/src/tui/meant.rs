@@ -151,6 +151,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::AskTerminate(_)
         | Action::GoTo(_)
         | Action::GoToTab(_)
+        | Action::LookAt(..)
         | Action::ToggleF1
         | Action::ShowUpdates
         | Action::MouseHelp

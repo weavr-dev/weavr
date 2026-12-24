@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::record::{TAIL_BYTES, read_from};
 use crate::template::plain_name;
 use crate::tools::Tasks;
-use crate::{Child, Kind};
+use crate::{Child, Kind, Work, work};
 
 /// What the Claude Code process `pid` says of itself, and the conversation it has open now: also
 /// after its owner cleared the one it began with.
@@ -67,17 +67,91 @@ pub struct ClaudeTasks {
     record: Option<PathBuf>,
     /// How far the record has been read.
     at: u64,
-    /// Tool calls without a result yet: the tool and what the call was for.
-    calls: HashMap<String, (String, Option<String>)>,
-    /// What runs, by the task's id.
-    open: Vec<(String, Child)>,
+    /// Tool calls without a result yet.
+    calls: HashMap<String, Call>,
+    /// What runs.
+    open: Vec<Task>,
+    /// What ended last.
+    ended: Vec<Task>,
 }
 
+#[derive(Debug)]
+struct Call {
+    tool: String,
+    /// What it was for, in a few words.
+    name: Option<String>,
+    /// The whole command or task.
+    about: Option<String>,
+}
+
+#[derive(Debug)]
+struct Task {
+    id: String,
+    kind: Kind,
+    name: Option<String>,
+    about: Option<String>,
+    /// Where its output is, or the conversation of a subagent.
+    kept: Option<PathBuf>,
+}
+
+/// How many that ended can still be looked into.
+const ENDED: usize = 20;
+
 impl Tasks for ClaudeTasks {
-    fn read(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Vec<Child> {
+    fn read(
+        &mut self,
+        home: &Path,
+        pid: u32,
+        _shown: &[Child],
+        utc: fn(i64) -> String,
+    ) -> Vec<Child> {
         self.follow(home, pid, utc);
-        self.open.iter().map(|(_, child)| child.clone()).collect()
+        let child = |task: &Task| Child {
+            id: Some(task.id.clone()),
+            ..Child::new(task.kind, task.name.clone())
+        };
+        self.open.iter().map(child).collect()
     }
+
+    fn look(&self, id: &str) -> Option<Work> {
+        let of = |tasks: &'_ [Task]| tasks.iter().position(|t| t.id == id);
+        let running = of(&self.open);
+        let task = running.map(|i| &self.open[i]);
+        let task = task.or_else(|| of(&self.ended).map(|i| &self.ended[i]))?;
+        let rows = task.kept.as_deref().map(|file| match task.kind {
+            Kind::Subagent => work::steps(file, step),
+            _ => work::output(file),
+        });
+        Some(Work {
+            kind: task.kind,
+            name: task.name.clone(),
+            about: task.about.clone(),
+            rows: rows.unwrap_or_default(),
+            running: running.is_some(),
+        })
+    }
+}
+
+/// A line of a subagent's conversation as rows.
+fn step(line: &Value) -> Vec<String> {
+    let blocks = line["message"]["content"].as_array().into_iter().flatten();
+    let row = |block: &Value| match block["type"].as_str() {
+        Some("text") if line["type"] == "assistant" => work::said(&text_in(block)),
+        Some("tool_use") => work::used(block["name"].as_str().unwrap_or("?"), &block["input"]),
+        Some("tool_result") => match &block["content"] {
+            Value::Array(parts) => {
+                let parts: Vec<String> = parts.iter().map(text_in).collect();
+                work::came_back(&parts.join("\n"))
+            }
+            text => work::came_back(text.as_str().unwrap_or_default()),
+        },
+        _ => Vec::new(),
+    };
+    blocks.flat_map(row).collect()
+}
+
+fn text_in(block: &Value) -> String {
+    block["text"].as_str().unwrap_or_default().to_owned()
 }
 
 impl ClaudeTasks {
@@ -123,17 +197,24 @@ impl ClaudeTasks {
             Some("assistant") => {
                 for call in blocks.filter(|b| b["type"] == "tool_use") {
                     let input = &call["input"];
-                    let about = input["description"].as_str().or(input["command"].as_str());
+                    let command = input["command"].as_str();
                     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-                    let call_of = (text(&call["name"]), about.and_then(plain_name));
+                    let call_of = Call {
+                        tool: text(&call["name"]),
+                        name: input["description"]
+                            .as_str()
+                            .or(command)
+                            .and_then(plain_name),
+                        about: command.or(input["prompt"].as_str()).and_then(work::about),
+                    };
                     self.calls.insert(text(&call["id"]), call_of);
                 }
             }
             Some("user") => {
                 let ids = blocks.filter_map(|b| b["tool_use_id"].as_str());
                 let calls: Vec<_> = ids.filter_map(|id| self.calls.remove(id)).collect();
-                if let Some((tool, name)) = calls.into_iter().next() {
-                    self.returned(&tool, name, line, started);
+                if let Some(call) = calls.into_iter().next() {
+                    self.returned(call, line, started);
                 }
             }
             Some("queue-operation") => {
@@ -144,7 +225,7 @@ impl ClaudeTasks {
                     && let Some((_, rest)) = notice.split_once("<task-id>")
                     && let Some((id, _)) = rest.split_once("</task-id>")
                 {
-                    self.open.retain(|(open, _)| open != id);
+                    self.end(id);
                 }
             }
             _ => {}
@@ -152,13 +233,10 @@ impl ClaudeTasks {
     }
 
     /// A tool call came back: either what it started runs on, or it stopped something.
-    fn returned(&mut self, tool: &str, name: Option<String>, line: &Value, started: &str) {
+    fn returned(&mut self, call: Call, line: &Value, started: &str) {
         let result = &line["toolUseResult"];
-        let (kind, id) = match tool {
-            "TaskStop" => {
-                let id = result["task_id"].as_str();
-                return self.open.retain(|(open, _)| Some(open.as_str()) != id);
-            }
+        let (kind, id) = match &*call.tool {
+            "TaskStop" => return self.end(result["task_id"].as_str().unwrap_or_default()),
             "Monitor" => (Kind::Monitor, &result["taskId"]),
             _ if result["isAsync"] == true => (Kind::Subagent, &result["agentId"]),
             _ => (Kind::Shell, &result["backgroundTaskId"]),
@@ -167,9 +245,47 @@ impl ClaudeTasks {
         let since = started.get(..19).unwrap_or(started);
         let now = line["timestamp"].as_str().is_some_and(|at| at >= since);
         if let Some(id) = id.as_str().filter(|_| now) {
-            self.open.push((id.to_owned(), Child { kind, name }));
+            let kept = match kind {
+                Kind::Subagent => self.conversation_of(id),
+                _ => output_of(id, &result["backgroundOutputPath"]),
+            };
+            self.open.push(Task {
+                id: id.to_owned(),
+                kind,
+                name: call.name,
+                about: call.about,
+                kept,
+            });
         }
     }
+
+    fn end(&mut self, id: &str) {
+        if let Some(at) = self.open.iter().position(|t| t.id == id) {
+            let task = self.open.remove(at);
+            if self.ended.len() == ENDED {
+                self.ended.remove(0);
+            }
+            self.ended.push(task);
+        }
+    }
+
+    /// Subagents have theirs in a folder beside the record they were started in.
+    fn conversation_of(&self, id: &str) -> Option<PathBuf> {
+        let folder = self.record.as_ref()?.with_extension("").join("subagents");
+        is_plain(id).then(|| folder.join(format!("agent-{id}.jsonl")))
+    }
+}
+
+/// The file the record names for the output of the task `id`, and no other kind of file.
+fn output_of(id: &str, path: &Value) -> Option<PathBuf> {
+    let path = PathBuf::from(path.as_str()?);
+    let own = path.file_name()?.to_str()? == format!("{id}.output");
+    (own && is_plain(id) && path.is_absolute()).then_some(path)
+}
+
+fn is_plain(id: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty() && id.chars().all(plain)
 }
 
 #[cfg(test)]
@@ -229,7 +345,7 @@ mod tests {
                 assert_eq!(ms, STARTED);
                 "2026-12-22T15:00:00Z".to_owned()
             };
-            let open = self.tasks.read(self.home.path(), 42, utc);
+            let open = self.tasks.read(self.home.path(), 42, &[], utc);
             open.into_iter()
                 .map(|c| format!("{:?} {}", c.kind, c.name.unwrap()))
                 .collect()
@@ -323,6 +439,93 @@ mod tests {
         assert_eq!(claude.names(), ["Monitor Log"]);
     }
 
+    /// `adapter-11` AC-1.
+    #[test]
+    fn a_shell_can_be_looked_into_while_it_runs_and_after() {
+        let mut claude = Claude::new();
+        let output = claude.home.path().join("b1.output");
+        std::fs::write(&output, "starting\n").unwrap();
+        let input = json!({"command": "npm run build\nnpm test", "description": "Derleme"});
+        let started = json!({"backgroundTaskId": "b1", "backgroundOutputPath": &output});
+        claude.writes(
+            "s-1",
+            &[call("u1", "Bash", input), result("u1", NOW, started)],
+        );
+        assert_eq!(claude.names(), ["Shell Derleme"]);
+        let work = claude.tasks.look("b1").unwrap();
+        assert_eq!(work.about.as_deref(), Some("npm run build\nnpm test"));
+        assert_eq!(
+            (&*work.rows, work.running),
+            (&["starting".to_owned()][..], true)
+        );
+        std::fs::write(&output, "starting\nbuilt\n").unwrap();
+        claude.writes("s-1", &[notice("b1", "<status>completed</status>")]);
+        assert!(claude.names().is_empty());
+        let work = claude.tasks.look("b1").unwrap();
+        assert_eq!((work.rows.len(), work.running), (2, false));
+        assert_eq!(claude.tasks.look("b2"), None);
+    }
+
+    /// A record that names another file does not lead there.
+    #[test]
+    fn only_the_output_of_the_task_itself_is_read() {
+        let mut claude = Claude::new();
+        let other = claude.home.path().join("private.txt");
+        std::fs::write(&other, "private").unwrap();
+        for (task, path) in [
+            ("b1", other.clone()),
+            ("../b2", other),
+            ("b3", "b3.output".into()),
+        ] {
+            let input = json!({"command": "ls", "description": "x"});
+            let started = json!({"backgroundTaskId": task, "backgroundOutputPath": path});
+            claude.writes(
+                "s-1",
+                &[call(task, "Bash", input), result(task, NOW, started)],
+            );
+            claude.names();
+            assert_eq!(claude.tasks.look(task).unwrap().rows, [""; 0], "{task}");
+        }
+    }
+
+    /// `adapter-11` AC-2.
+    #[test]
+    fn a_subagent_shows_its_task_and_its_steps() {
+        let mut claude = Claude::new();
+        let input = json!({"description": "Kod oku", "prompt": "Read a.rs and sum it up."});
+        let started = json!({"isAsync": true, "agentId": "a1"});
+        claude.writes(
+            "s-1",
+            &[call("u1", "Agent", input), result("u1", NOW, started)],
+        );
+        assert_eq!(claude.names(), ["Subagent Kod oku"]);
+        assert_eq!(
+            claude.tasks.look("a1").unwrap().rows,
+            [""; 0],
+            "it did nothing yet"
+        );
+        let folder = claude.record("s-1").with_extension("").join("subagents");
+        std::fs::create_dir_all(&folder).unwrap();
+        let said = json!({"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "I read it."}]}});
+        let came = json!({"type": "user", "message": {"content": [{"type": "tool_result",
+            "tool_use_id": "u9", "content": [{"type": "text", "text": "fn main() {}"}]}]}});
+        let lines = [
+            json!({"type": "user", "message": {"content": "Read a.rs and sum it up."}}),
+            said,
+            call("u9", "Read", json!({"file_path": "src/a.rs"})),
+            came,
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(folder.join("agent-a1.jsonl"), text).unwrap();
+        let work = claude.tasks.look("a1").unwrap();
+        assert_eq!(work.about.as_deref(), Some("Read a.rs and sum it up."));
+        assert_eq!(
+            work.rows,
+            ["I read it.", "▸ Read: src/a.rs", "  fn main() {}"]
+        );
+    }
+
     /// Those of a conversation that was closed and opened again ended with the old process.
     #[test]
     fn work_from_before_the_process_started_is_not_running() {
@@ -362,7 +565,7 @@ mod tests {
         add(first);
         let half = {
             let utc = |_| String::from("2026-12-22T15:00:00Z");
-            claude.tasks.read(claude.home.path(), 42, utc)
+            claude.tasks.read(claude.home.path(), 42, &[], utc)
         };
         assert_eq!(half, []);
         let file = claude.record("s-1");

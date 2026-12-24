@@ -46,6 +46,7 @@ pub mod view;
 pub mod watch;
 mod watching;
 pub mod welcome;
+mod work;
 
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
@@ -458,6 +459,8 @@ enum Report {
     },
     Team(Result<Overview, String>),
     Agents(Vec<Sample>),
+    /// What a piece of background work did so far; `None` when the service does not know it.
+    Work(String, Option<weavr_types::Work>),
     /// The open questions, as the service lists them.
     Questions(Vec<QuestionView>),
     /// The questions this computer sent.
@@ -807,9 +810,16 @@ impl Service<'_> {
             Report::Agents(samples) => {
                 let news = app.agents_seen(samples, std::time::Instant::now());
                 app.refresh_share();
+                if let Some(id) = app.looked_at() {
+                    watching::look_at(self.paths.clone(), self.reports.clone(), id.to_owned());
+                }
                 if news && !app.settings.quiet {
                     ring();
                 }
+                return;
+            }
+            Report::Work(id, work) => {
+                app.work_came(&id, work);
                 return;
             }
             Report::Questions(list) => {
@@ -1521,6 +1531,9 @@ impl Service<'_> {
                     });
                 }
                 Effect::AnswerRead { id } => self.answer_read(id).await,
+                Effect::LookAt { id } => {
+                    watching::look_at(self.paths.clone(), self.reports.clone(), id);
+                }
                 Effect::TakeBack { id } => {
                     let request = Request::CancelRequest {
                         request_id: id.clone(),
