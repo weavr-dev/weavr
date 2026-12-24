@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-23 (v1.2) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-24 (v1.3) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -37,7 +37,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | --- | --- | --- | --- |
 | Capability | `capability` | A kind of thing the other side may do in a session: `discover`, `status`, `ask`, `task`, `view`, `control` | `policy` |
 | Grant | `grant` | Permission an owner gives to a specific person, for a specific session, with specific capabilities and an end time | `policy` |
-| Approval mode | `approval_mode` | Which gates of a capability need a person's approval: `manual`, `auto-accept`, `auto` | `policy` |
+| Approval mode | `approval_mode` | Which gates of a capability need a person's approval: `manual`, `auto-release`, `auto-intake`, `auto` (ADR-0018) | `policy` |
 | Intake gate | `intake_gate` | The point where an incoming request is accepted | `policy` (the rule), `conversation` (running it) |
 | Release gate | `release_gate` | The point where content about to leave the device is approved | `policy` (the rule), `conversation` (running it) |
 | Team policy | `team_policy` | The ceiling a team admin puts on the grants that can be given in the team | `policy` |

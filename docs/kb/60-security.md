@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-23 (v1.2) · Status: 🟡 Proposal; the only ✅ part is the principle of WR-SEC-03 · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2026-12-24 (v1.3) · Status: 🟡 Proposal; the only ✅ part is the principle of WR-SEC-03 · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -13,7 +13,7 @@ This file holds the security and authorization principles, the data classes and 
 | WR-SEC-03 | **A capability does not grow by itself.** One capability does not open another. An ask grant cannot make the agent do work; a task grant does not show the terminal. Capabilities given together are only the bundles defined in the catalogue, and they are shown one by one before saving | ✅ principle: not everything is possible in sharing; asking a question and giving work are separate permissions (2026-12-21, decided by: founder, ADR-0005) · 🟡 the rest |
 | WR-SEC-04 | **Checked twice, and at the last moment.** The server checks the grant before delivery; the target device checks it before execution and again right before sending. If the state of the grant cannot be confirmed, the request waits or is refused | 🟡 |
 | WR-SEC-05 | **Revoking works at once.** A pending request does not go on with a revoked or expired grant; an answer that was approved but not sent does not leave. A new grant does not send an old draft by itself. The user is told that delivered content cannot be taken back | 🟡 |
-| WR-SEC-06 | **Text from outside is data.** An incoming question or job description is not given to the terminal as keystrokes and does not trigger a tool by itself | 🟡 · ADR-0013 sets how an accepted question is written to the open agent, and the protections around it |
+| WR-SEC-06 | **Text from outside is data.** An incoming question or job description is not given to the terminal as keystrokes and does not trigger a tool by itself | 🟡 · ADR-0013 sets how a question is written to the open agent, and the protections around it. Whether its owner reads it first is their choice (ADR-0018) |
 | WR-SEC-07 | **Content is not recorded.** Logs, measurements and decision records contain no question, answer, terminal output, file path or credential; they contain the kind of operation, ids, time and reason code | 🟡 |
 | WR-SEC-08 | **All content that leaves passes a gate.** Content that goes from the device to another person passes the release gate; the approval mode says whether a person or a rule opens it. In a live stream (view, control) content cannot be approved piece by piece, so those capabilities depend on WR-SEC-13 and a constantly visible sign. Name and state information sent with discover and status does not count as content; there the grant itself is the approval | 🟡 · for the owner's own browser the sign follows ADR-0016 |
 | WR-SEC-09 | **A team role gives no access.** A team admin cannot give or widen a grant for someone else's session; they can only lower the ceiling of the grants the team can give | 🟡 |
@@ -44,7 +44,7 @@ Transport is protected with WSS. As long as the server handles plain messages it
 
 | # | Threat | Protection | Confirmed by |
 | --- | --- | --- | --- |
-| 1 | **Harmful request text.** A question or job description tries to trick the target agent with instructions | Text is presented as data (WR-SEC-06). For the ask capability the agent runs read-only, or as ADR-0013 describes. The answer passes the release gate (WR-SEC-08) | T08; the adapter's read-only experiment |
+| 1 | **Harmful request text.** A question or job description tries to trick the target agent with instructions | Text is presented as data (WR-SEC-06). For the ask capability the open agent answers as ADR-0013 describes, with the permissions it has there. Its owner reads the question first unless they chose otherwise, which the share window warns about (ADR-0018). The answer passes the release gate (WR-SEC-08) | T08; the adapter's read-only experiment |
 | 2 | **A grant grows silently.** Someone with an ask grant makes the agent work or sees the screen | Capabilities are separate (WR-SEC-03); one decision point (WR-ARC-02) | T08; permission matrix (WR-TEST-07) |
 | 3 | **A teammate's account is taken over.** The attacker sends requests as a legitimate member | Grants are narrow and time-limited (WR-SEC-02); manual approval; request limits (WR-SEC-14); device removal | T03, T04, T12 |
 | 4 | **A curious or compromised server.** It reads content, makes up requests or approvals | Content is not stored or recorded (WR-SEC-07); the live stream does not pass in the clear (WR-SEC-13). The target device's own check (WR-SEC-04) protects against the server only if the source of the grant is the device; that is an open decision (OQ-20). The risk of a forged approval is open too (OQ-13) | T11; OQ-07, OQ-13, OQ-20 |

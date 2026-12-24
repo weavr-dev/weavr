@@ -1,6 +1,6 @@
 # ADR-0013: An accepted question goes to the agent open in the session
 
-- **Status:** Accepted
+- **Status:** Accepted · point 3 superseded by: ADR-0018
 - **Date:** 2026-12-22
 - **Decided by:** Founder ("the question should go straight to the agent in the terminal it is meant for"; "once the question is accepted, you should not wait to send the answer"; both translated)
 - **Related:** WR-SEC-04, WR-SEC-05, WR-SEC-06, WR-SEC-08, WR-SEC-10, OQ-19
