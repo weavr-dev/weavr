@@ -38,14 +38,14 @@ function Write-Release($name, $sha256, $url, [switch]$WithoutCore) {
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $serve "releases\$name.json") -Encoding ascii
 }
 
-function Invoke-Installer($vars) {
+function Invoke-Installer($vars, $before) {
     # A fresh PowerShell, like a person's window, running the script the way "irm | iex" does.
     $set = ($vars.GetEnumerator() | ForEach-Object { "`$env:$($_.Key) = '$($_.Value)'" }) -join "; "
     # The installer reports failures on the error stream; here that is output, not a stop.
     $saved = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        $out = & powershell.exe -NoProfile -Command "$set; irm $script:base/install.ps1 | iex" 2>&1 | Out-String
+        $out = & powershell.exe -NoProfile -Command "$set; $before; irm $script:base/install.ps1 | iex" 2>&1 | Out-String
     } finally {
         $ErrorActionPreference = $saved
     }
@@ -136,6 +136,14 @@ try {
     Rename-Item $corePath "weavr-core.old-2.exe"
     $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.9" })
     Check "a program an earlier run left aside comes back" ((Test-Path $corePath) -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
+
+    # On a Turkish Windows, with a weavr of the person's own first on the PATH: the note names its
+    # path as it is, and the installation goes on to its end.
+    $own = Join-Path $root "users\own"
+    New-Item -ItemType Directory -Force $own | Out-Null
+    Copy-Item $exePath (Join-Path $own "weavr.exe")
+    $out = Invoke-Installer $common "function Get-Culture { [cultureinfo]'tr-TR' }; `$env:Path = '$own;' + `$env:Path"
+    Check "in Turkish, another weavr on the PATH is named and stops nothing" ($out.Replace("`r`n", "").Contains("$own\weavr.exe") -and $out -match "tamam\." -and $out -notmatch "Unescape") $out
 
     # PATH: a throwaway registry key stands in for HKCU\Environment. Variables in the PATH
     # stay unexpanded, its type stays, and the folder is added once.
