@@ -130,6 +130,38 @@ try {
     $left = @(Get-ChildItem $installDir -Filter "*.new-*").Count
     Check "a failed update leaves both programs and the earlier copies" ($whole -and $left -eq 0 -and (Test-Path (Join-Path $installDir "weavr-core.old-1.exe")) -and $out -notmatch "installed weavr|kuruldu") "left=$left $out"
 
+    # A computer that lets no new program start, as a virus scanner or a rule of a company does:
+    # what worked goes on, and the person reads who stopped it. The rule here is one of the folder.
+    $rule = "*S-1-1-0:(OI)(IO)(X)"
+    & icacls.exe $installDir /deny $rule /Q | Out-Null
+    try {
+        $out = Invoke-Installer $common
+        $whole = ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before
+        $left = @(Get-ChildItem $installDir -Filter "*.new-*").Count
+        Check "a program Windows does not let start replaces nothing" ($whole -and $left -eq 0 -and $out -notmatch "installed weavr|kuruldu") "left=$left $out"
+        Check "and it is said what stopped it and what helps" ($out -match "weavr-core\.exe" -and $out -match "antivirus|vir\S+s program" -and $out.Replace("`r`n", "").Contains($installDir) -and $out -notmatch "NativeCommandFailed|\{0\}|\\u0") $out
+        # What Windows wrote down about it is named instead of a guess.
+        $record = 'function Get-WinEvent($FilterHashtable, $ErrorAction) { if ($FilterHashtable.LogName -like ''*Defender*'') { $f = (Get-ChildItem ''DIR'' -Filter ''weavr-core.new-*.exe'').Name; [pscustomobject]@{ Id = 1121; Message = (''Path: C:\x\'' + $f) } } }'.Replace("DIR", $installDir)
+        $out = Invoke-Installer $common $record
+        Check "a rule of Defender is named" ($out -match "Microsoft Defender" -and $out -match "attack surface reduction|sald\S+r\S+ y\S+zeyi") $out
+        $out = Invoke-Installer $common $record.Replace("1121", "1116")
+        Check "a find of Defender is no invitation to allow it" ($out -match "Microsoft Defender" -and $out -match "do not allow it|izin verme") $out
+    } finally {
+        & icacls.exe $installDir /remove:d "*S-1-1-0" /Q | Out-Null
+    }
+    $fresh = Join-Path $root "fresh"
+    New-Item -ItemType Directory $fresh | Out-Null
+    & icacls.exe $fresh /deny $rule /Q | Out-Null
+    $freshKey = "Software\WeavrInstallTest-" + [Guid]::NewGuid().ToString("N")
+    [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($freshKey).Close()
+    try {
+        $out = Invoke-Installer @{ WEAVR_RELEASES_URL = "$base/releases"; WEAVR_INSTALL_DIR = $fresh; WEAVR_TEST_ENV_KEY = $freshKey }
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($freshKey); $path = $key.GetValue("Path"); $key.Close()
+        Check "on a new computer neither a program nor a PATH is left" (-not (Get-ChildItem $fresh) -and -not $path) "path=$path $out"
+    } finally {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($freshKey, $false)
+    }
+
     # The power went between the two renames of an earlier run: the next one, though it installs
     # nothing itself, gives the program its name back.
     Get-ChildItem $installDir -Filter "weavr-core.old-*.exe" | Remove-Item -Force -ErrorAction SilentlyContinue

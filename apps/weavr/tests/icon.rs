@@ -26,3 +26,32 @@ fn the_exe_carries_every_size_of_the_icon() {
         );
     }
 }
+
+/// Task managers, the file's properties and virus scanners read whose program it is.
+#[test]
+fn the_exe_says_whose_it_is_and_asks_for_no_more_rights() {
+    let exe = std::fs::read(env!("CARGO_BIN_EXE_weavr")).unwrap();
+    let level = br#"<requestedExecutionLevel level="asInvoker" uiAccess="false"/>"#;
+    assert!(contains(&exe, level), "no manifest");
+    let script = "$v = (Get-Item -LiteralPath $env:PROGRAM).VersionInfo; \
+                  $v.CompanyName, $v.ProductName, $v.FileDescription, $v.FileVersion, \
+                  $v.ProductVersion, $v.OriginalFilename";
+    let said = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("PROGRAM", env!("CARGO_BIN_EXE_weavr"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8(said.stdout).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            "Weavr",
+            "Weavr",
+            "Weavr command line",
+            version,
+            version,
+            "weavr.exe"
+        ]
+    );
+}

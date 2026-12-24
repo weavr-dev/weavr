@@ -95,8 +95,11 @@ fn it_carries_its_icon_and_its_version() {
         let found = program.windows(size).any(|part| part == picture);
         assert!(found, "a picture of {size} bytes is missing");
     }
+    let level = br#"<requestedExecutionLevel level="asInvoker" uiAccess="false"/>"#;
+    let found = program.windows(level.len()).any(|part| part == level);
+    assert!(found, "no manifest");
     let script = "$v = (Get-Item -LiteralPath $env:PROGRAM).VersionInfo; \
-                  $v.ProductName, $v.FileDescription, $v.FileVersion, $v.ProductVersion, \
+                  $v.CompanyName, $v.ProductName, $v.FileDescription, $v.FileVersion, $v.ProductVersion, \
                   $v.OriginalFilename, $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart";
     let said = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -108,16 +111,17 @@ fn it_carries_its_icon_and_its_version() {
     let version = env!("CARGO_PKG_VERSION");
     let names = [
         "Weavr",
+        "Weavr",
         "Weavr local service",
         version,
         version,
         "weavr-core.exe",
     ];
-    assert_eq!(said[..5], names);
+    assert_eq!(said[..6], names);
     let numbers = [
         env!("CARGO_PKG_VERSION_MAJOR"),
         env!("CARGO_PKG_VERSION_MINOR"),
         env!("CARGO_PKG_VERSION_PATCH"),
     ];
-    assert_eq!(said[5..], numbers);
+    assert_eq!(said[6..], numbers);
 }

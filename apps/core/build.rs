@@ -1,4 +1,5 @@
-//! Puts the icon of Weavr and the version into weavr-core.exe. A Windows resource file is a plain
+//! Puts the icon of Weavr, the version and a manifest into weavr-core.exe. Scanners trust a
+//! program less that says nothing about itself. A Windows resource file is a plain
 //! list of records, so it is written here and handed to the linker: no resource compiler and no
 //! extra crate, which also makes it work when the release is cross-compiled on Linux.
 
@@ -8,6 +9,17 @@ use std::path::Path;
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
 const RT_VERSION: u16 = 16;
+const RT_MANIFEST: u16 = 24;
+
+/// It runs with the rights of whoever starts it. Said here, so that Windows does not guess from
+/// the program's name or words whether it is an installer.
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+    <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+  </requestedPrivileges></security></trustInfo>
+</assembly>
+"#;
 
 /// What the file's properties and the task manager say. Names, not sentences: Windows shows them
 /// as they are in every language.
@@ -28,6 +40,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     record(&mut res, 0, 0, 0, &[])?;
     icon(&mut res, &std::fs::read("weavr.ico")?)?;
     record(&mut res, RT_VERSION, 1, 0x0030, &version()?)?;
+    record(&mut res, RT_MANIFEST, 1, 0x0030, MANIFEST.as_bytes())?;
     let out = Path::new(&std::env::var("OUT_DIR")?).join("weavr-core.res");
     std::fs::write(&out, res)?;
     println!("cargo:rustc-link-arg-bins={}", out.display());
@@ -62,6 +75,7 @@ fn version() -> Result<Vec<u8>, Box<dyn Error>> {
     let text = std::env::var("CARGO_PKG_VERSION")?;
     let file = format!("{NAME}.exe");
     let strings = [
+        ("CompanyName", "Weavr"),
         ("ProductName", "Weavr"),
         ("FileDescription", DESCRIPTION),
         ("FileVersion", &text),
