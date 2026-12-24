@@ -1,5 +1,6 @@
-//! OQ-19 on Linux and macOS: the approval commands know a program started from a session even
-//! after it left the session's process tree. (On Windows: `grants.rs`, by the session job.)
+//! What is its own on Linux and macOS. OQ-19: the approval commands know a program started from a
+//! session even after it left the session's process tree. (On Windows: `grants.rs`, by the session
+//! job.) And the tools of a person whose Weavr was started outside a shell.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -51,6 +52,50 @@ fn wait_for(file: &Path) -> String {
         std::thread::sleep(Duration::from_millis(100));
     }
     panic!("no result in {}", file.display());
+}
+
+fn write_program(file: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(file, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// An app that was started from its icon has only the folders of the system on its `PATH`. A tool
+/// that the person's shell knows is found all the same, and in every terminal.
+#[test]
+fn a_tool_that_only_the_persons_shell_knows_is_found_and_reaches_terminals() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let person = tempfile::tempdir().unwrap();
+    let tools = person.path().join("my tools");
+    std::fs::create_dir(&tools).unwrap();
+    write_program(&tools.join("claude"), "exit 0");
+    // Its own files may print something, which is not the answer.
+    let shell = person.path().join("shell");
+    let line = format!("PATH='{}':$PATH", tools.display());
+    write_program(&shell, &format!("echo Hello\n{line}\neval \"$4\""));
+    let weavr = |args: &[&str]| {
+        let mut command = home.command(args);
+        command
+            .stdin(std::process::Stdio::null())
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SHELL", &shell)
+            .env("WEAVR_USER_HOME", person.path())
+            .env_remove("CLAUDE_CONFIG_DIR");
+        command.output().unwrap()
+    };
+
+    let places = weavr(&["skill", "--json"]);
+    let places: serde_json::Value = serde_json::from_slice(&places.stdout).unwrap();
+    assert_eq!(places[0]["tools"][0], "claude-code", "{places}");
+
+    let told = person.path().join("told");
+    let line = format!("(command -v claude; echo exit=$?) > '{}'", told.display());
+    let started = weavr(&[
+        "session", "start", "--name", "api", "--", "/bin/sh", "-c", &line,
+    ]);
+    assert!(started.status.success());
+    let expected = format!("{}\nexit=0", tools.join("claude").display());
+    assert_eq!(wait_for(&told).trim(), expected);
 }
 
 /// A plain question to an agent here gets its answer: the check on who asks (`adapter-3` K-8)
