@@ -13,8 +13,8 @@ pub fn allowed_modes(capability: Capability) -> &'static [ApprovalMode] {
     match capability {
         Capability::Discover | Capability::Status => &[],
         Capability::Ask => &[
+            ApprovalMode::ManualBoth,
             ApprovalMode::Manual,
-            ApprovalMode::AutoRelease,
             ApprovalMode::AutoIntake,
             ApprovalMode::Auto,
         ],
@@ -39,10 +39,7 @@ pub struct GatePlan {
 }
 
 pub fn gate_plan(capability: Capability, mode: ApprovalMode) -> GatePlan {
-    // A mode the capability does not allow asks the owner.
-    let open_in = |modes: [ApprovalMode; 2]| match modes.contains(&mode)
-        && allowed_modes(capability).contains(&mode)
-    {
+    let open_in = |modes: [ApprovalMode; 2]| match modes.contains(&mode) {
         true => Gate::Auto,
         false => Gate::Human,
     };
@@ -56,9 +53,14 @@ pub fn gate_plan(capability: Capability, mode: ApprovalMode) -> GatePlan {
             intake: Gate::Human,
             release: Gate::None,
         },
-        Capability::Ask | Capability::Task => GatePlan {
+        // Whatever the mode says: opening a gate is offered for questions only.
+        Capability::Task => GatePlan {
+            intake: Gate::Human,
+            release: Gate::Human,
+        },
+        Capability::Ask => GatePlan {
             intake: open_in([ApprovalMode::AutoIntake, ApprovalMode::Auto]),
-            release: open_in([ApprovalMode::AutoRelease, ApprovalMode::Auto]),
+            release: open_in([ApprovalMode::Manual, ApprovalMode::Auto]),
         },
     }
 }

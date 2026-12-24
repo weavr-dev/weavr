@@ -428,11 +428,11 @@ fn the_preview_says_what_will_and_will_not_be_possible() {
 
 #[test]
 fn gates_follow_the_capability() {
-    use ApprovalMode::{Auto, AutoIntake, AutoRelease, Manual};
+    use ApprovalMode::{Auto, AutoIntake, Manual, ManualBoth};
     // `policy-3`: each gate is the owner's or open; for `ask` only.
     let modes = [
-        (Manual, Gate::Human, Gate::Human),
-        (AutoRelease, Gate::Human, Gate::Auto),
+        (ManualBoth, Gate::Human, Gate::Human),
+        (Manual, Gate::Human, Gate::Auto),
         (AutoIntake, Gate::Auto, Gate::Human),
         (Auto, Gate::Auto, Gate::Auto),
     ];
@@ -452,14 +452,32 @@ fn gates_follow_the_capability() {
     }
 }
 
+/// `policy-3` A-3: what was shared before keeps its meaning, also without a mode in it.
+#[test]
+fn an_earlier_grant_still_sends_the_answer_of_an_accepted_question() {
+    let earlier: ApprovalMode = serde_json::from_value("manual".into()).unwrap();
+    for mode in [
+        earlier,
+        ApprovalMode::parse("manual"),
+        ApprovalMode::default(),
+    ] {
+        let plan = gate_plan(Capability::Ask, mode);
+        assert_eq!((plan.intake, plan.release), (Gate::Human, Gate::Auto));
+    }
+}
+
 /// An unknown name asks most. The `auto-accept` of earlier grants is one: it promised a
 /// read-only run, so it never becomes a question to the open agent.
 #[test]
 fn an_unknown_mode_asks_at_both_gates() {
     for name in ["auto-accept", "always", ""] {
-        assert_eq!(ApprovalMode::parse(name), ApprovalMode::Manual, "{name}");
+        assert_eq!(
+            ApprovalMode::parse(name),
+            ApprovalMode::ManualBoth,
+            "{name}"
+        );
         let kept: ApprovalMode = serde_json::from_value(name.into()).unwrap();
-        assert_eq!(kept, ApprovalMode::Manual, "{name}");
+        assert_eq!(kept, ApprovalMode::ManualBoth, "{name}");
     }
     for mode in allowed_modes(Capability::Ask) {
         assert_eq!(ApprovalMode::parse(mode.as_str()), *mode);

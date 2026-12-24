@@ -76,22 +76,23 @@ impl Capability {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalMode {
-    /// An accepted question's answer goes by itself.
-    AutoRelease,
+    /// The owner accepts each question; its answer goes by itself. A grant that names no mode is
+    /// one of these.
+    #[default]
+    Manual,
     /// Questions are accepted by themselves; each answer waits.
     AutoIntake,
     Auto,
     /// The owner is asked at both, also for a name that is not known here.
-    #[default]
     #[serde(other)]
-    Manual,
+    ManualBoth,
 }
 
 impl ApprovalMode {
     pub fn as_str(self) -> &'static str {
         match self {
             ApprovalMode::Manual => "manual",
-            ApprovalMode::AutoRelease => "auto-release",
+            ApprovalMode::ManualBoth => "manual-both",
             ApprovalMode::AutoIntake => "auto-intake",
             ApprovalMode::Auto => "auto",
         }
@@ -100,10 +101,10 @@ impl ApprovalMode {
     /// Anything unknown asks the owner at both gates.
     pub fn parse(text: &str) -> ApprovalMode {
         match text {
-            "auto-release" => ApprovalMode::AutoRelease,
+            "manual" => ApprovalMode::Manual,
             "auto-intake" => ApprovalMode::AutoIntake,
             "auto" => ApprovalMode::Auto,
-            _ => ApprovalMode::Manual,
+            _ => ApprovalMode::ManualBoth,
         }
     }
 }

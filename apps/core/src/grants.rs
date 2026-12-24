@@ -449,7 +449,7 @@ mod tests {
         let mut everyone = new_grant(session(), Length::Secs(60));
         everyone.grantee = None;
         let mut accepting = new_grant(session(), Length::Secs(60));
-        accepting.mode = ApprovalMode::AutoRelease;
+        accepting.mode = ApprovalMode::AutoIntake;
         for g in [
             everyone,
             accepting,
@@ -529,8 +529,8 @@ mod tests {
         );
         // Each gate counts for itself: neither of the two in the middle holds the other.
         let modes = [
+            ApprovalMode::ManualBoth,
             ApprovalMode::Manual,
-            ApprovalMode::AutoRelease,
             ApprovalMode::AutoIntake,
             ApprovalMode::Auto,
         ];

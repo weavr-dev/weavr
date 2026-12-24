@@ -27,8 +27,8 @@ const EVERYONE: &str = "everyone";
 /// What an owner can keep for themselves when they let somebody ask (`policy-3`), the most first,
 /// with its name in the command. A new grant starts with the second.
 pub(crate) const APPROVALS: [(&str, ApprovalMode); 4] = [
-    ("both", ApprovalMode::Manual),
-    ("questions", ApprovalMode::AutoRelease),
+    ("both", ApprovalMode::ManualBoth),
+    ("questions", ApprovalMode::Manual),
     ("answers", ApprovalMode::AutoIntake),
     ("nothing", ApprovalMode::Auto),
 ];

@@ -256,7 +256,7 @@ async fn a_wide_grant_says_what_it_means_and_the_narrower_one_said_last_holds() 
     grant(&["--duration", "2h"]);
     let got = received(&elif);
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!(got[0]["approval_mode"], "auto-release");
+    assert_eq!(got[0]["approval_mode"], "manual");
     assert!(got[0]["expires_at"].is_string());
 
     let out = ok(&deniz, &["revoke", "--all", "frontend"]);
