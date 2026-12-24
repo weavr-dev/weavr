@@ -1,8 +1,10 @@
 //! A process running in a pseudo terminal, with its screen kept in memory (§3.4, K-8).
 
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -63,6 +65,8 @@ pub struct PtyProcess {
 struct Inner {
     parser: Mutex<vt100::Parser<TerminalReplies>>,
     writer: Mutex<Box<dyn Write + Send>>,
+    /// The console was given keys as records. Changed only while `writer` is held.
+    keys_typed: AtomicBool,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     status: Mutex<ProcessStatus>,
@@ -199,6 +203,7 @@ impl PtyProcess {
                 TerminalReplies::default(),
             )),
             writer: Mutex::new(writer),
+            keys_typed: AtomicBool::new(false),
             master: Mutex::new(Some(pair.master)),
             killer: Mutex::new(child.clone_killer()),
             pid,
@@ -253,8 +258,9 @@ impl PtyProcess {
         if !may() {
             return Ok(false);
         }
+        let keys_typed = self.inner.keys_typed.load(Ordering::Relaxed);
         writer
-            .write_all(bytes)
+            .write_all(&with_esc_typed(bytes, keys_typed))
             .and_then(|()| writer.flush())
             .map(|()| true)
             .map_err(|e| PtyError::Io(e.to_string()))
@@ -445,16 +451,18 @@ fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
             Ok(0) | Err(_) => return,
             Ok(n) => {
                 let chunk: Arc<[u8]> = Arc::from(&buf[..n]);
-                let replies = {
+                let (replies, typed) = {
                     let mut parser = lock(&inner.parser);
                     parser.process(&chunk);
                     // Published under the parser lock (see `snapshot_and_subscribe`). No
                     // subscriber is not an error: the screen above already has the output.
                     let _ = inner.output.send(chunk);
-                    parser.callbacks_mut().take()
+                    let replies = parser.callbacks_mut();
+                    (replies.take(), std::mem::take(&mut replies.typed))
                 };
                 if !replies.is_empty() {
                     let mut writer = lock(&inner.writer);
+                    inner.keys_typed.fetch_or(typed, Ordering::Relaxed);
                     // A failed reply means the process is gone; the waiter reports that.
                     let _ = writer.write_all(&replies).and_then(|()| writer.flush());
                 }
@@ -463,11 +471,28 @@ fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
     }
 }
 
+/// What goes to the program for `bytes`. Once the console of Windows was given keys as records
+/// (`understood`), it takes a bare ESC for the beginning of one and never passes it on. So the
+/// Esc keys at the end of `bytes` are records too, pressed and let go.
+fn with_esc_typed(bytes: &[u8], keys_typed: bool) -> Cow<'_, [u8]> {
+    let others = bytes.iter().rposition(|b| *b != 0x1b).map_or(0, |i| i + 1);
+    if !keys_typed || others == bytes.len() {
+        return Cow::Borrowed(bytes);
+    }
+    let mut all = bytes[..others].to_vec();
+    for _ in others..bytes.len() {
+        all.extend_from_slice(b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_");
+    }
+    Cow::Owned(all)
+}
+
 /// Answers the status queries a real terminal would answer. Without this the Windows
 /// pseudo console waits forever for the cursor position it asks for at start-up.
 #[derive(Debug, Default)]
 struct TerminalReplies {
     pending: Vec<u8>,
+    /// Something in `pending` is written as typed keys (see `understood`).
+    typed: bool,
     records: Records,
 }
 
@@ -480,7 +505,10 @@ impl TerminalReplies {
 impl vt100::Callbacks for TerminalReplies {
     fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
         match params {
-            [b"7501", b"?"] => self.pending.extend(understood()),
+            [b"7501", b"?"] => {
+                self.pending.extend(understood());
+                self.typed = cfg!(windows);
+            }
             [b"7501", report] => self.records.hear(report),
             // The shell's own mark for the row where it asks for a command.
             [b"133", b"A", ..] => self.records.at_prompt(),
@@ -560,6 +588,19 @@ mod tests {
         assert_eq!(p.callbacks_mut().take(), b"\x1b[1;3R".to_vec());
         p.process(b"\r\nxyz\x1b[6n");
         assert_eq!(p.callbacks_mut().take(), b"\x1b[2;4R".to_vec());
+    }
+
+    #[test]
+    fn only_esc_at_the_end_is_typed_and_only_once_keys_were() {
+        const ESC: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
+        let typed = |bytes| with_esc_typed(bytes, true).into_owned();
+        assert_eq!(typed(b"\x1b"), ESC);
+        assert_eq!(typed(b"\x1b\x1b"), [ESC, ESC].concat());
+        assert_eq!(typed(b"ab\x1b"), [b"ab", ESC].concat());
+        for whole in [&b""[..], b"a", b"\x1b[A", b"\x1ba", b"\x1b[200~a\x1b[201~"] {
+            assert_eq!(typed(whole), whole);
+        }
+        assert_eq!(*with_esc_typed(b"\x1b", false), *b"\x1b");
     }
 
     #[test]

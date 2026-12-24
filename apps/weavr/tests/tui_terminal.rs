@@ -1630,3 +1630,27 @@ fn a_line_broken_at_the_pane_edge_is_one_in_a_real_terminal() {
     gone(&again, " of ");
     leave(&again);
 }
+
+/// Esc is held back for a moment, because an arrow key or a click begins like it. The program
+/// still has to get it: agents are interrupted with it. Also behind the answer to a program that
+/// asks about status messages (`adapter-9`), which Windows only takes as typed keys.
+#[test]
+fn esc_reaches_the_program_in_a_real_terminal() {
+    let home = TestHome::new();
+    let work = home.path().join("esc");
+    std::fs::create_dir_all(&work).unwrap();
+    let script = "[Console]::Write(\"$([char]27)]7501;?$([char]7)\"); while ($true) { $k = [Console]::ReadKey($true); \"got-$($k.Key)-$($k.Modifiers)\" }";
+    std::fs::write(work.join("keys.ps1"), script).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let seen = wait_until(Duration::from_secs(20), || listed(&view.screen_text()) == 1);
+    assert!(seen, "{}", view.screen_text());
+    std::thread::sleep(Duration::from_secs(1));
+    view.write_input(b"powershell -NoProfile -ExecutionPolicy Bypass -File keys.ps1\r")
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    view.write_input(b"\x1b[A").unwrap();
+    sees(&view, "got-UpArrow-0");
+    view.write_input(b"\x1b").unwrap();
+    sees(&view, "got-Escape-0");
+    leave(&view);
+}
