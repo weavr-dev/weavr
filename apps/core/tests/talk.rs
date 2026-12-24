@@ -109,6 +109,17 @@ fn texts(messages: &[TalkView]) -> Vec<&str> {
     messages.iter().map(|m| m.text.as_str()).collect()
 }
 
+/// The id of the only team in an answer.
+fn find_id(answer: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match answer {
+        Value::String(text) if text.starts_with("team_") => Some(text.clone()),
+        Value::Array(list) => list.iter().find_map(find_id),
+        Value::Object(parts) => parts.values().find_map(find_id),
+        _ => None,
+    }
+}
+
 /// AC-1 to AC-3: to the room of the team, to one person, and to somebody whose computer is off.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_arrives_also_when_its_reader_was_away() {
@@ -121,10 +132,10 @@ async fn a_message_arrives_also_when_its_reader_was_away() {
     let invite = deniz.ok(&["team", "invite", "@elif", "--json"]);
     let invite: serde_json::Value = serde_json::from_str(&invite).unwrap();
     elif.ok(&["team", "join", invite["code"].as_str().unwrap()]);
-    let teams = elif.ok(&["team", "list", "--json"]);
-    let teams: serde_json::Value = serde_json::from_str(&teams).unwrap();
-    let team = teams.pointer("/0/id").or(teams.pointer("/teams/0/id"));
-    let team = team.unwrap_or_else(|| panic!("{teams}")).as_str().unwrap();
+    let teams = elif.ask(Request::Teams).await;
+    let teams = serde_json::to_value(&teams).unwrap();
+    let team = find_id(&teams).unwrap_or_else(|| panic!("{teams}"));
+    let team = team.as_str();
     deniz.carried().await;
     elif.carried().await;
 
@@ -152,7 +163,7 @@ async fn a_message_arrives_also_when_its_reader_was_away() {
         .await;
     assert_eq!(waits[2].waits_for.len(), 1);
     // Any command starts the service again.
-    deniz.ok(&["session", "list"]);
+    deniz.ok(&["sessions"]);
     let all = deniz.when(|m| m.len() == 3).await;
     assert_eq!(texts(&all)[2], "And this one");
     elif.when(|m| m[2].waits_for.is_empty()).await;

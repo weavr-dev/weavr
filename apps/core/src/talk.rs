@@ -282,8 +282,10 @@ impl Talk {
             if all.iter().any(|k| k.account == me.account_id && same(k)) {
                 return false;
             }
-            // One that waited for this computer stands where it was written.
-            let at = all.partition_point(|k| k.view.at_ms <= view.at_ms);
+            // One that waited for this computer stands where it was written. Its time came in whole
+            // seconds: within the same one it stands last, or an answer would precede its question.
+            let second = |ms: i64| ms.div_euclid(1000);
+            let at = all.partition_point(|k| second(k.view.at_ms) <= second(view.at_ms));
             let account = me.account_id;
             all.insert(
                 at,
@@ -441,10 +443,13 @@ mod tests {
         }
 
         fn hears(&self, from: &str, id: &str, body: Value) {
+            self.hears_at("2026-12-25T09:15:00Z", from, id, body);
+        }
+
+        fn hears_at(&self, at: &str, from: &str, id: &str, body: Value) {
             let body = json!({"from": {"login": from, "device": "pc"}, "text": body["text"], "to_all": body["to_all"],
                 "to": body.get("to").cloned().unwrap_or(json!([]))});
-            let at = "2026-12-25T09:15:00Z".to_owned();
-            let mut e = weavr_protocol::from_relay(Kind::Talk, id.into(), at, body);
+            let mut e = weavr_protocol::from_relay(Kind::Talk, id.into(), at.into(), body);
             weavr_protocol::stamp_sender(&mut e, &format!("acc_{from}"), "dev_9");
             e.team_id = Some("team_1".into());
             self.talk.on_envelope(&e);
@@ -510,6 +515,27 @@ mod tests {
         );
         again.turn();
         assert!(d.sent().is_empty(), "the relay still has time to answer");
+    }
+
+    /// Between computers a time has no parts of a second.
+    #[test]
+    fn a_quick_answer_stands_below_what_it_answers() {
+        let d = desk("deniz");
+        d.talk.send("team_1", None, "Could you look?");
+        let asked = d.views().remove(0).at_ms;
+        d.talk.update(|all| {
+            all[0].view.at_ms = asked - asked % 1000 + 900;
+            true
+        });
+        let same_second = iso8601_utc(asked);
+        d.hears_at(
+            &same_second,
+            "elif",
+            "msg_9",
+            json!({"text": "Yes", "to_all": true}),
+        );
+        let texts: Vec<_> = d.views().into_iter().map(|v| v.text).collect();
+        assert_eq!(texts, ["Could you look?", "Yes"]);
     }
 
     #[test]
