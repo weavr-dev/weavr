@@ -338,6 +338,7 @@ pub struct App {
     pub added_agents: (Vec<String>, Vec<String>),
     /// Where the installed tools read the Weavr skill, once looked for.
     pub skill: Vec<crate::skill::Place>,
+    pub(super) teaching: super::teaching::Teaching,
     pub labels: Labels,
     pub selection: Option<Selection>,
     /// The field that finds text in the terminal in use.
@@ -479,6 +480,7 @@ impl App {
             other_tools: Vec::new(),
             answering: None,
             skill: Vec::new(),
+            teaching: Default::default(),
             added_agents: Default::default(),
             labels: Labels::from_messages(&texts),
             texts,

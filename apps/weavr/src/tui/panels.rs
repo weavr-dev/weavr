@@ -75,6 +75,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::ToggleSound
             | Action::ToggleMessages
             | Action::ToggleF1
+            | Action::ToggleSkillOffer
             | Action::Update(_)
             | Action::Do(TuiCommand::Column)
             | Action::Choose(_)
@@ -752,6 +753,7 @@ mod tests {
             ("F1 opens the command list", "on", "off"),
             ("Sound", "on", "off"),
             ("Messages on screen", "on", "off"),
+            ("Offer the Weavr skill", "on", "off"),
         ] {
             app.on_keys(b"\x1b[B", AREA);
             assert_eq!(chosen(&app), own(label, before));

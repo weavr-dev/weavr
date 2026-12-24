@@ -35,6 +35,7 @@ pub mod questions;
 pub mod shares;
 pub mod sharing;
 pub mod shown;
+mod teaching;
 #[cfg(test)]
 mod testing;
 pub mod theme;
@@ -810,6 +811,9 @@ impl Service<'_> {
             Report::Agents(samples) => {
                 let news = app.agents_seen(samples, std::time::Instant::now());
                 app.refresh_share();
+                if app.looks_for_skill() {
+                    app.skill = crate::skill::places().unwrap_or_default();
+                }
                 if let Some(id) = app.looked_at() {
                     watching::look_at(self.paths.clone(), self.reports.clone(), id.to_owned());
                 }
@@ -1606,15 +1610,21 @@ impl Service<'_> {
                     app.refresh_page();
                 }
                 Effect::Skill { install } => {
-                    let done = match install {
-                        true => crate::skill::install(&app.skill, false),
-                        false => crate::skill::remove(&app.skill, false),
-                    };
-                    if let Err(e) = done {
-                        let detail = e.to_string();
-                        app.tell(app.texts.fmt("error.unexpected", &[("detail", &detail)]));
-                    }
+                    // As it is now: a person may have changed a copy since it was looked at.
+                    let done = crate::skill::places().and_then(|places| match install {
+                        true => crate::skill::install(&places, false).map(drop),
+                        false => crate::skill::remove(&places, false).map(drop),
+                    });
                     app.skill = crate::skill::places().unwrap_or_default();
+                    match done {
+                        Err(e) => {
+                            let detail = e.to_string();
+                            app.tell(app.texts.fmt("error.unexpected", &[("detail", &detail)]));
+                        }
+                        // The window of the integrations says it by itself.
+                        Ok(()) if install && app.overlay.is_none() => app.tell_taught(),
+                        Ok(()) => {}
+                    }
                     app.refresh_page();
                 }
                 Effect::Quit => return Ok(true),

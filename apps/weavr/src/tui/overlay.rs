@@ -254,6 +254,8 @@ pub enum Action {
     /// Every tab in which nothing runs.
     CloseEndedTabs,
     NoneContinues,
+    /// Puts the line that offers the skill away until Weavr is opened again.
+    TeachLater,
     RenameTab(usize),
     CloseTab(usize),
     /// Puts the tab at the first place at the second.
@@ -274,6 +276,8 @@ pub enum Action {
     /// Opens the window of an agent's background work, or goes to its terminal.
     LookAt(SessionId, weavr_types::Child),
     ToggleF1,
+    /// Whether agents without the Weavr skill are offered it.
+    ToggleSkillOffer,
     /// Weavr's own version, in the settings.
     ShowUpdates,
     /// What the mouse does, in the help.

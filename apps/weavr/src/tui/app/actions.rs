@@ -68,6 +68,8 @@ impl App {
             Action::ContinueAll => self.continue_all(effects),
             Action::ChooseToContinue => self.choose_to_go_on(),
             Action::NoneContinues => self.none_goes_on(effects),
+            Action::TeachLater => self.teaching = super::super::teaching::Teaching::Later,
+            Action::ToggleSkillOffer => self.toggle_skill_offer(effects),
             Action::CloseEndedTabs => self.close_ended_tabs(effects),
             Action::NewTab => self.command(TuiCommand::NewTab, area, effects),
             Action::NewTerminal(pane) => {
