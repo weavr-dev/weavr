@@ -1080,7 +1080,7 @@ impl Handler for DaemonHandler {
                 Err(refused) => refused,
             },
             Request::SharesHere => Response::Shares {
-                shares: crate::grants::local_copy(&self.paths),
+                shares: crate::grants::for_surfaces(crate::grants::local_copy(&self.paths)),
             },
             Request::Questions => Response::Questions {
                 questions: self.conversations.questions(),

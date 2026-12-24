@@ -125,6 +125,17 @@ pub fn whole_copy(paths: &StatePaths) -> Option<Vec<Held>> {
     }
 }
 
+/// What the device shares, for its surfaces. How it is approved is not part of this answer: an
+/// app from before `policy-3` cannot read the later names, nor then the rest. So it is always the
+/// one name every version knows; `Request::Grants` says the real one.
+pub fn for_surfaces(shares: Vec<Held>) -> Vec<Held> {
+    let known = |held| Held {
+        approval_mode: ApprovalMode::Manual,
+        ..held
+    };
+    shares.into_iter().map(known).collect()
+}
+
 /// Reads, changes and writes the copy as one step: requests are handled side by side.
 fn change_copy(paths: &StatePaths, change: impl FnOnce(&mut Vec<Held>)) {
     let _one = one_at_a_time();
@@ -516,6 +527,22 @@ mod tests {
         assert!(site.holds("2100-01-01T00:00:00Z"));
         let all = new_grant(Scope::Device, Length::Unlimited).held(&reply);
         assert!(all.reaches("ses_9", "c:/is/api"));
+    }
+
+    /// An app from before `policy-3` reads the whole answer or nothing, and then takes the service
+    /// for lost.
+    #[test]
+    fn surfaces_get_no_approval_name_an_earlier_one_cannot_read() {
+        let mut shares = Vec::new();
+        for mode in weavr_policy::allowed_modes(Capability::Ask) {
+            let mut one = new_grant(Scope::Device, Length::Unlimited);
+            one.mode = *mode;
+            shares.push(one.held(&json!({"id": "grt_1"})));
+        }
+        assert_eq!(shares.len(), 4);
+        for told in for_surfaces(shares) {
+            assert_eq!(json!(told)["approval_mode"], "manual");
+        }
     }
 
     #[test]

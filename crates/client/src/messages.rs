@@ -380,7 +380,8 @@ pub enum Request {
         /// The team's name as its person typed it.
         confirm_name: String,
     },
-    /// The grants this computer made, from the service's own copy: no network.
+    /// The grants this computer made, from the service's own copy: no network. Their approval mode
+    /// always reads `manual` here; [`Request::Grants`] has the real one.
     SharesHere,
     /// The agents in this computer's running sessions; [`Response::Agents`].
     Agents,
