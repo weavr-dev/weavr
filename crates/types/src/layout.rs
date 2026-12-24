@@ -458,6 +458,16 @@ impl Layout {
         }
     }
 
+    /// Takes away the tabs in which no pane has a session. The tab in front stays in front, or
+    /// the one before it comes there.
+    pub fn drop_empty_tabs(&mut self) {
+        for index in (0..self.tabs.len()).rev() {
+            if self.tabs[index].root.sessions().is_empty() {
+                self.close_tab(index);
+            }
+        }
+    }
+
     /// Moves the active tab's focus to the nearest pane in `direction`, if any.
     pub fn move_focus(&mut self, direction: Direction, area: Rect) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {

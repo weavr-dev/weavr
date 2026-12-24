@@ -154,6 +154,8 @@ mod tests {
             ended_at_ms: None,
             exit_code: None,
             description: None,
+            started_by: None,
+            home: None,
         }
     }
 

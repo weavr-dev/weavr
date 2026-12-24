@@ -27,7 +27,9 @@ pub struct Store {
 
 const SCHEMA_VERSION: i64 = 3;
 const COLUMNS: &str =
-    "id, alias, workspace, state, started_at_ms, ended_at_ms, exit_code, description";
+    "id, alias, workspace, state, started_at_ms, ended_at_ms, exit_code, description,
+     (SELECT starter FROM starters WHERE session = sessions.id),
+     (SELECT home FROM starters WHERE session = sessions.id)";
 
 fn state_text(state: SessionState) -> &'static str {
     match state {
@@ -43,6 +45,8 @@ fn row_to_info(row: &Row<'_>) -> rusqlite::Result<Result<SessionInfo, StoreError
     let workspace: String = row.get(2)?;
     let state: String = row.get(3)?;
     let description: Option<String> = row.get(7)?;
+    let starter: Option<String> = row.get(8)?;
+    let home: Option<String> = row.get(9)?;
     let info = (|| {
         let state = match state.as_str() {
             "running" => SessionState::Running,
@@ -59,6 +63,8 @@ fn row_to_info(row: &Row<'_>) -> rusqlite::Result<Result<SessionInfo, StoreError
             ended_at_ms: row.get(5)?,
             exit_code: row.get(6)?,
             description: description.and_then(|d| Description::new(&d).ok()),
+            started_by: starter.and_then(|id| SessionId::parse(&id).ok()),
+            home: home.map(PathBuf::from),
         })
     })();
     Ok(info)
@@ -134,7 +140,9 @@ impl Store {
         }
         // Beside the numbered versions: earlier ones open the file as before and know no places.
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS places(key TEXT PRIMARY KEY, place INTEGER NOT NULL);",
+            "CREATE TABLE IF NOT EXISTS places(key TEXT PRIMARY KEY, place INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS starters(
+                 session TEXT PRIMARY KEY, starter TEXT NOT NULL, home TEXT);",
         )?;
         started::prepare(&conn)?;
         Ok(Store {
@@ -159,7 +167,16 @@ impl Store {
         command: &str,
         instance: &str,
     ) -> Result<(), StoreError> {
-        self.conn().execute(
+        let conn = self.conn();
+        // First, so that no session is ever here without it.
+        if let Some(starter) = &info.started_by {
+            let home = info.home.as_ref().map(|h| h.to_string_lossy());
+            conn.execute(
+                "INSERT OR REPLACE INTO starters(session, starter, home) VALUES (?1, ?2, ?3)",
+                params![info.id.as_str(), starter.as_str(), home],
+            )?;
+        }
+        conn.execute(
             "INSERT INTO sessions(id, alias, workspace, command, state, started_at_ms, ended_at_ms, exit_code, daemon_instance, description)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
@@ -383,6 +400,8 @@ mod tests {
             ended_at_ms: None,
             exit_code: None,
             description: None,
+            started_by: None,
+            home: None,
         }
     }
 

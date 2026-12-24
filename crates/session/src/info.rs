@@ -1,6 +1,6 @@
 //! What the module tells others about a session.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,4 +19,18 @@ pub struct SessionInfo {
     /// What it looks after, in its owner's words.
     #[serde(default)]
     pub description: Option<Description>,
+    /// The session from inside which it was started.
+    #[serde(default)]
+    pub started_by: Option<SessionId>,
+    /// The folder in whose workspace it is listed, where that is not its own: its starter's.
+    /// It says nothing about what is shared (`session-10`, H-5).
+    #[serde(default)]
+    pub home: Option<PathBuf>,
+}
+
+impl SessionInfo {
+    /// The folder of the workspace that lists it.
+    pub fn listed_in(&self) -> &Path {
+        self.home.as_deref().unwrap_or(&self.workspace)
+    }
 }

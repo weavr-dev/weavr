@@ -535,3 +535,83 @@ fn a_tool_in_a_shell_is_noted_until_it_is_gone_for_certain() {
     assert_eq!(reg.conversations(&id).last.as_deref(), Some("two"));
     reg.terminate(&other).unwrap();
 }
+
+/// A terminal its owner ended takes its tab along, whoever ended it (`session-10`, E-1).
+#[test]
+fn a_tab_without_any_terminal_goes_when_its_workspace_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let run = || reg.start(None, cmd_shell(), size80x24()).unwrap().id;
+    let (first, closed, split, last) = (run(), run(), run(), run());
+    let mut layout = Layout::new(Some(first.clone()));
+    for id in [&closed, &split, &last] {
+        let pane = layout.new_tab("x");
+        layout.assign(pane, id.clone());
+    }
+    layout.active_tab = 2;
+    let beside = layout.tabs[2].focus;
+    layout.split(beside, weavr_session::SplitDir::SideBySide).unwrap();
+    layout.active_tab = 3;
+    reg.save_layout(dir.path(), &layout, None).unwrap();
+    reg.terminate(&closed).unwrap();
+
+    let (_, opened) = reg.open_workspace(dir.path(), None, true).unwrap();
+    assert_eq!(opened.sessions(), [first.clone(), split.clone(), last.clone()]);
+    assert_eq!(opened.tabs.len(), 3);
+    assert_eq!(opened.active_tab, 2, "the same tab is in front");
+    assert_eq!(leaf_sessions(&opened).len(), 4, "a split tab keeps its free pane");
+    for id in [&first, &split, &last] {
+        reg.terminate(id).unwrap();
+    }
+    let (_, opened) = reg.open_workspace(dir.path(), None, true).unwrap();
+    assert!(opened.tabs.is_empty());
+}
+
+/// `session-10`, H-1, H-3 and H-6.
+#[test]
+fn a_helper_stands_where_its_starter_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    let (shop, web, docs) = (folder("shop-api"), folder("web-shop"), folder("docs"));
+    let reg = registry(&dir, "before");
+    let run = |cwd: &std::path::Path, by: Option<&SessionId>| {
+        let mut spec = cmd_shell();
+        spec.cwd = cwd.to_path_buf();
+        reg.start_as(None, spec, None, size80x24(), by).unwrap()
+    };
+    let agent = run(&shop, None);
+    let near = run(&shop, Some(&agent.id));
+    let helper = run(&web, Some(&agent.id));
+    let below = run(&docs, Some(&helper.id));
+    assert_eq!((&agent.started_by, &agent.home), (&None, &None));
+    assert_eq!((&near.started_by, &near.home), (&Some(agent.id.clone()), &None));
+    assert_eq!(helper.started_by, Some(agent.id.clone()));
+    assert_eq!(helper.home.as_deref(), Some(shop.as_path()));
+    assert_eq!(helper.workspace, web, "what it works in is not hidden");
+    assert_eq!(below.home.as_deref(), Some(shop.as_path()));
+
+    // The starter goes on in a new session.
+    let again = run(&shop, None);
+    reg.goes_on_as(&agent.id, &again.id).unwrap();
+    assert_eq!(reg.find(&helper.id).unwrap().started_by, Some(again.id.clone()));
+    for id in [&agent.id, &near.id, &again.id] {
+        reg.terminate(id).unwrap();
+    }
+    let left = reg.find(&helper.id).unwrap();
+    assert_eq!(left.home.as_deref(), Some(shop.as_path()), "it stays there");
+    let layout = Layout::new(Some(helper.id.clone()));
+    reg.save_layout(&shop, &layout, None).unwrap();
+    assert_eq!(reg.forget_workspace(&shop).unwrap(), 2);
+
+    // Also for a later service.
+    reg.stop(&helper.id).unwrap();
+    let after = registry(&dir, "after");
+    let (told, _) = after.remembered(&helper.id).unwrap();
+    assert_eq!(told.started_by, Some(again.id));
+    assert_eq!(told.home.as_deref(), Some(shop.as_path()));
+    reg.terminate(&below.id).unwrap();
+}

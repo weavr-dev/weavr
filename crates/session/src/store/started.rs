@@ -70,7 +70,16 @@ impl Store {
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
-        Ok(Some((row_to_info(row)??, row.get(8)?)))
+        Ok(Some((row_to_info(row)??, row.get(10)?)))
+    }
+
+    /// Whoever `old` started was started by `new` from now on.
+    pub(crate) fn set_starter(&self, old: &SessionId, new: &SessionId) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE starters SET starter = ?2 WHERE starter = ?1",
+            [old.as_str(), new.as_str()],
+        )?;
+        Ok(())
     }
 
     /// The last `most` sessions, the newest first.

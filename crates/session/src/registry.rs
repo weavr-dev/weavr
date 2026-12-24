@@ -178,17 +178,19 @@ impl SessionRegistry {
         spec: CommandSpec,
         size: TermSize,
     ) -> Result<SessionInfo, SessionError> {
-        self.start_as(alias, spec, None, size)
+        self.start_as(alias, spec, None, size, None)
     }
 
     /// Starts a session of `spec` that begins by running `run` instead: a shell with something
-    /// in it, perhaps in another folder. Later it is started again as `spec`.
+    /// in it, perhaps in another folder. Later it is started again as `spec`. `by` is the
+    /// session from inside which it is started: its workspace lists the new one too.
     pub fn start_as(
         &self,
         alias: Option<Alias>,
         spec: CommandSpec,
         run: Option<&CommandSpec>,
         size: TermSize,
+        by: Option<&SessionId>,
     ) -> Result<SessionInfo, SessionError> {
         let inner = &self.inner;
         let id = inner.ids.session_id()?;
@@ -204,6 +206,7 @@ impl SessionRegistry {
             let taken = |name: &str| running.clone().any(|s| s.alias.as_str() == name);
             Alias::of_program(spec.program.as_deref()).free(taken)
         });
+        let starter = by.and_then(|id| self.known(id));
         let process = Arc::new(PtyProcess::spawn_marked(
             run.unwrap_or(&spec),
             size,
@@ -218,6 +221,11 @@ impl SessionRegistry {
             ended_at_ms: None,
             exit_code: None,
             description,
+            home: starter
+                .as_ref()
+                .map(|s| s.listed_in().to_path_buf())
+                .filter(|home| workspace_key(home) != workspace_key(&spec.cwd)),
+            started_by: starter.map(|s| s.id),
         };
         if let Err(e) = inner
             .store
@@ -269,6 +277,24 @@ impl SessionRegistry {
             .iter()
             .find(|e| &e.info.id == id)
             .map(|e| e.info.clone())
+    }
+
+    /// The same, also of an earlier instance.
+    fn known(&self, id: &SessionId) -> Option<SessionInfo> {
+        let stored = || Some(self.inner.store.started(id).ok()??.0);
+        self.find(id).or_else(stored)
+    }
+
+    /// `new` goes on for `old`: it stands where that stood, and is the starter of whatever that
+    /// had started.
+    pub fn goes_on_as(&self, old: &SessionId, new: &SessionId) -> Result<(), SessionError> {
+        self.inner.store.set_starter(old, new)?;
+        for entry in lock(&self.inner.sessions).iter_mut() {
+            if entry.info.started_by.as_ref() == Some(old) {
+                entry.info.started_by = Some(new.clone());
+            }
+        }
+        Ok(())
     }
 
     pub fn rename(&self, id: &SessionId, alias: Alias) -> Result<SessionInfo, SessionError> {
@@ -433,6 +459,10 @@ impl SessionRegistry {
                 shown.extend(others);
             }
             layout.clear_sessions_not_in(&shown);
+            // Whoever does not ask for ended ones takes an empty pane for one that ended.
+            if ended {
+                layout.drop_empty_tabs();
+            }
             self.store_layout(&key, &stored_path, &layout)?;
             return Ok((stored_path, layout));
         }
@@ -489,7 +519,7 @@ impl SessionRegistry {
         Ok(true)
     }
 
-    /// Takes a workspace off the list and returns how many sessions still run in its folder;
+    /// Takes a workspace off the list and returns how many sessions listed in it still run;
     /// with any running it stays, so none is left out of sight.
     pub fn forget_workspace(&self, path: &Path) -> Result<usize, SessionError> {
         let _alone = lock(&self.inner.layouts);
@@ -497,12 +527,12 @@ impl SessionRegistry {
         let running = self
             .list()
             .iter()
-            .filter(|s| s.state == SessionState::Running && workspace_key(&s.workspace) == key)
+            .filter(|s| s.state == SessionState::Running && workspace_key(s.listed_in()) == key)
             .count();
         if running == 0 {
             self.inner.store.delete_workspace(&key)?;
             for entry in lock(&self.inner.sessions).iter_mut() {
-                if workspace_key(&entry.info.workspace) == key {
+                if workspace_key(entry.info.listed_in()) == key {
                     entry.last = None;
                 }
             }
