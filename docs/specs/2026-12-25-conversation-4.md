@@ -97,6 +97,7 @@ AC-1 a message reaches everybody of the team who is there, and one for a person 
 | --- | --- |
 | May an owner let a command run without being asked, for certain people? The founder's example reads that way | Not in this slice. It needs the task capability, or a decision like ADR-0018 for commands, with a limit on how often |
 | Should the server keep messages for a while, so that both need not be on at once? | No, as S-1 and S-2. It would change what `60` promises |
+| A message stands where its sender's clock says. If that clock is behind, a new one may stand above older ones. Should it stand where it arrived, unless it waited? | Yes, in the next slice. Within the same second it already stands in the order it came |
 
 ## 7. Known gaps
 
