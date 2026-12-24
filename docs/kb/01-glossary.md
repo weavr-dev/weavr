@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-24 (v1.3) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-24 (v1.4) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -13,6 +13,9 @@ Code, file, message-field and command names are in English, and so are the docum
 | Pane | `pane` | The part of the screen that shows a terminal | `session` |
 | Session | `session` | A running process followed by the local service, and its unique id. The id belongs to the process; a session reopened under the same name gets a new id | `session` |
 | Alias | `alias` | The name an owner gives a session (`frontend`). It does not have to be unique | `session` |
+| Starter | `started_by` | The session from inside which another one was started; that one is its helper (🟡) | `session` |
+| Home | `home` | The workspace that lists a session, where that is not the one of its folder. It says where a row stands; a share follows the folder (🟡) | `session` |
+| Pin | `pin` | A terminal that its owner keeps at the top of the list (🟡) | `session` |
 | Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |

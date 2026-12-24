@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-24 (v1.4) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-24 (v1.5) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -112,6 +112,8 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-6`](../specs/2026-12-23-session-6.md) | `session` | A calmer screen | — | v1, implemented |
 | [`session-7`](../specs/2026-12-23-session-7.md) | `session` | Pasting several lines, and the first start in the computer's language | — | v1, implemented |
 | [`session-8`](../specs/2026-12-23-session-8.md) | `session` | Moving tabs and workspaces, and their order | — | v1, implemented |
+| [`session-9`](../specs/2026-12-24-session-9.md) | `session` | Pinned terminals, in the desktop app | — | v1, implemented |
+| [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v1, implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -122,6 +124,9 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`adapter-8`](../specs/2026-12-23-adapter-8.md) | `adapter` | Agents that start agents | — | v1, implemented |
 | [`adapter-9`](../specs/2026-12-24-adapter-9.md) | `adapter` | Programs that say themselves what they do | — | v1, implemented |
 | [`adapter-10`](../specs/2026-12-24-adapter-10.md) | `adapter` | Any tool can be started, from its template | — | v1, implemented |
+| [`adapter-11`](../specs/2026-12-24-adapter-11.md) | `adapter` | Looking into an agent's background work | — | v1, implemented |
+| [`adapter-12`](../specs/2026-12-24-adapter-12.md) | `adapter` | Offering the skill | — | v1, implemented |
+| [`adapter-13`](../specs/2026-12-24-adapter-13.md) | `adapter` | Agents and shells go on by themselves after a restart | — | v1, implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
 | [`protocol-1`](../specs/2026-12-21-protocol-1.md) | `protocol` | Envelope, version, error codes | B3, B4 | v1, B3 part implemented |
 | `relay` slices | `relay` | Link, routing, delivery; then the status feed of shared sessions and resolving an alias to a session id (OQ-18) | B3, B4 | not published (closed service) |
@@ -129,11 +134,13 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`team-1`](../specs/2026-12-21-team-1.md) | `team` | Team, invite, membership, roles | B4 | v1, implemented |
 | [`policy-1`](../specs/2026-12-21-policy-1.md) | `policy` | Capability catalogue, grants, approval system; discover, status and ask | B4 | v1, implemented |
 | [`policy-2`](../specs/2026-12-22-policy-2.md) | `policy` | Scope and duration of sharing, automatic acceptance | B4 | v1, implemented |
+| [`policy-3`](../specs/2026-12-24-policy-3.md) | `policy` | What the owner approves (ADR-0018) | B4 | v1, implemented |
 | [`conversation-1`](../specs/2026-12-21-conversation-1.md) | `conversation` | Question and answer: request, inbox, draft, approval | B4 | v1, implemented |
 | [`conversation-2`](../specs/2026-12-22-conversation-2.md) | `conversation` | The question is asked on top of the screen | B4 | v1, implemented |
 | [`conversation-3`](../specs/2026-12-22-conversation-3.md) | `conversation` | The question goes to the open agent | B4 | v1, implemented |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | draft v1 |
+| [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes, then live-stream envelopes | B5, B6 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.
