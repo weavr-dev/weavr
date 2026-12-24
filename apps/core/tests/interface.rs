@@ -250,9 +250,10 @@ async fn an_answer_that_came_while_the_interface_was_closed_waits_to_be_read() {
 }
 
 /// The tools of a workspace were open when the service ended, as with a restart of the computer:
-/// one click and each has its own conversation again. Nothing starts before it.
+/// each has its own conversation again, by itself. Where its owner turned that off nothing
+/// starts before one click.
 #[test]
-fn agents_that_ended_with_the_service_go_on_with_one_click() {
+fn agents_that_ended_with_the_service_go_on() {
     let home = TestHome::new();
     let (work, bin) = (home.path().join("shop-api"), home.path().join("bin"));
     std::fs::create_dir_all(&work).unwrap();
@@ -313,17 +314,37 @@ fn agents_that_ended_with_the_service_go_on_with_one_click() {
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
 
+    // Each one so many times: the two that Weavr started, and the one that was typed.
+    let resumed = |times: usize| {
+        let all = started("--resume");
+        let of = |id: &String| all.iter().filter(|one| *one == id).count();
+        all.len() == 3 * times && all.iter().all(|id| of(id) == times) && of(&ids[0]) == times
+    };
+    let view = run_in_terminal(&home, &work, &[], &env);
+    see(&view, "Resumed ");
+    let all = || resumed(1);
+    assert!(
+        wait_until(Duration::from_secs(20), all),
+        "{}",
+        view.screen_text()
+    );
+    assert!(!view.screen_text().contains("were open here"));
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+    ok(&home, &["daemon", "stop", "--yes"]);
+
+    let settings = home.path().join("settings.json");
+    let chosen = std::fs::read_to_string(&settings).unwrap();
+    let mut chosen: serde_json::Value = serde_json::from_str(&chosen).unwrap();
+    chosen["stay_stopped"] = true.into();
+    std::fs::write(&settings, chosen.to_string()).unwrap();
     let view = run_in_terminal(&home, &work, &[], &env);
     see(&view, "3 agents were open here.");
     see(&view, "[Continue]");
-    assert!(started("--resume").is_empty(), "nothing starts by itself");
+    assert!(resumed(1), "nothing starts by itself");
     assert!(home.sessions_json().is_empty());
     click_text(&view, "[Continue all]");
-    let all = || {
-        let mut resumed = started("--resume");
-        let typed = resumed.iter().position(|id| !ids.contains(id));
-        typed.map(|at| resumed.remove(at)).is_some() && resumed == ids
-    };
+    let all = || resumed(2);
     assert!(
         wait_until(Duration::from_secs(20), all),
         "{}",
