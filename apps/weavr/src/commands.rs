@@ -157,7 +157,10 @@ pub(crate) fn connect_failure(m: &Messages, paths: &StatePaths, e: ConnectError)
     match e {
         ConnectError::Incompatible { daemon_version } => failure(
             EXIT_UNEXPECTED,
-            m.fmt("error.incompatible", &[("version", &daemon_version)]),
+            m.fmt(
+                "error.incompatible",
+                &[("version", ipc::number(&daemon_version))],
+            ),
         ),
         ConnectError::ServiceMissing => failure(EXIT_UNREACHABLE, m.get("error.core_missing")),
         _ => failure(

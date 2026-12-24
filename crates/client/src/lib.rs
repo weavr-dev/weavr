@@ -65,8 +65,8 @@ pub use account::{Account, account_file, is_safe_address, load_account};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
 pub use computer::{now_ms, user_home};
 pub use connection::{
-    BUILD, ConnectError, Connection, built_at, connect, other_build, read_control, send_control,
-    shutdown,
+    BUILD, ConnectError, Connection, built_at, commit, connect, number, other_build, read_control,
+    send_control, shutdown,
 };
 pub use grants::{Held, grants_file, held_grants, question_ends};
 pub use messages::{

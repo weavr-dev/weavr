@@ -3314,7 +3314,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-adapter"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "rusqlite",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-cli"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "axum",
  "clap",
@@ -3347,7 +3347,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-client"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "serde",
@@ -3361,7 +3361,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-core"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3395,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-policy"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3404,7 +3404,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-protocol"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3412,7 +3412,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-session"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "getrandom 0.4.4",
  "portable-pty",
@@ -3429,7 +3429,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-types"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3437,7 +3437,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-update"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "reqwest",
  "serde",

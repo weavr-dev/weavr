@@ -179,11 +179,19 @@ impl App {
         );
         let problem = updates.refused.as_ref().or(view.problem.as_ref());
         let problem = problem.map(|code| words(texts, code));
-        let running = view.running.as_str();
-        let with = |key: &str, build: &str| texts.fmt(key, &[("build", build)]);
+        let running = weavr_client::number(&view.running);
+        let with =
+            |key: &str, build: &str| texts.fmt(key, &[("build", weavr_client::number(build))]);
         let about_look = match view.automatic {
             true => "tui.updates.about_look_install",
             false => "tui.updates.about_look",
+        };
+        // For reports: the number alone does not say what it was made from.
+        let build = weavr_client::commit(&view.running)
+            .map(|commit| texts.fmt("tui.updates.about_build", &[("commit", commit)]));
+        let about_look = match build {
+            Some(build) => format!("{} {build}", texts.get(about_look)),
+            None => texts.get(about_look),
         };
         let (value, about) = match (&view.installed, &view.available, &problem) {
             _ if matches!(
@@ -213,9 +221,9 @@ impl App {
                 texts.get("tui.updates.about_available"),
             ),
             (None, None, None) if view.checked_at_ms > 0 => {
-                (with("tui.updates.current", running), texts.get(about_look))
+                (with("tui.updates.current", running), about_look)
             }
-            _ => (running.to_owned(), texts.get(about_look)),
+            _ => (running.to_owned(), about_look),
         };
         let (key, ask) = next(view);
         let look = Row::new(texts.get(key), value, Does::Open(Action::Update(ask)));
@@ -299,7 +307,9 @@ mod tests {
     #[test]
     fn a_look_finds_a_version_and_the_same_row_installs_it() {
         let mut app = app();
-        assert_eq!(row(&mut app, "Check for")[1], "0.1.0+aaaaaaa · up to date");
+        let [_, value, about] = row(&mut app, "Check for");
+        assert_eq!(value, "0.1.0 · up to date");
+        assert!(about.ends_with("This is build aaaaaaa."), "{about}");
         assert_eq!(app.on_keys(b"\r", AREA), [Effect::Update(UpdateAsk::Look)]);
         assert_eq!(row(&mut app, "Check for")[1], "looking…");
         assert!(app.on_keys(b"\r", AREA).is_empty(), "one at a time");
@@ -313,7 +323,7 @@ mod tests {
         // The regular glance does not forget it.
         app.updates_told(UpdateAsk::See, Ok(view()));
         let [_, value, about] = row(&mut app, "Download");
-        assert_eq!(value, "0.2.0+bbbbbbb");
+        assert_eq!(value, "0.2.0");
         assert!(about.contains("No terminal ends"), "{about}");
         // An Enter that was meant for the look installs nothing.
         assert_eq!(app.on_keys(b"\r", AREA), []);
@@ -330,7 +340,7 @@ mod tests {
         app.updates_told(UpdateAsk::Install, Ok(done));
         assert!(app.update_ready());
         let [_, value, about] = row(&mut app, "Restart Weavr now");
-        assert_eq!(value, "0.2.0+bbbbbbb is ready");
+        assert_eq!(value, "0.2.0 is ready");
         assert!(about.contains("go on"), "{about}");
         assert_eq!(update_buttons(&app), 1);
         app.overlay = None;
@@ -368,7 +378,7 @@ mod tests {
         app.updates_told(UpdateAsk::Look, Ok(found));
         app.updates_told(UpdateAsk::See, Ok(view()));
         let [_, value, _] = row(&mut app, "Download");
-        assert_eq!(value, "the app 0.3.0+ccccccc");
+        assert_eq!(value, "the app 0.3.0");
     }
 
     #[test]
@@ -416,7 +426,7 @@ mod tests {
         app.on_keys(b"\r", AREA);
         app.updates_told(UpdateAsk::Look, Err("update_unreachable".into()));
         let [_, value, about] = row(&mut app, "Check for");
-        assert_eq!(value, "0.1.0+aaaaaaa");
+        assert_eq!(value, "0.1.0");
         assert!(about.contains("weavr.dev could not be reached"), "{about}");
         app.a_while_later(AREA);
         let problem = Some("update_not_a_release".to_owned());
