@@ -642,7 +642,11 @@ async fn what_stopped_with_the_service_goes_on_when_its_workspace_is_opened() {
     let agent = place
         .start("api", &["--model", "opus", "--", "fix the login"])
         .await;
-    sees(&mut place.attach(&agent.id).await, "LIVE ANSWER: fix the login").await;
+    sees(
+        &mut place.attach(&agent.id).await,
+        "LIVE ANSWER: fix the login",
+    )
+    .await;
     let away = place.start("docs", &[]).await;
     for one in [&agent, &away] {
         place.talk(&one.id).await;

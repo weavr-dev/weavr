@@ -90,6 +90,7 @@ fn as_json(view: &UpdateView) -> serde_json::Value {
         "checked_at": checked,
         "problem": view.problem,
         "app": view.app,
+        "app_available": view.app_available,
     })
 }
 
@@ -102,9 +103,10 @@ fn said(m: &Messages, ask: Ask, view: &UpdateView) -> String {
         (_, None, Some(build)) => with("update.installed", build),
         (_, None, None) => with("update.current", &view.running),
     };
-    match &view.app {
-        Some(build) => format!("{ours}\n{}", with("update.app", build)),
-        None => ours,
+    match (&view.app, &view.app_available) {
+        (Some(build), _) => format!("{ours}\n{}", with("update.app", build)),
+        (None, Some(build)) => format!("{ours}\n{}", with("update.app_available", build)),
+        (None, None) => ours,
     }
 }
 

@@ -73,11 +73,11 @@ pub fn is_plain_shell(program: Option<&str>, args: &[String]) -> bool {
 /// The program that runs in the shell `root`, if one does. `line` gives the command line of a
 /// process. A shell inside the shell is as good as that one, unless it runs a script or nobody
 /// can tell.
-pub fn runs_in_shell<'a>(
-    table: &'a [ProcInfo],
+pub fn runs_in_shell(
+    table: &[ProcInfo],
     root: u32,
     line: impl Fn(&ProcInfo) -> Option<String>,
-) -> Option<&'a ProcInfo> {
+) -> Option<&ProcInfo> {
     let waits = |p: &ProcInfo| {
         let line = line(p).unwrap_or_default();
         let mut words = words(&line);
