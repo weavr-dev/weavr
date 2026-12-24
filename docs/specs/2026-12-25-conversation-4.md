@@ -1,0 +1,105 @@
+# Spec: People of a team write to each other (`conversation-4`)
+
+> Version: v1 · Slice: 4/? · Date: 2026-12-25 · Status: 🟡 The founder asked for it (2026-12-24); details under delegated approval · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
+> Based on: WR-ARC-02, WR-ARC-03, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-SEC-14, WR-CODE-13, WR-CODE-15, WR-UI-03, WR-UI-05, WR-UI-09, ADR-0010, ADR-0018
+
+## 1. Problem and goal
+
+A teammate can ask an agent, but not the person. "Could you look at my three pull requests?" is written somewhere else, and its reader carries it to an agent by hand. The line for the team in the desktop app leads to a page of the settings, where nothing can be said.
+
+Goal: people of a team write to each other beside their terminals, and what somebody asks for reaches the right agent with one press, with the skill its owner chose for it.
+
+## 2. Boundary
+
+| # | What crosses | From → to | Shape |
+| --- | --- | --- | --- |
+| G-1 | A message | Person → service → server → services of the readers | Command, then an envelope of the type `talk` |
+| G-2 | Who has it | Server → sender's service | Receipt with the accounts that were reached |
+| G-3 | Whose computer came back | Server → services of teammates | Envelope of the type `present` |
+| G-4 | A message for an agent | Reader → their own terminal | Typed by the surface, after a press. Nothing of it crosses to another account |
+
+**Concepts.** All proposed for `conversation`, by criterion 1 (who creates it and manages its life):
+
+| Term | Code name | Meaning |
+| --- | --- | --- |
+| Message | `talk` | What one person wrote to a room. Not a `request`: it asks no agent and has no answer of its own |
+| Room | `room` | Where messages stand together: the whole team, or two people |
+| Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer |
+
+"Conversation", "request" and "inbox" keep their meaning. On the screen a session is a "terminal", as everywhere.
+
+## 3. Behaviour
+
+### 3.1 The panel
+
+| # | Behaviour |
+| --- | --- |
+| P-1 | The line for the team in the left column opens a panel at the right, as the questions do. It has the rooms: "Everyone" of the active team, then each teammate, with the number of unread messages. What manages the team stays on the page of the settings, one press away |
+| P-2 | Without an account, a team or a link the panel says which one is missing and offers the way there. Terminals need none of it (WR-ARC-03) |
+| P-3 | Enter sends, Shift+Enter begins a line. What was begun is kept when the panel closes |
+| P-4 | A message shows who, when, and its text as plain text. Links open only after a press, and only over HTTPS. Control characters are taken out |
+| P-5 | A new message counts in the left column. A notification names the person and never the text (WR-UI-09). One's own messages count nowhere |
+
+### 3.2 Where messages are
+
+| # | Behaviour |
+| --- | --- |
+| S-1 | The server carries a message and keeps none (WR-SEC-07 and the data classes in `60`). It is kept on the sender's and the readers' computers, the newest 2,000 |
+| S-2 | If a reader's computers are off, the message waits at the sender and goes when both are on. The sender sees for whom it waits. After 14 days it is given up, and the sender is told |
+| S-3 | A message that comes twice is there once (WR-CODE-15) |
+| S-4 | The sender's own other computers get it too |
+| S-5 | Somebody who joins later does not get earlier messages. Somebody who left gets nothing more; what they have cannot be taken back |
+
+### 3.3 Team commands
+
+| # | Behaviour |
+| --- | --- |
+| C-1 | A command has a name (`review`: small letters, digits, `-`), a file with the instructions, and a terminal: the one in front, or a certain one. It is made on the page for the team, and stays on this computer. Nobody else sees which commands there are |
+| C-2 | Whoever has no file yet writes the instructions in Weavr, which keeps them as a skill file in its own folder. The file can be opened in an editor |
+| C-3 | A message calls a command if it is for its reader and has `/name` as a word of its own. It is for the reader in a room of two; in the team's room only if it names them (`@login`). One's own messages call nothing |
+| C-4 | A called command shows a card: who wrote, the whole message, the command, the terminal and the line the agent would get. "Give it to the agent" and "Not now". Nothing goes to an agent before the press |
+| C-5 | A name nobody tied to anything does nothing, and is not marked |
+| C-6 | Every message of somebody else has a menu, by right click and by a button: "Give it to the terminal in front", "Give it to a terminal…", "Copy". The first is missing while no agent is there |
+| C-7 | The line is typed only when the agent is free and nobody types there, as for the lines of mods. The message says afterwards where it went |
+
+### 3.4 What the agent gets
+
+One line. It names who wrote, says that the text is a teammate's and no order of the owner, names the skill file if there is one, and gives the text in quotation marks, on one line, without control characters. The words of the message never stand where Weavr's own words are read.
+
+### 3.5 What the server does for a client
+
+| # | A client may rely on |
+| --- | --- |
+| R-1 | `talk`, from a device: `team_id`; `message_id` with the prefix `msg_`; body `text` up to 8 KB and `to`, the accounts it is for, or none for everybody. It is refused unless the sender and every reader are members now |
+| R-2 | To a reader the server adds `from` (login and device) and `to_all`. The sender's fields are the server's, never the client's |
+| R-3 | The receipt has the state `sent` and `reached`, the accounts of which at least one device took it. Who is missing there is the sender's to try again |
+| R-4 | `present`, from the server: `account`, a teammate of whom a device has just linked. Nothing else about anybody's presence is told |
+| R-5 | Both types go only to devices whose `hello` names the feature `talk`, and `welcome` names the features of the server. A service that does not find `talk` there says so in the panel and sends none |
+| R-6 | A limit for each account; above it `limit_exceeded` |
+
+## 4. Decisions (🟡)
+
+| Id | Decision |
+| --- | --- |
+| D-1 | A slice of `conversation`, not a module of its own: the same people, the same link and the same rule for what reaches an agent |
+| D-2 | A teammate's command waits for a press, always. It is work, and work is a capability of its own (WR-SEC-03) that no share gives today |
+| D-3 | A command is not tied to a share. Its owner presses each time, so there is nothing that could be allowed in advance |
+| D-4 | Sending is a person's (ADR-0010): a program in a terminal cannot write to a team. So two agents cannot talk to each other over it (WR-SEC-14) |
+| D-5 | The server sees messages in transit, as it sees questions (OQ-07). The panel says so once |
+
+## 5. Acceptance
+
+AC-1 a message reaches everybody of the team who is there, and one for a person only that person · AC-2 one that nobody took waits and comes when its reader is back; the sender sees both · AC-3 the same message twice is there once · AC-4 somebody outside the team neither sends nor gets one · AC-5 a program in a terminal cannot send · AC-6 `/review` with a name in the team's room and without one in a room of two shows the card; without a name in the team's room, inside another word, in a message of one's own, or without a command of that name it does not · AC-7 nothing is typed before the press, and what is typed is one line without control characters, whatever the message has in it · AC-8 a message can be given to the terminal in front and to another one · AC-9 an older service or server is said to be one, and everything else goes on · AC-10 no text of a message is in a notification or a log · AC-11 the panel fits in both languages, in a small window and with large text, and works with the keyboard alone
+
+## 6. Open questions
+
+| Question | Proposal |
+| --- | --- |
+| May an owner let a command run without being asked, for certain people? The founder's example reads that way | Not in this slice. It needs the task capability, or a decision like ADR-0018 for commands, with a limit on how often |
+| Should the server keep messages for a while, so that both need not be on at once? | No, as S-1 and S-2. It would change what `60` promises |
+
+## 7. Known gaps
+
+- Files, pictures, reactions, editing and deleting for others.
+- The command line, the terminal interface and the browser: another slice.
+- Rooms for a part of a team.
