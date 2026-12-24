@@ -42,18 +42,23 @@ pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'stati
 
 /// Whether `pid` is one of `roots` or runs below one of them.
 pub fn descends_from(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) -> bool {
+    nearest_root(table, pid, roots).is_some()
+}
+
+/// The first of `roots` on the way up from `pid`, itself included.
+pub fn nearest_root(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) -> Option<u32> {
     let mut current = pid;
     // A bounded walk: parent ids can be reused and even form a loop.
     for _ in 0..64 {
         if roots.contains(&current) {
-            return true;
+            return Some(current);
         }
         match table.iter().find(|p| p.pid == current) {
             Some(p) if p.parent != 0 && p.parent != current => current = p.parent,
-            _ => return false,
+            _ => return None,
         }
     }
-    false
+    None
 }
 
 /// Whether `one` and `other` are for the same people and the same place.

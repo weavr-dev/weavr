@@ -62,15 +62,7 @@ impl Updates {
     /// The app cannot do it itself: it is often closed. What goes wrong here is no reason to
     /// say that Weavr is not current. Returns the build it installed.
     async fn renew_app(&self) -> Option<String> {
-        let ours = self.place().ok()?;
-        let installed = weavr_update::build_of(&ours.folder, APP.1).await?;
-        let app = Place {
-            build: installed,
-            built_at: None,
-            folder: ours.folder.clone(),
-            programs: vec![APP.1.to_owned()],
-        };
-        app.updates_itself().ok()?;
+        let app = self.app_place().await?;
         let done = match Source::from_env() {
             Ok(source) => weavr_update::update(&source.part(APP.0), &self.app, &app).await,
             Err(e) => Err(e),
@@ -85,6 +77,27 @@ impl Updates {
             Err(e) => tracing::warn!(code = e.code(), "no update of the app"),
         }
         None
+    }
+
+    /// The app beside this program, if it is there and a released one.
+    async fn app_place(&self) -> Option<Place> {
+        let ours = self.place().ok()?;
+        let app = Place {
+            build: weavr_update::build_of(&ours.folder, APP.1).await?,
+            built_at: None,
+            folder: ours.folder.clone(),
+            programs: vec![APP.1.to_owned()],
+        };
+        app.updates_itself().ok()?;
+        Some(app)
+    }
+
+    /// A newer build of the app. That it could not be looked up is said nowhere, as above.
+    async fn look_for_app(&self) -> Option<String> {
+        let app = self.app_place().await?;
+        let source = Source::from_env().ok()?.part(APP.0);
+        let found = weavr_update::look(&source, &self.app, &app).await;
+        found.ok().flatten().map(|r| build(&r))
     }
 
     async fn try_now(&self) {
@@ -116,6 +129,7 @@ impl Updates {
             let found = self.look().await;
             view.problem = found.as_ref().err().map(|e| e.code().to_owned());
             view.available = found.ok().flatten().map(|r| build(&r));
+            view.app_available = self.look_for_app().await;
         }
         Response::Update(Box::new(view))
     }
@@ -148,6 +162,7 @@ impl Updates {
             running: BUILD.to_owned(),
             installed: installed.map(|i| format!("{}+{}", i.version, i.commit)),
             available: None,
+            app_available: None,
             checked_at_ms: state.checked_at_ms,
             problem: state.problem,
             app: None,

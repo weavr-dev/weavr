@@ -88,6 +88,8 @@ pub(crate) fn view(info: &weavr_session::SessionInfo) -> SessionView {
         args: Vec::new(),
         continues: None,
         left: false,
+        started_by: info.started_by.as_ref().map(ToString::to_string),
+        home: info.home.clone(),
     }
 }
 

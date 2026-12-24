@@ -5,6 +5,7 @@ mod agents;
 mod asking;
 mod background;
 mod continuing;
+mod idle;
 mod person;
 mod starting;
 mod streams;
@@ -180,6 +181,8 @@ struct DaemonHandler {
     askers: asking::Askers,
     /// Which sessions were started from inside one.
     starts: starting::Starts,
+    /// Held while a workspace goes on, so that nothing is started twice.
+    going: Mutex<()>,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
@@ -224,6 +227,7 @@ impl DaemonHandler {
             speakers: Mutex::default(),
             askers: asking::Askers::default(),
             starts: starting::Starts::default(),
+            going: Mutex::default(),
             told: Mutex::default(),
             sizes,
             remote,
@@ -390,7 +394,7 @@ impl DaemonHandler {
         let shown = layout.map(Layout::sessions).unwrap_or_default();
         let folder = weavr_session::workspace_key(path);
         let here = |s: &SessionInfo| {
-            shown.contains(&s.id) || weavr_session::workspace_key(&s.workspace) == folder
+            shown.contains(&s.id) || weavr_session::workspace_key(s.listed_in()) == folder
         };
         let sessions = self.registry.list();
         let running = sessions.iter().filter(|s| s.state == SessionState::Running);
@@ -680,7 +684,7 @@ impl DaemonHandler {
 
     /// Starts a session, for this computer's surfaces and for its owner's browsers alike.
     fn start_session(&self, alias: Option<Alias>, spec: CommandSpec, size: TermSize) -> Response {
-        self.start_session_as(alias, spec, None, size)
+        self.start_session_as(alias, spec, None, size, None)
     }
 
     /// As [`SessionRegistry::start_as`].
@@ -690,8 +694,11 @@ impl DaemonHandler {
         spec: CommandSpec,
         run: Option<&CommandSpec>,
         size: TermSize,
+        by: Option<&SessionId>,
     ) -> Response {
-        let started = self.registry.start_as(alias, self.named(spec), run, size);
+        let started = self
+            .registry
+            .start_as(alias, self.named(spec), run, size, by);
         // A shared workspace or computer has it at once, not at the link's next beat.
         if started.is_ok() && self.sharing() {
             self.publish();
@@ -769,6 +776,63 @@ impl DaemonHandler {
                 Ok((Scope::Device, None, short_name(&name.unwrap_or_default())))
             }
         }
+    }
+
+    /// Starts a session or an agent; `by` is the session it is asked from.
+    fn start_request(&self, request: Request, by: Option<&SessionId>) -> Response {
+        match request {
+            Request::StartSession {
+                alias,
+                program,
+                args,
+                cwd,
+                cols,
+                rows,
+            } => {
+                let Ok(alias) = alias.as_deref().map(Alias::new).transpose() else {
+                    return refusal("invalid_alias");
+                };
+                let spec = CommandSpec { program, args, cwd };
+                self.start_session_as(alias, spec, None, TermSize { cols, rows }, by)
+            }
+            Request::StartAgent {
+                tool,
+                model,
+                task,
+                alias,
+                cwd,
+                cols,
+                rows,
+            } => {
+                let wanted = starting::Wanted {
+                    tool,
+                    model,
+                    task,
+                    alias,
+                    cwd,
+                };
+                self.start_agent(&wanted, TermSize { cols, rows }, by)
+            }
+            _ => refusal("unsupported_request"),
+        }
+    }
+
+    /// The session from inside which `caller` runs, if that can be told (`session-10`, D-5).
+    fn session_of(&self, caller: &Caller) -> Option<SessionId> {
+        let pid = caller
+            .pid()
+            .filter(|_| caller.in_session() != Some(false))?;
+        let table = crate::platform::processes().ok()?;
+        let sessions = self.registry.list();
+        let running = sessions.iter().filter(|s| s.state == SessionState::Running);
+        let roots: Vec<(u32, &SessionId)> = running
+            .filter_map(|s| Some((self.registry.process(&s.id)?.pid()?, &s.id)))
+            .collect();
+        let pids: Vec<u32> = roots.iter().map(|(pid, _)| *pid).collect();
+        let root = crate::grants::nearest_root(&table, pid, &pids)?;
+        roots
+            .into_iter()
+            .find_map(|(pid, id)| (pid == root).then(|| id.clone()))
     }
 
     /// Process ids of the sessions this service runs.
@@ -970,10 +1034,38 @@ impl Handler for DaemonHandler {
             return refusal;
         }
         match request {
-            Request::StartSession { .. }
-            | Request::StartAgent { .. }
-            | Request::StartAgain { .. }
-            | Request::OpenWorkspace { empty: false, .. } => {
+            Request::StartSession { .. } | Request::StartAgent { .. } => {
+                let by = self.session_of(&caller);
+                let start = || self.start_request(request, by.as_ref());
+                self.starts.counted(self, &caller, start)
+            }
+            Request::OpenWorkspace {
+                path,
+                cols,
+                rows,
+                empty: true,
+                ended,
+                go_on,
+            } => {
+                let open = |go_on| Request::OpenWorkspace {
+                    path: path.clone(),
+                    cols,
+                    rows,
+                    empty: true,
+                    ended,
+                    go_on,
+                };
+                // Too much was started from inside sessions already: it still opens.
+                let full = refusal("too_many_started");
+                let started = go_on.is_some().then(|| {
+                    let start = || self.handle(open(go_on));
+                    self.starts.counted(self, &caller, start)
+                });
+                started
+                    .filter(|reply| *reply != full)
+                    .unwrap_or_else(|| self.handle(open(None)))
+            }
+            Request::StartAgain { .. } | Request::OpenWorkspace { .. } => {
                 self.starts.counted(self, &caller, || self.handle(request))
             }
             Request::AskRemote { .. } => {
@@ -1104,41 +1196,10 @@ impl Handler for DaemonHandler {
                 },
                 Err(reply) => reply,
             },
-            Request::StartSession {
-                alias,
-                program,
-                args,
-                cwd,
-                cols,
-                rows,
-            } => {
-                let alias = match alias.as_deref().map(Alias::new).transpose() {
-                    Ok(alias) => alias,
-                    Err(_) => {
-                        return refusal("invalid_alias");
-                    }
-                };
-                let spec = CommandSpec { program, args, cwd };
-                self.start_session(alias, spec, TermSize { cols, rows })
+            Request::StartSession { .. } | Request::StartAgent { .. } => {
+                self.start_request(request, None)
             }
-            Request::StartAgent {
-                tool,
-                model,
-                task,
-                alias,
-                cwd,
-                cols,
-                rows,
-            } => {
-                let wanted = starting::Wanted {
-                    tool,
-                    model,
-                    task,
-                    alias,
-                    cwd,
-                };
-                self.start_agent(&wanted, TermSize { cols, rows })
-            }
+            Request::GoingOn { sessions } => self.going_on_now(&sessions),
             Request::StartAgain {
                 session,
                 going_on,
@@ -1166,16 +1227,23 @@ impl Handler for DaemonHandler {
                 rows,
                 empty,
                 ended,
+                go_on,
             } => {
-                let shell = (!empty).then_some(TermSize { cols, rows });
+                let size = TermSize { cols, rows };
+                let shell = (!empty).then_some(size);
                 match self.registry.open_workspace(&path, shell, ended) {
-                    Ok((path, layout)) => {
+                    Ok((path, mut layout)) => {
+                        let went_on = match go_on.filter(|_| ended) {
+                            Some(away) => self.go_on_in(&path, &mut layout, &away, size),
+                            None => Vec::new(),
+                        };
                         let sessions = self.sessions_in(&layout, ended);
                         Response::Workspace {
                             path,
                             revision: weavr_session::revision(&layout),
                             layout: Box::new(layout),
                             sessions,
+                            went_on,
                         }
                     }
                     Err(e) => session_reply(Err(e), "open_workspace_failed"),
@@ -1299,5 +1367,34 @@ mod tests {
         assert!(!t.again(), "then it is done");
         assert!(t.begin(), "and the next one starts");
         assert!(!t.again());
+    }
+
+    /// `session-10`, H-5: standing in a shared workspace shares nothing.
+    #[test]
+    fn a_share_of_a_workspace_does_not_reach_a_helper_in_another_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = weavr_client::StatePaths::at(dir.path());
+        let folder = |name: &str| dir.path().join(name);
+        let shop = weavr_session::workspace_key(&folder("shop-api"));
+        let share = serde_json::json!([{"id": "grt_1", "team_id": "team_1", "team": "core",
+            "grantee": "elif", "scope": {"kind": "workspace", "id": "wsp_1"}, "workspace": shop,
+            "capabilities": ["discover", "ask"], "unlimited": true}]);
+        std::fs::write(dir.path().join("grants.json"), share.to_string()).unwrap();
+        let view = |id: &str, place: &str, home: Option<&str>| {
+            let mut view: super::SessionView = serde_json::from_value(serde_json::json!({
+                "id": id, "alias": id, "workspace": folder(place), "state": "running",
+                "started_at_ms": 0, "exit_code": null}))
+            .unwrap();
+            view.home = home.map(folder);
+            view
+        };
+        let running = [
+            view("ses_1", "shop-api", None),
+            view("ses_2", "web-shop", Some("shop-api")),
+            view("ses_3", "shop-api", Some("web-shop")),
+        ];
+        let told = super::directory(&paths, &running, &[]).sessions;
+        let told: Vec<&str> = told.iter().map(|s| s.session_id.as_str()).collect();
+        assert_eq!(told, ["ses_1", "ses_3"]);
     }
 }

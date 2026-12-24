@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use weavr_adapter::{NewAgent, Templates};
 use weavr_session::{CommandSpec, SessionState, TermSize};
-use weavr_types::{Alias, Provider};
+use weavr_types::{Alias, Provider, SessionId};
 
 use super::DaemonHandler;
 use crate::ipc::{Caller, Response, refusal};
@@ -73,7 +73,12 @@ pub(super) struct Wanted {
 }
 
 impl DaemonHandler {
-    pub(super) fn start_agent(&self, wanted: &Wanted, size: TermSize) -> Response {
+    pub(super) fn start_agent(
+        &self,
+        wanted: &Wanted,
+        size: TermSize,
+        by: Option<&SessionId>,
+    ) -> Response {
         let by_id = |p: &Provider| p.id() == wanted.tool;
         let provider = Provider::ALL.into_iter().find(by_id);
         let templates = Templates::load(Some(&self.paths.agents_dir()));
@@ -114,7 +119,7 @@ impl DaemonHandler {
                     args,
                     cwd: wanted.cwd.clone(),
                 };
-                self.start_session(Some(alias), spec, size)
+                self.start_session_as(Some(alias), spec, None, size, by)
             }
             Err(why) => refusal(why.code()),
         }

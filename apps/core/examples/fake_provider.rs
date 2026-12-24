@@ -79,8 +79,10 @@ fn main() {
         }
         // `--with-shell`: Claude Code's footer while a command runs in its background.
         let shell = args.iter().any(|a| a == "--with-shell");
+        // `--at-rest`: the same footer while nothing runs there.
+        let at_rest = args.iter().any(|a| a == "--at-rest");
         if !args.iter().any(|a| a.starts_with("--fake-")) {
-            agent::run(name.starts_with("claude"), shell);
+            agent::run(name.starts_with("claude"), shell, at_rest);
         }
         let _child = child;
         loop {
@@ -224,7 +226,7 @@ mod agent {
         record: Option<std::path::PathBuf>,
     }
 
-    pub fn run(claude: bool, shell: bool) {
+    pub fn run(claude: bool, shell: bool, at_rest: bool) {
         // Without a terminal it only waits, as before.
         if raw_terminal().is_err() {
             return;
@@ -272,6 +274,7 @@ mod agent {
             sign: named("--sign").unwrap_or_else(|| if claude { "❯" } else { ">" }.to_owned()),
             footer: match shell {
                 true => "\n  ⏵⏵ auto mode on · 1 shell · ↓ to manage",
+                false if at_rest => "\n  ⏵⏵ auto mode on",
                 false => "",
             },
             keys,

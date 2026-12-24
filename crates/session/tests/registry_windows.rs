@@ -550,16 +550,25 @@ fn a_tab_without_any_terminal_goes_when_its_workspace_is_opened() {
     }
     layout.active_tab = 2;
     let beside = layout.tabs[2].focus;
-    layout.split(beside, weavr_session::SplitDir::SideBySide).unwrap();
+    layout
+        .split(beside, weavr_session::SplitDir::SideBySide)
+        .unwrap();
     layout.active_tab = 3;
     reg.save_layout(dir.path(), &layout, None).unwrap();
     reg.terminate(&closed).unwrap();
 
     let (_, opened) = reg.open_workspace(dir.path(), None, true).unwrap();
-    assert_eq!(opened.sessions(), [first.clone(), split.clone(), last.clone()]);
+    assert_eq!(
+        opened.sessions(),
+        [first.clone(), split.clone(), last.clone()]
+    );
     assert_eq!(opened.tabs.len(), 3);
     assert_eq!(opened.active_tab, 2, "the same tab is in front");
-    assert_eq!(leaf_sessions(&opened).len(), 4, "a split tab keeps its free pane");
+    assert_eq!(
+        leaf_sessions(&opened).len(),
+        4,
+        "a split tab keeps its free pane"
+    );
     for id in [&first, &split, &last] {
         reg.terminate(id).unwrap();
     }
@@ -588,7 +597,10 @@ fn a_helper_stands_where_its_starter_does() {
     let helper = run(&web, Some(&agent.id));
     let below = run(&docs, Some(&helper.id));
     assert_eq!((&agent.started_by, &agent.home), (&None, &None));
-    assert_eq!((&near.started_by, &near.home), (&Some(agent.id.clone()), &None));
+    assert_eq!(
+        (&near.started_by, &near.home),
+        (&Some(agent.id.clone()), &None)
+    );
     assert_eq!(helper.started_by, Some(agent.id.clone()));
     assert_eq!(helper.home.as_deref(), Some(shop.as_path()));
     assert_eq!(helper.workspace, web, "what it works in is not hidden");
@@ -597,7 +609,10 @@ fn a_helper_stands_where_its_starter_does() {
     // The starter goes on in a new session.
     let again = run(&shop, None);
     reg.goes_on_as(&agent.id, &again.id).unwrap();
-    assert_eq!(reg.find(&helper.id).unwrap().started_by, Some(again.id.clone()));
+    assert_eq!(
+        reg.find(&helper.id).unwrap().started_by,
+        Some(again.id.clone())
+    );
     for id in [&agent.id, &near.id, &again.id] {
         reg.terminate(id).unwrap();
     }

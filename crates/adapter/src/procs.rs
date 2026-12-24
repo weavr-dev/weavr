@@ -3,6 +3,7 @@
 use std::io;
 
 use crate::Provider;
+use crate::shell::{is_console, is_shell};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcInfo {
@@ -47,32 +48,14 @@ pub fn find_program<T>(
 /// The program that a person of the terminal `root` looks at: `root` itself, or the nearest one
 /// below it that is no shell. `None`: a shell waits for a command.
 pub fn front_program(table: &[ProcInfo], root: u32) -> Option<&ProcInfo> {
-    const SHELLS: [&str; 10] = [
-        "cmd",
-        "powershell",
-        "pwsh",
-        "sh",
-        "bash",
-        "zsh",
-        "fish",
-        "dash",
-        "ksh",
-        "nu",
-    ];
-    let stem = |p: &ProcInfo| {
-        let name = p.name.to_lowercase();
-        // A login shell has a dash before its name.
-        let name = name.strip_suffix(".exe").unwrap_or(&name);
-        name.trim_start_matches('-').to_owned()
-    };
     let mut at = table.iter().find(|p| p.pid == root)?;
     // Bounded: parent ids can be reused and even form a loop.
     for _ in 0..64 {
-        if !SHELLS.contains(&stem(at).as_str()) {
+        if !is_shell(&at.name) {
             return Some(at);
         }
         // Windows runs a `conhost` beside every console program.
-        let below = |p: &&ProcInfo| p.parent == at.pid && p.pid != at.pid && stem(p) != "conhost";
+        let below = |p: &&ProcInfo| p.parent == at.pid && p.pid != at.pid && !is_console(&p.name);
         at = table.iter().find(below)?;
     }
     None
@@ -117,7 +100,7 @@ impl Script {
 }
 
 /// The words of a command line; quotes keep the spaces of a path together.
-fn words(line: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn words(line: &str) -> impl Iterator<Item = &str> {
     let mut rest = line.trim_start();
     std::iter::from_fn(move || {
         let (word, after) = match rest.strip_prefix('"') {

@@ -1,15 +1,17 @@
 //! Starting again what ended, with the conversation of an AI tool or a new one. What is known
 //! about a tool's conversations and its options is the adapter's (`weavr_adapter::continues`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use weavr_adapter::{Known, Templates, afresh, continuing, named_conversation, naming};
 use weavr_session::{
-    CommandSpec, IdSource, LastScreen, ProcessStatus, RandomIds, SessionInfo, TermSize,
+    CommandSpec, IdSource, LastScreen, Layout, ProcessStatus, RandomIds, SessionInfo, TermSize,
 };
 use weavr_types::{Continues, Provider, SessionId, SessionState, tool_in};
 
 use super::{DaemonHandler, typed, view_with_program};
+use weavr_client::WentOn;
+
 use crate::ipc::{Response, SessionView, refusal};
 
 /// The size of the empty screen of a session whose last one is not kept.
@@ -175,13 +177,83 @@ impl DaemonHandler {
             let templates = Templates::load(Some(&self.paths.agents_dir()));
             spec.args = templates.without_task(program, &afresh(program, &spec.args, &random));
         }
-        let started = self.start_session_as(Some(info.alias), spec, run.as_ref(), size);
+        let by = info.started_by.as_ref();
+        let started = self.start_session_as(Some(info.alias), spec, run.as_ref(), size, by);
         // The new terminal has it now.
-        if matches!(started, Response::Session { .. })
-            && let Err(e) = self.registry.forget(&info.id)
-        {
-            tracing::warn!(error = %e, "what was started again could not be forgotten");
+        if let Response::Session { session } = &started {
+            let new = SessionId::parse(&session.id).ok();
+            let moved = new.map_or(Ok(()), |new| self.registry.goes_on_as(&info.id, &new));
+            if let Err(e) = moved.and_then(|()| self.registry.forget(&info.id)) {
+                tracing::warn!(error = %e, "what was started again could not be forgotten");
+            }
         }
         started
+    }
+
+    /// Whether a session that stopped with the service goes on without being asked, and if so
+    /// whether that takes up a conversation: only what is certain (`adapter-13`, G-2 to G-4).
+    fn goes_on_by_itself(&self, id: &SessionId) -> Option<bool> {
+        let (info, spec) = self.registry.remembered(id)?;
+        if !self.whole_view(&info).left {
+            return None;
+        }
+        if let Some(tool) = self.ended_tool(&info, &spec) {
+            return (self.goes_on(&info, &tool)? == Continues::Yes).then_some(true);
+        }
+        let shell = weavr_adapter::is_plain_shell(spec.program.as_deref(), &spec.args);
+        // A tool was in it, and nobody can say how to get back to that.
+        (shell && self.registry.open_tool(id).is_none()).then_some(false)
+    }
+
+    /// Starts what stopped with the service again in the panes of `layout`, except `away`, and
+    /// stores the layout. Two that ask at once start nothing twice (G-7).
+    pub(super) fn go_on_in(
+        &self,
+        path: &Path,
+        layout: &mut Layout,
+        away: &[String],
+        size: TermSize,
+    ) -> Vec<WentOn> {
+        let _alone = self.going.lock();
+        // Whoever was here before may have changed it.
+        if let Ok(Some(now)) = self.registry.layout_of(path) {
+            *layout = now;
+        }
+        let mut done = Vec::new();
+        for id in layout.sessions() {
+            if away.iter().any(|a| a == id.as_str()) {
+                continue;
+            }
+            let Some(conversation) = self.goes_on_by_itself(&id) else {
+                continue;
+            };
+            let alias = self.registry.remembered(&id);
+            let alias = alias.map_or(String::new(), |(info, _)| info.alias.to_string());
+            let (new, refused) = match self.start_again(id.as_str(), conversation, size) {
+                Response::Session { session } => (Some(session.id), None),
+                Response::Error { code } => (None, Some(code)),
+                _ => (None, Some("start_failed".to_owned())),
+            };
+            done.push(WentOn {
+                old: id.to_string(),
+                alias,
+                new,
+                refused,
+            });
+        }
+        let new: Vec<(SessionId, SessionId)> = done
+            .iter()
+            .filter_map(|w| {
+                let old = SessionId::parse(&w.old).ok()?;
+                Some((old, SessionId::parse(w.new.as_deref()?).ok()?))
+            })
+            .collect();
+        if !new.is_empty() {
+            match self.registry.replace_in_layout(path, &new) {
+                Ok(stored) => *layout = stored.unwrap_or_else(|| layout.clone()),
+                Err(e) => tracing::warn!(error = %e, "the panes of what went on were not stored"),
+            }
+        }
+        done
     }
 }

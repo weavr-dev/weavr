@@ -504,6 +504,28 @@ impl SessionRegistry {
         Ok(true)
     }
 
+    /// Puts sessions in the panes of others in the stored layout of `path`, each second one in
+    /// the place of the first. The layout as it is now; `None` when none is stored.
+    pub fn replace_in_layout(
+        &self,
+        path: &Path,
+        new: &[(SessionId, SessionId)],
+    ) -> Result<Option<Layout>, SessionError> {
+        let _alone = lock(&self.inner.layouts);
+        let key = workspace_key(path);
+        let Some((stored_path, mut layout)) = self.inner.store.load_layout(&key)? else {
+            return Ok(None);
+        };
+        for (old, new) in new {
+            let pane = layout.tabs.iter().find_map(|tab| tab.root.pane_of(old));
+            if let Some(pane) = pane {
+                layout.assign(pane, new.clone());
+            }
+        }
+        self.store_layout(&key, &stored_path, &layout)?;
+        Ok(Some(layout))
+    }
+
     /// Names a stored workspace; an empty `title` returns it to its folder's name. `false` if
     /// it is not stored.
     pub fn rename_workspace(&self, path: &Path, title: &str) -> Result<bool, SessionError> {

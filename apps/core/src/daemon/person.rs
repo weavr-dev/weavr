@@ -57,6 +57,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::OrderWorkspaces { .. }
         | Request::ForgetWorkspace { .. }
         | Request::SaveLayout { .. }
+        | Request::GoingOn { .. }
         | Request::MayAsk
         | Request::Stages
         | Request::Work { .. }
