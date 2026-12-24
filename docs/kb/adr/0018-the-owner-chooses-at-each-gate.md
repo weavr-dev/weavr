@@ -17,10 +17,10 @@ ADR-0013 sent an accepted question to the open agent, but kept a separate read-o
 
 ## Decision
 
-Option 2. The intake gate and the release gate are each held by the owner or open: `manual`, `auto-release`, `auto-intake`, `auto`. No agent is started for a teammate's question.
+Option 2. The intake gate and the release gate are each held by the owner or open: `manual-both` (both held), `manual` (only the question), `auto-intake` (only the answer), `auto` (neither). No agent is started for a teammate's question.
 
-- Unknown names mean `manual`. The earlier `auto-accept` counts as unknown, so no grant from before becomes wider.
-- A new share starts with `auto-release`, which is what sharing has meant since ADR-0013.
+- Unknown names mean `manual-both`. The earlier `auto-accept` counts as unknown, so no grant from before becomes wider.
+- `manual` keeps the meaning it has had since ADR-0013: the owner accepts the question and the answer goes by itself. A new share starts with it, and shares from before do not change.
 - All other protections of ADR-0013 stay, in every mode.
 
 ## The price

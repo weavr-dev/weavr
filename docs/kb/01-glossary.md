@@ -37,7 +37,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | --- | --- | --- | --- |
 | Capability | `capability` | A kind of thing the other side may do in a session: `discover`, `status`, `ask`, `task`, `view`, `control` | `policy` |
 | Grant | `grant` | Permission an owner gives to a specific person, for a specific session, with specific capabilities and an end time | `policy` |
-| Approval mode | `approval_mode` | Which gates of a capability need a person's approval: `manual`, `auto-release`, `auto-intake`, `auto` (ADR-0018) | `policy` |
+| Approval mode | `approval_mode` | Which gates of a capability need a person's approval: `manual`, `manual-both`, `auto-intake`, `auto` (ADR-0018) | `policy` |
 | Intake gate | `intake_gate` | The point where an incoming request is accepted | `policy` (the rule), `conversation` (running it) |
 | Release gate | `release_gate` | The point where content about to leave the device is approved | `policy` (the rule), `conversation` (running it) |
 | Team policy | `team_policy` | The ceiling a team admin puts on the grants that can be given in the team | `policy` |
