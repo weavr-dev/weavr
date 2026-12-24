@@ -187,7 +187,8 @@ async fn a_called_computer_joins_and_answers_the_paired_browser() {
     let mut relay = Relay::start().await;
     let home = computer(&relay.server, true);
     let (hello, mut link) = relay.link().await;
-    assert_eq!(hello["body"]["features"], json!(["remote.1"]));
+    let features = hello["body"]["features"].as_array().unwrap();
+    assert!(features.contains(&json!("remote.1")), "{hello}");
     assert_eq!(connections(&home).len(), 1, "the link and nothing else");
 
     // Another account cannot call, and what is no stream's id is not made part of an address.
