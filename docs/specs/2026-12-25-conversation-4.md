@@ -35,8 +35,8 @@ Goal: people of a team write to each other beside their terminals, and what some
 | # | Behaviour |
 | --- | --- |
 | P-1 | The line for the team in the left column opens a panel at the right, as the questions do. It has the rooms: "Everyone" of the active team, then each teammate, with the number of unread messages. What manages the team stays on the page of the settings, one press away |
-| P-2 | Without an account, a team or a link the panel says which one is missing and offers the way there. Terminals need none of it (WR-ARC-03) |
-| P-3 | Enter sends, Shift+Enter begins a line. What was begun is kept when the panel closes |
+| P-2 | Without an account the line opens the page of the settings. Without a team or a link the panel says which one is missing and offers the way there. Terminals need none of it (WR-ARC-03) |
+| P-3 | The field has one line and Enter sends. A text that does not fit is shown whole above it. What was begun is kept when the panel closes |
 | P-4 | A message shows who, when, and its text as plain text. Links open only after a press, and only over HTTPS. Control characters are taken out |
 | P-5 | A new message counts in the left column. A notification names the person and never the text (WR-UI-09). One's own messages count nowhere |
 
@@ -54,12 +54,12 @@ Goal: people of a team write to each other beside their terminals, and what some
 
 | # | Behaviour |
 | --- | --- |
-| C-1 | A command has a name (`review`: small letters, digits, `-`), a file with the instructions, and a terminal: the one in front, or a certain one. It is made on the page for the team, and stays on this computer. Nobody else sees which commands there are |
-| C-2 | Whoever has no file yet writes the instructions in Weavr, which keeps them as a skill file in its own folder. The file can be opened in an editor |
+| C-1 | A command has a name (`review`: up to 32 letters, digits and `-`; capital and small letters are the same), a file with the instructions (`.md` or `.txt`), and a terminal: the one in front, or a certain one. It is made on the page for the team, and stays on this computer. Nobody else sees which commands there are |
+| C-2 | Whoever has no file yet writes the instructions in Weavr, which keeps them as a skill file in its own folder. The file can be opened in an editor, and stays when the command is removed |
 | C-3 | A message calls a command if it is for its reader and has `/name` as a word of its own. It is for the reader in a room of two; in the team's room only if it names them (`@login`). One's own messages call nothing |
-| C-4 | A called command shows a card: who wrote, the whole message, the command, the terminal and the line the agent would get. "Give it to the agent" and "Not now". Nothing goes to an agent before the press |
+| C-4 | A called command shows a card over the terminals: who wrote, the command, the terminal and the whole line the agent would get, with the message in it. Under the message in the panel stand the command and the terminal. Both have "Give it to the agent" and "Not now". Nothing goes to an agent before the press |
 | C-5 | A name nobody tied to anything does nothing, and is not marked |
-| C-6 | Every message of somebody else has a menu, by right click and by a button: "Give it to the terminal in front", "Give it to a terminal…", "Copy". The first is missing while no agent is there |
+| C-6 | Every message of somebody else has actions that open under it, by right click and by a button: ask the terminal in front, ask another terminal, open the link in it, copy. Those that ask are missing while there is no agent for them |
 | C-7 | The line is typed only when the agent is free and nobody types there, as for the lines of mods. The message says afterwards where it went |
 
 ### 3.4 What the agent gets
@@ -70,9 +70,9 @@ One line. It names who wrote, says that the text is a teammate's and no order of
 
 | # | A client may rely on |
 | --- | --- |
-| R-1 | `talk`, from a device: `team_id`; `message_id` with the prefix `msg_`; body `text` up to 8 KB and `to`, the accounts it is for, or none for everybody. It is refused unless the sender and every reader are members now |
-| R-2 | To a reader the server adds `from` (login and device) and `to_all`. The sender's fields are the server's, never the client's |
-| R-3 | The receipt has the state `sent` and `reached`, the accounts of which at least one device took it. Who is missing there is the sender's to try again |
+| R-1 | `talk`, from a device: `team_id`; `message_id` with the prefix `msg_`; body `text` up to 8 KB, `to_all` for the room of the team, and `to`, the accounts it still has to reach; none means everybody. In a room of two `to` has one account. It is refused unless the sender and every reader are members now |
+| R-2 | To a reader the server adds `from` (login and device). The sender's fields are the server's, never the client's |
+| R-3 | The receipt has the state `sent` and `reached`, the accounts of which at least one device took it, and `missing`, the members of whom none did. Those are the sender's to try again. Somebody who is no member any more is in neither |
 | R-4 | `present`, from the server: `account`, a teammate of whom a device has just linked. Nothing else about anybody's presence is told |
 | R-5 | Both types go only to devices whose `hello` names the feature `talk`, and `welcome` names the features of the server. A service that does not find `talk` there says so in the panel and sends none |
 | R-6 | A limit for each account; above it `limit_exceeded` |
