@@ -150,6 +150,7 @@ impl App {
             folder: session.workspace.clone(),
         };
         self.endings.told(&id, session.continues);
+        self.helpers.told(&id, session);
         if session.left {
             self.endings.left.insert(id.clone());
         }

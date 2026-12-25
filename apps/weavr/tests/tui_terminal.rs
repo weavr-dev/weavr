@@ -8,13 +8,13 @@ mod screen;
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use screen::*;
 use support::terminal::Terminal;
 use support::*;
 use weavr_cli::tui::tree::sidebar_width;
-use weavr_types::SESSION_MARKER_ENV;
+use weavr_types::{HELPER_STAYS, SESSION_MARKER_ENV};
 
 fn open_in_terminal(home: &TestHome, work: &Path) -> Terminal {
     let work = work.display().to_string();
@@ -1444,6 +1444,47 @@ fn a_program_that_ended_before_the_interface_was_opened_has_a_tab() {
     );
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
+/// `session-10`, AC-10 and AC-11: started from inside another terminal, as an agent does it.
+#[test]
+fn a_helper_that_finished_leaves_the_list_and_undo_brings_it_back() {
+    let home = TestHome::new();
+    let work = home.path().join("shop-api");
+    std::fs::create_dir_all(&work).unwrap();
+    let view = open_in_terminal(&home, &work);
+    let screen = || view.screen_text();
+    let one = || listed(&screen()) == 1;
+    assert!(wait_until(Duration::from_secs(20), one), "{}", screen());
+    std::thread::sleep(Duration::from_secs(1));
+    let start = "session start --name review -- cmd.exe /d /c echo all green";
+    let line = format!("\"{}\" {start}\r", env!("CARGO_BIN_EXE_weavr"));
+    view.write_input(line.as_bytes()).unwrap();
+    sees(&view, "└ review");
+    let seen = Instant::now();
+    let gone = || !screen().contains("└ review");
+    assert!(wait_until(Duration::from_secs(60), gone), "{}", screen());
+    let stayed = seen.elapsed();
+    assert!(stayed > HELPER_STAYS / 2, "a person sees it: {stayed:?}");
+    assert!(one() && screen().contains("session start"), "{}", screen());
+
+    view.write_input(b"\x02u").unwrap();
+    sees(&view, "Ended, exit code 0");
+    let shown = screen();
+    assert!(shown.contains("all green"), "{shown}");
+    assert!(shown.contains("└ review"), "{shown}");
+    assert!(!shown.contains("session start"), "in front: {shown}");
+
+    // Its time was over long before, so it does not get another one in the next window.
+    view.write_input(b"\x021").unwrap();
+    sees(&view, "session start");
+    assert!(screen().contains("└ review"), "{}", screen());
+    leave(&view);
+    let view = open_in_terminal(&home, &work);
+    sees(&view, "session start");
+    let gone = || !view.screen_text().contains("└ review");
+    assert!(wait_until(HELPER_STAYS / 3, gone), "{}", view.screen_text());
+    leave(&view);
 }
 
 /// A home whose person wants that nothing goes on by itself.

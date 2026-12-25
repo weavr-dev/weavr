@@ -55,6 +55,7 @@ fn open_after(bytes: &[u8]) -> Option<bool> {
 impl App {
     /// `bytes` went to `session`.
     pub(super) fn line_goes_on(&mut self, session: &SessionId, bytes: &[u8]) {
+        self.helpers.by_hand(session);
         match open_after(bytes) {
             Some(true) => self.begun.line = Some(session.clone()),
             Some(false) => self.begun.line = None,
@@ -146,7 +147,7 @@ impl App {
         }
     }
 
-    /// What was typed for `session`, which has just started in `pane`.
+    /// What was typed for `session`, which the person has just started in `pane`.
     pub(super) fn typed_early(&mut self, pane: PaneId, session: &SessionId) -> Vec<u8> {
         let early = std::mem::take(&mut self.begun.early).into_iter();
         let (mine, others): (Vec<_>, _) = early.partition(|(to, _)| *to == pane);

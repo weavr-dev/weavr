@@ -10,6 +10,7 @@ pub mod closing;
 pub mod ended;
 pub mod field;
 pub mod find;
+pub mod finished;
 pub mod folders;
 mod form;
 pub mod frame;
@@ -460,6 +461,14 @@ async fn event_loop(
         service.look_into(app);
         let waiting = !keys.is_empty() || !events.is_empty();
         if !waiting || drawn.is_none_or(|at| at.elapsed() >= DRAW_WITHIN) {
+            // Before they are drawn: of those that finished long ago nothing is to be seen.
+            if app.finished_leave(std::time::Instant::now(), weavr_client::now_ms()) {
+                // Nobody asked for it, so nobody is told how it went. The next change of the tabs
+                // is stored with this one.
+                let _ = service.save(app).await;
+                // What was beside them has more room now and is fitted to it first.
+                continue;
+            }
             terminal.draw(|frame| view::render(app, frame))?;
             page.send()?;
             drawn = Some(std::time::Instant::now());
