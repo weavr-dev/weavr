@@ -16,7 +16,7 @@ These documents are kept in the public `weavr` repository, in English (ADR-0015)
 | [`kb/`](kb/) | Knowledge base: product invariants, architecture, module boundaries, standards, decisions | Rarely; when a rule changes |
 | [`kb/adr/`](kb/adr/README.md) | Architecture and product decision records | With each new decision |
 | [`specs/`](specs/) | Design of module slices (`YYYY-MM-DD-<module>-<n>.md`) | In every slice |
-| `plans/` | Implementation plan of an approved spec. Created with the first new plan; plans from before ADR-0015 were not carried over | In every slice |
+| [`plans/`](plans/) | Implementation plan of an approved spec. Plans from before ADR-0015 were not carried over | In every slice |
 | `notes/` | Research and experiment records from before a spec. Not decisions. Created with the first new note; earlier notes were not carried over | As needed |
 
 **The knowledge base is the rule, code is the implementation.** If they disagree, the ✅ rule holds and the code is fixed. The knowledge base keeps only the "why and rule" information that seldom changes; the inside of a module is in that module's spec.
