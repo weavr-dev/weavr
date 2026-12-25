@@ -1,0 +1,387 @@
+//! From the owner's yes to every end of it, in the service's own handler; without a relay.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::Arc;
+
+use weavr_policy::{ApprovalMode, Capability, Length};
+use weavr_session::{CommandSpec, RandomIds, SessionRegistry, Store, SystemClock, TermSize};
+
+use super::*;
+use crate::ipc::{Request, ShareWhat};
+use crate::remote_access::access::tests::account;
+
+struct Service {
+    handler: Arc<DaemonHandler>,
+    _dir: tempfile::TempDir,
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        for s in self.handler.registry.list() {
+            let _ = self.handler.registry.terminate(&s.id);
+        }
+    }
+}
+
+impl Service {
+    fn terminal(&self) -> String {
+        let spec = CommandSpec {
+            program: None,
+            args: Vec::new(),
+            cwd: std::env::temp_dir(),
+        };
+        let size = TermSize { cols: 80, rows: 24 };
+        match self.handler.start_session(None, spec, size) {
+            Response::Session { session } => session.id,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The service's own handler on a computer that is logged in.
+fn service() -> Service {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::paths::StatePaths::at(dir.path());
+    crate::credentials::save(&paths, &account()).unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let link = crate::link::Link::start(paths.clone(), runtime.clone());
+    let registry = SessionRegistry::new(
+        Store::open_in_memory().unwrap(),
+        Arc::new(RandomIds),
+        Arc::new(SystemClock),
+        "test".into(),
+    );
+    let handler = DaemonHandler::new(&paths, registry, Arc::default(), &Arc::new(link), runtime);
+    Service { handler, _dir: dir }
+}
+
+fn wants(scope: Scope, capabilities: &[Capability]) -> NewGrant {
+    NewGrant {
+        grantee: Some("deniz".into()),
+        scope,
+        workspace: None,
+        alias: "frontend".into(),
+        capabilities: capabilities.to_vec(),
+        length: Length::Secs(3600),
+        mode: ApprovalMode::Manual,
+        team: None,
+    }
+}
+
+fn code_of(reply: &Response) -> &str {
+    match reply {
+        Response::Error { code } => code,
+        other => panic!("{other:?}"),
+    }
+}
+
+const NAMED: &str = "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";
+
+fn asked_nobody(_: &NewGrant) -> Result<Made, Response> {
+    panic!("the relay is asked")
+}
+
+/// AC-8, AC-12: a request of a person for a live terminal is looked at here first. Without an
+/// account nobody else can be asked, which would be the answer otherwise.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_asked() {
+    let service = service();
+    let session = service.terminal();
+    std::fs::remove_file(crate::account::account_file(&service.handler.paths)).unwrap();
+    let ask = |capability| Request::Grant {
+        grantee: Some("deniz".into()),
+        what: ShareWhat::Session(session.clone()),
+        capabilities: vec![capability],
+        duration_secs: Some(3601),
+        mode: ApprovalMode::Manual,
+        team: None,
+    };
+    let why = if cfg!(feature = "share-terminal") {
+        "server:invalid_duration"
+    } else {
+        "server:capability_unavailable"
+    };
+    for (capability, code) in [
+        (Capability::View, why),
+        (Capability::Control, why),
+        (Capability::Ask, "not_logged_in"),
+    ] {
+        let reply = service.handler.person_request(ask(capability));
+        assert_eq!(code_of(&reply), code, "{capability:?}");
+    }
+}
+
+/// AC-12: whatever a relay would allow, a released program does not ask it.
+#[cfg(not(feature = "share-terminal"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_12_a_released_program_refuses_both_choices() {
+    let service = service();
+    for capabilities in [
+        &[Capability::View][..],
+        &[Capability::View, Capability::Control],
+        &[Capability::Ask, Capability::View],
+    ] {
+        let asked = wants(Scope::Session(NAMED.into()), capabilities);
+        assert!(asked.is_live());
+        let reply = service.handler.share_live(&asked, asked_nobody);
+        assert_eq!(code_of(&reply), "server:capability_unavailable");
+    }
+}
+
+#[cfg(feature = "share-terminal")]
+mod live {
+    use std::time::Duration;
+
+    use serde_json::json;
+    use weavr_policy::Operation::{Type, Watch};
+    use weavr_protocol::remote::{ByeReason, RefuseReason, parse_pair_code};
+    use weavr_session::SessionId;
+
+    use super::*;
+    use crate::ipc::SignWindow;
+    use crate::remote_access::access::Ticket;
+    use crate::remote_access::access::tests::{GRANT, call_for};
+    use crate::remote_access::noise::psk_from_code;
+
+    const OTHER_GRANT: &str = "grt_5152535455565758595a5b5c";
+    const VIEW: &[Capability] = &[Capability::View];
+    const BOTH: &[Capability] = &[Capability::View, Capability::Control];
+    const SOON: Duration = Duration::from_secs(20);
+
+    impl Service {
+        /// The relay makes the grant under this id.
+        fn made(&self, id: &str, asked: &NewGrant) -> Result<Made, Response> {
+            let reply = json!({"id": id, "team_id": "team_1", "team": "Magaza"});
+            Ok(grants::keep_made(&self.handler.paths, asked, reply))
+        }
+
+        fn share(&self, id: &str, session: &str, capabilities: &[Capability]) -> Response {
+            let asked = wants(Scope::Session(session.into()), capabilities);
+            self.handler.share_live(&asked, |g| self.made(id, g))
+        }
+
+        /// Deniz's browser uses the code.
+        fn connects(&self, id: &str, reply: &Response) -> Ticket {
+            let Response::SharedLive { code, .. } = reply else {
+                panic!("{reply:?}");
+            };
+            let psk = psk_from_code(&parse_pair_code(&code.0).unwrap());
+            let ticket = self.handler.remote.admit(&call_for(id)).unwrap();
+            assert_eq!(ticket.pair_begin(), Some(psk));
+            ticket.pair_done(&psk, [7; 32], "Firefox").unwrap();
+            assert_eq!(ticket.proved(&[7; 32]), Ok(()));
+            assert_eq!(ticket.gate().may(Watch, None), Ok(()));
+            ticket
+        }
+
+        fn copy(&self) -> Vec<String> {
+            let copy = grants::local_copy(&self.handler.paths).into_iter();
+            copy.map(|held| held.id).collect()
+        }
+
+        /// No relay can be asked from here on.
+        fn cut_off_from_the_relay(&self) {
+            std::fs::remove_file(crate::account::account_file(&self.handler.paths)).unwrap();
+        }
+    }
+
+    /// A terminal that deniz is connected to, with a window open here.
+    fn shared(capabilities: &[Capability]) -> (Service, SignWindow, String, Ticket) {
+        let service = service();
+        let window = service.handler.windows.open();
+        let session = service.terminal();
+        let reply = service.share(GRANT, &session, capabilities);
+        let ticket = service.connects(GRANT, &reply);
+        (service, window, session, ticket)
+    }
+
+    async fn ends(ticket: &Ticket) -> Option<ByeReason> {
+        let mut cut = ticket.cut();
+        let ended = tokio::time::timeout(SOON, cut.wait_for(Option::is_some)).await;
+        *ended.expect("the stream ends").unwrap()
+    }
+
+    /// AC-8: with the reasons that every surface knows, and before anybody else is asked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_8_only_one_terminal_for_one_person_and_an_hour_is_shared() {
+        type Change = fn(&mut NewGrant);
+        let service = service();
+        let changes: [(&str, Change, &str); 5] = [
+            (
+                "a folder",
+                |g| g.scope = Scope::Workspace("wsp_1".into()),
+                "server:invalid_request",
+            ),
+            (
+                "the computer",
+                |g| g.scope = Scope::Device,
+                "server:invalid_request",
+            ),
+            ("the team", |g| g.grantee = None, "server:invalid_request"),
+            (
+                "too long",
+                |g| g.length = Length::Secs(3601),
+                "server:invalid_duration",
+            ),
+            (
+                "no end",
+                |g| g.length = Length::Unlimited,
+                "server:invalid_duration",
+            ),
+        ];
+        for (what, change, code) in changes {
+            for capabilities in [VIEW, BOTH] {
+                let mut asked = wants(Scope::Session(NAMED.into()), capabilities);
+                change(&mut asked);
+                let reply = service.handler.share_live(&asked, asked_nobody);
+                assert_eq!(code_of(&reply), code, "{what}");
+            }
+        }
+    }
+
+    /// WR-SEC-07: the code is in the reply for the owner's eyes, and in no log.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_owner_gets_a_code_and_nobody_else() {
+        let service = service();
+        let session = service.terminal();
+        let reply = service.share(GRANT, &session, VIEW);
+        let Response::SharedLive {
+            grant,
+            code,
+            expires_in_secs,
+        } = &reply
+        else {
+            panic!("{reply:?}");
+        };
+        assert_eq!((&grant["id"], *expires_in_secs), (&json!(GRANT), 300));
+        assert_eq!(grant["capabilities"], json!(["view"]));
+        assert!(!format!("{reply:?}").contains(&code.0));
+        assert!(!grant.to_string().contains(&code.0));
+        assert_eq!(service.copy(), [GRANT]);
+        let _window = service.handler.windows.open();
+        service.connects(GRANT, &reply);
+    }
+
+    /// AC-5: the relay is asked afterwards, and its answer changes nothing here.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_5_taking_it_back_never_waits_for_the_relay() {
+        let whole = |id: &str| Request::Revoke {
+            grant_id: id.into(),
+            capability: None,
+        };
+        let typing = Request::Revoke {
+            grant_id: GRANT.into(),
+            capability: Some("control".into()),
+        };
+        for request in [Some(whole(GRANT)), Some(typing), None] {
+            let (service, _window, session, ticket) = shared(BOTH);
+            service.cut_off_from_the_relay();
+            let _ = service.handler.person_request(whole(OTHER_GRANT));
+            assert_eq!(ticket.gate().may(Type, None), Ok(()));
+            let taken = request.unwrap_or(Request::RevokeSession { target: session });
+            let reply = service.handler.person_request(taken.clone());
+            assert_eq!(code_of(&reply), "not_logged_in", "{taken:?}");
+            assert_eq!(*ticket.cut().borrow(), Some(ByeReason::EndedByOwner));
+            // Taking typing back leaves no watching behind (R-10).
+            assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::EndedByOwner));
+            let again = service.handler.remote.admit(&call_for(GRANT)).err();
+            assert_eq!(again, Some(RefuseReason::RemoteOff));
+        }
+    }
+
+    /// AC-5, R-9: however the session ends, and from its end itself: nothing looks from time to
+    /// time here.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_5_the_end_of_the_session_ends_it() {
+        let (service, _window, session, ticket) = shared(BOTH);
+        service.handler.follow_ended();
+        let other = service.terminal();
+        let registry = &service.handler.registry;
+        registry
+            .terminate(&SessionId::parse(&other).unwrap())
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(ticket.gate().may(Watch, None), Ok(()), "another one");
+        let process = registry.process(&SessionId::parse(&session).unwrap());
+        process.unwrap().write_input(b"exit\r").unwrap();
+        assert_eq!(ends(&ticket).await, Some(ByeReason::EndedByOwner));
+        assert!(service.handler.remote.admit(&call_for(GRANT)).is_err());
+    }
+
+    /// Logged out by another program, or the copy cannot be read: what is not surely granted
+    /// ends (WR-SEC-04).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sharing_without_its_grant_in_the_copy_ends() {
+        for unreadable in [false, true] {
+            let (service, _window, _, ticket) = shared(VIEW);
+            service.handler.look_at_shares();
+            let file = weavr_client::grants_file(&service.handler.paths);
+            if unreadable {
+                std::fs::write(file, "[{").unwrap();
+            } else {
+                std::fs::remove_file(file).unwrap();
+            }
+            assert_eq!(ends(&ticket).await, Some(ByeReason::EndedByOwner));
+        }
+    }
+
+    /// The relay takes its time, and meanwhile the session ends or the grant is taken back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_ended_while_the_relay_was_asked_is_not_shared() {
+        for (id, ends_first) in [
+            (GRANT, true),
+            (GRANT, false),
+            ("grt_1/x", false),
+            ("", false),
+        ] {
+            let service = service();
+            let _window = service.handler.windows.open();
+            let session = service.terminal();
+            let asked = wants(Scope::Session(session.clone()), VIEW);
+            let reply = service.handler.share_live(&asked, |g| {
+                let made = service.made(id, g);
+                if ends_first {
+                    let session = SessionId::parse(&session).unwrap();
+                    service.handler.registry.terminate(&session).unwrap();
+                } else if id == GRANT {
+                    grants::forget(&service.handler.paths, id);
+                }
+                made
+            });
+            assert_eq!(code_of(&reply), "share_failed", "{id}");
+            assert!(service.handler.remote.admit(&call_for(id)).is_err());
+            assert_eq!(service.copy(), Vec::<String>::new());
+        }
+    }
+
+    /// R-10: typing does not stay open beside a new sharing for watching only.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sharing_again_ends_the_sharing_before_it() {
+        for kept in [false, true] {
+            let (service, _window, session, ticket) = shared(BOTH);
+            let mut asked = wants(Scope::Session(session.clone()), VIEW);
+            asked.grantee = Some("elif".into());
+            let theirs = "grt_6162636465666768696a6b6c";
+            let reply = service
+                .handler
+                .share_live(&asked, |g| service.made(theirs, g));
+            let elif = service.connects(theirs, &reply);
+            asked.grantee = Some("Deniz".into());
+            let reply = service.handler.share_live(&asked, |g| {
+                let made = service.made(OTHER_GRANT, g)?;
+                Ok(Made { kept, ..made })
+            });
+            assert_eq!(*ticket.cut().borrow(), Some(ByeReason::EndedByOwner));
+            assert_eq!(elif.gate().may(Watch, None), Ok(()), "somebody else's");
+            if kept {
+                // An earlier grant that allows more still stands: the new one does not.
+                assert_eq!(code_of(&reply), "share_failed");
+                assert_eq!(service.copy(), [theirs]);
+            } else {
+                let again = service.connects(OTHER_GRANT, &reply);
+                assert_eq!(again.gate().may(Type, None), Err(ByeReason::Invalid));
+                assert_eq!(service.copy(), [theirs, OTHER_GRANT]);
+            }
+        }
+    }
+}

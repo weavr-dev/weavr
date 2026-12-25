@@ -144,7 +144,7 @@ impl DaemonHandler {
     }
 
     /// The running session with this id. A browser never names one by its alias.
-    fn running(&self, session_id: &str) -> Result<SessionInfo, RemoteError> {
+    pub(super) fn running(&self, session_id: &str) -> Result<SessionInfo, RemoteError> {
         let id = SessionId::parse(session_id).map_err(|_| RemoteError::NotFound)?;
         self.registry
             .find(&id)

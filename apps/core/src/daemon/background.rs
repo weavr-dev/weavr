@@ -14,7 +14,8 @@ const SHARES_LOOK: Duration = Duration::from_secs(2);
 
 /// Starts all of it; called once, inside the runtime.
 pub(super) fn start(handler: &Arc<DaemonHandler>) {
-    handler.follow_shares();
+    handler.follow_ended();
+    handler.look_at_shares();
     handler.follow_releases();
     // Links only while this computer is logged in (WR-ARC-03).
     handler.link.begin(Arc::new(Hooks {
@@ -40,8 +41,8 @@ impl DaemonHandler {
     }
 
     /// Keeps teammates' lists right between the link's beats: a shared session that ended is
-    /// told at once, however it ended, and a changed agent state soon after.
-    fn follow_shares(&self) {
+    /// told at once, however it ended. What was shared live of it ends too.
+    pub(super) fn follow_ended(&self) {
         let (me, mut events) = (self.me.clone(), self.registry.events());
         self.runtime.spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
@@ -52,19 +53,28 @@ impl DaemonHandler {
                     Err(RecvError::Closed) => return,
                 }
                 let Some(h) = me.upgrade() else { return };
+                h.end_shares_of_ended();
                 if h.sharing() {
                     h.publish();
                 }
             }
         });
+    }
+
+    /// The same for what no event tells: a changed agent state, and a share that ended by itself.
+    pub(super) fn look_at_shares(&self) {
         let me = self.me.clone();
         self.runtime.spawn(async move {
             loop {
                 tokio::time::sleep(SHARES_LOOK).await;
                 let Some(h) = me.upgrade() else { return };
                 // A share also ends by itself, with its time or its session.
-                let conversations = Arc::clone(&h.conversations);
-                let _ = tokio::task::spawn_blocking(move || conversations.end_ungranted()).await;
+                let this = Arc::clone(&h);
+                let _ = tokio::task::spawn_blocking(move || {
+                    this.end_unshared();
+                    this.conversations.end_ungranted();
+                })
+                .await;
                 let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
                 if linked && h.sharing() {
                     let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;

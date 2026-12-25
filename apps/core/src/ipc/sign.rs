@@ -67,15 +67,15 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
     use tokio::sync::Notify;
     use weavr_session::PtyProcess;
 
     use super::*;
     use crate::ipc::transport::{ClientStream, connect_raw};
     use crate::ipc::{
-        Caller, DaemonFile, Handler, PROTOCOL, Request, Response, SessionView, bind, read_control,
-        refusal, send_control, serve,
+        Caller, DaemonFile, Handler, PROTOCOL, Request, Response, SessionView, bind,
+        handle_connection, read_control, refusal, send_control, serve,
     };
     use crate::paths::StatePaths;
 
@@ -133,7 +133,11 @@ mod tests {
     /// A connection that has introduced itself.
     async fn greeted(paths: &StatePaths) -> ClientStream {
         let daemon = daemon(paths);
-        let mut stream = connect_raw(&daemon.endpoint).await.unwrap();
+        let stream = connect_raw(&daemon.endpoint).await.unwrap();
+        greets(stream, daemon).await
+    }
+
+    async fn greets<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, daemon: DaemonFile) -> S {
         let hello = Request::Hello {
             protocol: PROTOCOL,
             client_version: "test".into(),
@@ -147,7 +151,10 @@ mod tests {
 
     /// A connection that is a window, and what it was told.
     async fn window(paths: &StatePaths) -> (ClientStream, Response) {
-        let mut stream = greeted(paths).await;
+        asks(greeted(paths).await).await
+    }
+
+    async fn asks<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) -> (S, Response) {
         let ask = Request::ShowsSign;
         send_control(&mut stream, &ask).await.unwrap();
         let reply = read_control(&mut stream).await.unwrap();
@@ -235,6 +242,31 @@ mod tests {
         window.shutdown().await.unwrap();
         service.settles_at(0).await;
         drop(window);
+    }
+
+    /// Its end of the connection lives on, as in another program that was handed it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_whose_program_ended_is_none_though_its_connection_goes_on() {
+        let service = service();
+        let waits = if cfg!(windows) { "cmd.exe" } else { "cat" };
+        let mut program = Command::new(waits)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let (theirs, ours) = tokio::io::duplex(4096);
+        let caller = Caller::of(Some(program.id()));
+        let handler = Arc::new(Anybody(service.windows.clone()));
+        let known = daemon(&service.paths);
+        tokio::spawn(handle_connection(ours, caller, Arc::new(known), handler));
+        let stream = greets(theirs, daemon(&service.paths)).await;
+        let (_stream, reply) = asks(stream).await;
+        assert_eq!(reply, Response::Counted { windows: 1 });
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(service.windows.count(), 1, "while it runs");
+        program.kill().unwrap();
+        program.wait().unwrap();
+        service.settles_at(0).await;
     }
 
     /// Not a test of its own: a window in a program of its own, which the test below ends.

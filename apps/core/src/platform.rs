@@ -87,6 +87,14 @@ impl ClientProcess {
         self.pid
     }
 
+    /// Whether it has not ended; `false` also when that cannot be told.
+    pub(crate) fn runs(&self) -> bool {
+        #[cfg(windows)]
+        return session_job::runs(&self.handle);
+        #[cfg(not(windows))]
+        environment_of(self.pid).is_some_and(|e| !e.is_empty())
+    }
+
     /// Whether it was started from a session, as far as the system knows; `None` when that
     /// cannot be told, as of a process that ended.
     #[cfg(windows)]
