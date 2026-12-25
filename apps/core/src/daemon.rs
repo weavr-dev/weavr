@@ -5,6 +5,7 @@ mod agents;
 mod asking;
 mod background;
 mod continuing;
+mod followed;
 mod helpers;
 mod idle;
 mod person;
@@ -174,9 +175,8 @@ struct DaemonHandler {
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
     telling: Mutex<Telling>,
-    /// The records that name an agent's background work, by its process; `None` for one that
-    /// keeps none.
-    tasks: Mutex<std::collections::HashMap<u32, Option<Box<dyn weavr_adapter::Tasks>>>>,
+    /// The agents whose records are read, by their process.
+    tasks: Mutex<std::collections::HashMap<u32, followed::Followed>>,
     speakers: Mutex<Speakers>,
     /// Who asked the questions whose answers are waited for.
     askers: asking::Askers,
@@ -307,6 +307,8 @@ struct SeenAgent {
     stage: Option<weavr_adapter::Stage>,
     /// `None` while the screen does not tell.
     background: Option<weavr_adapter::Background>,
+    /// A view that its owner opened hides both.
+    covered: bool,
 }
 
 /// Who was in front when a terminal's word was first looked at, by the session's id.
@@ -359,6 +361,7 @@ impl SeenAgent {
             pid: program.pid,
             stage: Some(word.said.into()),
             background: Some(weavr_adapter::Background::default()),
+            covered: false,
         }
     }
 
@@ -418,33 +421,34 @@ impl DaemonHandler {
         let mut running = self.registry.list();
         running.retain(|s| s.state == SessionState::Running);
         let stages = seen.into_iter().map(|a| {
-            // A record is read once there was something in it to name; from then on also to
-            // learn that this ended.
-            let children = a.background.map(|shown| {
-                let record = match shown.children.is_empty() {
-                    true => tasks.get_mut(&a.pid),
-                    false => Some(
-                        tasks
-                            .entry(a.pid)
-                            .or_insert_with(|| weavr_adapter::tasks(&a.agent)),
-                    ),
-                };
-                let Some(record) = record.and_then(Option::as_mut) else {
-                    return shown.children;
-                };
-                let named = record.read(&home, a.pid, &shown.children, weavr_types::iso8601_utc);
-                let mut work = shown.named_from(named);
-                helpers::note_waiting(&mut work, &a.session.id, &running, &**record);
-                work
-            });
+            // A record is read once there was something in it to name, or the screen told
+            // nothing; from then on also to learn that this ended.
+            let shows = |b: &weavr_adapter::Background| !b.children.is_empty();
+            let mut agent = match a.covered || a.background.as_ref().is_some_and(shows) {
+                true => Some(
+                    tasks
+                        .entry(a.pid)
+                        .or_insert_with(|| followed::Followed::of(&a.agent)),
+                ),
+                false => tasks.get_mut(&a.pid),
+            };
+            let (stage, mut background) = match (&mut agent, a.background) {
+                (Some(agent), Some(shown)) => (a.stage, Some(agent.named(shown, &home, a.pid))),
+                (Some(agent), None) if a.covered => agent.recorded(&home, a.pid),
+                (_, shown) => (a.stage, shown.map(|shown| shown.children)),
+            };
+            let record = agent.and_then(|agent| agent.record.as_deref());
+            if let (Some(work), Some(record)) = (&mut background, record) {
+                helpers::note_waiting(work, &a.session.id, &running, record);
+            }
             StageView {
                 session_id: a.session.id,
                 workspace: a.session.workspace,
                 alias: a.session.alias,
                 agent: a.agent,
                 name: a.name,
-                stage: a.stage,
-                background: children,
+                stage,
+                background,
             }
         });
         Ok(stages.collect())
@@ -504,17 +508,19 @@ impl DaemonHandler {
                 }
                 let word = own;
                 let screen = process.screen_rows().join("\n");
+                let shown = template.stage(&screen);
+                let stage = word.map_or(shown, |word| word.said.with(shown));
+                let background = template.background(&screen);
+                let untold = stage.is_none() && background.is_none();
                 Some(SeenAgent {
                     session: ipc::view(s),
                     agent: template.id.clone(),
                     name: template.name.clone(),
                     known: true,
                     pid: program.pid,
-                    stage: match word {
-                        Some(word) => word.said.with(template.stage(&screen)),
-                        None => template.stage(&screen),
-                    },
-                    background: template.background(&screen),
+                    stage,
+                    covered: untold && template.tells_nothing(&screen),
+                    background,
                 })
             })
             .collect();
@@ -1169,7 +1175,9 @@ impl Handler for DaemonHandler {
             Request::Work { id } => {
                 let tasks = self.tasks.lock();
                 let tasks = tasks.unwrap_or_else(std::sync::PoisonError::into_inner);
-                let work = tasks.values().flatten().find_map(|t| t.look(&id));
+                let work = tasks
+                    .values()
+                    .find_map(|agent| agent.record.as_ref()?.look(&id));
                 work.map_or(Response::NotFound, |work| Response::Work { work })
             }
             Request::AgentStages => match self.stages() {
@@ -1374,6 +1382,7 @@ mod tests {
             pid: 7,
             stage: None,
             background: None,
+            covered: false,
         };
         assert_eq!(seen.provider(), None);
         seen.known = true;

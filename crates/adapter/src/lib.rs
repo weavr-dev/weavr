@@ -31,7 +31,7 @@ pub use tools::claude::{
     ClaudeOpen, Known, afresh, claude_open_since, claude_project_dir, continues, continuing,
     named_conversation, naming,
 };
-pub use tools::{Conversations, Tasks, conversations, tasks};
+pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, Work, claude_dir,
 };

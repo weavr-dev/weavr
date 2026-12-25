@@ -10,12 +10,13 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde_json::{Value, json};
 use support::*;
 use weavr_client::{
     AttachEvent, Attached, Connection, Request, Response, SessionView, StatePaths, WentOn,
 };
 use weavr_session::{Layout, SessionId, SessionState};
-use weavr_types::Continues;
+use weavr_types::{Child, Continues, Stage};
 
 /// A service whose tools keep their records in `claude`, beside a fake `claude.exe`.
 struct Place {
@@ -892,6 +893,155 @@ async fn one_that_cannot_go_on_keeps_its_pane_and_holds_up_nobody() {
     assert_eq!(went_on[0].refused.as_deref(), Some("folder_missing"));
     assert!(went_on[1].new.is_some());
     assert_eq!(layout.sessions()[0].as_str(), lost.id);
+}
+
+/// A line that the tool writes into its record when a turn is over.
+fn turn_over() -> Value {
+    json!({"type": "system", "subtype": "turn_duration", "isSidechain": false,
+        "timestamp": "2026-12-25T10:00:10.000Z"})
+}
+
+/// A command of the tool that runs on in the background.
+fn begins(task: &str, name: &str) -> [Value; 2] {
+    let input = json!({"command": "sleep 90", "description": name, "run_in_background": true});
+    [
+        json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": task, "name": "Bash", "input": input}]}}),
+        json!({"type": "user", "timestamp": "2026-12-25T10:00:00.000Z",
+            "toolUseResult": {"backgroundTaskId": task}, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": task, "content": ""}]}}),
+    ]
+}
+
+/// The word of the tool that this work ended.
+fn ends(task: &str) -> Value {
+    json!({"type": "queue-operation", "operation": "enqueue",
+        "timestamp": "2026-12-25T10:00:20.000Z", "content": format!(
+        "<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n</task-notification>")})
+}
+
+/// The details of a background command over the input row.
+const DETAILS: &str = "────────|~~Shell~details|~~Status:~running|~~←~to~go~back~·~esc~to~close";
+
+/// What the service says of one agent: the stage, and its work by name.
+type Told = (Option<Stage>, Option<Vec<Option<String>>>);
+
+/// A fake tool that only draws, and whose record the test writes.
+struct Drawn<'a> {
+    place: &'a Place,
+    id: String,
+    view: Attached,
+}
+
+impl<'a> Drawn<'a> {
+    /// Shows `screens` one after the other; the last one stays.
+    async fn new(place: &'a Place, screens: &[&str]) -> Drawn<'a> {
+        let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
+        let mut view = place.attach(&shell.id).await;
+        let screens: Vec<String> = screens.iter().map(|s| format!("\"{s}\"")).collect();
+        let screens = screens.join(" ");
+        let typed = format!("\"{}\" --with-record --fake-stages {screens}", place.tool);
+        sees(&mut view, "shop-api>").await;
+        says(&mut view, &typed).await;
+        Drawn {
+            place,
+            id: shell.id,
+            view,
+        }
+    }
+
+    fn only_file(&self, folder: &str) -> PathBuf {
+        let folder = self.place.home.path().join("claude").join(folder);
+        let mut files = std::fs::read_dir(folder).unwrap();
+        files.next().unwrap().unwrap().path()
+    }
+
+    fn writes(&self, lines: &[Value]) {
+        use std::io::Write;
+        let folder = self.only_file("projects");
+        let record = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap();
+        let mut file = std::fs::OpenOptions::new();
+        let mut file = file.append(true).open(record.path()).unwrap();
+        for line in lines {
+            writeln!(file, "{line}").unwrap();
+        }
+    }
+
+    /// What the tool says of itself.
+    fn is(&self, status: &str) {
+        let file = self.only_file("sessions");
+        let mut session: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        session["status"] = status.into();
+        std::fs::write(file, session.to_string()).unwrap();
+    }
+
+    async fn told(&self) -> Option<Told> {
+        let Response::Stages { stages } = self.place.call(Request::Stages).await else {
+            panic!("no stages")
+        };
+        let agent = stages.into_iter().find(|s| s.session_id == self.id)?;
+        let names = |work: Vec<Child>| work.into_iter().map(|c| c.name).collect();
+        Some((agent.stage, agent.background.map(names)))
+    }
+
+    async fn tells(&self, wanted: Told) {
+        let mut last = None;
+        for _ in 0..75 {
+            last = self.told().await;
+            if last.as_ref() == Some(&wanted) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("never {wanted:?}: {last:?}")
+    }
+}
+
+/// `adapter-5` AC-8: the view is open before anybody asks what the agent does, so its record is
+/// all there is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_behind_a_view_is_told_from_its_record() {
+    let place = Place::new();
+    let mut agent = Drawn::new(&place, &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    let build = || Some(vec![Some("Wait for the build".to_owned())]);
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    agent.tells((Some(Stage::Idle), build())).await;
+    // A turn that begins behind the view.
+    let next = json!({"type": "user", "isMeta": true, "isSidechain": false,
+        "timestamp": "2026-12-25T10:00:15.000Z", "message": {"content": "Go on"}});
+    agent.is("busy");
+    agent.writes(&[next]);
+    agent.tells((Some(Stage::Working), build())).await;
+    // Interrupted: nothing says so for certain.
+    agent.is("idle");
+    agent.tells((None, None)).await;
+    // The work ended, and as long as it is busy nobody hears "finished".
+    agent.is("busy");
+    agent.writes(&[turn_over(), ends("b1")]);
+    agent.tells((None, None)).await;
+    agent.is("idle");
+    agent.tells((Some(Stage::Idle), Some(vec![]))).await;
+}
+
+/// What the screen counted before the view was opened runs on, although no record knows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_only_the_screen_counted_still_runs_behind_a_view() {
+    let place = Place::new();
+    let rest = "────────|❯~|────────|~~⏵⏵~auto~mode~on~·~1~shell,~1~monitor";
+    let mut agent = Drawn::new(&place, &[rest, rest, DETAILS]).await;
+    let counted = Some(vec![None, None]);
+    agent.tells((Some(Stage::Idle), counted)).await;
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    let build = Some("Wait for the build".to_owned());
+    let both = Some(vec![build, None]);
+    agent.tells((Some(Stage::Idle), both.clone())).await;
+    sees(&mut agent.view, "Status: running").await;
+    agent.tells((Some(Stage::Idle), both)).await;
+    agent.writes(&[ends("b1")]);
+    agent.tells((Some(Stage::Idle), Some(vec![None]))).await;
 }
 
 /// `session-10`, AC-2.

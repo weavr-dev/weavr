@@ -412,6 +412,12 @@ impl Template {
         }
     }
 
+    /// Whether a rule says that this view hides what the tool does. An empty screen is no view.
+    pub fn tells_nothing(&self, screen: &str) -> bool {
+        let rule = self.rule_for(screen).flatten();
+        rule.is_some_and(|(_, rule)| rule.stage.is_none())
+    }
+
     /// The stage, and the rule that decided it.
     pub fn reading(&self, screen: &str) -> Reading {
         let rule = self.rule_for(screen).flatten();

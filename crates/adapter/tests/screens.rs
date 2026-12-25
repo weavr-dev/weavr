@@ -75,6 +75,7 @@ fn ac_2_a_view_its_owner_opened_does_not_tell_the_stage() {
         ("claude-code", "settings-menu"),
         ("claude-code", "model-menu"),
         ("claude-code", "rewind-menu"),
+        ("claude-code", "command-details"),
         ("qwen", "model-menu"),
     ];
     let unknown = wrong(None, &opened);
@@ -85,6 +86,36 @@ fn ac_2_a_view_its_owner_opened_does_not_tell_the_stage() {
     // This one says it itself.
     let working = wrong(Some(Stage::Working), &[("claude-code", "transcript")]);
     assert!(working.is_empty(), "{working:#?}");
+}
+
+/// Only behind such a view is the agent's own record asked (AC-7).
+#[test]
+fn a_question_and_another_agents_screen_are_no_view_that_hides_the_turn() {
+    let templates = Templates::load(None);
+    let claude = templates.by_id("claude-code").unwrap();
+    let hides = |name: &str| claude.tells_nothing(&screen("claude-code", name));
+    for view in [
+        "settings-menu",
+        "model-menu",
+        "rewind-menu",
+        "command-details",
+    ] {
+        assert!(hides(view), "{view}");
+    }
+    for told in [
+        "question",
+        "plan",
+        "command",
+        "trust",
+        "subagent-asks",
+        "transcript",
+        "finished",
+        "subagent-viewed-plain-signs",
+    ] {
+        assert!(!hides(told), "{told}");
+    }
+    assert!(!claude.tells_nothing(""), "nothing is drawn yet");
+    assert!(!claude.tells_nothing(" \n\n"));
 }
 
 #[test]
