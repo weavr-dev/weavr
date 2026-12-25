@@ -101,6 +101,23 @@ check "fresh install" $? "$out"
 echo "$out" | grep -q "installing weavr 0.1.0-latest ($target)"
 check "this machine's build and its own version are named" $? "$out"
 
+# Said before anything changes: that new versions come by themselves, and how to turn that off.
+echo "$out" | sed '/installed weavr /,$d' | grep -q "weavr update --off"
+check "it is said beforehand that new versions come" $? "$out"
+
+# Without the daily look: the command turns it off, before the service would look a first time.
+# With a home of its own, so that no other Weavr of this computer is asked. Inside a terminal of
+# Weavr the service refuses this to everybody, and this check fails there.
+out="$(install WEAVR_NO_AUTO_UPDATE=1 WEAVR_HOME="$root/quiet")"
+WEAVR_HOME="$root/quiet" "$bin/weavr" daemon stop --yes >/dev/null 2>&1
+grep -q '"off": true' "$root/quiet/update.json" && echo "$out" | grep -q "done" && ! echo "$out" | grep -q "still on"
+check "it installs without the daily look" $? "$out"
+# A service that cannot start: the file stands where its folder would be.
+echo "a file" > "$root/blocked"
+out="$(install WEAVR_NO_AUTO_UPDATE=1 WEAVR_HOME="$root/blocked")"
+echo "$out" | grep -q "still on" && echo "$out" | grep -q "done"
+check "if that did not work, it is said, and Weavr is installed all the same" $? "$out"
+
 # Update while the installed weavr runs as a local service: it keeps running.
 WEAVR_HOME="$root/home" "$bin/weavr" daemon run >/dev/null 2>&1 &
 daemon=$!
