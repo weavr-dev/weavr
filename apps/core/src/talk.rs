@@ -1,15 +1,19 @@
 //! What people of a team write to each other (`conversation-4`). The relay carries a message and
 //! keeps none, so it stays here and at its readers, in `talk.json`, readable only by its user.
 //! For whoever has no computer on it waits here, and goes when the relay says that one is back.
+//! It waits until the reader's service says that it has it, where both sides can (#52): a
+//! computer that fell asleep still counts as linked for a while.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use weavr_client::{TalkList, TalkState, TalkView, now_ms};
 use weavr_protocol::{
-    Envelope, Kind, LONGEST_TALK, PresentBody, RELAY_ACCOUNT, ReceiptBody, TalkBody, is_id,
+    Envelope, Kind, LONGEST_TALK, PresentBody, RELAY_ACCOUNT, ReceiptBody, STATE_KEPT, TALK,
+    TALK_KEPT, TalkBody, is_id,
 };
 use weavr_types::{iso8601_utc, ms_of_iso8601, shown_text};
 
@@ -22,10 +26,14 @@ use crate::paths::StatePaths;
 const KEPT: usize = 2_000;
 /// So long a message waits for a reader whose computers are off.
 const WAITS_MS: i64 = 14 * 24 * 3600 * 1000;
-/// One of which the relay said nothing within this time is sent again.
+/// One of which the relay said nothing within this time is sent again. So is one that nobody
+/// confirmed, then after twice the time and so on: it may be their word on it that got lost.
 const RESEND_AFTER_MS: i64 = 30_000;
-/// So many are sent again at once; the next turn takes the others.
+/// So many are sent again at once; the next turns take the others.
 const AT_ONCE: usize = 25;
+/// So many of those that wait go at a turn. The relay takes only some in a minute, and what is
+/// written now must have room beside them.
+const AT_A_TURN: usize = 10;
 
 /// Sends an envelope if there is a link; `false` otherwise.
 type Carry = Box<dyn Fn(&Envelope) -> bool + Send + Sync>;
@@ -39,6 +47,34 @@ struct Kept {
     /// When it was last sent.
     #[serde(default)]
     tried_ms: i64,
+    /// Those of `waits_for` who may have a computer on: the next turns try them again.
+    #[serde(skip)]
+    may_be_there: BTreeSet<String>,
+    /// How often it was sent since the last news of them.
+    #[serde(skip)]
+    tries: u32,
+}
+
+impl Kept {
+    fn new(account: String, view: TalkView) -> Kept {
+        Kept {
+            account,
+            view,
+            tried_ms: 0,
+            may_be_there: BTreeSet::new(),
+            tries: 0,
+        }
+    }
+
+    /// Whether it is time to send it again.
+    fn is_due(&self, now: i64) -> bool {
+        let doubled = match self.view.state {
+            TalkState::Sending => 0,
+            _ if self.may_be_there.is_empty() => return false,
+            _ => self.tries.saturating_sub(1).min(16),
+        };
+        waits(self) && now - self.tried_ms > RESEND_AFTER_MS << doubled
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -46,6 +82,9 @@ struct Store {
     messages: Vec<Kept>,
     #[serde(skip)]
     revision: u64,
+    /// The file does not have the last change.
+    #[serde(skip)]
+    unwritten: bool,
 }
 
 pub struct Talk {
@@ -54,6 +93,8 @@ pub struct Talk {
     store: Mutex<Store>,
     /// Whether the relay of the last link knows messages.
     carried: Mutex<Option<bool>>,
+    /// Whether it also passes on a reader's word that they have one.
+    confirmed: Mutex<bool>,
 }
 
 fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -76,6 +117,7 @@ impl Talk {
             carry,
             store: Mutex::new(store),
             carried: Mutex::default(),
+            confirmed: Mutex::default(),
         }
     }
 
@@ -88,10 +130,24 @@ impl Talk {
         let surplus = store.messages.len().saturating_sub(KEPT);
         store.messages.drain(..surplus);
         store.revision += 1;
-        if let Ok(bytes) = serde_json::to_vec(&*store) {
-            let _ = crate::ipc::transport::write_private_file(&file_of(&self.paths), &bytes);
-        }
+        self.write(&mut store);
         true
+    }
+
+    fn write(&self, store: &mut Store) {
+        let bytes = serde_json::to_vec(store).map_err(std::io::Error::from);
+        let file = file_of(&self.paths);
+        let written = bytes.and_then(|b| crate::ipc::transport::write_private_file(&file, &b));
+        store.unwritten = written.is_err();
+    }
+
+    /// Whether the file has everything; what did not work is tried once more.
+    fn is_written(&self) -> bool {
+        let mut store = held(&self.store);
+        if store.unwritten {
+            self.write(&mut store);
+        }
+        !store.unwritten
     }
 
     fn account(&self) -> Option<Account> {
@@ -134,28 +190,24 @@ impl Talk {
         if *held(&self.carried) == Some(false) {
             return refusal("server_too_old");
         }
-        let kept = Kept {
-            view: TalkView {
-                id: crate::conversation::new_id("msg"),
-                team: team.to_owned(),
-                room: to.unwrap_or(team).to_owned(),
-                login: account.login,
-                mine: true,
-                text,
-                at_ms: now_ms(),
-                unread: false,
-                state: TalkState::Sending,
-                waits_for: Vec::new(),
-            },
-            account: account.account_id,
-            tried_ms: 0,
+        let view = TalkView {
+            id: crate::conversation::new_id("msg"),
+            team: team.to_owned(),
+            room: to.unwrap_or(team).to_owned(),
+            login: account.login,
+            mine: true,
+            text,
+            at_ms: now_ms(),
+            unread: false,
+            state: TalkState::Sending,
+            waits_for: Vec::new(),
         };
-        let id = kept.view.id.clone();
+        let id = view.id.clone();
         self.update(|all| {
-            all.push(kept);
+            all.push(Kept::new(account.account_id, view));
             true
         });
-        self.carry_these(|kept| kept.view.id == id, None);
+        self.carry_these(|kept| kept.view.id == id, None, 1);
         Response::Saved
     }
 
@@ -172,8 +224,9 @@ impl Talk {
 
     // ---- To the relay -----------------------------------------------------------------------
 
-    /// Sends those that `which` names: to `only` one account, or to all that still wait.
-    fn carry_these(&self, which: impl Fn(&Kept) -> bool, only: Option<&str>) {
+    /// Sends the first `most` that `which` names: to `only` one account, or to all that still
+    /// wait.
+    fn carry_these(&self, which: impl Fn(&Kept) -> bool, only: Option<&str>, most: usize) {
         let Some(account) = self.account().map(|a| a.account_id) else {
             return;
         };
@@ -186,9 +239,10 @@ impl Talk {
             let mut store = held(&self.store);
             let mine = |k: &&mut Kept| k.view.mine && k.account == account;
             let these = store.messages.iter_mut().filter(mine);
-            let these = these.filter(|k| which(k)).take(AT_ONCE);
+            let these = these.filter(|k| which(k)).take(most);
             let tried = these.map(|kept| {
                 kept.tried_ms = now;
+                kept.tries = kept.tries.saturating_add(1);
                 kept.clone()
             });
             tried.collect()
@@ -200,10 +254,28 @@ impl Talk {
         }
     }
 
-    /// A link stands: `can` says whether this relay carries messages.
-    pub fn linked(&self, can: bool) {
-        *held(&self.carried) = Some(can);
-        self.carry_these(waits, None);
+    /// `account`, or everybody that is waited for, may have a computer on now: what waits for
+    /// them goes, as much as may go at once, and the rest at the next turns.
+    fn try_again(&self, account: Option<&str>) {
+        let meant = |waiting: &String| account.is_none_or(|a| a == waiting);
+        for kept in &mut held(&self.store).messages {
+            let there = kept.view.waits_for.iter().filter(|a| meant(a));
+            let there: Vec<String> = there.cloned().collect();
+            if !there.is_empty() {
+                kept.may_be_there.extend(there);
+                kept.tries = 0;
+            }
+        }
+        let theirs = |k: &Kept| account.is_none() || k.view.waits_for.iter().any(meant);
+        self.carry_these(|k| waits(k) && theirs(k), account, AT_ONCE);
+    }
+
+    /// A link stands, and the relay named what it can do.
+    pub fn linked(&self, features: &[String]) {
+        let named = |feature: &str| features.iter().any(|f| f == feature);
+        *held(&self.carried) = Some(named(TALK));
+        *held(&self.confirmed) = named(TALK_KEPT);
+        self.try_again(None);
     }
 
     /// Now and then while linked: what got lost goes again, and what waited too long ends.
@@ -214,9 +286,9 @@ impl Talk {
             let late = all.iter_mut().filter(late);
             late.map(|k| k.view.state = TalkState::GivenUp).count() > 0
         });
-        let lost =
-            |k: &Kept| k.view.state == TalkState::Sending && now - k.tried_ms > RESEND_AFTER_MS;
-        self.carry_these(lost, None);
+        let unanswered = |k: &Kept| k.view.state == TalkState::Sending;
+        self.carry_these(|k| unanswered(k) && k.is_due(now), None, AT_ONCE);
+        self.carry_these(|k| !unanswered(k) && k.is_due(now), None, AT_A_TURN);
     }
 
     // ---- From the relay ---------------------------------------------------------------------
@@ -227,9 +299,7 @@ impl Talk {
             Kind::Talk => self.on_talk(e),
             Kind::Present if e.sender_account_id.as_deref() == Some(RELAY_ACCOUNT) => {
                 if let Ok(body) = serde_json::from_value::<PresentBody>(e.body.clone()) {
-                    let account = body.account;
-                    let waiting = |k: &Kept| waits(k) && k.view.waits_for.contains(&account);
-                    self.carry_these(waiting, Some(&account));
+                    self.try_again(Some(&body.account));
                 }
             }
             Kind::Present => {}
@@ -262,6 +332,7 @@ impl Talk {
         if !names || text.is_empty() || body.text.len() > LONGEST_TALK {
             return;
         }
+        let word = kept_receipt(&e.message_id, team, from);
         let now = now_ms();
         let view = TalkView {
             id: e.message_id.clone(),
@@ -286,17 +357,13 @@ impl Talk {
             // seconds: within the same one it stands last, or an answer would precede its question.
             let second = |ms: i64| ms.div_euclid(1000);
             let at = all.partition_point(|k| second(k.view.at_ms) <= second(view.at_ms));
-            let account = me.account_id;
-            all.insert(
-                at,
-                Kept {
-                    account,
-                    view,
-                    tried_ms: 0,
-                },
-            );
+            all.insert(at, Kept::new(me.account_id, view));
             true
         });
+        // Also for one that was here already: the word on it may have got lost.
+        if !mine && *held(&self.confirmed) && self.is_written() {
+            (self.carry)(&word);
+        }
     }
 
     /// The relay's word on a message of this computer; `false` if it is about something else.
@@ -330,12 +397,20 @@ impl Talk {
                 return false;
             };
             let first = kept.view.state == TalkState::Sending;
-            let gone: BTreeSet<&String> = body.reached.iter().collect();
+            if first && body.state == STATE_KEPT {
+                // Who else is to get it, only the relay's own answer says.
+                return true;
+            }
             let waits = &mut kept.view.waits_for;
             if first {
-                waits.clone_from(&body.missing);
+                *waits = [&body.missing[..], &body.on_the_way].concat();
+                kept.tries = 1;
             }
-            waits.retain(|account| !gone.contains(account) && is_id(account, ""));
+            let done: BTreeSet<&String> = body.reached.iter().chain(&body.gone).collect();
+            waits.retain(|account| !done.contains(account) && is_id(account, ""));
+            let there = &mut kept.may_be_there;
+            there.extend(body.on_the_way);
+            there.retain(|account| waits.contains(account) && !body.missing.contains(account));
             kept.view.state = TalkState::Sent;
             true
         })
@@ -359,26 +434,45 @@ fn envelope(view: &TalkView, only: Option<&str>) -> Envelope {
         (None, []) => vec![view.room.clone()],
         (None, waiting) => waiting.to_vec(),
     };
-    let body = TalkBody {
+    let body = serde_json::to_value(TalkBody {
         text: view.text.clone(),
         to_all,
         to,
         from: None,
-    };
+    });
+    let (id, body) = (view.id.clone(), body.unwrap_or_default());
+    from_here(Kind::Talk, id, &view.team, view.at_ms, body)
+}
+
+/// This computer's word that it has the message `id`, which `author` wrote.
+fn kept_receipt(id: &str, team: &str, author: &str) -> Envelope {
+    let body = serde_json::to_value(ReceiptBody {
+        message_id: id.to_owned(),
+        state: STATE_KEPT.into(),
+        author: Some(author.to_owned()),
+        ..ReceiptBody::default()
+    });
+    let (own, body) = (crate::conversation::new_id("msg"), body.unwrap_or_default());
+    let mut receipt = from_here(Kind::Receipt, own, team, now_ms(), body);
+    receipt.in_reply_to = Some(id.to_owned());
+    receipt
+}
+
+fn from_here(kind: Kind, message_id: String, team: &str, at_ms: i64, body: Value) -> Envelope {
     Envelope {
         version: weavr_protocol::VERSION,
-        kind: Kind::Talk,
-        message_id: view.id.clone(),
+        kind,
+        message_id,
         conversation_id: None,
         request_id: None,
         grant_id: None,
         in_reply_to: None,
-        team_id: Some(view.team.clone()),
+        team_id: Some(team.to_owned()),
         sender_device_id: None,
         sender_account_id: None,
         target_session_id: None,
-        sent_at: iso8601_utc(view.at_ms),
-        body: serde_json::to_value(body).unwrap_or_default(),
+        sent_at: iso8601_utc(at_ms),
+        body,
     }
 }
 
@@ -387,7 +481,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use std::sync::Arc;
 
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::*;
 
@@ -402,8 +496,12 @@ mod tests {
         log_in(&dir, login);
         let sent = Arc::new(Mutex::new(Vec::new()));
         let talk = open(&dir, &sent);
-        talk.linked(true);
+        talk.linked(&named(&[TALK, TALK_KEPT]));
         Desk { talk, sent, dir }
+    }
+
+    fn named(features: &[&str]) -> Vec<String> {
+        features.iter().map(|&f| f.to_owned()).collect()
     }
 
     fn log_in(dir: &tempfile::TempDir, login: &str) {
@@ -435,8 +533,13 @@ mod tests {
         }
 
         fn receipt(&self, id: &str, reached: &[&str], missing: &[&str]) {
-            let body =
-                json!({"message_id": id, "state": "sent", "reached": reached, "missing": missing});
+            self.told(id, "sent", json!({"reached": reached, "missing": missing}));
+        }
+
+        /// The relay's receipt with `state` and with what `body` has beside it.
+        fn told(&self, id: &str, state: &str, mut body: Value) {
+            body["message_id"] = json!(id);
+            body["state"] = json!(state);
             let mut e = weavr_protocol::from_relay(Kind::Receipt, "msg_r".into(), "x".into(), body);
             e.in_reply_to = Some(id.to_owned());
             assert!(self.talk.on_envelope(&e));
@@ -506,7 +609,7 @@ mod tests {
         );
         assert!(d.sent().is_empty());
         let again = open(&d.dir, &d.sent);
-        again.linked(true);
+        again.linked(&named(&[TALK]));
         let sent = d.sent();
         assert_eq!(sent.len(), 1);
         assert_eq!(
@@ -579,16 +682,17 @@ mod tests {
             "msg_1",
             json!({"text": "private", "to_all": false, "to": ["acc_deniz"]}),
         );
+        assert_eq!(d.sent().len(), 1, "that it is here");
         log_in(&d.dir, "mert");
         assert!(d.views().is_empty());
-        d.talk.linked(true);
+        d.talk.linked(&named(&[TALK]));
         assert!(d.sent().is_empty());
     }
 
     #[test]
     fn an_older_relay_is_not_sent_any() {
         let d = desk("elif");
-        d.talk.linked(false);
+        d.talk.linked(&[]);
         assert_eq!(
             d.talk.send("team_1", None, "hello"),
             refusal("server_too_old")
@@ -637,6 +741,184 @@ mod tests {
             panic!()
         };
         assert_eq!(new.messages.unwrap().len(), 1);
+    }
+
+    /// The time since the messages were last sent, as if it had passed.
+    fn pass(d: &Desk, ms: i64) {
+        d.talk.update(|all| {
+            all.iter_mut().for_each(|k| k.tried_ms -= ms);
+            true
+        });
+    }
+
+    fn waits_for(d: &Desk) -> Vec<String> {
+        d.views().remove(0).waits_for
+    }
+
+    /// #52: a computer that fell asleep is sent a message and never takes it.
+    #[test]
+    fn a_reader_is_waited_for_until_their_computer_has_it() {
+        let d = desk("elif");
+        d.talk.send("team_1", None, "hello");
+        let id = d.sent()[0].message_id.clone();
+        let on_the_way = json!({"on_the_way": ["acc_deniz"], "missing": ["acc_can"]});
+        d.told(&id, "sent", on_the_way);
+        assert_eq!(d.views()[0].state, TalkState::Sent);
+        let mut both = waits_for(&d);
+        both.sort();
+        assert_eq!(both, ["acc_can", "acc_deniz"]);
+        // It slept, and is back.
+        d.talk.on_envelope(&present("acc_deniz"));
+        assert_eq!(d.sent()[0].body["to"], json!(["acc_deniz"]));
+        d.told(&id, "sent", json!({"on_the_way": ["acc_deniz"]}));
+        d.told(&id, STATE_KEPT, json!({"reached": ["acc_deniz"]}));
+        assert_eq!(waits_for(&d), ["acc_can"]);
+        d.talk.on_envelope(&present("acc_deniz"));
+        assert!(d.sent().is_empty(), "it has it");
+    }
+
+    #[test]
+    fn a_readers_word_before_the_relays_takes_nobody_else_off_the_list() {
+        let d = desk("elif");
+        d.talk.send("team_1", None, "hello");
+        let id = d.sent()[0].message_id.clone();
+        d.told(&id, STATE_KEPT, json!({"reached": ["acc_deniz"]}));
+        assert_eq!(d.views()[0].state, TalkState::Sending);
+        d.told(
+            &id,
+            "sent",
+            json!({"missing": ["acc_can"], "reached": ["acc_deniz"]}),
+        );
+        assert_eq!(waits_for(&d), ["acc_can"]);
+    }
+
+    /// The receipt of a reader who stays linked can get lost.
+    #[test]
+    fn what_nobody_confirms_goes_again_and_ever_more_seldom() {
+        let d = desk("elif");
+        d.talk.send("team_1", None, "hello");
+        let id = d.sent()[0].message_id.clone();
+        d.told(&id, "sent", json!({"on_the_way": ["acc_deniz"]}));
+        d.talk.turn();
+        assert!(d.sent().is_empty(), "it had no time yet");
+        for pauses in [1, 2, 4, 8] {
+            pass(&d, pauses * RESEND_AFTER_MS - 1000);
+            d.talk.turn();
+            assert!(d.sent().is_empty(), "not before {pauses}");
+            pass(&d, 2000);
+            d.talk.turn();
+            assert_eq!(d.sent().len(), 1, "after {pauses}");
+        }
+        // The relay closed the link of a computer that sleeps: now its return is waited for.
+        d.told(&id, "sent", json!({"missing": ["acc_deniz"]}));
+        pass(&d, WAITS_MS / 2);
+        d.talk.turn();
+        assert!(d.sent().is_empty());
+        assert_eq!(waits_for(&d), ["acc_deniz"]);
+    }
+
+    #[test]
+    fn all_that_waited_for_somebody_goes_when_they_are_back_not_only_the_first() {
+        let d = desk("elif");
+        for i in 0..AT_ONCE + 5 {
+            d.talk.send("team_1", Some("acc_deniz"), &format!("no {i}"));
+        }
+        for e in d.sent() {
+            d.receipt(&e.message_id, &[], &["acc_deniz"]);
+        }
+        pass(&d, RESEND_AFTER_MS + 1000);
+        d.talk.turn();
+        assert!(d.sent().is_empty(), "nobody is there");
+        d.talk.on_envelope(&present("acc_deniz"));
+        let first = d.sent();
+        assert_eq!(first.len(), AT_ONCE);
+        for e in &first {
+            d.receipt(&e.message_id, &["acc_deniz"], &[]);
+        }
+        d.talk.turn();
+        assert_eq!(d.sent().len(), 5);
+    }
+
+    /// Above its limit the relay takes nothing, so what waited leaves room for what is written now.
+    #[test]
+    fn what_is_new_does_not_stand_behind_what_waited() {
+        let d = desk("elif");
+        for i in 0..2 * AT_ONCE {
+            d.talk.send("team_1", Some("acc_deniz"), &format!("no {i}"));
+        }
+        for e in d.sent() {
+            d.receipt(&e.message_id, &[], &["acc_deniz"]);
+        }
+        d.talk.on_envelope(&present("acc_deniz"));
+        d.sent();
+        d.talk.send("team_1", Some("acc_can"), "new");
+        assert_eq!(d.sent().len(), 1, "the relay says nothing to it");
+        pass(&d, RESEND_AFTER_MS + 1000);
+        d.talk.turn();
+        let sent = d.sent();
+        assert_eq!(sent[0].body["text"], "new");
+        assert!(sent.len() <= AT_ONCE / 2, "{}", sent.len());
+    }
+
+    #[test]
+    fn whoever_left_the_team_is_not_waited_for() {
+        let d = desk("elif");
+        d.talk.send("team_1", None, "hello");
+        let id = d.sent()[0].message_id.clone();
+        d.receipt(&id, &[], &["acc_can", "acc_deniz"]);
+        // An answer about one of them says nothing of the other.
+        d.receipt(&id, &[], &["acc_can"]);
+        assert_eq!(waits_for(&d), ["acc_can", "acc_deniz"]);
+        d.told(
+            &id,
+            "sent",
+            json!({"missing": ["acc_can"], "gone": ["acc_deniz"]}),
+        );
+        assert_eq!(waits_for(&d), ["acc_can"]);
+    }
+
+    /// Also when it comes again: the first word on it may have been lost.
+    #[test]
+    fn a_reader_says_that_it_has_a_message_each_time_it_comes() {
+        let d = desk("deniz");
+        let said = json!({"text": "look", "to_all": true});
+        for _ in 0..2 {
+            d.hears("elif", "msg_1", said.clone());
+            let word = d.sent().remove(0);
+            assert_eq!(
+                (word.kind, word.in_reply_to.as_deref(), &word.body),
+                (
+                    Kind::Receipt,
+                    Some("msg_1"),
+                    &json!({"message_id": "msg_1", "state": "kept", "author": "acc_elif"})
+                )
+            );
+        }
+        assert_eq!(d.views().len(), 1);
+        // Neither its own, from another computer, nor what cannot be read.
+        d.hears("deniz", "msg_2", said.clone());
+        d.hears("elif", "msg_3", json!({"text": "\u{1b}", "to_all": true}));
+        assert!(d.sent().is_empty());
+        // A relay from before it would not know what this is.
+        d.talk.linked(&named(&[TALK]));
+        d.hears("elif", "msg_4", said);
+        assert!(d.sent().is_empty());
+        assert_eq!(d.views().len(), 3);
+    }
+
+    #[test]
+    fn a_message_that_could_not_be_written_down_is_not_confirmed() {
+        let d = desk("deniz");
+        let file = file_of(&StatePaths::at(d.dir.path()));
+        std::fs::create_dir(&file).unwrap();
+        let said = json!({"text": "look", "to_all": true});
+        d.hears("elif", "msg_1", said.clone());
+        assert!(d.sent().is_empty());
+        std::fs::remove_dir(&file).unwrap();
+        d.hears("elif", "msg_1", said);
+        assert_eq!(d.sent().len(), 1);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("look"));
+        assert_eq!(d.views().len(), 1);
     }
 
     /// Nobody but the relay says who is there and what came of a message.

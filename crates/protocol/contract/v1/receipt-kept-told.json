@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "type": "receipt",
+  "message_id": "msg_5b23",
+  "in_reply_to": "msg_5b1f",
+  "sender_device_id": "relay",
+  "sender_account_id": "acc_relay",
+  "sent_at": "2026-12-25T09:15:01Z",
+  "body": { "message_id": "msg_5b1f", "state": "kept", "reached": ["acc_deniz"] }
+}

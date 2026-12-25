@@ -41,6 +41,14 @@ pub enum Kind {
 /// The name of the feature with [`Kind::Talk`] and [`Kind::Present`], in `hello` and `welcome`.
 pub const TALK: &str = "talk";
 
+/// The name of the feature by which a reader's device says itself that it has a [`Kind::Talk`], in
+/// `hello` and `welcome`: a receipt with the state [`STATE_KEPT`]. Without it a message counts as there
+/// once a device was sent it, also one that fell asleep and never took it.
+pub const TALK_KEPT: &str = "talk.kept";
+
+/// The state of a receipt for a [`Kind::Talk`] that is written down where its reader is.
+pub const STATE_KEPT: &str = "kept";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelope {
     pub version: u32,
@@ -107,16 +115,26 @@ pub struct WelcomeBody {
     pub features: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptBody {
     pub message_id: String,
     pub state: String,
     /// Of a [`Kind::Talk`]: the accounts of which a device took it, and the teammates of whom
-    /// none is linked. Whoever is in neither is no reader any more.
+    /// none is linked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reached: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
+    /// To a sender that named [`TALK_KEPT`]: the accounts it was sent to, of which a device will
+    /// say itself that it has it. They are in `reached` of a later receipt, with [`STATE_KEPT`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_the_way: Vec<String>,
+    /// Those the message names who are not in the team any more: nobody waits for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<String>,
+    /// From a reader's device: the account that wrote the message, for ids are its writer's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 /// The longest text of a [`TalkBody`], in bytes.
@@ -275,7 +293,17 @@ mod tests {
 
     #[test]
     fn version_1_contract_examples_parse_and_round_trip() {
-        for name in ["hello", "welcome", "error", "receipt", "talk", "present"] {
+        for name in [
+            "hello",
+            "welcome",
+            "error",
+            "receipt",
+            "talk",
+            "present",
+            "receipt-talk",
+            "receipt-kept",
+            "receipt-kept-told",
+        ] {
             let text = contract(name);
             let envelope = parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             let again: serde_json::Value = serde_json::to_value(&envelope).unwrap();
@@ -294,6 +322,39 @@ mod tests {
         let present: PresentBody =
             serde_json::from_value(parse(&contract("present")).unwrap().body).unwrap();
         assert!(is_id(&present.account, "acc_"));
+    }
+
+    /// The receipts of a message between people. The first example is from before them.
+    #[test]
+    fn a_receipt_says_who_has_a_message_and_who_is_still_to_get_it() {
+        let body = |name: &str| -> ReceiptBody {
+            let body = parse(&contract(name)).unwrap().body;
+            let read: ReceiptBody = serde_json::from_value(body.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&read).unwrap(), body, "{name}");
+            read
+        };
+        let list = |account: &str| vec![account.to_owned()];
+        let sent = body("receipt-talk");
+        assert_eq!(
+            (sent.reached, sent.missing, sent.on_the_way, sent.gone),
+            (
+                list("acc_can"),
+                list("acc_mert"),
+                list("acc_deniz"),
+                list("acc_ada")
+            )
+        );
+        let kept = body("receipt-kept");
+        assert_eq!(
+            (kept.state.as_str(), kept.author.as_deref()),
+            (STATE_KEPT, Some("acc_elif"))
+        );
+        let told = body("receipt-kept-told");
+        assert_eq!(
+            (told.state.as_str(), told.reached),
+            (STATE_KEPT, list("acc_deniz"))
+        );
+        assert_eq!(body("receipt").on_the_way, Vec::<String>::new());
     }
 
     #[test]
