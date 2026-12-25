@@ -573,4 +573,80 @@ mod live {
             }
         }
     }
+
+    /// AC-16: from a terminal that a teammate may type in nothing reaches the others, as from one
+    /// that answers a teammate's question; also after the end, once somebody typed there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_16_a_terminal_that_others_type_in_reaches_no_other() {
+        use crate::ipc::{Caller, Handler};
+        for (capabilities, types) in [(VIEW, false), (BOTH, false), (BOTH, true)] {
+            let (service, _window, session, ticket) = shared(capabilities);
+            let other = service.terminal();
+            let handler = &service.handler;
+            let caller = |id: &str| {
+                let id = SessionId::parse(id).unwrap();
+                Caller::of(handler.registry.process(&id).unwrap().pid())
+            };
+            let requests = [
+                Request::Attach {
+                    target: other.clone(),
+                    cols: 80,
+                    rows: 24,
+                },
+                Request::Terminate {
+                    target: other.clone(),
+                },
+                Request::Rename {
+                    target: other.clone(),
+                    alias: "x".into(),
+                },
+                Request::MayAsk,
+                Request::Inbox,
+                Request::StopDaemon,
+            ];
+            let why = |request: &Request, caller: &Caller| {
+                let refused = handler.refuses(request, caller);
+                refused.map(|reply| code_of(&reply).to_owned())
+            };
+            let refused = |caller: &Caller, is: bool| {
+                for request in &requests {
+                    let code = is.then(|| "shared_to_type".to_owned());
+                    assert_eq!(why(request, caller), code, "{request:?} {capabilities:?}");
+                }
+                assert_eq!(why(&Request::ListSessions, caller), None, "a look goes on");
+                // But not into what other agents run.
+                let child = weavr_types::Child::new(weavr_types::Kind::Shell, Some("build".into()));
+                let stages = serde_json::from_value(json!([{"session_id": other, "alias": "web",
+                    "workspace": "/shop", "agent": "x", "name": "X", "stage": null,
+                    "background": [child]}]));
+                let told = handler.told_to(caller, stages.unwrap());
+                let told = serde_json::to_string(&told).unwrap();
+                assert_eq!(told.contains("build"), !is, "{told}");
+            };
+            let types_now = capabilities == BOTH;
+            refused(&caller(&session), types_now);
+            refused(&caller(&other), false);
+            // Who cannot be told may be from there: what reaches other terminals is refused.
+            let unknown = Caller::default();
+            let is_refused = why(&Request::StopDaemon, &unknown).is_some();
+            assert_eq!(is_refused, types_now);
+            assert_eq!(why(&Request::Inbox, &unknown), None);
+
+            if types {
+                ticket.types_in(&session);
+            }
+            handler.remote.keep_shares(|_| false);
+            refused(&caller(&session), types);
+            refused(&caller(&other), false);
+            assert_eq!(why(&Request::StopDaemon, &unknown).is_some(), types);
+            // Logging out does not end what was started there.
+            handler.remote.removed();
+            refused(&caller(&session), types);
+
+            // With the terminal the reason is gone, for everybody else too.
+            let id = SessionId::parse(&session).unwrap();
+            handler.registry.terminate(&id).unwrap();
+            assert_eq!(why(&Request::StopDaemon, &unknown), None);
+        }
+    }
 }

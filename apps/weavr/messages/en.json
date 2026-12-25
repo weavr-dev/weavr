@@ -229,6 +229,7 @@
   "error.refused_from_session": "Grants and approvals come from a person, not from inside a Weavr terminal (an agent could run this). Run it in a terminal outside Weavr.",
   "error.answering_question": "This session is answering a question now, so it cannot ask one itself. Answer with what you know; the person at this computer can ask others.",
   "error.answering_only": "This session is answering a question now. Until it has, it cannot start, open or end a terminal from here; the person at this computer can.",
+  "error.shared_to_type": "A teammate may type in this terminal, or has typed in it. So it cannot reach your other terminals or ask other agents. Use another terminal. (If this one was not shared, Weavr could not tell: end the terminal that was.)",
   "error.too_many_started": "Too many terminals that were started from inside a terminal are running. Close one that is done, or ask the person at this computer to start it.",
   "error.cannot_start": "Weavr cannot start '{tool}'. It can start: {tools}.",
   "error.invalid_model": "This is not the name of a model. Write it as the tool does; for opencode as provider/model.",

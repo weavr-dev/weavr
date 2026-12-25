@@ -565,6 +565,7 @@ fn refusal(reply: &Response, texts: &Messages) -> Option<String> {
             "nothing_to_continue" => texts.get("tui.nothing_to_continue"),
             "refused_from_session" => texts.get("error.refused_from_session"),
             "caller_unverified" => texts.get("error.caller_unverified"),
+            "shared_to_type" => texts.get("error.shared_to_type"),
             _ => texts.fmt("error.unexpected", &[("detail", code)]),
         }),
         Response::NotFound => Some(texts.get("tui.not_found")),
@@ -1937,6 +1938,9 @@ mod tests {
         let said = refusal(&Response::Error { code }, &texts).unwrap();
         assert!(said.contains("weavr daemon stop"), "{said}");
         assert_eq!(refusal(&Response::Saved, &texts), None);
+        let code = "shared_to_type".to_owned();
+        let said = refusal(&Response::Error { code }, &texts).unwrap();
+        assert!(said.contains("Use another terminal"), "{said}");
     }
 
     #[test]

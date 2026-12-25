@@ -99,6 +99,8 @@ pub enum CoreError {
     NoAgent(Box<SessionView>),
     /// The caller answers a question itself now.
     Answering,
+    /// The caller runs in a terminal that a teammate may type in, or typed in.
+    OthersType,
     /// The agent was not asked, or did not answer.
     Refused {
         code: String,
@@ -118,6 +120,7 @@ impl CoreError {
             CoreError::Ambiguous(_) => "ambiguous",
             CoreError::NoAgent(_) => "no_agent",
             CoreError::Answering => "answering_question",
+            CoreError::OthersType => "shared_to_type",
             CoreError::Refused { code, .. } => code,
             CoreError::OlderService => "older_service",
             CoreError::Unexpected(_) => "unexpected",
@@ -148,6 +151,7 @@ fn refused(reply: Response, session: Option<&SessionView>) -> CoreError {
         Response::Error { code } => match (code.as_str(), session) {
             ("no_agent", Some(session)) => CoreError::NoAgent(Box::new(session.clone())),
             ("answering_question", _) => CoreError::Answering,
+            ("shared_to_type", _) => CoreError::OthersType,
             ("invalid_request" | "unsupported_request", _) => CoreError::OlderService,
             _ => CoreError::Unexpected(code),
         },
@@ -201,6 +205,7 @@ pub async fn may_ask(conn: &mut Connection) -> Result<(), CoreError> {
     }
     match call(conn, Request::MayAsk).await? {
         Response::Error { code } if code == "answering_question" => Err(CoreError::Answering),
+        Response::Error { code } if code == "shared_to_type" => Err(CoreError::OthersType),
         // Also from a service that is older than this question.
         _ => Ok(()),
     }
@@ -309,6 +314,9 @@ pub(crate) async fn start(
     match conn.call(request).await.map_err(|e| unexpected(m, e))? {
         Response::Session { session } => Ok(*session),
         Response::Error { code } if code == "answering_question" => Err(answering()),
+        Response::Error { code } if code == "shared_to_type" => {
+            Err(refused(&code, commands::others_type(m)))
+        }
         Response::Error { code } if commands::unknown_to_service(&code) => {
             let why = failure(EXIT_UNEXPECTED, m.get("error.older_service"));
             Err(refused("older_service", why))

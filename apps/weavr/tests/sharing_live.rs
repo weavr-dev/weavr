@@ -66,6 +66,34 @@ fn service_that_knows(contract: u32, person: Value, known: Value) -> (Arc<TestHo
     (home, asked)
 }
 
+/// AC-16: every command says why this terminal does not reach the others, and what to do.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_16_a_command_from_a_terminal_that_others_type_in_says_why() {
+    let home = Arc::new(TestHome::new());
+    with_account(&home);
+    play(&home, |request| match request["type"].as_str().unwrap() {
+        "Hello" | "Resolve" | "ListSessions" => answer(request).into_iter().collect(),
+        _ => vec![json!({"type": "Error", "code": "shared_to_type"})],
+    });
+    for args in [
+        &["ask", "api", "Which port?"][..],
+        &["ask", "@elif/api", "Which port?"],
+        &["session", "rename", "api", "web"],
+        &["session", "start"],
+        &["agents", "start", "claude-code"],
+        &["inbox"],
+    ] {
+        let out = run(&home, args).await;
+        let said = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {said}");
+        assert!(
+            said.contains("A teammate may type in this terminal"),
+            "{args:?}: {said}"
+        );
+        assert!(said.contains("Use another terminal"), "{args:?}: {said}");
+    }
+}
+
 fn a_person() -> Value {
     json!({"type": "Json", "value": null})
 }

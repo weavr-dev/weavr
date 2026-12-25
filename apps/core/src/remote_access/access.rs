@@ -119,6 +119,9 @@ struct Inner {
     shares: HashMap<String, Share>,
     /// What came of each, also of those that ended a moment ago; by the grant's id.
     seen: BTreeMap<String, Seen>,
+    /// The sessions a teammate typed in. Kept past the end of the sharing and of the account:
+    /// what they started there goes on.
+    typed_by_others: BTreeSet<String>,
     streams: HashMap<u64, Open>,
     next: u64,
     /// For the owner's own browsers, and for teammates: neither uses up what the other needs.
@@ -372,6 +375,7 @@ impl RemoteAccess {
                 slot: PairSlot::new(limits),
                 shares: HashMap::new(),
                 seen: BTreeMap::new(),
+                typed_by_others: BTreeSet::new(),
                 streams: HashMap::new(),
                 next: 0,
                 minutes: Default::default(),
@@ -456,6 +460,16 @@ impl RemoteAccess {
     /// shared first comes first.
     pub fn shared(&self) -> Vec<RemoteShared> {
         self.inner().told(self.limits.sign_stays)
+    }
+
+    /// The sessions a teammate may type in now, and those in which one did.
+    pub fn others_type_in(&self) -> BTreeSet<String> {
+        let inner = self.inner();
+        let shares = inner.shares.values().filter(|s| s.stands());
+        let open = shares.filter(|s| s.held().capabilities.contains(&Capability::Control));
+        let mut sessions: BTreeSet<_> = open.map(|s| s.session().to_owned()).collect();
+        sessions.extend(inner.typed_by_others.iter().cloned());
+        sessions
     }
 
     /// Stands for the last browser that came: another number is another arrival, 0 is none
@@ -992,6 +1006,7 @@ impl Ticket {
             if let Some(seen) = inner.seen.get_mut(grant_id) {
                 seen.typed();
             }
+            inner.typed_by_others.insert(session.to_owned());
             return;
         }
         let visit = inner.visits.entry(id).or_default();
