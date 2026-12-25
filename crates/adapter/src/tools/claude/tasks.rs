@@ -31,6 +31,16 @@ pub fn claude_open(home: &Path, pid: u32) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+/// The conversation that the Claude Code process `pid` has open now, and since when it has had
+/// it: in milliseconds since 1970. `None` when it does not say.
+pub fn claude_open_from(home: &Path, pid: u32) -> Option<(String, i64)> {
+    let (said, id) = open_in(&crate::claude_dir(home), pid)?;
+    // The second one is only there when it went to another conversation after it started.
+    let since = said["sessionSince"].as_i64();
+    let since = since.or_else(|| said["startedAt"].as_i64())?;
+    super::resume::is_id(&id).then_some((id, since))
+}
+
 /// The clocks of files and of the service may differ by this much.
 const CLOCKS: Duration = Duration::from_secs(2);
 
@@ -1472,5 +1482,29 @@ mod tests {
         assert_eq!(claude_open_since(home.path(), 4712, now), None);
         tell("--continue");
         assert_eq!(open(now - 60_000), None, "goes on a command line");
+    }
+
+    #[test]
+    fn a_process_says_since_when_it_has_its_conversation() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = crate::claude_dir(home.path()).join("sessions");
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = "11111111-2222-4333-8444-555555555555";
+        let tell = |pid: u32, said: Value| {
+            std::fs::write(folder.join(format!("{pid}.json")), said.to_string()).unwrap();
+        };
+        tell(1, json!({"sessionId": id, "startedAt": 1000}));
+        // It took this one up later, with `/resume` or `/clear`.
+        tell(
+            2,
+            json!({"sessionId": id, "startedAt": 1000, "sessionSince": 5000}),
+        );
+        // Without a time, or with nothing that is a conversation, it says nothing.
+        tell(3, json!({"sessionId": id}));
+        tell(4, json!({"sessionId": "--continue", "startedAt": 1000}));
+        let had = |pid| claude_open_from(home.path(), pid);
+        assert_eq!(had(1), Some((id.to_owned(), 1000)));
+        assert_eq!(had(2), Some((id.to_owned(), 5000)));
+        assert_eq!([3, 4, 5].map(had), [None, None, None]);
     }
 }

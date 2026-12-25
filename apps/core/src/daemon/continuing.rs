@@ -24,6 +24,17 @@ pub(super) fn name_in(spec: &CommandSpec) -> Option<String> {
     named_conversation(spec.program.as_deref(), &spec.args)
 }
 
+/// The conversations that the tools which run on this computer have open, in Weavr or not, and
+/// since when.
+fn open_in_programs(home: &Path) -> Vec<(String, i64)> {
+    let table = crate::platform::processes().unwrap_or_default();
+    let open = |p: &weavr_adapter::ProcInfo| {
+        let kept = weavr_adapter::conversations(Provider::from_program(&p.name)?)?;
+        kept.open_from(home, p.pid)
+    };
+    table.iter().filter_map(open).collect()
+}
+
 /// The AI tool of a session that ended.
 struct Ended {
     program: Option<String>,
@@ -86,13 +97,21 @@ impl DaemonHandler {
             last: tool.last.as_deref(),
             others: &had.others,
             open: &had.open,
+            elsewhere: &[],
         };
-        weavr_adapter::continues(
-            &weavr_client::user_home()?,
-            &tool.folder,
-            (tool.program.as_deref(), &tool.args),
-            known,
-        )
+        let home = weavr_client::user_home()?;
+        let started = (tool.program.as_deref(), tool.args.as_slice());
+        let how = weavr_adapter::continues(&home, &tool.folder, started, known)?;
+        if how != Continues::Choose {
+            return Some(how);
+        }
+        // Only then it matters who has the other ones open (`adapter-13`, L-5).
+        let elsewhere = open_in_programs(&home);
+        let known = Known {
+            elsewhere: &elsewhere,
+            ..known
+        };
+        weavr_adapter::continues(&home, &tool.folder, started, known)
     }
 
     /// A session as a surface sees it, with whether it can go on when it ended.

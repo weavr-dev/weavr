@@ -16,6 +16,8 @@
 //!   A wrong conversation is worse than none, so the tool shows its own list:
 //!   [`Continues::Choose`]. Conversations of Weavr's other terminals are not counted, but only of
 //!   those that ran at some time since: what an older one began may have been taken up here.
+//!   Nor is one counted that a program which runs now has had open since before this terminal's
+//!   tool last wrote: that program says so itself ([`super::claude_open_from`]).
 //!
 //! What stands on the command line does not make a known conversation less known. It only says
 //! what to start the tool with again, and there a wrong guess is worse than none: a task would be
@@ -351,6 +353,9 @@ pub struct Known<'a> {
     pub others: &'a [String],
     /// Those that are open in another terminal now.
     pub open: &'a [String],
+    /// Those that programs which run now have open, in Weavr or not, and since when: in
+    /// milliseconds since 1970.
+    pub elsewhere: &'a [(String, i64)],
 }
 
 /// Whether the conversation of a tool that ran in `folder` can go on. `None` when it is no tool.
@@ -380,18 +385,25 @@ pub fn continues(
     let found = id.as_ref().and_then(holds);
     let usual = super::folders::folder_name(folder);
     let records = records(&found.clone().unwrap_or_else(|| projects.join(usual)));
-    let started = SystemTime::UNIX_EPOCH
-        + Duration::from_millis(u64::try_from(known.started_at_ms).unwrap_or_default());
+    let at =
+        |ms: i64| SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0));
+    let started = at(known.started_at_ms);
     let own = records
         .iter()
         .find(|(record, _)| Some(record) == id.as_ref());
     // What was written before the conversation that it was seen with is no news.
     let seen = known.last.and(own).map(|(_, modified)| *modified);
+    // This terminal's tool has ended. What another program had while it still ran was never its.
+    let not_ours = |record: &String| {
+        let mut had = known.elsewhere.iter().filter(|(id, _)| id == record);
+        had.any(|(_, since)| at(*since) <= seen.unwrap_or(started))
+    };
     let another = records.iter().any(|(record, modified)| {
         *modified >= started
             && seen.is_none_or(|seen| *modified > seen)
             && Some(record) != id.as_ref()
             && !known.others.contains(record)
+            && !not_ours(record)
     });
     let open = id.as_ref().is_some_and(|id| known.open.contains(id));
     // What was left out is for its person to say again.
@@ -642,8 +654,24 @@ mod tests {
                 last,
                 others: &others,
                 open: &open,
+                elsewhere: &[],
             };
             continues(self.home.path(), folder, started, known)
+        }
+
+        /// With one conversation open in another program, `since` seconds after the terminal
+        /// started.
+        fn say_beside(&self, last: Option<&str>, id: &str, since: i64) -> Option<Continues> {
+            let known = Known {
+                started_at_ms: NOW,
+                last,
+                others: &[],
+                open: &[],
+                elsewhere: &[(id.to_owned(), NOW + since * 1000)],
+            };
+            let args = words(&format!("--session-id {ONE}"));
+            let started = (Some("claude"), args.as_slice());
+            continues(self.home.path(), Path::new(FOLDER), started, known)
         }
     }
 
@@ -704,6 +732,31 @@ mod tests {
         assert_eq!(args(Some(TWO), Continues::Choose), list);
     }
 
+    /// `adapter-13`, L-5.
+    #[test]
+    fn a_conversation_that_another_program_had_all_along_is_not_this_terminals() {
+        let records = Records::new();
+        records.has(ONE, 60);
+        records.has(TWO, 90);
+        for last in [Some(ONE), None] {
+            assert_eq!(records.say_beside(last, TWO, -30), Some(Continues::Yes));
+        }
+        assert_eq!(records.say_beside(Some(ONE), TWO, 30), Some(Continues::Yes));
+        // Taken up there only after this one was last written to: it may have begun here.
+        assert_eq!(
+            records.say_beside(Some(ONE), TWO, 75),
+            Some(Continues::Choose)
+        );
+        // Nobody knows when this terminal was last in its own, so only the start counts.
+        assert_eq!(records.say_beside(None, TWO, 30), Some(Continues::Choose));
+        // One more that nobody has open.
+        records.has("11111111-2222-4333-8444-777777777777", 80);
+        assert_eq!(
+            records.say_beside(Some(ONE), TWO, -30),
+            Some(Continues::Choose)
+        );
+    }
+
     #[test]
     fn without_a_known_conversation_the_tool_asks_or_begins_anew() {
         let records = Records::new();
@@ -729,6 +782,7 @@ mod tests {
             last: None,
             others: &[],
             open: &[],
+            elsewhere: &[],
         };
         let records = Records::new();
         records.has(ONE, 60);
