@@ -1,6 +1,8 @@
 //! The names of Claude Code's background work, from the files it keeps itself: which
 //! conversation a process has open (`sessions/<pid>.json`), and in that conversation's record
-//! what was started in the background and what has ended. Only read, never written.
+//! what was started in the background and what has ended. What a subagent starts stands only in
+//! the subagent's own record, and that it ended mostly in the conversation's. Only read, never
+//! written.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -64,15 +66,59 @@ pub fn claude_open_since(home: &Path, pid: u32, started_at_ms: i64) -> Option<Cl
 #[derive(Debug, Default)]
 pub struct ClaudeTasks {
     conversation: String,
-    record: Option<PathBuf>,
-    /// How far the record has been read.
-    at: u64,
-    /// Tool calls without a result yet.
-    calls: HashMap<String, Call>,
+    record: Option<Record>,
     /// What runs.
     open: Vec<Task>,
     /// What ended last.
     ended: Vec<Task>,
+    /// Ends of what is not known to run, and when they were told: the start may be read later,
+    /// from another record.
+    ends: Vec<(String, String)>,
+}
+
+/// The record of a conversation or of a subagent, followed as it grows.
+#[derive(Debug, Default)]
+struct Record {
+    file: PathBuf,
+    /// Where the records of its subagents are.
+    subagents: PathBuf,
+    /// How far it has been read; `None` before it was there.
+    at: Option<u64>,
+    /// Tool calls without a result yet.
+    calls: HashMap<String, Call>,
+    /// To the second: what it tells from before is not running any more.
+    since: String,
+}
+
+impl Record {
+    /// The whole lines it grew by. The last one may be half written; it is read when it is whole.
+    fn grown(&mut self) -> Option<Vec<u8>> {
+        let length = std::fs::metadata(&self.file).ok()?.len();
+        let at = *self.at.get_or_insert(length.saturating_sub(TAIL_BYTES));
+        if length <= at {
+            return None;
+        }
+        let mut bytes = read_from(&self.file, at)?;
+        let whole = bytes.iter().rposition(|b| *b == b'\n')? + 1;
+        bytes.truncate(whole);
+        self.at = Some(at + whole as u64);
+        Some(bytes)
+    }
+
+    /// That of the subagent `id`, which it tells of.
+    fn of_subagent(&self, id: &str, since: &str) -> Option<Record> {
+        is_plain(id).then(|| Record {
+            file: self.subagents.join(format!("agent-{id}.jsonl")),
+            subagents: self.subagents.clone(),
+            since: to_the_second(since).to_owned(),
+            ..Record::default()
+        })
+    }
+}
+
+/// Of a time in ISO 8601.
+fn to_the_second(at: &str) -> &str {
+    at.get(..19).unwrap_or(at)
 }
 
 #[derive(Debug)]
@@ -90,12 +136,24 @@ struct Task {
     kind: Kind,
     name: Option<String>,
     about: Option<String>,
-    /// Where its output is, or the conversation of a subagent.
-    kept: Option<PathBuf>,
+    kept: Option<Kept>,
 }
 
-/// How many that ended can still be looked into.
+/// Where the rest of a task is.
+#[derive(Debug)]
+enum Kept {
+    Output(PathBuf),
+    /// The conversation of a subagent, which tells what it starts itself.
+    Conversation(Record),
+}
+
+/// How many subagents that ended are still followed and can be looked into, and how many
+/// commands.
 const ENDED: usize = 20;
+
+/// How many ends without a start are remembered. A long conversation has hundreds of them when it
+/// is first read, before the records of its subagents are.
+const ENDS: usize = 500;
 
 impl Tasks for ClaudeTasks {
     fn read(
@@ -118,9 +176,9 @@ impl Tasks for ClaudeTasks {
         let running = of(&self.open);
         let task = running.map(|i| &self.open[i]);
         let task = task.or_else(|| of(&self.ended).map(|i| &self.ended[i]))?;
-        let rows = task.kept.as_deref().map(|file| match task.kind {
-            Kind::Subagent => work::steps(file, step),
-            _ => work::output(file),
+        let rows = task.kept.as_ref().map(|kept| match kept {
+            Kept::Conversation(record) => work::steps(&record.file, step),
+            Kept::Output(file) => work::output(file),
         });
         Some(Work {
             kind: task.kind,
@@ -162,36 +220,67 @@ impl ClaudeTasks {
         if conversation != self.conversation {
             self.conversation.clone_from(&conversation);
             self.record = None;
-            self.calls.clear();
         }
         if self.record.is_none() {
-            let name = format!("{conversation}.jsonl");
-            let folders = std::fs::read_dir(claude.join("projects")).ok()?;
-            let mut files = folders.flatten().map(|f| f.path().join(&name));
-            let file = files.find(|f| f.is_file())?;
-            self.at = std::fs::metadata(&file)
-                .ok()?
-                .len()
-                .saturating_sub(TAIL_BYTES);
-            self.record = Some(file);
+            // What an earlier process of the conversation started ended with it.
+            let started = utc(session["startedAt"].as_i64()?);
+            self.record = record_of(&claude, &conversation, &started);
         }
-        let bytes = read_from(self.record.as_ref()?, self.at)?;
-        // The last line may be half written; it is read when it is whole.
-        let whole = bytes.iter().rposition(|b| *b == b'\n')? + 1;
-        self.at += whole as u64;
-        let started = utc(session["startedAt"].as_i64()?);
-        for line in bytes[..whole].split(|b| *b == b'\n') {
+        if let Some(mut record) = self.record.take() {
+            self.read_on(&mut record);
+            self.record = Some(record);
+        }
+        self.follow_subagents();
+        Some(())
+    }
+
+    /// Also those that ended: what they started may outlive them. A record can be large; what
+    /// is too much for one look is read at the next.
+    fn follow_subagents(&mut self) {
+        let mut done: Vec<String> = Vec::new();
+        let mut read = 0;
+        while read < TAIL_BYTES {
+            // Found anew each time: one subagent may have started or ended another.
+            let next = self
+                .subagents()
+                .find(|(id, _)| !done.iter().any(|d| d == id));
+            let Some((id, record)) = next else {
+                return;
+            };
+            let id = id.to_owned();
+            let mut taken = std::mem::take(record);
+            read += self.read_on(&mut taken);
+            if let Some((_, record)) = self.subagents().find(|(known, _)| *known == id) {
+                *record = taken;
+            }
+            done.push(id);
+        }
+    }
+
+    /// The subagents and their records: those that run, then those that ended last.
+    fn subagents(&mut self) -> impl Iterator<Item = (&str, &mut Record)> {
+        let all = self.open.iter_mut().chain(self.ended.iter_mut().rev());
+        all.filter_map(|task| match &mut task.kept {
+            Some(Kept::Conversation(record)) => Some((&*task.id, record)),
+            _ => None,
+        })
+    }
+
+    /// Takes in what `record` grew by; how much that was.
+    fn read_on(&mut self, record: &mut Record) -> u64 {
+        let bytes = record.grown().unwrap_or_default();
+        for line in bytes.split(|b| *b == b'\n') {
             let has = |text: &[u8]| line.windows(text.len()).any(|w| w == text);
             if (has(b"\"tool_use") || has(b"<task-notification>"))
                 && let Ok(line) = serde_json::from_slice::<Value>(line)
             {
-                self.take(&line, &started);
+                self.take(record, &line);
             }
         }
-        Some(())
+        bytes.len() as u64
     }
 
-    fn take(&mut self, line: &Value, started: &str) {
+    fn take(&mut self, record: &mut Record, line: &Value) {
         let blocks = line["message"]["content"].as_array().into_iter().flatten();
         match line["type"].as_str() {
             Some("assistant") => {
@@ -207,14 +296,14 @@ impl ClaudeTasks {
                         name: name.or(command).and_then(plain_name),
                         about: command.or(about).and_then(work::about),
                     };
-                    self.calls.insert(text(&call["id"]), call_of);
+                    record.calls.insert(text(&call["id"]), call_of);
                 }
             }
             Some("user") => {
                 let ids = blocks.filter_map(|b| b["tool_use_id"].as_str());
-                let calls: Vec<_> = ids.filter_map(|id| self.calls.remove(id)).collect();
+                let calls: Vec<_> = ids.filter_map(|id| record.calls.remove(id)).collect();
                 if let Some(call) = calls.into_iter().next() {
-                    self.returned(call, line, started);
+                    self.returned(record, call, line);
                 }
             }
             // The same notice is written once more when it is taken from the queue, and by then the
@@ -227,7 +316,7 @@ impl ClaudeTasks {
                     && let Some((_, rest)) = notice.split_once("<task-id>")
                     && let Some((id, _)) = rest.split_once("</task-id>")
                 {
-                    self.end(id);
+                    self.end(id, time_of(line), &record.since);
                 }
             }
             _ => {}
@@ -236,55 +325,103 @@ impl ClaudeTasks {
 
     /// A tool call came back: either what it started runs on, or it stopped something, or a
     /// subagent that had ended goes on because it was written to.
-    fn returned(&mut self, call: Call, line: &Value, started: &str) {
+    fn returned(&mut self, record: &Record, call: Call, line: &Value) {
         let result = &line["toolUseResult"];
+        let at = time_of(line);
         let (kind, id) = match &*call.tool {
-            "TaskStop" => return self.end(result["task_id"].as_str().unwrap_or_default()),
+            "TaskStop" => {
+                let id = result["task_id"].as_str().unwrap_or_default();
+                return self.end(id, at, &record.since);
+            }
             "Monitor" => (Kind::Monitor, &result["taskId"]),
             "SendMessage" => (Kind::Subagent, &result["resumedAgentId"]),
             _ if result["isAsync"] == true => (Kind::Subagent, &result["agentId"]),
             _ => (Kind::Shell, &result["backgroundTaskId"]),
         };
-        // To the second: what an earlier process of the conversation started ended with it.
-        let since = started.get(..19).unwrap_or(started);
-        let now = line["timestamp"].as_str().is_some_and(|at| at >= since);
-        if let Some(id) = id.as_str().filter(|_| now) {
-            if self.open.iter().any(|t| t.id == id) {
-                return;
-            }
-            if let Some(at) = self.ended.iter().position(|t| t.id == id) {
-                self.open.push(self.ended.remove(at));
-                return;
-            }
-            let kept = match kind {
-                Kind::Subagent => self.conversation_of(id),
-                _ => output_of(id, &result["backgroundOutputPath"]),
-            };
-            self.open.push(Task {
+        let Some(id) = id.as_str().filter(|_| at >= &*record.since) else {
+            return;
+        };
+        if self.open.iter().any(|t| t.id == id) {
+            return;
+        }
+        // A command runs once, and its start may be written after its end. A subagent may have
+        // been taken up again since.
+        let over = |(ended, when): &(String, String)| {
+            ended == id && (kind != Kind::Subagent || when.as_str() > at)
+        };
+        let over = self.ends.iter().any(over);
+        let known = self.ended.iter().position(|t| t.id == id);
+        let task = match known.map(|i| self.ended.remove(i)) {
+            Some(task) => task,
+            None => Task {
                 id: id.to_owned(),
                 kind,
                 name: call.name,
                 about: call.about,
-                kept,
-            });
+                kept: match kind {
+                    Kind::Subagent => {
+                        // One that is only taken up here may have begun things long ago that
+                        // nobody saw end.
+                        let begun = result["isAsync"] == true;
+                        let since = if begun { &record.since } else { at };
+                        let record = record.of_subagent(id, since);
+                        record.map(Kept::Conversation)
+                    }
+                    _ => output_of(id, &result["backgroundOutputPath"]).map(Kept::Output),
+                },
+            },
+        };
+        match over {
+            true => self.keep(task),
+            false => self.open.push(task),
         }
     }
 
-    fn end(&mut self, id: &str) {
-        if let Some(at) = self.open.iter().position(|t| t.id == id) {
-            let task = self.open.remove(at);
-            if self.ended.len() == ENDED {
-                self.ended.remove(0);
+    /// `at` that time the work `id` ended; what ended before `since` is of no interest.
+    fn end(&mut self, id: &str, at: &str, since: &str) {
+        if let Some(i) = self.open.iter().position(|t| t.id == id) {
+            let task = self.open.remove(i);
+            self.keep(task);
+        } else if !id.is_empty() && at >= since {
+            self.ends.retain(|(known, _)| known != id);
+            if self.ends.len() == ENDS {
+                self.ends.remove(0);
             }
-            self.ended.push(task);
+            self.ends.push((id.to_owned(), at.to_owned()));
         }
     }
 
-    /// Subagents have theirs in a folder beside the record they were started in.
-    fn conversation_of(&self, id: &str) -> Option<PathBuf> {
-        let folder = self.record.as_ref()?.with_extension("").join("subagents");
-        is_plain(id).then(|| folder.join(format!("agent-{id}.jsonl")))
+    /// Of what ended, the last ones: commands and subagents each for themselves, since a subagent
+    /// may go on again and there are many more commands.
+    fn keep(&mut self, task: Task) {
+        let subagent = task.kind == Kind::Subagent;
+        let alike = |t: &Task| (t.kind == Kind::Subagent) == subagent;
+        if self.ended.iter().filter(|t| alike(t)).count() == ENDED
+            && let Some(oldest) = self.ended.iter().position(alike)
+        {
+            self.ended.remove(oldest);
+        }
+        self.ended.push(task);
     }
+}
+
+/// The record of `conversation`, wherever its project is.
+fn record_of(claude: &Path, conversation: &str, started: &str) -> Option<Record> {
+    let name = format!("{conversation}.jsonl");
+    let folders = std::fs::read_dir(claude.join("projects")).ok()?;
+    let mut files = folders.flatten().map(|f| f.path().join(&name));
+    let file = files.find(|f| f.is_file())?;
+    Some(Record {
+        // Subagents have theirs in a folder beside it.
+        subagents: file.with_extension("").join("subagents"),
+        since: to_the_second(started).to_owned(),
+        file,
+        ..Record::default()
+    })
+}
+
+fn time_of(line: &Value) -> &str {
+    line["timestamp"].as_str().unwrap_or_default()
 }
 
 /// The file the record names for the output of the task `id`, and no other kind of file.
@@ -351,6 +488,18 @@ mod tests {
             }
         }
 
+        /// The same for the record of the subagent `id`.
+        fn subagent_writes(&self, id: &str, lines: &[Value]) {
+            let folder = self.record("s-1").with_extension("").join("subagents");
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut options = std::fs::OpenOptions::new();
+            let file = options.create(true).append(true);
+            let mut file = file.open(folder.join(format!("agent-{id}.jsonl"))).unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
+        }
+
         fn names(&mut self) -> Vec<String> {
             let utc = |ms| {
                 assert_eq!(ms, STARTED);
@@ -384,8 +533,245 @@ mod tests {
     }
 
     fn notice(task: &str, rest: &str) -> Value {
-        json!({"type": "queue-operation", "operation": "enqueue", "content": format!(
+        json!({"type": "queue-operation", "operation": "enqueue", "timestamp": NOW,
+            "content": format!(
             "<task-notification>\n<task-id>{task}</task-id>\n{rest}\n</task-notification>")})
+    }
+
+    fn agent(id: &str, agent: &str, name: &str) -> [Value; 2] {
+        let input = json!({"description": name, "prompt": "…"});
+        let began = json!({"isAsync": true, "status": "async_launched", "agentId": agent});
+        [call(id, "Agent", input), result(id, NOW, began)]
+    }
+
+    fn stop(id: &str, task: &str) -> [Value; 2] {
+        let stopped = json!({"message": "Successfully stopped", "task_id": task});
+        [
+            call(id, "TaskStop", json!({"task_id": task})),
+            result(id, NOW, stopped),
+        ]
+    }
+
+    const ENDED_WELL: &str = "<status>completed</status>";
+
+    /// `adapter-5` AC-5: only the record of the subagent tells that its command began, and only
+    /// that of the conversation that it ended.
+    #[test]
+    fn what_a_subagent_started_is_listed_until_it_ends() {
+        let mut claude = Claude::new();
+        let output = claude.home.path().join("b9.output");
+        std::fs::write(&output, "waiting\n").unwrap();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        let input = json!({"command": "sleep 90", "description": "Wait for the build"});
+        let began = json!({"backgroundTaskId": "b9", "backgroundOutputPath": &output});
+        // The conversation itself says nothing meanwhile.
+        claude.subagent_writes("a1", &[call("u9", "Bash", input), result("u9", NOW, began)]);
+        let both = ["Subagent Check the first part", "Shell Wait for the build"];
+        assert_eq!(claude.names(), both);
+        assert_eq!(claude.names(), both, "nothing is there twice");
+        let work = claude.tasks.look("b9").unwrap();
+        assert_eq!(work.about.as_deref(), Some("sleep 90"));
+        assert_eq!(
+            (work.rows, work.running),
+            (vec!["waiting".to_owned()], true)
+        );
+        claude.writes("s-1", &[notice("b9", ENDED_WELL)]);
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        assert_eq!(claude.names().len(), 1, "it does not come back");
+        assert!(!claude.tasks.look("b9").unwrap().running);
+        // One it stopped itself: the conversation is not told.
+        claude.subagent_writes("a1", &shell("u10", "b10", "Watch the log", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.subagent_writes("a1", &stop("u11", "b10"));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+    }
+
+    /// The two stand in different files, and what a command gave back may be written late.
+    #[test]
+    fn an_end_that_is_read_before_its_start_counts() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.writes("s-1", &[notice("b9", ENDED_WELL)]);
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        claude.writes("s-1", &[notice("b10", ENDED_WELL)]);
+        assert_eq!(claude.names().len(), 1);
+        let later = "2026-12-22T15:03:12.910Z";
+        claude.subagent_writes("a1", &shell("u10", "b10", "Watch the log", later));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        // Also within one record.
+        let [asked, began] = shell("u2", "b2", "List the files", later);
+        claude.writes("s-1", &[asked, notice("b2", ENDED_WELL), began]);
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        // A long conversation tells of many before the records of its subagents are read.
+        claude.writes("s-1", &[notice("b11", ENDED_WELL)]);
+        let others: Vec<Value> = (1..ENDS)
+            .map(|n| notice(&format!("x{n}"), ENDED_WELL))
+            .collect();
+        claude.writes("s-1", &others);
+        claude.subagent_writes("a1", &shell("u11", "b11", "Run the tests", NOW));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        assert_eq!(claude.tasks.ends.len(), ENDS);
+    }
+
+    #[test]
+    fn a_command_outlives_the_subagent_that_started_it() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.writes("s-1", &[notice("a1", ENDED_WELL)]);
+        assert_eq!(claude.names(), ["Shell Wait for the build"]);
+        // One that had ended before its record was looked into.
+        claude.writes("s-1", &agent("u2", "a2", "Check the second part"));
+        claude.writes("s-1", &[notice("a2", ENDED_WELL)]);
+        claude.subagent_writes("a2", &shell("u10", "b10", "Watch the log", NOW));
+        assert_eq!(
+            claude.names(),
+            ["Shell Wait for the build", "Shell Watch the log"]
+        );
+        claude.writes(
+            "s-1",
+            &[notice("b9", ENDED_WELL), notice("b10", ENDED_WELL)],
+        );
+        assert!(claude.names().is_empty());
+        // Taken up again, a subagent does not begin again what it had begun.
+        let write = json!({"to": "a1", "message": "go on"});
+        let resumed = json!({"success": true, "resumedAgentId": "a1"});
+        claude.writes(
+            "s-1",
+            &[call("u3", "SendMessage", write), result("u3", NOW, resumed)],
+        );
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        claude.subagent_writes("a1", &shell("u11", "b11", "Run the tests", NOW));
+        assert_eq!(
+            claude.names(),
+            ["Subagent Check the first part", "Shell Run the tests"]
+        );
+    }
+
+    /// Their records stand side by side.
+    #[test]
+    fn a_subagent_of_a_subagent_is_followed_too() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.subagent_writes("a1", &agent("u2", "a2", "Read the tests"));
+        claude.subagent_writes("a2", &shell("u3", "b3", "Wait for the build", NOW));
+        let all = [
+            "Subagent Check the first part",
+            "Subagent Read the tests",
+            "Shell Wait for the build",
+        ];
+        assert_eq!(claude.names(), all);
+        assert!(claude.tasks.look("a2").is_some_and(|w| w.running));
+        claude.writes("s-1", &[notice("a2", ENDED_WELL)]);
+        assert_eq!(claude.names(), [all[0], all[2]]);
+        // Taken up again and ended once more between two looks: the times tell.
+        let at = |line: Value, at: &str| {
+            let mut line = line;
+            line["timestamp"] = at.into();
+            line
+        };
+        let resumed = json!({"success": true, "resumedAgentId": "a2"});
+        let write = call("u4", "SendMessage", json!({"to": "a2", "message": "go on"}));
+        let again = result("u4", "2026-12-22T15:05:00.000Z", resumed);
+        claude.subagent_writes("a1", &[write, again]);
+        let end = notice("a2", ENDED_WELL);
+        claude.writes("s-1", &[at(end, "2026-12-22T15:06:00.000Z")]);
+        assert_eq!(claude.names(), [all[0], all[2]]);
+    }
+
+    #[test]
+    fn subagents_are_followed_after_the_owner_cleared_the_conversation() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        assert_eq!(claude.names().len(), 1);
+        claude.opens("s-2");
+        // The new conversation has no record yet.
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.writes("s-2", &[notice("b9", ENDED_WELL)]);
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+    }
+
+    /// The record of one that was taken up again still tells of the earlier process.
+    #[test]
+    fn what_a_subagent_started_in_an_earlier_process_is_not_running() {
+        let mut claude = Claude::new();
+        let before = "2026-12-22T14:40:00.000Z";
+        claude.subagent_writes("a9", &shell("u1", "b1", "Old build", before));
+        let write = json!({"to": "a9", "message": "go on", "summary": "Go on with it"});
+        let resumed = json!({"success": true, "resumedAgentId": "a9"});
+        claude.writes(
+            "s-1",
+            &[call("u2", "SendMessage", write), result("u2", NOW, resumed)],
+        );
+        claude.subagent_writes("a9", &shell("u3", "b3", "New build", NOW));
+        assert_eq!(
+            claude.names(),
+            ["Subagent Go on with it", "Shell New build"]
+        );
+    }
+
+    /// It is followed from then on, not from the beginning of its record.
+    #[test]
+    fn a_subagent_that_was_forgotten_does_not_bring_back_what_it_started() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.writes("s-1", &[notice("b9", ENDED_WELL), notice("a1", ENDED_WELL)]);
+        for n in 0..ENDED {
+            let id = format!("n{n}");
+            claude.writes("s-1", &agent(&format!("c{n}"), &id, "Read"));
+            claude.writes("s-1", &[notice(&id, ENDED_WELL)]);
+        }
+        assert!(claude.names().is_empty());
+        assert!(claude.tasks.look("a1").is_none());
+        let write = json!({"to": "a1", "message": "go on", "summary": "Go on with it"});
+        let resumed = json!({"success": true, "resumedAgentId": "a1"});
+        let later = "2026-12-22T15:20:00.000Z";
+        claude.writes(
+            "s-1",
+            &[
+                call("u2", "SendMessage", write),
+                result("u2", later, resumed),
+            ],
+        );
+        assert_eq!(claude.names(), ["Subagent Go on with it"]);
+    }
+
+    /// `adapter-5` S-7: it goes on under its old name.
+    #[test]
+    fn many_commands_do_not_push_out_a_subagent_that_ended() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        for n in 0..=ENDED {
+            let task = format!("b{n}");
+            claude.subagent_writes("a1", &shell(&format!("c{n}"), &task, "Build", NOW));
+            claude.writes("s-1", &[notice(&task, ENDED_WELL)]);
+        }
+        claude.writes("s-1", &[notice("a1", ENDED_WELL)]);
+        assert!(claude.names().is_empty());
+        for n in 0..=ENDED {
+            let task = format!("d{n}");
+            claude.writes("s-1", &shell(&format!("e{n}"), &task, "Test", NOW));
+            claude.writes("s-1", &[notice(&task, ENDED_WELL)]);
+        }
+        assert!(claude.names().is_empty());
+        assert!(
+            claude.tasks.look("d0").is_none(),
+            "only the last ones are kept"
+        );
+        assert!(claude.tasks.look(&format!("d{ENDED}")).is_some());
+        let write = json!({"to": "a1", "message": "go on"});
+        let resumed = json!({"success": true, "resumedAgentId": "a1"});
+        claude.writes(
+            "s-1",
+            &[call("u2", "SendMessage", write), result("u2", NOW, resumed)],
+        );
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
     }
 
     /// A subagent that was stopped or had ended goes on when it is written to.
