@@ -1137,11 +1137,11 @@ async fn opened_while_it_goes_on_every_terminal_keeps_its_pane() {
         };
         let new: Vec<String> = went_on.iter().filter_map(|w| w.new.clone()).collect();
         let shown: Vec<String> = layout.sessions().iter().map(ToString::to_string).collect();
-        // It failed once in more than 200 runs, for a reason not known yet: say what there was.
+        // It failed once: one shell had not gone on. Not explained for certain, so say what there was.
         assert_eq!(
             (new.len(), &shown),
             (MANY, &new),
-            "{went_on:#?}\n{sessions:#?}"
+            "away: {away:?}\n{went_on:#?}\n{sessions:#?}"
         );
         assert_eq!(place.go_on(&[]).await.0, *layout);
         assert_eq!(place.running().await.len(), MANY);
