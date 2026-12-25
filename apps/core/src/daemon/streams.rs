@@ -457,6 +457,26 @@ mod tests {
         assert!(matches!(unknown, Response::Remote(_)));
     }
 
+    /// OQ-19: nobody watches this terminal because of a sign that only a program in it "shows".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_in_a_session_is_no_window_and_neither_is_who_cannot_be_told() {
+        use crate::ipc::{Caller, Handler, Request};
+        let service = service();
+        let id = service.shell("ajan");
+        let pid = Local::process(&*service.handler, &id).unwrap().pid();
+        let refused = |caller: Caller| service.handler.sign_window(&caller).err();
+        let inside = refusal("refused_from_session");
+        assert_eq!(refused(Caller::of(pid)), Some(inside.clone()));
+        let unknown = refusal("caller_unverified");
+        assert_eq!(refused(Caller::default()), Some(unknown));
+        // Nor by any other way in.
+        let asked = service
+            .handler
+            .handle_from(Request::ShowsSign, Caller::of(pid));
+        assert_eq!(asked, inside);
+        assert_eq!(service.handler.windows.count(), 0);
+    }
+
     /// One size per terminal, whether it is shown here or in a browser (AC-12).
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_12_local_views_and_browsers_share_the_sizes() {

@@ -1,8 +1,8 @@
 # ADR-0019: Mods run inside the app, in a sandbox, with permissions their owner sees
 
-- **Status:** Accepted under delegated approval; the founder's explicit yes is still to come
+- **Status:** Accepted
 - **Date:** 2026-12-25
-- **Decided by:** Founder, for the goal ("people should be able to build their own things here and bring them into the app", translated); the way under delegated approval
+- **Decided by:** Founder, for the goal ("people should be able to build their own things here and bring them into the app", translated) and, on 2026-12-25, for bringing it in with its new dependency; the way under delegated approval
 - **Related:** ADR-0006, ADR-0014, WR-ARC-02, WR-SEC-03, WR-SEC-06, WR-SEC-07, `mods-1`
 
 ## Context

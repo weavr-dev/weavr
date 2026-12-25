@@ -5,6 +5,8 @@ mod agents;
 mod asking;
 mod background;
 mod continuing;
+mod followed;
+mod helpers;
 mod idle;
 mod person;
 mod starting;
@@ -26,7 +28,8 @@ use weavr_session::{
 use weavr_session::{Layout, SessionId};
 
 use crate::ipc::{
-    self, Caller, Handler, Request, Response, SessionView, ShareWhat, WorkspaceView, refusal,
+    self, Caller, Handler, Request, Response, SessionView, ShareWhat, SignWindow, SignWindows,
+    WorkspaceView, refusal,
 };
 use crate::paths::StatePaths;
 use crate::remote_access::RemoteLimits;
@@ -173,20 +176,21 @@ struct DaemonHandler {
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
     telling: Mutex<Telling>,
-    /// The records that name an agent's background work, by its process; `None` for one that
-    /// keeps none.
-    tasks: Mutex<std::collections::HashMap<u32, Option<Box<dyn weavr_adapter::Tasks>>>>,
+    /// The agents whose records are read, by their process.
+    tasks: Mutex<std::collections::HashMap<u32, followed::Followed>>,
     speakers: Mutex<Speakers>,
     /// Who asked the questions whose answers are waited for.
     askers: asking::Askers,
     /// Which sessions were started from inside one.
     starts: starting::Starts,
-    /// Held while a workspace goes on, so that nothing is started twice.
-    going: Mutex<()>,
+    /// Held while a workspace goes on, so that nothing is started twice: see `Self::going`.
+    going: Mutex<std::collections::HashSet<SessionId>>,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
     remote: Arc<RemoteAccess>,
+    /// The open interfaces that show who is connected.
+    windows: SignWindows,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
     /// What browsers were last shown, and when it was put together.
@@ -231,6 +235,7 @@ impl DaemonHandler {
             told: Mutex::default(),
             sizes,
             remote,
+            windows: SignWindows::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
             listed: Mutex::default(),
@@ -306,6 +311,8 @@ struct SeenAgent {
     stage: Option<weavr_adapter::Stage>,
     /// `None` while the screen does not tell.
     background: Option<weavr_adapter::Background>,
+    /// A view that its owner opened hides both.
+    covered: bool,
 }
 
 /// Who was in front when a terminal's word was first looked at, by the session's id.
@@ -358,6 +365,7 @@ impl SeenAgent {
             pid: program.pid,
             stage: Some(word.said.into()),
             background: Some(weavr_adapter::Background::default()),
+            covered: false,
         }
     }
 
@@ -414,32 +422,37 @@ impl DaemonHandler {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         tasks.retain(|pid, _| seen.iter().any(|a| a.pid == *pid));
         let home = weavr_client::user_home().unwrap_or_default();
+        let mut running = self.registry.list();
+        running.retain(|s| s.state == SessionState::Running);
         let stages = seen.into_iter().map(|a| {
-            // A record is read once there was something in it to name; from then on also to
-            // learn that this ended.
-            let children = a.background.map(|shown| {
-                let record = match shown.children.is_empty() {
-                    true => tasks.get_mut(&a.pid),
-                    false => Some(
-                        tasks
-                            .entry(a.pid)
-                            .or_insert_with(|| weavr_adapter::tasks(&a.agent)),
-                    ),
-                };
-                let Some(record) = record.and_then(Option::as_mut) else {
-                    return shown.children;
-                };
-                let named = record.read(&home, a.pid, &shown.children, weavr_types::iso8601_utc);
-                shown.named_from(named)
-            });
+            // A record is read once there was something in it to name, or the screen told
+            // nothing; from then on also to learn that this ended.
+            let shows = |b: &weavr_adapter::Background| !b.children.is_empty();
+            let mut agent = match a.covered || a.background.as_ref().is_some_and(shows) {
+                true => Some(
+                    tasks
+                        .entry(a.pid)
+                        .or_insert_with(|| followed::Followed::of(&a.agent)),
+                ),
+                false => tasks.get_mut(&a.pid),
+            };
+            let (stage, mut background) = match (&mut agent, a.background) {
+                (Some(agent), Some(shown)) => (a.stage, Some(agent.named(shown, &home, a.pid))),
+                (Some(agent), None) if a.covered => agent.recorded(&home, a.pid),
+                (_, shown) => (a.stage, shown.map(|shown| shown.children)),
+            };
+            let record = agent.and_then(|agent| agent.record.as_deref());
+            if let (Some(work), Some(record)) = (&mut background, record) {
+                helpers::note_waiting(work, &a.session.id, &running, record);
+            }
             StageView {
                 session_id: a.session.id,
                 workspace: a.session.workspace,
                 alias: a.session.alias,
                 agent: a.agent,
                 name: a.name,
-                stage: a.stage,
-                background: children,
+                stage,
+                background,
             }
         });
         Ok(stages.collect())
@@ -499,17 +512,19 @@ impl DaemonHandler {
                 }
                 let word = own;
                 let screen = process.screen_rows().join("\n");
+                let shown = template.stage(&screen);
+                let stage = word.map_or(shown, |word| word.said.with(shown));
+                let background = template.background(&screen);
+                let untold = stage.is_none() && background.is_none();
                 Some(SeenAgent {
                     session: ipc::view(s),
                     agent: template.id.clone(),
                     name: template.name.clone(),
                     known: true,
                     pid: program.pid,
-                    stage: match word {
-                        Some(word) => word.said.with(template.stage(&screen)),
-                        None => template.stage(&screen),
-                    },
-                    background: template.background(&screen),
+                    stage,
+                    covered: untold && template.tells_nothing(&screen),
+                    background,
                 })
             })
             .collect();
@@ -889,6 +904,14 @@ impl DaemonHandler {
         }
     }
 
+    /// Refuses a caller that is no person, or cannot be told to be one (OQ-19).
+    fn person_check(&self, caller: &Caller) -> Result<(), Response> {
+        crate::grants::person_check(caller, &self.session_pids()).map_err(|code| {
+            tracing::warn!(code, "a person's request refused: not from a person");
+            refusal(code)
+        })
+    }
+
     /// The requests only a person may make ([`person::only`]); the caller was checked.
     fn person_request(&self, request: Request) -> Response {
         match request {
@@ -1024,11 +1047,10 @@ impl Handler for DaemonHandler {
 
     fn handle_from(&self, request: Request, caller: Caller) -> Response {
         if person::only(&request) {
-            if let Err(code) = crate::grants::person_check(&caller, &self.session_pids()) {
-                tracing::warn!(code, "a person's request refused: not from a person");
-                return Response::Error { code: code.into() };
-            }
-            return self.person_request(request);
+            return match self.person_check(&caller) {
+                Ok(()) => self.person_request(request),
+                Err(refused) => refused,
+            };
         }
         if let Some(refusal) = self.refuses(&request, &caller) {
             return refusal;
@@ -1046,6 +1068,7 @@ impl Handler for DaemonHandler {
                 empty: true,
                 ended,
                 go_on,
+                unseen,
             } => {
                 let open = |go_on| Request::OpenWorkspace {
                     path: path.clone(),
@@ -1054,6 +1077,7 @@ impl Handler for DaemonHandler {
                     empty: true,
                     ended,
                     go_on,
+                    unseen,
                 };
                 // Too much was started from inside sessions already: it still opens.
                 let full = refusal("too_many_started");
@@ -1099,6 +1123,11 @@ impl Handler for DaemonHandler {
 
     fn sizes(&self) -> Arc<SizeHub> {
         Arc::clone(&self.sizes)
+    }
+
+    /// An agent is not to stand in for a sign that nobody sees.
+    fn sign_window(&self, caller: &Caller) -> Result<SignWindow, Response> {
+        self.person_check(caller).map(|()| self.windows.open())
     }
 
     fn attach_target(
@@ -1162,7 +1191,9 @@ impl Handler for DaemonHandler {
             Request::Work { id } => {
                 let tasks = self.tasks.lock();
                 let tasks = tasks.unwrap_or_else(std::sync::PoisonError::into_inner);
-                let work = tasks.values().flatten().find_map(|t| t.look(&id));
+                let work = tasks
+                    .values()
+                    .find_map(|agent| agent.record.as_ref()?.look(&id));
                 work.map_or(Response::NotFound, |work| Response::Work { work })
             }
             Request::AgentStages => match self.stages() {
@@ -1205,7 +1236,11 @@ impl Handler for DaemonHandler {
                 going_on,
                 cols,
                 rows,
-            } => self.start_again(&session, going_on, TermSize { cols, rows }),
+            } => {
+                // Another surface may let the same one go on in this moment.
+                let _alone = self.going();
+                self.start_again(&session, going_on, TermSize { cols, rows })
+            }
             Request::Terminate { target } => match self.target(&target) {
                 Ok(info) => session_reply(self.registry.terminate(&info.id), "terminate_failed"),
                 Err(reply) => reply,
@@ -1225,10 +1260,21 @@ impl Handler for DaemonHandler {
                 path,
                 cols,
                 rows,
+                go_on,
+                unseen: true,
+                ..
+            } => self.go_on_unseen(&path, go_on, TermSize { cols, rows }),
+            Request::OpenWorkspace {
+                path,
+                cols,
+                rows,
                 empty,
                 ended,
                 go_on,
+                unseen: false,
             } => {
+                // While something goes on, the panes still name what it was before.
+                let _alone = self.going();
                 let size = TermSize { cols, rows };
                 let shell = (!empty).then_some(size);
                 match self.registry.open_workspace(&path, shell, ended) {
@@ -1352,6 +1398,7 @@ mod tests {
             pid: 7,
             stage: None,
             background: None,
+            covered: false,
         };
         assert_eq!(seen.provider(), None);
         seen.known = true;

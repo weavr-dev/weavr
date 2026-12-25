@@ -536,6 +536,45 @@ fn a_tool_in_a_shell_is_noted_until_it_is_gone_for_certain() {
     reg.terminate(&other).unwrap();
 }
 
+/// Everything is being stopped: the tool is still among the processes and says no longer which
+/// conversation it has, because it is ending. That is no news (`adapter-13` L-4).
+#[test]
+fn a_known_conversation_is_not_replaced_by_none_while_the_tool_ends() {
+    use weavr_session::OpenTool;
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(ByHand(1_000.into()));
+    let later = |ms| clock.0.fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
+    let reg = SessionRegistry::new(
+        Store::open(&dir.path().join("weavr.db")).unwrap(),
+        Arc::new(RandomIds),
+        clock.clone(),
+        "i".into(),
+    );
+    let id = reg.start(None, cmd_shell(), size80x24()).unwrap().id;
+    let tool = |name: Option<&str>| OpenTool {
+        provider: weavr_types::Provider::ClaudeCode,
+        conversation: name.map(str::to_owned),
+        folder: name.map(|_| "C:/shop-api".into()),
+    };
+    // It has not said anything yet.
+    reg.saw_tool(&id, Some(tool(None)), false);
+    assert_eq!(reg.open_tool(&id), Some(tool(None)));
+    reg.saw_tool(&id, Some(tool(Some("one"))), false);
+    for sure in [false, true] {
+        reg.saw_tool(&id, Some(tool(None)), sure);
+        assert_eq!(reg.open_tool(&id), Some(tool(Some("one"))), "{sure}");
+    }
+    // Another conversation is news at once.
+    reg.saw_tool(&id, Some(tool(Some("two"))), false);
+    assert_eq!(reg.open_tool(&id), Some(tool(Some("two"))));
+    // One that runs on without saying it was started anew in the same shell.
+    reg.saw_tool(&id, Some(tool(None)), false);
+    later(5_000);
+    reg.saw_tool(&id, Some(tool(None)), false);
+    assert_eq!(reg.open_tool(&id), Some(tool(None)));
+    reg.terminate(&id).unwrap();
+}
+
 /// A terminal its owner ended takes its tab along, whoever ended it (`session-10`, E-1).
 #[test]
 fn a_tab_without_any_terminal_goes_when_its_workspace_is_opened() {

@@ -96,6 +96,19 @@ A surface is the place where a person or an agent reaches Weavr. A surface carri
 | Desktop app | `desktop` | Windows, Linux and macOS application (next stage) |
 | Mobile app | `mobile` | iOS and Android application (last stage) |
 
+## Words shown to people
+
+The desktop app and the web client speak of these concepts in everyday words, the same on both. Their translations are in the message catalogs. Code names, message fields and command names stay as in the tables above, and so do these documents.
+
+| Term here | Shown as | Status |
+| --- | --- | --- |
+| Session | terminal | ✅ 2026-12-25, decided by: founder |
+| Device | computer | ✅ 2026-12-25, decided by: founder |
+| Inbox | Questions | ✅ 2026-12-25, decided by: founder |
+| Grant | share; to share, to take back | ✅ 2026-12-25, decided by: founder |
+| Request that asks an agent | question | 🟡 |
+| Capability | what somebody may do, in a sentence: "May ask the agent" | 🟡 |
+
 ## Identifier prefixes
 
 | Prefix | Meaning | Defined in |

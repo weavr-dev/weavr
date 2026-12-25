@@ -110,6 +110,13 @@ pub struct Seen {
     last: (Stage, bool),
 }
 
+/// The work that has a row of its own (`session-10`, H-7). A command that only waits for a
+/// terminal which is `listed` itself is told by that one's row; it still counts as running.
+pub(super) fn with_rows(work: &[Child], listed: impl Fn(&str) -> bool) -> Vec<Child> {
+    let told = |child: &&Child| child.waits_for.as_deref().is_some_and(&listed);
+    work.iter().filter(|child| !told(child)).cloned().collect()
+}
+
 impl Seen {
     /// The first sample is how things already were, not news.
     fn first(sample: Sample, stage: Stage) -> Seen {

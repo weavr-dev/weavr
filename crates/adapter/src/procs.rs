@@ -160,7 +160,25 @@ fn table_command() -> std::process::Command {
     cmd
 }
 
-#[cfg(not(windows))]
+/// `ps` of macOS cuts a program after 16 characters unless its column is the last, so the
+/// programs are listed on their own first. Only a path is taken whole, for its spaces: a title
+/// that a program gave itself (`npm exec @openai/codex`) counts by its first word.
+#[cfg(target_os = "macos")]
+fn table_command() -> std::process::Command {
+    const JOIN: &str = r#"
+        NF == 0 { listed = 1; next }
+        !listed { pid = $1; sub(/^ *[0-9]+ +/, ""); name[pid] = /^\// ? $0 : $1; next }
+        {
+            pid = $1; ppid = $2; $1 = $2 = ""; sub(/^ +/, "")
+            print pid "\t" ppid "\t" (pid in name ? name[pid] : $1) "\t" $0
+        }"#;
+    let mut cmd = std::process::Command::new("sh");
+    let lists = "{ ps -ww -eo pid=,comm=; echo; ps -ww -eo pid=,ppid=,args=; } | awk \"$0\"";
+    cmd.args(["-c", lists, JOIN]);
+    cmd
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn table_command() -> std::process::Command {
     let mut cmd = std::process::Command::new("sh");
     cmd.args(["-c", "ps -eo pid=,ppid=,comm=,args= | awk '{pid=$1; ppid=$2; comm=$3; $1=$2=$3=\"\"; sub(/^ +/, \"\"); print pid \"\\t\" ppid \"\\t\" comm \"\\t\" $0}'"]);
@@ -270,6 +288,35 @@ mod tests {
     fn a_cycle_in_the_table_does_not_hang() {
         let table = vec![p(1, 2, "cmd.exe"), p(2, 1, "cmd.exe")];
         assert!(find_agent(&table, 1).is_none());
+    }
+
+    /// `ps` of macOS cuts the program after 16 characters wherever another column follows it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_program_called_by_a_long_path_keeps_its_name() {
+        use std::os::unix::process::CommandExt;
+        // As `ps` shows them: the name a program was called by, or the title it gave itself.
+        let name_of = |called: &str| {
+            let mut sleep = std::process::Command::new("/bin/sleep");
+            let mut child = sleep.arg0(called).arg("60").spawn().unwrap();
+            let table = process_table();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let found = table.unwrap().into_iter().find(|p| p.pid == child.id());
+            let found = found.unwrap();
+            assert_eq!(found.parent, std::process::id());
+            assert!(found.command_line.ends_with(" 60"), "{found:?}");
+            found.name
+        };
+        for path in [
+            "claude",
+            "/opt/claude",
+            "/Users/elif/.local/bin/claude",
+            "/Users/elif/my own tools/bin/claude",
+        ] {
+            assert_eq!(name_of(path), "claude", "{path}");
+        }
+        assert_eq!(name_of("npm exec @openai/codex"), "npm");
     }
 
     #[test]

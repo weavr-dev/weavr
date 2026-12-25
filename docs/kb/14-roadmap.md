@@ -1,6 +1,6 @@
 # 14 · Roadmap
 
-> Last updated: 2026-12-24 (v1.2) · Order: 🟡 Proposal (platform order ✅ WR-PRD-05) · Spec map: [`13`](13-modules.md)
+> Last updated: 2026-12-25 (v1.3) · Order: 🟡 Proposal (platform order ✅ WR-PRD-05) · Spec map: [`13`](13-modules.md)
 
 There is no fixed schedule or team size, so steps depend on delivery conditions, not dates. Each step leaves a product that is usable on its own; the next one does not break it. The flow is the same in every step: approved spec → approved plan → TDD → PR ([`02`](02-working-guide.md)).
 
@@ -14,7 +14,7 @@ There is no fixed schedule or team size, so steps depend on delivery conditions,
 | **B3 · Account and link** | Login, device registration and removal, link to the relay, web shell and device list | CLI, TUI, web | Optional | T01 and T12 pass. A server restart loses no local terminal. For a user who does not log in, B1 and B2 behave as before |
 | **B4 · Team and permitted questions** | Team, invite, membership; discover, status and ask; inbox, draft, approval | CLI, TUI, web, MCP | Required | [T01–T12](../specs/2026-12-21-two-device-acceptance.md) pass on two real devices. Data separation between two teams and removal from a team are tested |
 | **B5 · Giving work** | The task capability: scope, acceptance, execution, approval of the result | CLI, web, MCP | Required | An ask grant cannot start work. No tool runs before the owner accepts. No result leaves without approval |
-| **B6 · Session sharing** | View and control; remote access to your own device | CLI, web | Required | The encryption decision (OQ-07) is closed. Sharing is always visible on the owner's screen and ends with one action; for the owner's own browser, ADR-0016 replaces this |
+| **B6 · Session sharing** | View and control: a teammate watches a shared terminal, or types in it; remote access to your own device | CLI, TUI, desktop, web | Required | The encryption decision (OQ-07) is closed. Sharing is always visible on the owner's screen and ends with one action; for the owner's own browser, ADR-0016 replaces this. Before sharing with a teammate opens to everyone, the independent review of WR-SEC-13 is done (✅ 2026-12-25, decided by: founder) |
 | **B7 · Desktop** | Windows, Linux and macOS application | Desktop | Optional | The desktop app passes the same permission matrix test as the CLI and web |
 | **B8 · Mobile** | iOS and Android application; notifications, inbox, approval | Mobile | Required | Notifications show no private content by default. On a small screen it is clear on whose behalf and for which session approval is given |
 | **Stable release** | Installation documents, version compatibility table | All | — | Installation on a clean machine and version upgrades pass their tests. ~~Hosting your own server; no mandatory dependency on the managed service (WR-PRD-09)~~: superseded by ADR-0014 |

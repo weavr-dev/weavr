@@ -135,7 +135,28 @@ fn command(spec: &CommandSpec) -> CommandBuilder {
     command.env("PWD", &spec.cwd);
     command.env_remove(SERVICE_MARKER_ENV);
     command.env(SESSION_MARKER_ENV, "1");
+    #[cfg(unix)]
+    describe_terminal(&mut command);
     command
+}
+
+/// Tells a program what it runs in, where the service has nothing to pass on: one that an app
+/// started from its icon knows of no terminal and no language. What is set stays.
+#[cfg(unix)]
+fn describe_terminal(command: &mut CommandBuilder) {
+    let missing =
+        |command: &CommandBuilder, name| command.get_env(name).is_none_or(|v| v.is_empty());
+    if missing(command, "TERM") {
+        command.env("TERM", "xterm-256color");
+        // Only here: a terminal that is known may show fewer colours, and says so by silence.
+        if missing(command, "COLORTERM") {
+            command.env("COLORTERM", "truecolor");
+        }
+    }
+    // Names no language, only UTF-8. macOS gives its login shells the same.
+    if missing(command, "LANG") {
+        command.env("LANG", "C.UTF-8");
+    }
 }
 
 fn pty_size(size: TermSize) -> PtySize {
@@ -170,6 +191,7 @@ impl PtyProcess {
             return Err(PtyError::NoFolder);
         }
         crate::console::enable_ctrl_c_for_children();
+        crate::console::load_only_from_windows().map_err(|e| PtyError::Open(e.to_string()))?;
         let pair = native_pty_system()
             .openpty(pty_size(size))
             .map_err(|e| PtyError::Open(e.to_string()))?;
@@ -579,6 +601,39 @@ mod tests {
             cwd: dir.path().to_owned(),
         };
         assert_eq!(command(&spec).get_env("PWD"), Some(dir.path().as_os_str()));
+    }
+
+    /// A service that an app started from its icon has nothing of a terminal in its environment.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_told_what_terminal_it_runs_in_unless_that_is_known() {
+        let described = |given: &[(&str, &str)]| {
+            let mut command = CommandBuilder::new("tool");
+            command.env_clear();
+            for (name, value) in given {
+                command.env(name, value);
+            }
+            describe_terminal(&mut command);
+            ["TERM", "COLORTERM", "LANG"].map(|name| {
+                let value = command.get_env(name).map(|v| v.to_string_lossy());
+                value.unwrap_or_default().into_owned()
+            })
+        };
+        let ours = ["xterm-256color", "truecolor", "C.UTF-8"];
+        assert_eq!(described(&[]), ours);
+        assert_eq!(
+            described(&[("TERM", ""), ("COLORTERM", ""), ("LANG", "")]),
+            ours
+        );
+        // What the person has set stays. A terminal that is known says itself what it can show.
+        assert_eq!(
+            described(&[("TERM", "screen"), ("LANG", "tr_TR.UTF-8")]),
+            ["screen", "", "tr_TR.UTF-8"]
+        );
+        assert_eq!(
+            described(&[("COLORTERM", "24bit")]),
+            ["xterm-256color", "24bit", "C.UTF-8"]
+        );
     }
 
     #[test]

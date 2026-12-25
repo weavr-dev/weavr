@@ -1,0 +1,22 @@
+▝▜██████▀  Haiku 5.5 with medium effort
+ ▝▝   ▝▝   ~\code\shop
+
+> Call the Agent tool twice in one message, both with run_in_background true: "Check the first part"
+  and "Check the second part". After that reply only OK.
+
+● 2 background agents launched (↓ to manage)
+   ├ Check the first part
+   └ Check the second part
+
+● OK
+
+✻ Waiting for 2 background agents to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ↓ to manage
+
+  ● main
+  ( ) general-purpose  Check the first part                                   24s · ↓ 34.1k tokens
+  ( ) general-purpose  Check the second part                                  23s · ↓ 34.1k tokens

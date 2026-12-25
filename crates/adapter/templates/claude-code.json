@@ -7,9 +7,12 @@
   "answer": { "skip": ["(ctrl+o to expand)"], "skip_starts": ["✻ ", "⎿"] },
   "background": {
     "footer": ["⏵⏵", "⏸", "? for shortcuts"],
-    "hidden": ["◯ main"],
+    "hidden": ["◯ main", "( ) main"],
     "counts": { "shell": "shell", "monitor": "monitor", "background task": "task" },
-    "rows": [{ "kind": "subagent", "starts": "◯ ", "name": "◯ {skip}  {name}  " }]
+    "rows": [
+      { "kind": "subagent", "starts": "◯ ", "name": "◯ {skip}  {name}  " },
+      { "kind": "subagent", "starts": "( ) ", "name": "( ) {skip}  {name}  " }
+    ]
   },
   "rules": [
     { "stage": "waiting", "all": ["esc to cancel"], "any": ["enter to confirm", "enter to select"], "covered": true },
