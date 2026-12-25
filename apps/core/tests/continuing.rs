@@ -628,6 +628,23 @@ impl Place {
         }
     }
 
+    /// Starts one from inside the shell `from`, as an agent does there.
+    async fn helper(&self, from: &str, rest: &str) -> SessionView {
+        let mut view = self.attach(from).await;
+        let line = format!("\"{}\" session start --name helper {rest}", cli());
+        says(&mut view, &line).await;
+        for _ in 0..50 {
+            let Response::Sessions { sessions } = self.call(Request::ListSessions).await else {
+                panic!("no list")
+            };
+            if let Some(helper) = sessions.into_iter().find(|s| s.alias == "helper") {
+                return helper;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("no helper");
+    }
+
     async fn talk(&self, id: &str) {
         let mut view = self.attach(id).await;
         says(&mut view, "hello").await;
@@ -680,6 +697,70 @@ async fn what_stopped_with_the_service_goes_on_when_its_workspace_is_opened() {
     // Opened again, nothing is started twice, and the layout was stored.
     let (again, _, went_on) = place.go_on(&[&away.id]).await;
     assert_eq!((again, went_on), (layout, Vec::new()));
+}
+
+/// AC-7: options and a task that are nothing Weavr itself starts an agent with.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_goes_on_whatever_it_was_started_with() {
+    let place = Place::new();
+    let options = ["--model", "opus", "--remote-control", "review"];
+    let mut given = options.to_vec();
+    given.push("fix the login");
+    let agent = place.start("review", &given).await;
+    assert_eq!(args(&place, &agent.id).await, given, "started as written");
+    place.talk(&agent.id).await;
+    let of_tomorrow = place.start("docs", &["--of-tomorrow", "fix-it"]).await;
+    place.talk(&of_tomorrow.id).await;
+    // The same line from inside another terminal, which is how an agent starts its helpers.
+    let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
+    let line = format!(
+        "-- \"{}\" {} \"fix the login\"",
+        place.tool,
+        options.join(" ")
+    );
+    let helper = place.helper(&shell.id, &line).await;
+    assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
+    assert_eq!(args(&place, &helper.id).await, given);
+    place.talk(&helper.id).await;
+    let all = [&agent, &of_tomorrow, &shell, &helper].map(|s| s.id.as_str());
+    place.shows_all(&all).await;
+    place.restart();
+
+    let (_, sessions, went_on) = place.go_on(&[]).await;
+    for one in [&agent, &helper] {
+        let went = went_on.iter().find(|w| w.old == one.id).unwrap();
+        let now = args(&place, went.new.as_ref().unwrap()).await;
+        assert_eq!(now[..4], options);
+        assert_eq!((now[4].as_str(), now.len()), ("--resume", 6));
+    }
+    assert!(went_on.iter().all(|w| w.old != of_tomorrow.id));
+    // Its word may be a value or a task: the person is asked, and it is not lost.
+    let asks = sessions.iter().find(|s| s.id == of_tomorrow.id).unwrap();
+    assert_eq!(asks.continues, Some(Continues::Choose));
+}
+
+/// AC-8: whoever looks while everything is being stopped may see a tool that is ending. It is
+/// still there and says no longer which conversation it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_ends_a_moment_before_its_shell_goes_on() {
+    let place = Place::new();
+    let shell = place.shell(None, &[]).await;
+    let mut view = place.attach(&shell.id).await;
+    says(&mut view, &format!("\"{}\"", place.tool)).await;
+    sees(&mut view, "fix lint errors").await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    let conversation = place.records().remove(0);
+    place.shows(Some(&shell.id)).await;
+    place.call(Request::Stages).await;
+    std::fs::remove_dir_all(place.home.path().join("claude/sessions")).unwrap();
+    place.call(Request::Stages).await;
+
+    assert_eq!(place.left().await.continues, Some(Continues::Yes));
+    let (_, _, went_on) = place.go_on(&[]).await;
+    let new = went_on[0].new.as_ref().unwrap();
+    let resumed = format!("Resumed {conversation}");
+    sees(&mut place.attach(new).await, &resumed).await;
 }
 
 /// AC-2.
@@ -785,25 +866,8 @@ async fn a_terminal_started_inside_another_one_stands_below_it() {
     let other = place.home.path().join("web-shop");
     std::fs::create_dir_all(&other).unwrap();
     let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
-    let mut view = place.attach(&shell.id).await;
-    let weavr = cli();
-    let line = format!(
-        "\"{weavr}\" session start --name helper --cwd \"{}\"",
-        other.display()
-    );
-    says(&mut view, &line).await;
-    let mut helper = None;
-    for _ in 0..50 {
-        let Response::Sessions { sessions } = place.call(Request::ListSessions).await else {
-            panic!("no list")
-        };
-        helper = sessions.into_iter().find(|s| s.alias == "helper");
-        if helper.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let helper = helper.unwrap();
+    let cwd = format!("--cwd \"{}\"", other.display());
+    let helper = place.helper(&shell.id, &cwd).await;
     assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
     assert_eq!(helper.home.as_ref(), Some(&place.work));
     assert_eq!(helper.workspace, other);

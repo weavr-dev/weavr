@@ -199,13 +199,13 @@ impl ClaudeTasks {
                     let input = &call["input"];
                     let command = input["command"].as_str();
                     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+                    // The second ones are those of a message to a subagent.
+                    let name = input["description"].as_str().or(input["summary"].as_str());
+                    let about = input["prompt"].as_str().or(input["message"].as_str());
                     let call_of = Call {
                         tool: text(&call["name"]),
-                        name: input["description"]
-                            .as_str()
-                            .or(command)
-                            .and_then(plain_name),
-                        about: command.or(input["prompt"].as_str()).and_then(work::about),
+                        name: name.or(command).and_then(plain_name),
+                        about: command.or(about).and_then(work::about),
                     };
                     self.calls.insert(text(&call["id"]), call_of);
                 }
@@ -217,7 +217,9 @@ impl ClaudeTasks {
                     self.returned(call, line, started);
                 }
             }
-            Some("queue-operation") => {
+            // The same notice is written once more when it is taken from the queue, and by then the
+            // subagent may have been taken up again.
+            Some("queue-operation") if line["operation"] == "enqueue" => {
                 let notice = line["content"].as_str().unwrap_or_default();
                 // Without a status it is a monitor that saw something and goes on.
                 if notice.starts_with("<task-notification>")
@@ -232,12 +234,14 @@ impl ClaudeTasks {
         }
     }
 
-    /// A tool call came back: either what it started runs on, or it stopped something.
+    /// A tool call came back: either what it started runs on, or it stopped something, or a
+    /// subagent that had ended goes on because it was written to.
     fn returned(&mut self, call: Call, line: &Value, started: &str) {
         let result = &line["toolUseResult"];
         let (kind, id) = match &*call.tool {
             "TaskStop" => return self.end(result["task_id"].as_str().unwrap_or_default()),
             "Monitor" => (Kind::Monitor, &result["taskId"]),
+            "SendMessage" => (Kind::Subagent, &result["resumedAgentId"]),
             _ if result["isAsync"] == true => (Kind::Subagent, &result["agentId"]),
             _ => (Kind::Shell, &result["backgroundTaskId"]),
         };
@@ -245,6 +249,13 @@ impl ClaudeTasks {
         let since = started.get(..19).unwrap_or(started);
         let now = line["timestamp"].as_str().is_some_and(|at| at >= since);
         if let Some(id) = id.as_str().filter(|_| now) {
+            if self.open.iter().any(|t| t.id == id) {
+                return;
+            }
+            if let Some(at) = self.ended.iter().position(|t| t.id == id) {
+                self.open.push(self.ended.remove(at));
+                return;
+            }
             let kept = match kind {
                 Kind::Subagent => self.conversation_of(id),
                 _ => output_of(id, &result["backgroundOutputPath"]),
@@ -375,6 +386,69 @@ mod tests {
     fn notice(task: &str, rest: &str) -> Value {
         json!({"type": "queue-operation", "operation": "enqueue", "content": format!(
             "<task-notification>\n<task-id>{task}</task-id>\n{rest}\n</task-notification>")})
+    }
+
+    /// A subagent that was stopped or had ended goes on when it is written to.
+    #[test]
+    fn a_subagent_that_is_taken_up_again_runs_again() {
+        let mut claude = Claude::new();
+        let asked = json!({"description": "Kod oku", "prompt": "Read all of it"});
+        let begun = json!({"isAsync": true, "status": "async_launched", "agentId": "a1"});
+        let write = json!({"to": "a1", "message": "go on with your task"});
+        let resumed = json!({"success": true, "message": "Resuming agent a1",
+            "resumedAgentId": "a1", "revivedAgentId": "a1"});
+        claude.writes(
+            "s-1",
+            &[
+                call("u1", "Agent", asked),
+                result("u1", NOW, begun),
+                call("u2", "TaskStop", json!({"task_id": "a1"})),
+                result(
+                    "u2",
+                    NOW,
+                    json!({"task_id": "a1", "task_type": "local_agent"}),
+                ),
+                notice("a1", "<status>killed</status>"),
+            ],
+        );
+        assert!(claude.names().is_empty());
+        let again = [
+            call("u3", "SendMessage", write.clone()),
+            result("u3", NOW, resumed.clone()),
+        ];
+        claude.writes("s-1", &again);
+        let mut taken = notice("a1", "<status>killed</status>");
+        taken["operation"] = "remove".into();
+        claude.writes("s-1", &[taken]);
+        assert_eq!(claude.names(), ["Subagent Kod oku"]);
+        let work = claude.tasks.look("a1").unwrap();
+        assert_eq!(
+            (work.about.as_deref(), work.running),
+            (Some("Read all of it"), true)
+        );
+        // Written to while it runs, it is not there twice.
+        let more = json!({"success": true, "message": "Message queued for delivery"});
+        claude.writes(
+            "s-1",
+            &[
+                call("u4", "SendMessage", write.clone()),
+                result("u4", NOW, more),
+            ],
+        );
+        let twice = [call("u5", "SendMessage", write), result("u5", NOW, resumed)];
+        claude.writes("s-1", &twice);
+        assert_eq!(claude.names(), ["Subagent Kod oku"]);
+        claude.writes("s-1", &[notice("a1", "<status>completed</status>")]);
+        assert!(claude.names().is_empty());
+
+        // One of an earlier process, which this one never saw begin.
+        let write = json!({"to": "a9", "message": "go on", "summary": "Go on with the review"});
+        let resumed = json!({"success": true, "resumedAgentId": "a9"});
+        claude.writes(
+            "s-1",
+            &[call("u6", "SendMessage", write), result("u6", NOW, resumed)],
+        );
+        assert_eq!(claude.names(), ["Subagent Go on with the review"]);
     }
 
     #[test]

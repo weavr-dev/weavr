@@ -17,6 +17,10 @@
 //!   [`Continues::Choose`]. Conversations of Weavr's other terminals are not counted, but only of
 //!   those that ran at some time since: what an older one began may have been taken up here.
 //!
+//! What stands on the command line does not make a known conversation less known. It only says
+//! what to start the tool with again, and there a wrong guess is worse than none: a task would be
+//! done twice, and a limit that is left out gives the agent more than it had (`adapter-13`, 2.1).
+//!
 //! The other tools have no such records that Weavr knows, or no way to name a conversation
 //! beforehand: they start again from the beginning.
 
@@ -28,8 +32,8 @@ use weavr_types::{Continues, tool_in};
 use crate::Provider;
 
 /// Options of Claude Code that may be given again as they are, without and with a value. With
-/// any other word on its command line nothing is changed there: it may be a task to begin with,
-/// and that must not be given twice.
+/// any other word on its command line nothing is changed there at the first start: it may be a
+/// command of the tool.
 const PLAIN: [&str; 9] = [
     "--allow-dangerously-skip-permissions",
     "--chrome",
@@ -55,6 +59,73 @@ const WITH_VALUE: [&str; 11] = [
     "--system-prompt",
 ];
 
+/// The others, and what belongs to them. The options that begin something else than a
+/// conversation in this terminal are missing on purpose, see [`APART`].
+const MORE: [(&str, Takes); 31] = [
+    ("--add-dir", Takes::Several),
+    ("--allow-account-switch", Takes::Nothing),
+    ("--allowed-tools", Takes::Several),
+    ("--allowedTools", Takes::Several),
+    ("--autocompact", Takes::One),
+    ("--ax-screen-reader", Takes::Nothing),
+    ("--bare", Takes::Nothing),
+    ("--betas", Takes::Several),
+    ("--brief", Takes::Nothing),
+    ("--debug", Takes::Perhaps),
+    ("-d", Takes::Perhaps),
+    ("--debug-file", Takes::One),
+    ("--disallowed-tools", Takes::Several),
+    ("--disallowedTools", Takes::Several),
+    ("--exclude-dynamic-system-prompt-sections", Takes::Nothing),
+    ("--file", Takes::Several),
+    ("--forward-subagent-text", Takes::Nothing),
+    ("--include-hook-events", Takes::Nothing),
+    ("--mcp-config", Takes::Several),
+    ("--no-session-persistence", Takes::Nothing),
+    ("--permission-prompts", Takes::One),
+    ("--plugin-dir", Takes::One),
+    ("--plugin-url", Takes::One),
+    ("--prompt-suggestions", Takes::Perhaps),
+    ("--remote-control", Takes::Perhaps),
+    ("--remote-control-session-name-prefix", Takes::One),
+    ("--restricted", Takes::Nothing),
+    ("--system-prompt-snapshot", Takes::One),
+    ("--tools", Takes::Several),
+    // About the conversation at the start, so not given again: see `read`.
+    ("--fork-session", Takes::Nothing),
+    ("--from-pr", Takes::Perhaps),
+];
+
+/// With these the tool answers a program, or works somewhere else than in this terminal: such a
+/// line is nothing to go on with.
+const APART: [&str; 14] = [
+    "--background",
+    "--bg",
+    "--cloud",
+    "--desktop",
+    "--environment",
+    "--help",
+    "--print",
+    "--teleport",
+    "--tmux",
+    "--version",
+    "--worktree",
+    "-h",
+    "-p",
+    "-v",
+];
+
+/// The words after an option that belong to it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Nothing,
+    One,
+    /// One, unless another option follows.
+    Perhaps,
+    /// All up to the next option.
+    Several,
+}
+
 /// The command line of a Claude Code, taken apart.
 struct Line {
     /// Everything before the tool's own arguments.
@@ -68,6 +139,12 @@ struct Line {
     new: bool,
     /// What it is given to begin with, and the `--` before it. Never given a second time.
     task: Vec<String>,
+    /// There is more than the common options, so a first start leaves the line alone.
+    uncommon: bool,
+    /// The one word that belongs to no option: a task, or a command of the tool.
+    word: bool,
+    /// An option was left out, because the word after it may be its value or the task.
+    unclear: bool,
 }
 
 /// `8-4-4-4-12` hexadecimal digits: safe in a path and on a command line.
@@ -88,7 +165,11 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
         id: None,
         new: false,
         task: Vec::new(),
+        uncommon: false,
+        word: false,
+        unclear: false,
     };
+    let mut forked = false;
     let mut words = args.get(before..)?.iter().peekable();
     while let Some(word) = words.next() {
         let (option, inline) = match word.split_once('=') {
@@ -120,11 +201,54 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
             "--" => {
                 line.task = [vec![word.clone()], words.by_ref().cloned().collect()].concat();
             }
-            _ => return None,
+            _ if APART.contains(&option) => return None,
+            _ => {
+                line.uncommon = true;
+                let known = MORE.iter().find(|(name, _)| *name == option);
+                let mut own = vec![word.clone()];
+                let is_value = |next: &&String| !next.starts_with('-');
+                match known.map(|(_, takes)| *takes) {
+                    _ if inline.is_some() => {}
+                    Some(Takes::Nothing) => {}
+                    Some(Takes::One) => own.push(words.next()?.clone()),
+                    Some(Takes::Perhaps) => own.extend(words.next_if(is_value).cloned()),
+                    Some(Takes::Several) => {
+                        while let Some(value) = words.next_if(is_value) {
+                            own.push(value.clone());
+                        }
+                    }
+                    None if !word.starts_with('-') => {
+                        // The tool takes one task, and that is not given again.
+                        if std::mem::replace(&mut line.word, true) {
+                            return None;
+                        }
+                        continue;
+                    }
+                    // Several short ones in one word: nobody knows which.
+                    None if !word.starts_with("--") => return None,
+                    None if words.peek().is_some_and(|next| !next.starts_with('-')) => {
+                        while words.next_if(is_value).is_some() {}
+                        line.unclear = true;
+                        continue;
+                    }
+                    None => {}
+                }
+                match option {
+                    "--fork-session" => (line.named, forked) = (true, true),
+                    "--from-pr" => line.named = true,
+                    _ => line.kept.extend(own),
+                }
+            }
         }
     }
-    line.id = line.id.filter(|id| is_id(id));
+    // The one it was forked from is not its own.
+    line.id = line.id.filter(|id| is_id(id) && !forked);
     Some(line)
+}
+
+/// The line, when nothing but common options is on it.
+fn common(program: Option<&str>, args: &[String]) -> Option<Line> {
+    read(program, args).filter(|line| !line.uncommon)
 }
 
 /// `random`, 32 hexadecimal digits, as an id the tool takes.
@@ -157,7 +281,7 @@ pub fn naming(
     used: &[String],
 ) -> Vec<String> {
     let again = |line: &Line| line.new && line.id.as_ref().is_some_and(|id| used.contains(id));
-    match (read(program, args), new_id(random)) {
+    match (common(program, args), new_id(random)) {
         (Some(mut line), Some(id)) if !line.named || again(&line) => {
             let task = std::mem::take(&mut line.task);
             [with(args, line, &["--session-id", &id]), task].concat()
@@ -169,7 +293,7 @@ pub fn naming(
 /// The arguments to start again with, in a new conversation: the tool refuses an id that has
 /// been used.
 pub fn afresh(program: Option<&str>, args: &[String], random: &str) -> Vec<String> {
-    match (read(program, args), new_id(random)) {
+    match (common(program, args), new_id(random)) {
         (Some(line), Some(id)) => with(args, line, &["--session-id", &id]),
         _ => crate::without_task(program, args),
     }
@@ -249,6 +373,10 @@ pub fn continues(
         folders.find(|f| f.join(&name).is_file())
     };
     let id = conversation(&line, known.last);
+    if line.word && id.is_none() {
+        // It may have been a command of the tool, and no conversation at all.
+        return Some(Continues::No);
+    }
     let found = id.as_ref().and_then(holds);
     let usual = super::folders::folder_name(folder);
     let records = records(&found.clone().unwrap_or_else(|| projects.join(usual)));
@@ -266,7 +394,9 @@ pub fn continues(
             && !known.others.contains(record)
     });
     let open = id.as_ref().is_some_and(|id| known.open.contains(id));
-    Some(match (found.is_some(), another || open) {
+    // What was left out is for its person to say again.
+    let unclear = line.unclear && found.is_some();
+    Some(match (found.is_some(), another || open || unclear) {
         (true, false) => Continues::Yes,
         (true, true) | (false, true) => Continues::Choose,
         // It was asked to go on with one that is not known here.
@@ -371,9 +501,98 @@ mod tests {
         assert_eq!(goes_on(&same, Continues::Yes), Some(same));
         // A name is no id: it could find another one.
         assert_eq!(goes_on("--resume deploy", Continues::Yes), None);
-        // A task on the command line would be given twice.
-        let task = format!("--session-id {ONE} deploy-it");
-        assert_eq!(goes_on(&task, Continues::Yes), None);
+    }
+
+    /// `adapter-13` L-1 to L-3: once the conversation is known, the command line only says what
+    /// to start the tool with again.
+    #[test]
+    fn what_it_was_started_with_does_not_lose_a_known_conversation() {
+        let records = Records::new();
+        records.has(ONE, 60);
+        let seen = |line: &str| records.say_seen(line, Some(ONE), &[], &[]);
+        let again = |line: &str, how| {
+            let args = continuing(Some("claude"), &words(line), Some(ONE), how);
+            args.map(|args| args.join(" "))
+        };
+        for (line, kept) in [
+            (
+                "--model opus --effort high --remote-control review fix-it",
+                "--model opus --effort high --remote-control review ",
+            ),
+            (
+                "--remote-control --model opus",
+                "--remote-control --model opus ",
+            ),
+            ("fix-it", ""),
+            ("--model opus fix-it --verbose", "--model opus --verbose "),
+            ("--add-dir a b --chrome fix-it", "--add-dir a b --chrome "),
+            (
+                "--allowedTools Bash Read -- fix it",
+                "--allowedTools Bash Read ",
+            ),
+            ("--disallowed-tools=Bash fix-it", "--disallowed-tools=Bash "),
+            // Nobody has heard of these, and it is clear what belongs to them.
+            ("--of-tomorrow --model opus", "--of-tomorrow --model opus "),
+            ("--of-tomorrow=x fix-it", "--of-tomorrow=x "),
+            ("--model opus --of-tomorrow", "--model opus --of-tomorrow "),
+            // About the conversation it had at the start.
+            (
+                &format!("--resume {TWO} --fork-session --verbose"),
+                "--verbose ",
+            ),
+            ("--from-pr 12 --verbose", "--verbose "),
+        ] {
+            assert_eq!(seen(line), Some(Continues::Yes), "{line}");
+            let expected = Some(format!("{kept}--resume {ONE}"));
+            assert_eq!(again(line, Continues::Yes), expected, "{line}");
+        }
+        // The word may be a value or the task: nobody guesses, and the person is asked.
+        for (line, kept) in [
+            ("--model opus --of-tomorrow word", "--model opus "),
+            ("--of-tomorrow a b --verbose", "--verbose "),
+        ] {
+            assert_eq!(seen(line), Some(Continues::Choose), "{line}");
+            let expected = Some(format!("{kept}--resume"));
+            assert_eq!(again(line, Continues::Choose), expected, "{line}");
+        }
+        // These begin something else, or hold no conversation of this terminal.
+        for line in [
+            "-p fix-it",
+            "--print",
+            "--worktree x",
+            "-w",
+            "--bg fix-it",
+            "--cloud",
+            "--teleport",
+            "-xyz",
+            "mcp list",
+        ] {
+            assert_eq!(seen(line), Some(Continues::No), "{line}");
+            assert_eq!(again(line, Continues::Yes), None, "{line}");
+        }
+        // Named on the command line it is known, too; the task is not given a second time.
+        let line = format!("--session-id {ONE} deploy-it");
+        assert_eq!(records.say(&line, &[], &[]), Some(Continues::Yes));
+        assert_eq!(
+            goes_on(&line, Continues::Yes),
+            Some(format!("--resume {ONE}"))
+        );
+        // What was forked is not the one it was forked from, and that was all that is known.
+        let line = format!("--resume {ONE} --fork-session");
+        assert_eq!(records.say(&line, &[], &[]), Some(Continues::Choose));
+        assert_eq!(named_conversation(Some("claude"), &words(&line)), None);
+        // Never seen: one word may be a command of the tool instead of a task.
+        records.has(TWO, 90);
+        assert_eq!(records.say("doctor", &[], &[]), Some(Continues::No));
+    }
+
+    /// What is not in the list goes to the tool as its person wrote it.
+    #[test]
+    fn a_first_start_is_changed_only_when_every_word_is_common() {
+        for line in ["--remote-control review", "--of-tomorrow", "--add-dir a"] {
+            assert_eq!(named(line), line);
+            assert_eq!(again(line), line);
+        }
     }
 
     struct Records {
