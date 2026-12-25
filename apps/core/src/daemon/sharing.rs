@@ -122,12 +122,27 @@ impl DaemonHandler {
         }
     }
 
-    /// As above, for all that is shared of this session.
+    /// As above, for all that is shared of this session. When the relay cannot be told, what is
+    /// not live still stands, and the answer says so.
     pub(super) fn revoke_session_grants(&self, session_id: &str) -> Response {
         let ends =
             |held: &Held| matches!(held.scope(), Some(Scope::Session(id)) if id == session_id);
-        self.remote.keep_shares(|held| !ends(held));
-        grants::revoke_session(&self.paths, &self.runtime, session_id)
+        let ended = self.remote.keep_shares(|held| !ends(held));
+        let reply = grants::revoke_session(&self.paths, &self.runtime, session_id);
+        match reply {
+            Response::Error { code } if !ended.is_empty() => {
+                tracing::warn!(code, "the relay still has a grant that ended here");
+                for grant_id in &ended {
+                    grants::forget(&self.paths, grant_id);
+                }
+                let rest = grants::whole_copy(&self.paths);
+                refusal(match rest.is_some_and(|rest| !rest.iter().any(ends)) {
+                    true => "share_ended_here",
+                    false => "share_ended_here_only",
+                })
+            }
+            reply => reply,
+        }
     }
 
     /// Ends what is shared live of sessions that do not run any more (R-9).

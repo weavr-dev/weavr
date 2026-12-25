@@ -11,8 +11,9 @@ use super::form::{Form, Said};
 use super::overlay::{Action, Item, Key, Overlay, Page};
 use super::shown::LEAST_ROWS;
 use crate::commands::printable;
-use crate::ipc::PairCode;
+use crate::ipc::{PairCode, PairState, RemoteShared};
 use crate::messages::Messages;
+use crate::output::now_ms;
 
 /// Offered lengths, the first one chosen: no longer than the catalogue allows.
 pub(super) const LENGTHS: &[(Option<i64>, &str)] = &[
@@ -60,6 +61,8 @@ pub struct LiveCode {
     pub ends: Instant,
     /// The other person's browser was seen: it works once.
     used: bool,
+    /// What the service said of this sharing last; it forgets it a while after the end.
+    came: Option<RemoteShared>,
     /// Its window was open.
     shown: bool,
 }
@@ -81,6 +84,7 @@ impl LiveCode {
             code,
             ends: Instant::now() + Duration::from_secs(secs.into()),
             used: false,
+            came: None,
             shown: false,
         }
     }
@@ -88,7 +92,32 @@ impl LiveCode {
     /// How long it still works; `None` when it does not.
     fn left(&self) -> Option<Duration> {
         let left = self.ends.checked_duration_since(Instant::now());
-        left.filter(|left| !self.used && !left.is_zero())
+        let waits = |one: &RemoteShared| matches!(one.code, PairState::Waiting { .. });
+        let over = self.used || self.came.as_ref().is_some_and(|one| !waits(one));
+        left.filter(|left| !over && !left.is_zero())
+    }
+
+    /// What came of it, once it does not work any more.
+    fn fate(&self, texts: &Messages) -> String {
+        let used = self.came.as_ref().and_then(|one| one.used_at_ms);
+        let ago = used.map(|at| crate::browsers::ago(texts, now_ms() - at));
+        let ended = self.came.as_ref().is_some_and(|one| one.ended);
+        let key = match (self.came.as_ref().map(|one| &one.code), &ago) {
+            (_, Some(_)) if ended => "tui.live.used_over",
+            (_, Some(_)) => "tui.live.used_at",
+            (Some(PairState::UsedUp), None) => "tui.live.mistyped",
+            (Some(PairState::Expired), None) => "tui.live.too_old",
+            (Some(PairState::Withdrawn), None) if ended => "tui.live.ended_unused",
+            _ if self.used => "tui.live.used",
+            // A service that does not say what came of a code.
+            _ => "tui.live.over",
+        };
+        let named = [
+            ("who", self.who.as_str()),
+            ("terminal", &self.terminal),
+            ("ago", ago.as_deref().unwrap_or_default()),
+        ];
+        texts.fmt(key, &named)
     }
 }
 
@@ -166,11 +195,12 @@ impl App {
     pub(super) fn look_at_code(&mut self) {
         let open = self.page().is_some_and(|(page, _)| page == Page::LiveCode);
         self.live_code.take_if(|code| code.shown && !open);
-        let there = |code: &LiveCode| self.teammates().iter().any(|w| w.grant_id == code.grant);
-        if self.live_code.as_ref().is_some_and(there)
-            && let Some(code) = &mut self.live_code
-        {
-            code.used = true;
+        if let (Some(code), Some(status)) = (&mut self.live_code, &self.browsers.status) {
+            let its = |id: &str| id == code.grant;
+            let there = status.watching.iter().any(|w| its(&w.grant_id));
+            let came = status.shared.iter().find(|s| its(&s.grant_id)).cloned();
+            code.used |= there;
+            code.came = came.or(code.came.take());
         }
         self.show_code();
     }
@@ -185,13 +215,7 @@ impl App {
             return Vec::new();
         };
         let Some(left) = code.left() else {
-            let key = if code.used {
-                "tui.live.used"
-            } else {
-                "tui.live.over"
-            };
-            let named = [("who", code.who.as_str()), ("terminal", &code.terminal)];
-            return vec![texts.fmt(key, &named)];
+            return vec![code.fate(texts)];
         };
         let secs = left.as_secs();
         let clock = format!("{}:{:02}", secs / 60, secs % 60);
@@ -351,7 +375,8 @@ mod tests {
         use std::time::Duration;
 
         use super::*;
-        use crate::ipc::{RemoteStatus, RemoteWatching, Request};
+        use crate::ipc::{PairState, RemoteShared, RemoteStatus, RemoteWatching, Request};
+        use crate::output::now_ms;
         use crate::tui::overlay::Page;
         use crate::tui::testing::{rows, whole};
         use weavr_types::ApprovalMode;
@@ -407,8 +432,15 @@ mod tests {
                     assert!(screen.contains(&text), "{text}\n{screen}");
                 }
                 assert!(screen.contains(says) && screen.contains("in 15 minutes"));
-                let can = screen.split("@deniz will not be able to").next().unwrap();
+                let mut parts = screen.split("@deniz will not be able to");
+                let can = parts.next().unwrap();
                 assert_eq!(can.contains("type in it"), may == May::Type, "{can}");
+                // For whoever may type the window lists nothing that they cannot do.
+                assert_eq!(parts.next().is_some(), may == May::Watch, "{screen}");
+                for text in ["your other terminals", "may go on running"] {
+                    let warned = texts.get(only).contains(text);
+                    assert_eq!(warned, may == May::Type, "{text}");
+                }
                 // For somebody else it is said again, and once more on the way back.
                 for who in ["can", "deniz"] {
                     choose(&mut app, Choice::Who(Some(who.into())));
@@ -543,6 +575,7 @@ mod tests {
                 code: PairCode(CODE.into()),
                 ends: Instant::now() + Duration::from_secs(secs),
                 used: false,
+                came: None,
                 shown: false,
             }
         }
@@ -623,6 +656,104 @@ mod tests {
             app.overlay = None;
             let _ = app.browsers_told(Some(status(false)));
             assert!(app.live_code.is_none());
+        }
+
+        fn known(code: PairState, used: bool, ended: bool) -> RemoteStatus {
+            let shared = RemoteShared {
+                grant_id: "grt_1".into(),
+                login: "deniz".into(),
+                session_id: "ses_1".into(),
+                alias: "api".into(),
+                types: false,
+                since_ms: now_ms() - 5 * 60_000,
+                expires_at: "2027-01-01T10:15:00Z".into(),
+                code,
+                used_at_ms: used.then(|| now_ms() - 3 * 60_000),
+                visits: u32::from(used),
+                here: false,
+                last_here_ms: used.then(|| now_ms() - 60_000),
+                typed: false,
+                on_sign: false,
+                ended,
+            };
+            RemoteStatus {
+                shared: vec![shared],
+                ..RemoteStatus::default()
+            }
+        }
+
+        /// AC-14, D-4: what came of the code, also when the visit was short, when it was mistyped
+        /// too often, and after the service has forgotten the sharing.
+        #[test]
+        fn ac_14_the_code_window_says_what_came_of_the_code() {
+            let paired = || PairState::Paired {
+                browser_id: "rbr_1".into(),
+                label: "Firefox".into(),
+            };
+            let nothing = "Nothing is shared";
+            for (code, used, ended, says) in [
+                (
+                    paired(),
+                    true,
+                    false,
+                    "@deniz used the code 3 min ago and can open api",
+                ),
+                (
+                    paired(),
+                    true,
+                    true,
+                    "@deniz used the code 3 min ago. The sharing is over",
+                ),
+                (PairState::UsedUp, false, false, "mistyped too often"),
+                (PairState::UsedUp, false, true, nothing),
+                (PairState::Expired, false, true, nothing),
+                (PairState::Withdrawn, false, true, nothing),
+            ] {
+                let mut app = app("en");
+                let about = shares(&mut app);
+                app.shared(&about, Ok(Some(self::code(290))));
+                let waiting = PairState::Waiting {
+                    expires_in_secs: 290,
+                };
+                let _ = app.browsers_told(Some(known(waiting, false, false)));
+                app.refresh_page();
+                assert!(seen(&app, (80, 24)).contains(CODE));
+                let last = known(code.clone(), used, ended);
+                for status in [last, RemoteStatus::default()] {
+                    let _ = app.browsers_told(Some(status));
+                    app.refresh_page();
+                    let screen = seen(&app, (80, 24));
+                    assert!(screen.contains(says), "{code:?} {ended}: {screen}");
+                    assert!(!screen.contains(CODE), "{screen}");
+                    assert!(!screen.contains("If nobody used it"), "{screen}");
+                }
+            }
+        }
+
+        /// AC-15: the window that started a sharing says so by its code. The service may tell of
+        /// it before the answer is there.
+        #[test]
+        fn ac_15_a_window_does_not_warn_of_its_own_sharing() {
+            let waiting = || PairState::Waiting {
+                expires_in_secs: 290,
+            };
+            let warns = |app: &App| seen(app, (80, 24)).contains("[End sharing]");
+            for answered in [true, false] {
+                let mut app = app("en");
+                let _ = app.browsers_told(Some(RemoteStatus::default()));
+                let about = shares(&mut app);
+                assert!(!app.browsers_told(Some(known(waiting(), false, false))));
+                let result = match answered {
+                    true => Ok(Some(code(290))),
+                    false => Err("timeout".to_owned()),
+                };
+                app.shared(&about, result);
+                // Without an answer it is not known whose it is: then it is said like any other.
+                let rang = app.browsers_told(Some(known(waiting(), false, false)));
+                assert_eq!(rang, !answered);
+                app.overlay = None;
+                assert_eq!(warns(&app), !answered);
+            }
         }
 
         /// Nobody types into a window that came by itself, and no code is lost behind another.

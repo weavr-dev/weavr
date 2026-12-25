@@ -8,12 +8,13 @@ use serde_json::Value;
 use weavr_client::Held;
 use weavr_types::{ApprovalMode, Capability, Scope};
 
+use crate::browsers::{came_of, goes_on, shared_live};
 use crate::commands::{
     EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
     account_here, ambiguous, call, confirmed, failure, interactive, logged_in, not_found,
     print_json, printable, remote_failure, text_field, unexpected,
 };
-use crate::ipc::{Connection, Request, Response, ShareWhat};
+use crate::ipc::{Connection, RemoteShared, Request, Response, ShareWhat};
 use crate::messages::Messages;
 use crate::output::{iso8601_utc, now_ms};
 use crate::paths::StatePaths;
@@ -103,6 +104,7 @@ pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Fa
         "server:unsupported" => (EXIT_USAGE, "error.grant_server_old"),
         "share_failed" => (EXIT_UNREACHABLE, "error.share_failed"),
         "share_ended_here" => (EXIT_UNREACHABLE, "error.share_ended_here"),
+        "share_ended_here_only" => (EXIT_UNREACHABLE, "error.share_ended_here_only"),
         "earlier_grant_kept" => (EXIT_UNREACHABLE, "error.grant_earlier_kept"),
         "server:unreachable" => (EXIT_UNREACHABLE, "error.grant_unreachable"),
         "server:unanswered" => (EXIT_UNREACHABLE, "error.server_unanswered"),
@@ -492,6 +494,10 @@ pub async fn list(conn: &mut Connection, paths: &StatePaths, m: &Messages, json:
     }
     let given = grants["given"].as_array().cloned().unwrap_or_default();
     let received = grants["received"].as_array().cloned().unwrap_or_default();
+    let shared = match given.iter().any(|g| live(&capabilities_of(g))) {
+        true => shared_live(conn).await,
+        false => Vec::new(),
+    };
     println!("{}", m.get("grants.given"));
     if given.is_empty() {
         println!("  {}", m.get("grants.none"));
@@ -515,7 +521,10 @@ pub async fn list(conn: &mut Connection, paths: &StatePaths, m: &Messages, json:
             false => String::new(),
         };
         let (place, caps, until) = (place(m, g), caps_of(m, g), until(m, g));
-        println!("  {who}\t{place}\t{caps}\t{until}{approve}");
+        let known = shared.iter().find(|s| g["id"] == s.grant_id.as_str());
+        let came_of = known.map(|s| format!("\t{}", came_of(m, s).join(", ")));
+        let came_of = came_of.unwrap_or_default();
+        println!("  {who}\t{place}\t{caps}\t{until}{approve}{came_of}");
     }
     println!("{}", m.get("grants.received"));
     if received.is_empty() {
@@ -629,6 +638,35 @@ fn grants_named<'a>(
     Err(failure(EXIT_USAGE, lines.join("\n")))
 }
 
+/// What a teammate started may outlast a live sharing that ended just now: a line for each of
+/// those `meant` in which somebody typed.
+async fn what_goes_on(
+    conn: &mut Connection,
+    m: &Messages,
+    meant: impl Fn(&RemoteShared) -> bool,
+) -> Vec<String> {
+    let shared = shared_live(conn).await;
+    let typed = shared.iter().filter(|s| s.ended && s.typed && meant(s));
+    typed.map(|s| goes_on(m, s)).collect()
+}
+
+/// Why not all was taken back. What was shared live may be over all the same, and then this
+/// says that too, with what may go on.
+async fn not_taken_back(
+    conn: &mut Connection,
+    m: &Messages,
+    target: &str,
+    reply: Response,
+    meant: impl Fn(&RemoteShared) -> bool,
+) -> Failure {
+    let mut why = service_failure(m, target, reply);
+    for line in what_goes_on(conn, m, meant).await {
+        why.message += "\n";
+        why.message += &line;
+    }
+    why
+}
+
 pub async fn revoke(
     conn: &mut Connection,
     paths: &StatePaths,
@@ -660,13 +698,17 @@ pub async fn revoke(
                 let request = Request::RevokeSession {
                     target: session.clone(),
                 };
+                let meant = |s: &RemoteShared| [&s.session_id, &s.alias].contains(&session);
                 return match call(conn, m, request).await? {
                     Response::Json { .. } => {
                         let alias = printable(session);
                         println!("{}", m.fmt("revoke.session", &[("alias", &alias)]));
+                        for line in what_goes_on(conn, m, meant).await {
+                            println!("{line}");
+                        }
                         say_what_still_reaches(conn, paths, m, None, session, session).await
                     }
-                    other => Err(service_failure(m, session, other)),
+                    other => Err(not_taken_back(conn, m, session, other, meant).await),
                 };
             }
             (false, [who, session], None) => {
@@ -695,14 +737,18 @@ pub async fn revoke(
     if ids.is_empty() {
         return Err(failure(EXIT_UNREACHABLE, m.get("error.grant_not_found")));
     }
-    for id in ids {
+    let meant = |s: &RemoteShared| ids.contains(&s.grant_id);
+    for id in &ids {
         let request = Request::Revoke {
-            grant_id: id,
+            grant_id: id.clone(),
             capability: capability.clone(),
         };
         match call(conn, m, request).await? {
             Response::Json { .. } => {}
-            other => return Err(service_failure(m, who.unwrap_or_default(), other)),
+            other => {
+                let target = who.unwrap_or_default();
+                return Err(not_taken_back(conn, m, target, other, meant).await);
+            }
         }
     }
     let login = who_text(m, who);
@@ -719,6 +765,9 @@ pub async fn revoke(
     println!("{}", m.fmt(key, &values));
     if ends_live && key != "revoke.live" {
         println!("{}", m.fmt("revoke.live", &values));
+    }
+    for line in what_goes_on(conn, m, meant).await {
+        println!("{line}");
     }
     match (targets.as_slice(), terminal) {
         ([_, typed], Some(id)) => say_what_still_reaches(conn, paths, m, who, &id, typed).await,
