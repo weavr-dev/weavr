@@ -54,10 +54,10 @@ pub trait LinkHooks: Send + Sync + 'static {
 
 /// What this computer can do on the link. The relay calls it to a sharing only if it says so.
 fn features() -> Vec<&'static str> {
-    use weavr_protocol::{TALK, TALK_KEPT, remote};
+    use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT, remote};
     let shares = weavr_policy::Capability::View.is_open();
     let shares = shares.then_some(remote::SHARE_FEATURE);
-    let always = [remote::FEATURE, TALK, TALK_KEPT];
+    let always = [remote::FEATURE, TALK, TALK_KEPT, TALK_COMMANDS];
     always.into_iter().chain(shares).collect()
 }
 
@@ -404,6 +404,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use tokio::io::DuplexStream;
     use tokio_tungstenite::tungstenite::protocol::Role;
+    use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT};
 
     use super::*;
 
@@ -421,7 +422,8 @@ mod tests {
     fn ac_12_only_a_build_that_shares_terminals_says_so() {
         let says = features().contains(&weavr_protocol::remote::SHARE_FEATURE);
         assert_eq!(says, cfg!(feature = "share-terminal"));
-        for always in ["remote.1", weavr_protocol::TALK, weavr_protocol::TALK_KEPT] {
+        let talks = [TALK, TALK_KEPT, TALK_COMMANDS];
+        for always in talks.into_iter().chain(["remote.1"]) {
             assert!(features().contains(&always), "{always}");
         }
     }
