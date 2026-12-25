@@ -48,8 +48,8 @@ pub fn descends_from(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32])
 /// The first of `roots` on the way up from `pid`, itself included.
 pub fn nearest_root(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) -> Option<u32> {
     let mut current = pid;
-    // A bounded walk: parent ids can be reused and even form a loop.
-    for _ in 0..64 {
+    // Parent ids can be reused and even form a loop; no way up is longer than the table.
+    for _ in 0..=table.len() {
         if roots.contains(&current) {
             return Some(current);
         }
@@ -434,6 +434,9 @@ mod tests {
         assert!(!descends_from(&table, 99, &[10]));
         let looped = [p(5, 6), p(6, 5)];
         assert!(!descends_from(&looped, 5, &[10]));
+        // However many programs stand in between.
+        let deep: Vec<_> = (10..500).map(|pid| p(pid, pid - 1)).collect();
+        assert!(descends_from(&deep, 499, &[10]));
     }
 
     #[test]
