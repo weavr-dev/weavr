@@ -233,6 +233,7 @@ impl App {
             | Action::CopyPairCode
             | Action::AskForgetBrowser { .. }
             | Action::ForgetBrowser(_) => self.browser_action(action, effects),
+            Action::CopyLiveCode => self.copy_code(effects),
             Action::Skill { install } => effects.push(Effect::Skill { install }),
             Action::Update(ask) => self.ask_updates(ask, effects),
             Action::ToggleSound => {

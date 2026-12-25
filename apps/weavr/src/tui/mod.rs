@@ -21,6 +21,7 @@ pub mod keys;
 pub mod keysheet;
 pub mod launch;
 pub mod links;
+pub mod live;
 #[cfg(test)]
 mod look;
 mod meant;
@@ -496,6 +497,7 @@ async fn event_loop(
             }
             terminal.draw(|frame| view::render(app, frame))?;
             page.send()?;
+            app.was_drawn(area);
             drawn = Some(std::time::Instant::now());
         }
         let effects = tokio::select! {
@@ -660,7 +662,8 @@ enum Report {
     },
     Shared {
         about: String,
-        result: Result<(), String>,
+        /// With the code where a terminal was shared live.
+        result: Result<Option<live::LiveCode>, String>,
     },
     TeamShares(Result<Vec<TeamShare>, String>),
     /// Remote access as it is now; `None` when the service did not say.
@@ -815,6 +818,39 @@ impl Service<'_> {
                 })
             };
             let _ = reports.send(report(result.unwrap_or_else(late)));
+        });
+    }
+
+    /// Shares a terminal live; the answer is the code for the other person. Only with a service
+    /// that says who is there: without it this window could not show the sign.
+    fn share_live(&self, app: &App, about: String, request: Request) {
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let work = async {
+                let failed = |e: String| unexpected(&texts, e).message;
+                let mut conn = ipc::connect(&paths)
+                    .await
+                    .map_err(|e| failed(e.to_string()))?;
+                if conn.contract < teammates::SAYS_WHO {
+                    return Err(texts.get("error.older_service"));
+                }
+                match conn.call(request).await {
+                    Ok(Response::SharedLive {
+                        grant,
+                        code,
+                        expires_in_secs,
+                    }) => {
+                        let server = account::load(&paths).map(|a| a.server).unwrap_or_default();
+                        let said = (&grant, code, expires_in_secs);
+                        Ok(Some(live::LiveCode::new(&texts, &server, said)))
+                    }
+                    Ok(other) => Err(crate::access::live_failure(&texts, &about, other).message),
+                    Err(e) => Err(failed(e.to_string())),
+                }
+            };
+            let result = tokio::time::timeout(RELAY_WAIT, work).await;
+            let result = result.unwrap_or_else(|_| Err(unexpected(&texts, "timeout").message));
+            let _ = reports.send(Report::Shared { about, result });
         });
     }
 
@@ -1754,10 +1790,17 @@ impl Service<'_> {
                     });
                 }
                 Effect::Share { request, about } => {
-                    self.person_asks(app, about.clone(), *request, |result| Report::Shared {
-                        about,
-                        result: result.map(|_| ()),
-                    });
+                    let live = matches!(&*request, Request::Grant { capabilities, .. }
+                        if crate::access::live(capabilities));
+                    let asked = about.clone();
+                    if live {
+                        self.share_live(app, asked, *request);
+                    } else {
+                        self.person_asks(app, asked, *request, |result| Report::Shared {
+                            about,
+                            result: result.map(|_| None),
+                        });
+                    }
                 }
                 Effect::Ask { share, text } => {
                     let request = asking::request(&share, &text);
@@ -1798,6 +1841,12 @@ impl Service<'_> {
                 Effect::PairBrowser => self.change_browsers(app, Request::RemotePair),
                 Effect::ForgetBrowser { id } => {
                     self.change_browsers(app, Request::RemoteForget { browser: id });
+                }
+                Effect::CopyLiveCode => {
+                    if let Some(code) = &app.live_code {
+                        let text = code.code.0.clone();
+                        drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
+                    }
                 }
                 Effect::CopyPairCode => {
                     if let Some(code) = &app.browsers.code {

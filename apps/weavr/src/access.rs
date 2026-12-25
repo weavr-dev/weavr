@@ -22,7 +22,7 @@ use crate::paths::StatePaths;
 const DEFAULT_SECS: i64 = 3600;
 
 /// The same for a live terminal (`remote-2` R-1).
-const LIVE_SECS: i64 = 15 * 60;
+pub(crate) const LIVE_SECS: i64 = 15 * 60;
 
 /// The contract from which on the service answers with the code of a live terminal.
 const SHARES_LIVE: u32 = 11;
@@ -147,12 +147,22 @@ fn wanted_capabilities(m: &Messages, w: &Wanted) -> Result<Vec<Capability>, Fail
 }
 
 /// Whether they open a terminal live, however that was written.
-fn live(capabilities: &[Capability]) -> bool {
+pub(crate) fn live(capabilities: &[Capability]) -> bool {
     capabilities.iter().any(|c| c.is_live())
 }
 
+/// [`service_failure`] for a live terminal, which has a longest time of its own.
+pub(crate) fn live_failure(m: &Messages, target: &str, reply: Response) -> Failure {
+    match reply {
+        Response::Error { code } if code == "server:invalid_duration" => {
+            failure(EXIT_USAGE, m.get("error.live_duration"))
+        }
+        reply => service_failure(m, target, reply),
+    }
+}
+
 /// What sharing a terminal live means, said before the question (`remote-2` R-2).
-fn live_warning(m: &Messages, login: &str, capabilities: &[Capability]) -> Vec<String> {
+pub(crate) fn live_warning(m: &Messages, login: &str, capabilities: &[Capability]) -> Vec<String> {
     let types = capabilities.contains(&Capability::Control);
     let choice = if types { "control" } else { "view" };
     let seen = m.fmt("grant.warns.seen", &[("login", login)]);
@@ -343,9 +353,6 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
             EXIT_UNREACHABLE,
             m.fmt("error.workspace_unknown", &[("name", &name)]),
         )),
-        Response::Error { code } if live && code == "server:invalid_duration" => {
-            Err(failure(EXIT_USAGE, m.get("error.live_duration")))
-        }
         Response::SharedLive {
             grant,
             code,
@@ -384,11 +391,12 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
             }
             Ok(())
         }
+        other if live => Err(live_failure(m, &who, other)),
         other => Err(service_failure(m, &who, other)),
     }
 }
 
-fn until(m: &Messages, grant: &Value) -> String {
+pub(crate) fn until(m: &Messages, grant: &Value) -> String {
     match grant["expires_at"].as_str() {
         Some(end) => m.fmt("grant.until", &[("time", &printable(end))]),
         None => m.get("grant.no_end"),
@@ -453,6 +461,15 @@ async fn given(
     Ok(grants["given"].as_array().cloned().unwrap_or_default())
 }
 
+/// The name of the choice, where they open a terminal live.
+pub(crate) fn live_choice(m: &Messages, capabilities: &[Capability]) -> Option<String> {
+    let key = match capabilities.contains(&Capability::Control) {
+        true => "grants.control",
+        false => "grants.view",
+    };
+    live(capabilities).then(|| m.get(key))
+}
+
 fn capabilities_of(grant: &Value) -> Vec<Capability> {
     let caps = grant["capabilities"].as_array().into_iter().flatten();
     caps.filter_map(|c| c.as_str().and_then(Capability::parse))
@@ -461,13 +478,8 @@ fn capabilities_of(grant: &Value) -> Vec<Capability> {
 
 fn caps_of(m: &Messages, grant: &Value) -> String {
     let caps = capabilities_of(grant);
-    if live(&caps) {
-        let types = caps.contains(&Capability::Control);
-        return m.get(if types {
-            "grants.control"
-        } else {
-            "grants.view"
-        });
+    if let Some(choice) = live_choice(m, &caps) {
+        return choice;
     }
     let texts = caps.iter().map(|c| capability_text(m, *c));
     texts.collect::<Vec<_>>().join(", ")

@@ -191,6 +191,101 @@ mod trial {
     const CANNOT: &str = "They cannot type.";
     const CAN: &str = "They can do everything you can do in this terminal: run commands";
 
+    /// A service of `contract` with one terminal, `api`, and deniz on the team. It would share
+    /// that live, whatever its contract.
+    fn with_a_window(contract: u32) -> (Arc<TestHome>, Asked) {
+        let home = Arc::new(TestHome::new());
+        with_account(&home);
+        let folder = home.path().to_path_buf();
+        let id = "ses_0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+        let asked = play(&home, move |request| {
+            let session = json!({
+                "id": id, "alias": "api", "workspace": folder, "state": "running",
+                "started_at_ms": 0, "exit_code": null,
+            });
+            match request["type"].as_str().unwrap() {
+                "Hello" => vec![json!({
+                    "type": "Welcome", "daemon_version": "1.0.3+0000000", "lost": [],
+                    "contract": contract,
+                })],
+                "OpenWorkspace" => vec![json!({
+                    "type": "Workspace", "path": folder, "sessions": [session], "revision": 1,
+                    "layout": weavr_types::Layout::new(weavr_types::SessionId::parse(id).ok()),
+                })],
+                "Attach" => vec![json!({"type": "Session", "session": session})],
+                "ListSessions" => vec![json!({"type": "Sessions", "sessions": [session]})],
+                "Teams" => vec![json!({
+                    "type": "Teams", "active": "team_1",
+                    "teams": [{"id": "team_1", "name": "Site", "role": "member"}],
+                })],
+                "TeamMembers" => vec![json!({"type": "Json", "value": [
+                    {"login": "elif", "role": "owner"}, {"login": "deniz", "role": "member"},
+                ]})],
+                "Grant" => vec![json!({
+                    "type": "SharedLive", "code": CODE, "expires_in_secs": 300,
+                    "grant": {
+                        "id": "grt_1", "grantee": "deniz", "session_alias": "api",
+                        "expires_at": "2027-01-01T10:15:00Z",
+                    },
+                })],
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        (home, asked)
+    }
+
+    /// AC-4, AC-9: the same in the window of the real program, from the key that opens it to the
+    /// code. A service that does not say who is there is not asked: this window could not show
+    /// the sign.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_4_the_window_warns_before_it_shares_and_then_shows_the_code() {
+        for (contract, shares) in [(CONTRACT, true), (11, false)] {
+            let (home, asked) = with_a_window(contract);
+            let heard = Arc::clone(&asked);
+            let shown = move || {
+                let args = ["workspace", "open"];
+                let view = screen::run_in_terminal(&home, home.path(), &args, &[]);
+                let sees = |text: &str| {
+                    let there = || view.screen_text().contains(text);
+                    let there = wait_until(Duration::from_secs(30), there);
+                    assert!(there, "never {text}:\n{}", view.screen_text());
+                };
+                let types = |keys: &[u8]| {
+                    // A window that has just changed takes no key yet.
+                    std::thread::sleep(Duration::from_millis(600));
+                    view.write_input(keys).unwrap();
+                };
+                if !shares {
+                    sees("Restart it now?");
+                    view.write_input(b"n\r").unwrap();
+                }
+                sees("api");
+                types(b"\x02S");
+                sees("With");
+                sees("@deniz");
+                // Down to what they may do, and on to watching.
+                types(b"\x1b[B\x1b[B\x1b[B\x1b[C");
+                sees("watch only");
+                sees("They cannot type.");
+                sees("15 minutes");
+                assert_eq!(granted(&heard), None, "before it was chosen");
+                types(b"\x1b[B\x1b[C\r");
+                if !shares {
+                    sees("started by an older Weavr");
+                    assert_eq!(granted(&heard), None);
+                    return;
+                }
+                sees(CODE);
+                sees("Time left: 4:");
+                let request = granted(&heard).unwrap();
+                assert_eq!(request["duration_secs"], 900);
+                let holds = json!(["discover", "status", "view"]);
+                assert_eq!(request["capabilities"], holds);
+            };
+            tokio::task::spawn_blocking(shown).await.unwrap();
+        }
+    }
+
     /// AC-4: the whole warning of this choice is there when the question comes, and nothing was
     /// asked of the service before the answer.
     #[tokio::test(flavor = "multi_thread")]

@@ -200,6 +200,7 @@ impl App {
     pub fn browsers_told(&mut self, status: Option<RemoteStatus>) -> bool {
         let last = status.as_ref().map(|s| s.last_arrival);
         self.browsers.status = status;
+        self.look_at_code();
         if self.page().is_some_and(|(page, _)| page == Page::Connected) {
             self.refresh_page();
         }

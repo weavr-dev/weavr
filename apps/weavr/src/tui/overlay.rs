@@ -168,6 +168,8 @@ pub enum Page {
     PairBrowser,
     /// The menu of the sign that a browser is connected.
     Connected,
+    /// The code of a terminal just shared live.
+    LiveCode,
 }
 
 /// What a chosen menu item does.
@@ -225,6 +227,7 @@ pub enum Action {
     TurnBrowsersOff,
     PairBrowser,
     CopyPairCode,
+    CopyLiveCode,
     /// Asks first.
     AskForgetBrowser {
         id: String,
