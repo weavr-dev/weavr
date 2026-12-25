@@ -943,20 +943,10 @@ impl DaemonHandler {
         if sessions.is_empty() {
             return Answers::No;
         }
+        let process = caller.pid().zip(crate::platform::processes().ok());
+        let process = process.as_ref().map(|(pid, table)| (*pid, &table[..]));
         let held = self.pids_of(&sessions);
-        // Nobody can tell who it is: it counts only while such a terminal runs.
-        let unknown = match held.is_empty() {
-            true => Answers::No,
-            false => Answers::Perhaps,
-        };
-        let (Some(pid), Ok(table)) = (caller.pid(), crate::platform::processes()) else {
-            return unknown;
-        };
-        let all = self.session_pids();
-        match within(&table, pid, caller.in_session(), &all, &held) {
-            Answers::Perhaps => unknown,
-            known => known,
-        }
+        typed_in(process, caller.in_session(), &self.session_pids(), &held)
     }
 
     /// As [`refused_from`]; what a caller asked itself on this connection it may follow.
@@ -1086,6 +1076,22 @@ fn within(
         (_, Some(true)) => Answers::Yes,
         // Its owner's too, as in a terminal of the administrator.
         (_, None) => Answers::Perhaps,
+    }
+}
+
+/// The same for the terminals others type in, of which at least one was there: `held` are those
+/// that still run. `process`: the caller's id and all processes, if they can be told.
+fn typed_in(
+    process: Option<(u32, &[weavr_adapter::ProcInfo])>,
+    marked: Option<bool>,
+    sessions: &[u32],
+    held: &[u32],
+) -> Answers {
+    let found = process.map(|(pid, table)| within(table, pid, marked, sessions, held));
+    match found.unwrap_or(Answers::Perhaps) {
+        // Nobody can tell who it is: that counts only while such a terminal runs.
+        Answers::Perhaps if held.is_empty() => Answers::No,
+        found => found,
     }
 }
 
@@ -1513,11 +1519,16 @@ mod tests {
         for (pid, marked, is) in [
             (21, Some(true), Answers::No),
             (30, Some(false), Answers::No),
+            (30, None, Answers::No),
             (41, Some(true), Answers::Yes),
         ] {
-            let found = super::within(&table, pid, marked, &[20], &[]);
+            let found = super::typed_in(Some((pid, &table)), marked, &[20], &[]);
             assert_eq!(found, is, "{pid} {marked:?}");
         }
+        assert_eq!(super::typed_in(None, None, &[20], &[]), Answers::No);
+        let runs = |process| super::typed_in(process, None, &[10, 20], &[10]);
+        assert_eq!(runs(None), Answers::Perhaps);
+        assert_eq!(runs(Some((30, &table[..]))), Answers::Perhaps);
     }
 
     /// Who cannot be told from others keeps what is their own, and still cannot end the service

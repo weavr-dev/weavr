@@ -766,6 +766,13 @@ mod live {
             };
             assert_eq!(service.copy(), left, "{request:?}");
         }
+        // The copy lists it no longer where the relay says yes, either.
+        let (service, _window, _, _ticket) = shared(VIEW);
+        let ended = service
+            .handler
+            .end_with_team(&Request::TeamLeave { team: team() });
+        assert_eq!(ended, [GRANT]);
+        assert_eq!(service.copy(), Vec::<String>::new());
     }
 
     /// What ended at the relay, in a browser or by a team, ends here with the next look at its

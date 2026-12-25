@@ -361,6 +361,16 @@ async fn ac_7_what_a_program_does_not_draw_stays_here() {
     page.until_shown(3, "cizildi").await;
     assert!(!page.heard.contains("gizli"), "{:?}", page.heard);
     assert!(!page.heard.contains("\u{1b}]"), "{:?}", page.heard);
+
+    // The owner's own browser goes on getting all of it.
+    shared.home.access.set_on(true).unwrap();
+    pairs_own(&shared.home);
+    let mut own = join(&shared.home, &shared.service, known()).connect().await;
+    own.say(&json!({"type": "attach", "id": 2, "view": 1, "session_id": SESSION}));
+    own.until_shown(1, "cizildi").await;
+    shared.shows(&line.replace("ldi", "yor"), "ciziyor").await;
+    own.until_shown(1, "ciziyor").await;
+    assert!(own.heard.contains("\u{1b}]"), "{:?}", own.heard);
 }
 
 /// Whoever types into a program that reads nothing holds up nobody but themselves: neither the
