@@ -40,7 +40,7 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 | Licences, known vulnerabilities, where packages come from | Linux | `cargo deny check` ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny), with [deny.toml](deny.toml)) |
 | Lints | every system | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Tests | every system | the two commands above |
-| Sharing a live terminal, which is closed in every release until its review | Linux x86_64 | `cargo test -p weavr-types -p weavr-policy --features share-terminal`, then `cargo test -p weavr-core --lib --features share-terminal` |
+| Sharing a live terminal, which is closed in every release until its review | Linux x86_64, the command on Windows | `cargo test -p weavr-types -p weavr-policy --features share-terminal`, then `cargo test -p weavr-core -p weavr-cli --lib --features weavr-core/share-terminal,weavr-cli/share-terminal`; on Windows also `cargo test -p weavr-cli --test sharing_live --features share-terminal`, which leaves a `weavr` with it in `target` |
 | The installer installs your build and updates one | every system | `sh install/test-install.sh target/debug/weavr`; on Windows `powershell -NoProfile -File install\test-install.ps1 -Exe target\debug\weavr.exe` |
 | The newest release becomes your build | every system | `python install/test-update.py <archive of the release> <archive of your build> <commit>` |
 

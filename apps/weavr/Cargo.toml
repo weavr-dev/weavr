@@ -15,6 +15,10 @@ path = "src/lib.rs"
 name = "weavr"
 path = "src/main.rs"
 
+[features]
+# See `weavr-types`.
+share-terminal = ["weavr-types/share-terminal"]
+
 [dependencies]
 clap.workspace = true
 crossterm.workspace = true

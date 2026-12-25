@@ -39,7 +39,9 @@ pub const PROTOCOL: u32 = 1;
 /// 9: `unseen` in [`Request::OpenWorkspace`].
 ///
 /// 10: [`Request::Talk`], [`Request::TalkSend`], [`Request::TalkRead`].
-pub const CONTRACT: u32 = 10;
+///
+/// 11: [`Response::SharedLive`] to a [`Request::Grant`] of a live terminal.
+pub const CONTRACT: u32 = 11;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

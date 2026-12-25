@@ -1,0 +1,242 @@
+//! `weavr grant --view` and `--control` (`remote-2` R-1, R-2): the warning comes before the
+//! question, and only a person at a terminal answers it. A part of this program plays the
+//! service, one that would share whatever it is asked to: what is refused here is refused by the
+//! command. What the service itself refuses is in its own tests.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+#[cfg(feature = "share-terminal")]
+#[path = "support/screen.rs"]
+mod screen;
+mod support;
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use support::played::{Asked, answer, play, run, with_account};
+use support::{TestHome, text};
+
+const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
+
+/// Shares live whatever it is asked to, and says `person` to the question whether one asks.
+fn service(contract: u32, person: Value) -> (Arc<TestHome>, Asked) {
+    let home = Arc::new(TestHome::new());
+    with_account(&home);
+    let asked = play(&home, move |request| {
+        let listed = |id: &str, capabilities: &[&str]| {
+            json!({
+                "id": id, "team": "Site", "everyone": false, "grantee": "deniz", "owner": "elif",
+                "owner_device": "Masaustu", "session_id": "ses_0a1b2c3d", "session_alias": "api",
+                "scope": {"kind": "session", "id": "ses_0a1b2c3d"}, "approval_mode": "manual",
+                "capabilities": capabilities, "expires_at": "2027-01-01T10:15:00Z",
+            })
+        };
+        let watch = listed("grt_1", &["discover", "status", "view"]);
+        match request["type"].as_str().unwrap() {
+            "Hello" => vec![json!({
+                "type": "Welcome", "daemon_version": "1.0.3+0000000", "lost": [],
+                "contract": contract,
+            })],
+            "PersonCheck" => vec![person.clone()],
+            "Grant" => vec![json!({
+                "type": "SharedLive", "grant": watch, "code": CODE, "expires_in_secs": 300,
+            })],
+            "Grants" => {
+                let types = listed("grt_2", &["discover", "status", "view", "control"]);
+                vec![json!({"type": "Json", "value": {"given": [watch], "received": [types]}})]
+            }
+            _ => answer(request).into_iter().collect(),
+        }
+    });
+    (home, asked)
+}
+
+fn a_person() -> Value {
+    json!({"type": "Json", "value": null})
+}
+
+fn granted(asked: &Asked) -> Option<Value> {
+    let asked = asked.lock().unwrap();
+    asked.iter().find(|r| r["type"] == "Grant").cloned()
+}
+
+/// AC-12: also when the service would do it.
+#[cfg(not(feature = "share-terminal"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_12_a_released_program_refuses_both_choices() {
+    let (home, asked) = service(weavr_client::CONTRACT, a_person());
+    for choice in [
+        &["--view"][..],
+        &["--control"],
+        &["--capability", "view", "--yes"],
+        &["--ask", "--capability", "control", "--yes"],
+    ] {
+        let out = run(&home, &[&["grant", "@deniz", "api"], choice].concat()).await;
+        let said = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{choice:?}: {said}");
+        assert!(said.contains("not available in this version"), "{said}");
+        assert_eq!(text(&out.stdout), "", "{choice:?}");
+        assert_eq!(granted(&asked), None, "{choice:?}");
+    }
+}
+
+/// Every version can end one that is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_name_the_choice_and_taking_one_back_ends_both() {
+    let (home, asked) = service(weavr_client::CONTRACT, a_person());
+    let out = run(&home, &["grants"]).await;
+    let listed = text(&out.stdout);
+    let rows: Vec<&str> = listed.lines().collect();
+    assert!(rows[1].contains("\twatch only\t"), "{listed}");
+    assert!(rows[3].contains("\twatch and type\t"), "{listed}");
+    for taken in ["view", "control"] {
+        let out = run(&home, &["revoke", "@deniz", "api", "--capability", taken]).await;
+        let said = text(&out.stdout);
+        assert!(said.contains("neither watch nor type in api"), "{said}");
+    }
+    let revoked = |r: &&Value| r["type"] == "Revoke";
+    assert_eq!(asked.lock().unwrap().iter().filter(revoked).count(), 2);
+}
+
+#[cfg(feature = "share-terminal")]
+mod trial {
+    use std::time::Duration;
+
+    use super::support::wait_until;
+    use super::*;
+    use weavr_client::CONTRACT;
+
+    const SEEN: &str = "sees everything that is on this screen from now on, also keys, addresses \
+                        and private files";
+    const LASTS: &str = "What they have seen cannot be taken back.";
+    const CANNOT: &str = "They cannot type.";
+    const CAN: &str = "They can do everything you can do in this terminal: run commands";
+
+    /// AC-4: the whole warning of this choice is there when the question comes, and nothing was
+    /// asked of the service before the answer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_4_the_warning_comes_before_a_terminal_is_shared() {
+        let watch = json!(["discover", "status", "view"]);
+        let types = json!(["discover", "status", "view", "control"]);
+        for (choice, answer, warns, other, holds) in [
+            ("--view", "y\r", CANNOT, CAN, &watch),
+            ("--control", "y\r", CAN, CANNOT, &types),
+            ("--control", "\r", CAN, CANNOT, &types),
+        ] {
+            let (home, asked) = service(CONTRACT, a_person());
+            let heard = Arc::clone(&asked);
+            let shown = move || {
+                let args = ["grant", "@deniz", "api", choice];
+                let view = screen::run_in_terminal(&home, home.path(), &args, &[]);
+                let sees = |text: &str| {
+                    let seen = || view.screen_text().contains(text);
+                    let seen = wait_until(Duration::from_secs(30), seen);
+                    assert!(seen, "{choice}, never {text}:\n{}", view.screen_text());
+                };
+                sees("[y/N]");
+                let screen = view.screen_text();
+                let question = screen.find("[y/N]").unwrap();
+                for text in [SEEN, LASTS, warns, "Ends in 15m"] {
+                    let at = screen.find(text);
+                    assert!(at.is_some_and(|at| at < question), "{text}:\n{screen}");
+                }
+                assert!(!screen.contains(other), "{screen}");
+                assert_eq!(granted(&heard), None, "before the answer");
+                view.write_input(answer.as_bytes()).unwrap();
+                if answer == "y\r" {
+                    sees(CODE);
+                    sees("works once and for 5 minutes");
+                    sees("weavr revoke @deniz api");
+                }
+                let ended = view.wait_exit(Duration::from_secs(30));
+                assert!(ended.is_some(), "{}", view.screen_text());
+                view.screen_text()
+            };
+            let screen = tokio::task::spawn_blocking(shown).await.unwrap();
+            let Some(request) = granted(&asked) else {
+                assert_eq!(answer, "\r", "{screen}");
+                assert!(!screen.contains(CODE), "{screen}");
+                continue;
+            };
+            assert_eq!(answer, "y\r", "{screen}");
+            assert_eq!(request["capabilities"], *holds);
+            assert_eq!(request["duration_secs"], 900);
+            assert_eq!(request["grantee"], "deniz");
+        }
+    }
+
+    /// AC-4: nobody says yes to it beforehand, on a terminal either.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_4_without_a_person_who_reads_the_warning_nothing_is_shared() {
+        let (home, asked) = service(CONTRACT, a_person());
+        for choice in [
+            &["--view"][..],
+            &["--view", "--yes"],
+            &["--control", "--yes", "--json"],
+            &["--capability", "view", "--yes"],
+        ] {
+            let args = [&["grant", "@deniz", "api"], choice].concat();
+            let out = run(&home, &args).await;
+            let said = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{choice:?}: {said}");
+            assert!(text(&out.stdout).contains(LASTS), "{choice:?}");
+            assert!(said.contains("without --yes"), "{choice:?}: {said}");
+            let shown = Arc::clone(&home);
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            if choice.contains(&"--yes") {
+                let ended = move || {
+                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                    let view = screen::run_in_terminal(&shown, shown.path(), &args, &[]);
+                    view.wait_exit(Duration::from_secs(30)).is_some()
+                };
+                let ended = tokio::task::spawn_blocking(ended).await.unwrap();
+                assert!(ended, "{choice:?} asked something");
+            }
+        }
+        assert_eq!(granted(&asked), None);
+    }
+
+    /// AC-8, R-13: said before anybody reads a warning.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_8_only_one_terminal_for_one_person_and_an_hour_is_shared_live() {
+        let (home, asked) = service(CONTRACT, a_person());
+        let (alone, hour) = ("one terminal with one person", "an hour at most");
+        for (args, says) in [
+            (&["everyone", "api", "--view"][..], alone),
+            (&["@deniz", "--workspace", "--view"], alone),
+            (&["@deniz", "--everything", "--control"], alone),
+            (&["@deniz", "api", "--view", "--ask"], alone),
+            (&["@deniz", "api", "--view", "--capability", "task"], alone),
+            (&["@deniz", "api", "--view", "--approve", "nothing"], alone),
+            (&["@deniz", "api", "--view", "--duration", "61m"], hour),
+            (
+                &["@deniz", "api", "--view", "--duration", "unlimited"],
+                hour,
+            ),
+        ] {
+            let out = run(&home, &[&["grant"], args].concat()).await;
+            let said = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {said}");
+            assert!(said.contains(says), "{args:?}: {said}");
+            assert_eq!(text(&out.stdout), "", "{args:?}");
+        }
+        assert_eq!(granted(&asked), None);
+    }
+
+    /// OQ-19 and the contract: before the warning, so that nobody says yes for nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_and_an_older_service_are_told_so_before_the_warning() {
+        let program = json!({"type": "Error", "code": "refused_from_session"});
+        for (contract, person, says) in [
+            (CONTRACT, program, "person"),
+            (10, a_person(), "weavr daemon stop"),
+        ] {
+            let (home, asked) = service(contract, person);
+            let out = run(&home, &["grant", "@deniz", "api", "--view"]).await;
+            let said = text(&out.stderr);
+            assert!(!out.status.success() && said.contains(says), "{said}");
+            assert_eq!(text(&out.stdout), "");
+            assert_eq!(granted(&asked), None);
+        }
+    }
+}

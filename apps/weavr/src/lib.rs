@@ -113,6 +113,11 @@ pub enum Command {
         everything: bool,
         #[arg(long)]
         ask: bool,
+        // Closed in every release until its review (`remote-2` D-2).
+        #[arg(long, hide = !weavr_types::Capability::View.is_open())]
+        view: bool,
+        #[arg(long, hide = !weavr_types::Capability::Control.is_open(), conflicts_with = "view")]
+        control: bool,
         #[arg(long = "capability", value_name = "CAPABILITY")]
         capabilities: Vec<String>,
         #[arg(long)]
