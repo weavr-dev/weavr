@@ -154,7 +154,7 @@ jobs:
           mkdir -p out/files
           zip -j -q "out/files/$name-windows-x86_64.zip" target/x86_64-pc-windows-msvc/release/weavr.exe target/x86_64-pc-windows-msvc/release/weavr-core.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: out/
@@ -206,7 +206,7 @@ jobs:
           mkdir -p out/files
           tar -czf "out/files/$name-linux-${{ matrix.arch }}.tar.gz" -C "$BUILT" weavr weavr-core
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: out/
@@ -234,7 +234,7 @@ jobs:
             tar -czf "out/files/weavr-v$version-macos-$arch.tar.gz" -C "target/$arch-apple-darwin/release" weavr weavr-core
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: out/
@@ -355,12 +355,12 @@ jobs:
             python3 install/test-update.py "$before" out/files/*-linux-x86_64.tar.gz "$(echo "$GITHUB_SHA" | cut -c1-7)"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: live
           path: live/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: out/
