@@ -84,6 +84,10 @@ pub struct Child {
     /// it still counts as running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_for: Option<String>,
+    /// What a subagent does now, in a few words; `None` where that is not known. For the owner's
+    /// own surfaces, like the name (`adapter-11` K-6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
 }
 
 impl Child {
@@ -93,6 +97,7 @@ impl Child {
             name,
             id: None,
             waits_for: None,
+            doing: None,
         }
     }
 }
@@ -161,6 +166,18 @@ mod tests {
         );
         with["said_later"] = true.into();
         assert_eq!(serde_json::from_value::<Child>(with).unwrap(), child);
+    }
+
+    /// `adapter-11` AC-6.
+    #[test]
+    fn what_a_subagent_does_now_is_left_out_where_it_is_not_known() {
+        let without = serde_json::json!({"kind": "subagent", "name": "Check the cart"});
+        let child = serde_json::from_value::<Child>(without.clone()).unwrap();
+        assert_eq!(serde_json::json!(child), without);
+        let mut with = without;
+        with["doing"] = "Run the tests".into();
+        let child = serde_json::from_value::<Child>(with.clone()).unwrap();
+        assert_eq!(serde_json::json!(child), with);
     }
 
     /// `adapter-9` AC-3.
