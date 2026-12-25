@@ -22,6 +22,7 @@ use super::shares::Share;
 use super::store::{Browser, Owner, Store};
 use crate::account::{self, Account};
 pub use crate::ipc::RemoteConnected as Connected;
+use crate::ipc::RemoteWatching;
 use crate::ipc::{PairCode, PairState, SignWindows};
 use crate::paths::StatePaths;
 use crate::sizes::SizeHub;
@@ -375,6 +376,34 @@ impl RemoteAccess {
             .filter_map(|s| s.browser.as_ref().map(|b| b.shown.clone()))
             .collect();
         found.sort_by_key(|c| c.since_ms);
+        found
+    }
+
+    /// The teammates whose browser proved to be there (`remote-2` R-7), each sharing once: who
+    /// may type first, then the longest connected.
+    pub fn watching(&self) -> Vec<RemoteWatching> {
+        let inner = self.inner();
+        let there = |share: &Share| {
+            let held = share.held();
+            let streams = inner.streams.values();
+            let its = streams.filter(|s| s.lives() && s.about.is_of(&held.id));
+            let since = its
+                .filter_map(|s| s.browser.as_ref())
+                .map(|b| b.shown.since_ms);
+            Some(RemoteWatching {
+                since_ms: since.min()?,
+                grant_id: held.id.clone(),
+                // A grant without the one or the other is never shared; if one were, its
+                // people would be shown all the same.
+                login: held.grantee.clone().unwrap_or_default(),
+                expires_at: held.expires_at.clone().unwrap_or_default(),
+                session_id: share.session().to_owned(),
+                alias: held.session_alias.clone(),
+                types: held.capabilities.contains(&Capability::Control),
+            })
+        };
+        let mut found: Vec<_> = inner.shares.values().filter_map(there).collect();
+        found.sort_by_key(|w| (!w.types, w.since_ms));
         found
     }
 

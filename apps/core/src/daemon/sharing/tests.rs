@@ -201,6 +201,50 @@ mod live {
         *ended.expect("the stream ends").unwrap()
     }
 
+    /// AC-6: what a window needs to name the person, the terminal and what they may do, from the
+    /// moment they are there until they are not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_6_every_window_is_told_who_is_there() {
+        for (capabilities, types) in [(VIEW, false), (BOTH, true)] {
+            let (service, _window, session, ticket) = shared(capabilities);
+            let told = || match service.handler.remote_status() {
+                Response::Remote(status) => {
+                    assert_eq!(status.connected, [], "no browser of the owner's own");
+                    status.watching
+                }
+                other => panic!("{other:?}"),
+            };
+            let named = |alias: &str| {
+                let [one] = &told()[..] else {
+                    panic!("{:?}", told())
+                };
+                assert_eq!(
+                    (one.grant_id.as_str(), one.login.as_str()),
+                    (GRANT, "deniz")
+                );
+                assert_eq!((&one.session_id, one.types), (&session, types));
+                assert_eq!(one.alias, alias);
+                assert!(weavr_types::ms_of_iso8601(&one.expires_at) > Some(one.since_ms));
+            };
+            let id = SessionId::parse(&session).unwrap();
+            let info = service.handler.registry.find(&id).unwrap();
+            named(info.alias.as_str());
+            // The same browser once more, and one that has not proved who it is.
+            let again = service.handler.remote.admit(&call_for(GRANT)).unwrap();
+            named(info.alias.as_str());
+            assert_eq!(again.proved(&[7; 32]), Ok(()));
+            named(info.alias.as_str());
+            drop(ticket);
+            let alias = weavr_types::Alias::new("vitrin").unwrap();
+            service.handler.registry.rename(&id, alias).unwrap();
+            named("vitrin");
+            service.cut_off_from_the_relay();
+            let _ = service.handler.revoke_grant(GRANT, None);
+            assert_eq!(told(), [], "at once, not when the stream is gone");
+            drop(again);
+        }
+    }
+
     /// AC-8: with the reasons that every surface knows, and before anybody else is asked.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_8_only_one_terminal_for_one_person_and_an_hour_is_shared() {
@@ -325,9 +369,15 @@ mod live {
             service.cut_off_from_the_relay();
             let _ = service.handler.person_request(whole(OTHER_GRANT));
             assert_eq!(ticket.gate().may(Type, None), Ok(()));
-            let taken = request.unwrap_or(Request::RevokeSession { target: session });
+            // It is over here, whatever the relay says: that is the answer, where nothing else
+            // was to be taken back.
+            let (taken, code) = match request {
+                Some(one) => (one, "share_ended_here"),
+                None => (Request::RevokeSession { target: session }, "not_logged_in"),
+            };
             let reply = service.handler.person_request(taken.clone());
-            assert_eq!(code_of(&reply), "not_logged_in", "{taken:?}");
+            assert_eq!(code_of(&reply), code, "{taken:?}");
+            assert_eq!(service.copy().is_empty(), code == "share_ended_here");
             assert_eq!(*ticket.cut().borrow(), Some(ByeReason::EndedByOwner));
             // Taking typing back leaves no watching behind (R-10).
             assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::EndedByOwner));
@@ -355,7 +405,12 @@ mod live {
                 grant_id: GRANT.into(),
                 capability: Some(capability.into()),
             });
-            assert_eq!(code_of(&reply), "not_logged_in", "{capability}");
+            let code = if ends {
+                "share_ended_here"
+            } else {
+                "not_logged_in"
+            };
+            assert_eq!(code_of(&reply), code, "{capability}");
             let ended = ends.then_some(ByeReason::EndedByOwner);
             assert_eq!(*ticket.cut().borrow(), ended, "{capability}");
             assert_eq!(ticket.gate().may(Type, None).is_err(), ends);

@@ -78,6 +78,13 @@ impl DaemonHandler {
     pub(super) fn remote_status(&self) -> Response {
         self.remote.drop_ended(|id| self.running(id).is_ok());
         let (offer, pairing) = self.remote.pairing();
+        let mut watching = self.remote.watching();
+        for one in &mut watching {
+            // It may have another name since it was shared.
+            if let Ok(info) = self.running(&one.session_id) {
+                one.alias = info.alias.to_string();
+            }
+        }
         Response::Remote(Box::new(RemoteStatus {
             on: self.remote.is_on(),
             connected: self.remote.connected(),
@@ -90,6 +97,7 @@ impl DaemonHandler {
             offer,
             pairing,
             last_arrival: self.remote.last_arrival(),
+            watching,
         }))
     }
 

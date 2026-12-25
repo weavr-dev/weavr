@@ -97,14 +97,29 @@ impl DaemonHandler {
 
     /// A person takes this grant back, or `capability` of it. What is shared live ends before
     /// the relay is asked, and as a whole: with the other choice it is another sharing (R-10).
-    /// Only a capability that it never held leaves it as it is (R-13).
+    /// Only a capability that it never held leaves it as it is (R-13). When the relay cannot be
+    /// told, the answer still says that it is over: the owner may be in a hurry.
     pub(super) fn revoke_grant(&self, grant_id: &str, capability: Option<&str>) -> Response {
         let named = capability.and_then(Capability::parse);
         let ended = self.remote.keep_shares(|held| {
             held.id != grant_id || named.is_some_and(|c| !held.capabilities.contains(&c))
         });
         let capability = capability.filter(|_| ended.is_empty());
-        grants::revoke(&self.paths, &self.runtime, grant_id, capability)
+        let reply = grants::revoke(&self.paths, &self.runtime, grant_id, capability);
+        match reply {
+            Response::Error { code } if !ended.is_empty() => {
+                grants::forget(&self.paths, grant_id);
+                if code == "server:not_found" {
+                    // It is over there too.
+                    return Response::Json {
+                        value: serde_json::Value::Null,
+                    };
+                }
+                tracing::warn!(code, "the relay still has a grant that ended here");
+                refusal("share_ended_here")
+            }
+            reply => reply,
+        }
     }
 
     /// As above, for all that is shared of this session.
