@@ -1129,12 +1129,20 @@ async fn opened_while_it_goes_on_every_terminal_keeps_its_pane() {
             place.call(opening(&place.work, away, false)).await
         };
         let ((_, went_on), opened) = tokio::join!(place.go_on_unseen(&work, &[]), opened);
-        let Response::Workspace { layout, .. } = opened else {
+        let Response::Workspace {
+            layout, sessions, ..
+        } = opened
+        else {
             panic!("{opened:?}")
         };
-        let new: Vec<String> = went_on.into_iter().filter_map(|w| w.new).collect();
+        let new: Vec<String> = went_on.iter().filter_map(|w| w.new.clone()).collect();
         let shown: Vec<String> = layout.sessions().iter().map(ToString::to_string).collect();
-        assert_eq!((new.len(), &shown), (MANY, &new));
+        // It failed once in more than 200 runs, for a reason not known yet: say what there was.
+        assert_eq!(
+            (new.len(), &shown),
+            (MANY, &new),
+            "{went_on:#?}\n{sessions:#?}"
+        );
         assert_eq!(place.go_on(&[]).await.0, *layout);
         assert_eq!(place.running().await.len(), MANY);
         shells = new;
