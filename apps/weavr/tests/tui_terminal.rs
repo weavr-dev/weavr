@@ -1542,7 +1542,7 @@ fn a_program_that_ended_keeps_its_last_screen_and_starts_again() {
     let screen = || view.screen_text();
     let shows = |text: &str| wait_until(Duration::from_secs(20), || screen().contains(text));
     assert!(shows("Ended, exit code 3"), "{}", screen());
-    assert!(screen().contains("refused"), "{}", screen());
+    assert!(shows("refused"), "{}", screen());
     std::thread::sleep(Duration::from_secs(1));
     click_text(&view, "[Start again]");
     let runs = || std::fs::read_to_string(work.join("runs.txt")).unwrap_or_default();
