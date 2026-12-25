@@ -4,21 +4,24 @@
 
 use serde::{Deserialize, Serialize};
 
+mod shared;
+
+pub use shared::{Operation, SharedRequest, decide_shared};
 pub use weavr_types::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };
 
-/// The modes a capability may use (`policy-3` A-1).
+/// The modes a capability may use (`policy-3` A-1); none where there is no gate.
 pub fn allowed_modes(capability: Capability) -> &'static [ApprovalMode] {
     match capability {
-        Capability::Discover | Capability::Status => &[],
+        Capability::Discover | Capability::Status | Capability::View | Capability::Control => &[],
         Capability::Ask => &[
             ApprovalMode::ManualBoth,
             ApprovalMode::Manual,
             ApprovalMode::AutoIntake,
             ApprovalMode::Auto,
         ],
-        _ => &[ApprovalMode::Manual],
+        Capability::Task => &[ApprovalMode::Manual],
     }
 }
 
@@ -48,9 +51,10 @@ pub fn gate_plan(capability: Capability, mode: ApprovalMode) -> GatePlan {
             intake: Gate::None,
             release: Gate::None,
         },
-        // Live streams cannot be approved piece by piece (WR-SEC-08).
+        // A live stream cannot be approved piece by piece (WR-SEC-08), and its owner said yes when
+        // it was shared (`remote-2` D-3).
         Capability::View | Capability::Control => GatePlan {
-            intake: Gate::Human,
+            intake: Gate::None,
             release: Gate::None,
         },
         // Whatever the mode says: opening a gate is offered for questions only.
@@ -94,7 +98,9 @@ impl TeamPolicy {
         grant.capabilities.iter().all(|c| {
             !self.disabled.contains(c)
                 && match grant.expires_at {
-                    Some(end) => end - now <= self.max_for(*c),
+                    Some(end) => end
+                        .checked_sub(now)
+                        .is_some_and(|left| left <= self.max_for(*c)),
                     None => self.allows_unlimited(*c),
                 }
         })
@@ -195,6 +201,16 @@ impl Grant {
             GrantState::Active
         }
     }
+
+    /// Why it no longer holds at `now`, if it does not.
+    fn over(&self, now: i64) -> Option<Reason> {
+        match self.state(now) {
+            GrantState::Active => None,
+            GrantState::Expired => Some(Reason::Expired),
+            GrantState::Revoked => Some(Reason::Revoked),
+            GrantState::Voided => Some(Reason::Voided),
+        }
+    }
 }
 
 /// Where the request comes from (§3.1).
@@ -240,6 +256,13 @@ pub enum Reason {
     /// Reaching one's own computer (`remote-1` §3.6): only that computer knows these.
     RemoteOff,
     NotPaired,
+    /// The grant of a shared terminal (`remote-2`) names somebody else, or a whole team.
+    PersonNotNamed,
+    /// It names another session, or a wider place.
+    SessionNotNamed,
+    CapabilityNotGranted,
+    /// It has no end, or one further off than the catalog allows.
+    EndNotAllowed,
 }
 
 impl Reason {
@@ -256,6 +279,10 @@ impl Reason {
             Reason::LimitExceeded => "limit_exceeded",
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
+            Reason::PersonNotNamed => "person_not_named",
+            Reason::SessionNotNamed => "session_not_named",
+            Reason::CapabilityNotGranted => "capability_not_granted",
+            Reason::EndNotAllowed => "end_not_allowed",
         }
     }
 
@@ -266,7 +293,8 @@ impl Reason {
             Reason::Unauthenticated => "unauthenticated",
             Reason::CapabilityUnavailable => "capability_unavailable",
             Reason::LimitExceeded => "limit_exceeded",
-            // Said only to the computer's own account, which has to know what to do there.
+            // Said only to the computer's own account, and to the person named by a sharing that
+            // is still open: they have to know what to do.
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
             Reason::NotMember
@@ -274,7 +302,11 @@ impl Reason {
             | Reason::NoGrant
             | Reason::Expired
             | Reason::Revoked
-            | Reason::Voided => "not_available",
+            | Reason::Voided
+            | Reason::PersonNotNamed
+            | Reason::SessionNotNamed
+            | Reason::CapabilityNotGranted
+            | Reason::EndNotAllowed => "not_available",
         }
     }
 }
@@ -319,7 +351,8 @@ pub fn decide(r: &Request<'_>) -> Decision {
         Relation::Outsider => return deny(Reason::NotMember, Checkpoint::K2),
         Relation::OwnDevice => return deny(Reason::CapabilityUnavailable, Checkpoint::K2),
     }
-    if !r.capability.is_open() {
+    // A live terminal never goes this way, open or not: it takes a proven key (`decide_shared`).
+    if r.capability.is_live() || !r.capability.is_open() {
         return deny(Reason::CapabilityUnavailable, Checkpoint::K3);
     }
     if r.team_policy
@@ -333,11 +366,8 @@ pub fn decide(r: &Request<'_>) -> Decision {
     }) else {
         return deny(Reason::NoGrant, Checkpoint::K4);
     };
-    match grant.state(r.now) {
-        GrantState::Active => {}
-        GrantState::Expired => return deny(Reason::Expired, Checkpoint::K4),
-        GrantState::Revoked => return deny(Reason::Revoked, Checkpoint::K4),
-        GrantState::Voided => return deny(Reason::Voided, Checkpoint::K4),
+    if let Some(over) = grant.over(r.now) {
+        return deny(over, Checkpoint::K4);
     }
     if is_counted(r.capability)
         && (r.usage.concurrent >= r.limits.concurrent || r.usage.last_hour >= r.limits.per_hour)
@@ -403,16 +433,23 @@ pub enum GrantError {
     Empty,
     CapabilityUnavailable(Capability),
     TeamPolicy(Capability),
+    /// A live terminal is shared one session at a time (`remote-2` AC-8).
+    NotOneSession,
+    /// And with one named person.
+    NotOnePerson,
     /// The duration is not above zero or above the allowed maximum.
     Duration {
         max_secs: i64,
     },
 }
 
-/// Checks a grant before it is saved: open capabilities, allowed by the team, and a duration
-/// within the narrowest maximum (§5, AC-8, AC-11).
+/// Checks a grant before it is saved: open capabilities, allowed by the team, a live terminal
+/// for one session and one person only, and a duration within the narrowest maximum (§5, AC-8,
+/// AC-11). `grantee` is `None` for everyone on the team, as in [`Grant`].
 pub fn check_new_grant(
     capabilities: &[Capability],
+    scope: &Scope,
+    grantee: Option<&str>,
     length: Length,
     team: Option<&TeamPolicy>,
     _limits: &Limits,
@@ -429,6 +466,14 @@ pub fn check_new_grant(
     let team = team.unwrap_or(&default_team);
     if let Some(disabled) = capabilities.iter().find(|c| team.disabled.contains(c)) {
         return Err(GrantError::TeamPolicy(*disabled));
+    }
+    if capabilities.iter().any(|c| c.is_live()) {
+        if !matches!(scope, Scope::Session(_)) {
+            return Err(GrantError::NotOneSession);
+        }
+        if grantee.is_none() {
+            return Err(GrantError::NotOnePerson);
+        }
     }
     let max_secs = capabilities
         .iter()
