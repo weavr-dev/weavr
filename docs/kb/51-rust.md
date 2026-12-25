@@ -1,6 +1,6 @@
 # 51 · Rust standards
 
-> Last updated: 2026-12-25 (v1.2) · Status: 🟡 Proposal · Based on: ADR-0006, ADR-0014 · General rules: [`50`](50-coding-standards.md) · Tests: [`54`](54-test-strategy.md)
+> Last updated: 2026-12-25 (v1.3) · Status: 🟡 Proposal · Based on: ADR-0006, ADR-0014 · General rules: [`50`](50-coding-standards.md) · Tests: [`54`](54-test-strategy.md)
 
 This file says how the rules in `50` are applied in Rust. If the two disagree, `50` wins.
 
@@ -20,7 +20,7 @@ This file says how the rules in `50` are applied in Rust. If the two disagree, `
 | Id | Rule |
 | --- | --- |
 | WR-RS-07 | **Format and warnings.** `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass on every PR. A warning is silenced (`#[allow(...)]`) only with a reason and in the narrowest scope |
-| WR-RS-08 | **`unsafe` is forbidden;** the workspace sets `unsafe_code = "deny"`. Where an operating-system call is needed, use a dependency that wraps it. An exception needs an ADR and stays in one file; the current exceptions are ADR-0007 and ADR-0020 (both `crates/session/src/console.rs`), ADR-0008 (`crates/client/src/platform.rs`) and ADR-0010 (`apps/core/src/platform.rs`). `apps/weavr/tests/standards.rs` turns red if it finds `unsafe` in another file |
+| WR-RS-08 | **`unsafe` is forbidden;** the workspace sets `unsafe_code = "deny"`. Where an operating-system call is needed, use a dependency that wraps it. An exception needs an ADR and stays in one file; the current exceptions are ADR-0007 and ADR-0020 (both `crates/session/src/console.rs`), ADR-0008 (`crates/client/src/platform.rs`, and since 2026-12-25 also the file of ADR-0010) and ADR-0010 (`apps/core/src/platform.rs`). `apps/weavr/tests/standards.rs` turns red if it finds `unsafe` in another file |
 | WR-RS-09 | **Error types.** Library packages define their own error type with `thiserror` and map it to the contract's error code (`50` WR-CODE-17). `anyhow` is used only in `apps/*`, right before the error is shown to the user |
 | WR-RS-10 | **A panic is not a control flow.** Production code does not use `unwrap()`, `expect()` or `panic!`; only tests do, and places where a comment shows the invariant may use `expect("reason")` |
 | WR-RS-11 | **Time and ids are passed in.** The clock is behind a trait (`Clock`), and so is id generation. The core does not call `SystemTime::now()` (WR-CODE-08) |
