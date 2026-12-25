@@ -1,0 +1,14 @@
+{
+ "from_browser": [
+  {"type": "hello", "id": 1, "client": "0.1.0"},
+  {"type": "attach", "id": 2, "view": 1, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"}
+ ],
+ "to_browser": [
+  {"type": "state", "workspaces": [], "sessions": [{"id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "frontend", "workspace": null, "started_at": "2027-01-01T09:30:00Z", "agent": {"name": "example-agent", "stage": "waiting"}}], "truncated": false}
+ ],
+ "envelope_bodies": [
+  {"type": "hello", "body": {"client_version": "0.1.0", "versions": [1], "features": ["remote.1", "remote.share.1"]}},
+  {"type": "remote_open", "body": {"stream_id": "rst_3132333435363738393a3b3c", "expires_in_secs": 10, "grant_id": "grt_4142434445464748494a4b4c"}},
+  {"type": "remote_refuse", "body": {"stream_id": "rst_3132333435363738393a3b3c", "reason": "no_sign"}}
+ ]
+}
