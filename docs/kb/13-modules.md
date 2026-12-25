@@ -138,6 +138,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-1`](../specs/2026-12-21-conversation-1.md) | `conversation` | Question and answer: request, inbox, draft, approval | B4 | v1, implemented |
 | [`conversation-2`](../specs/2026-12-22-conversation-2.md) | `conversation` | The question is asked on top of the screen | B4 | v1, implemented |
 | [`conversation-3`](../specs/2026-12-22-conversation-3.md) | `conversation` | The question goes to the open agent | B4 | v1, implemented |
+| [`conversation-4`](../specs/2026-12-25-conversation-4.md) | `conversation` | People of a team write to each other, and a word such as `/review` reaches an agent | B4 | ✅ v1 (2026-12-25, founder); details under delegated approval |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | approved v3 |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |

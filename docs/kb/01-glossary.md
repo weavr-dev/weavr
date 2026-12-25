@@ -61,6 +61,9 @@ Code, file, message-field and command names are in English, and so are the docum
 | Relay | `relay` | The service that devices connect out to and that carries envelopes. Its server side is closed source (ADR-0014) | `relay` |
 | Link | `link` | The open two-way channel between a device and the relay | `relay` |
 | Receipt | `receipt` | A message saying that an envelope was received | `relay` |
+| Message | `talk` | What one person wrote to people of a team. Not a `request`: it asks no agent and has no answer of its own (🟡) | `conversation` |
+| Room | `room` | Where messages stand together: the whole team, or two people (🟡) | `conversation` |
+| Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer (🟡) | `conversation` |
 
 ## Updates
 
@@ -68,6 +71,17 @@ Code, file, message-field and command names are in English, and so are the docum
 | --- | --- | --- | --- |
 | Release | `release` | A published build of Weavr for one system, named by version and commit (🟡) | `update` |
 | Update | `update` | Putting the programs of a newer release in place of the installed ones (🟡) | `update` |
+
+## Mods and designs
+
+A surface concept: only the desktop app knows them (ADR-0019, 🟡).
+
+| Term | Code name | Meaning |
+| --- | --- | --- |
+| Mod | `mod` (in Rust `mods`) | A folder with a manifest and a script that adds a panel, commands or notices to the app |
+| Design | `design` | How the whole window looks and which mods stand where. Data only. Not a `layout`: that is the tree of tabs and panes and belongs to `session` |
+| Permission | `permission` | Something a mod may do beyond drawing, agreed to by its owner. Not a `grant`: that is between people |
+| Gallery | `gallery` | The public list of mods and designs |
 
 ## Surfaces
 
