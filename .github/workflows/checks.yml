@@ -8,23 +8,23 @@
 #
 # The Mac here is one with an Intel processor. Those with an Apple processor are scarce at GitHub: a
 # job that gets none within a quarter of an hour is cancelled, and that happened to 17 of 43 jobs on
-# 2026-12-25. Both run the same macOS and nothing in the source asks for the processor, so a pull
-# request does not wait for one.
+# 2026-12-25. Both run the same macOS and nothing in the source asks for the processor, so nothing
+# here waits for one: apple-silicon.yml tests each release there afterwards.
 #
-# The run on main is the one that fills the caches. Those of a pull request would be seen by
-# nobody else and push the shared ones out.
+# On main, publish.yml runs this workflow for every push, and releases nothing unless it is green.
+# Those runs are the ones that fill the caches: what a pull request stored would be seen by nobody
+# else and push the shared ones out.
 name: checks
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
-# A newer push ends the older run of the same pull request. A run on main goes to its end.
+# A newer push ends the older run of the same pull request. Any other run goes to its end.
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -95,6 +95,10 @@ jobs:
       - name: The two parts of the tests (ci/part.py)
         if: ${{ !cancelled() }}
         run: python3 ci/test-part.py
+
+      - name: The list of a release (ci/manifest.py)
+        if: ${{ !cancelled() }}
+        run: python3 ci/test-manifest.py
 
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit
