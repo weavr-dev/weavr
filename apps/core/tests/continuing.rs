@@ -936,11 +936,19 @@ struct Drawn<'a> {
 impl<'a> Drawn<'a> {
     /// Shows `screens` one after the other; the last one stays.
     async fn new(place: &'a Place, screens: &[&str]) -> Drawn<'a> {
+        Drawn::with(place, "", screens).await
+    }
+
+    /// The same with an option of the fake tool.
+    async fn with(place: &'a Place, option: &str, screens: &[&str]) -> Drawn<'a> {
         let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
         let mut view = place.attach(&shell.id).await;
         let screens: Vec<String> = screens.iter().map(|s| format!("\"{s}\"")).collect();
         let screens = screens.join(" ");
-        let typed = format!("\"{}\" --with-record --fake-stages {screens}", place.tool);
+        let typed = format!(
+            "\"{}\" --with-record {option} --fake-stages {screens}",
+            place.tool
+        );
         sees(&mut view, "shop-api>").await;
         says(&mut view, &typed).await;
         Drawn {
@@ -1023,6 +1031,39 @@ async fn an_agent_behind_a_view_is_told_from_its_record() {
     agent.tells((None, None)).await;
     agent.is("idle");
     agent.tells((Some(Stage::Idle), Some(vec![]))).await;
+}
+
+/// `adapter-5` AC-9: Claude Code calls itself working while only its background work runs, and a
+/// view takes away the screen that would outweigh that.
+#[tokio::test(flavor = "multi_thread")]
+async fn behind_a_view_the_record_outweighs_what_the_tool_says_of_itself() {
+    let place = Place::new();
+    let mut agent = Drawn::with(&place, "--says working", &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    // Its record tells of no turn yet, so its word is all there is.
+    agent.tells((Some(Stage::Working), None)).await;
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    let build = Some(vec![Some("Wait for the build".to_owned())]);
+    agent.tells((Some(Stage::Idle), build)).await;
+}
+
+/// `adapter-8` AC-9: one place decides, so the command line says what the interface shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_of_agents_says_what_the_interface_does_behind_a_view() {
+    let place = Place::new();
+    let mut agent = Drawn::new(&place, &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    let build = Some(vec![Some("Wait for the build".to_owned())]);
+    agent.tells((Some(Stage::Idle), build)).await;
+    let list = json(&place.home, &["agents", "--json"]);
+    assert_eq!(list[0]["state"], "idle", "{list}");
+    let work = json!([{"kind": "shell", "name": "Wait for the build"}]);
+    assert_eq!(list[0]["background"], work, "{list}");
+    let table = ok(&place.home, &["agents"]);
+    assert!(table.contains("working in the background"), "{table}");
 }
 
 /// What the screen counted before the view was opened runs on, although no record knows it.

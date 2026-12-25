@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use weavr_types::{
-    AgentState, AnswerSource, ApprovalMode, Capability, Continues, Feature, Layout, Provider,
-    SessionState, Support,
+    AgentState, AnswerSource, ApprovalMode, Capability, Child, Continues, Feature, Layout,
+    Provider, SessionState, Support,
 };
 
 use crate::account::Account;
@@ -536,6 +536,10 @@ pub struct AgentView {
     #[serde(default)]
     pub ambiguous: bool,
     pub state: AgentState,
+    /// What it runs in the background, as in a [`StageView`]. `None` too where only one agent was
+    /// asked for, and from a service that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Vec<Child>>,
     /// Who asked for this runs inside the agent's session.
     #[serde(default)]
     pub current: bool,
@@ -1017,5 +1021,26 @@ mod tests {
         assert_eq!(serde_json::from_str::<Request>(text).unwrap(), expected);
         let text = r#"{"type": "LoginStart", "server": "s", "name": "n", "later": 1}"#;
         assert!(serde_json::from_str::<Request>(text).is_ok());
+    }
+
+    /// `adapter-8` AC-9: a list from an earlier service names no work, and says so.
+    #[test]
+    fn an_agent_from_an_earlier_service_has_no_word_about_its_background() {
+        let mut agent = serde_json::json!({
+            "session": {"id": "ses_1", "alias": "api", "workspace": "shop-api", "pid": 7,
+                "state": "running", "started_at_ms": 0, "exit_code": null},
+            "provider": "claude-code", "conversation": null, "ambiguous": false,
+            "state": "idle", "current": false,
+        });
+        let read = |agent: &serde_json::Value| -> AgentView {
+            serde_json::from_value(agent.clone()).unwrap()
+        };
+        assert_eq!(read(&agent).background, None);
+        assert!(serde_json::json!(read(&agent)).get("background").is_none());
+        agent["background"] = serde_json::json!([{"kind": "shell", "name": "npm run dev"}]);
+        assert_eq!(
+            serde_json::json!(read(&agent))["background"],
+            agent["background"]
+        );
     }
 }

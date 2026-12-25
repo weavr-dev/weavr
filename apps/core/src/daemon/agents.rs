@@ -61,23 +61,39 @@ impl DaemonHandler {
         reply.unwrap_or_else(|refused| refused)
     }
 
+    /// The list as surfaces show it: what each agent does and runs in the background, from the
+    /// same place as the interface has it (WR-ARC-02).
     fn agents(&self, caller: &Caller) -> Result<Vec<AgentView>, Response> {
-        let mut agents = own_agents::list(&self.registry, caller.pid()).map_err(|e| {
+        let mut agents = self.found(caller)?;
+        if let Ok(seen) = self.agents_seen() {
+            let stages = self.told_to(caller, self.staged(seen));
+            let of = |id: &str| stages.iter().find(|s| s.session_id == id);
+            own_agents::with_stages(&mut agents, |id| of(id).map(|s| s.stage));
+            for agent in &mut agents {
+                agent.background = of(&agent.session.id).and_then(|s| s.background.clone());
+            }
+        }
+        Ok(agents)
+    }
+
+    fn found(&self, caller: &Caller) -> Result<Vec<AgentView>, Response> {
+        own_agents::list(&self.registry, caller.pid()).map_err(|e| {
             tracing::warn!(error = %e, "the processes could not be read");
             refusal("processes_unreadable")
-        })?;
+        })
+    }
+
+    /// The agent a question is for. Its screen is enough here: a question does not wait until the
+    /// records of what runs in the background are read.
+    fn agent_in(&self, target: &str, caller: &Caller) -> Result<AgentView, Response> {
+        let id = self.target(target)?.id.to_string();
+        let mut agents = self.found(caller)?;
         if let Ok(seen) = self.agents_seen() {
             own_agents::with_stages(&mut agents, |id| {
                 let found = seen.iter().find(|s| s.session.id == id);
                 found.map(|s| s.stage)
             });
         }
-        Ok(agents)
-    }
-
-    fn agent_in(&self, target: &str, caller: &Caller) -> Result<AgentView, Response> {
-        let id = self.target(target)?.id.to_string();
-        let agents = self.agents(caller)?;
         let found = agents.into_iter().find(|a| a.session.id == id);
         found.ok_or_else(|| refusal("no_agent"))
     }
