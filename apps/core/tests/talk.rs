@@ -14,8 +14,10 @@ use std::time::Duration;
 use weavr_client::{Request, Response, StatePaths, TalkState, TalkView, connect};
 
 fn skipped(why: &str) {
+    use std::io::Write;
     let test = std::thread::current().name().unwrap_or("?").to_owned();
-    eprintln!("SKIPPED: {test}: {why}");
+    // Not eprintln: the test runner keeps that to itself when a test passes.
+    let _ = writeln!(std::io::stderr(), "SKIPPED: {test}: {why}");
 }
 
 struct Home(tempfile::TempDir);
