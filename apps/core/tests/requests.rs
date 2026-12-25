@@ -585,25 +585,6 @@ async fn a_session_says_what_it_was_started_with() {
     }
 }
 
-/// A connection that says and hears plain JSON, as a program built from other sources does.
-async fn plain_connection(home: &Path) -> (ipc::transport::ClientStream, serde_json::Value) {
-    let daemon = std::fs::read(home.join("daemon.json")).unwrap();
-    let daemon: ipc::DaemonFile = serde_json::from_slice(&daemon).unwrap();
-    let mut pipe = ipc::transport::connect_raw(&daemon.endpoint).await.unwrap();
-    let hello = serde_json::json!({"type": "Hello", "protocol": 1, "client_version": "0.1.0",
-        "cookie": daemon.cookie});
-    let welcome = said(&mut pipe, &hello).await;
-    (pipe, welcome)
-}
-
-async fn said(
-    pipe: &mut ipc::transport::ClientStream,
-    request: &serde_json::Value,
-) -> serde_json::Value {
-    ipc::send_control(pipe, request).await.unwrap();
-    ipc::read_control(pipe).await.unwrap()
-}
-
 #[tokio::test]
 async fn requests_of_the_released_build_are_still_understood() {
     let home = TestHome::new();

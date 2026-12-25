@@ -19,6 +19,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::InboxDiscard { .. }
         | Request::RemoteSet { on: true }
         | Request::RemotePair
+        | Request::ShowsSign
         | Request::LoginStart { .. }
         | Request::LoginWait { .. }
         | Request::Logout
