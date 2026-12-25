@@ -589,6 +589,8 @@ mod tests {
                 "Time left: 4:",
                 "Copy the code",
                 "nobody can connect without it",
+                // The sign is there only once somebody is connected.
+                "right-click the terminal",
             ] {
                 assert!(screen.contains(part), "{part}: {screen}");
             }
