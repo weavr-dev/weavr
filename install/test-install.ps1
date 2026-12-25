@@ -122,6 +122,10 @@ try {
     $out = Invoke-Installer @{ WEAVR_RELEASES_URL = "http://example.com/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_NO_MODIFY_PATH = "1" }
     Check "plain HTTP releases are refused" ($out -match "HTTPS") $out
 
+    # Turkish letters are written as escapes. One that was encoded twice begins with one of these three.
+    $twice = [regex]::Matches((Get-Content -Raw (Join-Path $PSScriptRoot "install.ps1")), "\\u00c[345]\\u00")
+    Check "the texts hold no broken letters" ($twice.Count -eq 0) "found $($twice.Count)"
+
     # An update that cannot finish: weavr.exe is held open, so it cannot be put aside.
     Set-Content -Path (Join-Path $installDir "weavr-core.old-1.exe") -Value "an earlier copy"
     $held = [IO.File]::Open($exePath, "Open", "Read", "Read")
