@@ -46,6 +46,8 @@ fn limits() -> (Duration, Duration) {
 pub trait LinkHooks: Send + Sync + 'static {
     fn envelope(&self, envelope: weavr_protocol::Envelope);
     fn linked(&self);
+    /// A new link stands, to a relay with these features.
+    fn welcomed(&self, features: &[String]);
     /// The relay no longer accepts this device; the link does not come back by itself.
     fn removed(&self);
 }
@@ -223,7 +225,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         "message_id": format!("msg_{:x}", now_ms()),
         "sent_at": weavr_types::iso8601_utc(now_ms()),
         "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
-            "features": [weavr_protocol::remote::FEATURE]}
+            "features": [weavr_protocol::remote::FEATURE, weavr_protocol::TALK]}
     });
     if ws.send(Message::text(hello.to_string())).await.is_err() {
         return Ended::Failed("the relay closed the link".into());
@@ -237,12 +239,15 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         None
     })
     .await;
-    match welcomed {
-        Ok(Some(e)) if e.kind == weavr_protocol::Kind::Welcome => {}
+    let features = match welcomed {
+        Ok(Some(e)) if e.kind == weavr_protocol::Kind::Welcome => {
+            let body = serde_json::from_value::<weavr_protocol::WelcomeBody>(e.body);
+            body.map(|body| body.features).unwrap_or_default()
+        }
         Ok(Some(e)) if is_removal(&e) => return Ended::Removed,
         Ok(Some(_)) => return Ended::Failed("the relay refused this version".into()),
         _ => return Ended::Failed("no welcome from the relay".into()),
-    }
+    };
     set(state, LinkState::Connected { since_ms: now_ms() });
     tracing::info!(server = %account.server, "linked to the relay");
     let (tx, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -252,6 +257,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
     let hooks = wiring.hooks.get().cloned();
     if let Some(h) = &hooks {
         h.linked();
+        h.welcomed(&features);
     }
     let (idle, tick) = limits();
     let mut ping = tokio::time::interval(tick);

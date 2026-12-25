@@ -20,6 +20,7 @@ use super::begun::Begun;
 use super::browsers::Browsers;
 use super::ended::{Again, Endings};
 use super::find::HISTORY_LINES;
+use super::finished::Helpers;
 use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
 use super::keys::KeyParser;
@@ -372,6 +373,8 @@ pub struct App {
     pub elsewhere: Vec<Elsewhere>,
     /// What was closed and can still be taken back.
     pub closings: super::closing::Closings,
+    /// What agents started and what came of it.
+    pub helpers: Helpers,
     /// To be done with the next turn of the loop.
     pub soon: Vec<Effect>,
     /// Weavr starts again when the interface is left.
@@ -515,6 +518,7 @@ impl App {
             team_shares: Vec::new(),
             elsewhere: Vec::new(),
             closings: Default::default(),
+            helpers: Helpers::default(),
             soon: Vec::new(),
             restarting: false,
             places: HashMap::new(),
@@ -645,6 +649,10 @@ impl App {
             workspace.place = Some(place);
         }
         self.workspaces.iter().map(|w| w.path.clone()).collect()
+    }
+
+    pub(super) fn holds_something(&self) -> bool {
+        self.drag.is_some()
     }
 
     /// What the mouse holds is not held any more.

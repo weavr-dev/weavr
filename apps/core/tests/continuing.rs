@@ -964,12 +964,16 @@ impl<'a> Drawn<'a> {
         files.next().unwrap().unwrap().path()
     }
 
+    fn record(&self) -> PathBuf {
+        let folder = self.only_file("projects");
+        let record = std::fs::read_dir(folder).unwrap().next();
+        record.unwrap().unwrap().path()
+    }
+
     fn writes(&self, lines: &[Value]) {
         use std::io::Write;
-        let folder = self.only_file("projects");
-        let record = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap();
         let mut file = std::fs::OpenOptions::new();
-        let mut file = file.append(true).open(record.path()).unwrap();
+        let mut file = file.append(true).open(self.record()).unwrap();
         for line in lines {
             writeln!(file, "{line}").unwrap();
         }
@@ -1064,6 +1068,47 @@ async fn the_list_of_agents_says_what_the_interface_does_behind_a_view() {
     assert_eq!(list[0]["background"], work, "{list}");
     let table = ok(&place.home, &["agents"]);
     assert!(table.contains("working in the background"), "{table}");
+}
+
+/// `adapter-11` AC-6: from the subagent's own record to its owner's surfaces, without the path.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_subagent_does_now_is_told_with_its_title() {
+    const AT: &str = "2026-12-25T10:00:00.000Z";
+    let place = Place::new();
+    let mut agent = Drawn::new(&place, &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    let used = |id: &str, tool: &str, input: Value| {
+        json!({"type": "assistant", "timestamp": AT, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": tool, "input": input}]}})
+    };
+    let task = json!({"description": "Check the cart", "prompt": "Read all of it"});
+    let began = json!({"type": "user", "timestamp": AT,
+        "toolUseResult": {"isAsync": true, "agentId": "a1"}, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "u1", "content": ""}]}});
+    agent.writes(&[used("u1", "Agent", task), began, turn_over()]);
+    let own = agent.record().with_extension("").join("subagents");
+    std::fs::create_dir_all(&own).unwrap();
+    let step = used("u2", "Read", json!({"file_path": "/shop/src/cart.rs"}));
+    std::fs::write(own.join("agent-a1.jsonl"), format!("{step}\n")).unwrap();
+    let mut told = Vec::new();
+    for _ in 0..75 {
+        let Response::Stages { stages } = place.call(Request::Stages).await else {
+            panic!("no stages")
+        };
+        assert!(!format!("{stages:?}").contains("shop/src"), "{stages:?}");
+        let found = stages.into_iter().find(|s| s.session_id == agent.id);
+        told = found.and_then(|s| s.background).unwrap_or_default();
+        if told.iter().any(|child| child.doing.is_some()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let told: Vec<_> = told.into_iter().map(|c| (c.name, c.doing)).collect();
+    let cart = (
+        Some("Check the cart".to_owned()),
+        Some("Read: cart.rs".to_owned()),
+    );
+    assert_eq!(told, [cart]);
 }
 
 /// What the screen counted before the view was opened runs on, although no record knows it.

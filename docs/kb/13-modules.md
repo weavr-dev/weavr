@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-25 (v1.6) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-25 (v1.7) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -113,18 +113,18 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-7`](../specs/2026-12-23-session-7.md) | `session` | Pasting several lines, and the first start in the computer's language | — | v1, implemented |
 | [`session-8`](../specs/2026-12-23-session-8.md) | `session` | Moving tabs and workspaces, and their order | — | v1, implemented |
 | [`session-9`](../specs/2026-12-24-session-9.md) | `session` | Pinned terminals, in the desktop app | — | v1, implemented |
-| [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v2, implemented |
+| [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v3, implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
 | [`adapter-4`](../specs/2026-12-23-adapter-4.md) | `adapter` | When an agent is free, and what a question waits for | — | v1, implemented |
-| [`adapter-5`](../specs/2026-12-23-adapter-5.md) | `adapter` | An agent that asks its owner has not finished | — | v4, implemented |
+| [`adapter-5`](../specs/2026-12-23-adapter-5.md) | `adapter` | An agent that asks its owner has not finished | — | v5, implemented |
 | [`adapter-6`](../specs/2026-12-23-adapter-6.md) | `adapter` | More tools, and tools that run as scripts | — | v1, implemented |
 | [`adapter-7`](../specs/2026-12-23-adapter-7.md) | `adapter` | One place for each tool | — | v1, implemented |
-| [`adapter-8`](../specs/2026-12-23-adapter-8.md) | `adapter` | Agents that start agents | — | v1, implemented |
-| [`adapter-9`](../specs/2026-12-24-adapter-9.md) | `adapter` | Programs that say themselves what they do | — | v1, implemented |
+| [`adapter-8`](../specs/2026-12-23-adapter-8.md) | `adapter` | Agents that start agents | — | v2, implemented |
+| [`adapter-9`](../specs/2026-12-24-adapter-9.md) | `adapter` | Programs that say themselves what they do | — | v2, implemented |
 | [`adapter-10`](../specs/2026-12-24-adapter-10.md) | `adapter` | Any tool can be started, from its template | — | v1, implemented |
-| [`adapter-11`](../specs/2026-12-24-adapter-11.md) | `adapter` | Looking into an agent's background work | — | v1, implemented |
+| [`adapter-11`](../specs/2026-12-24-adapter-11.md) | `adapter` | Looking into an agent's background work | — | v2, implemented |
 | [`adapter-12`](../specs/2026-12-24-adapter-12.md) | `adapter` | Offering the skill | — | v1, implemented |
 | [`adapter-13`](../specs/2026-12-24-adapter-13.md) | `adapter` | Agents and shells go on by themselves after a restart, in every workspace | — | v3, implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
@@ -138,6 +138,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-1`](../specs/2026-12-21-conversation-1.md) | `conversation` | Question and answer: request, inbox, draft, approval | B4 | v1, implemented |
 | [`conversation-2`](../specs/2026-12-22-conversation-2.md) | `conversation` | The question is asked on top of the screen | B4 | v1, implemented |
 | [`conversation-3`](../specs/2026-12-22-conversation-3.md) | `conversation` | The question goes to the open agent | B4 | v1, implemented |
+| [`conversation-4`](../specs/2026-12-25-conversation-4.md) | `conversation` | People of a team write to each other, and a word such as `/review` reaches an agent | B4 | ✅ v1 (2026-12-25, founder); details under delegated approval |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | approved v3 |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |

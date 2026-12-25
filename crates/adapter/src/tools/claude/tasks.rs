@@ -94,6 +94,8 @@ struct Record {
     cut: bool,
     /// Whether the last turn that it tells of is over; `None` before it told of the end of one.
     over: Option<bool>,
+    /// Its last step, in a few words.
+    doing: Option<String>,
 }
 
 impl Record {
@@ -252,6 +254,10 @@ impl ClaudeTasks {
     fn running(&self) -> Vec<Child> {
         let child = |task: &Task| Child {
             id: Some(task.id.clone()),
+            doing: match &task.kept {
+                Some(Kept::Conversation(record)) => record.doing.clone(),
+                _ => None,
+            },
             ..Child::new(task.kind, task.name.clone())
         };
         self.open.iter().map(child).collect()
@@ -359,6 +365,10 @@ impl ClaudeTasks {
                     // The second ones are those of a message to a subagent.
                     let name = input["description"].as_str().or(input["summary"].as_str());
                     let about = input["prompt"].as_str().or(input["message"].as_str());
+                    // What it did before it was taken up again is over.
+                    if time_of(line) >= &*record.since {
+                        record.doing = work::doing(call["name"].as_str().unwrap_or("?"), input);
+                    }
                     let call_of = Call {
                         tool: text(&call["name"]),
                         name: name.or(command).and_then(plain_name),
@@ -420,7 +430,12 @@ impl ClaudeTasks {
         let over = self.ends.iter().any(over);
         let known = self.ended.iter().position(|t| t.id == id);
         let task = match known.map(|i| self.ended.remove(i)) {
-            Some(task) => task,
+            Some(mut task) => {
+                if let Some(Kept::Conversation(record)) = &mut task.kept {
+                    record.doing = None;
+                }
+                task
+            }
             None => Task {
                 id: id.to_owned(),
                 kind,
@@ -570,6 +585,11 @@ mod tests {
 
         fn names(&mut self) -> Vec<String> {
             named(self.tasks.read(self.home.path(), 42, &[], utc))
+        }
+
+        fn doing(&mut self) -> Vec<Option<String>> {
+            let work = self.tasks.read(self.home.path(), 42, &[], utc);
+            work.into_iter().map(|child| child.doing).collect()
         }
 
         /// What it says of itself besides, in the same file.
@@ -1234,6 +1254,112 @@ mod tests {
             work.rows,
             ["I read it.", "▸ Read: src/a.rs", "  fn main() {}"]
         );
+    }
+
+    /// A step of a subagent, at `at`.
+    fn step_at(at: &str, tool: &str, input: Value) -> Value {
+        let mut line = call("u9", tool, input);
+        line["isSidechain"] = true.into();
+        line["timestamp"] = at.into();
+        line
+    }
+
+    /// `adapter-11` AC-6.
+    #[test]
+    fn a_subagent_says_what_it_does_now() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the cart"));
+        claude.writes("s-1", &shell("u2", "b1", "Build", NOW));
+        assert_eq!(claude.doing(), [None, None], "it did nothing yet");
+        let steps = [
+            (
+                "Bash",
+                json!({"command": "cd shop && npm test", "description": "Run the tests"}),
+                "Run the tests",
+            ),
+            (
+                "Read",
+                json!({"file_path": "C:\\code\\shop\\src\\cart.rs"}),
+                "Read: cart.rs",
+            ),
+            (
+                "Edit",
+                json!({"file_path": "/home/deniz/shop/total.rs"}),
+                "Edit: total.rs",
+            ),
+        ];
+        for (tool, input, told) in steps {
+            claude.subagent_writes("a1", &[step_at(NOW, tool, input)]);
+            assert_eq!(claude.doing(), [Some(told.to_owned()), None]);
+            // What came back and what it writes is no step; the last one stands until the next.
+            let mut wrote = says("assistant", "The cart adds up twice.");
+            wrote["isSidechain"] = true.into();
+            claude.subagent_writes("a1", &[result("u9", NOW, json!({})), wrote]);
+            assert_eq!(claude.doing(), [Some(told.to_owned()), None]);
+        }
+        // A copy of what was sent to the model is no step either.
+        let mut sent = step_at(NOW, "Read", json!({"file_path": "old.rs"}));
+        sent["type"] = "api-request-blob".into();
+        claude.subagent_writes("a1", &[sent]);
+        // Nor is what its starter does.
+        claude.writes("s-1", &[call("u3", "Read", json!({"file_path": "b.rs"}))]);
+        assert_eq!(claude.doing()[0].as_deref(), Some("Edit: total.rs"));
+        // It is told as well while the screen shows something else.
+        claude.writes("s-1", &[over()]);
+        let told = claude.tasks.recorded(claude.home.path(), 42, utc).unwrap();
+        assert_eq!(told.work[0].doing.as_deref(), Some("Edit: total.rs"));
+    }
+
+    /// `adapter-11` AC-6: what it did before it ended is not what it does now.
+    #[test]
+    fn a_subagent_that_is_taken_up_again_does_not_begin_with_its_old_step() {
+        let resumed = |id: &str, agent: &str, at: &str| {
+            let write = json!({"to": agent, "message": "go on", "summary": "Go on with it"});
+            let back = json!({"success": true, "resumedAgentId": agent});
+            [call(id, "SendMessage", write), result(id, at, back)]
+        };
+        let test = || json!({"command": "npm test", "description": "Run the tests"});
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the cart"));
+        claude.subagent_writes("a1", &[step_at(NOW, "Bash", test())]);
+        assert_eq!(claude.doing(), [Some("Run the tests".to_owned())]);
+        claude.writes("s-1", &[notice("a1", ENDED_WELL)]);
+        assert_eq!(claude.doing(), []);
+        let later = "2026-12-22T15:05:00.000Z";
+        claude.writes("s-1", &resumed("u2", "a1", later));
+        assert_eq!(claude.doing(), [None]);
+        claude.subagent_writes(
+            "a1",
+            &[step_at(later, "Read", json!({"file_path": "a.rs"}))],
+        );
+        assert_eq!(claude.doing(), [Some("Read: a.rs".to_owned())]);
+        // One that an earlier process began.
+        claude.subagent_writes("a9", &[step_at(NOW, "Bash", test())]);
+        claude.writes("s-1", &resumed("u3", "a9", later));
+        assert_eq!(claude.doing()[1], None);
+        claude.subagent_writes("a9", &[step_at(later, "Bash", test())]);
+        assert_eq!(claude.doing()[1].as_deref(), Some("Run the tests"));
+    }
+
+    /// `adapter-11` AC-8: a look costs what was added since the last one.
+    #[test]
+    fn only_what_a_subagents_record_grew_by_is_read() {
+        let mut claude = Claude::new();
+        let step = |name: &str| {
+            let input = json!({"command": "npm test", "description": name});
+            step_at(NOW, "Bash", input)
+        };
+        claude.writes("s-1", &agent("u1", "a1", "Check the cart"));
+        claude.subagent_writes("a1", &[step("Run the tests")]);
+        assert_eq!(claude.doing(), [Some("Run the tests".to_owned())]);
+        // What was read already is not looked at again, whatever stands there now.
+        let folder = claude.record("s-1").with_extension("").join("subagents");
+        let file = folder.join("agent-a1.jsonl");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("Run the tests", "Fix the tests")).unwrap();
+        assert_eq!(claude.doing(), [Some("Run the tests".to_owned())]);
+        claude.subagent_writes("a1", &[step("Read the docs")]);
+        assert_eq!(claude.doing(), [Some("Read the docs".to_owned())]);
     }
 
     /// `session-10` AC-9: what a subagent was asked is no command.
