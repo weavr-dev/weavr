@@ -1,0 +1,18 @@
+● Background command "Run the tests" completed (exit code 0)
+
+● The tests pass. I wait for the build now and tell you when it is done.
+
+✻ Worked for 41s · done 10:46 · 1 shell still running
+
+──────────────────────────────────────────────────────────────────────────────
+  Wait for the build
+  shell
+
+  Status:   running
+  Runtime:  7m 3s
+  Command:  until [ -f build/done ]; do sleep 30; done
+
+  Output
+  No output yet
+
+  ← to go back · x to stop · enter/space to close · esc to close
