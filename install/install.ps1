@@ -139,7 +139,7 @@ try {
     }
     # Where they will stay, and not in the temporary folder: rules often name folders.
     foreach ($name in $names) {
-        $installed = Test-Program (Join-Path $dir "$name.new-$stamp.exe") "Nothing was changed." "Hi\u00c3\u00a7bir \u00c5\u0178ey de\u00c4\u0178i\u00c5\u0178tirilmedi."
+        $installed = Test-Program (Join-Path $dir "$name.new-$stamp.exe") "Nothing was changed." "Hi\u00e7bir \u015fey de\u011fi\u015ftirilmedi."
     }
     foreach ($name in $names) {
         $place = Join-Path $dir "$name.exe"

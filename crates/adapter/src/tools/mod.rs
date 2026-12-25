@@ -132,6 +132,16 @@ pub trait Conversations: Sync {
     fn written(&self, home: &Path, folder: &Path, conversation: &str) -> Option<SystemTime>;
 }
 
+/// What a tool's own record says while its screen tells nothing (`adapter-5`, S-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub stage: Stage,
+    /// What runs, oldest first.
+    pub work: Vec<Child>,
+    /// Whether nothing else can run. Without that, no work is no sign that all of it ended.
+    pub all: bool,
+}
+
 /// The background work of one process, followed as its record grows.
 pub trait Tasks: Send {
     /// What runs now, oldest first; `shown` is what the screen says of it. `utc` writes
@@ -144,9 +154,21 @@ pub trait Tasks: Send {
         utc: fn(i64) -> String,
     ) -> Vec<Child>;
 
+    /// The stage and the work together, from one look. `None` where the record does not tell the
+    /// stage for certain, and for a tool whose record is not read for that.
+    fn recorded(&mut self, _home: &Path, _pid: u32, _utc: fn(i64) -> String) -> Option<Recorded> {
+        None
+    }
+
     /// What the work with this [`Child::id`] did so far (`adapter-11`), also when it has ended
     /// lately.
     fn look(&self, id: &str) -> Option<Work>;
+
+    /// The command that runs with this [`Child::id`], as far as whole words of it are kept.
+    /// `None` for a subagent, whose task is no command, and where the tool does not tell.
+    fn command(&self, _id: &str) -> Option<&str> {
+        None
+    }
 }
 
 pub(crate) fn of(provider: Provider) -> &'static dyn Tool {

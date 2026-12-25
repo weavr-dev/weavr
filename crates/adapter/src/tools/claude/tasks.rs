@@ -1,6 +1,8 @@
 //! The names of Claude Code's background work, from the files it keeps itself: which
 //! conversation a process has open (`sessions/<pid>.json`), and in that conversation's record
-//! what was started in the background and what has ended. Only read, never written.
+//! what was started in the background and what has ended. What a subagent starts stands only in
+//! the subagent's own record, and that it ended mostly in the conversation's. The conversation's
+//! also tells that a turn is over, for when the screen does not. Only read, never written.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,8 +12,8 @@ use serde_json::Value;
 
 use crate::record::{TAIL_BYTES, read_from};
 use crate::template::plain_name;
-use crate::tools::Tasks;
-use crate::{Child, Kind, Work, work};
+use crate::tools::{Recorded, Tasks};
+use crate::{Child, Kind, Stage, Work, work};
 
 /// What the Claude Code process `pid` says of itself, and the conversation it has open now: also
 /// after its owner cleared the one it began with.
@@ -64,15 +66,70 @@ pub fn claude_open_since(home: &Path, pid: u32, started_at_ms: i64) -> Option<Cl
 #[derive(Debug, Default)]
 pub struct ClaudeTasks {
     conversation: String,
-    record: Option<PathBuf>,
-    /// How far the record has been read.
-    at: u64,
-    /// Tool calls without a result yet.
-    calls: HashMap<String, Call>,
+    record: Option<Record>,
     /// What runs.
     open: Vec<Task>,
     /// What ended last.
     ended: Vec<Task>,
+    /// Ends of what is not known to run, and when they were told: the start may be read later,
+    /// from another record.
+    ends: Vec<(String, String)>,
+    /// Some of the subagents' records are left for the next look.
+    behind: bool,
+}
+
+/// The record of a conversation or of a subagent, followed as it grows.
+#[derive(Debug, Default)]
+struct Record {
+    file: PathBuf,
+    /// Where the records of its subagents are.
+    subagents: PathBuf,
+    /// How far it has been read; `None` before it was there.
+    at: Option<u64>,
+    /// Tool calls without a result yet.
+    calls: HashMap<String, Call>,
+    /// To the second: what it tells from before is not running any more.
+    since: String,
+    /// Its beginning was not read, and something may have started there after `since`.
+    cut: bool,
+    /// Whether the last turn that it tells of is over; `None` before it told of the end of one.
+    over: Option<bool>,
+}
+
+impl Record {
+    /// The whole lines it grew by. The last one may be half written; it is read when it is whole.
+    fn grown(&mut self) -> Option<Vec<u8>> {
+        let length = std::fs::metadata(&self.file).ok()?.len();
+        let at = self.at.unwrap_or_else(|| {
+            let at = length.saturating_sub(TAIL_BYTES);
+            self.cut = at > 0;
+            at
+        });
+        self.at = Some(at);
+        if length <= at {
+            return None;
+        }
+        let mut bytes = read_from(&self.file, at)?;
+        let whole = bytes.iter().rposition(|b| *b == b'\n')? + 1;
+        bytes.truncate(whole);
+        self.at = Some(at + whole as u64);
+        Some(bytes)
+    }
+
+    /// That of the subagent `id`, which it tells of.
+    fn of_subagent(&self, id: &str, since: &str) -> Option<Record> {
+        is_plain(id).then(|| Record {
+            file: self.subagents.join(format!("agent-{id}.jsonl")),
+            subagents: self.subagents.clone(),
+            since: to_the_second(since).to_owned(),
+            ..Record::default()
+        })
+    }
+}
+
+/// Of a time in ISO 8601.
+fn to_the_second(at: &str) -> &str {
+    at.get(..19).unwrap_or(at)
 }
 
 #[derive(Debug)]
@@ -90,12 +147,27 @@ struct Task {
     kind: Kind,
     name: Option<String>,
     about: Option<String>,
-    /// Where its output is, or the conversation of a subagent.
-    kept: Option<PathBuf>,
+    kept: Option<Kept>,
 }
 
-/// How many that ended can still be looked into.
+/// Where the rest of a task is.
+#[derive(Debug)]
+enum Kept {
+    Output(PathBuf),
+    /// The conversation of a subagent, which tells what it starts itself.
+    Conversation(Record),
+}
+
+/// How many subagents that ended are still followed and can be looked into, and how many
+/// commands.
 const ENDED: usize = 20;
+
+/// In the line that Claude Code writes when a turn is over.
+const END_OF_TURN: &[u8] = b"\"turn_duration\"";
+
+/// How many ends without a start are remembered. A long conversation has hundreds of them when it
+/// is first read, before the records of its subagents are.
+const ENDS: usize = 500;
 
 impl Tasks for ClaudeTasks {
     fn read(
@@ -106,11 +178,27 @@ impl Tasks for ClaudeTasks {
         utc: fn(i64) -> String,
     ) -> Vec<Child> {
         self.follow(home, pid, utc);
-        let child = |task: &Task| Child {
-            id: Some(task.id.clone()),
-            ..Child::new(task.kind, task.name.clone())
+        self.running()
+    }
+
+    fn recorded(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Option<Recorded> {
+        let busy = self.follow(home, pid, utc)?;
+        let record = self.record.as_ref()?;
+        let (over, cut) = (record.over?, record.cut);
+        let stage = match over {
+            // It may still call itself busy then, while subagents run.
+            true => Stage::Idle,
+            // Not every end is written down.
+            false if busy => Stage::Working,
+            false => return None,
         };
-        self.open.iter().map(child).collect()
+        let cut = cut || self.behind || self.subagents().any(|(_, record)| record.cut);
+        Some(Recorded {
+            stage,
+            work: self.running(),
+            // Busy after the end of a turn it may be about to begin another.
+            all: !(cut || over && busy),
+        })
     }
 
     fn look(&self, id: &str) -> Option<Work> {
@@ -118,9 +206,9 @@ impl Tasks for ClaudeTasks {
         let running = of(&self.open);
         let task = running.map(|i| &self.open[i]);
         let task = task.or_else(|| of(&self.ended).map(|i| &self.ended[i]))?;
-        let rows = task.kept.as_deref().map(|file| match task.kind {
-            Kind::Subagent => work::steps(file, step),
-            _ => work::output(file),
+        let rows = task.kept.as_ref().map(|kept| match kept {
+            Kept::Conversation(record) => work::steps(&record.file, step),
+            Kept::Output(file) => work::output(file),
         });
         Some(Work {
             kind: task.kind,
@@ -129,6 +217,12 @@ impl Tasks for ClaudeTasks {
             rows: rows.unwrap_or_default(),
             running: running.is_some(),
         })
+    }
+
+    fn command(&self, id: &str) -> Option<&str> {
+        let mut commands = self.open.iter().filter(|t| t.kind != Kind::Subagent);
+        let command = commands.find(|t| t.id == id)?.about.as_deref();
+        command.map(work::whole_words)
     }
 }
 
@@ -155,43 +249,106 @@ fn text_in(block: &Value) -> String {
 }
 
 impl ClaudeTasks {
-    fn follow(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Option<()> {
+    fn running(&self) -> Vec<Child> {
+        let child = |task: &Task| Child {
+            id: Some(task.id.clone()),
+            ..Child::new(task.kind, task.name.clone())
+        };
+        self.open.iter().map(child).collect()
+    }
+
+    /// Reads what is new; whether the process says of itself that it is busy.
+    fn follow(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Option<bool> {
         let claude = crate::claude_dir(home);
         let (session, conversation) = open_in(&claude, pid)?;
         // The work outlives a conversation its owner cleared; its end is told in the next one.
         if conversation != self.conversation {
             self.conversation.clone_from(&conversation);
             self.record = None;
-            self.calls.clear();
         }
         if self.record.is_none() {
-            let name = format!("{conversation}.jsonl");
-            let folders = std::fs::read_dir(claude.join("projects")).ok()?;
-            let mut files = folders.flatten().map(|f| f.path().join(&name));
-            let file = files.find(|f| f.is_file())?;
-            self.at = std::fs::metadata(&file)
-                .ok()?
-                .len()
-                .saturating_sub(TAIL_BYTES);
-            self.record = Some(file);
+            // What an earlier process of the conversation started ended with it.
+            let started = utc(session["startedAt"].as_i64()?);
+            self.record = record_of(&claude, &conversation, &started);
         }
-        let bytes = read_from(self.record.as_ref()?, self.at)?;
-        // The last line may be half written; it is read when it is whole.
-        let whole = bytes.iter().rposition(|b| *b == b'\n')? + 1;
-        self.at += whole as u64;
-        let started = utc(session["startedAt"].as_i64()?);
-        for line in bytes[..whole].split(|b| *b == b'\n') {
-            let has = |text: &[u8]| line.windows(text.len()).any(|w| w == text);
-            if (has(b"\"tool_use") || has(b"<task-notification>"))
-                && let Ok(line) = serde_json::from_slice::<Value>(line)
-            {
-                self.take(&line, &started);
-            }
+        if let Some(mut record) = self.record.take() {
+            self.read_on(&mut record);
+            self.record = Some(record);
         }
-        Some(())
+        self.follow_subagents();
+        Some(session["status"] == "busy")
     }
 
-    fn take(&mut self, line: &Value, started: &str) {
+    /// Also those that ended: what they started may outlive them. A record can be large; what
+    /// is too much for one look is read at the next.
+    fn follow_subagents(&mut self) {
+        let mut done: Vec<String> = Vec::new();
+        let mut read = 0;
+        self.behind = true;
+        while read < TAIL_BYTES {
+            // Found anew each time: one subagent may have started or ended another.
+            let next = self
+                .subagents()
+                .find(|(id, _)| !done.iter().any(|d| d == id));
+            let Some((id, record)) = next else {
+                self.behind = false;
+                return;
+            };
+            let id = id.to_owned();
+            let mut taken = std::mem::take(record);
+            read += self.read_on(&mut taken);
+            if let Some((_, record)) = self.subagents().find(|(known, _)| *known == id) {
+                *record = taken;
+            }
+            done.push(id);
+        }
+    }
+
+    /// The subagents and their records: those that run, then those that ended last.
+    fn subagents(&mut self) -> impl Iterator<Item = (&str, &mut Record)> {
+        let all = self.open.iter_mut().chain(self.ended.iter_mut().rev());
+        all.filter_map(|task| match &mut task.kept {
+            Some(Kept::Conversation(record)) => Some((&*task.id, record)),
+            _ => None,
+        })
+    }
+
+    /// Takes in what `record` grew by; how much that was.
+    fn read_on(&mut self, record: &mut Record) -> u64 {
+        let bytes = record.grown().unwrap_or_default();
+        let lines = || bytes.split(|b| *b == b'\n');
+        if record.cut {
+            let lines = lines().filter_map(|l| serde_json::from_slice::<Value>(l).ok());
+            let first = lines
+                .map(|l| time_of(&l).to_owned())
+                .find(|t| !t.is_empty());
+            record.cut = first.is_none_or(|at| at >= record.since);
+        }
+        for line in lines() {
+            let has = |text: &[u8]| line.windows(text.len()).any(|w| w == text);
+            // Only the first entry after the end of a turn says that another one began.
+            let begins = || {
+                record.over == Some(true)
+                    && (has(b"\"type\":\"user\"") || has(b"\"type\":\"assistant\""))
+            };
+            if (has(b"\"tool_use") || has(b"<task-notification>") || has(END_OF_TURN) || begins())
+                && let Ok(line) = serde_json::from_slice::<Value>(line)
+            {
+                self.take(record, &line);
+            }
+        }
+        bytes.len() as u64
+    }
+
+    fn take(&mut self, record: &mut Record, line: &Value) {
+        // Lines of a subagent tell nothing of the turn.
+        if line["isSidechain"] != true {
+            match line["type"].as_str() {
+                Some("system") if line["subtype"] == "turn_duration" => record.over = Some(true),
+                Some("user" | "assistant") => record.over = record.over.map(|_| false),
+                _ => {}
+            }
+        }
         let blocks = line["message"]["content"].as_array().into_iter().flatten();
         match line["type"].as_str() {
             Some("assistant") => {
@@ -207,14 +364,14 @@ impl ClaudeTasks {
                         name: name.or(command).and_then(plain_name),
                         about: command.or(about).and_then(work::about),
                     };
-                    self.calls.insert(text(&call["id"]), call_of);
+                    record.calls.insert(text(&call["id"]), call_of);
                 }
             }
             Some("user") => {
                 let ids = blocks.filter_map(|b| b["tool_use_id"].as_str());
-                let calls: Vec<_> = ids.filter_map(|id| self.calls.remove(id)).collect();
+                let calls: Vec<_> = ids.filter_map(|id| record.calls.remove(id)).collect();
                 if let Some(call) = calls.into_iter().next() {
-                    self.returned(call, line, started);
+                    self.returned(record, call, line);
                 }
             }
             // The same notice is written once more when it is taken from the queue, and by then the
@@ -227,7 +384,7 @@ impl ClaudeTasks {
                     && let Some((_, rest)) = notice.split_once("<task-id>")
                     && let Some((id, _)) = rest.split_once("</task-id>")
                 {
-                    self.end(id);
+                    self.end(id, time_of(line), &record.since);
                 }
             }
             _ => {}
@@ -236,55 +393,103 @@ impl ClaudeTasks {
 
     /// A tool call came back: either what it started runs on, or it stopped something, or a
     /// subagent that had ended goes on because it was written to.
-    fn returned(&mut self, call: Call, line: &Value, started: &str) {
+    fn returned(&mut self, record: &Record, call: Call, line: &Value) {
         let result = &line["toolUseResult"];
+        let at = time_of(line);
         let (kind, id) = match &*call.tool {
-            "TaskStop" => return self.end(result["task_id"].as_str().unwrap_or_default()),
+            "TaskStop" => {
+                let id = result["task_id"].as_str().unwrap_or_default();
+                return self.end(id, at, &record.since);
+            }
             "Monitor" => (Kind::Monitor, &result["taskId"]),
             "SendMessage" => (Kind::Subagent, &result["resumedAgentId"]),
             _ if result["isAsync"] == true => (Kind::Subagent, &result["agentId"]),
             _ => (Kind::Shell, &result["backgroundTaskId"]),
         };
-        // To the second: what an earlier process of the conversation started ended with it.
-        let since = started.get(..19).unwrap_or(started);
-        let now = line["timestamp"].as_str().is_some_and(|at| at >= since);
-        if let Some(id) = id.as_str().filter(|_| now) {
-            if self.open.iter().any(|t| t.id == id) {
-                return;
-            }
-            if let Some(at) = self.ended.iter().position(|t| t.id == id) {
-                self.open.push(self.ended.remove(at));
-                return;
-            }
-            let kept = match kind {
-                Kind::Subagent => self.conversation_of(id),
-                _ => output_of(id, &result["backgroundOutputPath"]),
-            };
-            self.open.push(Task {
+        let Some(id) = id.as_str().filter(|_| at >= &*record.since) else {
+            return;
+        };
+        if self.open.iter().any(|t| t.id == id) {
+            return;
+        }
+        // A command runs once, and its start may be written after its end. A subagent may have
+        // been taken up again since.
+        let over = |(ended, when): &(String, String)| {
+            ended == id && (kind != Kind::Subagent || when.as_str() > at)
+        };
+        let over = self.ends.iter().any(over);
+        let known = self.ended.iter().position(|t| t.id == id);
+        let task = match known.map(|i| self.ended.remove(i)) {
+            Some(task) => task,
+            None => Task {
                 id: id.to_owned(),
                 kind,
                 name: call.name,
                 about: call.about,
-                kept,
-            });
+                kept: match kind {
+                    Kind::Subagent => {
+                        // One that is only taken up here may have begun things long ago that
+                        // nobody saw end.
+                        let begun = result["isAsync"] == true;
+                        let since = if begun { &record.since } else { at };
+                        let record = record.of_subagent(id, since);
+                        record.map(Kept::Conversation)
+                    }
+                    _ => output_of(id, &result["backgroundOutputPath"]).map(Kept::Output),
+                },
+            },
+        };
+        match over {
+            true => self.keep(task),
+            false => self.open.push(task),
         }
     }
 
-    fn end(&mut self, id: &str) {
-        if let Some(at) = self.open.iter().position(|t| t.id == id) {
-            let task = self.open.remove(at);
-            if self.ended.len() == ENDED {
-                self.ended.remove(0);
+    /// `at` that time the work `id` ended; what ended before `since` is of no interest.
+    fn end(&mut self, id: &str, at: &str, since: &str) {
+        if let Some(i) = self.open.iter().position(|t| t.id == id) {
+            let task = self.open.remove(i);
+            self.keep(task);
+        } else if !id.is_empty() && at >= since {
+            self.ends.retain(|(known, _)| known != id);
+            if self.ends.len() == ENDS {
+                self.ends.remove(0);
             }
-            self.ended.push(task);
+            self.ends.push((id.to_owned(), at.to_owned()));
         }
     }
 
-    /// Subagents have theirs in a folder beside the record they were started in.
-    fn conversation_of(&self, id: &str) -> Option<PathBuf> {
-        let folder = self.record.as_ref()?.with_extension("").join("subagents");
-        is_plain(id).then(|| folder.join(format!("agent-{id}.jsonl")))
+    /// Of what ended, the last ones: commands and subagents each for themselves, since a subagent
+    /// may go on again and there are many more commands.
+    fn keep(&mut self, task: Task) {
+        let subagent = task.kind == Kind::Subagent;
+        let alike = |t: &Task| (t.kind == Kind::Subagent) == subagent;
+        if self.ended.iter().filter(|t| alike(t)).count() == ENDED
+            && let Some(oldest) = self.ended.iter().position(alike)
+        {
+            self.ended.remove(oldest);
+        }
+        self.ended.push(task);
     }
+}
+
+/// The record of `conversation`, wherever its project is.
+fn record_of(claude: &Path, conversation: &str, started: &str) -> Option<Record> {
+    let name = format!("{conversation}.jsonl");
+    let folders = std::fs::read_dir(claude.join("projects")).ok()?;
+    let mut files = folders.flatten().map(|f| f.path().join(&name));
+    let file = files.find(|f| f.is_file())?;
+    Some(Record {
+        // Subagents have theirs in a folder beside it.
+        subagents: file.with_extension("").join("subagents"),
+        since: to_the_second(started).to_owned(),
+        file,
+        ..Record::default()
+    })
+}
+
+fn time_of(line: &Value) -> &str {
+    line["timestamp"].as_str().unwrap_or_default()
 }
 
 /// The file the record names for the output of the task `id`, and no other kind of file.
@@ -351,16 +556,66 @@ mod tests {
             }
         }
 
-        fn names(&mut self) -> Vec<String> {
-            let utc = |ms| {
-                assert_eq!(ms, STARTED);
-                "2026-12-22T15:00:00Z".to_owned()
-            };
-            let open = self.tasks.read(self.home.path(), 42, &[], utc);
-            open.into_iter()
-                .map(|c| format!("{:?} {}", c.kind, c.name.unwrap()))
-                .collect()
+        /// The same for the record of the subagent `id`.
+        fn subagent_writes(&self, id: &str, lines: &[Value]) {
+            let folder = self.record("s-1").with_extension("").join("subagents");
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut options = std::fs::OpenOptions::new();
+            let file = options.create(true).append(true);
+            let mut file = file.open(folder.join(format!("agent-{id}.jsonl"))).unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
         }
+
+        fn names(&mut self) -> Vec<String> {
+            named(self.tasks.read(self.home.path(), 42, &[], utc))
+        }
+
+        /// What it says of itself besides, in the same file.
+        fn is(&self, status: &str) {
+            let file = self.home.path().join(".claude/sessions/42.json");
+            let mut session: Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            session["status"] = status.into();
+            std::fs::write(file, session.to_string()).unwrap();
+        }
+
+        /// The stage, the work, and whether that is all.
+        fn recorded(&mut self) -> Option<(Stage, Vec<String>, bool)> {
+            let told = self.tasks.recorded(self.home.path(), 42, utc)?;
+            Some((told.stage, named(told.work), told.all))
+        }
+    }
+
+    fn utc(ms: i64) -> String {
+        assert_eq!(ms, STARTED);
+        "2026-12-22T15:00:00Z".to_owned()
+    }
+
+    fn named(work: Vec<Child>) -> Vec<String> {
+        work.into_iter()
+            .map(|c| format!("{:?} {}", c.kind, c.name.unwrap()))
+            .collect()
+    }
+
+    /// What Claude Code writes when a turn is over.
+    fn over() -> Value {
+        json!({"type": "system", "subtype": "turn_duration", "durationMs": 41000,
+            "isSidechain": false, "isMeta": false, "timestamp": NOW})
+    }
+
+    /// A line of the conversation, by `user` or `assistant`.
+    fn says(who: &str, text: &str) -> Value {
+        json!({"type": who, "isSidechain": false, "timestamp": NOW,
+            "message": {"content": [{"type": "text", "text": text}]}})
+    }
+
+    /// More than is read at one look, written at `at`.
+    fn too_much(at: &str) -> Vec<Value> {
+        let mut line = says("assistant", &"x".repeat(1 << 20));
+        line["timestamp"] = at.into();
+        vec![line; (TAIL_BYTES >> 20) as usize + 1]
     }
 
     fn call(id: &str, tool: &str, input: Value) -> Value {
@@ -384,8 +639,389 @@ mod tests {
     }
 
     fn notice(task: &str, rest: &str) -> Value {
-        json!({"type": "queue-operation", "operation": "enqueue", "content": format!(
+        json!({"type": "queue-operation", "operation": "enqueue", "timestamp": NOW,
+            "content": format!(
             "<task-notification>\n<task-id>{task}</task-id>\n{rest}\n</task-notification>")})
+    }
+
+    fn agent(id: &str, agent: &str, name: &str) -> [Value; 2] {
+        let input = json!({"description": name, "prompt": "…"});
+        let began = json!({"isAsync": true, "status": "async_launched", "agentId": agent});
+        [call(id, "Agent", input), result(id, NOW, began)]
+    }
+
+    fn stop(id: &str, task: &str) -> [Value; 2] {
+        let stopped = json!({"message": "Successfully stopped", "task_id": task});
+        [
+            call(id, "TaskStop", json!({"task_id": task})),
+            result(id, NOW, stopped),
+        ]
+    }
+
+    const ENDED_WELL: &str = "<status>completed</status>";
+
+    const WAITS: &str = "Shell Wait for the build";
+
+    /// `adapter-5` AC-7: the turn is over, and only what it began still runs.
+    #[test]
+    fn a_turn_that_ended_is_idle_together_with_the_work_that_still_runs() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &[says("user", "Build it")]);
+        claude.writes("s-1", &shell("u1", "b1", "Wait for the build", NOW));
+        claude.writes("s-1", &[says("assistant", "I wait."), over()]);
+        let waits = || vec![WAITS.to_owned()];
+        assert_eq!(claude.recorded(), Some((Stage::Idle, waits(), true)));
+        claude.is("idle");
+        assert_eq!(claude.recorded(), Some((Stage::Idle, waits(), true)));
+        // It may say so of a turn that is over; its work still runs.
+        claude.is("busy");
+        assert_eq!(claude.recorded(), Some((Stage::Idle, waits(), false)));
+        claude.writes("s-1", &[notice("b1", ENDED_WELL)]);
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], false)));
+        claude.is("idle");
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], true)));
+    }
+
+    #[test]
+    fn what_comes_after_the_end_of_a_turn_is_work_while_the_tool_is_busy() {
+        let mut claude = Claude::new();
+        claude.is("busy");
+        claude.writes("s-1", &[says("user", "Build it")]);
+        // Not every end is written down, so without one nothing is known.
+        assert_eq!(claude.recorded(), None);
+        claude.writes("s-1", &shell("u1", "b1", "Wait for the build", NOW));
+        claude.writes("s-1", &[over()]);
+        assert_eq!(claude.recorded().unwrap().0, Stage::Idle);
+        let mut meta = says("user", "Go on");
+        meta["isMeta"] = true.into();
+        for first in [meta, says("user", "And now?"), says("assistant", "Now")] {
+            claude.is("busy");
+            claude.writes("s-1", &[first]);
+            let works = Some((Stage::Working, vec![WAITS.to_owned()], true));
+            assert_eq!(claude.recorded(), works);
+            assert_eq!(claude.recorded(), works, "also when nothing new came");
+            // It was interrupted, or its owner only typed a command of the tool.
+            claude.is("idle");
+            assert_eq!(claude.recorded(), None);
+            claude.is("waiting");
+            assert_eq!(claude.recorded(), None);
+            claude.opens("s-1");
+            assert_eq!(claude.recorded(), None, "it does not say what it does");
+            claude.writes("s-1", &[over()]);
+            assert_eq!(claude.recorded().unwrap().0, Stage::Idle);
+        }
+    }
+
+    #[test]
+    fn only_the_conversation_itself_tells_of_its_turn() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.writes("s-1", &[over()]);
+        claude.is("busy");
+        let still = vec!["Subagent Check the first part".to_owned()];
+        let idle = Some((Stage::Idle, still.clone(), false));
+        assert_eq!(claude.recorded(), idle);
+        let mut aside = says("assistant", "I read it.");
+        aside["isSidechain"] = true.into();
+        claude.writes("s-1", std::slice::from_ref(&aside));
+        // What is no entry of the conversation, whatever it quotes.
+        let other = json!({"type": "file-history-snapshot", "text": "\"type\":\"user\""});
+        claude.writes("s-1", &[other]);
+        claude.subagent_writes("a1", &[aside, says("user", "And now?")]);
+        assert_eq!(claude.recorded(), idle);
+        // Nor does the end of a turn there, or one that is only quoted.
+        claude.writes("s-1", &[says("user", "What is turn_duration?")]);
+        claude.subagent_writes("a1", &[over()]);
+        claude.writes("s-1", &[says("assistant", "\"subtype\":\"turn_duration\"")]);
+        assert_eq!(claude.recorded(), Some((Stage::Working, still, true)));
+    }
+
+    /// "No work" would be told as "finished", with the bell.
+    #[test]
+    fn a_record_that_is_not_read_from_its_beginning_does_not_say_that_nothing_runs() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &shell("u1", "b1", "Wait for the build", NOW));
+        claude.writes("s-1", &too_much(NOW));
+        claude.writes("s-1", &[over()]);
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], false)));
+        // What was cut off is from before the process, and ended with the one before it.
+        let mut claude = Claude::new();
+        claude.writes("s-1", &too_much("2026-12-22T14:00:00.000Z"));
+        claude.writes("s-1", &[over()]);
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], true)));
+        // It grew by more than that while it was followed.
+        claude.writes("s-1", &too_much(NOW));
+        claude.writes("s-1", &[over()]);
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], true)));
+    }
+
+    #[test]
+    fn the_records_of_subagents_have_to_be_read_as_well() {
+        let mut claude = Claude::new();
+        let ends = |id: &str| notice(id, ENDED_WELL);
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.writes("s-1", &[ends("a1"), over()]);
+        claude.subagent_writes("a1", &too_much(NOW));
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], false)));
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], false)));
+        // Of these two one is left for the next look.
+        let mut claude = Claude::new();
+        for (call, id) in [("u1", "a1"), ("u2", "a2")] {
+            claude.writes("s-1", &agent(call, id, "Check one part"));
+            claude.writes("s-1", &[ends(id)]);
+            claude.subagent_writes(id, &[says("assistant", "I look.")]);
+        }
+        claude.writes("s-1", &[over()]);
+        assert_eq!(claude.recorded(), Some((Stage::Idle, vec![], true)));
+        for id in ["a1", "a2"] {
+            claude.subagent_writes(id, &too_much(NOW));
+        }
+        claude.subagent_writes("a1", &shell("u3", "b3", "Wait for the build", NOW));
+        let told = claude.recorded().unwrap();
+        assert!(!told.2, "one of them is not read yet: {told:?}");
+        while !claude.recorded().unwrap().2 {}
+        let all = Some((Stage::Idle, vec![WAITS.to_owned()], true));
+        assert_eq!(claude.recorded(), all);
+    }
+
+    #[test]
+    fn the_turn_of_another_conversation_is_not_this_ones() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &[over()]);
+        assert_eq!(claude.recorded().unwrap().0, Stage::Idle);
+        claude.opens("s-2");
+        assert_eq!(claude.recorded(), None, "it has no record yet");
+        claude.writes("s-2", &[says("user", "Another thing")]);
+        claude.is("busy");
+        assert_eq!(claude.recorded(), None);
+        claude.opens("s-1");
+        assert_eq!(claude.recorded().unwrap().0, Stage::Idle);
+        std::fs::remove_file(claude.home.path().join(".claude/sessions/42.json")).unwrap();
+        assert_eq!(
+            claude.recorded(),
+            None,
+            "it says nothing of itself any more"
+        );
+    }
+
+    /// `adapter-5` AC-5: only the record of the subagent tells that its command began, and only
+    /// that of the conversation that it ended.
+    #[test]
+    fn what_a_subagent_started_is_listed_until_it_ends() {
+        let mut claude = Claude::new();
+        let output = claude.home.path().join("b9.output");
+        std::fs::write(&output, "waiting\n").unwrap();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        let input = json!({"command": "sleep 90", "description": "Wait for the build"});
+        let began = json!({"backgroundTaskId": "b9", "backgroundOutputPath": &output});
+        // The conversation itself says nothing meanwhile.
+        claude.subagent_writes("a1", &[call("u9", "Bash", input), result("u9", NOW, began)]);
+        let both = ["Subagent Check the first part", "Shell Wait for the build"];
+        assert_eq!(claude.names(), both);
+        assert_eq!(claude.names(), both, "nothing is there twice");
+        let work = claude.tasks.look("b9").unwrap();
+        assert_eq!(work.about.as_deref(), Some("sleep 90"));
+        assert_eq!(
+            (work.rows, work.running),
+            (vec!["waiting".to_owned()], true)
+        );
+        claude.writes("s-1", &[notice("b9", ENDED_WELL)]);
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        assert_eq!(claude.names().len(), 1, "it does not come back");
+        assert!(!claude.tasks.look("b9").unwrap().running);
+        // One it stopped itself: the conversation is not told.
+        claude.subagent_writes("a1", &shell("u10", "b10", "Watch the log", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.subagent_writes("a1", &stop("u11", "b10"));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+    }
+
+    /// The two stand in different files, and what a command gave back may be written late.
+    #[test]
+    fn an_end_that_is_read_before_its_start_counts() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.writes("s-1", &[notice("b9", ENDED_WELL)]);
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        claude.writes("s-1", &[notice("b10", ENDED_WELL)]);
+        assert_eq!(claude.names().len(), 1);
+        let later = "2026-12-22T15:03:12.910Z";
+        claude.subagent_writes("a1", &shell("u10", "b10", "Watch the log", later));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        // Also within one record.
+        let [asked, began] = shell("u2", "b2", "List the files", later);
+        claude.writes("s-1", &[asked, notice("b2", ENDED_WELL), began]);
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        // A long conversation tells of many before the records of its subagents are read.
+        claude.writes("s-1", &[notice("b11", ENDED_WELL)]);
+        let others: Vec<Value> = (1..ENDS)
+            .map(|n| notice(&format!("x{n}"), ENDED_WELL))
+            .collect();
+        claude.writes("s-1", &others);
+        claude.subagent_writes("a1", &shell("u11", "b11", "Run the tests", NOW));
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        assert_eq!(claude.tasks.ends.len(), ENDS);
+    }
+
+    #[test]
+    fn a_command_outlives_the_subagent_that_started_it() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.writes("s-1", &[notice("a1", ENDED_WELL)]);
+        assert_eq!(claude.names(), ["Shell Wait for the build"]);
+        // One that had ended before its record was looked into.
+        claude.writes("s-1", &agent("u2", "a2", "Check the second part"));
+        claude.writes("s-1", &[notice("a2", ENDED_WELL)]);
+        claude.subagent_writes("a2", &shell("u10", "b10", "Watch the log", NOW));
+        assert_eq!(
+            claude.names(),
+            ["Shell Wait for the build", "Shell Watch the log"]
+        );
+        claude.writes(
+            "s-1",
+            &[notice("b9", ENDED_WELL), notice("b10", ENDED_WELL)],
+        );
+        assert!(claude.names().is_empty());
+        // Taken up again, a subagent does not begin again what it had begun.
+        let write = json!({"to": "a1", "message": "go on"});
+        let resumed = json!({"success": true, "resumedAgentId": "a1"});
+        claude.writes(
+            "s-1",
+            &[call("u3", "SendMessage", write), result("u3", NOW, resumed)],
+        );
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+        claude.subagent_writes("a1", &shell("u11", "b11", "Run the tests", NOW));
+        assert_eq!(
+            claude.names(),
+            ["Subagent Check the first part", "Shell Run the tests"]
+        );
+    }
+
+    /// Their records stand side by side.
+    #[test]
+    fn a_subagent_of_a_subagent_is_followed_too() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.subagent_writes("a1", &agent("u2", "a2", "Read the tests"));
+        claude.subagent_writes("a2", &shell("u3", "b3", "Wait for the build", NOW));
+        let all = [
+            "Subagent Check the first part",
+            "Subagent Read the tests",
+            "Shell Wait for the build",
+        ];
+        assert_eq!(claude.names(), all);
+        assert!(claude.tasks.look("a2").is_some_and(|w| w.running));
+        claude.writes("s-1", &[notice("a2", ENDED_WELL)]);
+        assert_eq!(claude.names(), [all[0], all[2]]);
+        // Taken up again and ended once more between two looks: the times tell.
+        let at = |line: Value, at: &str| {
+            let mut line = line;
+            line["timestamp"] = at.into();
+            line
+        };
+        let resumed = json!({"success": true, "resumedAgentId": "a2"});
+        let write = call("u4", "SendMessage", json!({"to": "a2", "message": "go on"}));
+        let again = result("u4", "2026-12-22T15:05:00.000Z", resumed);
+        claude.subagent_writes("a1", &[write, again]);
+        let end = notice("a2", ENDED_WELL);
+        claude.writes("s-1", &[at(end, "2026-12-22T15:06:00.000Z")]);
+        assert_eq!(claude.names(), [all[0], all[2]]);
+    }
+
+    #[test]
+    fn subagents_are_followed_after_the_owner_cleared_the_conversation() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        assert_eq!(claude.names().len(), 1);
+        claude.opens("s-2");
+        // The new conversation has no record yet.
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.writes("s-2", &[notice("b9", ENDED_WELL)]);
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
+    }
+
+    /// The record of one that was taken up again still tells of the earlier process.
+    #[test]
+    fn what_a_subagent_started_in_an_earlier_process_is_not_running() {
+        let mut claude = Claude::new();
+        let before = "2026-12-22T14:40:00.000Z";
+        claude.subagent_writes("a9", &shell("u1", "b1", "Old build", before));
+        let write = json!({"to": "a9", "message": "go on", "summary": "Go on with it"});
+        let resumed = json!({"success": true, "resumedAgentId": "a9"});
+        claude.writes(
+            "s-1",
+            &[call("u2", "SendMessage", write), result("u2", NOW, resumed)],
+        );
+        claude.subagent_writes("a9", &shell("u3", "b3", "New build", NOW));
+        assert_eq!(
+            claude.names(),
+            ["Subagent Go on with it", "Shell New build"]
+        );
+    }
+
+    /// It is followed from then on, not from the beginning of its record.
+    #[test]
+    fn a_subagent_that_was_forgotten_does_not_bring_back_what_it_started() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        claude.subagent_writes("a1", &shell("u9", "b9", "Wait for the build", NOW));
+        assert_eq!(claude.names().len(), 2);
+        claude.writes("s-1", &[notice("b9", ENDED_WELL), notice("a1", ENDED_WELL)]);
+        for n in 0..ENDED {
+            let id = format!("n{n}");
+            claude.writes("s-1", &agent(&format!("c{n}"), &id, "Read"));
+            claude.writes("s-1", &[notice(&id, ENDED_WELL)]);
+        }
+        assert!(claude.names().is_empty());
+        assert!(claude.tasks.look("a1").is_none());
+        let write = json!({"to": "a1", "message": "go on", "summary": "Go on with it"});
+        let resumed = json!({"success": true, "resumedAgentId": "a1"});
+        let later = "2026-12-22T15:20:00.000Z";
+        claude.writes(
+            "s-1",
+            &[
+                call("u2", "SendMessage", write),
+                result("u2", later, resumed),
+            ],
+        );
+        assert_eq!(claude.names(), ["Subagent Go on with it"]);
+    }
+
+    /// `adapter-5` S-7: it goes on under its old name.
+    #[test]
+    fn many_commands_do_not_push_out_a_subagent_that_ended() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &agent("u1", "a1", "Check the first part"));
+        for n in 0..=ENDED {
+            let task = format!("b{n}");
+            claude.subagent_writes("a1", &shell(&format!("c{n}"), &task, "Build", NOW));
+            claude.writes("s-1", &[notice(&task, ENDED_WELL)]);
+        }
+        claude.writes("s-1", &[notice("a1", ENDED_WELL)]);
+        assert!(claude.names().is_empty());
+        for n in 0..=ENDED {
+            let task = format!("d{n}");
+            claude.writes("s-1", &shell(&format!("e{n}"), &task, "Test", NOW));
+            claude.writes("s-1", &[notice(&task, ENDED_WELL)]);
+        }
+        assert!(claude.names().is_empty());
+        assert!(
+            claude.tasks.look("d0").is_none(),
+            "only the last ones are kept"
+        );
+        assert!(claude.tasks.look(&format!("d{ENDED}")).is_some());
+        let write = json!({"to": "a1", "message": "go on"});
+        let resumed = json!({"success": true, "resumedAgentId": "a1"});
+        claude.writes(
+            "s-1",
+            &[call("u2", "SendMessage", write), result("u2", NOW, resumed)],
+        );
+        assert_eq!(claude.names(), ["Subagent Check the first part"]);
     }
 
     /// A subagent that was stopped or had ended goes on when it is written to.
@@ -598,6 +1234,32 @@ mod tests {
             work.rows,
             ["I read it.", "▸ Read: src/a.rs", "  fn main() {}"]
         );
+    }
+
+    /// `session-10` AC-9: what a subagent was asked is no command.
+    #[test]
+    fn the_command_of_what_runs_is_known_in_whole_words() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &shell("u1", "b1", "Build", NOW));
+        claude.writes("s-1", &agent("u2", "a1", "Check the first part"));
+        let long = format!("await {}review-10", "x ".repeat(1993));
+        let watch = json!({"command": long, "description": "Log"});
+        claude.writes(
+            "s-1",
+            &[
+                call("u3", "Monitor", watch),
+                result("u3", NOW, json!({"taskId": "m1"})),
+            ],
+        );
+        assert_eq!(claude.names().len(), 3);
+        assert_eq!(claude.tasks.command("b1"), Some("sleep 9"));
+        assert_eq!(claude.tasks.command("a1"), None);
+        let kept = claude.tasks.look("m1").unwrap().about.unwrap();
+        assert!(kept.ends_with(" review-1"), "cut in the middle of a word");
+        assert!(claude.tasks.command("m1").unwrap().ends_with(" x"));
+        claude.writes("s-1", &[notice("b1", ENDED_WELL)]);
+        claude.names();
+        assert_eq!(claude.tasks.command("b1"), None, "it ended");
     }
 
     /// Those of a conversation that was closed and opened again ended with the old process.
