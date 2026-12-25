@@ -38,9 +38,15 @@ impl TestHome {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_weavr"));
+        let mut cmd = self.program(env!("CARGO_BIN_EXE_weavr"));
+        cmd.args(args);
+        cmd
+    }
+
+    /// Any program, with `weavr` in this home for whatever it starts.
+    pub fn program(&self, program: &str) -> Command {
+        let mut cmd = Command::new(program);
         cmd.creation_flags(CREATE_NO_WINDOW)
-            .args(args)
             .env("WEAVR_HOME", self.path())
             .env("WEAVR_LANG", "en")
             // The service keeps the credential, whichever command starts it: never in the real

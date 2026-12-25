@@ -27,7 +27,30 @@ fn ac2_commands_work_without_account() {
 #[test]
 fn autostart_through_a_pipe_does_not_keep_the_pipe_open() {
     let home = TestHome::new();
-    let mut child = home.command(&["sessions"]).spawn().unwrap();
+    let text = output_until_its_end(&home, home.command(&["sessions"]));
+    assert!(text.contains("No sessions."));
+}
+
+#[test]
+fn autostart_in_a_script_does_not_keep_the_scripts_output_open() {
+    let home = TestHome::new();
+    // The script takes what `weavr` prints. Its own output, which somebody else reads, is then a
+    // handle `weavr` got without being told of it.
+    let mut script = home.program("powershell.exe");
+    script.args([
+        "-NoProfile",
+        "-Command",
+        "$out = & $env:WEAVR_TESTED sessions; \"it said: $out\"",
+    ]);
+    script.env("WEAVR_TESTED", env!("CARGO_BIN_EXE_weavr"));
+    let text = output_until_its_end(&home, script);
+    assert!(text.contains("it said: No sessions."), "{text}");
+}
+
+/// What `command` prints, read until nobody holds the other end any more, while the service that
+/// it started keeps running.
+fn output_until_its_end(home: &TestHome, mut command: std::process::Command) -> String {
+    let mut child = command.spawn().unwrap();
     let mut stdout = child.stdout.take().unwrap();
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -41,8 +64,8 @@ fn autostart_through_a_pipe_does_not_keep_the_pipe_open() {
     let text = finished
         .recv_timeout(Duration::from_secs(15))
         .expect("pipe still held open by the service");
-    assert!(text.contains("No sessions."));
     assert!(process_alive(home.daemon_pid()));
+    text
 }
 
 #[test]

@@ -10,8 +10,11 @@ use weavr_client::{StatePaths, UPDATE_ALONE, WITH_PARENT};
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     match (args.next().as_deref(), args.next()) {
-        (None, _) => {}
-        (Some(WITH_PARENT), None) => weavr_core::end_with_parent(),
+        (None, _) => weavr_core::keep_nothing_of_the_starter(),
+        (Some(WITH_PARENT), None) => {
+            weavr_core::keep_nothing_of_the_starter();
+            weavr_core::end_with_parent();
+        }
         (Some("--version"), None) => {
             // The whole build, as the running service names itself: a surface compares them.
             let _ = writeln!(std::io::stdout(), "weavr-core {}", weavr_client::BUILD);
