@@ -2,6 +2,7 @@
 
 mod clock;
 mod console;
+mod drawn;
 mod id;
 mod info;
 mod pty;
@@ -15,6 +16,7 @@ pub use snapshot::SNAPSHOT_MAX_BYTES;
 mod store;
 
 pub use clock::{Clock, SystemClock};
+pub use drawn::OnlyDrawn;
 pub use id::{IdSource, RandomIds};
 pub use info::SessionInfo;
 pub use pty::{CommandSpec, LastScreen, ProcessStatus, PtyError, PtyProcess, SCROLLBACK_LINES};

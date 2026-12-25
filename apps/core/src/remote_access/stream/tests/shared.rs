@@ -330,6 +330,39 @@ async fn ac_7_no_folder_leaves_the_computer() {
     assert!(!page.heard.contains("gizli"), "{}", page.heard);
 }
 
+/// AC-7: nor by a program that tells the terminal what it does not draw, as shells with their
+/// title and their folder do.
+#[tokio::test]
+async fn ac_7_what_a_program_does_not_draw_stays_here() {
+    let shared = shared(VIEW);
+    let mut all = shared.process().subscribe();
+    let (mut page, _) = shared.watches().await;
+    let texts = ["]0;", "]7;", "]9;9;", "]52;c;", "]8;;file:///"];
+    // What is typed is on the screen as well, so it is written in another way there.
+    let line = if cfg!(windows) {
+        let strings = texts.map(|text| format!("$E{text}gi^zli$E\\"));
+        format!("prompt {}cizi^ldi$G\r", strings.concat())
+    } else {
+        let strings = texts.map(|text| format!("\\033{text}%s\\033\\\\"));
+        let words = ["gi^zli"; 5].join(" ");
+        format!("printf '{}cizi%s\\n' {words} ldi\r", strings.concat())
+    };
+    shared.shows(&line, "cizildi").await;
+    page.until_shown(1, "cizildi").await;
+    let mut raw = Vec::new();
+    while let Ok(bytes) = all.try_recv() {
+        raw.extend_from_slice(&bytes);
+    }
+    let raw = String::from_utf8_lossy(&raw);
+    assert!(raw.contains("gizli"), "the program said it here: {raw:?}");
+
+    // The first picture for somebody who comes later has none of it either.
+    page.say(&json!({"type": "attach", "id": 3, "view": 3, "session_id": SESSION}));
+    page.until_shown(3, "cizildi").await;
+    assert!(!page.heard.contains("gizli"), "{:?}", page.heard);
+    assert!(!page.heard.contains("\u{1b}]"), "{:?}", page.heard);
+}
+
 /// R-5: its name and its agent as they are now; that something else changed is not told.
 #[tokio::test(start_paused = true)]
 async fn ac_7_the_state_follows_the_shared_terminal_and_no_other() {

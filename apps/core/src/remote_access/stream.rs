@@ -26,7 +26,7 @@ use super::ops::{self, Local, Op};
 use super::state;
 use super::timers::{Due, Timers};
 use super::typist::Typist;
-use super::view::{Gauge, NoHistory, Shown, show};
+use super::view::{ForTeammate, Gauge, Shown, show};
 use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
@@ -756,7 +756,7 @@ impl<F: Frames> Talk<'_, F> {
         let gauge = Arc::new(Gauge::default());
         let mut tasks = JoinSet::new();
         let shown: Arc<dyn Shown> = if self.ticket.is_shared() {
-            Arc::new(NoHistory(process))
+            Arc::new(ForTeammate(process))
         } else {
             process
         };
