@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Opens watching a teammate's terminal and typing in it, to build and try it (`remote-2` D-2).
+# Never in `default`, nor on a line that names this package: a release must not hold it.
+share-terminal = []
+
 [dependencies]
 serde.workspace = true
 

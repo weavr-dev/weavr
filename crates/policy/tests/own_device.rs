@@ -87,8 +87,9 @@ fn ac_7_someone_elses_computer_and_a_removed_one_look_the_same() {
     assert_eq!(Reason::NotMember.to_sender(), "not_available");
 }
 
-/// AC-8, WR-SEC-03: nothing about teammates changed. `view` and `control` stay closed to them,
-/// also with a grant that lists them, and `decide` still knows no way to one's own device.
+/// AC-8, WR-SEC-03: nothing about teammates changed. `decide` keeps `view` and `control` closed
+/// to them, also with a grant that lists them and in a build that shares terminals: that is
+/// `decide_shared`'s, which asks for the key. And it still knows no way to one's own device.
 #[test]
 fn ac_8_teammates_still_cannot_view_or_control() {
     let grant = Grant {
@@ -139,12 +140,6 @@ fn ac_8_teammates_still_cannot_view_or_control() {
                 );
             }
         }
-    }
-    for capability in [Capability::View, Capability::Control] {
-        assert_eq!(
-            check_new_grant(&[capability], Length::Secs(60), None, &Limits::default()),
-            Err(GrantError::CapabilityUnavailable(capability))
-        );
     }
 }
 

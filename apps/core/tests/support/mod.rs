@@ -10,6 +10,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 pub use cli::{CORE, cli};
+use weavr_client as ipc;
 
 /// Console programs started by tests open no window, even when the test runner has no console.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -183,4 +184,23 @@ pub fn login(home: &TestHome, server: &str, account: &str) {
             "login", "--server", server, "--dev", account, "--name", account,
         ],
     );
+}
+
+/// A connection that says and hears plain JSON, as a program built from other sources does.
+pub async fn plain_connection(home: &Path) -> (ipc::transport::ClientStream, serde_json::Value) {
+    let daemon = std::fs::read(home.join("daemon.json")).unwrap();
+    let daemon: ipc::DaemonFile = serde_json::from_slice(&daemon).unwrap();
+    let mut pipe = ipc::transport::connect_raw(&daemon.endpoint).await.unwrap();
+    let hello = serde_json::json!({"type": "Hello", "protocol": 1, "client_version": "0.1.0",
+        "cookie": daemon.cookie});
+    let welcome = said(&mut pipe, &hello).await;
+    (pipe, welcome)
+}
+
+pub async fn said(
+    pipe: &mut ipc::transport::ClientStream,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    ipc::send_control(pipe, request).await.unwrap();
+    ipc::read_control(pipe).await.unwrap()
 }

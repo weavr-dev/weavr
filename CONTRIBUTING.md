@@ -31,7 +31,7 @@ Tests with two accounts need the relay and a PostgreSQL database. The relay is a
 
 ## What runs on your pull request
 
-The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux (x86_64 and ARM64) and on macOS (Intel; machines with Apple silicon are too scarce to wait for). A change of documents alone skips the systems. If you are new here, it starts after a maintainer says yes; you need to do nothing for that. A pull request can be merged when its last job, `checks`, is green.
+The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux (x86_64 and ARM64) and on macOS (Intel; machines with Apple silicon are too scarce to wait for, so each release is tested there afterwards). A change of documents alone skips the systems. If you are new here, it starts after a maintainer says yes; you need to do nothing for that. A pull request can be merged when its last job, `checks`, is green.
 
 | What | On | The same on your computer |
 | --- | --- | --- |
@@ -40,6 +40,7 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 | Licences, known vulnerabilities, where packages come from | Linux | `cargo deny check` ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny), with [deny.toml](deny.toml)) |
 | Lints | every system | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Tests | every system | the two commands above |
+| Sharing a live terminal, which is closed in every release until its review | Linux x86_64 | `cargo test -p weavr-types -p weavr-policy --features share-terminal` |
 | The installer installs your build and updates one | every system | `sh install/test-install.sh target/debug/weavr`; on Windows `powershell -NoProfile -File install\test-install.ps1 -Exe target\debug\weavr.exe` |
 | The newest release becomes your build | every system | `python install/test-update.py <archive of the release> <archive of your build> <commit>` |
 

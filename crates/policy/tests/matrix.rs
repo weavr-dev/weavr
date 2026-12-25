@@ -285,81 +285,74 @@ fn a_grant_without_an_end_lasts_until_it_is_taken_back() {
     };
     assert!(!capped.admits(&g, NOW), "a new team maximum ends it");
     // Only what the catalog lets run on: a live terminal never stays open for good.
+    let endless = [Capability::Discover, Capability::Status, Capability::Ask];
     for c in Capability::ALL {
-        assert_eq!(c.may_be_unlimited(), c.is_open(), "{c:?}");
+        assert_eq!(c.may_be_unlimited(), endless.contains(&c), "{c:?}");
     }
+}
+
+/// A new grant for one session and one person.
+fn check(caps: &[Capability], length: Length, team: Option<&TeamPolicy>) -> Result<(), GrantError> {
+    let scope = Scope::Session("ses_frontend".into());
+    let elif = Some("acc_elif");
+    check_new_grant(caps, &scope, elif, length, team, &Limits::default())
 }
 
 #[test]
 fn granting_is_checked_before_anything_is_saved() {
-    let limits = Limits::default();
     // AC-11: closed capabilities cannot be granted.
-    for c in [Capability::Task, Capability::View, Capability::Control] {
+    for c in Capability::ALL.into_iter().filter(|c| !c.is_open()) {
         assert_eq!(
-            check_new_grant(&[c], Length::Secs(3600), None, &limits),
+            check(&[c], Length::Secs(3600), None),
             Err(GrantError::CapabilityUnavailable(c))
         );
     }
+    assert_eq!(check(&[], Length::Secs(3600), None), Err(GrantError::Empty));
+    for secs in [0, LONGEST_SECS + 1] {
+        assert_eq!(
+            check(&[Capability::Ask], Length::Secs(secs), None),
+            Err(GrantError::Duration {
+                max_secs: LONGEST_SECS
+            })
+        );
+    }
     assert_eq!(
-        check_new_grant(&[], Length::Secs(3600), None, &limits),
-        Err(GrantError::Empty)
-    );
-    assert_eq!(
-        check_new_grant(&[Capability::Ask], Length::Secs(0), None, &limits),
-        Err(GrantError::Duration {
-            max_secs: LONGEST_SECS
-        })
-    );
-    assert_eq!(
-        check_new_grant(
-            &[Capability::Ask],
-            Length::Secs(LONGEST_SECS + 1),
-            None,
-            &limits
-        ),
-        Err(GrantError::Duration {
-            max_secs: LONGEST_SECS
-        })
-    );
-    assert_eq!(
-        check_new_grant(
+        check(
             &[Capability::Ask, Capability::Status],
             Length::Unlimited,
-            None,
-            &limits
+            None
         ),
         Ok(())
     );
+    // `policy-2` P-1, P-3: a question may be allowed for more than one session or person.
+    for scope in [Scope::Workspace("wsp_site".into()), Scope::Device] {
+        for grantee in [Some("acc_elif"), None] {
+            let ask = &[Capability::Ask];
+            let new =
+                |length| check_new_grant(ask, &scope, grantee, length, None, &Limits::default());
+            assert_eq!(new(Length::Unlimited), Ok(()), "{scope:?} {grantee:?}");
+        }
+    }
     // AC-8: a capability the team closed cannot be granted; a team maximum shortens the limit.
     let team = TeamPolicy {
         disabled: vec![Capability::Status],
         max_secs: vec![(Capability::Ask, 4 * 3600)],
     };
     assert_eq!(
-        check_new_grant(
-            &[Capability::Status],
-            Length::Secs(60),
-            Some(&team),
-            &limits
-        ),
+        check(&[Capability::Status], Length::Secs(60), Some(&team)),
         Err(GrantError::TeamPolicy(Capability::Status))
     );
     assert_eq!(
-        check_new_grant(
-            &[Capability::Ask],
-            Length::Secs(5 * 3600),
-            Some(&team),
-            &limits
-        ),
+        check(&[Capability::Ask], Length::Secs(5 * 3600), Some(&team)),
         Err(GrantError::Duration { max_secs: 4 * 3600 })
     );
     assert_eq!(
-        check_new_grant(&[Capability::Ask], Length::Secs(3600), Some(&team), &limits),
+        check(&[Capability::Ask], Length::Secs(3600), Some(&team)),
         Ok(())
     );
     // P-2: a team maximum leaves no room for a grant without an end.
     assert_eq!(
-        check_new_grant(&[Capability::Ask], Length::Unlimited, Some(&team), &limits),
+        check(&[Capability::Ask], Length::Unlimited, Some(&team)),
         Err(GrantError::Duration { max_secs: 4 * 3600 })
     );
 }
@@ -446,9 +439,6 @@ fn gates_follow_the_capability() {
         }
         assert_eq!(plan(Capability::Task).intake, human, "{mode:?}");
         assert_eq!(plan(Capability::Task).release, human, "{mode:?}");
-        for c in [Capability::View, Capability::Control] {
-            assert_eq!(plan(c).intake, human, "{c:?} {mode:?}");
-        }
     }
 }
 

@@ -90,7 +90,7 @@ field() {
 }
 url="$(field url)"
 expected="$(field sha256)"
-# A target may still carry an older build than the release: macOS is built for tagged ones only.
+# A target may carry an older build than the release, and then names its version itself.
 release_version="$(field version)"
 [ -n "$release_version" ] || release_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$tmp/manifest.json" | head -n 1)"
 if [ -z "$url" ] || [ -z "$expected" ]; then

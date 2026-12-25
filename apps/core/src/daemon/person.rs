@@ -21,6 +21,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TalkRead { .. }
         | Request::RemoteSet { on: true }
         | Request::RemotePair
+        | Request::ShowsSign
         | Request::LoginStart { .. }
         | Request::LoginWait { .. }
         | Request::Logout

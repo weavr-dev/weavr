@@ -8,23 +8,23 @@
 #
 # The Mac here is one with an Intel processor. Those with an Apple processor are scarce at GitHub: a
 # job that gets none within a quarter of an hour is cancelled, and that happened to 17 of 43 jobs on
-# 2026-12-25. Both run the same macOS and nothing in the source asks for the processor, so a pull
-# request does not wait for one.
+# 2026-12-25. Both run the same macOS and nothing in the source asks for the processor, so nothing
+# here waits for one: apple-silicon.yml tests each release there afterwards.
 #
-# The run on main is the one that fills the caches. Those of a pull request would be seen by
-# nobody else and push the shared ones out.
+# On main, publish.yml runs this workflow for every push, and releases nothing unless it is green.
+# Those runs are the ones that fill the caches: what a pull request stored would be seen by nobody
+# else and push the shared ones out.
 name: checks
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
-# A newer push ends the older run of the same pull request. A run on main goes to its end.
+# A newer push ends the older run of the same pull request. Any other run goes to its end.
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -95,6 +95,10 @@ jobs:
       - name: The two parts of the tests (ci/part.py)
         if: ${{ !cancelled() }}
         run: python3 ci/test-part.py
+
+      - name: The list of a release (ci/manifest.py)
+        if: ${{ !cancelled() }}
+        run: python3 ci/test-manifest.py
 
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit
@@ -209,6 +213,20 @@ jobs:
           sleep 2
           kill "$shown"
           exit "$result"
+
+      # Sharing a live terminal waits for a review, so no release may hold it (remote-2, D-2). First
+      # that nothing switches it on for the two programs of a release, then its own tests with it.
+      # They ask rules and no system, so one machine is enough.
+      - name: Sharing a terminal is tested, and in no release
+        if: ${{ !cancelled() && matrix.target == 'linux-x86_64' }}
+        run: |
+          cargo tree --locked -e features --target all -p weavr-cli -p weavr-core > release.txt
+          if grep share-terminal release.txt; then
+            echo "::error::The programs of a release would be built with 'share-terminal'."
+            exit 1
+          fi
+          cargo clippy --locked -p weavr-types -p weavr-policy --all-targets --features share-terminal -- -D warnings
+          cargo test --locked -p weavr-types -p weavr-policy --features share-terminal
 
       # Tests of two accounts need the relay, a closed service: here they look at nothing and
       # pass. A maintainer has to know which ones, and runs them by hand.

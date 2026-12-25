@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# See `weavr-types`.
+share-terminal = ["weavr-types/share-terminal"]
+
 [dependencies]
 serde = { workspace = true }
 weavr-types.workspace = true

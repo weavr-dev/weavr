@@ -12,6 +12,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use cli::cli;
+use weavr_client::{Connection, Request, Response, StatePaths};
 
 struct Home(tempfile::TempDir);
 
@@ -54,10 +55,19 @@ fn wait_for(file: &Path) -> String {
     panic!("no result in {}", file.display());
 }
 
+/// Another program writes it. A test beside this one that starts a program would take the open file
+/// along for a moment, and Linux starts nothing that is open for writing.
 fn write_program(file: &Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(file, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let written = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+            "sh",
+        ])
+        .arg(format!("#!/bin/sh\n{script}\n"))
+        .arg(file)
+        .status();
+    assert!(written.unwrap().success());
 }
 
 /// An app that was started from its icon has only the folders of the system on its `PATH`. A tool
@@ -197,4 +207,60 @@ fn an_orphan_from_a_session_cannot_pass_the_gates() {
     );
     let text = wait_for(&result);
     assert!(text.contains("exit=3"), "refused as not a person: {text}");
+}
+
+/// Says what an interface says that shows who is connected. The window is open while the
+/// connection is kept.
+async fn window(home: &Path) -> (Connection, Response) {
+    let mut conn = weavr_client::connect(&StatePaths::at(home)).await.unwrap();
+    let reply = conn.call(Request::ShowsSign).await.unwrap();
+    (conn, reply)
+}
+
+/// Not a test of its own: the test below runs it inside a session.
+#[tokio::test]
+#[ignore = "run inside a session by the test below"]
+async fn says_that_it_shows_the_sign() {
+    let home = std::env::var_os("WEAVR_HOME").unwrap();
+    let home = Path::new(&home);
+    let (_conn, reply) = window(home).await;
+    std::fs::write(home.join("said.part"), format!("{reply:?} exit=0")).unwrap();
+    std::fs::rename(home.join("said.part"), home.join("said.txt")).unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+}
+
+/// `remote-2` AC-6 on these systems; on Windows it is in `interface.rs`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_counts_while_it_is_open_and_a_program_in_a_session_is_none() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let this = std::env::current_exe().unwrap();
+    let started = home.weavr(&[
+        "session",
+        "start",
+        "--",
+        this.to_str().unwrap(),
+        "says_that_it_shows_the_sign",
+        "--exact",
+        "--ignored",
+    ]);
+    assert!(started.status.success());
+    let said = wait_for(&home.0.path().join("said.txt"));
+    assert!(said.contains("refused_from_session"), "{said}");
+
+    // That one is still there, and a person's are the only ones.
+    let (first, reply) = window(home.0.path()).await;
+    assert_eq!(reply, Response::Counted { windows: 1 });
+    let (_second, reply) = window(home.0.path()).await;
+    assert_eq!(reply, Response::Counted { windows: 2 });
+    drop(first);
+    let start = Instant::now();
+    loop {
+        let (next, reply) = window(home.0.path()).await;
+        if reply == (Response::Counted { windows: 2 }) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{reply:?}");
+        drop(next);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
