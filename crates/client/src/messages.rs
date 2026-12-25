@@ -46,7 +46,9 @@ pub const PROTOCOL: u32 = 1;
 /// that says who watches: without it the window would stand for a sign that it cannot show.
 ///
 /// 13: `shared` in a [`RemoteStatus`].
-pub const CONTRACT: u32 = 13;
+///
+/// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
+pub const CONTRACT: u32 = 14;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,6 +418,9 @@ pub enum Request {
     TeamRemove {
         team: String,
         member: String,
+        /// Whose sharings end here at once; without it those of everybody on the team.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
     },
     TeamLeave {
         team: String,

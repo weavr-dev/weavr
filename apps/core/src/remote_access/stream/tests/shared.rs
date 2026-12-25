@@ -104,7 +104,7 @@ impl Shared {
 
     /// The last key that was on its way is there now, or never comes.
     async fn settles(&self) -> String {
-        wait_for("the last key", || self.home.access.typing() == 0).await;
+        wait_for("the last key", || self.home.access.typing(true) == 0).await;
         self.shows("echo bi^tti\r", "bitti").await;
         self.process().screen_text()
     }
@@ -328,6 +328,71 @@ async fn ac_7_no_folder_leaves_the_computer() {
         assert!(page.heard.contains(said), "{said}");
     }
     assert!(!page.heard.contains("gizli"), "{}", page.heard);
+}
+
+/// AC-7: nor by a program that tells the terminal what it does not draw, as shells with their
+/// title and their folder do.
+#[tokio::test]
+async fn ac_7_what_a_program_does_not_draw_stays_here() {
+    let shared = shared(VIEW);
+    let mut all = shared.process().subscribe();
+    let (mut page, _) = shared.watches().await;
+    let texts = ["]0;", "]7;", "]9;9;", "]52;c;", "]8;;file:///"];
+    // What is typed is on the screen as well, so it is written in another way there.
+    let line = if cfg!(windows) {
+        let strings = texts.map(|text| format!("$E{text}gi^zli$E\\"));
+        format!("prompt {}cizi^ldi$G\r", strings.concat())
+    } else {
+        let strings = texts.map(|text| format!("\\033{text}%s\\033\\\\"));
+        let words = ["gi^zli"; 5].join(" ");
+        format!("printf '{}cizi%s\\n' {words} ldi\r", strings.concat())
+    };
+    shared.shows(&line, "cizildi").await;
+    page.until_shown(1, "cizildi").await;
+    let mut raw = Vec::new();
+    while let Ok(bytes) = all.try_recv() {
+        raw.extend_from_slice(&bytes);
+    }
+    let raw = String::from_utf8_lossy(&raw);
+    assert!(raw.contains("gizli"), "the program said it here: {raw:?}");
+
+    // The first picture for somebody who comes later has none of it either.
+    page.say(&json!({"type": "attach", "id": 3, "view": 3, "session_id": SESSION}));
+    page.until_shown(3, "cizildi").await;
+    assert!(!page.heard.contains("gizli"), "{:?}", page.heard);
+    assert!(!page.heard.contains("\u{1b}]"), "{:?}", page.heard);
+
+    // The owner's own browser goes on getting all of it.
+    shared.home.access.set_on(true).unwrap();
+    pairs_own(&shared.home);
+    let mut own = join(&shared.home, &shared.service, known()).connect().await;
+    own.say(&json!({"type": "attach", "id": 2, "view": 1, "session_id": SESSION}));
+    own.until_shown(1, "cizildi").await;
+    shared.shows(&line.replace("ldi", "yor"), "ciziyor").await;
+    own.until_shown(1, "ciziyor").await;
+    assert!(own.heard.contains("\u{1b}]"), "{:?}", own.heard);
+}
+
+/// Whoever types into a program that reads nothing holds up nobody but themselves: neither the
+/// owner's own browser nor, the other way round, a teammate.
+#[tokio::test]
+async fn threads_that_type_for_a_teammate_are_counted_apart() {
+    let most = RemoteLimits::default().max_views * RemoteLimits::default().max_streams;
+    for shared_wait in [true, false] {
+        let shared = shared(BOTH);
+        let access = &shared.home.access;
+        access.set_on(true).unwrap();
+        pairs_own(&shared.home);
+        let _waiting: Vec<_> = (0..most).map(|_| access.typist(shared_wait)).collect();
+        let mut theirs = shared.pairs().await;
+        let mut own = join(&shared.home, &shared.service, known()).connect().await;
+        for (page, waits) in [(&mut theirs, shared_wait), (&mut own, !shared_wait)] {
+            page.say(&json!({"type": "attach", "id": 2, "view": 1, "session_id": SESSION}));
+            let answer = page.until(if waits { "error" } else { "attached" }).await;
+            assert_eq!(answer["id"], 2);
+            assert!(!waits || answer["code"] == "limit_exceeded");
+        }
+    }
 }
 
 /// R-5: its name and its agent as they are now; that something else changed is not told.

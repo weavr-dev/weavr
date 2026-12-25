@@ -2,12 +2,13 @@
 //! what ends it. Without the sharing that is kept here a grant to watch opens nothing, so to end
 //! one never waits for the relay.
 
+use serde_json::Value;
 use weavr_client::Held;
 use weavr_policy::{Capability, GrantError, Limits, Scope, check_new_grant};
 
 use super::DaemonHandler;
 use crate::grants::{self, Made, NewGrant};
-use crate::ipc::{Response, refusal};
+use crate::ipc::{Request, Response, refusal};
 
 /// In the words the relay has for it, which every surface knows (AC-8).
 fn why_not(error: &GrantError) -> &'static str {
@@ -53,14 +54,35 @@ impl DaemonHandler {
         let Some(owner) = crate::account::load(&self.paths) else {
             return refusal("not_logged_in");
         };
-        let Made { held, shown, kept } = match make(asked) {
-            Ok(made) => made,
-            Err(reply) => return reply,
+        // One after the other, or two for the same person would both stand (R-13). Nothing that
+        // ends a sharing waits for this.
+        let one = self.sharing_one.lock();
+        let _one = one.unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Whoever is only to watch from now on does not type while the relay is asked (R-10).
+        let types = |held: &Held| held.capabilities.contains(&Capability::Control);
+        let mut earlier = match what.contains(&Capability::Control) {
+            true => Vec::new(),
+            false => {
+                let narrowed = |held: &Held| same(held, asked) && types(held);
+                self.remote.keep_shares(|held| !narrowed(held))
+            }
         };
-        // Whoever gets the other choice is not left with the one before it (R-10).
-        for earlier in self.remote.keep_shares(|held| !same(held, asked)) {
-            self.take_back(&earlier);
+        let made = make(asked);
+        if made.is_ok() {
+            // Whoever gets the other choice is not left with the one before it (R-10).
+            earlier.extend(self.remote.keep_shares(|held| !same(held, asked)));
         }
+        for grant_id in &earlier {
+            self.take_back(grant_id);
+        }
+        let Made { held, shown, kept } = match made {
+            Ok(made) => made,
+            Err(reply) if earlier.is_empty() => return reply,
+            Err(reply) => {
+                tracing::warn!(?reply, "typing ended, and nothing new is shared");
+                return refusal("typing_ended_only");
+            }
+        };
         let shared = self.remote.share(&owner, &held);
         // The session or the grant may have ended while the relay was asked.
         self.end_unshared();
@@ -87,7 +109,7 @@ impl DaemonHandler {
     }
 
     /// Nothing is shared by this grant any more; the relay hears of it if it can.
-    fn take_back(&self, grant_id: &str) {
+    pub(super) fn take_back(&self, grant_id: &str) {
         let reply = grants::revoke(&self.paths, &self.runtime, grant_id, None);
         if let Response::Error { code } = reply {
             tracing::warn!(code, "the relay still has a grant that ended here");
@@ -142,6 +164,67 @@ impl DaemonHandler {
                 })
             }
             reply => reply,
+        }
+    }
+
+    /// Ends what is shared live of a team before the relay hears of `request`: whoever leaves the
+    /// team, deletes it or removes somebody has said here that it is over. Gives the grants.
+    pub(super) fn end_with_team(&self, request: &Request) -> Vec<String> {
+        let (team, who) = match request {
+            Request::TeamLeave { team } | Request::TeamDelete { team, .. } => (team, None),
+            // From a surface that does not say who it could be anybody.
+            Request::TeamRemove { team, login, .. } => (team, login.as_deref()),
+            _ => return Vec::new(),
+        };
+        let who = who.map(str::to_lowercase);
+        let meant = |held: &Held| {
+            let login = held.grantee.as_deref().map(str::to_lowercase);
+            held.team_id == *team && (who.is_none() || login == who)
+        };
+        let ended = self.remote.keep_shares(|held| !meant(held));
+        for grant_id in &ended {
+            grants::forget(&self.paths, grant_id);
+        }
+        ended
+    }
+
+    /// What is shared live and does not stand in the relay's list any more ended there: taken
+    /// back in a browser, or by a change in the team. It ends here too, also where only a part
+    /// was taken back (R-10). `list`: the grants as the relay has them; asked for only while
+    /// something is shared, and an answer that is none ends nothing.
+    pub(super) async fn compare_shares(
+        &self,
+        list: impl Future<Output = Result<Response, Response>>,
+    ) {
+        // What is shared while the relay answers cannot stand in its answer.
+        let before = self.remote.sharing_by();
+        if before.is_empty() {
+            return;
+        }
+        let Ok(Response::Json { value }) = list.await else {
+            return;
+        };
+        let Some(given) = value["given"].as_array() else {
+            return;
+        };
+        let listed = |id: &str| given.iter().find(|grant| grant["id"] == id);
+        let whole = |held: &Held, grant: &Value| match grant["capabilities"].as_array() {
+            Some(all) => {
+                (held.capabilities.iter()).all(|c| all.iter().any(|one| one == c.as_str()))
+            }
+            None => true,
+        };
+        let ended = self.remote.keep_shares(|held| {
+            !before.contains(&held.id) || listed(&held.id).is_some_and(|grant| whole(held, grant))
+        });
+        let (rest, gone): (Vec<_>, Vec<_>) = ended.into_iter().partition(|id| listed(id).is_some());
+        for grant_id in &gone {
+            grants::forget(&self.paths, grant_id);
+        }
+        // The rest of a grant opens nothing any more.
+        if let Some(this) = self.me.upgrade().filter(|_| !rest.is_empty()) {
+            let take_back = move || rest.iter().for_each(|id| this.take_back(id));
+            let _ = tokio::task::spawn_blocking(take_back).await;
         }
     }
 

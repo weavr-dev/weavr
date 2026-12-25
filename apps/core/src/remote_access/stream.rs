@@ -26,7 +26,7 @@ use super::ops::{self, Local, Op};
 use super::state;
 use super::timers::{Due, Timers};
 use super::typist::Typist;
-use super::view::{Gauge, NoHistory, Shown, show};
+use super::view::{ForTeammate, Gauge, Shown, show};
 use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
@@ -729,8 +729,8 @@ impl<F: Frames> Talk<'_, F> {
         // terminal takes no input; it counts until then.
         let everywhere = max * self.wire.limits.max_streams;
         let mut looks = 0;
-        while Arc::strong_count(&self.typists) > max || self.ticket.access().typing() >= everywhere
-        {
+        let (access, shared) = (self.ticket.access(), self.ticket.is_shared());
+        while Arc::strong_count(&self.typists) > max || access.typing(shared) >= everywhere {
             if looks == THREAD_LOOKS {
                 return Err(RemoteError::LimitExceeded);
             }
@@ -748,7 +748,7 @@ impl<F: Frames> Talk<'_, F> {
             let written = target.write_input_if(piece, || gate.allows(Operation::Type));
             written.map_err(io::Error::other)
         };
-        let alive = vec![Arc::clone(&self.typists), self.ticket.access().typist()];
+        let alive = vec![Arc::clone(&self.typists), access.typist(shared)];
         let typist = Typist::start(write, alive).map_err(|_| RemoteError::Internal)?;
         let seat = Arc::new(self.ticket.access().sizes().remote(session, &process));
         let mut changes = seat.changes();
@@ -756,7 +756,7 @@ impl<F: Frames> Talk<'_, F> {
         let gauge = Arc::new(Gauge::default());
         let mut tasks = JoinSet::new();
         let shown: Arc<dyn Shown> = if self.ticket.is_shared() {
-            Arc::new(NoHistory(process))
+            Arc::new(ForTeammate(process))
         } else {
             process
         };

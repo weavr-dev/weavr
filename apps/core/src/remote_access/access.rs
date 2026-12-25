@@ -103,8 +103,9 @@ pub struct RemoteAccess {
     sizes: Arc<SizeHub>,
     windows: SignWindows,
     inner: Mutex<Inner>,
-    /// Has another owner for every thread that types for a browser.
-    typists: Arc<()>,
+    /// Has another owner for every thread that types for a browser of the owner; and for those
+    /// of teammates.
+    typists: [Arc<()>; 2],
     /// Held while the secure store is read or changed.
     keys: Mutex<()>,
 }
@@ -118,18 +119,32 @@ struct Inner {
     shares: HashMap<String, Share>,
     /// What came of each, also of those that ended a moment ago; by the grant's id.
     seen: BTreeMap<String, Seen>,
+    /// The sessions a teammate typed in. Kept past the end of the sharing, of the account and of
+    /// the session itself: what they started there may go on.
+    typed_by_others: BTreeSet<String>,
     streams: HashMap<u64, Open>,
     next: u64,
-    /// The handshakes of the last minute, and the relay's calls.
-    shakes: VecDeque<Instant>,
-    calls: VecDeque<Instant>,
+    /// For the owner's own browsers, and for teammates: neither uses up what the other needs.
+    minutes: [LastMinute; 2],
     /// By the browser's id: who was here since remote access was turned on.
     visits: BTreeMap<String, Visit>,
     /// [`RemoteAccess::last_arrival`].
     arrival: i64,
 }
 
+/// What came within the last minute.
+#[derive(Default)]
+struct LastMinute {
+    shakes: VecDeque<Instant>,
+    /// The relay's calls.
+    calls: VecDeque<Instant>,
+}
+
 impl About {
+    fn is_shared(&self) -> bool {
+        matches!(self, About::Share { .. })
+    }
+
     fn is_of(&self, grant: &str) -> bool {
         matches!(self, About::Share { grant_id, .. } if grant_id == grant)
     }
@@ -352,7 +367,7 @@ impl RemoteAccess {
             limits,
             sizes,
             windows,
-            typists: Arc::default(),
+            typists: Default::default(),
             keys: Mutex::default(),
             inner: Mutex::new(Inner {
                 account,
@@ -360,10 +375,10 @@ impl RemoteAccess {
                 slot: PairSlot::new(limits),
                 shares: HashMap::new(),
                 seen: BTreeMap::new(),
+                typed_by_others: BTreeSet::new(),
                 streams: HashMap::new(),
                 next: 0,
-                shakes: VecDeque::new(),
-                calls: VecDeque::new(),
+                minutes: Default::default(),
                 visits: BTreeMap::new(),
                 arrival: 0,
             }),
@@ -386,15 +401,15 @@ impl RemoteAccess {
         self.inner().store.is_on()
     }
 
-    /// For a thread to hold for as long as it types.
-    pub fn typist(&self) -> Arc<()> {
-        Arc::clone(&self.typists)
+    /// For a thread to hold for as long as it types; `shared`: for a teammate.
+    pub fn typist(&self, shared: bool) -> Arc<()> {
+        Arc::clone(&self.typists[usize::from(shared)])
     }
 
-    /// How many threads type for browsers now, also of streams that are over: one waits as
-    /// long as its terminal takes no input.
-    pub fn typing(&self) -> usize {
-        Arc::strong_count(&self.typists) - 1
+    /// How many threads type for the owner's browsers now, or for teammates (`shared`), also of
+    /// streams that are over: one waits as long as its terminal takes no input.
+    pub fn typing(&self, shared: bool) -> usize {
+        Arc::strong_count(&self.typists[usize::from(shared)]) - 1
     }
 
     pub fn browsers(&self) -> Vec<Browser> {
@@ -445,6 +460,16 @@ impl RemoteAccess {
     /// shared first comes first.
     pub fn shared(&self) -> Vec<RemoteShared> {
         self.inner().told(self.limits.sign_stays)
+    }
+
+    /// The sessions a teammate may type in now, and those in which one did.
+    pub fn others_type_in(&self) -> BTreeSet<String> {
+        let inner = self.inner();
+        let shares = inner.shares.values().filter(|s| s.stands());
+        let open = shares.filter(|s| s.held().capabilities.contains(&Capability::Control));
+        let mut sessions: BTreeSet<_> = open.map(|s| s.session().to_owned()).collect();
+        sessions.extend(inner.typed_by_others.iter().cloned());
+        sessions
     }
 
     /// Stands for the last browser that came: another number is another arrival, 0 is none
@@ -564,6 +589,11 @@ impl RemoteAccess {
         inner.seen.insert(held.id.clone(), Seen::new(&share));
         inner.shares.insert(held.id.clone(), share);
         Ok(code)
+    }
+
+    /// The grants by which something is shared now.
+    pub fn sharing_by(&self) -> BTreeSet<String> {
+        self.inner().shares.keys().cloned().collect()
     }
 
     /// Whether something is shared by this grant now.
@@ -694,9 +724,11 @@ impl RemoteAccess {
         };
         // Each call reads the secure store and opens a connection.
         let most = self.limits.calls_per_minute;
-        if inner.streams.len() >= self.limits.max_streams
-            || !within_a_minute(&mut inner.calls, most, now)
-        {
+        let shared = about.is_shared();
+        let alike = inner.streams.values();
+        let alike = alike.filter(|s| s.about.is_shared() == shared).count();
+        let calls = &mut inner.minutes[usize::from(shared)].calls;
+        if alike >= self.limits.max_streams || !within_a_minute(calls, most, now) {
             return Err(RefuseReason::LimitExceeded);
         }
         let stream = inner.next;
@@ -837,7 +869,8 @@ impl Ticket {
     pub fn may_shake(&self) -> bool {
         let access = self.access();
         let most = access.limits.handshakes_per_minute;
-        within_a_minute(&mut access.inner().shakes, most, Instant::now())
+        let shakes = &mut access.inner().minutes[usize::from(self.is_shared())].shakes;
+        within_a_minute(shakes, most, Instant::now())
     }
 
     pub fn knows(&self, key: &[u8; 32]) -> bool {
@@ -978,6 +1011,7 @@ impl Ticket {
             if let Some(seen) = inner.seen.get_mut(grant_id) {
                 seen.typed();
             }
+            inner.typed_by_others.insert(session.to_owned());
             return;
         }
         let visit = inner.visits.entry(id).or_default();

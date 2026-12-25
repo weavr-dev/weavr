@@ -54,6 +54,18 @@ impl DaemonHandler {
 
     /// Changes, for a person; the caller was checked.
     pub(super) fn change_account(&self, request: Request) -> Response {
+        let ended = self.end_with_team(&request);
+        // Nobody said who is removed: the relay ends that one's, and the others ended here too.
+        let of_others = matches!(request, Request::TeamRemove { login: None, .. });
+        let reply = self.changed_account(request);
+        // What ended here does not come back, also where the team stays as it was.
+        if of_others || !matches!(reply, Response::Saved) {
+            ended.iter().for_each(|id| self.take_back(id));
+        }
+        reply
+    }
+
+    fn changed_account(&self, request: Request) -> Response {
         let paths = &self.paths;
         self.wait(async {
             match request {
@@ -98,7 +110,9 @@ impl DaemonHandler {
                 Request::TeamRole { team, member, role } => {
                     teams::role(paths, &team, &member, &role).await
                 }
-                Request::TeamRemove { team, member } => teams::remove(paths, &team, &member).await,
+                Request::TeamRemove { team, member, .. } => {
+                    teams::remove(paths, &team, &member).await
+                }
                 Request::TeamLeave { team } => teams::leave(paths, &team).await,
                 Request::TeamTransfer { team, member } => {
                     teams::transfer(paths, &team, &member).await

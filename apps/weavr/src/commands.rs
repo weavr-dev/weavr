@@ -193,8 +193,15 @@ pub(crate) async fn call(
         Ok(Response::Error { code }) if code == "answering_question" => {
             Err(failure(EXIT_REFUSED, m.get("error.answering_only")))
         }
+        Ok(Response::Error { code }) if code == "shared_to_type" => Err(others_type(m)),
         reply => reply.map_err(|e| unexpected(m, e)),
     }
+}
+
+/// The service holds back what comes from a terminal that a teammate may type in, or typed in
+/// (`remote-2` R-17).
+pub(crate) fn others_type(m: &Messages) -> Failure {
+    failure(EXIT_REFUSED, m.get("error.shared_to_type"))
 }
 
 pub(crate) fn print_lost_notice(conn: &Connection, m: &Messages) {
@@ -289,6 +296,7 @@ async fn with_this_build(
 async fn stop_service(paths: &StatePaths, m: &Messages) -> Outcome {
     ipc::shutdown(paths).await.map_err(|e| match e {
         ConnectError::Answering => failure(EXIT_REFUSED, m.get("error.answering_only")),
+        ConnectError::OthersType => others_type(m),
         e => unexpected(m, e),
     })?;
     if !paths.wait_until_stopped(STOP_TIMEOUT) {
@@ -586,6 +594,7 @@ pub(crate) fn core_failure(m: &Messages, target: &str, e: CoreError) -> Failure 
         CoreError::NotFound => not_found(m, target),
         CoreError::Ambiguous(candidates) => ambiguous(m, target, &candidates),
         CoreError::Answering => failure(EXIT_REFUSED, m.get("error.answering_question")),
+        CoreError::OthersType => others_type(m),
         CoreError::NoAgent(session) => failure(
             EXIT_UNREACHABLE,
             m.fmt("error.no_agent", &[("alias", &session.alias)]),

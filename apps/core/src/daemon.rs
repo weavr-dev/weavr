@@ -187,6 +187,8 @@ struct DaemonHandler {
     starts: starting::Starts,
     /// Held while a workspace goes on, so that nothing is started twice: see `Self::going`.
     going: Mutex<std::collections::HashSet<SessionId>>,
+    /// Held while a terminal is shared live.
+    sharing_one: Mutex<()>,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
@@ -243,6 +245,7 @@ impl DaemonHandler {
             askers: asking::Askers::default(),
             starts: starting::Starts::default(),
             going: Mutex::default(),
+            sharing_one: Mutex::default(),
             told: Mutex::default(),
             sizes,
             remote,
@@ -429,12 +432,16 @@ impl DaemonHandler {
         Ok(self.told_to(caller, self.staged(seen)))
     }
 
-    /// `stages` for whoever asks here. One that answers a teammate's question learns that
-    /// something runs in the background, but not what (`adapter-11` K-6).
+    /// `stages` for whoever asks here. One that answers a teammate's question, or that a teammate
+    /// types in, learns that something runs in the background, but not what (`adapter-11` K-6).
     fn told_to(&self, caller: &Caller, mut stages: Vec<StageView>) -> Vec<StageView> {
         let work = stages.iter_mut().filter_map(|s| s.background.as_mut());
         let mut work = work.flatten().peekable();
-        if work.peek().is_some() && self.answers(caller) == Answers::Yes {
+        let held_back = || {
+            let found = [Self::answers, Self::others_type_in];
+            found.iter().any(|f| f(self, caller) == Answers::Yes)
+        };
+        if work.peek().is_some() && held_back() {
             work.for_each(|child| *child = weavr_types::Child::new(child.kind, None));
         }
         stages
@@ -597,17 +604,19 @@ fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) 
             Some(weavr_policy::Scope::Workspace(id)) => Some(id),
             _ => None,
         });
-        (!reach.is_empty()).then_some(workspace)
+        // Whoever only watches does not learn what the terminal is for (`remote-2` R-5).
+        let described = reach.iter().any(|g| !crate::grants::live(&g.capabilities));
+        (!reach.is_empty()).then_some((workspace, described))
     };
     let sessions: Vec<weavr_protocol::PublishedSession> = running
         .iter()
         .filter_map(|s| Some((s, reaching(s)?)))
-        .map(|(s, workspace_id)| {
+        .map(|(s, (workspace_id, described))| {
             let agent = agents.iter().find(|a| a.session.id == s.id);
             weavr_protocol::PublishedSession {
                 session_id: s.id.clone(),
                 alias: s.alias.clone(),
-                description: s.description.clone(),
+                description: s.description.clone().filter(|_| described),
                 provider: agent.filter(|a| a.known).map(|a| a.agent.clone()),
                 state: agent
                     .and_then(|a| serde_json::to_value(a.state()).ok())
@@ -904,7 +913,8 @@ impl DaemonHandler {
                 false => Answers::No,
             };
         };
-        let in_session = crate::grants::descends_from(&table, pid, &self.session_pids());
+        let sessions = self.session_pids();
+        let in_session = crate::grants::descends_from(&table, pid, &sessions);
         if !in_session && crate::grants::descends_from(&table, pid, &[std::process::id()]) {
             return Answers::Yes;
         }
@@ -912,21 +922,31 @@ impl DaemonHandler {
         if answering.is_empty() {
             return Answers::No;
         }
-        let pid_of = |id: &str| {
+        let answering = self.pids_of(&answering);
+        within(&table, pid, caller.in_session(), &sessions, &answering)
+    }
+
+    /// The processes of those of these sessions that run.
+    fn pids_of<'a>(&self, sessions: impl IntoIterator<Item = &'a String>) -> Vec<u32> {
+        let pid_of = |id: &String| {
             let id = weavr_session::SessionId::parse(id).ok()?;
             self.registry.process(&id)?.pid()
         };
-        let answering: Vec<u32> = answering.iter().filter_map(|id| pid_of(id)).collect();
-        if crate::grants::descends_from(&table, pid, &answering) {
-            return Answers::Yes;
+        sessions.into_iter().filter_map(pid_of).collect()
+    }
+
+    /// Whether `caller` runs in a terminal that a teammate may type in, or in which one typed:
+    /// what they start there is not to reach further than that terminal (`remote-2` R-17). After
+    /// its end what came from some terminal and is below none any more still counts.
+    fn others_type_in(&self, caller: &Caller) -> Answers {
+        let sessions = self.remote.others_type_in();
+        if sessions.is_empty() {
+            return Answers::No;
         }
-        match (in_session, caller.in_session()) {
-            (true, _) | (_, Some(false)) => Answers::No,
-            // From some session, but no longer below any: it could be that one.
-            (_, Some(true)) => Answers::Yes,
-            // Its owner's too, as in a terminal of the administrator.
-            (_, None) => Answers::Perhaps,
-        }
+        let process = caller.pid().zip(crate::platform::processes().ok());
+        let process = process.as_ref().map(|(pid, table)| (*pid, &table[..]));
+        let held = self.pids_of(&sessions);
+        typed_in(process, caller.in_session(), &self.session_pids(), &held)
     }
 
     /// As [`refused_from`]; what a caller asked itself on this connection it may follow.
@@ -1029,13 +1049,50 @@ impl DaemonHandler {
     }
 }
 
-/// Whether a caller is part of an answer to a teammate's question.
+/// Whether a caller is part of an answer to a teammate's question, or of what a teammate types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Answers {
     No,
-    /// Nobody can tell who it is, and a question is being answered.
+    /// Nobody can tell who it is, and it could be.
     Perhaps,
     Yes,
+}
+
+/// Whether the program `pid` runs in one of the terminals `held`, which are among `sessions`;
+/// all of them by their processes. `marked`: [`Caller::in_session`].
+fn within(
+    table: &[weavr_adapter::ProcInfo],
+    pid: u32,
+    marked: Option<bool>,
+    sessions: &[u32],
+    held: &[u32],
+) -> Answers {
+    if crate::grants::descends_from(table, pid, held) {
+        return Answers::Yes;
+    }
+    match (crate::grants::descends_from(table, pid, sessions), marked) {
+        (true, _) | (_, Some(false)) => Answers::No,
+        // From some session, but no longer below any: it could be that one.
+        (_, Some(true)) => Answers::Yes,
+        // Its owner's too, as in a terminal of the administrator.
+        (_, None) => Answers::Perhaps,
+    }
+}
+
+/// The same for the terminals others type in, of which at least one was there: `held` are those
+/// that still run. `process`: the caller's id and all processes, if they can be told.
+fn typed_in(
+    process: Option<(u32, &[weavr_adapter::ProcInfo])>,
+    marked: Option<bool>,
+    sessions: &[u32],
+    held: &[u32],
+) -> Answers {
+    let found = process.map(|(pid, table)| within(table, pid, marked, sessions, held));
+    match found.unwrap_or(Answers::Perhaps) {
+        // Nobody can tell who it is: that counts only while such a terminal runs.
+        Answers::Perhaps if held.is_empty() => Answers::No,
+        found => found,
+    }
 }
 
 /// From when on `request` is refused to a caller; `None`: never for that reason.
@@ -1078,14 +1135,22 @@ fn refused_from(request: &Request) -> Option<Answers> {
 }
 
 impl Handler for DaemonHandler {
-    /// A teammate's question does not reach other sessions with its owner's rights (WR-SEC-03).
+    /// Neither a teammate's question nor what a teammate types reaches other sessions with their
+    /// owner's rights (WR-SEC-03).
     fn refuses(&self, request: &Request, caller: &Caller) -> Option<Response> {
-        let refused = self.refused_from(request, caller);
-        let refused = refused.is_some_and(|from| self.answers(caller) >= from);
-        refused.then(|| {
-            tracing::warn!("a request refused: its session is answering a question");
-            refusal("answering_question")
-        })
+        let from = self.refused_from(request, caller)?;
+        let code = if self.answers(caller) >= from {
+            "answering_question"
+        } else if self.others_type_in(caller) >= from {
+            "shared_to_type"
+        } else {
+            return None;
+        };
+        tracing::warn!(
+            code,
+            "a request refused: from a session that is not to reach further"
+        );
+        Some(refusal(code))
     }
 
     fn handle_from(&self, request: Request, caller: Caller) -> Response {
@@ -1417,6 +1482,55 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::{Answers, Request, SeenAgent, Telling};
 
+    /// In one of these terminals, in another, in none, or nobody knows.
+    #[test]
+    fn a_caller_is_placed_by_its_processes_and_its_mark() {
+        let p = |pid, parent| weavr_adapter::ProcInfo {
+            pid,
+            parent,
+            name: "x".into(),
+            command_line: String::new(),
+        };
+        // The service (1) has the terminals 10 and 20; 30 is the owner's own shell, and what
+        // started 41 is gone.
+        let table = [
+            p(10, 1),
+            p(11, 10),
+            p(20, 1),
+            p(21, 20),
+            p(30, 2),
+            p(41, 40),
+        ];
+        for (pid, marked, is) in [
+            (10, Some(true), Answers::Yes),
+            (11, Some(true), Answers::Yes),
+            (11, None, Answers::Yes),
+            (21, Some(true), Answers::No),
+            (21, None, Answers::No),
+            (30, Some(false), Answers::No),
+            (30, None, Answers::Perhaps),
+            (41, Some(true), Answers::Yes),
+        ] {
+            let found = super::within(&table, pid, marked, &[10, 20], &[10]);
+            assert_eq!(found, is, "{pid} {marked:?}");
+        }
+        // The terminal has ended. What it left behind is below none any more, and nobody can
+        // say that it is not from there.
+        for (pid, marked, is) in [
+            (21, Some(true), Answers::No),
+            (30, Some(false), Answers::No),
+            (30, None, Answers::No),
+            (41, Some(true), Answers::Yes),
+        ] {
+            let found = super::typed_in(Some((pid, &table)), marked, &[20], &[]);
+            assert_eq!(found, is, "{pid} {marked:?}");
+        }
+        assert_eq!(super::typed_in(None, None, &[20], &[]), Answers::No);
+        let runs = |process| super::typed_in(process, None, &[10, 20], &[10]);
+        assert_eq!(runs(None), Answers::Perhaps);
+        assert_eq!(runs(Some((30, &table[..]))), Answers::Perhaps);
+    }
+
     /// Who cannot be told from others keeps what is their own, and still cannot end the service
     /// while a question is answered.
     #[test]
@@ -1512,5 +1626,36 @@ mod tests {
         let told = super::directory(&paths, &running, &[]).sessions;
         let told: Vec<&str> = told.iter().map(|s| s.session_id.as_str()).collect();
         assert_eq!(told, ["ses_1", "ses_3"]);
+    }
+
+    /// `remote-2` R-5: whoever only watches a terminal does not learn what it is for.
+    #[test]
+    fn a_terminal_that_is_only_shared_live_goes_without_its_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = weavr_client::StatePaths::at(dir.path());
+        let grant = |session: &str, capabilities: &[&str]| {
+            serde_json::json!({"id": "grt_1", "team_id": "team_1", "team": "core",
+                "grantee": "deniz", "scope": {"kind": "session", "id": session},
+                "capabilities": capabilities, "expires_at": "2999-01-01T00:00:00Z"})
+        };
+        let watch = ["discover", "status", "view"];
+        let shares = [
+            grant("ses_1", &watch),
+            grant("ses_2", &["discover", "status", "view", "control"]),
+            grant("ses_3", &["discover", "ask"]),
+            grant("ses_4", &watch),
+            grant("ses_4", &["discover", "ask"]),
+        ];
+        let shares = serde_json::json!(shares).to_string();
+        std::fs::write(dir.path().join("grants.json"), shares).unwrap();
+        let running = ["ses_1", "ses_2", "ses_3", "ses_4"].map(|id| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "alias": id, "workspace": dir.path(), "state": "running",
+                "started_at_ms": 0, "exit_code": null, "description": "Runs the shop"}))
+            .unwrap()
+        });
+        let told = super::directory(&paths, &running, &[]).sessions;
+        let told: Vec<_> = told.iter().map(|s| s.description.is_some()).collect();
+        assert_eq!(told, [false, false, true, true]);
     }
 }

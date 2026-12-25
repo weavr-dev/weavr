@@ -11,11 +11,14 @@ use crate::link::LinkHooks;
 
 /// How often the shared sessions are looked at for a changed agent state.
 const SHARES_LOOK: Duration = Duration::from_secs(2);
+/// How often what is shared live is compared with what the relay knows of it.
+const SHARES_COMPARE: Duration = Duration::from_secs(60);
 
 /// Starts all of it; called once, inside the runtime.
 pub(super) fn start(handler: &Arc<DaemonHandler>) {
     handler.follow_ended();
     handler.look_at_shares();
+    handler.compare_shares_again();
     handler.follow_releases();
     // Links only while this computer is logged in (WR-ARC-03).
     handler.link.begin(Arc::new(Hooks {
@@ -84,6 +87,18 @@ impl DaemonHandler {
             }
         });
     }
+
+    /// What ended only at the relay ends here too, soon after; see [`Hooks::linked`].
+    fn compare_shares_again(&self) {
+        let me = self.me.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(SHARES_COMPARE).await;
+                let Some(h) = me.upgrade() else { return };
+                h.compare_shares(crate::teams::grants(&h.paths)).await;
+            }
+        });
+    }
 }
 
 /// What the relay link hands the service.
@@ -112,6 +127,8 @@ impl LinkHooks for Hooks {
         h.conversations.retry_ready();
         h.talk.turn();
         h.publish();
+        let runtime = h.runtime.clone();
+        runtime.spawn(async move { h.compare_shares(crate::teams::grants(&h.paths)).await });
     }
 
     fn welcomed(&self, features: &[String]) {

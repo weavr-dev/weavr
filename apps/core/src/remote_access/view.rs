@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{Notify, broadcast, mpsc};
 use weavr_protocol::remote::{Invalid, MAX_RECORD, Record, VIEW_RESUME, VIEW_WINDOW};
-use weavr_session::{ProcessStatus, PtyProcess};
+use weavr_session::{OnlyDrawn, ProcessStatus, PtyProcess};
 
 use super::stream::Event;
 use crate::filter::Stripper;
@@ -90,24 +90,35 @@ impl Gauge {
 }
 
 type Live = broadcast::Receiver<Arc<[u8]>>;
+/// A picture and the output from there on; and what takes out of that output what is not drawn,
+/// where the browser is to get no more than can be seen.
+type Picture = (Vec<u8>, Live, Option<OnlyDrawn>);
 
 /// A terminal as a view needs it.
 pub trait Shown: Send + Sync + 'static {
     /// History, screen and modes for an empty terminal, and the output from there on.
-    fn whole(&self) -> (Vec<u8>, Live);
+    fn whole(&self) -> Picture;
     /// The screen and modes only, to write over what the view shows.
-    fn screen(&self) -> (Vec<u8>, Live);
+    fn screen(&self) -> Picture;
+    /// The same for somebody who gets nothing that is not drawn.
+    fn only_drawn(&self) -> (Vec<u8>, Live, OnlyDrawn);
     /// The exit code, once the process ended and its output is complete.
     fn ended(&self) -> Option<Option<i32>>;
 }
 
 impl Shown for PtyProcess {
-    fn whole(&self) -> (Vec<u8>, Live) {
-        self.view_snapshot_and_subscribe()
+    fn whole(&self) -> Picture {
+        let (image, live) = self.view_snapshot_and_subscribe();
+        (image, live, None)
     }
 
-    fn screen(&self) -> (Vec<u8>, Live) {
-        self.view_screen_and_subscribe()
+    fn screen(&self) -> Picture {
+        let (image, live) = self.view_screen_and_subscribe();
+        (image, live, None)
+    }
+
+    fn only_drawn(&self) -> (Vec<u8>, Live, OnlyDrawn) {
+        self.view_only_drawn()
     }
 
     fn ended(&self) -> Option<Option<i32>> {
@@ -118,16 +129,22 @@ impl Shown for PtyProcess {
     }
 }
 
-/// A terminal for whom it is shared with: what was there before stays here (`remote-2` R-6).
-pub struct NoHistory(pub Arc<dyn Shown>);
+/// A terminal for whom it is shared with: what was there before stays here, and so does what a
+/// program says without drawing it (`remote-2` R-5, R-6).
+pub struct ForTeammate(pub Arc<dyn Shown>);
 
-impl Shown for NoHistory {
-    fn whole(&self) -> (Vec<u8>, Live) {
-        self.0.screen()
+impl Shown for ForTeammate {
+    fn whole(&self) -> Picture {
+        self.screen()
     }
 
-    fn screen(&self) -> (Vec<u8>, Live) {
-        self.0.screen()
+    fn screen(&self) -> Picture {
+        let (image, live, only) = self.0.only_drawn();
+        (image, live, Some(only))
+    }
+
+    fn only_drawn(&self) -> (Vec<u8>, Live, OnlyDrawn) {
+        self.0.only_drawn()
     }
 
     fn ended(&self) -> Option<Option<i32>> {
@@ -144,6 +161,7 @@ struct View {
     gauge: Arc<Gauge>,
     out: mpsc::Sender<Event>,
     stripper: Stripper,
+    only: Option<OnlyDrawn>,
     live: Live,
 }
 
@@ -154,13 +172,14 @@ pub async fn show(
     gauge: Arc<Gauge>,
     out: mpsc::Sender<Event>,
 ) {
-    let (image, live) = source.whole();
+    let (image, live, only) = source.whole();
     let mut view = View {
         number,
         source,
         gauge,
         out,
         stripper: Stripper::default(),
+        only,
         live,
     };
     // The only error is that nobody listens any more.
@@ -198,7 +217,11 @@ impl View {
     }
 
     async fn output(&mut self, bytes: &[u8]) -> Result<(), Closed> {
-        let bytes = self.stripper.feed(bytes);
+        let mut bytes = self.stripper.feed(bytes);
+        // Last: whatever is taken out before this could bring two halves of a string together.
+        if let Some(only) = &mut self.only {
+            bytes = only.feed(&bytes);
+        }
         for piece in bytes.chunks(PIECE) {
             if !self.gauge.take(piece.len()) {
                 return self.catch_up().await;
@@ -215,8 +238,9 @@ impl View {
     /// Output was left out: waits for room and shows the screen as it is then.
     async fn catch_up(&mut self) -> Result<(), Closed> {
         self.gauge.room().await;
-        let (image, live) = self.source.screen();
+        let (image, live, only) = self.source.screen();
         self.live = live;
+        self.only = only;
         self.stripper = Stripper::default();
         self.image(image).await
     }
@@ -272,6 +296,7 @@ mod tests {
     /// A terminal in memory: a screen, and output from the test.
     struct Memory {
         parser: Mutex<vt100::Parser>,
+        drawn: Mutex<OnlyDrawn>,
         output: broadcast::Sender<Arc<[u8]>>,
         ended: Mutex<Option<Option<i32>>>,
     }
@@ -280,6 +305,7 @@ mod tests {
         fn new() -> Arc<Memory> {
             Arc::new(Memory {
                 parser: Mutex::new(screen()),
+                drawn: Mutex::default(),
                 output: broadcast::channel(1024).0,
                 ended: Mutex::default(),
             })
@@ -288,6 +314,7 @@ mod tests {
         fn print(&self, bytes: &[u8]) {
             let mut parser = self.parser.lock().unwrap();
             parser.process(bytes);
+            self.drawn.lock().unwrap().follow(bytes);
             let _ = self.output.send(Arc::from(bytes));
         }
     }
@@ -298,15 +325,20 @@ mod tests {
     }
 
     impl Shown for Memory {
-        fn whole(&self) -> (Vec<u8>, Live) {
-            let (mut bytes, live) = self.screen();
+        fn whole(&self) -> Picture {
+            let (mut bytes, live, _) = self.only_drawn();
             bytes.extend_from_slice(b"WHOLE");
-            (bytes, live)
+            (bytes, live, None)
         }
-        fn screen(&self) -> (Vec<u8>, Live) {
+        fn screen(&self) -> Picture {
+            let (bytes, live, _) = self.only_drawn();
+            (bytes, live, None)
+        }
+        fn only_drawn(&self) -> (Vec<u8>, Live, OnlyDrawn) {
             let parser = self.parser.lock().unwrap();
             let live = self.output.subscribe();
-            (parser.screen().contents_formatted().into_bytes(), live)
+            let image = parser.screen().contents_formatted().into_bytes();
+            (image, live, *self.drawn.lock().unwrap())
         }
         fn ended(&self) -> Option<Option<i32>> {
             *self.ended.lock().unwrap()
@@ -319,18 +351,23 @@ mod tests {
         /// What the browser draws, and all it got.
         screen: vt100::Parser,
         got: u64,
+        raw: Vec<u8>,
     }
 
     fn shown(source: &Arc<Memory>) -> Shown1 {
+        shown_as(Arc::clone(source) as _)
+    }
+
+    fn shown_as(source: Arc<dyn Shown>) -> Shown1 {
         let gauge = Arc::new(Gauge::default());
         let (tx, out) = mpsc::channel(4);
-        let source: Arc<dyn Shown> = Arc::clone(source) as _;
         tokio::spawn(show(7, source, Arc::clone(&gauge), tx));
         Shown1 {
             gauge,
             out,
             screen: screen(),
             got: 0,
+            raw: Vec::new(),
         }
     }
 
@@ -362,6 +399,7 @@ mod tests {
         fn draw(&mut self, bytes: &[u8]) {
             self.screen.process(bytes);
             self.got += bytes.len() as u64;
+            self.raw.extend_from_slice(bytes);
         }
 
         async fn silent(&mut self) -> bool {
@@ -479,5 +517,38 @@ mod tests {
         }
         assert_eq!(view.next().await.0, "image");
         assert!(view.text().contains("2999"));
+    }
+
+    /// `remote-2` AC-7: also when the view begins, or begins again, in the middle of a string.
+    #[tokio::test]
+    async fn ac_7_a_teammate_gets_only_what_is_drawn() {
+        let source = Memory::new();
+        source.print(b"bir\r\n\x1b]7;file:///projeler/");
+        let mut view = shown_as(Arc::new(ForTeammate(Arc::clone(&source) as _)));
+        assert_eq!(view.next().await.0, "image");
+        source.print(b"gizli-magaza\x07iki\x1b");
+        assert_eq!(view.next().await, ("output", 3));
+        source.print(b"]52;c;gizli\x1b\\\x1b[1muc");
+        assert_eq!(view.next().await.0, "output");
+        // It falls behind while a string is under way.
+        for i in 0..3000 {
+            source.print(format!("{i}\r\n").as_bytes());
+        }
+        source.print(b"\x1b]0;gizli");
+        while view.next().await.0 != "image" {}
+        source.print(b"gizli\x07son");
+        while !view.text().contains("son") {
+            view.next().await;
+        }
+        let raw = String::from_utf8_lossy(&view.raw);
+        assert!(!raw.contains("gizli") && !raw.contains("\x1b]"), "{raw:?}");
+        assert!(raw.contains("iki") && raw.contains("\x1b[1muc"), "{raw:?}");
+
+        // The owner's own browser goes on getting all of it.
+        let mut own = shown(&source);
+        assert_eq!(own.next().await.0, "image");
+        source.print(b"\x1b]0;baslik\x07");
+        own.next().await;
+        assert!(String::from_utf8_lossy(&own.raw).contains("baslik"));
     }
 }

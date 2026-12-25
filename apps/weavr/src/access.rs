@@ -105,6 +105,7 @@ pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Fa
         "share_failed" => (EXIT_UNREACHABLE, "error.share_failed"),
         "share_ended_here" => (EXIT_UNREACHABLE, "error.share_ended_here"),
         "share_ended_here_only" => (EXIT_UNREACHABLE, "error.share_ended_here_only"),
+        "typing_ended_only" => (EXIT_UNREACHABLE, "error.typing_ended_only"),
         "earlier_grant_kept" => (EXIT_UNREACHABLE, "error.grant_earlier_kept"),
         "server:unreachable" => (EXIT_UNREACHABLE, "error.grant_unreachable"),
         "server:unanswered" => (EXIT_UNREACHABLE, "error.server_unanswered"),
