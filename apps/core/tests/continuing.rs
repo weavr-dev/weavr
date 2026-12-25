@@ -682,6 +682,31 @@ async fn what_stopped_with_the_service_goes_on_when_its_workspace_is_opened() {
     assert_eq!((again, went_on), (layout, Vec::new()));
 }
 
+/// AC-7: options and a task that are nothing Weavr itself starts an agent with.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_goes_on_whatever_it_was_started_with() {
+    let place = Place::new();
+    let options = ["--model", "opus", "--remote-control", "review"];
+    let mut given = options.to_vec();
+    given.push("fix the login");
+    let agent = place.start("review", &given).await;
+    assert_eq!(args(&place, &agent.id).await, given, "started as written");
+    place.talk(&agent.id).await;
+    let of_tomorrow = place.start("docs", &["--of-tomorrow", "fix-it"]).await;
+    place.talk(&of_tomorrow.id).await;
+    place.shows_all(&[&agent.id, &of_tomorrow.id]).await;
+    place.restart();
+
+    let (_, sessions, went_on) = place.go_on(&[]).await;
+    assert_eq!(went_on.len(), 1, "{went_on:?}");
+    let now = args(&place, went_on[0].new.as_ref().unwrap()).await;
+    assert_eq!(now[..4], options);
+    assert_eq!((now[4].as_str(), now.len()), ("--resume", 6));
+    // Its word may be a value or a task: the person is asked, and it is not lost.
+    let asks = sessions.iter().find(|s| s.id == of_tomorrow.id).unwrap();
+    assert_eq!(asks.continues, Some(Continues::Choose));
+}
+
 /// AC-2.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_surfaces_at_once_start_nothing_twice() {
