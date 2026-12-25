@@ -355,3 +355,84 @@ fn agents_that_ended_with_the_service_go_on() {
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+/// What an interface says that shows who is connected, once, on a connection of its own.
+fn shows_sign() -> serde_json::Value {
+    serde_json::json!({"type": "ShowsSign"})
+}
+
+/// The reply to it: so many windows count now, this one among them.
+fn counted(windows: usize) -> serde_json::Value {
+    serde_json::json!({"type": "Counted", "windows": windows})
+}
+
+/// `remote-2` AC-6: the service knows how many windows can show the sign.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_counts_while_it_is_open_and_not_after() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    let (mut first, _) = plain_connection(home.path()).await;
+    assert_eq!(said(&mut first, &shows_sign()).await, counted(1));
+    let (mut second, _) = plain_connection(home.path()).await;
+    assert_eq!(said(&mut second, &shows_sign()).await, counted(2));
+
+    drop(first);
+    // Only a new window hears the number, and it counts itself.
+    let start = std::time::Instant::now();
+    loop {
+        let (mut next, _) = plain_connection(home.path()).await;
+        let reply = said(&mut next, &shows_sign()).await;
+        if reply == counted(2) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{reply}");
+        drop(next);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // A service that starts again knows of none, also while a program still holds the old end.
+    ok(&home, &["daemon", "stop", "--yes"]);
+    ok(&home, &["sessions"]);
+    let (mut again, _) = plain_connection(home.path()).await;
+    assert_eq!(said(&mut again, &shows_sign()).await, counted(1));
+    drop(second);
+}
+
+/// Not a test of its own: the test below runs it inside a session. It says that it shows the
+/// sign, writes down the answer and stays, as a window would.
+#[tokio::test]
+#[ignore = "run inside a session by the test below"]
+async fn says_that_it_shows_the_sign() {
+    let home = std::env::var_os("WEAVR_HOME").unwrap();
+    let home = std::path::Path::new(&home);
+    let (mut pipe, _) = plain_connection(home).await;
+    let reply = said(&mut pipe, &shows_sign()).await;
+    std::fs::write(home.join("said.part"), reply.to_string()).unwrap();
+    std::fs::rename(home.join("said.part"), home.join("said.txt")).unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+}
+
+/// OQ-19: an agent cannot stand in for a sign that nobody sees.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_in_a_terminal_is_no_window() {
+    let home = TestHome::new();
+    let this = std::env::current_exe().unwrap();
+    let inside = [
+        "session",
+        "start",
+        "--",
+        this.to_str().unwrap(),
+        "says_that_it_shows_the_sign",
+        "--exact",
+        "--ignored",
+    ];
+    ok(&home, &inside);
+    let file = home.path().join("said.txt");
+    assert!(wait_until(Duration::from_secs(60), || file.exists()));
+    let reply = std::fs::read_to_string(&file).unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(reply["code"], "refused_from_session", "{reply}");
+    // It is still there, and a person's window is the only one.
+    let (mut window, _) = plain_connection(home.path()).await;
+    assert_eq!(said(&mut window, &shows_sign()).await, counted(1));
+}

@@ -1,3 +1,5 @@
 [toolchain]
-channel = "stable"
+# One exact version (WR-RS-06): the lints of a new compiler would turn a pull request red that has
+# nothing to do with them. Raising it is a change of its own.
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]

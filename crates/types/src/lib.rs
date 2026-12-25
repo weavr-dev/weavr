@@ -17,6 +17,10 @@
 //! # Ok::<(), weavr_types::IdError>(())
 //! ```
 
+// `--all-features` switches it on too, so a program that is built to be released cannot have it.
+#[cfg(all(feature = "share-terminal", not(debug_assertions)))]
+compile_error!("share-terminal is for trying it out: no release may hold it (remote-2, D-2)");
+
 mod agent;
 mod alias;
 mod capability;

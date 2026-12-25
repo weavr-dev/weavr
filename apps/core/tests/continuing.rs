@@ -3,17 +3,20 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/screen.rs"]
+mod screen;
 mod support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde_json::{Value, json};
 use support::*;
 use weavr_client::{
     AttachEvent, Attached, Connection, Request, Response, SessionView, StatePaths, WentOn,
 };
 use weavr_session::{Layout, SessionId, SessionState};
-use weavr_types::Continues;
+use weavr_types::{Child, Continues, Stage};
 
 /// A service whose tools keep their records in `claude`, beside a fake `claude.exe`.
 struct Place {
@@ -70,11 +73,15 @@ impl Place {
     }
 
     async fn start(&self, name: &str, args: &[&str]) -> SessionView {
+        self.start_in(&self.work, name, args).await
+    }
+
+    async fn start_in(&self, folder: &Path, name: &str, args: &[&str]) -> SessionView {
         let request = Request::StartSession {
             alias: Some(name.to_owned()),
             program: Some(self.tool.clone()),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
-            cwd: self.work.clone(),
+            cwd: folder.to_owned(),
             cols: 80,
             rows: 24,
         };
@@ -127,6 +134,7 @@ impl Place {
             empty: true,
             ended: true,
             go_on: None,
+            unseen: false,
         };
         match self.call(request).await {
             Response::Workspace {
@@ -588,9 +596,26 @@ async fn a_shell_that_was_started_with_a_command_is_only_started_again() {
     assert_eq!((left.continues, left.left), (None, true));
 }
 
+/// What a surface asks that lets everything go on except `away`, or with `None` nothing.
+fn opening(folder: &Path, away: Option<&[&str]>, unseen: bool) -> Request {
+    Request::OpenWorkspace {
+        path: folder.to_owned(),
+        cols: 80,
+        rows: 24,
+        empty: true,
+        ended: true,
+        go_on: away.map(|away| away.iter().map(|a| (*a).to_owned()).collect()),
+        unseen,
+    }
+}
+
 impl Place {
     /// Several terminals, each in a tab of its own.
     async fn shows_all(&self, ids: &[&str]) {
+        self.shows_in(&self.work, ids).await;
+    }
+
+    async fn shows_in(&self, folder: &Path, ids: &[&str]) {
         let mut layout = Layout::new(None);
         for (at, id) in ids.iter().enumerate() {
             let pane = match at {
@@ -600,7 +625,7 @@ impl Place {
             layout.assign(pane, SessionId::parse(id).unwrap());
         }
         let save = Request::SaveLayout {
-            path: self.work.clone(),
+            path: folder.to_owned(),
             layout,
             revision: None,
         };
@@ -609,15 +634,8 @@ impl Place {
 
     /// Opens the workspace as a surface that lets everything go on except `away`.
     async fn go_on(&self, away: &[&str]) -> (Layout, Vec<SessionView>, Vec<WentOn>) {
-        let request = Request::OpenWorkspace {
-            path: self.work.clone(),
-            cols: 80,
-            rows: 24,
-            empty: true,
-            ended: true,
-            go_on: Some(away.iter().map(|a| (*a).to_owned()).collect()),
-        };
-        match self.call(request).await {
+        let away = Some(away);
+        match self.call(opening(&self.work, away, false)).await {
             Response::Workspace {
                 layout,
                 sessions,
@@ -626,6 +644,61 @@ impl Place {
             } => (*layout, sessions, went_on),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The same for a workspace that nobody looks at.
+    async fn go_on_unseen(&self, folder: &Path, away: &[&str]) -> (Layout, Vec<WentOn>) {
+        match self.call(opening(folder, Some(away), true)).await {
+            Response::Workspace {
+                layout, went_on, ..
+            } => (*layout, went_on),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A folder of its own for another workspace.
+    fn folder(&self, name: &str) -> PathBuf {
+        let folder = self.home.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// The workspaces, the one that was used last first, and when that was.
+    async fn used(&self) -> Vec<(PathBuf, i64)> {
+        match self.call(Request::ListWorkspaces).await {
+            Response::Workspaces { workspaces } => {
+                let used = workspaces.into_iter().map(|w| (w.path, w.updated_at_ms));
+                used.collect()
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn running(&self) -> Vec<SessionView> {
+        match self.call(Request::ListSessions).await {
+            Response::Sessions { mut sessions } => {
+                sessions.retain(|s| s.state == SessionState::Running);
+                sessions
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Starts one from inside the shell `from`, as an agent does there.
+    async fn helper(&self, from: &str, rest: &str) -> SessionView {
+        let mut view = self.attach(from).await;
+        let line = format!("\"{}\" session start --name helper {rest}", cli());
+        says(&mut view, &line).await;
+        for _ in 0..50 {
+            let Response::Sessions { sessions } = self.call(Request::ListSessions).await else {
+                panic!("no list")
+            };
+            if let Some(helper) = sessions.into_iter().find(|s| s.alias == "helper") {
+                return helper;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("no helper");
     }
 
     async fn talk(&self, id: &str) {
@@ -682,6 +755,70 @@ async fn what_stopped_with_the_service_goes_on_when_its_workspace_is_opened() {
     assert_eq!((again, went_on), (layout, Vec::new()));
 }
 
+/// AC-7: options and a task that are nothing Weavr itself starts an agent with.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_goes_on_whatever_it_was_started_with() {
+    let place = Place::new();
+    let options = ["--model", "opus", "--remote-control", "review"];
+    let mut given = options.to_vec();
+    given.push("fix the login");
+    let agent = place.start("review", &given).await;
+    assert_eq!(args(&place, &agent.id).await, given, "started as written");
+    place.talk(&agent.id).await;
+    let of_tomorrow = place.start("docs", &["--of-tomorrow", "fix-it"]).await;
+    place.talk(&of_tomorrow.id).await;
+    // The same line from inside another terminal, which is how an agent starts its helpers.
+    let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
+    let line = format!(
+        "-- \"{}\" {} \"fix the login\"",
+        place.tool,
+        options.join(" ")
+    );
+    let helper = place.helper(&shell.id, &line).await;
+    assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
+    assert_eq!(args(&place, &helper.id).await, given);
+    place.talk(&helper.id).await;
+    let all = [&agent, &of_tomorrow, &shell, &helper].map(|s| s.id.as_str());
+    place.shows_all(&all).await;
+    place.restart();
+
+    let (_, sessions, went_on) = place.go_on(&[]).await;
+    for one in [&agent, &helper] {
+        let went = went_on.iter().find(|w| w.old == one.id).unwrap();
+        let now = args(&place, went.new.as_ref().unwrap()).await;
+        assert_eq!(now[..4], options);
+        assert_eq!((now[4].as_str(), now.len()), ("--resume", 6));
+    }
+    assert!(went_on.iter().all(|w| w.old != of_tomorrow.id));
+    // Its word may be a value or a task: the person is asked, and it is not lost.
+    let asks = sessions.iter().find(|s| s.id == of_tomorrow.id).unwrap();
+    assert_eq!(asks.continues, Some(Continues::Choose));
+}
+
+/// AC-8: whoever looks while everything is being stopped may see a tool that is ending. It is
+/// still there and says no longer which conversation it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_ends_a_moment_before_its_shell_goes_on() {
+    let place = Place::new();
+    let shell = place.shell(None, &[]).await;
+    let mut view = place.attach(&shell.id).await;
+    says(&mut view, &format!("\"{}\"", place.tool)).await;
+    sees(&mut view, "fix lint errors").await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    let conversation = place.records().remove(0);
+    place.shows(Some(&shell.id)).await;
+    place.call(Request::Stages).await;
+    std::fs::remove_dir_all(place.home.path().join("claude/sessions")).unwrap();
+    place.call(Request::Stages).await;
+
+    assert_eq!(place.left().await.continues, Some(Continues::Yes));
+    let (_, _, went_on) = place.go_on(&[]).await;
+    let new = went_on[0].new.as_ref().unwrap();
+    let resumed = format!("Resumed {conversation}");
+    sees(&mut place.attach(new).await, &resumed).await;
+}
+
 /// AC-2.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_surfaces_at_once_start_nothing_twice() {
@@ -698,6 +835,36 @@ async fn two_surfaces_at_once_start_nothing_twice() {
         panic!("no list")
     };
     assert_eq!(sessions.len(), 2);
+}
+
+/// The same with the buttons of those that another surface lets go on in this moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn buttons_and_another_surface_at_once_start_nothing_twice() {
+    const MANY: usize = 8;
+    let place = Place::new();
+    let mut shells = Vec::new();
+    for _ in 0..MANY {
+        shells.push(place.shell(None, &[]).await.id);
+    }
+    let ids: Vec<&str> = shells.iter().map(String::as_str).collect();
+    place.shows_all(&ids).await;
+    place.restart();
+    // Connected before, so that they ask in the same moment.
+    let mut presses = tokio::task::JoinSet::new();
+    let mut other = place.connect().await;
+    for session in shells {
+        let mut button = place.connect().await;
+        let press = Request::StartAgain {
+            session,
+            going_on: false,
+            cols: 80,
+            rows: 24,
+        };
+        presses.spawn(async move { button.call(press).await.unwrap() });
+    }
+    let unseen = opening(&place.work, Some(&[]), true);
+    let (_, pressed) = tokio::join!(other.call(unseen), presses.join_all());
+    assert_eq!(place.running().await.len(), MANY, "{pressed:?}");
 }
 
 /// AC-3 and AC-6.
@@ -726,6 +893,155 @@ async fn one_that_cannot_go_on_keeps_its_pane_and_holds_up_nobody() {
     assert_eq!(went_on[0].refused.as_deref(), Some("folder_missing"));
     assert!(went_on[1].new.is_some());
     assert_eq!(layout.sessions()[0].as_str(), lost.id);
+}
+
+/// A line that the tool writes into its record when a turn is over.
+fn turn_over() -> Value {
+    json!({"type": "system", "subtype": "turn_duration", "isSidechain": false,
+        "timestamp": "2026-12-25T10:00:10.000Z"})
+}
+
+/// A command of the tool that runs on in the background.
+fn begins(task: &str, name: &str) -> [Value; 2] {
+    let input = json!({"command": "sleep 90", "description": name, "run_in_background": true});
+    [
+        json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": task, "name": "Bash", "input": input}]}}),
+        json!({"type": "user", "timestamp": "2026-12-25T10:00:00.000Z",
+            "toolUseResult": {"backgroundTaskId": task}, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": task, "content": ""}]}}),
+    ]
+}
+
+/// The word of the tool that this work ended.
+fn ends(task: &str) -> Value {
+    json!({"type": "queue-operation", "operation": "enqueue",
+        "timestamp": "2026-12-25T10:00:20.000Z", "content": format!(
+        "<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n</task-notification>")})
+}
+
+/// The details of a background command over the input row.
+const DETAILS: &str = "────────|~~Shell~details|~~Status:~running|~~←~to~go~back~·~esc~to~close";
+
+/// What the service says of one agent: the stage, and its work by name.
+type Told = (Option<Stage>, Option<Vec<Option<String>>>);
+
+/// A fake tool that only draws, and whose record the test writes.
+struct Drawn<'a> {
+    place: &'a Place,
+    id: String,
+    view: Attached,
+}
+
+impl<'a> Drawn<'a> {
+    /// Shows `screens` one after the other; the last one stays.
+    async fn new(place: &'a Place, screens: &[&str]) -> Drawn<'a> {
+        let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
+        let mut view = place.attach(&shell.id).await;
+        let screens: Vec<String> = screens.iter().map(|s| format!("\"{s}\"")).collect();
+        let screens = screens.join(" ");
+        let typed = format!("\"{}\" --with-record --fake-stages {screens}", place.tool);
+        sees(&mut view, "shop-api>").await;
+        says(&mut view, &typed).await;
+        Drawn {
+            place,
+            id: shell.id,
+            view,
+        }
+    }
+
+    fn only_file(&self, folder: &str) -> PathBuf {
+        let folder = self.place.home.path().join("claude").join(folder);
+        let mut files = std::fs::read_dir(folder).unwrap();
+        files.next().unwrap().unwrap().path()
+    }
+
+    fn writes(&self, lines: &[Value]) {
+        use std::io::Write;
+        let folder = self.only_file("projects");
+        let record = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap();
+        let mut file = std::fs::OpenOptions::new();
+        let mut file = file.append(true).open(record.path()).unwrap();
+        for line in lines {
+            writeln!(file, "{line}").unwrap();
+        }
+    }
+
+    /// What the tool says of itself.
+    fn is(&self, status: &str) {
+        let file = self.only_file("sessions");
+        let mut session: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        session["status"] = status.into();
+        std::fs::write(file, session.to_string()).unwrap();
+    }
+
+    async fn told(&self) -> Option<Told> {
+        let Response::Stages { stages } = self.place.call(Request::Stages).await else {
+            panic!("no stages")
+        };
+        let agent = stages.into_iter().find(|s| s.session_id == self.id)?;
+        let names = |work: Vec<Child>| work.into_iter().map(|c| c.name).collect();
+        Some((agent.stage, agent.background.map(names)))
+    }
+
+    async fn tells(&self, wanted: Told) {
+        let mut last = None;
+        for _ in 0..75 {
+            last = self.told().await;
+            if last.as_ref() == Some(&wanted) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("never {wanted:?}: {last:?}")
+    }
+}
+
+/// `adapter-5` AC-8: the view is open before anybody asks what the agent does, so its record is
+/// all there is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_behind_a_view_is_told_from_its_record() {
+    let place = Place::new();
+    let mut agent = Drawn::new(&place, &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    let build = || Some(vec![Some("Wait for the build".to_owned())]);
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    agent.tells((Some(Stage::Idle), build())).await;
+    // A turn that begins behind the view.
+    let next = json!({"type": "user", "isMeta": true, "isSidechain": false,
+        "timestamp": "2026-12-25T10:00:15.000Z", "message": {"content": "Go on"}});
+    agent.is("busy");
+    agent.writes(&[next]);
+    agent.tells((Some(Stage::Working), build())).await;
+    // Interrupted: nothing says so for certain.
+    agent.is("idle");
+    agent.tells((None, None)).await;
+    // The work ended, and as long as it is busy nobody hears "finished".
+    agent.is("busy");
+    agent.writes(&[turn_over(), ends("b1")]);
+    agent.tells((None, None)).await;
+    agent.is("idle");
+    agent.tells((Some(Stage::Idle), Some(vec![]))).await;
+}
+
+/// What the screen counted before the view was opened runs on, although no record knows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_only_the_screen_counted_still_runs_behind_a_view() {
+    let place = Place::new();
+    let rest = "────────|❯~|────────|~~⏵⏵~auto~mode~on~·~1~shell,~1~monitor";
+    let mut agent = Drawn::new(&place, &[rest, rest, DETAILS]).await;
+    let counted = Some(vec![None, None]);
+    agent.tells((Some(Stage::Idle), counted)).await;
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    let build = Some("Wait for the build".to_owned());
+    let both = Some(vec![build, None]);
+    agent.tells((Some(Stage::Idle), both.clone())).await;
+    sees(&mut agent.view, "Status: running").await;
+    agent.tells((Some(Stage::Idle), both)).await;
+    agent.writes(&[ends("b1")]);
+    agent.tells((Some(Stage::Idle), Some(vec![None]))).await;
 }
 
 /// `session-10`, AC-2.
@@ -777,6 +1093,66 @@ async fn what_goes_on_in_a_terminal_is_told_and_what_cannot_be_told_too() {
     assert_eq!(place.call(request).await, none);
 }
 
+/// `session-10`, AC-9: a command that only waits for a helper says so while that one runs, and
+/// what the command is does not leave the service.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_waits_for_a_helper_says_so_while_that_runs() {
+    let place = Place::new();
+    let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
+    let helper = place.helper(&shell.id, "").await;
+    assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
+    // It has the same name, and nobody here started it.
+    place.start("helper", &[]).await;
+    let mut view = place.attach(&shell.id).await;
+    says(&mut view, &format!("\"{}\" --with-shell", place.tool)).await;
+    sees(&mut view, "fix lint errors").await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+
+    let projects = std::fs::read_dir(place.home.path().join("claude/projects")).unwrap();
+    let mut records = projects.flatten().map(|p| p.path());
+    let record = records.find_map(|p| std::fs::read_dir(p).ok()?.flatten().next());
+    let input = serde_json::json!({"command": "node wait-for.js helper",
+        "description": "Wait for the review", "run_in_background": true});
+    let asked = serde_json::json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "u1", "name": "Bash", "input": input}]}});
+    let began = serde_json::json!({"type": "user", "timestamp": "2026-12-25T10:00:00.000Z",
+        "toolUseResult": {"backgroundTaskId": "b1"}, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "u1", "content": ""}]}});
+    let mut text = std::fs::read_to_string(record.as_ref().unwrap().path()).unwrap();
+    text.push_str(&format!("{asked}\n{began}\n"));
+    std::fs::write(record.unwrap().path(), text).unwrap();
+
+    let work = async |waits: Option<&str>| {
+        let mut last = None;
+        for _ in 0..50 {
+            let Response::Stages { stages } = place.call(Request::Stages).await else {
+                panic!("no stages")
+            };
+            assert!(!format!("{stages:?}").contains("wait-for.js"));
+            let agent = stages.into_iter().find(|s| s.session_id == shell.id);
+            last = agent.and_then(|a| a.background);
+            let one = last.as_deref().and_then(|work| match work {
+                [one] => one.name.as_deref().map(|_| one.waits_for.as_deref()),
+                _ => None,
+            });
+            if one == Some(waits) {
+                return last.unwrap().remove(0);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("never {waits:?}: {last:?}")
+    };
+    let waiting = work(Some(&helper.id)).await;
+    assert_eq!(waiting.name.as_deref(), Some("Wait for the review"));
+    let end = Request::Terminate {
+        target: helper.id.clone(),
+    };
+    place.call(end).await;
+    let goes_on = work(None).await;
+    assert_eq!(goes_on.id.as_deref(), Some("b1"));
+}
+
 /// `session-10`, AC-5 and AC-7: who starts a terminal from inside another one is found by the
 /// process, and stays its starter when it goes on in a new session.
 #[tokio::test(flavor = "multi_thread")]
@@ -785,25 +1161,8 @@ async fn a_terminal_started_inside_another_one_stands_below_it() {
     let other = place.home.path().join("web-shop");
     std::fs::create_dir_all(&other).unwrap();
     let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
-    let mut view = place.attach(&shell.id).await;
-    let weavr = cli();
-    let line = format!(
-        "\"{weavr}\" session start --name helper --cwd \"{}\"",
-        other.display()
-    );
-    says(&mut view, &line).await;
-    let mut helper = None;
-    for _ in 0..50 {
-        let Response::Sessions { sessions } = place.call(Request::ListSessions).await else {
-            panic!("no list")
-        };
-        helper = sessions.into_iter().find(|s| s.alias == "helper");
-        if helper.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let helper = helper.unwrap();
+    let cwd = format!("--cwd \"{}\"", other.display());
+    let helper = place.helper(&shell.id, &cwd).await;
     assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
     assert_eq!(helper.home.as_ref(), Some(&place.work));
     assert_eq!(helper.workspace, other);
@@ -824,4 +1183,236 @@ async fn a_terminal_started_inside_another_one_stands_below_it() {
     let (_, sessions, went_on) = place.go_on(&[]).await;
     assert_eq!(went_on.len(), 1);
     assert_eq!(sessions[0].home.as_ref(), Some(&place.work));
+}
+
+/// AC-9: where nobody looks, what was running goes on, and nothing else changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_go_on_in_every_workspace_and_only_one_is_opened() {
+    let place = Place::new();
+    let [web, docs] = ["shop-web", "shop-docs"].map(|name| place.folder(name));
+    let mut agents = Vec::new();
+    for (folder, name) in [(&place.work, "api"), (&web, "web"), (&docs, "docs")] {
+        let agent = place.start_in(folder, name, &[]).await;
+        place.talk(&agent.id).await;
+        place.shows_in(folder, &[&agent.id]).await;
+        agents.push(agent);
+    }
+    // A tab that nobody has started anything in yet: another surface may have just made it.
+    let mut layout = Layout::new(Some(SessionId::parse(&agents[1].id).unwrap()));
+    layout.new_tab("2");
+    let save = Request::SaveLayout {
+        path: web.clone(),
+        layout: layout.clone(),
+        revision: None,
+    };
+    assert_eq!(place.call(save).await, Response::Saved);
+    place.restart();
+
+    let (_, _, went_on) = place.go_on(&[]).await;
+    assert_eq!(went_on.len(), 1, "the open one first: {went_on:?}");
+    assert_eq!(place.running().await.len(), 1);
+    let used = place.used().await;
+    assert_eq!((used.len(), &used[0].0), (3, &place.work));
+    let (now, went_on) = place.go_on_unseen(&web, &[]).await;
+    let new = SessionId::parse(went_on[0].new.as_ref().unwrap()).unwrap();
+    layout.assign(layout.tabs[0].focus, new);
+    assert_eq!(now, layout);
+    let (_, went_on) = place.go_on_unseen(&docs, &[]).await;
+    assert_eq!((went_on.len(), went_on[0].alias.as_str()), (1, "docs"));
+    let mut names: Vec<String> = place.running().await.into_iter().map(|s| s.alias).collect();
+    names.sort();
+    assert_eq!(names, ["api", "docs", "web"]);
+    for one in place.running().await {
+        sees(&mut place.attach(&one.id).await, "Resumed").await;
+    }
+    assert_eq!(place.used().await, used, "none was used since");
+
+    // Once more there is nothing to do, and a folder does not become a workspace by it.
+    assert_eq!(place.go_on_unseen(&web, &[]).await, (layout, Vec::new()));
+    let other = opening(&place.folder("other"), Some(&[]), true);
+    assert_eq!(place.call(other).await, Response::NotFound);
+    assert_eq!(place.used().await, used);
+    assert_eq!(place.running().await.len(), 3);
+}
+
+/// AC-10: G-2 to G-4 and G-9 where nobody looks, and G-13.
+#[tokio::test(flavor = "multi_thread")]
+async fn where_nobody_looks_the_same_ones_stay_as_they_are() {
+    let place = Place::new();
+    let (web, gone) = (place.folder("shop-web"), place.folder("gone"));
+    let start = |name: &'static str, args: &'static [&'static str]| {
+        let (place, web) = (&place, &web);
+        async move {
+            let one = place.start_in(web, name, args).await;
+            place.talk(&one.id).await;
+            one
+        }
+    };
+    let unsure = start("unsure", &["--of-tomorrow", "fix-it"]).await;
+    let away = start("away", &[]).await;
+    let over = start("over", &[]).await;
+    let certain = start("certain", &[]).await;
+    let lost = place.start_in(&gone, "lost", &[]).await;
+    place.talk(&lost.id).await;
+    let all = [&unsure, &away, &over, &certain, &lost].map(|s| s.id.as_str());
+    place.shows_in(&web, &all).await;
+    let mut view = place.attach(&over.id).await;
+    says(&mut view, "/exit").await;
+    how_it_ended(&mut view).await;
+    place.restart();
+    std::fs::remove_dir(&gone).unwrap();
+
+    // Turned off, nothing starts.
+    let off = place.call(opening(&web, None, true)).await;
+    assert!(matches!(off, Response::Workspace { went_on, .. } if went_on.is_empty()));
+    assert!(place.running().await.is_empty());
+
+    let (layout, went_on) = place.go_on_unseen(&web, &[&away.id]).await;
+    let told: Vec<_> = went_on
+        .iter()
+        .map(|w| (w.old.as_str(), w.new.is_some(), w.refused.as_deref()))
+        .collect();
+    let expected = [
+        (certain.id.as_str(), true, None),
+        (lost.id.as_str(), false, Some("folder_missing")),
+    ];
+    assert_eq!(told, expected);
+    let ids: Vec<String> = layout.sessions().iter().map(ToString::to_string).collect();
+    let new = went_on[0].new.clone().unwrap();
+    let now = [&unsure.id, &away.id, &over.id, &new, &lost.id];
+    assert!(ids.iter().eq(now), "{ids:?}");
+
+    // What could not go on was said. Whoever opens the workspace is told again.
+    let (_, went_on) = place.go_on_unseen(&web, &[&away.id]).await;
+    assert_eq!(went_on, []);
+    let opened = place.call(opening(&web, Some(&[&away.id]), false)).await;
+    let Response::Workspace { went_on, .. } = opened else {
+        panic!("{opened:?}")
+    };
+    assert_eq!(went_on[0].refused.as_deref(), Some("folder_missing"));
+}
+
+/// AC-11: what is left from longer ago waits for its person, however often the service was
+/// started since without anything in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_ran_last_goes_on_where_nobody_looks() {
+    let place = Place::new();
+    let web = place.folder("shop-web");
+    for (folder, name) in [(&place.work, "api"), (&web, "web")] {
+        let agent = place.start_in(folder, name, &[]).await;
+        place.talk(&agent.id).await;
+        place.shows_in(folder, &[&agent.id]).await;
+    }
+    place.restart();
+    place.restart();
+    let (_, went_on) = place.go_on_unseen(&web, &[]).await;
+    assert_eq!(went_on.len(), 1, "nothing ran in between");
+    sees(
+        &mut place.attach(went_on[0].new.as_ref().unwrap()).await,
+        "Resumed",
+    )
+    .await;
+    place.restart();
+    let work = place.work.clone();
+    assert_eq!(place.go_on_unseen(&work, &[]).await.1, []);
+    assert_eq!(place.go_on_unseen(&web, &[]).await.1.len(), 1);
+    assert_eq!(place.go_on(&[]).await.2.len(), 1, "opened, it goes on");
+}
+
+/// AC-2 where one surface opens the workspace that another one lets go on unseen: nothing runs
+/// twice, and each terminal is in the pane it had.
+#[tokio::test(flavor = "multi_thread")]
+async fn opened_while_it_goes_on_every_terminal_keeps_its_pane() {
+    const MANY: usize = 6;
+    let place = Place::new();
+    let mut shells = Vec::new();
+    for _ in 0..MANY {
+        shells.push(place.shell(None, &[]).await.id);
+    }
+    for away in [Some(&[][..]), None] {
+        let ids: Vec<&str> = shells.iter().map(String::as_str).collect();
+        place.shows_all(&ids).await;
+        place.restart();
+        let work = place.work.clone();
+        let opened = async {
+            while place.running().await.is_empty() {}
+            place.call(opening(&place.work, away, false)).await
+        };
+        let ((_, went_on), opened) = tokio::join!(place.go_on_unseen(&work, &[]), opened);
+        let Response::Workspace {
+            layout, sessions, ..
+        } = opened
+        else {
+            panic!("{opened:?}")
+        };
+        let new: Vec<String> = went_on.iter().filter_map(|w| w.new.clone()).collect();
+        let shown: Vec<String> = layout.sessions().iter().map(ToString::to_string).collect();
+        // It failed once: one shell had not gone on. Not explained for certain, so say what there was.
+        assert_eq!(
+            (new.len(), &shown),
+            (MANY, &new),
+            "away: {away:?}\n{went_on:#?}\n{sessions:#?}"
+        );
+        assert_eq!(place.go_on(&[]).await.0, *layout);
+        assert_eq!(place.running().await.len(), MANY);
+        shells = new;
+    }
+}
+
+/// AC-9 and G-14 in the terminal interface: whatever is closed in the middle goes on the next
+/// time, and the person stays where they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_interface_lets_every_workspace_go_on() {
+    let place = Place::new();
+    let [web, docs] = ["shop-web", "shop-docs"].map(|name| place.folder(name));
+    for (folder, name) in [(&place.work, "api"), (&web, "web"), (&docs, "docs")] {
+        let agent = place.start_in(folder, name, &[]).await;
+        place.talk(&agent.id).await;
+        place.shows_in(folder, &[&agent.id]).await;
+    }
+    let open = || screen::run_in_terminal(&place.home, &place.work, &[], &[]);
+    let run = async |count: usize| {
+        for _ in 0..300 {
+            let mut names: Vec<String> =
+                place.running().await.into_iter().map(|s| s.alias).collect();
+            if names.len() >= count {
+                names.sort();
+                return names;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never {count}")
+    };
+    place.restart();
+    let view = open();
+    assert_eq!(run(1).await, ["api"], "the open one first");
+    view.kill().unwrap();
+    drop(view);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(run(1).await, ["api"], "nobody lets the others go on");
+
+    let view = open();
+    assert_eq!(run(3).await, ["api", "docs", "web"]);
+    let shows = |wanted: &str| {
+        let seen = || view.screen_text().contains(wanted);
+        let seen = wait_until(Duration::from_secs(10), seen);
+        assert!(seen, "never {wanted}:\n{}", view.screen_text());
+    };
+    shows("2 terminals went on where they were, in 2 workspaces");
+    shows("› api");
+    assert_eq!(place.used().await[0].0, place.work);
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+
+    // Turned off, all of them wait.
+    let settings = r#"{"welcomed":true,"stay_stopped":true}"#;
+    std::fs::write(place.home.path().join("settings.json"), settings).unwrap();
+    place.restart();
+    let view = open();
+    let shown = || view.screen_text().contains("Stopped with Weavr");
+    assert!(wait_until(Duration::from_secs(20), shown));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(place.running().await.is_empty());
+    view.write_input(b"\x02d").unwrap();
+    assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }

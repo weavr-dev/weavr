@@ -1,0 +1,33 @@
+# Once a month: newer versions of the steps in the workflows, whose commits are pinned there, and
+# of the Rust packages. What is minor or a patch comes as one pull request each; a major version
+# comes alone, because somebody has to read what changed. The checks judge them like any other.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    # A bad version is usually noticed and taken back within days.
+    cooldown:
+      default-days: 7
+    groups:
+      rust:
+        update-types: [minor, patch]
+    ignore:
+      # Its version is named by a feature of ratatui (crossterm_0_29): the two go up together, by hand.
+      - dependency-name: crossterm
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]

@@ -35,7 +35,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 8: `go_on` in [`Request::OpenWorkspace`]; [`Request::GoingOn`]; the starter and the home of a
 /// session in a [`SessionView`]; `app_available` in an [`UpdateView`].
-pub const CONTRACT: u32 = 8;
+///
+/// 9: `unseen` in [`Request::OpenWorkspace`].
+pub const CONTRACT: u32 = 9;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +138,12 @@ pub enum Request {
         /// first, in its pane, except the sessions named here. `None`: nothing starts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         go_on: Option<Vec<String>>,
+        /// With `go_on`, for a stored workspace that nobody looks at: only what ran when the
+        /// service stopped last goes on, each one is tried once, and nothing else about the
+        /// workspace changes, neither its tabs nor when it was used last. One that is not
+        /// stored is [`Response::NotFound`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unseen: bool,
     },
     /// In which of these running sessions something goes on that closing them would end; of all
     /// when none is named. [`Response::GoingOn`]. What cannot be told goes on.
@@ -274,6 +282,15 @@ pub enum Request {
         /// Its id.
         browser: String,
     },
+    /// Says that this interface shows its person who is connected from elsewhere (`remote-2`
+    /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
+    /// window counts until the connection ends, which anything else said on it does too. An
+    /// interface keeps another one for its requests, and says it again to a service that started
+    /// anew. A person's: a program started from a session is told so and does not count.
+    ///
+    /// No surface relies on it yet, so [`CONTRACT`] stays: whoever is refused, also with
+    /// `unsupported_request` by a service from before it, does not count.
+    ShowsSign,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.
     UpdateStatus {
@@ -624,6 +641,11 @@ pub enum Response {
     RemoteOff(RemoteCut),
     /// A browser was forgotten, and cut if it was connected.
     RemoteForgotten(RemoteCut),
+    /// This window counts now.
+    Counted {
+        /// How many do, this one among them.
+        windows: usize,
+    },
     /// During an attach: a browser took the terminal's size, or gave it back. Views from
     /// before this message existed pass it over.
     Resized {

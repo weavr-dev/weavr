@@ -1,6 +1,6 @@
 # 30 · Interface standards
 
-> Last updated: 2026-12-23 (v1.2) · Status: 🟡 Proposal · Web technology: closed (OQ-25: TypeScript, React, xterm.js)
+> Last updated: 2026-12-25 (v1.3) · Status: 🟡 Proposal · Web technology: closed (OQ-25: TypeScript, React, xterm.js)
 
 This file holds the design rules shared by all surfaces. A particular screen or command is described in the spec of its module.
 
@@ -8,7 +8,7 @@ This file holds the design rules shared by all surfaces. A particular screen or 
 
 | Id | Rule |
 | --- | --- |
-| WR-UI-01 | **Same thing, same name.** A concept appears on every surface under its name in [`01`](01-glossary.md). What the CLI calls a "grant" has no other name on the web |
+| WR-UI-01 | **Same thing, same name.** A concept appears on every surface under its name in [`01`](01-glossary.md). The desktop app and the web client show the everyday word that [`01`](01-glossary.md#words-shown-to-people) gives for it, the same on both; commands keep their names (✅ 2026-12-25, decided by: founder) |
 | WR-UI-02 | **Local and remote are always told apart.** Everything that belongs to a remote device or to someone else's session carries the device name and the owner. Colour alone never carries the difference |
 | WR-UI-03 | **The approval screen is complete.** A request for approval shows together: who is asking, from which device, with which capability, for which session, what they want, what leaves the device if approved, and the time left. If one of these is missing, the approve button is not active |
 | WR-UI-04 | **Preview before granting.** Before a grant is saved, a summary shows "will be able to, will not be able to, until when" |
