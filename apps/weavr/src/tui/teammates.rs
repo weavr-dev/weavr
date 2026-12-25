@@ -209,9 +209,9 @@ mod tests {
             login: "de\u{1b}[2Jniz\u{202e}".into(),
             ..deniz(false)
         }])));
-        let row = last_row(&app, SIZE);
-        assert!(row.contains("is watching api"), "{row}");
-        assert!(!row.contains(['\u{1b}', '\u{202e}']), "{row}");
+        let (_, sign) = app.sign(whole(SIZE)).unwrap();
+        assert!(sign.contains("is watching api"), "{sign}");
+        assert!(!sign.contains(['\u{1b}', '\u{202e}']), "{sign:?}");
     }
 
     #[test]
