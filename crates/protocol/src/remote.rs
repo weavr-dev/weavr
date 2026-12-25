@@ -555,9 +555,10 @@ pub enum Purpose<'a> {
 }
 
 /// The handshake's prologue (§3.3): with another account, device, purpose or grant in it the
-/// handshake fails, so a relay that connects a browser to the wrong device is found out, and a
-/// browser paired for one sharing opens neither another one nor the owner's own access. The ids
-/// are ones that were checked (`is_id`): a line end in one would run into the next.
+/// handshake fails, so a relay that connects a browser to the wrong device, or to something it
+/// did not ask for, is found out. It proves no right: a changed browser writes any grant's id
+/// here. Whoever answers looks for its key, and for the code, only among those of this grant.
+/// The ids are ones that were checked (`is_id`): a line end in one would run into the next.
 pub fn prologue(purpose: Purpose<'_>, account_id: &str, device_id: &str) -> Vec<u8> {
     let (purpose, grant) = match purpose {
         Purpose::Connect => ("connect", None),

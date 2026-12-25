@@ -24,6 +24,8 @@ Unchanged: the key made from the code is `SHA-256("weavr-remote/1 pair-code\n" +
 
 **The prologue separates channels in the handshake, and only there.** In Noise it goes into the hash that every handshake message is sealed with, not into the keys of the two directions. So a side that goes on after a handshake message did not open has no protection left: it closes.
 
+**The prologue proves no right.** It makes both ends agree on what the channel is for, so a server cannot connect an honest browser to another sharing or to the owner's own access unnoticed. Everybody can work it out, and a changed browser can write any grant's id into it. So the computer looks for the browser's key, and for the code, only among those of the grant the call names, never among another grant's or the owner's own.
+
 ## `messages.json`
 
 The call, the features of a computer that can do this, a refusal, and `state` as a teammate gets it: the one terminal, no workspace, no folder.

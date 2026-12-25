@@ -376,8 +376,8 @@ fn a_channel_for_one_grant_has_a_prologue_of_its_own() {
     }
 }
 
-/// WR-SEC-03: whatever the ids are, a channel for one purpose is never one for another, and one
-/// for a grant is never one for a second grant.
+/// WR-SEC-03: whatever the ids are, two ends that mean another purpose, or another grant, never
+/// have the same prologue.
 #[test]
 fn no_purpose_ever_has_the_prologue_of_another() {
     let mut ids: Vec<String> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 28, 64, 1_000]
@@ -465,6 +465,7 @@ fn a_call_without_a_grant_reads_and_is_written_as_before() {
     );
 }
 
+/// `remote-2`, AC-12: what a computer will list one day, apart from its owner's own access.
 #[test]
 fn a_computer_names_sharing_apart_from_its_owners_own_access() {
     let examples = contract("remote-2/messages");
