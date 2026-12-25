@@ -15,7 +15,7 @@ use super::app::{App, Effect, Notice, Workspace};
 use super::hits::{Target, clip, width};
 use super::overlay::{Action, Item, Overlay, Panel};
 use super::view::stage_style;
-use super::watch::Mark;
+use super::watch::{Mark, with_rows};
 
 /// From this many columns on the column is wide and names the tools and the teammates' devices.
 const WIDE_FROM: u16 = 110;
@@ -50,7 +50,7 @@ pub struct Terminal {
     pub mark: Option<Mark>,
     /// Its tool, when an agent runs in it.
     pub agent: Option<String>,
-    /// What the agent left running.
+    /// What the agent left running, without what has no row of its own.
     pub children: Vec<Child>,
     /// Where it runs, and the workspace that lists it.
     pub folder: PathBuf,
@@ -373,6 +373,11 @@ impl App {
             let tab = t.tab.unwrap_or(usize::MAX);
             (place, tab, t.alias.clone(), t.id.to_string())
         });
+        let listed = all.iter().filter(|t| t.workspace.is_some() && !t.ended);
+        let listed: Vec<String> = listed.map(|t| t.id.to_string()).collect();
+        for terminal in &mut all {
+            terminal.children = with_rows(&terminal.children, |id| listed.iter().any(|l| l == id));
+        }
         below_starters(all, |id| self.places.get(id)?.starter.clone())
     }
 

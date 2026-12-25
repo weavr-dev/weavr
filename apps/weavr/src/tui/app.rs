@@ -853,7 +853,7 @@ impl App {
     pub(super) fn show_text(&mut self, text: String) {
         self.overlay = Some(Overlay::Panel(Panel {
             title: "Weavr".to_owned(),
-            lines: vec![text],
+            lines: text.lines().map(str::to_owned).collect(),
             items: vec![self.item("tui.menu.ok", Action::Dismiss)],
             ..Panel::default()
         }));

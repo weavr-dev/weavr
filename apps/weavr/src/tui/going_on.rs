@@ -1,7 +1,9 @@
 //! AI tools that ended with the computer or the local service: one line says how many were open
 //! here and takes up their conversations, all or one by one. That is for those that did not go
-//! on when their workspace was opened (`adapter-13`), and for everybody who turned that off.
+//! on by themselves (`adapter-13`), and for everybody who turned that off.
 //! Once the line was put away it does not come back for the same tools.
+
+use std::path::{Path, PathBuf};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -13,6 +15,7 @@ use super::app::{App, Effect};
 use super::ended::Again;
 use super::hits::{contains, width};
 use super::overlay::{Action, Item, Overlay, Panel};
+use super::toasts::Opens;
 use crate::commands::start_failure;
 use crate::ipc::WentOn;
 
@@ -20,6 +23,8 @@ use crate::ipc::WentOn;
 const REMEMBERED: usize = 64;
 /// Several at once are worth a line; a single one has its button in its pane.
 const SEVERAL: usize = 2;
+/// So many that could not go on have no message each: there is only room for a few.
+const SEVERAL_FAILED: usize = 3;
 /// What puts the line away, at its end.
 pub(super) const CROSS: &str = " × ";
 
@@ -32,28 +37,66 @@ struct Offer {
     pieces: Vec<(Rect, String, Option<Action>)>,
 }
 
+/// What came of a workspace whose terminals went on by themselves.
+pub type WentOnIn = (PathBuf, Vec<WentOn>);
+
 impl App {
-    /// Says once how many went on by themselves, and which ones could not.
-    pub fn tell_went_on(&mut self, went_on: &[WentOn]) {
-        let on: Vec<&WentOn> = went_on.iter().filter(|w| w.new.is_some()).collect();
-        match on[..] {
+    /// Says once how many went on by themselves in all these workspaces, and which ones could
+    /// not.
+    pub fn tell_went_on(&mut self, places: &[WentOnIn]) {
+        let on = |(_, all): &WentOnIn| all.iter().filter(|w| w.new.is_some()).count();
+        let with: Vec<&WentOnIn> = places.iter().filter(|p| on(p) > 0).collect();
+        let all: usize = with.iter().map(|p| on(p)).sum();
+        let count = all.to_string();
+        match with[..] {
             [] => {}
-            [one] => {
-                let words = [("name", one.alias.as_str())];
-                self.say(self.texts.fmt("tui.went_on.one", &words));
+            [(path, went_on)] if all == 1 => {
+                let one = went_on.iter().find(|w| w.new.is_some());
+                let name = self.named_in(path, one.map_or("", |w| &w.alias));
+                self.say(self.texts.fmt("tui.went_on.one", &[("name", &name)]));
+            }
+            [(path, _)] => {
+                let text = self.texts.fmt("tui.went_on.more", &[("count", &count)]);
+                self.say(self.named_in(path, &text));
             }
             _ => {
-                let count = on.len().to_string();
-                self.say(self.texts.fmt("tui.went_on.more", &[("count", &count)]));
+                let words = [("count", &*count), ("places", &with.len().to_string())];
+                self.say(self.texts.fmt("tui.went_on.places", &words));
             }
         }
-        for one in went_on {
-            if let Some(code) = &one.refused {
-                let why = start_failure(&self.texts, code, &one.alias, &self.workspace);
-                let words = [("name", one.alias.as_str()), ("why", &*why.message)];
-                self.say_failed(self.texts.fmt("tui.went_on.not", &words));
+        self.tell_not_gone_on(places);
+    }
+
+    fn tell_not_gone_on(&mut self, places: &[WentOnIn]) {
+        let mut not = Vec::new();
+        for (path, all) in places {
+            for one in all {
+                if let Some(code) = &one.refused {
+                    let why = start_failure(&self.texts, code, &one.alias, path);
+                    let name = self.named_in(path, &one.alias);
+                    let words = [("name", &*name), ("why", &*why.message)];
+                    not.push(self.texts.fmt("tui.went_on.not", &words));
+                }
             }
         }
+        if not.len() < SEVERAL_FAILED {
+            not.into_iter().for_each(|text| self.say_failed(text));
+        } else {
+            let count = not.len().to_string();
+            let text = self.texts.fmt("tui.went_on.not_more", &[("count", &count)]);
+            self.say_to_open(Opens::Text(not.join("\n")), text);
+        }
+    }
+
+    /// `text`, with the name of the workspace where that is not the open one.
+    fn named_in(&self, path: &Path, text: &str) -> String {
+        if self.is_open(path) {
+            return text.to_owned();
+        }
+        let place = self.place_of(path).map(|at| self.workspace_name(at));
+        let folder = || path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let place = place.or_else(folder).unwrap_or_default();
+        format!("{text} · {place}")
     }
 
     /// Whether the conversation of the tool that ended in `pane` goes on.
@@ -288,6 +331,10 @@ mod tests {
     }
 
     fn click(app: &mut App, text: &str) -> Vec<Effect> {
+        click_at(app, text, Instant::now())
+    }
+
+    fn click_at(app: &mut App, text: &str, at: Instant) -> Vec<Effect> {
         let rows = screen(app, (AREA.width, AREA.height));
         let row = rows.iter().position(|l| l.contains(text)).unwrap();
         let col = rows[row][..rows[row].find(text).unwrap()].chars().count();
@@ -297,7 +344,7 @@ mod tests {
             row: u16::try_from(row).unwrap(),
             mods: 0,
         };
-        app.on_mouse_at(event, AREA, Instant::now())
+        app.on_mouse_at(event, AREA, at)
     }
 
     fn started(effects: &[Effect]) -> Vec<(SessionId, Again)> {
@@ -378,21 +425,55 @@ mod tests {
             new: refused.is_none().then(|| sid('b').to_string()),
             refused: refused.map(Into::into),
         };
-        let said = |went_on: &[WentOn]| {
+        let told = |places: &[(&str, &[WentOn])]| {
             let mut app = app(&[('a', Continues::No)]);
-            app.tell_went_on(went_on);
-            screen(&app, (100, 24)).join("\n")
+            let places: Vec<WentOnIn> = places
+                .iter()
+                .map(|(name, all)| (Path::new("C:/code").join(name), all.to_vec()))
+                .collect();
+            app.tell_went_on(&places);
+            app
         };
-        assert!(!said(&[]).contains("went on"));
-        assert!(said(&[went("api", None)]).contains("api went on where it was"));
+        let said = |places: &[(&str, &[WentOn])]| screen(&told(places), (100, 24)).join("\n");
+        let api = went("api", None);
+        assert!(!said(&[("shop-api", &[])]).contains("went on"));
+        let shown = said(&[("shop-api", std::slice::from_ref(&api))]);
+        assert!(shown.contains(" api went on where it was × "), "{shown}");
         let gone = went("web", Some("program_missing"));
-        let shown = said(&[went("api", None), went("log", None), gone]);
-        assert!(
-            shown.contains("2 terminals went on where they were"),
-            "{shown}"
-        );
+        let shown = said(&[("shop-api", &[api.clone(), went("log", None), gone.clone()])]);
+        let two = " 2 terminals went on where they were × ";
+        assert!(shown.contains(two), "{shown}");
         assert!(shown.contains("web did not go on"), "{shown}");
         assert!(!shown.contains("program_missing"), "{shown}");
+
+        // Of other workspaces, with their names: nobody sees those here.
+        let shown = said(&[("shop-api", &[]), ("shop-web", std::slice::from_ref(&api))]);
+        let one = " api · shop-web went on where it was × ";
+        assert!(shown.contains(one), "{shown}");
+        let both = [api.clone(), api.clone()];
+        let shown = said(&[("shop-api", &[]), ("shop-web", &both)]);
+        let two = " 2 terminals went on where they were · shop-web × ";
+        assert!(shown.contains(two), "{shown}");
+        let shown = said(&[("shop-api", &both), ("shop-web", &both[..1]), ("docs", &[])]);
+        let all = " 3 terminals went on where they were, in 2 workspaces × ";
+        assert!(shown.contains(all), "{shown}");
+
+        // No folder of the open workspace is named for a terminal of another one.
+        let lost = went("web", Some("folder_missing"));
+        let shown = said(&[("shop-api", &[]), ("shop-web", std::slice::from_ref(&lost))]);
+        assert!(shown.contains("web · shop-web did not go on"), "{shown}");
+        assert!(shown.contains("shop-web."), "{shown}");
+        // Many have one line, and a click says each with its reason.
+        let many = [lost.clone(), gone, lost];
+        let mut app = told(&[("shop-api", &both), ("shop-web", &many)]);
+        let shown = screen(&app, (100, 24)).join("\n");
+        assert!(shown.contains("2 terminals went on"), "{shown}");
+        app.age_toasts(Instant::now());
+        let later = Instant::now() + std::time::Duration::from_secs(1);
+        click_at(&mut app, "3 terminals did not go on", later);
+        let shown = screen(&app, (100, 24)).join("\n");
+        assert!(shown.contains("There is no folder"), "{shown}");
+        assert!(shown.contains("No program called"), "{shown}");
     }
 
     #[test]

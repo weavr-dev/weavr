@@ -41,7 +41,12 @@ fn main() {
         }
         // `--fake-stages <a> <b> …`: a screen every three seconds; the last one stays. `~` is
         // a space, so that the typed command itself does not look like an agent's screen.
+        // `--with-record` before it: as Claude Code it also says that it has a conversation open,
+        // whose record a test writes itself.
         if let Some(i) = args.iter().position(|a| a == "--fake-stages") {
+            if args[..i].iter().any(|a| a == "--with-record") {
+                agent::opens_only();
+            }
             for screen in &args[i + 1..] {
                 let mut out = std::io::stdout();
                 let _ = write!(
@@ -251,14 +256,8 @@ mod agent {
         let id = new.clone().or(resumed.clone());
         let id = id.or_else(|| Some(own_id(0))).filter(|_| record.is_some());
         let record = record.map(|dir| {
-            // Named after the folder it runs in, as the real one does.
-            let here = std::env::current_dir().unwrap_or_default();
-            let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
-            let name: String = here.to_string_lossy().chars().map(plain).collect();
-            let folder = dir.join("projects").join(name);
-            let _ = std::fs::create_dir_all(&folder);
             let name = id.clone().unwrap_or_else(|| std::process::id().to_string());
-            folder.join(format!("{name}.jsonl"))
+            record_in(&dir, &name)
         });
         // As the real one: an id is used once.
         if new.is_some() && record.as_ref().is_some_and(|r| r.exists()) {
@@ -289,6 +288,45 @@ mod agent {
             agent.tell_open();
         }
         agent.live();
+    }
+
+    /// Opens a conversation of its own, with an empty record, and shows nothing of it.
+    pub fn opens_only() {
+        let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") else {
+            return;
+        };
+        let record = record_in(std::path::Path::new(&dir), &own_id(0));
+        let _ = std::fs::write(&record, "");
+        tell_open(&record);
+    }
+
+    /// The record of the conversation `name`, in a folder named after the one it runs in, as the
+    /// real one does.
+    fn record_in(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let here = std::env::current_dir().unwrap_or_default();
+        let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        let here: String = here.to_string_lossy().chars().map(plain).collect();
+        let folder = dir.join("projects").join(here);
+        let _ = std::fs::create_dir_all(&folder);
+        folder.join(format!("{name}.jsonl"))
+    }
+
+    /// Says which conversation is open, where the real one says it.
+    fn tell_open(record: &std::path::Path) {
+        let folder = record.ancestors().nth(3).map(|dir| dir.join("sessions"));
+        let folder = folder.unwrap_or_default();
+        let _ = std::fs::create_dir_all(&folder);
+        let id = record.file_stem().unwrap_or_default().to_string_lossy();
+        let pid = std::process::id();
+        let open = serde_json::json!({
+            "pid": pid,
+            "sessionId": id,
+            "cwd": std::env::current_dir().unwrap_or_default(),
+            "startedAt": 0,
+            "kind": "interactive",
+            "entrypoint": "cli",
+        });
+        let _ = std::fs::write(folder.join(format!("{pid}.json")), open.to_string());
     }
 
     /// An id for a conversation that nobody named, another one for each `count`.
@@ -323,23 +361,10 @@ mod agent {
     }
 
     impl Agent {
-        /// Says which conversation is open, where the real one says it.
         fn tell_open(&self) {
-            let Some(record) = &self.record else { return };
-            let folder = record.ancestors().nth(3).map(|dir| dir.join("sessions"));
-            let folder = folder.unwrap_or_default();
-            let _ = std::fs::create_dir_all(&folder);
-            let id = record.file_stem().unwrap_or_default().to_string_lossy();
-            let pid = std::process::id();
-            let open = serde_json::json!({
-                "pid": pid,
-                "sessionId": id,
-                "cwd": std::env::current_dir().unwrap_or_default(),
-                "startedAt": 0,
-                "kind": "interactive",
-                "entrypoint": "cli",
-            });
-            let _ = std::fs::write(folder.join(format!("{pid}.json")), open.to_string());
+            if let Some(record) = &self.record {
+                tell_open(record);
+            }
         }
 
         fn go_to(&mut self, id: &str) {

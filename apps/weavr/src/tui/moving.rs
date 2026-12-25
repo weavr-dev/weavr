@@ -98,7 +98,7 @@ impl App {
         true
     }
 
-    fn place_of(&self, path: &Path) -> Option<usize> {
+    pub(super) fn place_of(&self, path: &Path) -> Option<usize> {
         let key = workspace_key(path);
         let mut all = self.workspaces().iter();
         all.position(|w| workspace_key(&w.path) == key)

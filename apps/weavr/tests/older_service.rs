@@ -14,7 +14,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use support::*;
 use tokio::net::windows::named_pipe::ServerOptions;
-use weavr_client::{PROTOCOL, StatePaths, read_control, send_control};
+use weavr_client::{
+    CONTRACT, PROTOCOL, Request, Response, StatePaths, connect, read_control, send_control,
+};
 use weavr_types::{Layout, SessionId};
 
 /// What that service said to `request`; `None` for one it could not read.
@@ -214,6 +216,51 @@ async fn only_a_service_that_lacks_something_is_pointed_out() {
     assert!(!sees_notice(&home).await.unwrap());
 }
 
+/// `conversation-4` AC-9: a service of contract 9 refuses messages between people by name. That
+/// says that it is older; the connection stays, and everything it knows goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_without_messages_between_people_goes_on_working() {
+    let home = Arc::new(TestHome::new());
+    with_account(&home);
+    play(&home, |request| match request["type"].as_str().unwrap() {
+        "Hello" => vec![json!({
+            "type": "Welcome", "daemon_version": "1.0.2+878af2d", "lost": [], "contract": 9,
+        })],
+        "Talk" | "TalkSend" | "TalkRead" => {
+            vec![json!({"type": "Error", "code": "unsupported_request"})]
+        }
+        _ => answer(request).into_iter().collect(),
+    });
+    let mut service = connect(&StatePaths::at(home.path())).await.unwrap();
+    assert_eq!(service.contract, 9);
+    assert!(service.is_older(), "it lacks messages between people");
+    for request in [
+        Request::Talk { known: None },
+        Request::TalkRead {
+            room: "team_1".into(),
+        },
+        Request::TalkSend {
+            team: "team_1".into(),
+            to: None,
+            text: "Good morning".into(),
+        },
+    ] {
+        let code = "unsupported_request".to_owned();
+        assert_eq!(
+            service.call(request).await.unwrap(),
+            Response::Error { code }
+        );
+    }
+    let listed = service.call(Request::ListSessions).await.unwrap();
+    assert!(matches!(listed, Response::Sessions { .. }), "{listed:?}");
+    for args in [&["sessions"][..], &["inbox"], &["status"]] {
+        let out = run(&home, args).await;
+        let said = text(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {said}");
+        assert!(!said.contains("older"), "{args:?}: {said}");
+    }
+}
+
 /// A service of contract 3 cannot start again by itself what ended. The interface then starts
 /// the same program in the same folder under the same name, and offers nothing it cannot do.
 #[tokio::test(flavor = "multi_thread")]
@@ -358,4 +405,92 @@ async fn a_workspace_moved_on_a_service_without_places_goes_back() {
     let count = |what: &str| asked.iter().filter(|r| r["type"] == what).count();
     assert_eq!(count("OrderWorkspaces"), 1, "{}", view.screen_text());
     assert_eq!(count("OpenWorkspace"), 1, "moved, not opened");
+}
+
+/// `adapter-13` AC-9 and AC-6 as the service sees them: first the workspace that is open, then
+/// the other stored ones, and those are not opened. A folder where only a helper runs is none.
+/// Turned off, or with a service that would open them, nobody asks for the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_other_workspaces_go_on_after_the_open_one() {
+    const ID: &str = "ses_0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const AWAY: &str = "ses_1a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    for (contract, off) in [(9, false), (9, true), (8, false)] {
+        let home = Arc::new(TestHome::new());
+        let settings = json!({"welcomed": true, "stay_stopped": off, "not_continued": [AWAY]});
+        std::fs::write(home.path().join("settings.json"), settings.to_string()).unwrap();
+        let [work, web, docs] = ["shop-api", "shop-web", "shop-docs"].map(|f| home.path().join(f));
+        std::fs::create_dir_all(&work).unwrap();
+        let (open, all) = (work.clone(), [docs.clone(), work.clone(), web.clone()]);
+        let asked = play(&home, move |request| {
+            let id = SessionId::parse(ID).unwrap();
+            let running = json!({
+                "id": ID, "alias": "api", "workspace": open, "state": "running",
+                "started_at_ms": 0, "exit_code": null, "program": "claude.exe", "args": [],
+            });
+            let went_on = |alias: &str| match request["go_on"].is_null() {
+                true => json!([]),
+                false => json!([{"old": AWAY, "alias": alias, "new": ID}]),
+            };
+            match request["type"].as_str().unwrap() {
+                "Hello" => vec![json!({
+                    "type": "Welcome", "daemon_version": "0.1.0+4c55bf1", "lost": [],
+                    "contract": contract,
+                })],
+                "OpenWorkspace" if request["path"] == json!(open) => vec![json!({
+                    "type": "Workspace", "path": open, "layout": Layout::new(Some(id)),
+                    "sessions": [running], "revision": 1, "went_on": went_on("api"),
+                })],
+                "OpenWorkspace" => vec![json!({
+                    "type": "Workspace", "path": request["path"], "layout": Layout::new(None),
+                    "sessions": [], "revision": 1, "went_on": went_on("other"),
+                })],
+                "ListWorkspaces" => {
+                    let view = |path| json!({"path": path, "tabs": 1, "sessions_running": 1, "updated_at_ms": 0});
+                    let all: Vec<Value> = all.iter().map(view).collect();
+                    vec![json!({"type": "Workspaces", "workspaces": all})]
+                }
+                "ListSessions" => vec![json!({"type": "Sessions", "sessions": [running, {
+                    "id": "ses_1", "alias": "helper", "workspace": "C:\\shop-lab",
+                    "state": "running", "started_at_ms": 0, "exit_code": null,
+                }]})],
+                "Attach" => vec![json!({"type": "Session", "session": running})],
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        let shown = Arc::clone(&home);
+        let folder = work.clone();
+        let said = match (contract, off) {
+            (_, true) => "› api",
+            (9, false) => "3 terminals went on where they were, in 3 workspaces",
+            _ => "api went on where it was",
+        };
+        let view = tokio::task::spawn_blocking(move || {
+            let view = screen::run_in_terminal(&shown, &folder, &[], &[]);
+            let sees = |text: &str, secs| {
+                wait_until(Duration::from_secs(secs), || {
+                    view.screen_text().contains(text)
+                })
+            };
+            if contract < CONTRACT && sees("[y/N]", 10) {
+                view.write_input(b"n\r").unwrap();
+            }
+            assert!(sees(said, 20), "{contract} {off}:\n{}", view.screen_text());
+            std::thread::sleep(Duration::from_secs(3));
+            view
+        });
+        let _view = view.await.unwrap();
+        let asked = asked.lock().unwrap().clone();
+        let opened: Vec<_> = asked
+            .iter()
+            .filter(|r| r["type"] == "OpenWorkspace")
+            .map(|r| (r["path"].clone(), r["unseen"] == true, r["go_on"].clone()))
+            .collect();
+        let away = if off { Value::Null } else { json!([AWAY]) };
+        let mut expected = vec![(json!(work), false, away.clone())];
+        if contract == 9 && !off {
+            expected.push((json!(docs), true, away.clone()));
+            expected.push((json!(web), true, away));
+        }
+        assert_eq!(opened, expected, "{contract} {off}");
+    }
 }

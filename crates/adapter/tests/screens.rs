@@ -75,6 +75,7 @@ fn ac_2_a_view_its_owner_opened_does_not_tell_the_stage() {
         ("claude-code", "settings-menu"),
         ("claude-code", "model-menu"),
         ("claude-code", "rewind-menu"),
+        ("claude-code", "command-details"),
         ("qwen", "model-menu"),
     ];
     let unknown = wrong(None, &opened);
@@ -87,12 +88,43 @@ fn ac_2_a_view_its_owner_opened_does_not_tell_the_stage() {
     assert!(working.is_empty(), "{working:#?}");
 }
 
+/// Only behind such a view is the agent's own record asked (AC-7).
+#[test]
+fn a_question_and_another_agents_screen_are_no_view_that_hides_the_turn() {
+    let templates = Templates::load(None);
+    let claude = templates.by_id("claude-code").unwrap();
+    let hides = |name: &str| claude.tells_nothing(&screen("claude-code", name));
+    for view in [
+        "settings-menu",
+        "model-menu",
+        "rewind-menu",
+        "command-details",
+    ] {
+        assert!(hides(view), "{view}");
+    }
+    for told in [
+        "question",
+        "plan",
+        "command",
+        "trust",
+        "subagent-asks",
+        "transcript",
+        "finished",
+        "subagent-viewed-plain-signs",
+    ] {
+        assert!(!hides(told), "{told}");
+    }
+    assert!(!claude.tells_nothing(""), "nothing is drawn yet");
+    assert!(!claude.tells_nothing(" \n\n"));
+}
+
 #[test]
 fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
     let done = [
         ("claude-code", "finished"),
         ("claude-code", "subagent-works"),
         ("claude-code", "agent-in-a-shell"),
+        ("claude-code", "subagents-plain-signs"),
         ("opencode", "finished"),
         ("antigravity", "plan-written"),
         ("qwen", "finished"),
@@ -113,6 +145,13 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
         started("subagent-works").children,
         [named(Kind::Subagent, Some("Run sleep 8 and mkdir demo2"))]
     );
+    // Where the terminal does not say what it can draw, it takes other signs.
+    assert_eq!(
+        started("subagents-plain-signs").children,
+        ["Check the first part", "Check the second part"].map(|n| named(Kind::Subagent, Some(n)))
+    );
+    let viewed = screen("claude-code", "subagent-viewed-plain-signs");
+    assert_eq!(claude.background(&viewed), None, "it is another agent's");
     assert_eq!(
         started("agent-in-a-shell").children,
         [named(Kind::Shell, None)],

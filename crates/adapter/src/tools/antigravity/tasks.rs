@@ -74,6 +74,12 @@ impl Tasks for AntigravityTasks {
             running: self.children.iter().any(|c| c.id.as_deref() == Some(id)),
         })
     }
+
+    fn command(&self, id: &str) -> Option<&str> {
+        let mut commands = self.known.iter().filter(|b| b.kind == Kind::Shell);
+        let command = commands.find(|b| b.id == id)?.about.as_deref();
+        command.map(work::whole_words)
+    }
 }
 
 impl AntigravityTasks {
@@ -339,6 +345,8 @@ mod tests {
         let tasks = agy.folder("c-2").join(".system_generated/tasks");
         std::fs::create_dir_all(&tasks).unwrap();
         std::fs::write(tasks.join("task-4.log"), "12 passed\n").unwrap();
+        let command = agy.tasks.command("c-2/task-4");
+        assert_eq!(command, Some("npm test -- --watch\necho done"));
         let work = agy.tasks.look("c-2/task-4").unwrap();
         assert_eq!(
             work.about.as_deref(),
@@ -397,6 +405,7 @@ mod tests {
         );
         let shown = Child::new(Kind::Subagent, Some("self: Counter".into()));
         assert_eq!(agy.ids(&[shown]), [Some("c-9".into())]);
+        assert_eq!(agy.tasks.command("c-9"), None);
         let work = agy.tasks.look("c-9").unwrap();
         assert_eq!(work.about.as_deref(), Some("Count the files."));
         assert_eq!(
