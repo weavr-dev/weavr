@@ -259,6 +259,7 @@
   "error.share_failed": "Hiçbir şey paylaşılmadı. Terminal bu arada bitmiş ya da daha fazlasına izin veren önceki bir yetki geri alınamamış olabilir. weavr grants ile bak ve yeniden dene.",
   "error.share_ended_here": "Paylaşım bitti: artık o terminali kimse görmüyor ve ona kimse yazamıyor. Sunucuya haber verilemedi; süresi dolana kadar listede görünebilir.",
   "error.share_ended_here_only": "Canlı paylaşım bitti: artık o terminali kimse görmüyor ve ona kimse yazamıyor. Ama sunucuya haber verilemedi; o terminal için paylaştığın öbür şeyler geçerli. Sunucuya ulaşılınca yeniden dene.",
+  "error.typing_ended_only": "O terminale artık kimse yazamıyor: önceki paylaşım bitti. Yenisi yapılamadı; sunucu izin vermedi ya da ona ulaşılamadı. Nedenini görmek için yeniden dene.",
   "error.capability_unknown": "\"{name}\" bir yetenek değil. discover, status ya da ask kullan (üçü için --ask).",
   "error.approve_unknown": "\"{name}\" burada bir seçenek değil. both, questions, answers ya da nothing kullan.",
   "error.grant_what": "Neye izin verileceğini yaz: --ask (liste, durum ve soru) ya da --capability discover|status|ask.",

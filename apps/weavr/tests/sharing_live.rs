@@ -66,6 +66,48 @@ fn service_that_knows(contract: u32, person: Value, known: Value) -> (Arc<TestHo
     (home, asked)
 }
 
+/// Removing somebody names them to the service, which ends what is shared live with them first.
+/// An older one takes the request as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_somebody_says_who_it_is() {
+    let home = Arc::new(TestHome::new());
+    with_account(&home);
+    let asked = play(&home, |request| match request["type"].as_str().unwrap() {
+        "TeamFind" => vec![json!({
+            "type": "TeamFound", "team": {"id": "team_1", "name": "Site"},
+            "member": {"account_id": "acc_2", "login": "deniz"},
+        })],
+        "TeamRemove" => vec![json!({"type": "Saved"})],
+        _ => answer(request).into_iter().collect(),
+    });
+    let out = run(&home, &["team", "remove", "@deniz", "--yes"]).await;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let asked = asked.lock().unwrap();
+    let removed = asked.iter().find(|r| r["type"] == "TeamRemove");
+    let wanted = json!({
+        "type": "TeamRemove", "team": "team_1", "member": "acc_2", "login": "deniz",
+    });
+    assert_eq!(removed, Some(&wanted));
+}
+
+/// Taking typing back by sharing to watch can end the one without beginning the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn that_only_the_earlier_sharing_ended_is_said() {
+    let home = Arc::new(TestHome::new());
+    with_account(&home);
+    play(&home, |request| match request["type"].as_str().unwrap() {
+        "Grant" => vec![json!({"type": "Error", "code": "typing_ended_only"})],
+        _ => answer(request).into_iter().collect(),
+    });
+    let out = run(&home, &["grant", "@deniz", "api", "--ask", "--yes"]).await;
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(4), "{said}");
+    assert!(
+        said.contains("Nobody can type in that terminal any more"),
+        "{said}"
+    );
+}
+
 /// AC-16: every command says why this terminal does not reach the others, and what to do.
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_16_a_command_from_a_terminal_that_others_type_in_says_why() {

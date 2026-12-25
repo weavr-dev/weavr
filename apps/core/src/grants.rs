@@ -83,7 +83,7 @@ fn wider_than(one: &Held, other: &Held) -> bool {
 }
 
 /// Whether they open a live terminal (`remote-2`).
-fn live(capabilities: &[Capability]) -> bool {
+pub fn live(capabilities: &[Capability]) -> bool {
     capabilities.iter().any(|c| c.is_live())
 }
 

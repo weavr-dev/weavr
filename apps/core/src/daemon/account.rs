@@ -54,6 +54,16 @@ impl DaemonHandler {
 
     /// Changes, for a person; the caller was checked.
     pub(super) fn change_account(&self, request: Request) -> Response {
+        let ended = self.end_with_team(&request);
+        let reply = self.changed_account(request);
+        if !matches!(reply, Response::Saved) {
+            // The team stays as it was; what ended here does not come back.
+            ended.iter().for_each(|id| self.take_back(id));
+        }
+        reply
+    }
+
+    fn changed_account(&self, request: Request) -> Response {
         let paths = &self.paths;
         self.wait(async {
             match request {
@@ -98,7 +108,9 @@ impl DaemonHandler {
                 Request::TeamRole { team, member, role } => {
                     teams::role(paths, &team, &member, &role).await
                 }
-                Request::TeamRemove { team, member } => teams::remove(paths, &team, &member).await,
+                Request::TeamRemove { team, member, .. } => {
+                    teams::remove(paths, &team, &member).await
+                }
                 Request::TeamLeave { team } => teams::leave(paths, &team).await,
                 Request::TeamTransfer { team, member } => {
                     teams::transfer(paths, &team, &member).await

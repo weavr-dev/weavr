@@ -591,6 +591,11 @@ impl RemoteAccess {
         Ok(code)
     }
 
+    /// The grants by which something is shared now.
+    pub fn sharing_by(&self) -> BTreeSet<String> {
+        self.inner().shares.keys().cloned().collect()
+    }
+
     /// Whether something is shared by this grant now.
     pub fn shares(&self, grant_id: &str) -> bool {
         standing(&mut self.inner().shares, grant_id).is_some()

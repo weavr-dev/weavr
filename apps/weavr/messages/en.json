@@ -259,6 +259,7 @@
   "error.share_failed": "Nothing is shared. The terminal may have ended in the meantime, or an earlier grant that allows more could not be taken back. Check weavr grants and try again.",
   "error.share_ended_here": "It is over: nobody sees that terminal or types in it any more. The server could not be told, so it may still list it until its time is up.",
   "error.share_ended_here_only": "Its live sharing is over: nobody sees that terminal or types in it any more. But the server could not be told, so what else you shared of it still stands. Try again when the server can be reached.",
+  "error.typing_ended_only": "Nobody can type in that terminal any more: the earlier sharing is over. The new one was not made, because the server refused it or could not be reached. Try again to see why.",
   "error.capability_unknown": "\"{name}\" is not a capability. Use discover, status or ask (or --ask for all three).",
   "error.approve_unknown": "\"{name}\" is not a choice here. Use both, questions, answers or nothing.",
   "error.grant_what": "Say what to allow: --ask (list, state and questions), or --capability discover|status|ask.",

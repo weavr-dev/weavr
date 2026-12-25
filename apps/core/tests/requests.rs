@@ -64,6 +64,7 @@ fn changes() -> Vec<Request> {
         Request::TeamRemove {
             team: team(),
             member: member(),
+            login: None,
         },
         Request::TeamLeave { team: team() },
         Request::TeamTransfer {

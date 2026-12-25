@@ -187,6 +187,8 @@ struct DaemonHandler {
     starts: starting::Starts,
     /// Held while a workspace goes on, so that nothing is started twice: see `Self::going`.
     going: Mutex<std::collections::HashSet<SessionId>>,
+    /// Held while a terminal is shared live.
+    sharing_one: Mutex<()>,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
@@ -243,6 +245,7 @@ impl DaemonHandler {
             askers: asking::Askers::default(),
             starts: starting::Starts::default(),
             going: Mutex::default(),
+            sharing_one: Mutex::default(),
             told: Mutex::default(),
             sizes,
             remote,
@@ -601,17 +604,19 @@ fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) 
             Some(weavr_policy::Scope::Workspace(id)) => Some(id),
             _ => None,
         });
-        (!reach.is_empty()).then_some(workspace)
+        // Whoever only watches does not learn what the terminal is for (`remote-2` R-5).
+        let described = reach.iter().any(|g| !crate::grants::live(&g.capabilities));
+        (!reach.is_empty()).then_some((workspace, described))
     };
     let sessions: Vec<weavr_protocol::PublishedSession> = running
         .iter()
         .filter_map(|s| Some((s, reaching(s)?)))
-        .map(|(s, workspace_id)| {
+        .map(|(s, (workspace_id, described))| {
             let agent = agents.iter().find(|a| a.session.id == s.id);
             weavr_protocol::PublishedSession {
                 session_id: s.id.clone(),
                 alias: s.alias.clone(),
-                description: s.description.clone(),
+                description: s.description.clone().filter(|_| described),
                 provider: agent.filter(|a| a.known).map(|a| a.agent.clone()),
                 state: agent
                     .and_then(|a| serde_json::to_value(a.state()).ok())
@@ -1599,5 +1604,36 @@ mod tests {
         let told = super::directory(&paths, &running, &[]).sessions;
         let told: Vec<&str> = told.iter().map(|s| s.session_id.as_str()).collect();
         assert_eq!(told, ["ses_1", "ses_3"]);
+    }
+
+    /// `remote-2` R-5: whoever only watches a terminal does not learn what it is for.
+    #[test]
+    fn a_terminal_that_is_only_shared_live_goes_without_its_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = weavr_client::StatePaths::at(dir.path());
+        let grant = |session: &str, capabilities: &[&str]| {
+            serde_json::json!({"id": "grt_1", "team_id": "team_1", "team": "core",
+                "grantee": "deniz", "scope": {"kind": "session", "id": session},
+                "capabilities": capabilities, "expires_at": "2999-01-01T00:00:00Z"})
+        };
+        let watch = ["discover", "status", "view"];
+        let shares = [
+            grant("ses_1", &watch),
+            grant("ses_2", &["discover", "status", "view", "control"]),
+            grant("ses_3", &["discover", "ask"]),
+            grant("ses_4", &watch),
+            grant("ses_4", &["discover", "ask"]),
+        ];
+        let shares = serde_json::json!(shares).to_string();
+        std::fs::write(dir.path().join("grants.json"), shares).unwrap();
+        let running = ["ses_1", "ses_2", "ses_3", "ses_4"].map(|id| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "alias": id, "workspace": dir.path(), "state": "running",
+                "started_at_ms": 0, "exit_code": null, "description": "Runs the shop"}))
+            .unwrap()
+        });
+        let told = super::directory(&paths, &running, &[]).sessions;
+        let told: Vec<_> = told.iter().map(|s| s.description.is_some()).collect();
+        assert_eq!(told, [false, false, true, true]);
     }
 }

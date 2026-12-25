@@ -7,7 +7,7 @@ use weavr_policy::{ApprovalMode, Capability, Length};
 use weavr_session::{CommandSpec, RandomIds, SessionRegistry, Store, SystemClock, TermSize};
 
 use super::*;
-use crate::ipc::{Request, ShareWhat};
+use crate::ipc::ShareWhat;
 use crate::remote_access::access::tests::account;
 
 struct Service {
@@ -132,7 +132,7 @@ async fn ac_12_a_released_program_refuses_both_choices() {
 mod live {
     use std::time::Duration;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
     use weavr_policy::Operation::{Type, Watch};
     use weavr_protocol::remote::{ByeReason, RefuseReason, parse_pair_code};
     use weavr_session::SessionId;
@@ -648,5 +648,170 @@ mod live {
             handler.registry.terminate(&id).unwrap();
             assert_eq!(why(&Request::StopDaemon, &unknown), None);
         }
+    }
+
+    /// R-10: whoever is not to type any more does not go on while the relay is asked, nor when it
+    /// says no; then the answer is that this is over and nothing new is shared.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn typing_ends_before_the_relay_is_asked_for_watching() {
+        for (first, then) in [(BOTH, VIEW), (BOTH, BOTH), (VIEW, VIEW), (VIEW, BOTH)] {
+            for relay_agrees in [true, false] {
+                let (service, _window, session, ticket) = shared(first);
+                let narrower = first == BOTH && then == VIEW;
+                let asked = wants(Scope::Session(session.clone()), then);
+                let reply = service.handler.share_live(&asked, |g| {
+                    assert_eq!(ticket.cut().borrow().is_some(), narrower);
+                    match relay_agrees {
+                        true => service.made(OTHER_GRANT, g),
+                        false => Err(refusal("server:team_policy_denied")),
+                    }
+                });
+                if relay_agrees {
+                    assert!(matches!(reply, Response::SharedLive { .. }));
+                    assert_eq!(service.copy(), [OTHER_GRANT]);
+                    continue;
+                }
+                let (code, copy) = match narrower {
+                    true => ("typing_ended_only", vec![]),
+                    false => ("server:team_policy_denied", vec![GRANT.to_owned()]),
+                };
+                assert_eq!(code_of(&reply), code);
+                assert_eq!(service.copy(), copy);
+                assert_eq!(service.handler.remote.shares(GRANT), !narrower);
+            }
+        }
+    }
+
+    /// R-13: two windows that share at the same moment do so one after the other.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn of_two_sharings_at_once_only_the_later_stands() {
+        let service = service();
+        let _window = service.handler.windows.open();
+        let session = service.terminal();
+        let types = wants(Scope::Session(session.clone()), BOTH);
+        let watches = wants(Scope::Session(session), VIEW);
+        let (asks, second) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let service = &service;
+            service.handler.share_live(&types, |g| {
+                threads.spawn(move || {
+                    service.handler.share_live(&watches, |g| {
+                        asks.send(()).unwrap();
+                        service.made(OTHER_GRANT, g)
+                    })
+                });
+                let too_early = second.recv_timeout(Duration::from_millis(300));
+                assert!(too_early.is_err(), "the second one waits");
+                service.made(GRANT, g)
+            });
+        });
+        assert!(!service.handler.remote.shares(GRANT));
+        assert!(service.handler.remote.shares(OTHER_GRANT));
+        assert_eq!(service.copy(), [OTHER_GRANT]);
+    }
+
+    /// WR-SEC-05: what the owner does to a team here ends what is shared live in it here, whatever
+    /// the relay says to it; it is not even reached.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn leaving_a_team_or_removing_somebody_ends_their_sharings_here() {
+        let removes = |team: &str, login: Option<&str>| Request::TeamRemove {
+            team: team.into(),
+            member: "acc_1".into(),
+            login: login.map(str::to_owned),
+        };
+        let team = || "team_1".to_owned();
+        let confirm_name = "Magaza".to_owned();
+        for (request, ends) in [
+            (Request::TeamLeave { team: team() }, true),
+            (
+                Request::TeamDelete {
+                    team: team(),
+                    confirm_name,
+                },
+                true,
+            ),
+            (removes("team_1", Some("Deniz")), true),
+            // From a surface that does not say who.
+            (removes("team_1", None), true),
+            (removes("team_1", Some("elif")), false),
+            (removes("team_2", Some("deniz")), false),
+            (
+                Request::TeamLeave {
+                    team: "team_2".into(),
+                },
+                false,
+            ),
+            (
+                Request::TeamRename {
+                    team: team(),
+                    name: "x".into(),
+                },
+                false,
+            ),
+        ] {
+            let (service, _window, session, ticket) = shared(BOTH);
+            let asks = wants(Scope::Session(session), &[Capability::Ask]);
+            service.made(OTHER_GRANT, &asks).unwrap();
+            service.cut_off_from_the_relay();
+            let asked = request.clone();
+            let reply = tokio::task::block_in_place(|| service.handler.person_request(asked));
+            assert_eq!(code_of(&reply), "not_logged_in");
+            let why = ends.then_some(ByeReason::EndedByOwner);
+            assert_eq!(*ticket.cut().borrow(), why, "{request:?}");
+            // Questions are asked through the relay, which ends that by itself.
+            let left: &[_] = if ends {
+                &[OTHER_GRANT]
+            } else {
+                &[GRANT, OTHER_GRANT]
+            };
+            assert_eq!(service.copy(), left, "{request:?}");
+        }
+    }
+
+    /// What ended at the relay, in a browser or by a team, ends here with the next look at its
+    /// list. A list that did not come, or says nothing, ends nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_the_relay_does_not_list_any_more_ends_here() {
+        let listed =
+            |id: &str, capabilities: Value| json!({"id": id, "capabilities": capabilities});
+        let all = json!(["discover", "status", "view", "control"]);
+        let given = |given: Value| {
+            Ok(Response::Json {
+                value: json!({"given": given, "received": []}),
+            })
+        };
+        for (reply, stands) in [
+            (given(json!([listed(GRANT, all.clone())])), true),
+            (given(json!([listed(OTHER_GRANT, all.clone())])), false),
+            (given(json!([])), false),
+            // Typing was taken back there: that is the end of this sharing (R-10).
+            (given(json!([listed(GRANT, json!(["view"]))])), false),
+            (given(json!([{"id": GRANT}])), true),
+            (Err(refusal("unreachable")), true),
+            (Ok(Response::Json { value: json!({}) }), true),
+            (Ok(Response::Saved), true),
+        ] {
+            let (service, _window, _, ticket) = shared(BOTH);
+            let what = format!("{reply:?}");
+            service.handler.compare_shares(async { reply }).await;
+            assert_eq!(ticket.cut().borrow().is_none(), stands, "{what}");
+            assert_eq!(service.copy().is_empty(), !stands, "{what}");
+        }
+
+        // Not asked at all while nothing is shared; and what is shared meanwhile stays.
+        let service = service();
+        let _window = service.handler.windows.open();
+        let not_asked = async { panic!("the relay is asked") };
+        service.handler.compare_shares(not_asked).await;
+        let (first, second) = (service.terminal(), service.terminal());
+        service.share(GRANT, &first, VIEW);
+        let list = async {
+            service.share(OTHER_GRANT, &second, VIEW);
+            given(json!([]))
+        };
+        service.handler.compare_shares(list).await;
+        assert!(!service.handler.remote.shares(GRANT));
+        assert!(service.handler.remote.shares(OTHER_GRANT));
+        assert_eq!(service.copy(), [OTHER_GRANT]);
     }
 }
