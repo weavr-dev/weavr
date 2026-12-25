@@ -118,7 +118,8 @@ impl ClientProcess {
     /// The mark every session's environment carries survives `setsid`, `nohup`, a parent that
     /// exits and a Windows app that is started outside the session's job. It counts if it was
     /// there when the process connected or is there now. A program that clears its environment
-    /// on purpose, and left the tree and the job, is still missed.
+    /// on purpose is known by the job on Windows and by the tree on Linux ([`adopt_orphans`]);
+    /// on macOS it is missed once it left the tree.
     fn carries_the_mark(&self) -> Option<bool> {
         match (self.from_session, marked(self.pid)) {
             (Some(true), _) | (_, Some(true)) => Some(true),
@@ -520,6 +521,100 @@ pub(crate) fn mark_session_process(pid: u32) -> bool {
         let _ = pid;
         true
     }
+}
+
+/// ADR-0010: a program whose parent ends comes below this service again if one of its sessions
+/// started it, so it cannot leave the tree in which [`crate::grants::person_check`] looks for it.
+/// That holds for this process alone and until it ends; what a session left behind then goes on
+/// without it. macOS has nothing like it.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(crate) fn adopt_orphans() -> std::io::Result<()> {
+    use std::ffi::{c_int, c_ulong};
+
+    const PR_SET_CHILD_SUBREAPER: c_int = 36;
+    // From the C library, which the standard library uses here as well.
+    unsafe extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    const ON: c_ulong = 1;
+    const UNUSED: c_ulong = 0;
+    // SAFETY: with this option the call takes numbers only and sets a flag of this process.
+    match unsafe { prctl(PR_SET_CHILD_SUBREAPER, ON, UNUSED, UNUSED, UNUSED) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// Lets the system forget `child`, a child of this process that ended. Whoever asks for its exit
+/// status afterwards gets none.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(crate) fn collect(child: u32) {
+    use std::ffi::c_int;
+
+    const WNOHANG: c_int = 1;
+    unsafe extern "C" {
+        fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    }
+    // Zero and less would mean any child.
+    if let Ok(child @ 1..) = c_int::try_from(child) {
+        // SAFETY: no status is written where the pointer is null, and the call does not wait.
+        unsafe { waitpid(child, std::ptr::null_mut(), WNOHANG) };
+    }
+}
+
+/// What Linux says of a process.
+#[cfg(target_os = "linux")]
+pub(crate) struct Stat {
+    /// It ended, and its parent has not asked how.
+    pub ended: bool,
+    pub parent: u32,
+    /// The system's own kind of session: each terminal is one, and what it starts stays in it or
+    /// opens another.
+    session: u32,
+    /// Together with the process id it means one process only.
+    pub started: u64,
+}
+
+#[cfg(target_os = "linux")]
+fn stat_of(pid: u32) -> Option<Stat> {
+    let said = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let said = String::from_utf8_lossy(&said);
+    // The name comes first, in brackets, and may hold anything.
+    let fields: Vec<&str> = said.rsplit_once(") ")?.1.split(' ').collect();
+    Some(Stat {
+        ended: *fields.first()? == "Z",
+        parent: fields.get(1)?.parse().ok()?,
+        session: fields.get(3)?.parse().ok()?,
+        started: fields.get(19)?.parse().ok()?,
+    })
+}
+
+/// The children of this process, also those that ended.
+#[cfg(target_os = "linux")]
+pub(crate) fn children() -> Vec<(u32, Stat)> {
+    let me = std::process::id();
+    let listed = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    let child = |entry: std::fs::DirEntry| {
+        let pid = entry.file_name().to_str()?.parse().ok()?;
+        Some((pid, stat_of(pid).filter(|stat| stat.parent == me)?))
+    };
+    listed.filter_map(child).collect()
+}
+
+/// Whether `child`, a child of this process, comes from one of its sessions. What the service
+/// starts itself stays where the service is.
+#[cfg(target_os = "linux")]
+pub(crate) fn from_a_session(child: u32) -> bool {
+    let sessions = stat_of(child).zip(stat_of(std::process::id()));
+    sessions.is_some_and(|(child, me)| child.session != me.session)
+}
+
+/// Elsewhere a child of the service is always one that it started.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn from_a_session(_child: u32) -> bool {
+    false
 }
 
 /// Whether `pid` carries the mark of a session in the environment it was started with; `None`

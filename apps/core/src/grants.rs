@@ -22,7 +22,8 @@ pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'stati
         return Err("caller_unverified");
     };
     // The session job (or, outside Windows, the sessions' environment mark) catches what the
-    // process tree cannot: a program whose parent already exited.
+    // process tree cannot: a program whose parent already exited. On Linux that one comes below
+    // the service, so the tree knows it too.
     match caller.in_session() {
         Some(true) => return Err("refused_from_session"),
         Some(false) => {}
@@ -59,6 +60,15 @@ pub fn nearest_root(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) 
         }
     }
     None
+}
+
+/// Whether `pid` is, or runs below, a program that a session left behind and that the service took
+/// in, as it does on Linux.
+pub fn left_a_session(table: &[weavr_adapter::ProcInfo], pid: u32) -> bool {
+    let me = std::process::id();
+    let children = table.iter().filter(|p| p.parent == me);
+    let children: Vec<u32> = children.map(|p| p.pid).collect();
+    nearest_root(table, pid, &children).is_some_and(crate::platform::from_a_session)
 }
 
 /// Whether `one` and `other` are for the same people and the same place.

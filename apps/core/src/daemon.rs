@@ -8,6 +8,8 @@ mod continuing;
 mod followed;
 mod helpers;
 mod idle;
+#[cfg(target_os = "linux")]
+mod orphans;
 mod person;
 mod sharing;
 mod starting;
@@ -84,6 +86,11 @@ pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
 fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
     let instance = RandomIds.hex128().context("creating an instance id")?;
     let store = Store::open(&paths.db).context("opening the session database")?;
+    // Before the first session: what one starts can then not get away from the service.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = crate::platform::adopt_orphans() {
+        tracing::warn!(error = %e, "programs that leave a session cannot be followed");
+    }
     let registry = SessionRegistry::new(
         store,
         Arc::new(RandomIds),
@@ -915,7 +922,9 @@ impl DaemonHandler {
         };
         let sessions = self.session_pids();
         let in_session = crate::grants::descends_from(&table, pid, &sessions);
-        if !in_session && crate::grants::descends_from(&table, pid, &[std::process::id()]) {
+        let left = !in_session && crate::grants::left_a_session(&table, pid);
+        let below = crate::grants::descends_from(&table, pid, &[std::process::id()]);
+        if below && !in_session && !left {
             return Answers::Yes;
         }
         let answering = self.conversations.answering();
@@ -923,7 +932,12 @@ impl DaemonHandler {
             return Answers::No;
         }
         let answering = self.pids_of(&answering);
-        within(&table, pid, caller.in_session(), &sessions, &answering)
+        let marked = if left {
+            Some(true)
+        } else {
+            caller.in_session()
+        };
+        within(&table, pid, marked, &sessions, &answering)
     }
 
     /// The processes of those of these sessions that run.

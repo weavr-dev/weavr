@@ -20,6 +20,8 @@ pub(super) fn start(handler: &Arc<DaemonHandler>) {
     handler.look_at_shares();
     handler.compare_shares_again();
     handler.follow_releases();
+    #[cfg(target_os = "linux")]
+    handler.collect_orphans();
     // Links only while this computer is logged in (WR-ARC-03).
     handler.link.begin(Arc::new(Hooks {
         handler: Arc::downgrade(handler),
