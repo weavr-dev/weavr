@@ -96,6 +96,12 @@ def add(manifest, one):
 
 
 def carry(manifest, before):
+    """The list of a release that takes the place of `before`. A run that is repeated after a newer
+    release came out must not: its number was given again, or is lower."""
+    if "version" in before:
+        there, ours = number(before["version"]), number(manifest["version"])
+        if there > ours or (there == ours and before["commit"] != manifest["commit"]):
+            sys.exit(f"{before['version']} ({before['commit']}) is out: this older run releases nothing")
     manifest = {**manifest, "date": after(manifest["date"], before)}
     if LATER in manifest["targets"] or LATER not in before["targets"]:
         return manifest

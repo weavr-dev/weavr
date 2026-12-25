@@ -6,9 +6,8 @@
 # release, and once an hour, whether that build is of an earlier one, and makes the missing one: of
 # the newest release only, so those in between are left out.
 #
-#   grey   no machine came; the next hour tries again
-#   red    the build or a test failed: it is not tried again every hour, but with the next release
-#          or by hand
+# A run is red in two cases. Without a machine its job has no steps, and the next hour tries again.
+# If the build or a test failed, it is tried again with the next release or by hand only.
 name: apple silicon
 
 on:

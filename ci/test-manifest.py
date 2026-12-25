@@ -97,6 +97,13 @@ class Carry(unittest.TestCase):
         own = release("1.0.8", "bbbbbbb", arm=NEW)
         self.assertEqual(manifest.carry(own, release("1.0.7", "aaaaaaa", "2026-12-24T10:00:00Z", arm=OLD)), own)
 
+    def test_an_older_run_that_is_repeated_does_not_take_the_place_of_a_newer_release(self):
+        out = release("1.0.9", "ccccccc")
+        for late in (release("1.0.8", "bbbbbbb"), release("1.0.9", "ddddddd")):
+            with self.assertRaises(SystemExit):
+                manifest.carry(late, out)
+        self.assertEqual(manifest.carry(release("1.0.9", "ccccccc"), out)["targets"], out["targets"])
+
     def test_the_date_of_the_list_never_goes_back_or_stays(self):
         for theirs in ("2026-12-25T10:00:00Z", "2026-12-25T12:00:00Z"):
             before = release("1.0.7", "aaaaaaa", theirs, arm=OLD)

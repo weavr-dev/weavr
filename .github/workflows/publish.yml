@@ -30,10 +30,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-# One release after the other: each takes the number after the one before it. A run by hand on
-# another branch stands in a line of its own, where it cannot push a waiting release out.
+# One release of main after the other: each takes the number after the one before it, and one that
+# waits gives way to the next push, which holds its changes too. A tag has its number already and
+# must not give way, so it stands in a line of its own, like a run by hand on another branch.
 concurrency:
-  group: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'publish' || format('try-{0}', github.ref) }}
+  group: publish-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -522,10 +523,13 @@ jobs:
         run: |
           cd out
           notes="Weavr $VERSION, the newest build of main ($(echo "$GITHUB_SHA" | cut -c1-7)). It changes with every update; for a fixed version choose a numbered release."
-          if gh release view edge > /dev/null 2>&1; then
+          gh release view edge > /dev/null 2>&1 \
+            || gh release create edge --prerelease --target "$GITHUB_SHA" --title "weavr edge" --notes "$notes"
+          gh release view edge --json assets --jq '.assets[].name' > ../assets.txt
+          if grep -qxF manifest.json ../assets.txt; then
             gh release download edge --pattern manifest.json --output ../before.json
           else
-            gh release create edge --prerelease --target "$GITHUB_SHA" --title "weavr edge" --notes "$notes"
+            # The first release, or an upload of the list that broke off: this job can be run again.
             echo '{"targets": {}}' > ../before.json
           fi
           # Read only now: apple-silicon.yml may have added a build since this run began.
