@@ -206,14 +206,14 @@ impl Local for DaemonHandler {
                 Some((path, layout, place))
             })
             .collect();
+        let seen = self.agents_seen().unwrap_or_default();
         let mut agents: HashMap<String, AgentState> = self
-            .agents_seen()
-            .unwrap_or_default()
+            .staged(seen)
             .into_iter()
             .map(|a| {
                 let stage = a.stage.map(stage);
                 (
-                    a.session.id,
+                    a.session_id,
                     AgentState {
                         name: a.name,
                         stage,

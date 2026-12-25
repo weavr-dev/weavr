@@ -311,7 +311,7 @@ struct SeenAgent {
     stage: Option<weavr_adapter::Stage>,
     /// `None` while the screen does not tell.
     background: Option<weavr_adapter::Background>,
-    /// A view that its owner opened hides both.
+    /// A view that its owner opened hides both. The stage is then what the tool says of itself.
     covered: bool,
 }
 
@@ -409,13 +409,29 @@ impl DaemonHandler {
         running.filter(|s| here(s)).count()
     }
 
-    /// A-1: the stage of each running session whose program has a template, and its work in the
-    /// background. That goes to the owner's own interface; teammates get [`SeenAgent::state`].
-    fn stages(&self) -> Result<Vec<StageView>, Response> {
+    /// What the interface asks for every second; that is when the tools are noted, too.
+    fn stages(&self, caller: &Caller) -> Result<Vec<StageView>, Response> {
         let seen = self
             .agents_seen()
             .map_err(|_| refusal("processes_unreadable"))?;
         self.note_tools(&seen, false);
+        Ok(self.told_to(caller, self.staged(seen)))
+    }
+
+    /// `stages` for whoever asks here. One that answers a teammate's question learns that
+    /// something runs in the background, but not what (`adapter-11` K-6).
+    fn told_to(&self, caller: &Caller, mut stages: Vec<StageView>) -> Vec<StageView> {
+        let work = stages.iter_mut().filter_map(|s| s.background.as_mut());
+        let mut work = work.flatten().peekable();
+        if work.peek().is_some() && self.answers(caller) == Answers::Yes {
+            work.for_each(|child| *child = weavr_types::Child::new(child.kind, None));
+        }
+        stages
+    }
+
+    /// A-1: the stage of each running session whose program has a template, and its work in the
+    /// background. That goes to the owner's own surfaces; teammates get [`SeenAgent::state`].
+    fn staged(&self, seen: Vec<SeenAgent>) -> Vec<StageView> {
         let mut tasks = self
             .tasks
             .lock()
@@ -438,7 +454,10 @@ impl DaemonHandler {
             };
             let (stage, mut background) = match (&mut agent, a.background) {
                 (Some(agent), Some(shown)) => (a.stage, Some(agent.named(shown, &home, a.pid))),
-                (Some(agent), None) if a.covered => agent.recorded(&home, a.pid),
+                (Some(agent), None) if a.covered => {
+                    let (stage, work) = agent.recorded(&home, a.pid);
+                    (stage.or(a.stage), work)
+                }
                 (_, shown) => (a.stage, shown.map(|shown| shown.children)),
             };
             let record = agent.and_then(|agent| agent.record.as_deref());
@@ -455,7 +474,7 @@ impl DaemonHandler {
                 background,
             }
         });
-        Ok(stages.collect())
+        stages.collect()
     }
 
     /// The running sessions with a known agent in them, and what its screen says.
@@ -510,12 +529,14 @@ impl DaemonHandler {
                         Some(_) => {}
                     }
                 }
-                let word = own;
+                let said = own.map(|word| word.said);
                 let screen = process.screen_rows().join("\n");
                 let shown = template.stage(&screen);
-                let stage = word.map_or(shown, |word| word.said.with(shown));
+                let stage = said.map_or(shown, |said| said.with(shown));
                 let background = template.background(&screen);
-                let untold = stage.is_none() && background.is_none();
+                // A tool may call itself working while only its background work runs.
+                let asks = said == Some(weavr_types::Said::Blocked);
+                let untold = shown.is_none() && background.is_none() && !asks;
                 Some(SeenAgent {
                     session: ipc::view(s),
                     agent: template.id.clone(),
@@ -1110,6 +1131,16 @@ impl Handler for DaemonHandler {
             | Request::AgentTools
             | Request::AgentExplain { .. }
             | Request::AgentTemplate { .. } => self.agents_request(request, &caller),
+            Request::Stages => match self.stages(&caller) {
+                Ok(stages) => Response::Stages { stages },
+                Err(refused) => refused,
+            },
+            Request::AgentStages => match self.stages(&caller) {
+                Ok(stages) => Response::Json {
+                    value: serde_json::json!(stages),
+                },
+                Err(refused) => refused,
+            },
             other => self.handle(other),
         }
     }
@@ -1184,10 +1215,6 @@ impl Handler for DaemonHandler {
             Request::Conversation { request_id } => {
                 self.conversations.show_sent(&request_id, || false)
             }
-            Request::Stages => match self.stages() {
-                Ok(stages) => Response::Stages { stages },
-                Err(refused) => refused,
-            },
             Request::Work { id } => {
                 let tasks = self.tasks.lock();
                 let tasks = tasks.unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1196,12 +1223,6 @@ impl Handler for DaemonHandler {
                     .find_map(|agent| agent.record.as_ref()?.look(&id));
                 work.map_or(Response::NotFound, |work| Response::Work { work })
             }
-            Request::AgentStages => match self.stages() {
-                Ok(stages) => Response::Json {
-                    value: serde_json::json!(stages),
-                },
-                Err(refused) => refused,
-            },
             Request::SharesHere => Response::Shares {
                 shares: crate::grants::for_surfaces(crate::grants::local_copy(&self.paths)),
             },

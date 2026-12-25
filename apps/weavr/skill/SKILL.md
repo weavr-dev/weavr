@@ -73,9 +73,13 @@ weavr ask stock-review "Give me your whole list of findings." --json
    Without `--model` the tool chooses; which ones it has it says itself (`opencode models`,
    `agy models`). Two agents that change the same files get in each other's way: give each its own.
 2. **Wait for it** instead of sleeping. Go on with your own work first if you have any. `state` is:
-   - `idle`: it is done.
+   - `idle`: its turn is over, and so is the work of its subagents. It is done when `background` is
+     `[]`. A command named there (`shell`, `monitor` or `task`) still runs and is not waited for: it
+     may be a server that never ends. If the result depends on it, as on a build or tests, go on
+     with your own work and wait again later. `null` means that nobody can tell: ask the agent.
    - `blocked`: it asks something in its terminal. Tell the user which terminal; only they answer.
-   - `busy`: the time was over (exit code 5). Wait again.
+   - `busy`: the time was over (exit code 5), maybe because its subagents still work, which
+     `background` then names. Wait again.
    - `gone`: it ended (exit code 4). Tell the user; start it once more at most.
 3. **Get the result.** Ask it as above, or read the files it changed, and check what it says
    before you build on it.

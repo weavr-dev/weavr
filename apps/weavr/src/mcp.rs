@@ -25,7 +25,7 @@ fn tools(startable: &[String]) -> Value {
     json!([
         {
             "name": "list_agents",
-            "description": "List the AI agents running in Weavr sessions on this computer. `description`, when there is one, says what a session looks after.",
+            "description": "List the AI agents running in Weavr sessions on this computer. `description`, when there is one, says what a session looks after. `background` is what an agent runs on in the background, also when its `state` is idle; null means it cannot be told.",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
@@ -63,7 +63,7 @@ fn tools(startable: &[String]) -> Value {
         },
         {
             "name": "wait_for_agent",
-            "description": "Wait until the agent in a session here stops working. `state` is idle (done), blocked (it asks its user something), gone (it ended), busy (the time was over) or unknown (the time was over and its screen does not tell).",
+            "description": "Wait until the agent in a session here stops working. `state` is idle (done), blocked (it asks its user something), gone (it ended), busy (the time was over) or unknown (the time was over and its screen does not tell). It is not idle while its subagents work. A command in the background is not waited for, as it may be a server that never ends: `background` names it (null: it cannot be told). If you need the result of such a command, wait again later.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -128,7 +128,7 @@ async fn wait_for_agent(conn: &mut Connection, m: &Messages, target: &str, secs:
     let waited = match agents::resolve(conn, target).await {
         Ok(session) => agents::wait(conn, &session, Duration::from_secs(secs))
             .await
-            .map(|ended| agents::WaitedJson::new(&session, ended)),
+            .map(|ended| agents::WaitedJson::new(&session, &ended)),
         Err(e) => Err(e),
     };
     match waited {

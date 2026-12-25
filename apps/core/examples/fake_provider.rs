@@ -47,6 +47,10 @@ fn main() {
             if args[..i].iter().any(|a| a == "--with-record") {
                 agent::opens_only();
             }
+            // `--says <state>` before it: tells its terminal so (`adapter-9`).
+            if let Some(at) = args[..i].iter().position(|a| a == "--says") {
+                print!("\x1b]7501;state={}\x07", args[at + 1]);
+            }
             for screen in &args[i + 1..] {
                 let mut out = std::io::stdout();
                 let _ = write!(
