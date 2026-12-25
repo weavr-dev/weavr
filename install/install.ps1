@@ -48,6 +48,16 @@ $target = "windows-x86_64"
 $dir = if ($env:WEAVR_INSTALL_DIR) { $env:WEAVR_INSTALL_DIR.TrimEnd("\") } else { Join-Path $env:LOCALAPPDATA "Programs\weavr" }
 $exe = Join-Path $dir "weavr.exe"
 
+# Windows renames nothing that another program has open, and an antivirus program looks at a new
+# program for a moment. So this goes on trying for five seconds.
+function Move-Program($from, $name) {
+    for ($try = 1; ; $try++) {
+        try { Rename-Item -LiteralPath $from -NewName $name; return }
+        catch { if ($try -eq 20) { throw } }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 function Get-Url($url, $file) {
     # Windows' own curl.exe when there is one (Windows 10 1803 or newer); PowerShell otherwise.
     $curl = Join-Path $env:SystemRoot "System32\curl.exe"
@@ -143,8 +153,8 @@ try {
     }
     foreach ($name in $names) {
         $place = Join-Path $dir "$name.exe"
-        if (Test-Path -LiteralPath $place) { Rename-Item -LiteralPath $place -NewName "$name.old-$stamp.exe" }
-        Rename-Item -LiteralPath (Join-Path $dir "$name.new-$stamp.exe") -NewName "$name.exe"
+        if (Test-Path -LiteralPath $place) { Move-Program $place "$name.old-$stamp.exe" }
+        Move-Program (Join-Path $dir "$name.new-$stamp.exe") "$name.exe"
     }
     # Both are in place. Earlier copies that something still runs stay until a later update.
     Get-ChildItem -LiteralPath $dir -Filter "weavr*.old-*.exe" -ErrorAction SilentlyContinue |
