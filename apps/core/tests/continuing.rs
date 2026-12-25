@@ -628,6 +628,23 @@ impl Place {
         }
     }
 
+    /// Starts one from inside the shell `from`, as an agent does there.
+    async fn helper(&self, from: &str, rest: &str) -> SessionView {
+        let mut view = self.attach(from).await;
+        let line = format!("\"{}\" session start --name helper {rest}", cli());
+        says(&mut view, &line).await;
+        for _ in 0..50 {
+            let Response::Sessions { sessions } = self.call(Request::ListSessions).await else {
+                panic!("no list")
+            };
+            if let Some(helper) = sessions.into_iter().find(|s| s.alias == "helper") {
+                return helper;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("no helper");
+    }
+
     async fn talk(&self, id: &str) {
         let mut view = self.attach(id).await;
         says(&mut view, "hello").await;
@@ -694,14 +711,29 @@ async fn an_agent_goes_on_whatever_it_was_started_with() {
     place.talk(&agent.id).await;
     let of_tomorrow = place.start("docs", &["--of-tomorrow", "fix-it"]).await;
     place.talk(&of_tomorrow.id).await;
-    place.shows_all(&[&agent.id, &of_tomorrow.id]).await;
+    // The same line from inside another terminal, which is how an agent starts its helpers.
+    let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
+    let line = format!(
+        "-- \"{}\" {} \"fix the login\"",
+        place.tool,
+        options.join(" ")
+    );
+    let helper = place.helper(&shell.id, &line).await;
+    assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
+    assert_eq!(args(&place, &helper.id).await, given);
+    place.talk(&helper.id).await;
+    let all = [&agent, &of_tomorrow, &shell, &helper].map(|s| s.id.as_str());
+    place.shows_all(&all).await;
     place.restart();
 
     let (_, sessions, went_on) = place.go_on(&[]).await;
-    assert_eq!(went_on.len(), 1, "{went_on:?}");
-    let now = args(&place, went_on[0].new.as_ref().unwrap()).await;
-    assert_eq!(now[..4], options);
-    assert_eq!((now[4].as_str(), now.len()), ("--resume", 6));
+    for one in [&agent, &helper] {
+        let went = went_on.iter().find(|w| w.old == one.id).unwrap();
+        let now = args(&place, went.new.as_ref().unwrap()).await;
+        assert_eq!(now[..4], options);
+        assert_eq!((now[4].as_str(), now.len()), ("--resume", 6));
+    }
+    assert!(went_on.iter().all(|w| w.old != of_tomorrow.id));
     // Its word may be a value or a task: the person is asked, and it is not lost.
     let asks = sessions.iter().find(|s| s.id == of_tomorrow.id).unwrap();
     assert_eq!(asks.continues, Some(Continues::Choose));
@@ -834,25 +866,8 @@ async fn a_terminal_started_inside_another_one_stands_below_it() {
     let other = place.home.path().join("web-shop");
     std::fs::create_dir_all(&other).unwrap();
     let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
-    let mut view = place.attach(&shell.id).await;
-    let weavr = cli();
-    let line = format!(
-        "\"{weavr}\" session start --name helper --cwd \"{}\"",
-        other.display()
-    );
-    says(&mut view, &line).await;
-    let mut helper = None;
-    for _ in 0..50 {
-        let Response::Sessions { sessions } = place.call(Request::ListSessions).await else {
-            panic!("no list")
-        };
-        helper = sessions.into_iter().find(|s| s.alias == "helper");
-        if helper.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let helper = helper.unwrap();
+    let cwd = format!("--cwd \"{}\"", other.display());
+    let helper = place.helper(&shell.id, &cwd).await;
     assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
     assert_eq!(helper.home.as_ref(), Some(&place.work));
     assert_eq!(helper.workspace, other);
