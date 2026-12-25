@@ -4,10 +4,12 @@
 
 mod common;
 
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use common::*;
-use weavr_session::{ProcessStatus, PtyProcess, SCROLLBACK_LINES, TermSize};
+use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, SCROLLBACK_LINES, TermSize};
 
 #[test]
 fn ac7_turkish_text_round_trips_through_pty() {
@@ -234,4 +236,71 @@ fn a_browser_view_is_split_from_live_output_without_gap_or_overlap() {
     assert!(caught_up.contains("ikinci") && !caught_up.contains("sonuncu"));
     assert!(!later.contains("ikinci") && later.contains("sonuncu"));
     p.kill().unwrap();
+}
+
+/// The folder with a `conpty.dll` that Windows did not bring, for the tests below.
+const FOREIGN: &str = "WEAVR_TEST_FOREIGN_FOLDER";
+
+/// The pseudo terminal library looks for a `conpty.dll` once per process, so the look is taken in
+/// a process of its own. The file there is a copy of the system's `kernel32.dll`: it has all that
+/// is asked of it, so whoever finds it takes it and keeps it, and Windows lets nobody remove a
+/// library that is in use. A file that could not do the work would be passed over without a sign.
+#[test]
+fn the_pseudo_terminal_comes_from_windows_own_folder() {
+    let foreign = tempfile::tempdir().unwrap();
+    let system = std::env::var_os("SystemRoot").unwrap();
+    let real = Path::new(&system).join(r"System32\kernel32.dll");
+    std::fs::copy(real, foreign.path().join("conpty.dll")).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let first = [foreign.path().to_owned()];
+    let path = std::env::join_paths(first.into_iter().chain(std::env::split_paths(&path)));
+    let ran = Command::new(std::env::current_exe().unwrap())
+        .args(["opens_a_terminal", "--exact", "--ignored", "--nocapture"])
+        .env("PATH", path.unwrap())
+        .env(FOREIGN, foreign.path())
+        .current_dir(foreign.path())
+        .output()
+        .unwrap();
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let (out, err) = (said(&ran.stdout), said(&ran.stderr));
+    assert!(ran.status.success(), "{out}\n{err}");
+}
+
+/// Not a test of its own: opens a terminal where another `conpty.dll` lies in the current folder
+/// and in one of `PATH`.
+#[test]
+#[ignore = "run by the test above"]
+fn opens_a_terminal() {
+    let foreign = std::env::var_os(FOREIGN).unwrap();
+    let foreign = Path::new(&foreign);
+    let this = std::env::current_exe().unwrap();
+    let inside = CommandSpec {
+        program: Some(this.to_str().unwrap().to_owned()),
+        args: ["finds_libraries_as_ever", "--exact", "--ignored"]
+            .map(String::from)
+            .to_vec(),
+        cwd: foreign.to_owned(),
+    };
+    let p = PtyProcess::spawn(&inside, size80x24()).unwrap();
+    let ended = p.wait_exit(secs(30));
+    let well = Some(ProcessStatus::Exited { code: Some(0) });
+    assert_eq!(ended, well, "screen:\n{}", p.screen_text());
+    // The program in the terminal had it open and may need a moment to be gone.
+    let file = foreign.join("conpty.dll");
+    let unused = wait_until(secs(5), || std::fs::remove_file(&file).is_ok());
+    assert!(unused, "the terminal was opened with {}", file.display());
+}
+
+/// Not a test of its own: what Weavr settles for itself is not handed down to the programs in its
+/// terminals. This one, without Weavr's part, takes the library of the folder it was started in.
+#[test]
+#[ignore = "run inside a terminal by the test above"]
+fn finds_libraries_as_ever() {
+    let foreign = std::env::var_os(FOREIGN).unwrap();
+    let size = portable_pty::PtySize::default();
+    let pair = portable_pty::native_pty_system().openpty(size).unwrap();
+    // Closing it would wait for somebody to read; it ends with this process.
+    std::mem::forget(pair);
+    let file = Path::new(&foreign).join("conpty.dll");
+    assert!(std::fs::remove_file(file).is_err(), "it was not in use");
 }
