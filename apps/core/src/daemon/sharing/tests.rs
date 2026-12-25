@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use weavr_policy::{ApprovalMode, Capability, Length};
-use weavr_session::{RandomIds, SessionRegistry, Store, SystemClock};
+use weavr_session::{CommandSpec, RandomIds, SessionRegistry, Store, SystemClock, TermSize};
 
 use super::*;
+use crate::ipc::{Request, ShareWhat};
 use crate::remote_access::access::tests::account;
 
 struct Service {
@@ -18,6 +19,21 @@ impl Drop for Service {
     fn drop(&mut self) {
         for s in self.handler.registry.list() {
             let _ = self.handler.registry.terminate(&s.id);
+        }
+    }
+}
+
+impl Service {
+    fn terminal(&self) -> String {
+        let spec = CommandSpec {
+            program: None,
+            args: Vec::new(),
+            cwd: std::env::temp_dir(),
+        };
+        let size = TermSize { cols: 80, rows: 24 };
+        match self.handler.start_session(None, spec, size) {
+            Response::Session { session } => session.id,
+            other => panic!("{other:?}"),
         }
     }
 }
@@ -65,6 +81,36 @@ fn asked_nobody(_: &NewGrant) -> Result<Made, Response> {
     panic!("the relay is asked")
 }
 
+/// AC-8, AC-12: a request of a person for a live terminal is looked at here first. Without an
+/// account nobody else can be asked, which would be the answer otherwise.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_asked() {
+    let service = service();
+    let session = service.terminal();
+    std::fs::remove_file(crate::account::account_file(&service.handler.paths)).unwrap();
+    let ask = |capability| Request::Grant {
+        grantee: Some("deniz".into()),
+        what: ShareWhat::Session(session.clone()),
+        capabilities: vec![capability],
+        duration_secs: Some(3601),
+        mode: ApprovalMode::Manual,
+        team: None,
+    };
+    let why = if cfg!(feature = "share-terminal") {
+        "server:invalid_duration"
+    } else {
+        "server:capability_unavailable"
+    };
+    for (capability, code) in [
+        (Capability::View, why),
+        (Capability::Control, why),
+        (Capability::Ask, "not_logged_in"),
+    ] {
+        let reply = service.handler.person_request(ask(capability));
+        assert_eq!(code_of(&reply), code, "{capability:?}");
+    }
+}
+
 /// AC-12: whatever a relay would allow, a released program does not ask it.
 #[cfg(not(feature = "share-terminal"))]
 #[tokio::test(flavor = "multi_thread")]
@@ -89,10 +135,10 @@ mod live {
     use serde_json::json;
     use weavr_policy::Operation::{Type, Watch};
     use weavr_protocol::remote::{ByeReason, RefuseReason, parse_pair_code};
-    use weavr_session::{CommandSpec, SessionId, TermSize};
+    use weavr_session::SessionId;
 
     use super::*;
-    use crate::ipc::{Request, SignWindow};
+    use crate::ipc::SignWindow;
     use crate::remote_access::access::Ticket;
     use crate::remote_access::access::tests::{GRANT, call_for};
     use crate::remote_access::noise::psk_from_code;
@@ -103,19 +149,6 @@ mod live {
     const SOON: Duration = Duration::from_secs(20);
 
     impl Service {
-        fn terminal(&self) -> String {
-            let spec = CommandSpec {
-                program: None,
-                args: Vec::new(),
-                cwd: std::env::temp_dir(),
-            };
-            let size = TermSize { cols: 80, rows: 24 };
-            match self.handler.start_session(None, spec, size) {
-                Response::Session { session } => session.id,
-                other => panic!("{other:?}"),
-            }
-        }
-
         /// The relay makes the grant under this id.
         fn made(&self, id: &str, asked: &NewGrant) -> Result<Made, Response> {
             let reply = json!({"id": id, "team_id": "team_1", "team": "Magaza"});
@@ -256,11 +289,12 @@ mod live {
         }
     }
 
-    /// AC-5, R-9: however the session ends.
+    /// AC-5, R-9: however the session ends, and from its end itself: nothing looks from time to
+    /// time here.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_5_the_end_of_the_session_ends_it() {
         let (service, _window, session, ticket) = shared(BOTH);
-        service.handler.follow_shares();
+        service.handler.follow_ended();
         let other = service.terminal();
         let registry = &service.handler.registry;
         registry
@@ -280,7 +314,7 @@ mod live {
     async fn a_sharing_without_its_grant_in_the_copy_ends() {
         for unreadable in [false, true] {
             let (service, _window, _, ticket) = shared(VIEW);
-            service.handler.follow_shares();
+            service.handler.look_at_shares();
             let file = weavr_client::grants_file(&service.handler.paths);
             if unreadable {
                 std::fs::write(file, "[{").unwrap();
