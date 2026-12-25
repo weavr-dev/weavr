@@ -1,6 +1,6 @@
 # Plan: People of a team write to each other (`conversation-4`)
 
-> Spec: [`conversation-4`](../specs/2026-12-25-conversation-4.md) v1 · Date: 2026-12-25 · Status: 🟡 under delegated approval
+> Spec: [`conversation-4`](../specs/2026-12-25-conversation-4.md) v1 · Date: 2026-12-25 · Status: ✅ Approved for `main` (2026-12-25, founder); details under delegated approval
 
 The order below is also the order of the pull requests. Each one is green alone. Until the server names the feature `talk`, a service sends no message and the panel says so.
 

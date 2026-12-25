@@ -1,6 +1,6 @@
 # Spec: People of a team write to each other (`conversation-4`)
 
-> Version: v1 · Slice: 4/? · Date: 2026-12-25 · Status: 🟡 The founder asked for it (2026-12-24); details under delegated approval · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
+> Version: v1 · Slice: 4/? · Date: 2026-12-25 · Status: ✅ Approved for `main` (2026-12-25, founder); details under delegated approval · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
 > Based on: WR-ARC-02, WR-ARC-03, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-SEC-14, WR-CODE-13, WR-CODE-15, WR-UI-03, WR-UI-05, WR-UI-09, ADR-0010, ADR-0018
 
 ## 1. Problem and goal
