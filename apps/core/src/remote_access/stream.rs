@@ -12,9 +12,9 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
-use weavr_policy::{Capability, Decision, Reason};
+use weavr_policy::Operation;
 use weavr_protocol::remote::{
-    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, Purpose, Record,
+    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, Record,
     RemoteError, SizeOwner, StateBody, ToBrowser, control_records, from_browser, prologue,
 };
 use weavr_session::{Change, Owner};
@@ -25,7 +25,7 @@ use super::noise::{Accepted, Channel, DeviceKey, NoiseError, Responder, Step};
 use super::ops::{self, Local, Op};
 use super::timers::{Due, Timers};
 use super::typist::Typist;
-use super::view::{Gauge, show};
+use super::view::{Gauge, NoHistory, Shown, show};
 use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
@@ -104,6 +104,10 @@ pub async fn run(frames: impl Frames, key: DeviceKey, ticket: Ticket, local: Arc
         cut: ticket.cut(),
         channel: None,
     };
+    let mut guard = JoinSet::new();
+    if let Some(over) = ticket.over() {
+        guard.spawn(over);
+    }
     let end = match greet(&mut wire, &key, &ticket).await {
         Ok(hello) => talk(&mut wire, &ticket, &local, hello).await,
         Err(end) => end,
@@ -252,7 +256,7 @@ async fn greet<F: Frames>(
         let psk = ticket
             .pair_begin()
             .ok_or(End::Code(CloseCode::PairFailed))?;
-        let responder = Responder::pair(key, &about(Purpose::Pair), &psk).map_err(failed)?;
+        let responder = Responder::pair(key, &about(ticket.purpose(true)), &psk).map_err(failed)?;
         let Step::More { reply, next } = responder.step(&first, &|_| false).map_err(failed)? else {
             return Err(End::Code(CloseCode::Internal));
         };
@@ -283,7 +287,7 @@ async fn greet<F: Frames>(
         let record = channel.and_then(|c| c.open(&frame).ok()).ok_or(INVALID)?;
         (browser, hello_in(&record).ok_or(INVALID)?)
     } else {
-        let responder = Responder::connect(key, &about(Purpose::Connect));
+        let responder = Responder::connect(key, &about(ticket.purpose(false)));
         let step = responder
             .and_then(|r| r.step(&first, &|k| ticket.knows(k)))
             .map_err(|e| match e {
@@ -307,9 +311,7 @@ async fn greet<F: Frames>(
         wire.channel = Some(channel);
         (browser, hello)
     };
-    if !ticket.proved(&browser) {
-        return Err(End::Bye(ByeReason::NotPaired));
-    }
+    ticket.proved(&browser).map_err(End::Bye)?;
     Ok(hello)
 }
 
@@ -373,7 +375,9 @@ async fn talk<F: Frames>(
         Arc::clone(local),
         events.clone(),
     ));
-    tasks.spawn(watch_state(Arc::clone(local), events));
+    if !ticket.is_shared() {
+        tasks.spawn(watch_state(Arc::clone(local), events));
+    }
     let mut timers = Timers::new(talk.wire.limits, Instant::now());
     let mut look = tokio::time::interval(LOOK);
     loop {
@@ -395,7 +399,7 @@ async fn talk<F: Frames>(
                 None => Ok(()),
             },
             _ = look.tick() => {
-                talk.may(Capability::View)
+                talk.may(Operation::Watch)
             }
         };
         if let Err(end) = went {
@@ -415,13 +419,13 @@ async fn carry_out(
     events: mpsc::Sender<Event>,
 ) {
     while let Some((id, op)) = waiting.recv().await {
-        if !gate.allows(Capability::Control) {
+        if !gate.allows(Operation::Other) {
             return;
         }
         let (gate, local) = (gate.clone(), Arc::clone(&local));
         let work = move || {
             // Again: waiting for a thread can take a while.
-            gate.allows(Capability::Control).then(|| op.run(&*local))
+            gate.allows(Operation::Other).then(|| op.run(&*local))
         };
         let result = match tokio::task::spawn_blocking(work).await {
             Ok(Some(result)) => result,
@@ -457,7 +461,7 @@ fn owner(owner: Owner, view: u64) -> SizeOwner {
 
 impl<F: Frames> Talk<'_, F> {
     async fn welcome(&mut self, id: u32) -> Result<(), End> {
-        self.may(Capability::Discover)?;
+        self.may(Operation::Watch)?;
         self.wire
             .tell(&ToBrowser::Welcome {
                 id,
@@ -465,39 +469,33 @@ impl<F: Frames> Talk<'_, F> {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             })
             .await?;
+        if self.ticket.is_shared() {
+            // Not even that there are other terminals (`remote-2` AC-1).
+            return self.state(StateBody::default()).await;
+        }
         let local = Arc::clone(self.local);
         let state = tokio::task::spawn_blocking(move || local.state()).await;
         self.state(state.map_err(|_| End::Bye(ByeReason::Internal))?)
             .await
     }
 
-    /// The one decision (WR-ARC-02), before everything a browser asks for and types.
-    fn may(&self, capability: Capability) -> Result<(), End> {
-        // An ended stream may do nothing; why it ended is known better there.
-        if let Some(reason) = *self.wire.cut.borrow() {
-            return Err(End::Bye(reason));
-        }
-        match self.ticket.gate().allowed(capability) {
-            Decision::Allow { .. } => Ok(()),
-            Decision::Deny { reason, .. } => Err(End::Bye(match reason {
-                Reason::RemoteOff => ByeReason::EndedByOwner,
-                Reason::NotPaired => ByeReason::NotPaired,
-                _ => ByeReason::Internal,
-            })),
-        }
+    /// The one decision (WR-ARC-02), before everything a browser asks for, types and is sent.
+    fn may(&self, operation: Operation) -> Result<(), End> {
+        self.ticket.gate().may(operation, None).map_err(End::Bye)
     }
 
     async fn state(&mut self, state: StateBody) -> Result<(), End> {
         if self.state.as_ref() == Some(&state) {
             return Ok(());
         }
-        self.may(Capability::Status)?;
+        self.may(Operation::Watch)?;
         self.wire.tell(&ToBrowser::State(state.clone())).await?;
         self.state = Some(state);
         Ok(())
     }
 
     async fn pass_on(&mut self, event: Event) -> Result<(), End> {
+        self.may(Operation::Watch)?;
         match event {
             Event::Record(record) => {
                 let (Record::Output { view, .. } | Record::Snapshot { view, .. }) = &record else {
@@ -575,7 +573,7 @@ impl<F: Frames> Talk<'_, F> {
     }
 
     async fn input(&mut self, view: u16, bytes: Vec<u8>) -> Result<(), End> {
-        self.may(Capability::Control)?;
+        self.may(Operation::Type)?;
         let Some(shown) = self.views.get_mut(&view) else {
             return Ok(());
         };
@@ -604,17 +602,17 @@ impl<F: Frames> Talk<'_, F> {
             FromBrowser::Bye => Err(End::Left),
             FromBrowser::Pong => Ok(()),
             FromBrowser::Ack { view, bytes } => {
-                self.may(Capability::View)?;
+                self.may(Operation::Watch)?;
                 let shown = self.views.get(&view);
                 shown.map_or(Ok(()), |v| v.gauge.ack(bytes).map_err(|_| INVALID))
             }
             FromBrowser::Detach { view } => {
-                self.may(Capability::View)?;
+                self.may(Operation::Watch)?;
                 self.views.remove(&view);
                 Ok(())
             }
             FromBrowser::Resize { view, cols, rows } => {
-                self.may(Capability::Control)?;
+                self.may(Operation::Type)?;
                 let Some(shown) = self.views.get(&view) else {
                     return Ok(());
                 };
@@ -626,7 +624,7 @@ impl<F: Frames> Talk<'_, F> {
                 self.tell_size(view, now).await
             }
             FromBrowser::Release { view } => {
-                self.may(Capability::Control)?;
+                self.may(Operation::Type)?;
                 let Some(shown) = self.views.get(&view) else {
                     return Ok(());
                 };
@@ -643,7 +641,7 @@ impl<F: Frames> Talk<'_, F> {
                 view,
                 session_id,
             } => {
-                self.may(Capability::View)?;
+                self.may(Operation::Watch)?;
                 if !self.ids.insert(id) || !self.numbers.insert(view) {
                     // Without the view's number: it may belong to one that is shown.
                     return self
@@ -687,7 +685,7 @@ impl<F: Frames> Talk<'_, F> {
     }
 
     async fn request(&mut self, id: u32, op: Result<Op, RemoteError>) -> Result<(), End> {
-        self.may(Capability::Control)?;
+        self.may(Operation::Other)?;
         let op = if self.ids.insert(id) {
             op
         } else {
@@ -725,12 +723,15 @@ impl<F: Frames> Talk<'_, F> {
             looks += 1;
             tokio::time::sleep(THREAD_LOOK).await;
         }
-        let process = self.local.process(session)?;
         let gate = self.ticket.gate();
+        // A teammate hears of another terminal what is said of one that does not exist.
+        let named = gate.may(Operation::Watch, Some(session));
+        let process = named.map_err(|_| RemoteError::NotFound);
+        let process = process.and_then(|()| self.local.process(session))?;
         let target = Arc::clone(&process);
         let write = move |piece: &[u8]| {
             // Asked when it is this piece's turn at the terminal, not when it starts to wait.
-            let written = target.write_input_if(piece, || gate.allows(Capability::Control));
+            let written = target.write_input_if(piece, || gate.allows(Operation::Type));
             written.map_err(io::Error::other)
         };
         let alive = vec![Arc::clone(&self.typists), self.ticket.access().typist()];
@@ -740,7 +741,12 @@ impl<F: Frames> Talk<'_, F> {
         let told = *changes.borrow_and_update();
         let gauge = Arc::new(Gauge::default());
         let mut tasks = JoinSet::new();
-        tasks.spawn(show(view, process, Arc::clone(&gauge), self.events.clone()));
+        let shown: Arc<dyn Shown> = if self.ticket.is_shared() {
+            Arc::new(NoHistory(process))
+        } else {
+            process
+        };
+        tasks.spawn(show(view, shown, Arc::clone(&gauge), self.events.clone()));
         let events = self.events.clone();
         tasks.spawn(async move {
             while changes.changed().await.is_ok() {

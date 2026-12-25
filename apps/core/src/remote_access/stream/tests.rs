@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use weavr_protocol::remote::{
-    ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN, Purpose, VIEW_WINDOW, control_records,
-    parse_pair_code,
+    ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN, Purpose, RemoteOpenBody, VIEW_WINDOW,
+    control_records, parse_pair_code,
 };
 use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 
@@ -19,6 +19,9 @@ use super::super::access::tests::{DEVICE, Home, call, home_with};
 use super::super::noise::{DeviceKey, psk_from_code};
 use super::super::testing::{Browser, example_key, prologue};
 use super::*;
+
+#[cfg(feature = "share-terminal")]
+mod shared;
 
 const SESSION: &str = "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";
 /// Long enough for a busy computer; nothing waits for it to pass.
@@ -117,7 +120,11 @@ fn key() -> DeviceKey {
 
 /// Lets the computer join a stream whose other end is played by `noise`.
 fn join(home: &Home, local: &Arc<Service>, noise: Browser) -> Page {
-    let ticket = home.access.admit(&call()).unwrap();
+    join_for(home, local, noise, &call())
+}
+
+fn join_for(home: &Home, local: &Arc<Service>, noise: Browser, call: &RemoteOpenBody) -> Page {
+    let ticket = home.access.admit(call).unwrap();
     let (tx, from_browser) = mpsc::unbounded_channel();
     let (to_browser, rx) = mpsc::unbounded_channel();
     let closed = Arc::new(Mutex::new(None));

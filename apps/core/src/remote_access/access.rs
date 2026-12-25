@@ -1,6 +1,7 @@
-//! Who may reach this computer now: the setting, the paired browsers and the open streams.
-//! Every surface and every stream asks here (WR-ARC-02); the rule itself is
-//! [`weavr_policy::decide_own`].
+//! Who may reach this computer now: the setting, the paired browsers, the terminals shared with
+//! a teammate and the open streams. Every surface and every stream asks here (WR-ARC-02); the
+//! rules themselves are [`weavr_policy::decide_own`] for its owner's browsers and
+//! [`weavr_policy::decide_shared`] for a teammate's. Neither answers for the other.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
@@ -8,16 +9,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tokio::time::Instant;
-use weavr_policy::{Capability, Decision, OwnLocal, OwnRequest, decide_own};
-use weavr_protocol::remote::{ByeReason, RefuseReason, RemoteOpenBody};
+use tokio::time::{Instant, sleep_until};
+use weavr_client::Held;
+use weavr_policy::{
+    Capability, Decision, Limits, Operation, OwnLocal, OwnRequest, Reason, decide_own,
+};
+use weavr_protocol::remote::{ByeReason, Purpose, RefuseReason, RemoteOpenBody};
 
 use super::RemoteLimits;
 use super::pair::PairSlot;
+use super::shares::Share;
 use super::store::{Browser, Owner, Store};
 use crate::account::{self, Account};
 pub use crate::ipc::RemoteConnected as Connected;
-use crate::ipc::{PairCode, PairState};
+use crate::ipc::{PairCode, PairState, SignWindows};
 use crate::paths::StatePaths;
 use crate::sizes::SizeHub;
 use weavr_client::now_ms;
@@ -25,6 +30,8 @@ use weavr_client::now_ms;
 /// The time [`RemoteLimits::handshakes_per_minute`] is about, and how long a browser may be away
 /// before it counts as a new arrival.
 const MINUTE: Duration = Duration::from_secs(60);
+/// The time [`Limits::per_hour`] is about.
+const HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// Whether `id` has the shape of a stream's id. It comes from the relay, and becomes part of an
 /// address and of the log.
@@ -38,9 +45,13 @@ pub fn is_stream_id(id: &str) -> bool {
 
 /// Notes one more at `now`, unless there were `most` within the last minute.
 fn within_a_minute(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> bool {
+    within(MINUTE, times, most, now)
+}
+
+fn within(span: Duration, times: &mut VecDeque<Instant>, most: usize, now: Instant) -> bool {
     while times
         .front()
-        .is_some_and(|t| now.duration_since(*t) >= MINUTE)
+        .is_some_and(|t| now.duration_since(*t) >= span)
     {
         times.pop_front();
     }
@@ -55,8 +66,26 @@ fn within_a_minute(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which<'a> {
     All,
+    /// Those of the owner's own browsers.
+    Own,
     /// By the browser's id.
     Browser(&'a str),
+    /// By the grant's id.
+    Share(&'a str),
+    One(u64),
+}
+
+/// What a stream was opened for, from the relay's call to its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum About {
+    /// The owner's own access.
+    Own,
+    /// One sharing, and nothing beside it.
+    Share {
+        grant_id: String,
+        /// Since when a window shows the sign ([`SignWindows::since`]).
+        sign: u64,
+    },
 }
 
 /// Why a finished pairing was not kept.
@@ -72,6 +101,7 @@ pub struct RemoteAccess {
     paths: StatePaths,
     limits: RemoteLimits,
     sizes: Arc<SizeHub>,
+    windows: SignWindows,
     inner: Mutex<Inner>,
     /// Has another owner for every thread that types for a browser.
     typists: Arc<()>,
@@ -84,6 +114,8 @@ struct Inner {
     account: Option<Account>,
     store: Store,
     slot: PairSlot,
+    /// By the grant's id.
+    shares: HashMap<String, Share>,
     streams: HashMap<u64, Open>,
     next: u64,
     /// The handshakes of the last minute, and the relay's calls.
@@ -95,7 +127,14 @@ struct Inner {
     arrival: i64,
 }
 
+impl About {
+    fn is_of(&self, grant: &str) -> bool {
+        matches!(self, About::Share { grant_id, .. } if grant_id == grant)
+    }
+}
+
 struct Open {
+    about: About,
     cut: watch::Sender<Option<ByeReason>>,
     /// Set once the browser proved that it is there.
     browser: Option<There>,
@@ -145,13 +184,16 @@ impl Open {
 
 impl Inner {
     fn cut(&mut self, which: Which<'_>, reason: ByeReason) {
-        for stream in self.streams.values() {
+        for (number, stream) in &self.streams {
             let meant = match which {
                 Which::All => true,
+                Which::Own => stream.about == About::Own,
                 Which::Browser(id) => {
                     let browser = stream.browser.as_ref();
-                    browser.is_some_and(|b| b.shown.browser_id == id)
+                    stream.about == About::Own && browser.is_some_and(|b| b.shown.browser_id == id)
                 }
+                Which::Share(id) => stream.about.is_of(id),
+                Which::One(one) => *number == one,
             };
             if meant && stream.lives() {
                 stream.cut.send_replace(Some(reason));
@@ -161,11 +203,88 @@ impl Inner {
 
     /// The account left this computer; `next` takes its place, with nothing of it.
     fn leave(&mut self, next: Option<Account>) -> Option<Account> {
-        self.cut(Which::All, ByeReason::NotPaired);
+        self.cut(Which::Own, ByeReason::NotPaired);
+        self.cut(Which::All, ByeReason::EndedByOwner);
+        self.shares.clear();
         self.slot.withdraw();
         self.visits.clear();
         forgotten(self.store.clear(next.as_ref().map(Owner::of)));
         std::mem::replace(&mut self.account, next)
+    }
+
+    /// The sharing a stream was opened for, and the key its browser proved. The error is why it
+    /// ends: no window shows the sign any more, or nothing is shared. `sign`: as it is now.
+    fn sharing(
+        &mut self,
+        stream: u64,
+        sign: Option<u64>,
+    ) -> Result<(&mut Share, Option<&[u8; 32]>), ByeReason> {
+        let open = self.streams.get(&stream).ok_or(ByeReason::Internal)?;
+        if let Some(reason) = *open.cut.borrow() {
+            return Err(reason);
+        }
+        let About::Share {
+            grant_id,
+            sign: then,
+        } = &open.about
+        else {
+            return Err(ByeReason::Internal);
+        };
+        if sign != Some(*then) {
+            return Err(ByeReason::NoSign);
+        }
+        let share = standing(&mut self.shares, grant_id).ok_or(ByeReason::EndedByOwner)?;
+        Ok((share, open.browser.as_ref().map(|b| &b.key)))
+    }
+
+    /// `Policy.decide_own` for one of the owner's browsers.
+    fn own(&self, open: &Open, operation: Operation) -> Decision {
+        let browser = open.browser.as_ref();
+        decide_own(&OwnRequest {
+            authenticated: browser.is_some(),
+            // A stream lives only as long as the account it was opened for: both end together.
+            same_account: self.account.is_some(),
+            device_active: self.account.is_some(),
+            local: Some(OwnLocal {
+                remote_on: self.store.is_on(),
+                paired: browser.is_some_and(|b| self.store.find(&b.key).is_some()),
+            }),
+            capability: match operation {
+                Operation::Watch => Capability::View,
+                Operation::Type | Operation::Other => Capability::Control,
+            },
+        })
+    }
+}
+
+/// The sharing with this grant. One that is over is forgotten, with the key of its browser.
+fn standing<'a>(shares: &'a mut HashMap<String, Share>, grant_id: &str) -> Option<&'a mut Share> {
+    if !shares.get(grant_id)?.stands() {
+        shares.remove(grant_id);
+    }
+    shares.get_mut(grant_id)
+}
+
+/// What a browser is told when the rule says no.
+fn bye(reason: Reason) -> ByeReason {
+    match reason {
+        Reason::NotPaired => ByeReason::NotPaired,
+        // One answer, however a sharing ended (`remote-2`, "This is no longer shared").
+        Reason::RemoteOff
+        | Reason::NoGrant
+        | Reason::Expired
+        | Reason::Revoked
+        | Reason::Voided
+        | Reason::PersonNotNamed
+        | Reason::EndNotAllowed => ByeReason::EndedByOwner,
+        // What the sharing does not hold; Weavr's own page never asks for it.
+        Reason::CapabilityUnavailable | Reason::CapabilityNotGranted | Reason::SessionNotNamed => {
+            ByeReason::Invalid
+        }
+        Reason::Unauthenticated
+        | Reason::NotMember
+        | Reason::TeamPolicyDenied
+        | Reason::LimitExceeded => ByeReason::Internal,
     }
 }
 
@@ -177,7 +296,13 @@ fn forgotten(result: io::Result<()>) {
 }
 
 impl RemoteAccess {
-    pub fn new(paths: StatePaths, limits: RemoteLimits, sizes: Arc<SizeHub>) -> Arc<RemoteAccess> {
+    /// `windows`: the open interfaces that show who is connected.
+    pub fn new(
+        paths: StatePaths,
+        limits: RemoteLimits,
+        sizes: Arc<SizeHub>,
+        windows: SignWindows,
+    ) -> Arc<RemoteAccess> {
         let account = account::load(&paths);
         let owner = account.as_ref().map(Owner::of);
         let mut store = Store::load(&paths, owner, now_ms());
@@ -189,12 +314,14 @@ impl RemoteAccess {
             paths,
             limits,
             sizes,
+            windows,
             typists: Arc::default(),
             keys: Mutex::default(),
             inner: Mutex::new(Inner {
                 account,
                 store,
                 slot: PairSlot::new(limits),
+                shares: HashMap::new(),
                 streams: HashMap::new(),
                 next: 0,
                 shakes: VecDeque::new(),
@@ -236,10 +363,11 @@ impl RemoteAccess {
         self.inner().store.browsers().to_vec()
     }
 
-    /// The browsers that proved to be there, whose streams were not ended.
+    /// The owner's browsers that proved to be there, whose streams were not ended.
     pub fn connected(&self) -> Vec<Connected> {
         let inner = self.inner();
-        let open = inner.streams.values().filter(|s| s.lives());
+        let own = inner.streams.values().filter(|s| s.about == About::Own);
+        let open = own.filter(|s| s.lives());
         let mut found: Vec<_> = open
             .filter_map(|s| s.browser.as_ref().map(|b| b.shown.clone()))
             .collect();
@@ -288,10 +416,11 @@ impl RemoteAccess {
 
     /// [`RemoteAccess::set_on`] with `false`; gives also what the browsers leave behind that
     /// were here since it was turned on, connected or not. That is kept until it is turned on
-    /// again: a cut by closing the window tells nobody.
+    /// again: a cut by closing the window tells nobody. A terminal that is shared with a
+    /// teammate stays shared: that is another switch (`remote-2` R-11).
     pub fn turn_off(&self) -> (Left, io::Result<()>) {
         let mut inner = self.inner();
-        inner.cut(Which::All, ByeReason::EndedByOwner);
+        inner.cut(Which::Own, ByeReason::EndedByOwner);
         inner.slot.withdraw();
         let typed_in = inner.visits.values().flat_map(|v| v.typed_in.clone());
         let left = Left {
@@ -334,6 +463,41 @@ impl RemoteAccess {
             typed_in: visit.unwrap_or_default().typed_in,
         };
         (left, inner.store.forget(id))
+    }
+
+    /// Shares the terminal of the grant `held` live, and gives the code for the one browser that
+    /// may reach it; there is no second code (`remote-2` D-4). `owner`: whose computer this was
+    /// when the grant was made.
+    pub fn share(&self, owner: &Account, held: &Held) -> io::Result<PairCode> {
+        let mut inner = self.inner();
+        if inner.account.as_ref().map(Owner::of) != Some(Owner::of(owner)) {
+            return Err(io::Error::other("this computer left the account"));
+        }
+        inner.shares.retain(|_, share| share.stands());
+        // The relay makes the ids. Under one that is in use, one person's browser would reach
+        // what is shared with another.
+        if inner.shares.contains_key(&held.id) {
+            return Err(io::Error::other("another sharing has this id"));
+        }
+        let share = Share::new(held, owner, self.limits);
+        let mut share = share.ok_or_else(|| io::Error::other("no grant for a live terminal"))?;
+        let code = share.slot.offer(Instant::now().into_std())?;
+        inner.shares.insert(held.id.clone(), share);
+        Ok(code)
+    }
+
+    /// Ends every sharing whose grant `keeps` does not want, cuts its streams at once and
+    /// forgets its code and its browser. `keeps` may ask other parts of the service.
+    pub fn keep_shares(&self, keeps: impl Fn(&Held) -> bool) {
+        let all: Vec<Held> = {
+            let inner = self.inner();
+            inner.shares.values().map(|s| s.held().clone()).collect()
+        };
+        for held in all.iter().filter(|held| !keeps(held)) {
+            let mut inner = self.inner();
+            inner.cut(Which::Share(&held.id), ByeReason::EndedByOwner);
+            inner.shares.remove(&held.id);
+        }
     }
 
     /// `account.json` was written or deleted. Unless this is still the same computer of the
@@ -382,18 +546,39 @@ impl RemoteAccess {
         }
     }
 
-    /// The relay calls this computer to a stream. Its id was checked with [`is_stream_id`].
+    /// The relay calls this computer to a stream. Its id was checked with [`is_stream_id`]. A
+    /// call that names a grant is about that sharing or refused, never about the owner's own
+    /// access.
     pub fn admit(&self, body: &RemoteOpenBody) -> Result<Ticket, RefuseReason> {
         let access = self.me.upgrade().ok_or(RefuseReason::RemoteOff)?;
         let mut inner = self.inner();
-        let account = match &inner.account {
-            Some(account) if inner.store.is_on() => account.clone(),
-            _ => return Err(RefuseReason::RemoteOff),
+        let inner = &mut *inner;
+        let account = inner.account.clone().ok_or(RefuseReason::RemoteOff)?;
+        let now = Instant::now();
+        let about = match &body.grant_id {
+            None if inner.store.is_on() => About::Own,
+            None => return Err(RefuseReason::RemoteOff),
+            Some(grant_id) => {
+                let share = standing(&mut inner.shares, grant_id);
+                let share = share.ok_or(RefuseReason::RemoteOff)?;
+                let about = About::Share {
+                    grant_id: grant_id.clone(),
+                    sign: self.windows.since().ok_or(RefuseReason::NoSign)?,
+                };
+                let (limits, streams) = (Limits::default(), inner.streams.values());
+                let here = streams.filter(|s| s.about.is_of(grant_id)).count();
+                if here >= limits.concurrent as usize
+                    || !within(HOUR, &mut share.calls, limits.per_hour as usize, now)
+                {
+                    return Err(RefuseReason::LimitExceeded);
+                }
+                about
+            }
         };
         // Each call reads the secure store and opens a connection.
         let most = self.limits.calls_per_minute;
         if inner.streams.len() >= self.limits.max_streams
-            || !within_a_minute(&mut inner.calls, most, Instant::now())
+            || !within_a_minute(&mut inner.calls, most, now)
         {
             return Err(RefuseReason::LimitExceeded);
         }
@@ -401,36 +586,45 @@ impl RemoteAccess {
         inner.next += 1;
         let (cut, ended) = watch::channel(None);
         let open = Open {
+            about: about.clone(),
             cut,
             browser: None,
             pairing: false,
         };
         inner.streams.insert(stream, open);
-        drop(inner);
         tracing::info!(stream = %body.stream_id, "called to a remote stream");
         Ok(Ticket {
             gate: Gate { access, stream },
+            about,
             account,
             cut: ended,
         })
     }
 
-    /// The decision for one request or keystroke of a stream (`Policy.decide_own`).
-    fn allowed(&self, stream: u64, capability: Capability) -> Decision {
-        let inner = self.inner();
-        let open = inner.streams.get(&stream);
-        let browser = open.and_then(|s| s.browser.as_ref());
-        decide_own(&OwnRequest {
-            authenticated: browser.is_some(),
-            // A stream lives only as long as the account it was opened for: both end together.
-            same_account: inner.account.is_some(),
-            device_active: inner.account.is_some(),
-            local: Some(OwnLocal {
-                remote_on: inner.store.is_on() && open.is_some_and(Open::lives),
-                paired: browser.is_some_and(|b| inner.store.find(&b.key).is_some()),
-            }),
-            capability,
-        })
+    /// The decision for one request, keystroke or piece of output of a stream.
+    fn may(
+        &self,
+        stream: u64,
+        operation: Operation,
+        session: Option<&str>,
+    ) -> Result<(), ByeReason> {
+        let mut inner = self.inner();
+        let open = inner.streams.get(&stream).ok_or(ByeReason::Internal)?;
+        // An ended stream may do nothing; why it ended is known better there.
+        if let Some(reason) = *open.cut.borrow() {
+            return Err(reason);
+        }
+        let decision = match &open.about {
+            About::Own => inner.own(open, operation),
+            About::Share { .. } => {
+                let (share, key) = inner.sharing(stream, self.windows.since())?;
+                share.decide(operation, session, key)
+            }
+        };
+        match decision {
+            Decision::Allow { .. } => Ok(()),
+            Decision::Deny { reason, .. } => Err(bye(reason)),
+        }
     }
 }
 
@@ -442,18 +636,20 @@ pub struct Gate {
 }
 
 impl Gate {
-    pub fn allowed(&self, capability: Capability) -> Decision {
-        self.access.allowed(self.stream, capability)
+    /// `session`: the terminal it is about, if one is named. The error is why the stream ends.
+    pub fn may(&self, operation: Operation, session: Option<&str>) -> Result<(), ByeReason> {
+        self.access.may(self.stream, operation, session)
     }
 
-    pub fn allows(&self, capability: Capability) -> bool {
-        matches!(self.allowed(capability), Decision::Allow { .. })
+    pub fn allows(&self, operation: Operation) -> bool {
+        self.may(operation, None).is_ok()
     }
 }
 
 /// One stream's place among the open ones; dropping it frees the place.
 pub struct Ticket {
     gate: Gate,
+    about: About,
     account: Account,
     cut: watch::Receiver<Option<ByeReason>>,
 }
@@ -471,6 +667,43 @@ impl Ticket {
         self.gate.clone()
     }
 
+    /// Whether it is a teammate's, for one terminal.
+    pub fn is_shared(&self) -> bool {
+        self.about != About::Own
+    }
+
+    fn sharing<'a>(&self, inner: &'a mut Inner) -> Result<&'a mut Share, ByeReason> {
+        let sign = self.access().windows.since();
+        Ok(inner.sharing(self.gate.stream, sign)?.0)
+    }
+
+    /// What the handshake is for; `pairs`: the one with a code.
+    pub fn purpose(&self, pairs: bool) -> Purpose<'_> {
+        match &self.about {
+            About::Share { grant_id, .. } => Purpose::Share { grant_id },
+            About::Own if pairs => Purpose::Pair,
+            About::Own => Purpose::Connect,
+        }
+    }
+
+    /// Cuts a teammate's stream when no window shows the sign any more or the time is up. Each
+    /// decision looks at both as well; this is for a stream on which nothing happens.
+    pub fn over(&self) -> Option<impl Future<Output = ()> + Send + use<>> {
+        let About::Share { grant_id, sign } = &self.about else {
+            return None;
+        };
+        let (gate, sign) = (self.gate(), *sign);
+        let share = gate.access.inner().shares.get(grant_id).map(Share::until);
+        let until = share.unwrap_or_else(Instant::now);
+        Some(async move {
+            let reason = tokio::select! {
+                () = gate.access.windows.all_closed(sign) => ByeReason::NoSign,
+                () = sleep_until(until) => ByeReason::EndedByOwner,
+            };
+            gate.access.inner().cut(Which::One(gate.stream), reason);
+        })
+    }
+
     /// Becomes the reason once the stream is to end.
     pub fn cut(&self) -> watch::Receiver<Option<ByeReason>> {
         self.cut.clone()
@@ -485,6 +718,10 @@ impl Ticket {
 
     pub fn knows(&self, key: &[u8; 32]) -> bool {
         let mut inner = self.access().inner();
+        if self.is_shared() {
+            let share = self.sharing(&mut inner).ok();
+            return share.is_some_and(|s| s.browser.as_ref().is_some_and(|b| b.has(key)));
+        }
         if let Err(e) = inner.store.drop_unused(now_ms()) {
             tracing::warn!(kind = ?e.kind(), "could not save the remote access settings");
         }
@@ -493,8 +730,12 @@ impl Ticket {
 
     /// Counts an attempt with the pairing code, if one is on offer.
     pub fn pair_begin(&self) -> Option<[u8; 32]> {
+        let now = Instant::now().into_std();
         let mut inner = self.access().inner();
-        let psk = inner.slot.begin(Instant::now().into_std())?;
+        if self.is_shared() {
+            return self.sharing(&mut inner).ok()?.slot.begin(now);
+        }
+        let psk = inner.slot.begin(now)?;
         if let Some(open) = inner.streams.get_mut(&self.gate.stream) {
             open.pairing = true;
         }
@@ -508,11 +749,21 @@ impl Ticket {
         key: [u8; 32],
         label: &str,
     ) -> Result<String, PairError> {
+        let now = Instant::now().into_std();
         let mut inner = self.access().inner();
+        if self.is_shared() {
+            let share = self.sharing(&mut inner);
+            let share = share.map_err(|_| PairError::CodeOver)?;
+            if !share.slot.done(psk, now) {
+                return Err(PairError::CodeOver);
+            }
+            let browser = Browser::new(key, label, now_ms()).map_err(|_| PairError::NotSaved)?;
+            return Ok(share.browser.insert(browser).id.clone());
+        }
         if let Some(open) = inner.streams.get_mut(&self.gate.stream) {
             open.pairing = false;
         }
-        if !inner.slot.done(psk, Instant::now().into_std()) {
+        if !inner.slot.done(psk, now) {
             return Err(PairError::CodeOver);
         }
         let added = inner.store.add(key, label, now_ms());
@@ -530,16 +781,22 @@ impl Ticket {
     }
 
     /// The browser with this key proved that it is there: from now on it counts as connected.
-    /// `false` if it is not paired any more.
-    pub fn proved(&self, key: &[u8; 32]) -> bool {
+    /// The error is why the stream ends instead: mostly, it is not paired any more.
+    pub fn proved(&self, key: &[u8; 32]) -> Result<(), ByeReason> {
         let now = now_ms();
         let mut inner = self.access().inner();
-        let Some(browser) = inner.store.find(key).cloned() else {
-            return false;
+        let found = if self.is_shared() {
+            let browser = self.sharing(&mut inner)?.browser.clone();
+            browser.filter(|b| b.has(key))
+        } else {
+            inner.store.find(key).cloned()
         };
+        let browser = found.ok_or(ByeReason::NotPaired)?;
         // It is there and may connect; that its last use was not written only shortens the
         // pairing.
-        if let Err(e) = inner.store.touch(key, now) {
+        if !self.is_shared()
+            && let Err(e) = inner.store.touch(key, now)
+        {
             tracing::warn!(kind = ?e.kind(), "could not save the remote access settings");
         }
         let id = browser.id.clone();
@@ -555,26 +812,27 @@ impl Ticket {
         let others = inner.streams.values().filter(|s| s.lives());
         let mut others = others.filter_map(|s| s.browser.as_ref());
         let here = others.any(|b| b.shown.browser_id == id);
-        let Some(open) = inner.streams.get_mut(&self.gate.stream) else {
-            return false;
-        };
+        let open = inner.streams.get_mut(&self.gate.stream);
+        let open = open.ok_or(ByeReason::Internal)?;
         let since = there.since;
         open.browser = Some(there);
-        if open.lives() {
+        // What the owner's browsers leave behind is told when that access is turned off.
+        if open.lives() && !self.is_shared() {
             let left = inner.visits.entry(id).or_default().left;
             let back = left.is_some_and(|at| since.duration_since(at) < MINUTE);
             if !here && !back {
                 inner.arrival = now.max(inner.arrival + 1);
             }
         }
-        true
+        Ok(())
     }
 
     /// The browser types in this session from now on.
     pub fn types_in(&self, session: &str) {
         let mut inner = self.access().inner();
         let open = inner.streams.get(&self.gate.stream);
-        let browser = open.filter(|s| s.lives()).and_then(|s| s.browser.as_ref());
+        let open = open.filter(|s| s.lives() && !self.is_shared());
+        let browser = open.and_then(|s| s.browser.as_ref());
         let Some(id) = browser.map(|b| b.shown.browser_id.clone()) else {
             return;
         };
@@ -598,13 +856,12 @@ impl Drop for Ticket {
 #[cfg(test)]
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use weavr_policy::Reason;
-
     use super::super::testing::ACCOUNT;
     use super::*;
     use crate::credentials;
 
     pub const DEVICE: &str = "dev_1112131415161718191a1b1c";
+    pub const GRANT: &str = "grt_4142434445464748494a4b4c";
 
     pub fn account() -> Account {
         Account {
@@ -621,6 +878,7 @@ pub(crate) mod tests {
         pub _dir: tempfile::TempDir,
         pub paths: StatePaths,
         pub access: Arc<RemoteAccess>,
+        pub windows: SignWindows,
     }
 
     /// A computer that is logged in, with remote access on.
@@ -629,12 +887,14 @@ pub(crate) mod tests {
         let paths = StatePaths::at(&dir.path().join("weavr"));
         credentials::save(&paths, &account()).unwrap();
         let sizes = Arc::new(SizeHub::default());
-        let access = RemoteAccess::new(paths.clone(), limits, sizes);
+        let windows = SignWindows::default();
+        let access = RemoteAccess::new(paths.clone(), limits, sizes, windows.clone());
         access.set_on(true).unwrap();
         Home {
             _dir: dir,
             paths,
             access,
+            windows,
         }
     }
 
@@ -654,19 +914,18 @@ pub(crate) mod tests {
 
         fn stream(&self, key: [u8; 32]) -> Ticket {
             let ticket = self.access.admit(&call()).unwrap();
-            assert!(ticket.proved(&key));
+            assert_eq!(ticket.proved(&key), Ok(()));
             ticket
+        }
+
+        /// Nothing is shared any more, and nobody cuts the streams.
+        #[cfg(feature = "share-terminal")]
+        pub fn loses_shares(&self) {
+            self.access.inner().shares.clear();
         }
 
         fn saved(&self) -> bool {
             self.paths.root.join("remote.json").exists()
-        }
-    }
-
-    fn denied(d: Decision) -> Reason {
-        match d {
-            Decision::Deny { reason, .. } => reason,
-            Decision::Allow { .. } => panic!("allowed"),
         }
     }
 
@@ -682,26 +941,40 @@ pub(crate) mod tests {
         assert_eq!(refused(&h), Some(RefuseReason::RemoteOff));
     }
 
+    pub fn call_for(grant_id: &str) -> RemoteOpenBody {
+        RemoteOpenBody {
+            grant_id: Some(grant_id.into()),
+            ..call()
+        }
+    }
+
+    /// WR-SEC-03: also with an id that is none. A computer that read such a call as one without a
+    /// grant would give a teammate's browser the owner's own access to try.
+    #[test]
+    fn a_call_that_names_a_grant_never_gets_the_owners_own_access() {
+        let h = home_with(RemoteLimits::default());
+        h.paired([1; 32]);
+        for grant_id in [GRANT, "", "grt_", "grt_1\nx", "own_device", " "] {
+            let refused = h.access.admit(&call_for(grant_id)).err();
+            assert_eq!(refused, Some(RefuseReason::RemoteOff), "{grant_id:?}");
+        }
+        assert!(h.access.admit(&call()).is_ok());
+    }
+
     #[test]
     fn a_stream_may_do_something_only_while_everything_holds() {
         let h = home_with(RemoteLimits::default());
         h.paired([1; 32]);
         let ticket = h.access.admit(&call()).unwrap();
-        let ask = |t: &Ticket| t.gate().allowed(Capability::Control);
-        assert_eq!(denied(ask(&ticket)), Reason::Unauthenticated, "not proven");
-        assert!(!ticket.proved(&[2; 32]), "never paired");
-        assert!(ticket.proved(&[1; 32]));
-        assert_eq!(
-            ask(&ticket),
-            Decision::Allow {
-                grant_id: "own_device".into()
-            }
-        );
-        let question = ticket.gate().allowed(Capability::Ask);
-        assert_eq!(denied(question), Reason::CapabilityUnavailable);
+        let ask = |t: &Ticket| t.gate().may(Operation::Type, None);
+        assert_eq!(ask(&ticket), Err(ByeReason::Internal), "not proven");
+        let stranger = ticket.proved(&[2; 32]);
+        assert_eq!(stranger, Err(ByeReason::NotPaired), "never paired");
+        assert_eq!(ticket.proved(&[1; 32]), Ok(()));
+        assert_eq!(ask(&ticket), Ok(()));
         let gate = ticket.gate();
         drop(ticket);
-        assert!(!gate.allows(Capability::Control), "the stream is over");
+        assert!(!gate.allows(Operation::Type), "the stream is over");
     }
 
     #[test]
@@ -715,9 +988,9 @@ pub(crate) mod tests {
         let gone = h.access.forget(&phone.id).1.unwrap().unwrap();
         assert_eq!(gone.id, phone.id);
         assert_eq!(*a.cut().borrow(), Some(ByeReason::NotPaired));
-        assert!(!a.gate().allows(Capability::Control));
+        assert!(!a.gate().allows(Operation::Type));
         assert_eq!(*b.cut().borrow(), None);
-        assert!(b.gate().allows(Capability::Control));
+        assert!(b.gate().allows(Operation::Type));
         assert_eq!(h.access.connected().len(), 1);
         assert_eq!(h.access.forget("rbr_yok").1.unwrap(), None);
 
@@ -726,7 +999,7 @@ pub(crate) mod tests {
         assert!(h.access.connected().is_empty());
         // Turned on again, an ended stream does not come back to life.
         h.access.set_on(true).unwrap();
-        assert!(!b.gate().allows(Capability::Control));
+        assert!(!b.gate().allows(Operation::Type));
         assert_eq!(h.access.browsers().len(), 1);
     }
 
@@ -823,12 +1096,12 @@ pub(crate) mod tests {
         std::fs::create_dir_all(file.join("x")).unwrap();
         assert!(h.access.forget(&phone.id).1.is_err());
         assert_eq!(*stream.cut().borrow(), Some(ByeReason::NotPaired));
-        assert!(!stream.gate().allows(Capability::Control));
+        assert!(!stream.gate().allows(Operation::Type));
         assert_eq!(h.access.browsers().len(), 1);
         assert_eq!(*other.cut().borrow(), None);
         assert!(h.access.set_on(false).is_err());
         assert_eq!(*other.cut().borrow(), Some(ByeReason::EndedByOwner));
-        assert!(!other.gate().allows(Capability::Control));
+        assert!(!other.gate().allows(Operation::Type));
         assert!(!h.access.is_on());
         assert!(h.access.set_on(true).is_err());
         assert!(!h.access.is_on(), "not on without being saved");
@@ -852,7 +1125,7 @@ pub(crate) mod tests {
                     let test = h.paths.root.join("credential.test");
                     credentials::forget_in(&h.paths, Some(test));
                     // A stream's last use is written after the file was deleted.
-                    assert!(stream.proved(&[1; 32]));
+                    assert_eq!(stream.proved(&[1; 32]), Ok(()));
                     assert!(h.saved());
                     assert_eq!(h.access.account_changed(), Some(account()));
                 }
@@ -863,10 +1136,10 @@ pub(crate) mod tests {
                 _ => assert_eq!(h.access.removed(), Some(account())),
             }
             assert_eq!(*stream.cut().borrow(), Some(ByeReason::NotPaired));
-            assert!(!stream.gate().allows(Capability::View));
+            assert!(!stream.gate().allows(Operation::Watch));
             assert!(!h.saved(), "case {case}");
             // The stream's own task goes on for a moment.
-            assert!(!stream.proved(&[1; 32]));
+            assert!(stream.proved(&[1; 32]).is_err());
             assert!(!h.saved(), "a late use brings nothing back");
             assert!(!h.access.is_on() && h.access.browsers().is_empty());
             assert_eq!(stream.pair_begin(), None, "nor does the code work");
@@ -905,7 +1178,8 @@ pub(crate) mod tests {
             let left = std::fs::read(&file).unwrap();
             let started = || {
                 let sizes = Arc::new(SizeHub::default());
-                RemoteAccess::new(h.paths.clone(), RemoteLimits::default(), sizes)
+                let windows = h.windows.clone();
+                RemoteAccess::new(h.paths.clone(), RemoteLimits::default(), sizes, windows)
             };
             // Another process logs out and in again; the service has not heard of it and
             // stops before it does.
@@ -932,7 +1206,7 @@ pub(crate) mod tests {
         };
         credentials::save(&h.paths, &team).unwrap();
         assert_eq!(h.access.account_changed(), None);
-        assert!(stream.gate().allows(Capability::Control));
+        assert!(stream.gate().allows(Operation::Type));
         assert!(h.access.is_on() && h.saved());
     }
 

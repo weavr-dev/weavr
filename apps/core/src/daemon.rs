@@ -218,7 +218,13 @@ impl DaemonHandler {
             registry.clone(),
         ));
         let sizes = Arc::new(SizeHub::default());
-        let remote = RemoteAccess::new(paths.clone(), RemoteLimits::default(), Arc::clone(&sizes));
+        let windows = SignWindows::default();
+        let remote = RemoteAccess::new(
+            paths.clone(),
+            RemoteLimits::default(),
+            Arc::clone(&sizes),
+            windows.clone(),
+        );
         Arc::new_cyclic(|me| DaemonHandler {
             registry,
             shutdown,
@@ -235,7 +241,7 @@ impl DaemonHandler {
             told: Mutex::default(),
             sizes,
             remote,
-            windows: SignWindows::default(),
+            windows,
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
             listed: Mutex::default(),

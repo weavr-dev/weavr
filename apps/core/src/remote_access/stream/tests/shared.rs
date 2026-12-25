@@ -1,0 +1,302 @@
+//! A teammate's browser at a terminal that was shared with that person (`remote-2`).
+
+use weavr_policy::Capability;
+
+use super::super::super::access::tests::{GRANT, account, call_for};
+use super::super::super::shares::tests::held;
+use super::*;
+use crate::ipc::SignWindow;
+
+const VIEW: &[Capability] = &[Capability::View];
+const BOTH: &[Capability] = &[Capability::View, Capability::Control];
+
+struct Shared {
+    home: Home,
+    /// The one that shows the sign.
+    window: Option<SignWindow>,
+    service: Arc<Service>,
+    code: [u8; 32],
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        if let Some(process) = &self.service.process {
+            let _ = process.kill();
+        }
+    }
+}
+
+/// A shell shared with deniz for an hour, while the owner's own remote access is off.
+fn shared(capabilities: &[Capability]) -> Shared {
+    shared_by(terminal().0, capabilities, 3600)
+}
+
+fn shared_by(service: Arc<Service>, capabilities: &[Capability], secs: i64) -> Shared {
+    // What a teammate hears nothing of.
+    service.state.lock().unwrap().truncated = true;
+    let home = home_with(RemoteLimits::default());
+    home.access.turn_off().1.unwrap();
+    let window = Some(home.windows.open());
+    let grant = held(GRANT, capabilities, secs);
+    let code = home.access.share(&account(), &grant).unwrap();
+    Shared {
+        home,
+        window,
+        service,
+        code: psk_from_code(&parse_pair_code(&code.0).unwrap()),
+    }
+}
+
+impl Shared {
+    fn process(&self) -> &Arc<PtyProcess> {
+        self.service.process.as_ref().unwrap()
+    }
+
+    fn join(&self, noise: Browser) -> Page {
+        join_for(&self.home, &self.service, noise, &call_for(GRANT))
+    }
+
+    /// The teammate's browser uses the code.
+    async fn pairs(&self) -> Page {
+        let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
+        let own = example_key("browser_static");
+        let mut page = self.join(Browser::pair(&own, &self.code, &about));
+        let first = page.noise.write(b"");
+        page.raw(first);
+        let reply = page.frame().await.unwrap();
+        page.noise.read(&reply).unwrap();
+        let third = page.noise.write(br#"{"label":"Firefox \u00b7 Linux"}"#);
+        page.raw(third);
+        assert_eq!(page.next().await["type"], "paired");
+        page.say(&json!({"type": "hello", "id": 1, "client": "0.1.0"}));
+        assert_eq!(page.next().await["type"], "welcome");
+        assert_eq!(page.next().await, nothing());
+        page
+    }
+
+    /// And shows the terminal; gives the first picture too.
+    async fn watches(&self) -> (Page, String) {
+        let mut page = self.pairs().await;
+        page.say(&json!({"type": "attach", "id": 2, "view": 1, "session_id": SESSION}));
+        assert_eq!(page.until("attached").await["view"], 1);
+        let mut image = String::new();
+        loop {
+            let next = page.next().await;
+            image += next["image"].as_str().unwrap_or_default();
+            if next["last"] == true {
+                return (page, image);
+            }
+        }
+    }
+
+    /// Something happens in the terminal.
+    async fn shows(&self, line: &str, text: &str) {
+        self.process().write_input(&keys(line.as_bytes())).unwrap();
+        wait_for(text, || self.process().screen_text().contains(text)).await;
+    }
+
+    /// The last key that was on its way is there now, or never comes.
+    async fn settles(&self) -> String {
+        wait_for("the last key", || self.home.access.typing() == 0).await;
+        self.shows("echo bi^tti\r", "bitti").await;
+        self.process().screen_text()
+    }
+}
+
+/// Until the page can show one terminal alone, a teammate hears of none.
+fn nothing() -> Value {
+    json!({"type": "state", "workspaces": [], "sessions": [], "truncated": false})
+}
+
+/// Everything the computer sent before it closed, terminal bytes too.
+async fn rest(page: &mut Page) -> (String, Option<CloseCode>) {
+    let ended = tokio::time::timeout(SOON, &mut page.task).await;
+    ended.expect("the stream ends").unwrap();
+    let mut said = String::new();
+    while let Ok(frame) = page.rx.try_recv() {
+        match Record::decode(&page.noise.read(&frame).unwrap()).unwrap() {
+            Record::Output { bytes, .. }
+            | Record::Snapshot { bytes, .. }
+            | Record::Control(bytes) => said += &String::from_utf8_lossy(&bytes),
+            other => panic!("{other:?}"),
+        }
+    }
+    (said, page.closed.lock().unwrap().unwrap())
+}
+
+/// AC-3, AC-7, R-6, R-11.
+#[tokio::test]
+async fn ac_3_a_teammate_watches_the_terminal_and_comes_back_without_the_code() {
+    let shared = shared(VIEW);
+    shared.shows("echo es^ki\r", "eski").await;
+    for n in 0..40 {
+        let (line, text) = (format!("echo sa^tir{n}\r"), format!("satir{n}"));
+        shared.shows(&line, &text).await;
+    }
+    let before = String::from_utf8(shared.process().view_snapshot_and_subscribe().0);
+    assert!(before.unwrap().contains("eski"), "it has a history");
+
+    let (mut page, image) = shared.watches().await;
+    assert!(image.contains("satir39"), "{image}");
+    assert!(!image.contains("eski"), "{image}");
+    shared.shows("echo ye^ni\r", "yeni").await;
+    page.until_shown(1, "yeni").await;
+    drop(page.tx.take());
+    page.end().await;
+
+    let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
+    let own = example_key("browser_static");
+    let page = shared.join(Browser::connect(&own, &key(), &about));
+    page.connect().await;
+    assert!(!shared.home.access.is_on());
+}
+
+/// AC-11: with the right key and the right code, but for something else.
+#[tokio::test]
+async fn ac_11_a_channel_for_something_else_never_opens() {
+    let shared = shared(VIEW);
+    drop(shared.pairs().await);
+    let other = "grt_5152535455565758595a5b5c";
+    let own = example_key("browser_static");
+    for purpose in [
+        Purpose::Connect,
+        Purpose::Pair,
+        Purpose::Share { grant_id: other },
+    ] {
+        let about = prologue(purpose, DEVICE);
+        let mut page = shared.join(Browser::connect(&own, &key(), &about));
+        let first = page.noise.write(b"");
+        page.raw(first);
+        assert_eq!(page.end().await, (vec![], Some(CloseCode::NotPaired)));
+        let mut page = shared.join(Browser::pair(&own, &shared.code, &about));
+        let first = page.noise.write(b"");
+        page.raw(first);
+        assert_eq!(page.end().await, (vec![], Some(CloseCode::PairFailed)));
+    }
+}
+
+/// AC-2: a changed page can send it; it is this computer that does not do it.
+#[tokio::test]
+async fn ac_2_who_may_only_watch_changes_nothing() {
+    for tries in ["input", "resize", "release"] {
+        let shared = shared(VIEW);
+        let (mut page, _) = shared.watches().await;
+        match tries {
+            "input" => page.typed(1, b"echo giz^li\r"),
+            "resize" => page.say(&json!({"type": tries, "view": 1, "cols": 60, "rows": 20})),
+            _ => page.say(&json!({"type": tries, "view": 1})),
+        }
+        assert_eq!(rest(&mut page).await.1, Some(CloseCode::Invalid), "{tries}");
+        assert_eq!(shared.process().size(), START);
+        assert!(!shared.settles().await.contains("gizli"));
+    }
+}
+
+/// AC-7, R-5: with the wider choice too.
+#[tokio::test]
+async fn ac_7_no_other_terminal_and_nothing_but_the_terminal() {
+    let ((_, process), (_, other)) = (terminal(), terminal());
+    let service = Service {
+        process: Some(process),
+        other: Some(Arc::clone(&other)),
+        ..Service::default()
+    };
+    let shared = shared_by(Arc::new(service), BOTH, 3600);
+    let mut page = shared.pairs().await;
+    let mut said = Vec::new();
+    for (id, session) in [(2, OTHER), (3, "ses_yok")] {
+        page.say(&json!({"type": "attach", "id": id, "view": id, "session_id": session}));
+        let mut answer = page.next().await;
+        assert_eq!(answer["code"], "not_found");
+        for own in ["id", "view"] {
+            assert_eq!(answer.as_object_mut().unwrap().remove(own), Some(json!(id)));
+        }
+        said.push(answer);
+    }
+    assert_eq!(said[0], said[1], "there is no other");
+    drop(page);
+    for asks in [
+        json!({"type": "start", "id": 4, "workspace": "/is", "cols": 80, "rows": 24}),
+        json!({"type": "rename", "id": 4, "session_id": SESSION, "name": "x"}),
+        json!({"type": "terminate", "id": 4, "session_id": SESSION}),
+    ] {
+        let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
+        let own = example_key("browser_static");
+        let page = shared.join(Browser::connect(&own, &key(), &about));
+        let mut page = page.connect().await;
+        page.say(&asks);
+        assert_eq!(page.end().await.1, Some(CloseCode::Invalid), "{asks}");
+    }
+    assert_eq!(shared.service.calls(), Vec::<String>::new());
+    other.kill().unwrap();
+}
+
+/// AC-5: taken back while the teammate types, and while nothing gets through.
+#[tokio::test]
+async fn ac_5_taking_it_back_closes_the_stream_and_stops_the_keys() {
+    for stuck in [false, true] {
+        let shared = shared(BOTH);
+        let (mut page, _) = shared.watches().await;
+        page.typed(1, b"echo on^ce\r");
+        page.until_shown(1, "once").await;
+        if stuck {
+            page.stuck.store(true, Ordering::SeqCst);
+            shared.shows("echo do^lu\r", "dolu").await;
+        }
+        let start = std::time::Instant::now();
+        shared.home.access.keep_shares(|_| false);
+        page.typed(1, b"echo son^ra\r");
+        let (said, code) = rest(&mut page).await;
+        assert!(start.elapsed() < Duration::from_secs(2), "at once");
+        assert_eq!(code, Some(CloseCode::EndedByOwner));
+        assert!(stuck || said.contains("ended_by_owner"), "{said}");
+        assert!(!shared.settles().await.contains("sonra"));
+    }
+}
+
+/// AC-5, AC-6: on a stream where nothing happens.
+#[tokio::test]
+async fn ac_5_ac_6_the_end_of_the_time_and_the_last_window_close_a_quiet_stream() {
+    let shared = shared_by(terminal().0, BOTH, 3);
+    let (mut page, _) = shared.watches().await;
+    let (said, code) = rest(&mut page).await;
+    assert_eq!(code, Some(CloseCode::EndedByOwner));
+    assert!(said.contains("ended_by_owner"), "{said}");
+
+    let mut shared = self::shared(BOTH);
+    let (mut page, _) = shared.watches().await;
+    drop(shared.window.take());
+    let _later = shared.home.windows.open();
+    page.typed(1, b"echo son^ra\r");
+    let (said, code) = rest(&mut page).await;
+    assert_eq!(code, Some(CloseCode::NoSign));
+    assert!(said.contains("no_sign"), "{said}");
+    assert!(!shared.settles().await.contains("sonra"));
+}
+
+/// WR-SEC-04: every piece of output is asked about, not only the connection.
+#[tokio::test]
+async fn ac_5_no_output_leaves_once_nothing_is_shared() {
+    let shared = shared(VIEW);
+    let (mut page, _) = shared.watches().await;
+    // The shell is awake: what comes next comes before the stream looks by itself.
+    shared.shows("echo ha^zir\r", "hazir").await;
+    page.until_shown(1, "hazir").await;
+    shared.home.loses_shares();
+    shared.shows("echo son^ra\r", "sonra").await;
+    let (said, code) = rest(&mut page).await;
+    assert_eq!(code, Some(CloseCode::EndedByOwner));
+    assert!(!said.contains("sonra"), "{said}");
+}
+
+/// AC-6: at once, not when the stream looks again.
+#[tokio::test(start_paused = true)]
+async fn ac_6_a_quiet_stream_closes_in_the_same_moment() {
+    let mut shared = shared_by(Arc::new(Service::default()), VIEW, 3600);
+    let mut page = shared.pairs().await;
+    tokio::time::sleep(LOOK / 10).await;
+    let start = Instant::now();
+    drop(shared.window.take());
+    assert_eq!(rest(&mut page).await.1, Some(CloseCode::NoSign));
+    assert!(start.elapsed() < LOOK / 10, "{:?}", start.elapsed());
+}
