@@ -1,0 +1,487 @@
+# On every push to main that changes weavr or its installers, builds a release, tests it and
+# puts it on GitHub Releases: the rolling pre-release `edge` becomes this build. A tag vX.Y.Z
+# makes a release of its own, with a SHA-256 list and notes. manifest.json in both says what each
+# build is; weavr.dev takes its builds from there, and nothing here uploads to it.
+# People keep downloading from weavr.dev, where the one-line install works without an account:
+#   powershell -c "irm https://weavr.dev/install.ps1 | iex"
+#   curl -fsSL https://weavr.dev/install.sh | sh
+# Started by hand on another branch, it builds and tests that branch and publishes nothing.
+#
+# Every release has a number of its own, higher than the one before (install/version.py): that of
+# Cargo.toml if that was raised, else the last one plus one. It is written into the source for the
+# build only.
+#
+# Cost: Windows minutes cost more than Linux ones, so weavr.exe is cross-compiled on Linux
+# (cargo-xwin, MSVC target, cached) and Windows only runs the installer test with that exe.
+# The Linux builds run in Debian bookworm, so they work on systems with an older glibc too.
+# macOS minutes cost about ten Linux ones: macOS is built for release tags only, and between
+# tags weavr.dev keeps offering the last tagged macOS build.
+name: publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: A release tag matches the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag=${GITHUB_REF#refs/tags/v}
+          if [ "$tag" != "$version" ]; then
+            echo "tag v$tag does not match the version in Cargo.toml ($version)"
+            exit 1
+          fi
+
+      - name: Decide whether weavr needs a new release
+        id: decide
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          python3 install/test-version.py
+          release=true
+          # A tag or a manual run always builds; a push to main builds only when something that
+          # goes into weavr.exe or the installer changed since the build that `edge` holds. Not
+          # since the previous push: a run that waited is dropped when the next one arrives.
+          # Without knowing the last number nothing is released: two releases could get the same.
+          if gh release download edge --pattern manifest.json --output before.json; then
+            BEFORE=$(python3 -c 'import json;print(json.load(open("before.json"))["commit"])')
+            LAST=$(python3 -c 'import json;print(json.load(open("before.json"))["version"])')
+          elif gh release view edge 2>&1 | grep -q "release not found"; then
+            BEFORE= LAST=
+          else
+            echo "the last release could not be read: run this again"; exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "${GITHUB_REF#refs/tags/}" = "$GITHUB_REF" ] \
+             && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+            echo "$changed"
+            if ! echo "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/|apps/core/|apps/weavr/|install/install\.ps1|install/test-install\.ps1|install/install\.sh|install/test-install\.sh|install/test-update\.py|install/version\.py|\.github/workflows/publish\.yml)'; then
+              release=false
+            fi
+          fi
+          case "$GITHUB_REF" in
+            refs/tags/v*) version=${GITHUB_REF#refs/tags/v} ;;
+            *) version=$(python3 install/version.py next "$LAST") ;;
+          esac
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new release: $release, as $version (before: $LAST)"
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain for Windows
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          command -v lld-link || sudo apt-get install -y -qq clang lld llvm > /dev/null
+          command -v cargo-xwin || pip install --quiet cargo-xwin==0.25.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-msvc
+          # The Windows SDK and C runtime cargo-xwin downloads.
+          cache-directories: ~/.cache/cargo-xwin
+
+      - name: The number of this release
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: python3 install/version.py set "${{ needs.changes.outputs.version }}"
+
+      - name: Build weavr.exe and weavr-core.exe
+        env:
+          # cargo-xwin downloads the Windows SDK and C runtime under Microsoft's license.
+          XWIN_ACCEPT_LICENSE: "1"
+          # A fresh Windows has no Visual C++ runtime: the programs bring what they need of it.
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p weavr-cli -p weavr-core
+
+      - name: Both start on a Windows without the Visual C++ runtime
+        run: |
+          for program in weavr weavr-core; do
+            needs=$(llvm-objdump -p "target/x86_64-pc-windows-msvc/release/$program.exe" | sed -n 's/.*DLL Name: //p')
+            echo "$program.exe needs:" $needs
+            if echo "$needs" | grep -iE "vcruntime|msvcp|ucrtbase|api-ms-win-crt"; then
+              echo "$program.exe needs a runtime that has to be installed first"; exit 1
+            fi
+          done
+
+      - name: the programs carry their icon
+        run: |
+          python3 - <<'ICON'
+          import struct
+          ico = open("apps/weavr/weavr.ico", "rb").read()
+          count = struct.unpack_from("<H", ico, 4)[0]
+          for name in ("weavr.exe", "weavr-core.exe"):
+              exe = open(f"target/x86_64-pc-windows-msvc/release/{name}", "rb").read()
+              for i in range(count):
+                  size, start = struct.unpack_from("<II", ico, 6 + 16 * i + 8)
+                  assert ico[start:start + size] in exe, f"picture {i + 1} of {count} is missing in {name}"
+              print(f"all {count} sizes are in {name}")
+          ICON
+
+      - name: Package
+        run: |
+          version=${{ needs.changes.outputs.version }}
+          # File names never change once published, so caches never mix two builds; only the small
+          # manifest moves. A tag names a commit whose build main may have published under the
+          # same number, so the files of a tag are named by the tag.
+          case "$GITHUB_REF" in refs/tags/v*) name="weavr-v$version" ;; *) name="weavr-$version" ;; esac
+          mkdir -p out/files
+          zip -j -q "out/files/$name-windows-x86_64.zip" target/x86_64-pc-windows-msvc/release/weavr.exe target/x86_64-pc-windows-msvc/release/weavr-core.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/
+
+  build-linux:
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container: rust:1-bookworm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-bookworm-${{ matrix.arch }}
+
+      - name: The number of this release
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: python3 install/version.py set "${{ needs.changes.outputs.version }}"
+
+      # Where the machine is of another kind, the programs land in a folder of their own.
+      - name: Build weavr for Linux
+        run: |
+          built=target/release
+          if [ "$(uname -m)" != "${{ matrix.arch }}" ]; then
+            export CARGO_BUILD_TARGET=${{ matrix.arch }}-unknown-linux-gnu
+            rustup target add "$CARGO_BUILD_TARGET"
+            built=target/$CARGO_BUILD_TARGET/release
+          fi
+          cargo build --release --locked -p weavr-cli -p weavr-core
+          echo "BUILT=$built" >> "$GITHUB_ENV"
+
+      # The installer asks `uname` which build it needs; here the answer is that of the build.
+      - name: Test the installer with this build
+        run: |
+          mkdir as && printf '#!/bin/sh\n[ "$*" = -m ] && echo %s || exec %s "$@"\n' "${{ matrix.arch }}" "$(command -v uname)" > as/uname
+          chmod +x as/uname
+          PATH="$PWD/as:$PATH" sh install/test-install.sh "$BUILT/weavr"
+
+      - name: Package
+        run: |
+          version=${{ needs.changes.outputs.version }}
+          case "$GITHUB_REF" in refs/tags/v*) name="weavr-v$version" ;; *) name="weavr-$version" ;; esac
+          mkdir -p out/files
+          tar -czf "out/files/$name-linux-${{ matrix.arch }}.tar.gz" -C "$BUILT" weavr weavr-core
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: out/
+
+  build-macos:
+    needs: changes
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build weavr for both kinds of Mac
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked -p weavr-cli -p weavr-core --target aarch64-apple-darwin --target x86_64-apple-darwin
+
+      - name: Test the installer with this build
+        run: sh install/test-install.sh target/aarch64-apple-darwin/release/weavr
+
+      - name: Package
+        run: |
+          version=${{ needs.changes.outputs.version }}
+          mkdir -p out/files
+          for arch in aarch64 x86_64; do
+            tar -czf "out/files/weavr-v$version-macos-$arch.tar.gz" -C "target/$arch-apple-darwin/release" weavr weavr-core
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/
+
+  manifest:
+    needs: [changes, build, build-linux, build-macos]
+    # macOS is skipped between tags; a macOS build that failed stops the release.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-linux.result == 'success' && needs.build-macos.result != 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: install
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: out
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: out
+
+      - uses: actions/download-artifact@v4
+        if: needs.build-macos.result == 'success'
+        with:
+          name: macos
+          path: out
+
+      # A release is installed by the one before it. That is the one weavr.dev offers now, or the
+      # one `edge` holds now, if weavr.dev takes that before this one.
+      - name: The releases this one may follow
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          mkdir -p live
+          # builds <manifest>: file name and SHA-256 of the two builds the tests start from.
+          builds() {
+            python3 - "$1" <<'EOF'
+          import json, sys
+          targets = json.load(open(sys.argv[1]))["targets"]
+          for target in ("windows-x86_64", "linux-x86_64"):
+              build = targets[target]
+              build["programs"]["weavr-core"]  # A build from before the two programs were split.
+              print(build.get("file") or build["url"].rsplit("/", 1)[1], build["sha256"])
+          EOF
+          }
+          # take <name of the source>: its list, its builds, their SHA-256. All of it or nothing.
+          take() {
+            mkdir "from-$1" && "get_$1" manifest.json > "from-$1.json" && builds "from-$1.json" > "from-$1.txt" || return 1
+            while read -r file sha; do
+              "get_$1" "$file" > "from-$1/$file" && echo "$sha  from-$1/$file" | sha256sum -c - || return 1
+            done < "from-$1.txt"
+            cp "from-$1"/* live/
+          }
+          get_site() {
+            case "$1" in manifest.json) set -- "latest.json?v=$GITHUB_SHA" ;; *) set -- "files/$1" ;; esac
+            curl -fsS --retry 5 "https://weavr.dev/releases/$1"
+          }
+          get_edge() { gh release download edge --pattern "$1" --output -; }
+          # The host answers some build machines with a page that asks for a browser.
+          take edge || echo "::warning::edge holds no build this one can be tested from"
+          take site || echo "::warning::weavr.dev gave this build machine no release: tested from edge only"
+          ls live
+          [ -n "$(ls live)" ] || { echo "no earlier release to test from: run this job again"; exit 1; }
+
+      - name: Manifest of this release
+        run: |
+          version=${{ needs.changes.outputs.version }}
+          VERSION=$version COMMIT=$(echo "$GITHUB_SHA" | cut -c1-7) python3 - <<'EOF'
+          import datetime, glob, hashlib, json, os, re, tarfile, zipfile
+          version, commit = os.environ["VERSION"], os.environ["COMMIT"]
+          date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          targets = {}
+
+          # What is in it. The programs may come from different commits, so an installed Weavr
+          # knows by these whether it has a release already.
+          def programs(path):
+              names = ("weavr-core", "weavr")
+              if path.endswith(".zip"):
+                  packed = zipfile.ZipFile(path)
+                  files = {n: packed.read(n + ".exe") for n in names}
+              else:
+                  packed = tarfile.open(path)
+                  files = {n: packed.extractfile(n).read() for n in names}
+              return {n: hashlib.sha256(files[n]).hexdigest() for n in names}
+
+          for path in sorted(glob.glob("out/files/*")):
+              name = os.path.basename(path)
+              target = re.search(r"-((?:windows|linux|macos)-(?:x86_64|aarch64))\.(?:zip|tar\.gz)$", name)[1]
+              sha = hashlib.sha256(open(path, "rb").read()).hexdigest()
+              # Each build says which one it is: on weavr.dev a system may keep an older one (macOS
+              # between tags), and an installed Weavr must not take that for a new release.
+              targets[target] = {"version": version, "commit": commit, "date": date,
+                                 # weavr.dev puts its own address in the place of the name.
+                                 "file": name, "sha256": sha,
+                                 # Last: install.sh reads a target up to the first closing brace.
+                                 "programs": programs(path)}
+          manifest = {
+              "version": version,
+              "commit": commit,
+              "date": date,
+              "targets": targets,
+          }
+          assert {"windows-x86_64", "linux-x86_64", "linux-aarch64"} <= set(targets), targets
+          open("out/manifest.json", "w").write(json.dumps(manifest, indent=2) + "\n")
+          EOF
+          cat out/manifest.json
+
+      - name: The release before becomes this one (Linux)
+        run: |
+          for before in live/*-linux-x86_64.tar.gz; do
+            echo "from $before"
+            python3 install/test-update.py "$before" out/files/*-linux-x86_64.tar.gz "$(echo "$GITHUB_SHA" | cut -c1-7)"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live
+          path: live/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: out/
+
+  test-windows:
+    needs: manifest
+    # Said out loud because a skipped macOS build would otherwise skip this too.
+    if: ${{ !cancelled() && needs.manifest.result == 'success' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: install
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: out
+
+      - name: The exe built on Linux runs on Windows
+        shell: powershell
+        run: |
+          Expand-Archive -Path (Get-ChildItem out/files/*.zip | Select-Object -First 1).FullName -DestinationPath exe
+          $release = Get-Content out/manifest.json -Raw | ConvertFrom-Json
+          $expected = $release.version
+          $actual = (& exe/weavr.exe --version)
+          Write-Host "weavr --version: $actual"
+          if ($actual -ne "weavr $expected") { throw "expected weavr $expected" }
+          # The list knows both programs by their content.
+          foreach ($program in "weavr", "weavr-core") {
+            $listed = $release.targets."windows-x86_64".programs.$program
+            $actual = (Get-FileHash "exe/$program.exe" -Algorithm SHA256).Hash
+            if ($actual -ne $listed) { throw "$program.exe is not the one in the list" }
+          }
+          # The service names its commit, which need not be the one of this release.
+          # Through a pipe: PowerShell does not wait for a program without a console otherwise.
+          $actual = (& exe/weavr-core.exe --version | Out-String).Trim()
+          Write-Host "weavr-core --version: $actual"
+          if ($actual -notmatch '^weavr-core \d+\.\d+\.\d+\S*\+[0-9a-f]{7}$') { throw "expected a version and a commit" }
+
+      - name: Test the installer with this build
+        shell: powershell
+        run: powershell -NoProfile -File install/test-install.ps1 -Exe exe/weavr.exe
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: live
+          path: live
+
+      # A release is installed by the one before it. If that fails, or the new service does not
+      # start on what the old one left, no later release reaches these computers either.
+      - name: The release before becomes this one
+        shell: bash
+        run: |
+          for before in live/*-windows-x86_64.zip; do
+            echo "from $before"
+            python install/test-update.py "$before" out/files/*-windows-x86_64.zip "$(echo "$GITHUB_SHA" | cut -c1-7)"
+          done
+
+  publish:
+    needs: [changes, test-windows]
+    # Said out loud because a skipped macOS build would otherwise skip this too. Only main and
+    # release tags: a run by hand on another branch must not reach people.
+    if: ${{ !cancelled() && needs.test-windows.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: out
+
+      - name: Sign in
+        env:
+          GH_AUTH: ${{ github.token }}
+        run: printf %s "$GH_AUTH" | gh auth login --with-token
+
+      - name: Release of this version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag=${GITHUB_REF#refs/tags/}
+          cd out
+          (cd files && sha256sum *) > SHA256SUMS
+          cat SHA256SUMS
+          # A version with a suffix (v0.2.0-rc.1) is a pre-release and never becomes "latest".
+          case "$tag" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$tag" files/* SHA256SUMS manifest.json \
+            --verify-tag --title "weavr ${tag#v}" --generate-notes $pre
+
+      - name: The rolling pre-release
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          VERSION: ${{ needs.changes.outputs.version }}
+        run: |
+          cd out
+          notes="Weavr $VERSION, the newest build of main ($(echo "$GITHUB_SHA" | cut -c1-7)). It changes with every update; for a fixed version choose a numbered release."
+          if ! gh release view edge > /dev/null 2>&1; then
+            gh release create edge --prerelease --target "$GITHUB_SHA" --title "weavr edge" --notes "$notes"
+          fi
+          before=$(gh release download edge --pattern manifest.json --output - 2>/dev/null \
+            | python3 -c "import json,sys;print(*(t['file'] for t in json.load(sys.stdin)['targets'].values()))" 2>/dev/null || true)
+          # The builds first, then the manifest that names them.
+          gh release upload edge files/* --clobber
+          gh release upload edge manifest.json --clobber
+          gh release edit edge --prerelease --notes "$notes" > /dev/null
+          # The tag only says which source this is; the builds are out already.
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/edge" -f sha="$GITHUB_SHA" -F force=true --jq .object.sha \
+            || echo "::warning::the tag edge still names an earlier commit"
+          # Builds before the previous one go; the previous one stays for downloads under way.
+          keep=$(printf '%s\n' manifest.json $before $(ls files))
+          for asset in $(gh release view edge --json assets --jq '.assets[].name'); do
+            if ! printf '%s\n' "$keep" | grep -qxF "$asset"; then gh release delete-asset edge "$asset" --yes; fi
+          done
+
+      - name: What GitHub serves is what was built
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) tag=${GITHUB_REF#refs/tags/} ;; *) tag=edge ;; esac
+          for file in out/manifest.json out/files/*; do
+            gh release download "$tag" --pattern "$(basename "$file")" --output - | cmp - "$file"
+            echo "$tag holds $(basename "$file")"
+          done
