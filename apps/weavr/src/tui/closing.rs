@@ -253,10 +253,12 @@ impl App {
         }
     }
 
-    /// Takes back what was closed last.
+    /// Takes back what was closed last, or else the helper that left last.
     pub(super) fn take_back(&mut self, effects: &mut Vec<Effect>) {
         let Some(closed) = self.closings.closed.pop() else {
-            self.notice = Some(Notice::Text(self.texts.get("tui.closing.nothing")));
+            if !self.helper_comes_back(effects) {
+                self.notice = Some(Notice::Text(self.texts.get("tui.closing.nothing")));
+            }
             return;
         };
         self.forget_closed_toast();

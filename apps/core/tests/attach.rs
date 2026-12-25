@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use support::*;
 use weavr_client::{
-    self as ipc, AttachError, AttachEvent, Attached, Connection, Response, StatePaths,
+    self as ipc, AttachError, AttachEvent, Attached, Connection, Request, Response, StatePaths,
 };
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -188,14 +188,23 @@ fn a_session_that_ended_shows_its_last_screen() {
             .unwrap();
         // It arrived, and then nobody looks any more.
         read_until(&mut attached, 10, |t| t.contains("exit 7")).await;
-        drop(attached);
+        let (running, ..) = attached.into_split();
+        assert_eq!(running.ended_at_ms, None);
         assert!(wait_until(Duration::from_secs(15), || {
             home.sessions_json()[0]["state"] == "exited"
         }));
+        // `session-10`, H-9: the list and the view say when that was.
+        let list = connect(&home).await.call(Request::ListSessions).await;
+        let Response::Sessions { sessions } = list.unwrap() else {
+            panic!("no list")
+        };
+        let ended = sessions[0].ended_at_ms;
+        assert!(ended.is_some_and(|at| (running.started_at_ms..=ipc::now_ms()).contains(&at)));
         for target in ["derleme", id.as_str()] {
             let attached = attach(&home, target, 80, 24).await;
             let (session, mut events, _writer) = attached.into_split();
             assert_eq!((session.id.as_str(), session.exit_code), (&*id, Some(7)));
+            assert_eq!(session.ended_at_ms, ended);
             // It is drawn for the size it had.
             let size = events.next_event().await.unwrap();
             let AttachEvent::Resized { cols, rows, .. } = size else {
