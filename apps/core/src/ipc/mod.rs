@@ -1,5 +1,6 @@
 //! Local IPC between surfaces (CLI, TUI) and the local service.
 
+mod sign;
 pub mod transport;
 
 use std::io;
@@ -16,6 +17,7 @@ use weavr_session::{
 use crate::paths::StatePaths;
 use crate::platform::ClientProcess;
 use crate::sizes::{Seat, SizeHub};
+pub(crate) use sign::{SignWindow, SignWindows};
 pub use weavr_client::{
     AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader, AttachWriter, Attached,
     BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView, LinkState, PROTOCOL,
@@ -109,6 +111,11 @@ pub trait Handler: Send + Sync + 'static {
     /// Why `caller` may not make this request now, if it may not.
     fn refuses(&self, _request: &Request, _caller: &Caller) -> Option<Response> {
         None
+    }
+    /// Counts a window that shows the sign, for as long as what this returns is kept; or the
+    /// reply that refuses it.
+    fn sign_window(&self, _caller: &Caller) -> Result<SignWindow, Response> {
+        Err(refusal("unsupported_request"))
     }
     /// The session a view asks to attach to, or the reply that refuses it.
     fn attach_target(&self, target: &str) -> Result<(SessionView, Arc<PtyProcess>), Response>;
@@ -318,6 +325,25 @@ async fn handle_connection<S>(
                             continues: Box::new(move || asked.continues(&id)),
                         };
                         stream_session(stream, session, view, seat, cols, rows).await;
+                        return;
+                    }
+                    Some(Err(reply)) => {
+                        let _ = send_control(&mut stream, &reply).await;
+                        continue;
+                    }
+                    None => return,
+                }
+            }
+            Ok(Request::ShowsSign) => {
+                let (asked, from) = (Arc::clone(&handler), caller.clone());
+                match run_blocking(move || asked.sign_window(&from)).await {
+                    Some(Ok(window)) => {
+                        let windows = window.among();
+                        let counted = Response::Counted { windows };
+                        if send_control(&mut stream, &counted).await.is_ok() {
+                            // Nothing is answered from here on, so the end is seen at once.
+                            let _ = frame::read_frame(&mut stream).await;
+                        }
                         return;
                     }
                     Some(Err(reply)) => {

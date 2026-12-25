@@ -28,7 +28,8 @@ use weavr_session::{
 use weavr_session::{Layout, SessionId};
 
 use crate::ipc::{
-    self, Caller, Handler, Request, Response, SessionView, ShareWhat, WorkspaceView, refusal,
+    self, Caller, Handler, Request, Response, SessionView, ShareWhat, SignWindow, SignWindows,
+    WorkspaceView, refusal,
 };
 use crate::paths::StatePaths;
 use crate::remote_access::RemoteLimits;
@@ -188,6 +189,8 @@ struct DaemonHandler {
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
     remote: Arc<RemoteAccess>,
+    /// The open interfaces that show who is connected.
+    windows: SignWindows,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
     /// What browsers were last shown, and when it was put together.
@@ -232,6 +235,7 @@ impl DaemonHandler {
             told: Mutex::default(),
             sizes,
             remote,
+            windows: SignWindows::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
             listed: Mutex::default(),
@@ -900,6 +904,14 @@ impl DaemonHandler {
         }
     }
 
+    /// Refuses a caller that is no person, or cannot be told to be one (OQ-19).
+    fn person_check(&self, caller: &Caller) -> Result<(), Response> {
+        crate::grants::person_check(caller, &self.session_pids()).map_err(|code| {
+            tracing::warn!(code, "a person's request refused: not from a person");
+            refusal(code)
+        })
+    }
+
     /// The requests only a person may make ([`person::only`]); the caller was checked.
     fn person_request(&self, request: Request) -> Response {
         match request {
@@ -1035,11 +1047,10 @@ impl Handler for DaemonHandler {
 
     fn handle_from(&self, request: Request, caller: Caller) -> Response {
         if person::only(&request) {
-            if let Err(code) = crate::grants::person_check(&caller, &self.session_pids()) {
-                tracing::warn!(code, "a person's request refused: not from a person");
-                return Response::Error { code: code.into() };
-            }
-            return self.person_request(request);
+            return match self.person_check(&caller) {
+                Ok(()) => self.person_request(request),
+                Err(refused) => refused,
+            };
         }
         if let Some(refusal) = self.refuses(&request, &caller) {
             return refusal;
@@ -1112,6 +1123,11 @@ impl Handler for DaemonHandler {
 
     fn sizes(&self) -> Arc<SizeHub> {
         Arc::clone(&self.sizes)
+    }
+
+    /// An agent is not to stand in for a sign that nobody sees.
+    fn sign_window(&self, caller: &Caller) -> Result<SignWindow, Response> {
+        self.person_check(caller).map(|()| self.windows.open())
     }
 
     fn attach_target(
