@@ -104,3 +104,4 @@ AC-1 a message reaches everybody of the team who is there, and one for a person 
 - Files, pictures, reactions, editing and deleting for others.
 - The command line, the terminal interface and the browser: another slice.
 - Rooms for a part of a team.
+- A computer that falls asleep without closing its link still counts as linked for 60 to 90 seconds. A message sent to it in that time is lost, and the sender reads that it arrived (#52). A receipt from the reader's service would close this.
