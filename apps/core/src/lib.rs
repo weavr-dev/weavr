@@ -33,6 +33,13 @@ mod account {
     pub use weavr_client::{Account, account_file, load_account as load};
 }
 
+/// The first thing the service does, before it opens anything: it keeps nothing open that belongs
+/// to whoever started it. Elsewhere than on Windows a program is handed no such thing.
+pub fn keep_nothing_of_the_starter() {
+    #[cfg(windows)]
+    platform::close_foreign_handles();
+}
+
 /// Ends this process when the one that started it is gone: it holds the other end of the
 /// standard input and never writes to it.
 pub fn end_with_parent() {
