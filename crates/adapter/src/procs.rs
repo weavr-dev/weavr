@@ -112,7 +112,9 @@ pub(crate) fn words(line: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// All processes of this machine: a CIM query on Windows, `ps` elsewhere.
+/// All processes of this machine: a CIM query on Windows, `ps` elsewhere. On Windows a parent may
+/// be one that has ended and whose number another process has now; the service asks with
+/// `platform::processes`, which leaves such a parent out.
 pub fn process_table() -> io::Result<Vec<ProcInfo>> {
     let output = table_command().output()?;
     if !output.status.success() {

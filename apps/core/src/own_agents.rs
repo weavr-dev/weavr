@@ -41,7 +41,8 @@ pub(crate) fn list(
     registry: &SessionRegistry,
     caller: Option<u32>,
 ) -> std::io::Result<Vec<AgentView>> {
-    let table = weavr_adapter::process_table()?;
+    // The list whose parents are true: a question must not go to the agent of another terminal.
+    let table = crate::platform::processes()?;
     let home = user_home();
     let running = registry.list();
     let running = running.iter().filter(|s| s.state == SessionState::Running);
@@ -49,6 +50,7 @@ pub(crate) fn list(
         .filter_map(|info| {
             let pid = registry.process(&info.id)?.pid()?;
             let (provider, process) = weavr_adapter::find_agent(&table, pid)?;
+            let line = crate::platform::line_of(&process).unwrap_or_default();
             Some(AgentView {
                 session: SessionView {
                     pid: Some(pid),
@@ -56,7 +58,7 @@ pub(crate) fn list(
                 },
                 provider,
                 conversation: open_now(home.as_ref(), provider, process.pid)
-                    .or_else(|| weavr_adapter::conversation_from_args(&process.command_line)),
+                    .or_else(|| weavr_adapter::conversation_from_args(&line)),
                 ambiguous: false,
                 state: AgentState::Unknown,
                 background: None,
