@@ -571,16 +571,20 @@ fn from_a_session(home: &TestHome, args: &[&str]) -> i64 {
     state()["exit_code"].as_i64().unwrap()
 }
 
+/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates.
+fn nothing() -> Value {
+    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": []})
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     let relay = Relay::start().await;
     let home = new_computer(&relay.server);
-    let nothing = json!({"on": false, "connected": [], "browsers": []});
-    assert_eq!(json(&home, &["remote", "--json"]), nothing);
+    assert_eq!(json(&home, &["remote", "--json"]), nothing());
     assert!(ok(&home, &["remote"]).contains("Remote access is off"));
 
     assert_eq!(from_a_session(&home, &["remote", "on"]), 3);
-    assert_eq!(json(&home, &["remote", "--json"]), nothing);
+    assert_eq!(json(&home, &["remote", "--json"]), nothing());
     // Refused before anything else, also before the question whether to turn it on.
     assert_eq!(from_a_session(&home, &["remote", "pair"]), 3);
 
@@ -590,7 +594,7 @@ async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     // Taking away is free to everyone (`remote-1` §3.1 item 2); this browser does not exist.
     assert_eq!(from_a_session(&home, &["remote", "forget", "Chrome"]), 4);
     assert_eq!(from_a_session(&home, &["remote", "off"]), 0);
-    assert_eq!(json(&home, &["remote", "--json"]), nothing);
+    assert_eq!(json(&home, &["remote", "--json"]), nothing());
 }
 
 #[test]
@@ -687,7 +691,7 @@ async fn off_and_forget_say_when_they_could_not_be_saved() {
         }
     }
     let left = json(&home, &["remote", "--json"]);
-    assert_eq!(left, json!({"on": false, "connected": [], "browsers": []}));
+    assert_eq!(left, nothing());
     let out = weavr(&home, &["remote", "on"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(json(&home, &["remote", "--json"])["on"], false);
