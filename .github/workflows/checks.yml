@@ -1,0 +1,259 @@
+# What runs on every pull request, so that anybody's change can be judged before it is merged: on
+# each system Weavr is released for, the lints, the tests, and what a user does (install, update).
+# The local command for each part is in CONTRIBUTING.md. Runs of people who are new here start
+# after a maintainer's yes.
+#
+# `checks`, the last job, is the one to require. It is red unless all others succeeded, so a system
+# can be added here without touching the settings of the repository.
+#
+# The run on main is the one that fills the caches. Those of a pull request would be seen by
+# nobody else and push the shared ones out.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push ends the older run of the same pull request. A run on main goes to its end.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  # Smaller caches and faster links. A failed test names its line without it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+# The same shell everywhere, and one that fails when the first program of a pipe does.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  quick:
+    name: Format, title and commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commits of the pull request are read below.
+          fetch-depth: 0
+
+      - name: Rust, the version of rust-toolchain.toml
+        run: rustup toolchain install
+
+      - name: Format
+        run: |
+          cargo fmt --all --check || {
+            echo "::error::The code is not formatted: run 'cargo fmt --all' and commit what it changes."
+            exit 1
+          }
+
+      - name: The numbers of releases (install/version.py)
+        if: ${{ !cancelled() }}
+        run: python3 install/test-version.py
+
+      # Text of a stranger comes in through the environment only, never as part of a script.
+      - name: The title is a Conventional Commit
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          TITLE_THEN: ${{ github.event.pull_request.title }}
+        run: |
+          # The title as it is now: this job can be run again after the title was corrected.
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          title=$(gh api "repos/$GH_REPO/pulls/$NUMBER" --jq .title) || title=$TITLE_THEN
+          printf 'title: %s\n' "$title"
+          types='feat|fix|docs|test|refactor|perf|build|ci|chore|revert'
+          if ! printf '%s\n' "$title" | grep -qE "^($types)(\([a-z0-9][a-z0-9 ,/_-]*\))?!?: [^ ]"; then
+            echo "::error::The title has to say its kind first, for example 'fix(session): keep the last screen' (one of: ${types//|/, }). Change the title, then push or ask a maintainer to run this job again."
+            exit 1
+          fi
+
+      - name: No commit carries an attribution line
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: |
+          # GitHub checks out the merge: its first parent is the target, its second the pull request.
+          wrong=
+          for commit in $(git rev-list HEAD^1..HEAD^2); do
+            if git show -s --format=%B "$commit" | grep -iE '^[^[:alnum:]]*(co-authored-by:|generated with)'; then
+              git show -s --format='  in %h %s' "$commit"
+              wrong=yes
+            fi
+          done
+          if [ -n "$wrong" ]; then
+            echo "::error::A commit message carries a 'Co-authored-by:' or 'Generated with' line: take the line out (git commit --amend, or git rebase -i for an older commit) and push with --force-with-lease."
+            exit 1
+          fi
+
+  licences:
+    name: Licences and known vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # What is allowed, and why: deny.toml.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  system:
+    name: ${{ matrix.name }}
+    strategy:
+      # All systems to their end: a contributor sees every failure at once.
+      fail-fast: false
+      matrix:
+        # Machines by their exact name: what is behind `-latest` changes without a commit here.
+        # Tests drive real terminals, so a Mac machine, which is small, runs fewer at a time.
+        include:
+          - { name: Windows, runner: windows-2025, target: windows-x86_64, threads: 4 }
+          - { name: Linux x86_64, runner: ubuntu-24.04, target: linux-x86_64, threads: 4 }
+          - { name: Linux ARM64, runner: ubuntu-24.04-arm, target: linux-aarch64, threads: 4 }
+          - { name: macOS ARM64, runner: macos-15, target: macos-aarch64, threads: 2 }
+          - { name: macOS x86_64, runner: macos-15-intel, target: macos-x86_64, threads: 2 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      PYTHON: ${{ startsWith(matrix.target, 'windows-') && 'python' || 'python3' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust, the version of rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: checks-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # What was built is good, whatever a test said afterwards.
+          cache-on-failure: true
+
+      - name: Lints
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # The steps below run even after a failed one, so that one run shows all there is to repair.
+      - name: Build the programs the tests start
+        id: build
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p weavr-core -p weavr-cli --bins --examples
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # A test that hangs is ended here, and the steps below still run.
+        timeout-minutes: 25
+        run: |
+          # Into a file and not through a pipe: a service that a failed test left behind keeps a
+          # pipe open, and this step would wait for it.
+          : > tests.log
+          tail -f tests.log &
+          shown=$!
+          result=0
+          cargo test --workspace --locked --no-fail-fast -- --test-threads ${{ matrix.threads }} >> tests.log 2>&1 || result=$?
+          sleep 2
+          kill "$shown"
+          exit "$result"
+
+      # Tests of two accounts need the relay, a closed service: here they look at nothing and
+      # pass. A maintainer has to know which ones, and runs them by hand.
+      - name: What the tests did not look at
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          count() { grep -oE "[0-9]+ $1" tests.log | awk '{ n += $1 } END { print n + 0 }'; }
+          grep -oE 'SKIPPED: .*' tests.log | sed -E 's/^SKIPPED: ([^:]*(::[^:]+)*): .*/\1/' | sort -u > skipped.txt || true
+          skipped=$(wc -l < skipped.txt | tr -d ' ')
+          {
+            echo "### ${{ matrix.name }}"
+            echo "$(count passed) passed, $(count failed) failed, $(count ignored) ignored."
+            sed -nE 's/^test (.*) \.\.\. FAILED$/- failed: `\1`/p' tests.log
+            if [ "$skipped" -gt 0 ]; then
+              echo
+              echo "**$skipped of those that passed looked at nothing**, because they need the relay. A maintainer runs them by hand:"
+              echo
+              echo "<details><summary>Their names</summary>"
+              echo
+              sed 's/.*/- `&`/' skipped.txt
+              echo
+              echo "</details>"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The installer installs this build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'Windows' }}
+        run: sh install/test-install.sh target/debug/weavr
+
+      - name: The installer installs this build (Windows)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        shell: powershell
+        run: powershell -NoProfile -File install/test-install.ps1 -Exe target/debug/weavr.exe
+
+      # A release is installed by the one before it, so the newest one has to be able to put this
+      # build in its place. It comes from GitHub, not from weavr.dev: the host of weavr.dev answers
+      # some build machines with a page that asks for a browser.
+      - name: The newest release becomes this build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          edge=https://github.com/weavr-dev/weavr/releases/download/edge
+          fetch() {
+            curl -fsSL --retry 5 --retry-all-errors -o "$2" "$edge/$1" || {
+              echo "::error::$1 could not be downloaded from the newest release. That is not the fault of this change: run the job again."
+              exit 1
+            }
+          }
+          mkdir update && cd update
+          fetch manifest.json manifest.json
+          "$PYTHON" - "${{ matrix.target }}" > build.txt <<'PY'
+          import json, sys
+          build = json.load(open("manifest.json"))["targets"].get(sys.argv[1])
+          print(*([build["file"], build["sha256"]] if build else []))
+          PY
+          read -r file sha < build.txt || true
+          if [ -z "$file" ]; then
+            # Only a Mac may be missing, until the first release that holds builds for it.
+            case "${{ matrix.target }}" in
+              macos-*) echo "::notice::Not tested: the newest release holds no build for this Mac yet."; exit 0 ;;
+              *) echo "::error::The newest release holds no build for ${{ matrix.target }}."; exit 1 ;;
+            esac
+          fi
+          file=${file%$'\r'} sha=${sha%$'\r'}
+          fetch "$file" "$file"
+          "$PYTHON" -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' "$file" "$sha" || {
+            echo "::error::$file is not what the list of the newest release says. That is not the fault of this change."
+            exit 1
+          }
+          built=../target/debug
+          if [ "$RUNNER_OS" = Windows ]; then
+            new=new.zip && "$PYTHON" -m zipfile -c "$new" "$built/weavr.exe" "$built/weavr-core.exe"
+          else
+            new=new.tar.gz && tar -czf "$new" -C "$built" weavr weavr-core
+          fi
+          "$PYTHON" ../install/test-update.py "$file" "$new" "${GITHUB_SHA:0:7}"
+
+  checks:
+    name: checks
+    # Always there: a check that is skipped counts as passed.
+    if: ${{ always() }}
+    needs: [quick, licences, system]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Everything above succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null || {
+            echo "::error::Open the jobs that are red to see what to repair. CONTRIBUTING.md has the local command for each."
+            exit 1
+          }
