@@ -59,7 +59,8 @@ jobs:
         run: |
           program=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            changed=$(git diff --name-only HEAD^1 HEAD)
+            # A file that was moved into docs/ is missing where it was.
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
             printf '%s\n' "$changed"
             # A text below apps/ or crates/ can be part of the program.
             grep -qvE '^(docs/.*|[^/]+\.md|LICENSE)$' <<< "$changed" || program=false
@@ -174,7 +175,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: checks-${{ matrix.target }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The second part on Windows has no lints: the first one builds all that both need.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 2 }}
           # What was built is good, whatever a test said afterwards.
           cache-on-failure: true
 
