@@ -399,12 +399,16 @@ impl SessionRegistry {
     fn store_layout(&self, key: &str, path: &Path, layout: &Layout) -> Result<(), StoreError> {
         let now = self.inner.clock.now_ms();
         self.inner.store.save_layout(key, path, layout, now)?;
+        self.layout_stored(layout);
+        Ok(())
+    }
+
+    fn layout_stored(&self, layout: &Layout) {
         for entry in lock(&self.inner.sessions).iter_mut() {
             entry.placed |= layout.has(&entry.info.id);
         }
         // The layout is stored; what could not be forgotten now is tried again with the next.
         let _ = self.forget_unseen();
-        Ok(())
     }
 
     pub fn process(&self, id: &SessionId) -> Option<Arc<PtyProcess>> {
@@ -505,7 +509,8 @@ impl SessionRegistry {
     }
 
     /// Puts sessions in the panes of others in the stored layout of `path`, each second one in
-    /// the place of the first. The layout as it is now; `None` when none is stored.
+    /// the place of the first. That is no use of the workspace: when it was used last stays. The
+    /// layout as it is now; `None` when none is stored.
     pub fn replace_in_layout(
         &self,
         path: &Path,
@@ -513,7 +518,7 @@ impl SessionRegistry {
     ) -> Result<Option<Layout>, SessionError> {
         let _alone = lock(&self.inner.layouts);
         let key = workspace_key(path);
-        let Some((stored_path, mut layout)) = self.inner.store.load_layout(&key)? else {
+        let Some((_, mut layout)) = self.inner.store.load_layout(&key)? else {
             return Ok(None);
         };
         for (old, new) in new {
@@ -522,7 +527,8 @@ impl SessionRegistry {
                 layout.assign(pane, new.clone());
             }
         }
-        self.store_layout(&key, &stored_path, &layout)?;
+        self.inner.store.change_layout(&key, &layout)?;
+        self.layout_stored(&layout);
         Ok(Some(layout))
     }
 

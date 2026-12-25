@@ -309,6 +309,16 @@ impl Store {
         Ok(())
     }
 
+    /// Changes a stored layout. When its workspace was used last stays as it is.
+    pub(crate) fn change_layout(&self, key: &str, layout: &Layout) -> Result<(), StoreError> {
+        let json = serde_json::to_string(layout).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+        self.conn().execute(
+            "UPDATE workspaces SET layout_json = ?2 WHERE key = ?1",
+            params![key, json],
+        )?;
+        Ok(())
+    }
+
     pub fn load_layout(&self, key: &str) -> Result<Option<(PathBuf, Layout)>, StoreError> {
         let row = self
             .conn()
@@ -447,6 +457,42 @@ mod tests {
             store.load_instance("instance-b").unwrap()[0].state,
             SessionState::Running
         );
+    }
+
+    /// `adapter-13` G-12: an instance that started nothing leaves no trace and does not count.
+    #[test]
+    fn what_ran_in_the_last_instance_is_told_from_what_is_left_from_longer_ago() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, instance) in [('a', "first"), ('b', "second"), ('c', "now")] {
+            let session = info(id, "api", "C:/w");
+            store.insert(&session, "[null]", instance).unwrap();
+        }
+        let last = |id, now| store.ran_last(&info(id, "api", "C:/w").id, now).unwrap();
+        assert_eq!(
+            ['a', 'b', 'c'].map(|id| last(id, "now")),
+            [false, true, false]
+        );
+        assert_eq!(
+            ['a', 'b', 'c'].map(|id| last(id, "next")),
+            [false, false, true]
+        );
+    }
+
+    /// `adapter-13` G-11: a plain `weavr` opens the workspace that was used last.
+    #[test]
+    fn a_changed_layout_is_no_use_of_its_workspace() {
+        let store = Store::open_in_memory().unwrap();
+        let (one, two) = (
+            Layout::new(None),
+            Layout::new(Some(info('a', "api", "C:/w").id)),
+        );
+        store.save_layout("w", Path::new("C:/w"), &one, 1).unwrap();
+        store.save_layout("x", Path::new("C:/x"), &one, 2).unwrap();
+        let before = store.list_workspaces().unwrap();
+        store.change_layout("w", &two).unwrap();
+        store.change_layout("none", &two).unwrap();
+        assert_eq!(store.list_workspaces().unwrap(), before);
+        assert_eq!(store.load_layout("w").unwrap().unwrap().1, two);
     }
 
     #[test]
