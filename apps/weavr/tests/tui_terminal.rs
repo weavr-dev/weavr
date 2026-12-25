@@ -1498,6 +1498,8 @@ fn after_the_service_stopped_every_tab_keeps_its_name_and_starts_again() {
     let running = |count| wait_until(Duration::from_secs(20), || names().len() == count);
     assert!(running(1), "{}", screen());
     click_text(&view, "    deploy");
+    // The tab before this one said the same, and a press is taken only once this one is in front.
+    assert!(shows("› deploy"), "{}", screen());
     assert!(shows("Stopped with Weavr"), "{}", screen());
     std::thread::sleep(Duration::from_secs(1));
     click_text(&view, "[Start again]");
