@@ -502,6 +502,10 @@ pub struct SessionView {
     pub state: SessionState,
     pub started_at_ms: i64,
     pub exit_code: Option<i32>,
+    /// When its program ended. `None`: it runs, nobody saw the end, or the service is an older
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at_ms: Option<i64>,
     /// The session's process id while it runs; lets `weavr agents` find what runs inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -971,5 +975,21 @@ mod tests {
             serde_json::json!(read(&agent))["background"],
             agent["background"]
         );
+    }
+
+    /// `session-10`, H-9: a service from before it leaves the time out, and so does a newer one
+    /// of a session that runs.
+    #[test]
+    fn when_a_session_ended_is_said_where_it_is_known() {
+        let mut said = serde_json::json!({"id": "ses_1", "alias": "api", "workspace": "/shop",
+            "state": "exited", "started_at_ms": 5, "exit_code": 0});
+        let read = |said: &serde_json::Value| -> SessionView {
+            serde_json::from_value(said.clone()).unwrap()
+        };
+        assert_eq!(read(&said).ended_at_ms, None);
+        assert_eq!(serde_json::to_value(read(&said)).unwrap(), said);
+        said["ended_at_ms"] = 70.into();
+        assert_eq!(read(&said).ended_at_ms, Some(70));
+        assert_eq!(serde_json::to_value(read(&said)).unwrap(), said);
     }
 }
