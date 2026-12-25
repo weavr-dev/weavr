@@ -59,6 +59,7 @@ pub(crate) fn list(
                     .or_else(|| weavr_adapter::conversation_from_args(&process.command_line)),
                 ambiguous: false,
                 state: AgentState::Unknown,
+                background: None,
                 current: caller.is_some_and(|c| crate::grants::descends_from(&table, c, &[pid])),
             })
         })

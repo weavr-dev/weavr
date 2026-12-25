@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use weavr_types::{AgentState, AnswerSource};
+use weavr_types::{AgentState, AnswerSource, Child, Kind};
 
 use super::{
     EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, Failure, Outcome, call, core_failure,
@@ -31,9 +31,11 @@ pub(super) async fn agents_list(conn: &mut Connection, m: &Messages, json: bool)
     }
     let mut lines = vec![m.get("agents.header")];
     for a in &found {
+        let works_on = a.background.as_ref().is_some_and(|work| !work.is_empty());
         let state = match a.state {
             AgentState::Busy => "busy",
             AgentState::Blocked => "blocked",
+            AgentState::Idle if works_on => "background",
             AgentState::Idle => "idle",
             AgentState::Unknown => "unknown",
         };
@@ -50,6 +52,25 @@ pub(super) async fn agents_list(conn: &mut Connection, m: &Messages, json: bool)
     Ok(())
 }
 
+/// The title of each, or what it is.
+fn named(work: &[Child], m: &Messages) -> String {
+    let name = |child: &Child| {
+        let kind = match child.kind {
+            Kind::Shell => "tui.child.shell",
+            Kind::Monitor => "tui.child.monitor",
+            Kind::Subagent => "tui.child.subagent",
+            Kind::Task => "tui.child.task",
+        };
+        let kind = m.get(kind);
+        match &child.name {
+            Some(name) => format!("{} ({kind})", printable(name)),
+            None => kind,
+        }
+    };
+    let names: Vec<String> = work.iter().map(name).collect();
+    names.join(", ")
+}
+
 /// `weavr agents wait`: until the agent has nothing to do or waits for a person.
 pub(super) async fn agents_wait(
     conn: &mut Connection,
@@ -64,10 +85,16 @@ pub(super) async fn agents_wait(
         .map_err(|e| core_failure(m, target, e))?;
     let alias = [("alias", session.alias.as_str())];
     if json {
-        print_json(&agents::WaitedJson::new(&session, ended), m)?;
+        print_json(&agents::WaitedJson::new(&session, &ended), m)?;
     }
-    match ended {
+    let work = ended.background.unwrap_or_default();
+    match ended.how {
         agents::Waited::Idle | agents::Waited::Blocked if json => Ok(()),
+        agents::Waited::Idle if !work.is_empty() => {
+            let work = named(&work, m);
+            println!("{}", m.fmt("wait.background", &[alias[0], ("work", &work)]));
+            Ok(())
+        }
         agents::Waited::Idle => {
             println!("{}", m.fmt("wait.idle", &alias));
             Ok(())

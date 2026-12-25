@@ -501,6 +501,100 @@ fn an_agent_is_started_with_a_model_and_a_task_and_waited_for() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
 }
 
+/// Claude Code at its prompt, with `footer` and what stands below it, as `--fake-stages` takes it.
+fn at_its_prompt(footer: &str) -> String {
+    let rule = "─".repeat(20);
+    format!("{rule}|❯~|{rule}|~~⏵⏵~auto~mode~on{footer}")
+}
+
+const WORKS: &str = "✻~Pondering…~(2s)|esc~to~interrupt";
+const SUBAGENT: &str = "|~~●~main|~~◯~general-purpose~~Check~the~stock~~~~~3s";
+
+fn start_drawn(home: &TestHome, alias: &str, program: &Path, screens: &[&str]) {
+    let program = program.display().to_string();
+    let start = ["session", "start", "--name", alias, "--", &program];
+    ok(home, &[&start[..], &["--fake-stages"], screens].concat());
+}
+
+/// `adapter-8` AC-8: subagents end by themselves, and only then their agent is done.
+#[test]
+fn waiting_goes_on_while_subagents_work() {
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    let home = TestHome::new();
+    let (with_one, alone) = (at_its_prompt(SUBAGENT), at_its_prompt(""));
+    // Three seconds each.
+    let screens = [&[WORKS][..], &[with_one.as_str(); 8], &[&alone]].concat();
+    start_drawn(&home, "docs", &claude, &screens);
+    let work = serde_json::json!([{"kind": "subagent", "name": "Check the stock"}]);
+
+    let out = home.weavr(&["agents", "wait", "docs", "--json", "--timeout", "9"]);
+    let waited: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(waited["state"], "busy", "{waited}");
+    assert_eq!(waited["background"], work, "{waited}");
+    assert_eq!(out.status.code(), Some(5));
+    let mut mcp = Mcp::start(&home, &[]);
+    let wait = serde_json::json!({"target": "docs", "timeout_seconds": 2});
+    let waited = mcp.tool("wait_for_agent", wait)["structuredContent"].clone();
+    assert_eq!(waited["state"], "busy", "{waited}");
+    assert_eq!(waited["background"], work, "{waited}");
+
+    let waited = json(&home, &["agents", "wait", "docs", "--json"]);
+    assert_eq!(waited["state"], "idle", "{waited}");
+    assert_eq!(waited["background"], serde_json::json!([]), "{waited}");
+}
+
+/// `adapter-11` K-6: whoever answers a question learns that something runs, and not what.
+#[test]
+fn an_answering_run_does_not_learn_what_runs_in_the_background() {
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    let home = home_with(&[
+        ("WEAVR_PROVIDER_CLAUDE_CODE", &claude),
+        ("FAKE_PROVIDER_WEAVR", Path::new(cli())),
+    ]);
+    start_drawn(&home, "docs", &claude, &[&at_its_prompt(SUBAGENT)]);
+    let told = || agents_json(&home).remove(0)["background"].to_string();
+    assert!(
+        wait_until(Duration::from_secs(15), || told()
+            .contains("Check the stock")),
+        "{}",
+        told()
+    );
+    for asked in ["agents --json", "agents wait docs --json --timeout 1"] {
+        let answer = ok(&home, &["ask", "docs", &format!("[does] {asked}")]);
+        assert!(answer.contains("subagent"), "{asked}: {answer}");
+        assert!(!answer.contains("stock"), "{asked}: {answer}");
+    }
+}
+
+/// `adapter-8` AC-8: a command may be a server that never ends. It is named, and that is all.
+#[test]
+fn a_command_in_the_background_does_not_hold_waiting_up() {
+    let bin = tempfile::tempdir().unwrap();
+    let claude = provider_named(bin.path(), "claude.exe");
+    let home = TestHome::new();
+    let serves = at_its_prompt("~·~1~shell~·~↓~to~manage");
+    start_drawn(&home, "docs", &claude, &[WORKS, &serves]);
+    let work = serde_json::json!([{"kind": "shell", "name": null}]);
+
+    let waited = json(&home, &["agents", "wait", "docs", "--json"]);
+    assert_eq!(waited["state"], "idle", "{waited}");
+    assert_eq!(waited["background"], work, "{waited}");
+    let told = ok(&home, &["agents", "wait", "docs"]);
+    assert!(told.contains("in the background: shell"), "{told}");
+
+    let listed = agents_json(&home).remove(0);
+    let mut mcp = Mcp::start(&home, &[]);
+    let offered = mcp.tool("list_agents", serde_json::json!({}));
+    for agent in [&listed, &offered["structuredContent"]["agents"][0]] {
+        assert_eq!(agent["state"], "idle", "{agent}");
+        assert_eq!(agent["background"], work, "{agent}");
+    }
+    let table = ok(&home, &["agents"]);
+    assert!(table.contains("working in the background"), "{table}");
+}
+
 /// The id of an own template may be the name of a built-in tool's program: the id counts.
 #[test]
 fn an_own_tool_is_started_by_its_id_and_not_the_one_whose_program_has_that_name() {
