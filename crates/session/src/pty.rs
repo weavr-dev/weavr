@@ -191,6 +191,7 @@ impl PtyProcess {
             return Err(PtyError::NoFolder);
         }
         crate::console::enable_ctrl_c_for_children();
+        crate::console::load_only_from_windows().map_err(|e| PtyError::Open(e.to_string()))?;
         let pair = native_pty_system()
             .openpty(pty_size(size))
             .map_err(|e| PtyError::Open(e.to_string()))?;
