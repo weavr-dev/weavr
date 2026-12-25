@@ -13,6 +13,9 @@ use serde_json::Value;
 pub const SUBPROTOCOL: &str = "weavr-remote.1";
 /// What a device lists in `hello` when it can be called to a stream.
 pub const FEATURE: &str = "remote.1";
+/// The same for a call that names a grant (`remote-2`). No released program lists it yet: a
+/// teammate's browser stays out until that design was reviewed (WR-SEC-13).
+pub const SHARE_FEATURE: &str = "remote.share.1";
 /// Largest WebSocket message: a record, its 16-byte seal and the frame's kind.
 pub const MAX_FRAME: usize = MAX_RECORD + 16 + 1;
 /// Largest record before it is sealed, kind byte included.
@@ -47,6 +50,11 @@ impl std::error::Error for Invalid {}
 pub struct RemoteOpenBody {
     pub stream_id: String,
     pub expires_in_secs: u32,
+    /// The grant a teammate's browser comes with (`remote-2`); without it the call is for the
+    /// owner's own. A computer from before this field cannot tell them apart, so it is only sent
+    /// to one that lists [`SHARE_FEATURE`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -536,17 +544,31 @@ pub fn parse_pair_code(text: &str) -> Option<[u8; 16]> {
 
 /// What a handshake is for; part of what both sides sign up to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Purpose {
+pub enum Purpose<'a> {
+    /// The owner's own browser, paired earlier.
     Connect,
+    /// The owner's own browser, for the first time.
     Pair,
+    /// Somebody else's browser, for one grant and nothing else (`remote-2`): the first time with
+    /// the code of that sharing, and when it comes back.
+    Share { grant_id: &'a str },
 }
 
-/// The handshake's prologue (§3.3): with another account or device in it the handshake fails,
-/// so a relay that connects a browser to the wrong device is found out.
-pub fn prologue(purpose: Purpose, account_id: &str, device_id: &str) -> Vec<u8> {
-    let purpose = match purpose {
-        Purpose::Connect => "connect",
-        Purpose::Pair => "pair",
+/// The handshake's prologue (§3.3): with another account, device, purpose or grant in it the
+/// handshake fails, so a relay that connects a browser to the wrong device, or to something it
+/// did not ask for, is found out. It proves no right: a changed browser writes any grant's id
+/// here. Whoever answers looks for its key, and for the code, only among those of this grant.
+/// The ids are ones that were checked (`is_id`): a line end in one would run into the next.
+pub fn prologue(purpose: Purpose<'_>, account_id: &str, device_id: &str) -> Vec<u8> {
+    let (purpose, grant) = match purpose {
+        Purpose::Connect => ("connect", None),
+        Purpose::Pair => ("pair", None),
+        Purpose::Share { grant_id } => ("share", Some(grant_id)),
     };
-    format!("weavr-remote/1\n{purpose}\n{account_id}\n{device_id}").into_bytes()
+    let mut text = format!("weavr-remote/1\n{purpose}\n{account_id}\n{device_id}");
+    if let Some(grant_id) = grant {
+        text.push('\n');
+        text.push_str(grant_id);
+    }
+    text.into_bytes()
 }

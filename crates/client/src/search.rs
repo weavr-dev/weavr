@@ -210,15 +210,24 @@ mod tests {
 
     #[cfg(unix)]
     mod a_shell {
-        use std::os::unix::fs::PermissionsExt;
         use std::time::{Duration, Instant};
 
         use super::*;
 
         fn shell(dir: &Path, script: &str) -> PathBuf {
             let file = dir.join("shell");
-            std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Another program writes it. A test beside this one that starts a program would take the
+            // open file along for a moment, and Linux starts nothing that is open for writing.
+            let written = std::process::Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                    "sh",
+                ])
+                .arg(format!("#!/bin/sh\n{script}\n"))
+                .arg(&file)
+                .status();
+            assert!(written.unwrap().success());
             file
         }
 
