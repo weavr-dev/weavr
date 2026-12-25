@@ -126,6 +126,26 @@ try {
     $twice = [regex]::Matches((Get-Content -Raw (Join-Path $PSScriptRoot "install.ps1")), "\\u00c[345]\\u00")
     Check "the texts hold no broken letters" ($twice.Count -eq 0) "found $($twice.Count)"
 
+    # An antivirus program looks at a program for a moment, and Windows renames nothing that is open.
+    # Held from before the installer starts until a while after it has put the service in its place.
+    $stamps = @(Get-ChildItem $installDir -Filter "weavr-core.old-*.exe").Name
+    $look = [PowerShell]::Create().AddScript({
+        param($program, $dir, $stamps)
+        $file = [IO.File]::Open($program, "Open", "Read", "Read")
+        try {
+            $until = [DateTime]::UtcNow.AddSeconds(60)
+            while ([DateTime]::UtcNow -lt $until -and -not (Get-ChildItem $dir -Filter "weavr-core.old-*.exe" | Where-Object { $stamps -notcontains $_.Name })) { Start-Sleep -Milliseconds 50 }
+            Start-Sleep -Milliseconds 1500
+        } finally { $file.Close() }
+    }).AddArgument($exePath).AddArgument($installDir).AddArgument($stamps)
+    $looking = $look.BeginInvoke()
+    $out = Invoke-Installer $common
+    $look.EndInvoke($looking) | Out-Null
+    $look.Dispose()
+    $left = @(Get-ChildItem $installDir -Filter "*.new-*").Count
+    Check "a program that is looked at for a moment is waited for" ($left -eq 0 -and $out -match "installed weavr|kuruldu") "left=$left $out"
+    $before = (Get-Sha256 $exePath) + (Get-Sha256 $corePath)
+
     # An update that cannot finish: weavr.exe is held open, so it cannot be put aside.
     Set-Content -Path (Join-Path $installDir "weavr-core.old-1.exe") -Value "an earlier copy"
     $held = [IO.File]::Open($exePath, "Open", "Read", "Read")
