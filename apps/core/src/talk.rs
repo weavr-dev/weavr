@@ -169,6 +169,7 @@ impl Talk {
             revision: store.revision,
             carried: *held(&self.carried),
             messages: changed.then(all),
+            commands: None,
         }))
     }
 

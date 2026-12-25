@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "type": "talk_commands",
+  "message_id": "msg_5b21",
+  "sender_device_id": "dev_a",
+  "sender_account_id": "acc_elif",
+  "sent_at": "2026-12-26T09:15:00Z",
+  "body": { "names": ["Ship-It", "review"], "to": "acc_deniz" }
+}

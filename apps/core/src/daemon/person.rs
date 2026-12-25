@@ -19,6 +19,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::InboxDiscard { .. }
         | Request::TalkSend { .. }
         | Request::TalkRead { .. }
+        | Request::TalkCommands { .. }
         | Request::RemoteSet { on: true }
         | Request::RemotePair
         | Request::ShowsSign
