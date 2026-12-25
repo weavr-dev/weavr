@@ -118,6 +118,23 @@ impl Shown for PtyProcess {
     }
 }
 
+/// A terminal for whom it is shared with: what was there before stays here (`remote-2` R-6).
+pub struct NoHistory(pub Arc<dyn Shown>);
+
+impl Shown for NoHistory {
+    fn whole(&self) -> (Vec<u8>, Live) {
+        self.0.screen()
+    }
+
+    fn screen(&self) -> (Vec<u8>, Live) {
+        self.0.screen()
+    }
+
+    fn ended(&self) -> Option<Option<i32>> {
+        self.0.ended()
+    }
+}
+
 /// The stream does not take anything any more.
 struct Closed;
 

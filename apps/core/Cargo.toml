@@ -16,6 +16,10 @@ path = "src/lib.rs"
 name = "weavr-core"
 path = "src/main.rs"
 
+[features]
+# See `weavr-types`.
+share-terminal = ["weavr-policy/share-terminal"]
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

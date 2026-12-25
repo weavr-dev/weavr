@@ -3,20 +3,41 @@
 
 use tokio::sync::watch;
 
-/// How many such windows are open now. Kept in memory only: a service that starts again knows of
-/// none until they say so on a new connection.
+/// The windows of this kind. Kept in memory only: a service that starts again knows of none until
+/// they say so on a new connection.
 #[derive(Clone, Default)]
-pub struct SignWindows(watch::Sender<usize>);
+pub struct SignWindows(watch::Sender<Open>);
+
+#[derive(Default)]
+struct Open {
+    /// How many there are now.
+    windows: usize,
+    /// How often the last one closed. A moment without any is found also when it is over.
+    gone: u64,
+}
 
 impl SignWindows {
     pub(crate) fn count(&self) -> usize {
-        *self.0.borrow()
+        self.0.borrow().windows
     }
 
     /// One more. Whoever asks for it was checked to be a person's.
     pub(crate) fn open(&self) -> SignWindow {
-        self.0.send_modify(|windows| *windows += 1);
+        self.0.send_modify(|open| open.windows += 1);
         SignWindow(self.clone())
+    }
+
+    /// Stands for the time since which there was a window without a break; `None` while there is
+    /// none.
+    pub(crate) fn since(&self) -> Option<u64> {
+        let open = self.0.borrow();
+        (open.windows > 0).then_some(open.gone)
+    }
+
+    /// Waits for the end of the time that `since` stands for.
+    pub(crate) async fn all_closed(&self, since: u64) {
+        let mut open = self.0.subscribe();
+        let _ = open.wait_for(|open| open.gone != since).await;
     }
 }
 
@@ -32,7 +53,10 @@ impl SignWindow {
 
 impl Drop for SignWindow {
     fn drop(&mut self) {
-        self.0.0.send_modify(|windows| *windows -= 1);
+        self.0.0.send_modify(|open| {
+            open.windows -= 1;
+            open.gone += u64::from(open.windows == 0);
+        });
     }
 }
 
