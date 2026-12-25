@@ -214,6 +214,20 @@ jobs:
           kill "$shown"
           exit "$result"
 
+      # Sharing a live terminal waits for a review, so no release may hold it (remote-2, D-2). First
+      # that nothing switches it on for the two programs of a release, then its own tests with it.
+      # They ask rules and no system, so one machine is enough.
+      - name: Sharing a terminal is tested, and in no release
+        if: ${{ !cancelled() && matrix.target == 'linux-x86_64' }}
+        run: |
+          cargo tree --locked -e features --target all -p weavr-cli -p weavr-core > release.txt
+          if grep share-terminal release.txt; then
+            echo "::error::The programs of a release would be built with 'share-terminal'."
+            exit 1
+          fi
+          cargo clippy --locked -p weavr-types -p weavr-policy --all-targets --features share-terminal -- -D warnings
+          cargo test --locked -p weavr-types -p weavr-policy --features share-terminal
+
       # Tests of two accounts need the relay, a closed service: here they look at nothing and
       # pass. A maintainer has to know which ones, and runs them by hand.
       - name: What the tests did not look at
