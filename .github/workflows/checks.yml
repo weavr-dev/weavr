@@ -6,20 +6,20 @@
 # `checks`, the last job, is the one to require. It is red unless all others succeeded, so a system
 # can be added here without touching the settings of the repository.
 #
-# The run on main is the one that fills the caches. Those of a pull request would be seen by
-# nobody else and push the shared ones out.
+# On main, publish.yml runs this workflow for every push, and releases nothing unless it is green.
+# Those runs are the ones that fill the caches: what a pull request stored would be seen by nobody
+# else and push the shared ones out.
 name: checks
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
-# A newer push ends the older run of the same pull request. A run on main goes to its end.
+# A newer push ends the older run of the same pull request. Any other run goes to its end.
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
