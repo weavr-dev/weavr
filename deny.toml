@@ -1,0 +1,43 @@
+# What cargo-deny checks on every pull request (.github/workflows/checks.yml):
+#   cargo deny check
+# A new entry here says why; a package with an unknown licence is not added (docs/kb/51-rust.md).
+
+[graph]
+# The systems Weavr is released for. What only other systems need is not in a release.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Known vulnerabilities, withdrawn versions and packages nobody maintains stop a pull request.
+# One that does not concern Weavr goes here with its reason: { id = "RUSTSEC-…", reason = "…" }
+ignore = []
+
+[licenses]
+# The ones in use, no others: one that is new is read before it is allowed.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+exceptions = [
+    # Asks for the source of its own files only, and they are used as they are.
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+]
+
+[bans]
+# Two versions of one package are a matter of size, not of safety.
+multiple-versions = "allow"
+
+[sources]
+# Packages come from crates.io and from nowhere else.
+unknown-registry = "deny"
+unknown-git = "deny"
