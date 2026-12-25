@@ -161,12 +161,17 @@ fn home() -> Home {
 
 fn home_of(limits: RemoteLimits) -> Home {
     let home = home_with(limits);
+    pairs_own(&home);
+    home
+}
+
+/// The computer learns the browser of [`known`].
+fn pairs_own(home: &Home) {
     let ticket = home.access.admit(&call()).unwrap();
     home.access.offer_code().unwrap();
     let psk = ticket.pair_begin().unwrap();
     let own = DeviceKey::from_private(example_key("browser_static")).unwrap();
     ticket.pair_done(&psk, own.public(), "Chrome").unwrap();
-    home
 }
 
 impl Page {
@@ -740,7 +745,7 @@ async fn ac_9_no_key_reaches_the_terminal_after_forgetting_or_turning_off() {
             assert_eq!(said.last().unwrap()["reason"], reason);
         }
         // Nothing is on its way to the terminal any more, and what came before is on its screen.
-        wait_for("the last key", || home.access.typing() == 0).await;
+        wait_for("the last key", || home.access.typing(false) == 0).await;
         process.write_input(&keys(b"echo bi^tti\r")).unwrap();
         wait_for("the last word", || process.screen_text().contains("bitti")).await;
         assert!(!process.screen_text().contains("son"), "forget: {forget}");
@@ -784,7 +789,7 @@ async fn ac_9_what_waits_for_the_terminals_writer_is_not_typed_after_the_cut() {
     home.access.set_on(false).unwrap();
     page.end().await;
     drop(turn);
-    wait_for("the last key", || home.access.typing() == 0).await;
+    wait_for("the last key", || home.access.typing(false) == 0).await;
     process.write_input(&keys(b"echo so^n\r")).unwrap();
     wait_for("the last word", || process.screen_text().contains("son")).await;
     let screen = process.screen_text();
@@ -810,7 +815,7 @@ async fn views_closed_while_their_input_waits_count_towards_the_limit() {
         (&json!(10), &json!("limit_exceeded"))
     );
     drop(turn);
-    wait_for("their threads to end", || home.access.typing() == 0).await;
+    wait_for("their threads to end", || home.access.typing(false) == 0).await;
     page.say(&json!({"type": "attach", "id": 20, "view": 20, "session_id": SESSION}));
     page.until("attached").await;
     process.kill().unwrap();

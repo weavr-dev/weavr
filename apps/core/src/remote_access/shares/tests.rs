@@ -606,4 +606,60 @@ mod live {
         assert_eq!(refused, Some(RefuseReason::EndedByOwner));
         assert_eq!(ticket.gate().may(Watch, None), Ok(()));
     }
+
+    /// What a teammate uses up is not taken from the owner's own browsers, nor the other way
+    /// round: each has all of every limit.
+    #[tokio::test(start_paused = true)]
+    async fn a_teammate_does_not_keep_the_owners_browser_out() {
+        let limits = RemoteLimits {
+            calls_per_minute: 6,
+            handshakes_per_minute: 3,
+            ..RemoteLimits::default()
+        };
+        const THIRD: &str = "grt_6162636465666768696a6b6c";
+        for owner_first in [false, true] {
+            let h = home_with(limits);
+            let _window = h.windows.open();
+            for id in [GRANT, OTHER_GRANT, THIRD] {
+                let _ = share(&h, id, VIEW, 3600);
+            }
+            let own = || h.access.admit(&call());
+            let theirs = |id| h.access.admit(&call_for(id));
+            let shakes = |ticket: &Ticket| (0..9).take_while(|_| ticket.may_shake()).count();
+            let own_take_all = || {
+                let mut open: Vec<_> = (0..4).map(|_| own().unwrap()).collect();
+                assert_eq!(own().err(), Some(RefuseReason::LimitExceeded));
+                assert_eq!(shakes(&open[0]), 3);
+                assert_eq!(shakes(&open[1]), 0);
+                open.pop();
+                open.extend(own());
+                open.pop();
+                open.extend(own());
+                assert_eq!(open.len(), 4);
+                open.pop();
+                assert_eq!(own().err(), Some(RefuseReason::LimitExceeded), "calls");
+                open
+            };
+            let they_take_all = || {
+                let ids = [GRANT, GRANT, OTHER_GRANT, OTHER_GRANT];
+                let mut open: Vec<_> = ids.map(|id| theirs(id).unwrap()).into();
+                assert_eq!(theirs(THIRD).err(), Some(RefuseReason::LimitExceeded));
+                assert_eq!(shakes(&open[0]), 3);
+                assert_eq!(shakes(&open[2]), 0);
+                for _ in 0..2 {
+                    open.pop();
+                    open.extend(theirs(THIRD));
+                }
+                assert_eq!(open.len(), 4);
+                open.pop();
+                let refused = theirs(OTHER_GRANT).err();
+                assert_eq!(refused, Some(RefuseReason::LimitExceeded), "calls");
+                open
+            };
+            let _open = match owner_first {
+                true => (own_take_all(), they_take_all()),
+                false => (they_take_all(), own_take_all()),
+            };
+        }
+    }
 }
