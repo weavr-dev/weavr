@@ -76,6 +76,13 @@ impl SessionRegistry {
         ended.then_some((info, spec))
     }
 
+    /// Whether a session is of the time just before this instance, and not left from longer ago.
+    /// An instance in which nothing was started does not count.
+    pub fn ran_last(&self, id: &SessionId) -> bool {
+        let last = self.inner.store.ran_last(id, &self.inner.instance);
+        last.unwrap_or(false)
+    }
+
     /// Forgets what was started in a session: nobody starts it again.
     pub fn forget(&self, id: &SessionId) -> Result<(), SessionError> {
         if let Some((_, command)) = self.inner.store.started(id)? {

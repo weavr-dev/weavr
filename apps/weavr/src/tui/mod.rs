@@ -72,7 +72,7 @@ use crate::commands::{
 };
 use crate::ipc::{
     self, AttachEvent, AttachWriter, Connection, GoingOnView, QuestionView, RemoteStatus, Request,
-    Response, SessionView,
+    Response, SessionView, WentOn,
 };
 use crate::language;
 use crate::login;
@@ -83,6 +83,7 @@ use crate::settings::Settings;
 use crate::team::{Change, Overview, TeamShare};
 use app::{App, Effect, Workspace};
 use ended::Again;
+use going_on::WentOnIn;
 use launch::What;
 use page::Page;
 use panels::{Login, TeamState};
@@ -94,6 +95,13 @@ use watching::watch_agents;
 
 /// The service's contract from which it starts again what ended, and says what can go on.
 const CONTINUES: u32 = 4;
+
+/// The service's contract from which a workspace goes on without being opened. An earlier one
+/// would open it.
+const UNSEEN: u32 = 9;
+/// Until the next workspace goes on, when something started in the one before (🟡 `adapter-13`
+/// D-1): a computer that has just started is not loaded with every agent at once.
+const NEXT_GOES_ON_AFTER: Duration = Duration::from_secs(1);
 
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
@@ -121,6 +129,56 @@ pub(crate) enum Left {
 /// itself.
 fn going_on_by_itself(settings: &Settings) -> Option<Vec<String>> {
     (!settings.stay_stopped).then(|| settings.not_continued.clone())
+}
+
+/// Lets what stopped with the service go on in the other workspaces, one after another, now that
+/// it did in the `open` one; reports at the end what came of all of them. Where the person leaves
+/// or the service ends before, the rest goes on the next time.
+async fn go_on_elsewhere(
+    paths: StatePaths,
+    open: WentOnIn,
+    reports: mpsc::UnboundedSender<Report>,
+) {
+    let starts = |all: &[WentOn]| all.iter().any(|w| w.new.is_some());
+    let here = weavr_types::workspace_key(&open.0);
+    let mut started = starts(&open.1);
+    let mut done = vec![open];
+    let (cols, rows) = terminal::size();
+    let round = async {
+        let mut conn = ipc::connect(&paths).await.ok()?;
+        let listed = conn.call(Request::ListWorkspaces).await.ok()?;
+        let Response::Workspaces { workspaces } = listed else {
+            return None;
+        };
+        for other in workspaces {
+            if weavr_types::workspace_key(&other.path) == here {
+                continue;
+            }
+            if std::mem::take(&mut started) {
+                tokio::time::sleep(NEXT_GOES_ON_AFTER).await;
+            }
+            // As it is now: the person may have turned it off meanwhile.
+            let go_on = going_on_by_itself(&Settings::load(&paths))?;
+            let request = Request::OpenWorkspace {
+                path: other.path,
+                cols,
+                rows,
+                empty: true,
+                ended: true,
+                go_on: Some(go_on),
+                unseen: true,
+            };
+            let reply = conn.call(request).await.ok()?;
+            // Otherwise it was taken off the list meanwhile.
+            if let Response::Workspace { path, went_on, .. } = reply {
+                started = starts(&went_on);
+                done.push((path, went_on));
+            }
+        }
+        Some(())
+    };
+    let _ = round.await;
+    let _ = reports.send(Report::WentOn(done));
 }
 
 /// In which of `sessions` something goes on; `None` when the service does not say.
@@ -183,6 +241,7 @@ pub(crate) async fn run(
         empty: false,
         ended: true,
         go_on: going_on_by_itself(&settings).filter(|_| shows),
+        unseen: false,
     };
     let reply = call(&mut conn, m, request).await?;
     if let Response::Error { code } = &reply {
@@ -248,7 +307,15 @@ pub(crate) async fn run(
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
     let marker = tokio::spawn(watch_browsers(paths.clone(), service.reports.clone()));
     service.attach_all(&mut app, &sessions).await;
-    app.tell_went_on(&went_on);
+    let everywhere = !app.settings.stay_stopped && service.conn.contract >= UNSEEN;
+    let went_on = (app.workspace.clone(), went_on);
+    let others = everywhere.then(|| {
+        let (paths, reports) = (paths.clone(), service.reports.clone());
+        tokio::spawn(go_on_elsewhere(paths, went_on.clone(), reports))
+    });
+    if others.is_none() {
+        app.tell_went_on(&[went_on]);
+    }
     service.refresh(&mut app).await;
     service.find_tools();
     let result = {
@@ -265,6 +332,9 @@ pub(crate) async fn run(
     };
     watcher.abort();
     marker.abort();
+    if let Some(others) = others {
+        others.abort();
+    }
     let _ = service.save(&mut app).await;
     result.map_err(|e| unexpected(m, e))?;
     if app.restarting {
@@ -575,6 +645,8 @@ enum Report {
         sessions: Vec<SessionId>,
         going: Option<Vec<GoingOnView>>,
     },
+    /// What came of the terminals that went on by themselves, in every workspace.
+    WentOn(Vec<WentOnIn>),
     /// What was closed has ended, except these.
     EndedIdle(Vec<(SessionId, String)>),
     /// The folders offered for a new workspace.
@@ -981,6 +1053,7 @@ impl Service<'_> {
                 app.told_what_goes_on(why, &sessions, going, now, &mut effects);
                 app.soon.append(&mut effects);
             }
+            Report::WentOn(places) => app.tell_went_on(&places),
             Report::EndedIdle(kept) => {
                 self.refresh(app).await;
                 app.told_kept(kept);
@@ -1092,6 +1165,7 @@ impl Service<'_> {
                         empty: true,
                         ended: true,
                         go_on: None,
+                        unseen: false,
                     };
                     let reply = self.conn.call(request).await.map_err(failed)?;
                     let Response::Workspace {
@@ -1214,6 +1288,7 @@ impl Service<'_> {
             empty: false,
             ended: true,
             go_on: going_on_by_itself(&app.settings),
+            unseen: false,
         };
         let Some(Response::Workspace {
             path,
@@ -1229,7 +1304,7 @@ impl Service<'_> {
         self.stored = Stored::new(revision, &layout);
         app.switch(path, *layout);
         self.attach_all(app, &sessions).await;
-        app.tell_went_on(&went_on);
+        app.tell_went_on(&[(app.workspace.clone(), went_on)]);
         self.refresh(app).await;
         // Makes it the most recent one, which a plain `weavr` opens (W-1).
         self.save(app).await.map(|_| ())
