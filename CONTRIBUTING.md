@@ -31,7 +31,7 @@ Tests with two accounts need the relay and a PostgreSQL database. The relay is a
 
 ## What runs on your pull request
 
-The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux (x86_64 and ARM64) and on macOS (Apple silicon and Intel). If you are new here, it starts after a maintainer says yes; you need to do nothing for that. A pull request can be merged when its last job, `checks`, is green.
+The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux (x86_64 and ARM64) and on macOS (Intel; machines with Apple silicon are too scarce to wait for). A change of documents alone skips the systems. If you are new here, it starts after a maintainer says yes; you need to do nothing for that. A pull request can be merged when its last job, `checks`, is green.
 
 | What | On | The same on your computer |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 | The installer installs your build and updates one | every system | `sh install/test-install.sh target/debug/weavr`; on Windows `powershell -NoProfile -File install\test-install.ps1 -Exe target\debug\weavr.exe` |
 | The newest release becomes your build | every system | `python install/test-update.py <archive of the release> <archive of your build> <commit>` |
 
-Most tests that drive a real terminal are written for Windows and run only there; you need not have one: the checks run them. The summary of the run names the tests with two accounts that were skipped. Rust is held at one version by [rust-toolchain.toml](rust-toolchain.toml), so a new compiler never turns your pull request red.
+Most tests that drive a real terminal are written for Windows and run only there; you need not have one: the checks run them, on two machines that share the work ([ci/part.py](ci/part.py)). The summary of the run names the tests with two accounts that were skipped. Rust is held at one version by [rust-toolchain.toml](rust-toolchain.toml), so a new compiler never turns your pull request red.
 
 ## Branches and commits
 
