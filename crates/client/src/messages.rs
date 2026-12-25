@@ -215,7 +215,7 @@ pub enum Request {
     MayAsk,
     /// What the agents in the running sessions are doing, read from their screens
     /// (`adapter-2`); [`Response::Stages`] has stages and what each still runs in the
-    /// background, with its name, never other screen text (A-7).
+    /// background, with its name and what a subagent does now, never other screen text (A-7).
     Stages,
     /// What the background work with this id, from [`Request::Stages`], did so far
     /// (`adapter-11`): [`Response::Work`], or [`Response::NotFound`].

@@ -7,6 +7,7 @@ use serde_json::Value;
 use weavr_types::shown_text;
 
 use crate::record::read_from;
+use crate::template::plain_name;
 
 /// The rows of a work that are shown.
 const ROWS: usize = 300;
@@ -71,12 +72,64 @@ pub(crate) fn used(tool: &str, input: &Value) -> Vec<String> {
         "Prompt",
     ];
     let given = TELLING.iter().find_map(|key| input[*key].as_str());
-    let given = given.and_then(crate::template::plain_name);
-    let tool = crate::template::plain_name(tool).unwrap_or_default();
+    let given = given.and_then(plain_name);
+    let tool = plain_name(tool).unwrap_or_default();
     vec![match given {
         Some(given) => format!("▸ {tool}: {given}"),
         None => format!("▸ {tool}"),
     }]
+}
+
+/// A step of a subagent in a few words (`adapter-11` K-7): its own description, or the tool with
+/// the name of the file, or of the program of a command. The list is always in view, so it gets
+/// neither the path nor the command.
+pub(crate) fn doing(tool: &str, input: &Value) -> Option<String> {
+    let plain = |text: &str| plain_name(&shown_text(&without_sequences(text)));
+    // What a tool of another server is given has a meaning of its own there.
+    let other = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__"));
+    if let Some((server, tool)) = other {
+        return plain(&format!("{server}: {tool}"));
+    }
+    let text = |key: &str| input[key].as_str();
+    if let Some(told) = text("description").or(text("summary")).and_then(plain) {
+        return Some(told);
+    }
+    let file = text("file_path").or(text("notebook_path")).map(file_name);
+    let given = file.or_else(|| program(text("command")?)).and_then(plain);
+    match given {
+        Some(given) => plain(&format!("{tool}: {given}")),
+        None => plain(tool),
+    }
+}
+
+/// The last part of a path of any system.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// The name of the first program that `command` runs after it chose its folder and set its
+/// variables. `None` where that is not certain, so that nothing else of the command is told.
+fn program(command: &str) -> Option<&str> {
+    let lines = command.lines().map(str::trim);
+    let lines = lines.filter(|l| !l.starts_with('#'));
+    let parts = lines.flat_map(|l| l.split(';')).flat_map(|p| p.split("&&"));
+    for part in parts.map(str::trim).filter(|p| !p.is_empty()) {
+        let first = part.split_whitespace().next()?;
+        if !matches!(first, "cd" | "export") && !first.contains('=') {
+            let name = file_name(first);
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+            let begins = name.starts_with(|c: char| c.is_ascii_alphanumeric());
+            let word = matches!(name, "for" | "while" | "until" | "if");
+            return (begins && !word && name.chars().all(plain)).then_some(name);
+        }
+        // Cut within a value, what follows may be anything.
+        let even = |sign: char| part.matches(sign).count() % 2 == 0;
+        let closed = part.matches('(').count() == part.matches(')').count();
+        if !(closed && ['"', '\'', '`'].into_iter().all(even)) || part.contains("<<") {
+            return None;
+        }
+    }
+    None
 }
 
 /// The beginning of what a tool gave back.
@@ -157,6 +210,8 @@ fn without_sequences(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
     use super::*;
 
     /// AC-5.
@@ -182,6 +237,70 @@ mod tests {
         assert_eq!(rows.len(), ROWS);
         assert_eq!(rows.last().unwrap(), "row 59999");
         assert_eq!(rows[0], "row 59700");
+    }
+
+    /// AC-6: the words of a step, whatever system its paths are from.
+    #[test]
+    fn a_step_is_told_by_its_description_or_by_a_name_and_never_by_a_path() {
+        let told = |tool: &str, input: Value| doing(tool, &input).unwrap();
+        let bash = |command: &str| told("Bash", json!({"command": command}));
+        let both = json!({"command": "npm test", "description": "Run the tests"});
+        assert_eq!(told("Bash", both), "Run the tests");
+        assert_eq!(
+            told("Read", json!({"file_path": "/shop/src/cart.rs"})),
+            "Read: cart.rs"
+        );
+        assert_eq!(
+            told("Read", json!({"file_path": "C:\\shop\\cart.rs"})),
+            "Read: cart.rs"
+        );
+        assert_eq!(told("Read", json!({"file_path": "/shop/src/"})), "Read");
+        assert_eq!(
+            told("Grep", json!({"pattern": "total", "path": "/shop"})),
+            "Grep"
+        );
+        let card = json!({"description": "Everything about the customer"});
+        assert_eq!(told("mcp__board__add_card", card), "board: add_card");
+        for (command, name) in [
+            ("npm test -- --key abc", "Bash: npm"),
+            ("cd \"/shop/my cart\" && /usr/bin/git status", "Bash: git"),
+            (
+                "# all of it\ncd shop; export KEY=abc\nA='b c' \nsh tools/x.sh",
+                "Bash: sh",
+            ),
+            ("(npm test)", "Bash"),
+            ("$TOOL --key abc", "Bash"),
+            ("cd shop", "Bash"),
+            // What stands in quotes is no program, wherever the command is cut.
+            ("KEY=\"abc; def ghi\" npm test", "Bash"),
+            ("cd 'a && b' && ls", "Bash"),
+            ("A=$(node - <<'E'\nconst key = 1\nE\n)", "Bash"),
+            ("export A=`cat <<E\nabc\nE\n`", "Bash"),
+            // Behind the name of the program it does no harm.
+            ("grep \"a; b\" cart.rs", "Bash: grep"),
+            ("cat > a.txt <<'E'\nabc\nE", "Bash: cat"),
+            ("# it's all; of it\nnpm test", "Bash: npm"),
+            ("for f in *; do npm test; done", "Bash"),
+            ("", "Bash"),
+        ] {
+            assert_eq!(bash(command), name, "{command}");
+        }
+    }
+
+    /// AC-7.
+    #[test]
+    fn a_step_is_one_plain_row_of_limited_length() {
+        let told = |name: &str| doing("Bash", &json!({"description": name}));
+        let colours = "\u{1b}[31mRun\u{1b}[0m \u{202e}the\u{200b} tests\u{7}\r\nand more";
+        assert_eq!(told(colours).as_deref(), Some("Run the tests"));
+        let long = "x".repeat(300);
+        let limit = plain_name(&long).unwrap().len();
+        assert_eq!(told(&long).unwrap().len(), limit);
+        let file = json!({"file_path": format!("/shop/{long}\n.rs")});
+        let file = doing("Read", &file).unwrap();
+        assert_eq!((file.len(), file.lines().count()), (limit, 1));
+        // Without words of its own it is named by its tool.
+        assert_eq!(told(" \u{1b}[0m ").as_deref(), Some("Bash"));
     }
 
     #[test]
