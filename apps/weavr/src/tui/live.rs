@@ -380,6 +380,8 @@ mod tests {
                     assert!(screen.contains(&text), "{text}\n{screen}");
                 }
                 assert!(screen.contains(says) && screen.contains("in 15 minutes"));
+                let can = screen.split("@deniz will not be able to").next().unwrap();
+                assert_eq!(can.contains("type in it"), may == May::Type, "{can}");
                 // For somebody else it is said again, and once more on the way back.
                 for who in ["can", "deniz"] {
                     choose(&mut app, Choice::Who(Some(who.into())));
