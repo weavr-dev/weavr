@@ -73,7 +73,16 @@ cleanup() {
     rm -rf "$root"
 }
 trap cleanup EXIT
-sleep 1
+# A busy machine takes more than a moment to start it.
+tries=0
+until curl -fs -o /dev/null "$base/install.sh"; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 300 ] || ! kill -0 "$server" 2>/dev/null; then
+        echo "the web server of this test does not answer" >&2
+        exit 1
+    fi
+    sleep 0.2
+done
 
 install() { # extra environment assignments, then runs the installer as people do
     env WEAVR_RELEASES_URL="$base/releases" WEAVR_INSTALL_DIR="$bin" LC_ALL=C "$@" \

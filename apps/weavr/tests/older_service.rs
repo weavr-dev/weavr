@@ -359,3 +359,91 @@ async fn a_workspace_moved_on_a_service_without_places_goes_back() {
     assert_eq!(count("OrderWorkspaces"), 1, "{}", view.screen_text());
     assert_eq!(count("OpenWorkspace"), 1, "moved, not opened");
 }
+
+/// `adapter-13` AC-9 and AC-6 as the service sees them: first the workspace that is open, then
+/// the other stored ones, and those are not opened. A folder where only a helper runs is none.
+/// Turned off, or with a service that would open them, nobody asks for the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_other_workspaces_go_on_after_the_open_one() {
+    const ID: &str = "ses_0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const AWAY: &str = "ses_1a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    for (contract, off) in [(9, false), (9, true), (8, false)] {
+        let home = Arc::new(TestHome::new());
+        let settings = json!({"welcomed": true, "stay_stopped": off, "not_continued": [AWAY]});
+        std::fs::write(home.path().join("settings.json"), settings.to_string()).unwrap();
+        let [work, web, docs] = ["shop-api", "shop-web", "shop-docs"].map(|f| home.path().join(f));
+        std::fs::create_dir_all(&work).unwrap();
+        let (open, all) = (work.clone(), [docs.clone(), work.clone(), web.clone()]);
+        let asked = play(&home, move |request| {
+            let id = SessionId::parse(ID).unwrap();
+            let running = json!({
+                "id": ID, "alias": "api", "workspace": open, "state": "running",
+                "started_at_ms": 0, "exit_code": null, "program": "claude.exe", "args": [],
+            });
+            let went_on = |alias: &str| match request["go_on"].is_null() {
+                true => json!([]),
+                false => json!([{"old": AWAY, "alias": alias, "new": ID}]),
+            };
+            match request["type"].as_str().unwrap() {
+                "Hello" => vec![json!({
+                    "type": "Welcome", "daemon_version": "0.1.0+4c55bf1", "lost": [],
+                    "contract": contract,
+                })],
+                "OpenWorkspace" if request["path"] == json!(open) => vec![json!({
+                    "type": "Workspace", "path": open, "layout": Layout::new(Some(id)),
+                    "sessions": [running], "revision": 1, "went_on": went_on("api"),
+                })],
+                "OpenWorkspace" => vec![json!({
+                    "type": "Workspace", "path": request["path"], "layout": Layout::new(None),
+                    "sessions": [], "revision": 1, "went_on": went_on("other"),
+                })],
+                "ListWorkspaces" => {
+                    let view = |path| json!({"path": path, "tabs": 1, "sessions_running": 1, "updated_at_ms": 0});
+                    let all: Vec<Value> = all.iter().map(view).collect();
+                    vec![json!({"type": "Workspaces", "workspaces": all})]
+                }
+                "ListSessions" => vec![json!({"type": "Sessions", "sessions": [running, {
+                    "id": "ses_1", "alias": "helper", "workspace": "C:\\shop-lab",
+                    "state": "running", "started_at_ms": 0, "exit_code": null,
+                }]})],
+                "Attach" => vec![json!({"type": "Session", "session": running})],
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        let shown = Arc::clone(&home);
+        let folder = work.clone();
+        let said = match (contract, off) {
+            (_, true) => "› api",
+            (9, false) => "3 terminals went on where they were, in 3 workspaces",
+            _ => "api went on where it was",
+        };
+        let view = tokio::task::spawn_blocking(move || {
+            let view = screen::run_in_terminal(&shown, &folder, &[], &[]);
+            let sees = |text: &str, secs| {
+                wait_until(Duration::from_secs(secs), || {
+                    view.screen_text().contains(text)
+                })
+            };
+            if contract < 9 && sees("[y/N]", 10) {
+                view.write_input(b"n\r").unwrap();
+            }
+            assert!(sees(said, 20), "{contract} {off}:\n{}", view.screen_text());
+            std::thread::sleep(Duration::from_secs(3));
+            view
+        });
+        let _view = view.await.unwrap();
+        let asked = asked.lock().unwrap().clone();
+        let opened: Vec<_> = asked
+            .iter()
+            .filter(|r| r["type"] == "OpenWorkspace")
+            .map(|r| (r["path"].clone(), r["unseen"] == true, r["go_on"].clone()))
+            .collect();
+        let away = if off { Value::Null } else { json!([AWAY]) };
+        let mut expected = vec![(json!(work), false, away.clone())];
+        if contract == 9 && !off {
+            expected.push((json!(docs), true, away.clone()));
+            expected.push((json!(web), true, away));
+        }
+        assert_eq!(opened, expected, "{contract} {off}");
+    }
+}

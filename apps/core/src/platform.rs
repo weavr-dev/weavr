@@ -320,43 +320,130 @@ pub(crate) fn command_line(_pid: u32) -> Option<String> {
     None
 }
 
+/// A process as Windows lists it.
+#[cfg(any(windows, test))]
+struct Listed {
+    process: weavr_adapter::ProcInfo,
+    /// When it started; `None` where the system does not say.
+    started: Option<i64>,
+}
+
+/// Windows keeps the number of a parent in its child after that parent has ended, and gives the
+/// number to a new process later: the service itself may have it, and would take a person's
+/// programs for its own. Such a parent is left out.
+///
+/// It is one only if it started after its child and also stands after it in the list, which is
+/// in the order of start. Either sign alone may be wrong, as when the clock was set back, and a
+/// program must not pass for a person by that (WR-SEC-08).
+#[cfg(any(windows, test))]
+fn with_true_parents(listed: Vec<Listed>) -> Vec<weavr_adapter::ProcInfo> {
+    let at: std::collections::HashMap<u32, (usize, Option<i64>)> = listed
+        .iter()
+        .enumerate()
+        .map(|(place, l)| (l.process.pid, (place, l.started)))
+        .collect();
+    let with_its_own = |(
+        place,
+        Listed {
+            mut process,
+            started,
+        },
+    ): (usize, Listed)| {
+        if let Some((parent_place, parent_started)) = at.get(&process.parent)
+            && *parent_place > place
+            && let (Some(parent_started), Some(started)) = (parent_started, started)
+            && *parent_started > started
+        {
+            process.parent = 0;
+        }
+        process
+    };
+    listed.into_iter().enumerate().map(with_its_own).collect()
+}
+
 /// This computer's processes: ids, parents and names, without command lines. Cheap enough to
-/// ask for every second.
+/// ask for every second. One call lists them all with their starts, also those of other users,
+/// whose processes this one may not open.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub(crate) fn processes() -> std::io::Result<Vec<weavr_adapter::ProcInfo>> {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation,
     };
+    use windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
+    use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
-    // SAFETY: a snapshot of all processes has no preconditions; failure is checked below.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return Err(std::io::Error::last_os_error());
+    /// Where `Reserved1` holds the start. The published structure does not name it; it has been
+    /// there in every Windows. A zero counts as not known.
+    const STARTED: std::ops::Range<usize> = 24..32;
+    /// Processes may start between two calls, so the size asked for may be too small again.
+    const TRIES: u32 = 8;
+    const ROOM: usize = 256 * 1024;
+
+    // In units of eight bytes, for the alignment of the structure.
+    let mut list = vec![0_u64; 1024 * 1024 / 8];
+    let mut status = STATUS_INFO_LENGTH_MISMATCH;
+    for _ in 0..TRIES {
+        let mut needed = 0;
+        let size = u32::try_from(std::mem::size_of_val(&list[..])).unwrap_or(u32::MAX);
+        // SAFETY: it writes at most `size` bytes, into a buffer of at least that size.
+        status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                list.as_mut_ptr().cast(),
+                size,
+                &raw mut needed,
+            )
+        };
+        if status != STATUS_INFO_LENGTH_MISMATCH {
+            break;
+        }
+        list = vec![0; (needed as usize + ROOM) / 8];
     }
-    // SAFETY: the structure is plain data for which all zeroes is a valid value.
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = u32::try_from(std::mem::size_of::<PROCESSENTRY32W>()).unwrap_or(0);
+    if status < 0 {
+        return Err(std::io::Error::other("the process list could not be read"));
+    }
     let mut found = Vec::new();
-    // SAFETY: `snapshot` is valid until closed below and `entry` has its size set.
-    let mut more = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
-    while more {
-        let name = &entry.szExeFile;
-        let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
-        found.push(weavr_adapter::ProcInfo {
-            pid: entry.th32ProcessID,
-            parent: entry.th32ParentProcessID,
-            name: String::from_utf16_lossy(&name[..end]),
-            command_line: String::new(),
+    let mut at = 0;
+    loop {
+        // SAFETY: the call above filled the buffer with such structures; each says where the
+        // next one begins, at an aligned place inside the buffer, and the last one says zero.
+        let entry = unsafe {
+            &*list
+                .as_ptr()
+                .cast::<u8>()
+                .add(at)
+                .cast::<SYSTEM_PROCESS_INFORMATION>()
+        };
+        let name = &entry.ImageName;
+        let name = if name.Buffer.is_null() {
+            String::new()
+        } else {
+            // SAFETY: the name lies in the same buffer; its length is given in bytes.
+            let name =
+                unsafe { std::slice::from_raw_parts(name.Buffer, usize::from(name.Length) / 2) };
+            String::from_utf16_lossy(name)
+        };
+        let started = entry.Reserved1[STARTED].try_into().map(i64::from_ne_bytes);
+        // Both are numbers in the shape of a handle or an address.
+        #[allow(clippy::cast_possible_truncation)]
+        let [pid, parent] =
+            [entry.UniqueProcessId, entry.Reserved2].map(|number| number as usize as u32);
+        found.push(Listed {
+            process: weavr_adapter::ProcInfo {
+                pid,
+                parent,
+                name,
+                command_line: String::new(),
+            },
+            started: started.ok().filter(|started| *started != 0),
         });
-        // SAFETY: as for the first call.
-        more = unsafe { Process32NextW(snapshot, &raw mut entry) } != 0;
+        match entry.NextEntryOffset {
+            0 => break,
+            next => at += next as usize,
+        }
     }
-    // SAFETY: opened above and not used after this.
-    unsafe { CloseHandle(snapshot) };
-    Ok(found)
+    Ok(with_true_parents(found))
 }
 
 #[cfg(not(windows))]
@@ -459,6 +546,19 @@ mod tests {
     }
 
     #[test]
+    fn the_list_has_a_program_by_name_below_the_one_that_started_it() {
+        let mut child = waiting(None);
+        let table = super::processes().unwrap();
+        let listed = table.iter().find(|p| p.pid == child.id()).unwrap();
+        assert_eq!(listed.name.to_lowercase(), "cmd.exe");
+        assert_eq!(listed.parent, std::process::id());
+        // Processes of the system, which this one may not open, are there as well.
+        assert!(table.iter().any(|p| p.name == "services.exe"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
     fn a_process_shows_the_mark_it_was_started_with() {
         for (mark, seen) in [(Some("1"), true), (Some("0"), false), (None, false)] {
             let mut child = waiting(mark);
@@ -500,5 +600,84 @@ mod tests {
             assert_eq!(wrong, 0, "{mark:?}");
             assert!(told.contains(&Some(mark.is_some())), "{mark:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod parents {
+    use super::{Listed, with_true_parents};
+    use crate::grants::descends_from;
+
+    const SERVICE: u32 = 712;
+
+    /// Processes in the order of the list: number, number of the parent, start.
+    fn table(listed: &[(u32, u32, Option<i64>)]) -> Vec<weavr_adapter::ProcInfo> {
+        let process = |(pid, parent, started): &(u32, u32, Option<i64>)| Listed {
+            process: weavr_adapter::ProcInfo {
+                pid: *pid,
+                parent: *parent,
+                name: String::new(),
+                command_line: String::new(),
+            },
+            started: *started,
+        };
+        with_true_parents(listed.iter().map(process).collect())
+    }
+
+    fn below_the_service(listed: &[(u32, u32, Option<i64>)]) -> bool {
+        descends_from(&table(listed), 30, &[SERVICE])
+    }
+
+    /// The desktop (10) was started by a program that ended, and the service got its number.
+    #[test]
+    fn the_number_of_an_ended_parent_makes_nobody_a_child_of_the_service() {
+        let person = [
+            (10, SERVICE, Some(100)),
+            (20, 10, Some(200)),
+            (SERVICE, 20, Some(300)),
+            (30, 20, Some(400)),
+        ];
+        assert!(!below_the_service(&person));
+    }
+
+    #[test]
+    fn what_the_service_started_stays_below_it() {
+        let run = [
+            (10, 4, Some(100)),
+            (SERVICE, 10, Some(300)),
+            (20, SERVICE, Some(400)),
+            (30, 20, Some(500)),
+        ];
+        assert!(below_the_service(&run));
+        // Started within one tick of the clock.
+        assert!(below_the_service(&[
+            (SERVICE, 10, Some(300)),
+            (30, SERVICE, Some(300)),
+        ]));
+    }
+
+    /// The clock was set back after the service started. A program must not pass for a person by
+    /// that: the list still has it after its parent.
+    #[test]
+    fn a_clock_that_was_set_back_hides_no_child() {
+        assert!(below_the_service(&[
+            (SERVICE, 10, Some(300)),
+            (30, SERVICE, Some(100)),
+        ]));
+    }
+
+    /// Only what is known to be impossible is left out.
+    #[test]
+    fn a_parent_counts_while_a_start_is_unknown() {
+        for (child, service) in [(None, Some(300)), (Some(100), None), (None, None)] {
+            assert!(below_the_service(&[
+                (30, SERVICE, child),
+                (SERVICE, 10, service),
+            ]));
+        }
+        assert!(below_the_service(&[
+            (30, SERVICE, Some(300)),
+            (SERVICE, 10, Some(300)),
+        ]));
     }
 }
