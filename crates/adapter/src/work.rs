@@ -25,6 +25,16 @@ pub(crate) fn about(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// What [`about`] kept, without a last word that may be cut.
+pub(crate) fn whole_words(about: &str) -> &str {
+    if about.chars().count() < ABOUT {
+        return about;
+    }
+    about
+        .rsplit_once(char::is_whitespace)
+        .map_or("", |(kept, _)| kept)
+}
+
 /// The end of the output in `file`; nothing while there is none.
 pub(crate) fn output(file: &Path) -> Vec<String> {
     let bytes = end_of(file, OUTPUT).unwrap_or_default();

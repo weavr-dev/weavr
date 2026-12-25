@@ -147,6 +147,12 @@ pub trait Tasks: Send {
     /// What the work with this [`Child::id`] did so far (`adapter-11`), also when it has ended
     /// lately.
     fn look(&self, id: &str) -> Option<Work>;
+
+    /// The command that runs with this [`Child::id`], as far as whole words of it are kept.
+    /// `None` for a subagent, whose task is no command, and where the tool does not tell.
+    fn command(&self, _id: &str) -> Option<&str> {
+        None
+    }
 }
 
 pub(crate) fn of(provider: Provider) -> &'static dyn Tool {

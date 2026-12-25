@@ -188,6 +188,12 @@ impl Tasks for ClaudeTasks {
             running: running.is_some(),
         })
     }
+
+    fn command(&self, id: &str) -> Option<&str> {
+        let mut commands = self.open.iter().filter(|t| t.kind != Kind::Subagent);
+        let command = commands.find(|t| t.id == id)?.about.as_deref();
+        command.map(work::whole_words)
+    }
 }
 
 /// A line of a subagent's conversation as rows.
@@ -984,6 +990,32 @@ mod tests {
             work.rows,
             ["I read it.", "▸ Read: src/a.rs", "  fn main() {}"]
         );
+    }
+
+    /// `session-10` AC-9: what a subagent was asked is no command.
+    #[test]
+    fn the_command_of_what_runs_is_known_in_whole_words() {
+        let mut claude = Claude::new();
+        claude.writes("s-1", &shell("u1", "b1", "Build", NOW));
+        claude.writes("s-1", &agent("u2", "a1", "Check the first part"));
+        let long = format!("await {}review-10", "x ".repeat(1993));
+        let watch = json!({"command": long, "description": "Log"});
+        claude.writes(
+            "s-1",
+            &[
+                call("u3", "Monitor", watch),
+                result("u3", NOW, json!({"taskId": "m1"})),
+            ],
+        );
+        assert_eq!(claude.names().len(), 3);
+        assert_eq!(claude.tasks.command("b1"), Some("sleep 9"));
+        assert_eq!(claude.tasks.command("a1"), None);
+        let kept = claude.tasks.look("m1").unwrap().about.unwrap();
+        assert!(kept.ends_with(" review-1"), "cut in the middle of a word");
+        assert!(claude.tasks.command("m1").unwrap().ends_with(" x"));
+        claude.writes("s-1", &[notice("b1", ENDED_WELL)]);
+        claude.names();
+        assert_eq!(claude.tasks.command("b1"), None, "it ended");
     }
 
     /// Those of a conversation that was closed and opened again ended with the old process.

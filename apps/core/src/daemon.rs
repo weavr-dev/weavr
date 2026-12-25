@@ -5,6 +5,7 @@ mod agents;
 mod asking;
 mod background;
 mod continuing;
+mod helpers;
 mod idle;
 mod person;
 mod starting;
@@ -414,6 +415,8 @@ impl DaemonHandler {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         tasks.retain(|pid, _| seen.iter().any(|a| a.pid == *pid));
         let home = weavr_client::user_home().unwrap_or_default();
+        let mut running = self.registry.list();
+        running.retain(|s| s.state == SessionState::Running);
         let stages = seen.into_iter().map(|a| {
             // A record is read once there was something in it to name; from then on also to
             // learn that this ended.
@@ -430,7 +433,9 @@ impl DaemonHandler {
                     return shown.children;
                 };
                 let named = record.read(&home, a.pid, &shown.children, weavr_types::iso8601_utc);
-                shown.named_from(named)
+                let mut work = shown.named_from(named);
+                helpers::note_waiting(&mut work, &a.session.id, &running, &**record);
+                work
             });
             StageView {
                 session_id: a.session.id,

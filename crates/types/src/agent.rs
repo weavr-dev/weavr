@@ -79,12 +79,21 @@ pub struct Child {
     /// Names it for [`Work`]; `None` when there is nothing more to see of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The id of a running session that its agent started and that this command names: it only
+    /// waits for that one. A surface that lists the session gives the command no row of its own;
+    /// it still counts as running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
 }
 
 impl Child {
     pub fn new(kind: Kind, name: Option<String>) -> Child {
-        let id = None;
-        Child { kind, name, id }
+        Child {
+            kind,
+            name,
+            id: None,
+            waits_for: None,
+        }
     }
 }
 
@@ -133,7 +142,26 @@ pub enum AnswerSource {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// An earlier surface reads what a later service says, and the other way round.
+    #[test]
+    fn what_a_command_waits_for_is_left_out_where_it_waits_for_nothing() {
+        let mut child = Child::new(Kind::Shell, Some("Wait for the review".into()));
+        let without = serde_json::json!({"kind": "shell", "name": "Wait for the review"});
+        assert_eq!(serde_json::json!(child), without);
+        assert_eq!(serde_json::from_value::<Child>(without).unwrap(), child);
+        child.waits_for = Some("ses_1".into());
+        let mut with = serde_json::json!(child);
+        assert_eq!(with["waits_for"], "ses_1");
+        assert_eq!(
+            serde_json::from_value::<Child>(with.clone()).unwrap(),
+            child
+        );
+        with["said_later"] = true.into();
+        assert_eq!(serde_json::from_value::<Child>(with).unwrap(), child);
+    }
 
     /// `adapter-9` AC-3.
     #[test]

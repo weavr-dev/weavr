@@ -943,6 +943,66 @@ async fn what_goes_on_in_a_terminal_is_told_and_what_cannot_be_told_too() {
     assert_eq!(place.call(request).await, none);
 }
 
+/// `session-10`, AC-9: a command that only waits for a helper says so while that one runs, and
+/// what the command is does not leave the service.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_waits_for_a_helper_says_so_while_that_runs() {
+    let place = Place::new();
+    let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
+    let helper = place.helper(&shell.id, "").await;
+    assert_eq!(helper.started_by.as_deref(), Some(&*shell.id));
+    // It has the same name, and nobody here started it.
+    place.start("helper", &[]).await;
+    let mut view = place.attach(&shell.id).await;
+    says(&mut view, &format!("\"{}\" --with-shell", place.tool)).await;
+    sees(&mut view, "fix lint errors").await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+
+    let projects = std::fs::read_dir(place.home.path().join("claude/projects")).unwrap();
+    let mut records = projects.flatten().map(|p| p.path());
+    let record = records.find_map(|p| std::fs::read_dir(p).ok()?.flatten().next());
+    let input = serde_json::json!({"command": "node wait-for.js helper",
+        "description": "Wait for the review", "run_in_background": true});
+    let asked = serde_json::json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "u1", "name": "Bash", "input": input}]}});
+    let began = serde_json::json!({"type": "user", "timestamp": "2026-12-25T10:00:00.000Z",
+        "toolUseResult": {"backgroundTaskId": "b1"}, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "u1", "content": ""}]}});
+    let mut text = std::fs::read_to_string(record.as_ref().unwrap().path()).unwrap();
+    text.push_str(&format!("{asked}\n{began}\n"));
+    std::fs::write(record.unwrap().path(), text).unwrap();
+
+    let work = async |waits: Option<&str>| {
+        let mut last = None;
+        for _ in 0..50 {
+            let Response::Stages { stages } = place.call(Request::Stages).await else {
+                panic!("no stages")
+            };
+            assert!(!format!("{stages:?}").contains("wait-for.js"));
+            let agent = stages.into_iter().find(|s| s.session_id == shell.id);
+            last = agent.and_then(|a| a.background);
+            let one = last.as_deref().and_then(|work| match work {
+                [one] => one.name.as_deref().map(|_| one.waits_for.as_deref()),
+                _ => None,
+            });
+            if one == Some(waits) {
+                return last.unwrap().remove(0);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("never {waits:?}: {last:?}")
+    };
+    let waiting = work(Some(&helper.id)).await;
+    assert_eq!(waiting.name.as_deref(), Some("Wait for the review"));
+    let end = Request::Terminate {
+        target: helper.id.clone(),
+    };
+    place.call(end).await;
+    let goes_on = work(None).await;
+    assert_eq!(goes_on.id.as_deref(), Some("b1"));
+}
+
 /// `session-10`, AC-5 and AC-7: who starts a terminal from inside another one is found by the
 /// process, and stays its starter when it goes on in a new session.
 #[tokio::test(flavor = "multi_thread")]
