@@ -2,6 +2,8 @@
 //! copy.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 use weavr_protocol::remote::*;
 use weavr_protocol::{HelloBody, Kind};
@@ -24,7 +26,12 @@ fn list(value: &Value) -> &Vec<Value> {
 
 #[test]
 fn wr_code_13_every_remote_message_matches_the_contract() {
-    let examples = contract("remote-1/messages");
+    for name in ["remote-1/messages", "remote-2/messages"] {
+        every_message_matches(&contract(name));
+    }
+}
+
+fn every_message_matches(examples: &Value) {
     for example in list(&examples["from_browser"]) {
         let read = from_browser(example.to_string().as_bytes())
             .unwrap_or_else(|e| panic!("{example}: {e}"))
@@ -58,17 +65,23 @@ fn wr_code_13_every_remote_message_matches_the_contract() {
 #[test]
 fn ac_1_records_and_prologues_match_the_published_example() {
     let example = contract("remote-1/vectors");
+    let purposes = [Purpose::Connect, Purpose::Pair];
+    example_matches(&example, purposes, b"7K3MQ2XV9TBDH4NE", b"merhaba\r\n");
+}
+
+/// `purposes` of connecting and of pairing, the code, and what the terminal shows.
+fn example_matches(example: &Value, purposes: [Purpose<'_>; 2], code: &[u8; 16], shown: &[u8]) {
     let (account, device) = (
         example["account_id"].as_str().unwrap(),
         example["device_id"].as_str().unwrap(),
     );
     assert_eq!(
         parse_pair_code(example["pair_code"].as_str().unwrap()).as_ref(),
-        Some(b"7K3MQ2XV9TBDH4NE")
+        Some(code)
     );
     for (name, purpose, first) in [
-        ("connect", Purpose::Connect, FrameKind::Connect),
-        ("pair", Purpose::Pair, FrameKind::Pair),
+        ("connect", purposes[0], FrameKind::Connect),
+        ("pair", purposes[1], FrameKind::Pair),
     ] {
         let part = &example[name];
         assert_eq!(
@@ -98,7 +111,7 @@ fn ac_1_records_and_prologues_match_the_published_example() {
                     assert_eq!((*view, bytes.as_slice()), (1, b"ls\r".as_slice()));
                 }
                 (Record::Output { view, bytes }, "device") => {
-                    assert_eq!((*view, bytes.as_slice()), (1, b"merhaba\r\n".as_slice()));
+                    assert_eq!((*view, bytes.as_slice()), (1, shown));
                 }
                 other => panic!("{other:?}"),
             }
@@ -335,4 +348,127 @@ fn an_older_hello_still_reads_and_writes_the_same() {
     let hello: HelloBody = serde_json::from_value(old["body"].clone()).unwrap();
     assert!(hello.features.is_empty());
     assert_eq!(serde_json::to_value(hello).unwrap(), old["body"]);
+}
+
+/// `remote-2`, AC-3 and AC-11: the first time with the code and coming back without it both name
+/// the grant. The published example also lists prologues that must not open its channel.
+#[test]
+fn a_channel_for_one_grant_has_a_prologue_of_its_own() {
+    let example = contract("remote-2/vectors");
+    let id = |name: &str| example[name].as_str().unwrap();
+    let grant_id = id("grant_id");
+    let share = Purpose::Share { grant_id };
+    example_matches(&example, [share; 2], b"S4XW8RJD5HGP6CTZ", b"hello\r\n");
+
+    let own = prologue(share, id("account_id"), id("device_id"));
+    let refused = list(&example["refused_prologues"]);
+    assert_eq!(refused.len(), 3);
+    for other in refused {
+        let purpose = match (other["purpose"].as_str(), other["grant_id"].as_str()) {
+            (Some("share"), Some(grant_id)) => Purpose::Share { grant_id },
+            (Some("connect"), None) => Purpose::Connect,
+            (Some("pair"), None) => Purpose::Pair,
+            _ => panic!("{other}"),
+        };
+        let made = prologue(purpose, id("account_id"), id("device_id"));
+        assert_eq!(made, unhex(other["prologue_hex"].as_str().unwrap()));
+        assert_ne!(made, own, "{other}");
+    }
+}
+
+/// WR-SEC-03: whatever the ids are, a channel for one purpose is never one for another, and one
+/// for a grant is never one for a second grant.
+#[test]
+fn no_purpose_ever_has_the_prologue_of_another() {
+    let mut ids: Vec<String> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 28, 64, 1_000]
+        .map(|length| "a".repeat(length))
+        .into();
+    // Ids are checked before they come here; a purpose stays apart even if they were not.
+    ids.extend(
+        [
+            "connect",
+            "pair",
+            "share",
+            "\n",
+            "a\nshare\na",
+            "a\nconnect",
+        ]
+        .map(String::from),
+    );
+    let (mut connect, mut pair, mut shares) = (HashSet::new(), HashSet::new(), HashSet::new());
+    for account in &ids {
+        for device in &ids {
+            connect.insert(prologue(Purpose::Connect, account, device));
+            pair.insert(prologue(Purpose::Pair, account, device));
+            let of_grants: HashSet<_> = ids
+                .iter()
+                .map(|grant_id| prologue(Purpose::Share { grant_id }, account, device))
+                .collect();
+            assert_eq!(of_grants.len(), ids.len(), "{account:?} {device:?}");
+            shares.extend(of_grants);
+        }
+    }
+    assert!(connect.is_disjoint(&pair));
+    assert!(connect.is_disjoint(&shares));
+    assert!(pair.is_disjoint(&shares));
+}
+
+/// WR-CODE-18: the relay's call for the owner's own browser stays as it was, both ways.
+#[test]
+fn a_call_without_a_grant_reads_and_is_written_as_before() {
+    let call = |examples: Value| {
+        let bodies = list(&examples["envelope_bodies"]);
+        let open = bodies.iter().find(|e| e["type"] == "remote_open");
+        open.unwrap()["body"].clone()
+    };
+    let read = |body: &Value| serde_json::from_value::<RemoteOpenBody>(body.clone());
+    let own = call(contract("remote-1/messages"));
+    let opened = read(&own).unwrap();
+    assert_eq!(opened.grant_id, None);
+    assert_eq!(
+        serde_json::to_string(&opened).unwrap(),
+        r#"{"stream_id":"rst_3132333435363738393a3b3c","expires_in_secs":10}"#
+    );
+
+    let mut other = own.clone();
+    other["grant_id"] = Value::Null;
+    assert_eq!(
+        read(&other).unwrap(),
+        opened,
+        "a missing field reads like null"
+    );
+    // Nothing that was meant to name a grant is taken for the owner's own.
+    other["grant_id"] = json!("");
+    assert_ne!(read(&other).unwrap(), opened);
+    for broken in [json!(7), json!(["grt_1"]), json!({"id": "grt_1"})] {
+        other["grant_id"] = broken;
+        assert!(read(&other).is_err(), "{other}");
+    }
+
+    // What a computer from before this field makes of a call with it. It cannot tell the two
+    // apart, so it is only sent to one that lists the feature.
+    #[derive(serde::Deserialize)]
+    struct Before {
+        stream_id: String,
+        expires_in_secs: u32,
+    }
+    let shared = call(contract("remote-2/messages"));
+    let before: Before = serde_json::from_value(shared.clone()).unwrap();
+    let now = read(&shared).unwrap();
+    assert_eq!(
+        now.grant_id.as_deref(),
+        Some("grt_4142434445464748494a4b4c")
+    );
+    assert_eq!(
+        (before.stream_id, before.expires_in_secs),
+        (now.stream_id, now.expires_in_secs)
+    );
+}
+
+#[test]
+fn a_computer_names_sharing_apart_from_its_owners_own_access() {
+    let examples = contract("remote-2/messages");
+    let hello = &examples["envelope_bodies"][0]["body"];
+    assert_eq!(hello["features"], json!([FEATURE, SHARE_FEATURE]));
+    assert_ne!(FEATURE, SHARE_FEATURE);
 }

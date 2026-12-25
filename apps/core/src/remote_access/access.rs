@@ -642,6 +642,7 @@ pub(crate) mod tests {
         RemoteOpenBody {
             stream_id: "rst_3132333435363738393a3b3c".into(),
             expires_in_secs: 10,
+            grant_id: None,
         }
     }
 
