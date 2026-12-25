@@ -97,6 +97,7 @@ pub(crate) fn view(info: &weavr_session::SessionInfo) -> SessionView {
         state: info.state,
         started_at_ms: info.started_at_ms,
         exit_code: info.exit_code,
+        ended_at_ms: info.ended_at_ms,
         pid: None,
         unplaced: false,
         description: info.description.clone().map(String::from),

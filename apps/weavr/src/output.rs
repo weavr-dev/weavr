@@ -149,6 +149,7 @@ mod tests {
             state,
             started_at_ms: 0,
             exit_code,
+            ended_at_ms: None,
             pid: None,
             program: None,
             args: Vec::new(),

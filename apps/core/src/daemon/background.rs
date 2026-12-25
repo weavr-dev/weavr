@@ -95,6 +95,9 @@ impl LinkHooks for Hooks {
             if envelope.kind == weavr_protocol::Kind::RemoteOpen {
                 return h.called(envelope);
             }
+            if h.talk.on_envelope(&envelope) {
+                return;
+            }
             let running = h.running_views();
             h.conversations.on_envelope(envelope, &running);
         }
@@ -105,7 +108,15 @@ impl LinkHooks for Hooks {
             return;
         };
         h.conversations.retry_ready();
+        h.talk.turn();
         h.publish();
+    }
+
+    fn welcomed(&self, features: &[String]) {
+        if let Some(h) = self.handler.upgrade() {
+            h.talk
+                .linked(features.iter().any(|f| f == weavr_protocol::TALK));
+        }
     }
 
     fn removed(&self) {

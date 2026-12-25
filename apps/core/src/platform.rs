@@ -1,5 +1,50 @@
 //! ADR-0010: one of the modules allowed to contain unsafe code (WR-RS-08): which process is at
-//! the other end of the local endpoint, and whether it was started from a session.
+//! the other end of the local endpoint, and whether it was started from a session; and what the
+//! service was handed by accident when it was started (ADR-0008).
+
+/// ADR-0008: closes the handles that this process was given without being told of them. Windows
+/// hands on whatever may be handed on, through every program in between: when a script runs
+/// `weavr`, also the script's own output, and whoever reads that would wait for its end as long
+/// as the service runs. To be called before the service opens anything: until then a handle
+/// that may be handed on is one that came from outside.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn close_foreign_handles() {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+
+    /// Far more than a program has when it starts.
+    const MOST: usize = 1 << 16;
+
+    // SAFETY: these calls only read what this process was started with.
+    let own = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .map(|which| unsafe { GetStdHandle(which) });
+    let mut left: u32 = 0;
+    // SAFETY: the handle always means this process, and the call only writes the number.
+    if unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut left) } == 0 {
+        return;
+    }
+    // A handle is a multiple of four, and the first ones are given out first.
+    for handle in (1..=MOST).map(|n| std::ptr::without_provenance_mut(n * 4)) {
+        if left == 0 {
+            return;
+        }
+        let mut flags: u32 = 0;
+        // SAFETY: the call reads the flags of a handle, and fails for a number that is none.
+        if unsafe { GetHandleInformation(handle, &raw mut flags) } == 0 {
+            continue;
+        }
+        left -= 1;
+        if flags & HANDLE_FLAG_INHERIT != 0 && !own.contains(&handle) {
+            // SAFETY: nothing in this process knows this handle: it opened none itself yet, and
+            // the three it was told of are left out above.
+            let _ = unsafe { CloseHandle(handle) };
+        }
+    }
+}
 
 /// ADR-0010 · OQ-19: the process at the other end of the local service's pipe, so the service
 /// can refuse approval commands that come from inside one of its own sessions.
