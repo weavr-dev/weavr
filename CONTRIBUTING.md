@@ -31,7 +31,7 @@ Tests with two accounts need the relay and a PostgreSQL database. The relay is a
 
 ## What runs on your pull request
 
-The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux (x86_64 and ARM64) and on macOS (Intel; machines with Apple silicon are too scarce to wait for). A change of documents alone skips the systems. If you are new here, it starts after a maintainer says yes; you need to do nothing for that. A pull request can be merged when its last job, `checks`, is green.
+The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux (x86_64 and ARM64) and on macOS (Intel; machines with Apple silicon are too scarce to wait for, so each release is tested there afterwards). A change of documents alone skips the systems. If you are new here, it starts after a maintainer says yes; you need to do nothing for that. A pull request can be merged when its last job, `checks`, is green.
 
 | What | On | The same on your computer |
 | --- | --- | --- |

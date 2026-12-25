@@ -9,7 +9,7 @@
 # The Mac here is one with an Intel processor. Those with an Apple processor are scarce at GitHub: a
 # job that gets none within a quarter of an hour is cancelled, and that happened to 17 of 43 jobs on
 # 2026-12-25. Both run the same macOS and nothing in the source asks for the processor, so nothing
-# here waits for one.
+# here waits for one: apple-silicon.yml tests each release there afterwards.
 #
 # On main, publish.yml runs this workflow for every push, and releases nothing unless it is green.
 # Those runs are the ones that fill the caches: what a pull request stored would be seen by nobody
@@ -95,6 +95,10 @@ jobs:
       - name: The two parts of the tests (ci/part.py)
         if: ${{ !cancelled() }}
         run: python3 ci/test-part.py
+
+      - name: The list of a release (ci/manifest.py)
+        if: ${{ !cancelled() }}
+        run: python3 ci/test-manifest.py
 
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit

@@ -16,8 +16,12 @@
 #
 # weavr.exe is cross-compiled on Linux (cargo-xwin, MSVC target, cached), and Windows runs it
 # without having built it, as people's computers do. The Linux builds run in Debian bookworm, so
-# they work on systems with an older glibc too. Each kind of Mac builds and tries its own.
-# Every release holds all five builds: if one of them fails, there is no release.
+# they work on systems with an older glibc too. The Mac with an Intel processor builds its own.
+# If one of these four builds fails, there is no release.
+#
+# Machines for Apple silicon are scarce, so a release of main does not wait for one: its list keeps
+# the last build there is, and apple-silicon.yml adds the new one afterwards. A tag holds all five
+# builds from the start; without a machine it is run again.
 name: publish
 
 on:
@@ -82,6 +86,9 @@ jobs:
             BEFORE= LAST=
           else
             echo "the last release could not be read: run this again"; exit 1
+          fi
+          if [ -n "$LAST" ]; then
+            LAST=$(python3 ci/manifest.py last before.json $(gh release view edge --json assets --jq '.assets[].name'))
           fi
           if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "${GITHUB_REF#refs/tags/}" = "$GITHUB_REF" ] \
              && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
@@ -224,12 +231,7 @@ jobs:
   build-macos:
     needs: changes
     if: needs.changes.outputs.release == 'true'
-    strategy:
-      matrix:
-        include:
-          - { arch: aarch64, runner: macos-15 }
-          - { arch: x86_64, runner: macos-15-intel }
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.changes.outputs.version }}
@@ -244,14 +246,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: macos-${{ matrix.arch }}
+          key: macos-x86_64
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: The number of this release
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: python3 install/version.py set "$VERSION"
 
-      - name: Build weavr for this kind of Mac
+      - name: Build weavr for a Mac with an Intel processor
         run: cargo build --release --locked -p weavr-cli -p weavr-core
 
       - name: Test the installer with this build
@@ -260,18 +262,38 @@ jobs:
       - name: Package
         run: |
           mkdir -p out/files
-          tar -czf "out/files/$NAME-macos-${{ matrix.arch }}.tar.gz" -C target/release weavr weavr-core
+          tar -czf "out/files/$NAME-macos-x86_64.tar.gz" -C target/release weavr weavr-core
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-macos-${{ matrix.arch }}
+          name: build-macos-x86_64
           path: out/
 
+  # For a tag, and to try a branch. On main apple-silicon.yml does this after the release.
+  build-apple-silicon:
+    needs: changes
+    if: needs.changes.outputs.release == 'true' && github.ref != 'refs/heads/main'
+    uses: ./.github/workflows/build-apple-silicon.yml
+    with:
+      commit: ${{ github.sha }}
+      version: ${{ needs.changes.outputs.version }}
+      name: ${{ needs.changes.outputs.name }}
+
   manifest:
-    needs: [changes, build-windows, build-linux, build-macos]
+    needs: [changes, build-windows, build-linux, build-macos, build-apple-silicon]
+    # The build for Apple silicon is skipped on main, and only a tag cannot do without it.
+    if: >-
+      ${{ !cancelled() && needs.build-windows.result == 'success' && needs.build-linux.result == 'success'
+      && needs.build-macos.result == 'success'
+      && (needs.build-apple-silicon.result == 'success' || !startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
@@ -295,8 +317,8 @@ jobs:
           if text.lstrip().startswith("<"):
               sys.exit("a web page came instead of the list")
           targets = json.loads(text)["targets"]
-          for target in ("windows-x86_64", "linux-x86_64", "linux-aarch64", "macos-aarch64", "macos-x86_64"):
-              # The releases before this one held no builds for a Mac.
+          for target in ("windows-x86_64", "linux-x86_64", "linux-aarch64", "macos-x86_64"):
+              # The first releases held no builds for a Mac.
               if target.startswith("macos-") and target not in targets:
                   continue
               build = targets[target]
@@ -327,46 +349,11 @@ jobs:
         env:
           VERSION: ${{ needs.changes.outputs.version }}
         run: |
-          COMMIT=$(echo "$GITHUB_SHA" | cut -c1-7) python3 - <<'EOF'
-          import datetime, glob, hashlib, json, os, re, tarfile, zipfile
-          version, commit = os.environ["VERSION"], os.environ["COMMIT"]
-          date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-          targets = {}
-
-          # What is in it. The programs may come from different commits, so an installed Weavr
-          # knows by these whether it has a release already.
-          def programs(path):
-              names = ("weavr-core", "weavr")
-              if path.endswith(".zip"):
-                  packed = zipfile.ZipFile(path)
-                  files = {n: packed.read(n + ".exe") for n in names}
-              else:
-                  packed = tarfile.open(path)
-                  files = {n: packed.extractfile(n).read() for n in names}
-              return {n: hashlib.sha256(files[n]).hexdigest() for n in names}
-
-          for path in sorted(glob.glob("out/files/*")):
-              name = os.path.basename(path)
-              target = re.search(r"-((?:windows|linux|macos)-(?:x86_64|aarch64))\.(?:zip|tar\.gz)$", name)[1]
-              sha = hashlib.sha256(open(path, "rb").read()).hexdigest()
-              # Each build says which one it is: should a list ever keep an older one for a system,
-              # an installed Weavr there must not take it for a new release.
-              targets[target] = {"version": version, "commit": commit, "date": date,
-                                 # weavr.dev puts its own address in the place of the name.
-                                 "file": name, "sha256": sha,
-                                 # Last: install.sh reads a target up to the first closing brace.
-                                 "programs": programs(path)}
-          manifest = {
-              "version": version,
-              "commit": commit,
-              "date": date,
-              "targets": targets,
-          }
-          assert set(targets) == {"windows-x86_64", "linux-x86_64", "linux-aarch64",
-                                  "macos-aarch64", "macos-x86_64"}, targets
-          open("out/manifest.json", "w").write(json.dumps(manifest, indent=2) + "\n")
-          EOF
+          python3 ci/manifest.py new "$VERSION" "$(echo "$GITHUB_SHA" | cut -c1-7)" out/files/* > out/manifest.json
           cat out/manifest.json
+          for target in windows-x86_64 linux-x86_64 linux-aarch64 macos-x86_64; do
+            grep -q "\"$target\"" out/manifest.json || { echo "$target is missing"; exit 1; }
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -382,13 +369,14 @@ jobs:
   # what the old one left, no later release reaches these computers either.
   test-unix:
     needs: [changes, manifest]
+    # Said out loud here and below because the build that main skips would otherwise skip these too.
+    if: ${{ !cancelled() && needs.manifest.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { target: linux-x86_64, runner: ubuntu-24.04 }
           - { target: linux-aarch64, runner: ubuntu-24.04-arm }
-          - { target: macos-aarch64, runner: macos-15 }
           - { target: macos-x86_64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -433,6 +421,7 @@ jobs:
 
   test-windows:
     needs: manifest
+    if: ${{ !cancelled() && needs.manifest.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -485,10 +474,13 @@ jobs:
           done
 
   publish:
-    # All of them have to succeed; without a new release the tests are skipped, and so is this.
     needs: [checks, changes, test-unix, test-windows]
+    # All of them have to succeed; without a new release the tests are skipped, and so is this.
     # Only main and release tags: a run by hand on another branch must not reach people.
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ${{ !cancelled() && needs.checks.result == 'success' && needs.test-unix.result == 'success'
+      && needs.test-windows.result == 'success'
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -496,6 +488,11 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
@@ -525,20 +522,27 @@ jobs:
         run: |
           cd out
           notes="Weavr $VERSION, the newest build of main ($(echo "$GITHUB_SHA" | cut -c1-7)). It changes with every update; for a fixed version choose a numbered release."
-          if ! gh release view edge > /dev/null 2>&1; then
+          if gh release view edge > /dev/null 2>&1; then
+            gh release download edge --pattern manifest.json --output ../before.json
+          else
             gh release create edge --prerelease --target "$GITHUB_SHA" --title "weavr edge" --notes "$notes"
+            echo '{"targets": {}}' > ../before.json
           fi
-          before=$(gh release download edge --pattern manifest.json --output - 2>/dev/null \
-            | python3 -c "import json,sys;print(*(t['file'] for t in json.load(sys.stdin)['targets'].values()))" 2>/dev/null || true)
+          # Read only now: apple-silicon.yml may have added a build since this run began.
+          python3 ../ci/manifest.py carry manifest.json ../before.json
           # The builds first, then the manifest that names them.
           gh release upload edge files/* --clobber
+          gh release view edge --json assets --jq '.assets[].name' > ../assets.txt
+          for named in $(python3 ../ci/manifest.py files manifest.json); do
+            grep -qxF "$named" ../assets.txt || { echo "the list names $named, which the release does not hold"; exit 1; }
+          done
           gh release upload edge manifest.json --clobber
           gh release edit edge --prerelease --notes "$notes" > /dev/null
           # The tag only says which source this is; the builds are out already.
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/edge" -f sha="$GITHUB_SHA" -F force=true --jq .object.sha \
             || echo "::warning::the tag edge still names an earlier commit"
           # Builds before the previous one go; the previous one stays for downloads under way.
-          keep=$(printf '%s\n' manifest.json $before $(ls files))
+          keep=$(echo manifest.json; python3 ../ci/manifest.py files manifest.json ../before.json)
           for asset in $(gh release view edge --json assets --jq '.assets[].name'); do
             if ! printf '%s\n' "$keep" | grep -qxF "$asset"; then gh release delete-asset edge "$asset" --yes; fi
           done

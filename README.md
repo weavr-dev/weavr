@@ -47,7 +47,7 @@ No administrator rights. The download is checked against its SHA-256 before anyt
 
 ### Build from source
 
-To try a change, or for macOS. The [releases on GitHub](https://github.com/weavr-dev/weavr/releases) hold a build for Apple silicon and one for Intel Macs as well; they are new. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
+To try a change, or for macOS. The [releases on GitHub](https://github.com/weavr-dev/weavr/releases) hold a build for Intel Macs and one for Apple silicon as well; they are new, and the one for Apple silicon can come somewhat later than the others. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
 
 ```sh
 cargo build --release --locked -p weavr-cli -p weavr-core

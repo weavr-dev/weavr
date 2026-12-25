@@ -1,0 +1,146 @@
+# Adds the build for Macs with an Apple processor to the release that is out.
+#
+# GitHub has few of these machines: a job that gets none within a quarter of an hour is cancelled.
+# So publish.yml releases Windows, Linux and the Mac with an Intel processor without waiting, and
+# the list of that release keeps the last build there is for Apple silicon. This looks after every
+# release, and once an hour, whether that build is of an earlier one, and makes the missing one: of
+# the newest release only, so those in between are left out.
+#
+#   grey   no machine came; the next hour tries again
+#   red    the build or a test failed: it is not tried again every hour, but with the next release
+#          or by hand
+name: apple silicon
+
+on:
+  workflow_run:
+    workflows: [publish]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+# One at a time. Not in the line of the releases, where this would hold them up.
+concurrency:
+  group: apple-silicon
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  look:
+    name: Is its build that of the newest release?
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.look.outputs.commit }}
+      version: ${{ steps.look.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+
+      - id: look
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          # A list that is being replaced is not there for a moment.
+          for wait in 5 15 45 0; do
+            gh release download edge --pattern manifest.json --output edge.json --clobber && break
+            [ "$wait" != 0 ] || exit 1
+            sleep "$wait"
+          done
+          missing=$(python3 ci/manifest.py behind edge.json)
+          if [ -z "$missing" ]; then echo "it is"; exit 0; fi
+          read -r version short <<< "$missing"
+          echo "missing: $version ($short)"
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            since=$(python3 -c 'import json; print(json.load(open("edge.json"))["targets"]["windows-x86_64"]["date"])')
+            for run in $(gh api "repos/$GH_REPO/actions/workflows/apple-silicon.yml/runs?status=failure&per_page=50&created=%3E%3D$since" --jq '.workflow_runs[].id'); do
+              # A job without a machine has no steps.
+              failed=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq ".jobs[] | select((.name | endswith(\"Apple silicon $version\")) and .conclusion == \"failure\" and (.steps | length) > 0) | .html_url")
+              if [ -n "$failed" ]; then
+                echo "::warning::$version failed on Apple silicon and is not tried again by itself: $failed"
+                exit 0
+              fi
+            done
+          fi
+          echo "commit=$(gh api "repos/$GH_REPO/commits/$short" --jq .sha)" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: look
+    if: needs.look.outputs.version != ''
+    uses: ./.github/workflows/build-apple-silicon.yml
+    with:
+      commit: ${{ needs.look.outputs.commit }}
+      version: ${{ needs.look.outputs.version }}
+      name: weavr-${{ needs.look.outputs.version }}
+
+  add:
+    name: Add it to the release
+    needs: [look, build]
+    # A run by hand on another branch must not reach people.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-macos-aarch64
+          path: out
+
+      - name: Add it to the release
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.look.outputs.version }}
+          COMMIT: ${{ needs.look.outputs.commit }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          file=$(basename out/files/*)
+          # publish.yml writes the same list, minutes after it started. While none of its runs is
+          # under way, nothing can come between reading the list here and writing it.
+          quiet=
+          for _ in $(seq 60); do
+            busy=$(gh run list --workflow publish.yml --branch main --json status --jq '[.[] | select(.status != "completed")] | length')
+            if [ "$busy" = 0 ]; then quiet=yes; break; fi
+            sleep 30
+          done
+          if [ -z "$quiet" ]; then
+            echo "::warning::releases were made all the time: $VERSION is not added now, the next hour tries again"
+            exit 0
+          fi
+          python3 ci/manifest.py new "$VERSION" "${COMMIT:0:7}" "out/files/$file" > one.json
+          gh release download edge --pattern manifest.json --dir list
+          if [ -z "$(python3 ci/manifest.py add list/manifest.json one.json)" ]; then
+            echo "the release holds a build as new as this one"; exit 0
+          fi
+          # The build first, then the list that names it.
+          gh release upload edge "out/files/$file" --clobber
+          gh release view edge --json assets --jq '.assets[].name' > assets.txt
+          for named in $(python3 ci/manifest.py files list/manifest.json); do
+            grep -qxF "$named" assets.txt || { echo "the list names $named, which the release does not hold"; exit 1; }
+          done
+          gh release upload edge list/manifest.json --clobber
+          gh release download edge --pattern "$file" --output - | cmp - "out/files/$file"
+          gh release download edge --pattern manifest.json --output - | cmp - list/manifest.json
+          echo "$VERSION for Apple silicon is out"
