@@ -17,6 +17,8 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::InboxDecline { .. }
         | Request::InboxRelease { .. }
         | Request::InboxDiscard { .. }
+        | Request::TalkSend { .. }
+        | Request::TalkRead { .. }
         | Request::RemoteSet { on: true }
         | Request::RemotePair
         | Request::ShowsSign
@@ -71,6 +73,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::CancelRequest { .. }
         | Request::Inbox
         | Request::InboxShow { .. }
+        | Request::Talk { .. }
         | Request::RemoteStatus {}
         | Request::RemoteSet { on: false }
         | Request::RemoteForget { .. }

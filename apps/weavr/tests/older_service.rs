@@ -14,7 +14,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use support::*;
 use tokio::net::windows::named_pipe::ServerOptions;
-use weavr_client::{PROTOCOL, StatePaths, read_control, send_control};
+use weavr_client::{
+    CONTRACT, PROTOCOL, Request, Response, StatePaths, connect, read_control, send_control,
+};
 use weavr_types::{Layout, SessionId};
 
 /// What that service said to `request`; `None` for one it could not read.
@@ -212,6 +214,51 @@ async fn only_a_service_that_lacks_something_is_pointed_out() {
     let home = Arc::new(TestHome::new());
     assert!(run(&home, &["sessions"]).await.status.success());
     assert!(!sees_notice(&home).await.unwrap());
+}
+
+/// `conversation-4` AC-9: a service of contract 9 refuses messages between people by name. That
+/// says that it is older; the connection stays, and everything it knows goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_without_messages_between_people_goes_on_working() {
+    let home = Arc::new(TestHome::new());
+    with_account(&home);
+    play(&home, |request| match request["type"].as_str().unwrap() {
+        "Hello" => vec![json!({
+            "type": "Welcome", "daemon_version": "1.0.2+878af2d", "lost": [], "contract": 9,
+        })],
+        "Talk" | "TalkSend" | "TalkRead" => {
+            vec![json!({"type": "Error", "code": "unsupported_request"})]
+        }
+        _ => answer(request).into_iter().collect(),
+    });
+    let mut service = connect(&StatePaths::at(home.path())).await.unwrap();
+    assert_eq!(service.contract, 9);
+    assert!(service.is_older(), "it lacks messages between people");
+    for request in [
+        Request::Talk { known: None },
+        Request::TalkRead {
+            room: "team_1".into(),
+        },
+        Request::TalkSend {
+            team: "team_1".into(),
+            to: None,
+            text: "Good morning".into(),
+        },
+    ] {
+        let code = "unsupported_request".to_owned();
+        assert_eq!(
+            service.call(request).await.unwrap(),
+            Response::Error { code }
+        );
+    }
+    let listed = service.call(Request::ListSessions).await.unwrap();
+    assert!(matches!(listed, Response::Sessions { .. }), "{listed:?}");
+    for args in [&["sessions"][..], &["inbox"], &["status"]] {
+        let out = run(&home, args).await;
+        let said = text(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {said}");
+        assert!(!said.contains("older"), "{args:?}: {said}");
+    }
 }
 
 /// A service of contract 3 cannot start again by itself what ended. The interface then starts
@@ -424,7 +471,7 @@ async fn the_other_workspaces_go_on_after_the_open_one() {
                     view.screen_text().contains(text)
                 })
             };
-            if contract < 9 && sees("[y/N]", 10) {
+            if contract < CONTRACT && sees("[y/N]", 10) {
                 view.write_input(b"n\r").unwrap();
             }
             assert!(sees(said, 20), "{contract} {off}:\n{}", view.screen_text());

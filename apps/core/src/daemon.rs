@@ -172,6 +172,7 @@ struct DaemonHandler {
     /// The relay link; only active while this computer is logged in (WR-ARC-03).
     link: Arc<crate::link::Link>,
     conversations: Arc<crate::conversation::Conversations>,
+    talk: crate::talk::Talk,
     paths: StatePaths,
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
@@ -211,6 +212,8 @@ impl DaemonHandler {
         // parent exits (OQ-19). A session that cannot be marked does not run:
         // unmarked, it could pass the gates (fails closed).
         let registry = registry.marking(crate::platform::mark_session_process);
+        let carry = Arc::clone(link);
+        let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |e| carry.send(e)));
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -224,6 +227,7 @@ impl DaemonHandler {
             shutdown,
             link: Arc::clone(link),
             conversations,
+            talk,
             paths: paths.clone(),
             me: me.clone(),
             telling: Mutex::default(),
@@ -1001,6 +1005,8 @@ impl DaemonHandler {
                 self.conversations.release(&request_id, text)
             }
             Request::RemoteSet { on } => self.remote_set(on),
+            Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
+            Request::TalkRead { room } => self.talk.read(&room),
             Request::RemotePair => self.remote_pair(),
             Request::Describe {
                 target,
@@ -1051,6 +1057,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::OpenQuestions
         | Request::Inbox
         | Request::InboxShow { .. }
+        | Request::Talk { .. }
         // What other agents run, and what they wrote (`adapter-11` K-6).
         | Request::Work { .. }
         | Request::AgentExplain { .. } => Some(Answers::Yes),
@@ -1237,6 +1244,7 @@ impl Handler for DaemonHandler {
             },
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
+            Request::Talk { known } => self.talk.list(known),
             Request::Inbox => self.conversations.list_inbox(),
             Request::InboxShow { request_id } => self.conversations.show_incoming(&request_id),
             Request::Hello { .. } => refusal("already_connected"),
@@ -1419,6 +1427,19 @@ mod tests {
         };
         assert_eq!(least(work), Some(Answers::Yes));
         assert_eq!(least(explain), Some(Answers::Yes));
+    }
+
+    /// `conversation-4`: nor what people of a team write to each other. Reading and sending are a
+    /// person's, which the run that answers a question is not.
+    #[test]
+    fn an_answer_does_not_look_into_messages_between_people() {
+        let list = Request::Talk { known: None };
+        assert_eq!(super::refused_from(&list), Some(Answers::Yes));
+        let room = "team_1".to_owned();
+        assert!(super::person::only(&Request::TalkRead { room }));
+        let (team, text) = ("team_1".to_owned(), "hello".to_owned());
+        let to = None;
+        assert!(super::person::only(&Request::TalkSend { team, to, text }));
     }
 
     /// `adapter-9` G-1: calling itself so makes no program the tool.
