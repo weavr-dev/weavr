@@ -485,7 +485,7 @@ fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
                 let (replies, typed) = {
                     let mut parser = lock(&inner.parser);
                     parser.process(&chunk);
-                    parser.callbacks_mut().drawn.feed(&chunk);
+                    parser.callbacks_mut().drawn.follow(&chunk);
                     // Published under the parser lock (see `snapshot_and_subscribe`). No
                     // subscriber is not an error: the screen above already has the output.
                     let _ = inner.output.send(chunk);

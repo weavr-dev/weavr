@@ -229,7 +229,7 @@
   "error.refused_from_session": "Yetki ve onay bir insandan gelir; bir Weavr terminalinin içinden verilemez (orada bir ajan da çalıştırabilir). Komutu Weavr dışındaki bir terminalde çalıştır.",
   "error.answering_question": "Bu oturum şu an bir soruyu yanıtlıyor; bu sırada kendisi soru soramaz. Bildiğinle yanıtla; başkasına sormayı bu bilgisayarın başındaki kişi yapabilir.",
   "error.answering_only": "Bu oturum şu an bir soruyu yanıtlıyor. Yanıtlayana kadar buradan terminal başlatılamaz, açılamaz ve kapatılamaz; bunu bu bilgisayarın başındaki kişi yapabilir.",
-  "error.shared_to_type": "Bu terminale bir ekip arkadaşın yazabiliyor ya da yazdı. Bu yüzden buradan diğer terminallerine ulaşılamaz ve başka ajanlara soru sorulamaz. Başka bir terminal kullan. (Burası paylaşılmadıysa Weavr bunu ayırt edemedi: paylaşılan terminali bitir.)",
+  "error.shared_to_type": "Bu terminale bir ekip arkadaşın yazabiliyor ya da yazdı, veya Weavr burayı öyle bir terminalden ayırt edemiyor. Bu yüzden buradan diğer terminallerine ulaşılamaz ve başka ajanlara soru sorulamaz. Başka bir terminal kullan: Weavr içinde yeni bir tane ya da dışında sıradan bir terminal.",
   "error.too_many_started": "Terminal içinden başlatılmış çok fazla terminal çalışıyor. İşi biten birini kapat ya da bu bilgisayarın başındaki kişiden başlatmasını iste.",
   "error.cannot_start": "Weavr '{tool}' aracını başlatamıyor. Başlatabildikleri: {tools}.",
   "error.invalid_model": "Bu bir model adı değil. Aracın yazdığı gibi yaz; opencode için sağlayıcı/model biçiminde.",

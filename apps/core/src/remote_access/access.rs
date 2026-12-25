@@ -119,8 +119,8 @@ struct Inner {
     shares: HashMap<String, Share>,
     /// What came of each, also of those that ended a moment ago; by the grant's id.
     seen: BTreeMap<String, Seen>,
-    /// The sessions a teammate typed in. Kept past the end of the sharing and of the account:
-    /// what they started there goes on.
+    /// The sessions a teammate typed in. Kept past the end of the sharing, of the account and of
+    /// the session itself: what they started there may go on.
     typed_by_others: BTreeSet<String>,
     streams: HashMap<u64, Open>,
     next: u64,

@@ -643,7 +643,7 @@ mod live {
             handler.remote.removed();
             refused(&caller(&session), types);
 
-            // With the terminal the reason is gone, for everybody else too.
+            // Who cannot be told is not from a terminal that has ended.
             let id = SessionId::parse(&session).unwrap();
             handler.registry.terminate(&id).unwrap();
             assert_eq!(why(&Request::StopDaemon, &unknown), None);

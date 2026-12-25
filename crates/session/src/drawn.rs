@@ -39,20 +39,33 @@ const WIDE: u8 = 0xc2;
 impl OnlyDrawn {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(bytes.len());
-        for byte in bytes {
-            self.0 = self.0.next(*byte, &mut out);
-        }
+        self.pass(bytes, &mut out);
         out
+    }
+
+    /// Only follows where in the output a string begins and ends.
+    pub fn follow(&mut self, bytes: &[u8]) {
+        struct Nowhere;
+        impl Extend<u8> for Nowhere {
+            fn extend<T: IntoIterator<Item = u8>>(&mut self, _: T) {}
+        }
+        self.pass(bytes, &mut Nowhere);
+    }
+
+    fn pass(&mut self, bytes: &[u8], out: &mut impl Extend<u8>) {
+        for byte in bytes {
+            self.0 = self.0.next(*byte, out);
+        }
     }
 }
 
 impl At {
-    fn next(self, byte: u8, out: &mut Vec<u8>) -> At {
+    fn next(self, byte: u8, out: &mut impl Extend<u8>) -> At {
         match (self, byte) {
             (At::Drawn | At::Escape, ESC) => At::Escape,
             (At::Drawn, WIDE) => At::Wide,
             (At::Drawn, _) => {
-                out.push(byte);
+                out.extend([byte]);
                 At::Drawn
             }
             (At::Escape, b'P' | b'X' | b']' | b'^' | b'_') => At::In(Text {
@@ -62,7 +75,7 @@ impl At {
             (At::Escape, CAN | SUB) => At::Drawn.next(byte, out),
             // Carried out in the middle of the sequence, which goes on.
             (At::Escape, ..=0x1f) => {
-                out.push(byte);
+                out.extend([byte]);
                 At::Escape
             }
             // Nobody draws it, and the sequence goes on.
@@ -189,8 +202,11 @@ mod tests {
                 bytes.extend_from_slice(ALPHABET[at]);
             }
             let once = fed(&[&bytes]);
-            // An escape character that came last is held back once more.
             assert_eq!(fed(&[&once]), once, "{bytes:?}");
+            let (mut fed, mut followed) = (OnlyDrawn::default(), OnlyDrawn::default());
+            fed.feed(&bytes);
+            followed.follow(&bytes);
+            assert_eq!(fed, followed, "{bytes:?}");
         }
     }
 }

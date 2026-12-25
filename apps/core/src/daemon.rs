@@ -936,7 +936,8 @@ impl DaemonHandler {
     }
 
     /// Whether `caller` runs in a terminal that a teammate may type in, or in which one typed:
-    /// what they start there is not to reach further than that terminal (`remote-2` R-17).
+    /// what they start there is not to reach further than that terminal (`remote-2` R-17). After
+    /// its end what came from some terminal and is below none any more still counts.
     fn others_type_in(&self, caller: &Caller) -> Answers {
         let sessions = self.remote.others_type_in();
         if sessions.is_empty() {
@@ -1505,6 +1506,16 @@ mod tests {
             (41, Some(true), Answers::Yes),
         ] {
             let found = super::within(&table, pid, marked, &[10, 20], &[10]);
+            assert_eq!(found, is, "{pid} {marked:?}");
+        }
+        // The terminal has ended. What it left behind is below none any more, and nobody can
+        // say that it is not from there.
+        for (pid, marked, is) in [
+            (21, Some(true), Answers::No),
+            (30, Some(false), Answers::No),
+            (41, Some(true), Answers::Yes),
+        ] {
+            let found = super::within(&table, pid, marked, &[20], &[]);
             assert_eq!(found, is, "{pid} {marked:?}");
         }
     }

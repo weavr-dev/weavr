@@ -314,7 +314,7 @@ mod tests {
         fn print(&self, bytes: &[u8]) {
             let mut parser = self.parser.lock().unwrap();
             parser.process(bytes);
-            self.drawn.lock().unwrap().feed(bytes);
+            self.drawn.lock().unwrap().follow(bytes);
             let _ = self.output.send(Arc::from(bytes));
         }
     }
