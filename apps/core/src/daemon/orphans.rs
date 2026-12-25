@@ -60,8 +60,9 @@ impl DaemonHandler {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use std::path::Path;
     use std::process::{Child, Command};
     use std::sync::Arc;
     use std::time::Instant;
@@ -212,6 +213,37 @@ mod tests {
         assert_eq!(still, 0, "nobody collected them");
     }
 
+    /// A new terminal, and two programs it left behind that this process took in: one as it was
+    /// started there, one that cleared its environment.
+    pub fn leaves_two_behind(handler: &DaemonHandler, dir: &Path) -> (String, Vec<u32>) {
+        platform::adopt_orphans().unwrap();
+        let numbers = dir.join("numbers");
+        let script = format!(
+            "(sleep 60 & echo $!; env -i /bin/sleep 60 & echo $!) > {file}.part; \
+             mv {file}.part {file}; exec sleep 60",
+            file = numbers.display(),
+        );
+        let spec = CommandSpec {
+            program: Some("/bin/sh".into()),
+            args: vec!["-c".into(), script],
+            cwd: dir.to_owned(),
+        };
+        let session = match handler.start_session(None, spec, SIZE) {
+            Response::Session { session } => session.id,
+            other => panic!("{other:?}"),
+        };
+        let left: Vec<u32> = wait_for("both were left behind", || {
+            let said = std::fs::read_to_string(&numbers).ok()?;
+            Some(said.lines().map(|n| n.parse().unwrap()).collect())
+        });
+        wait_for("both were taken in", || {
+            let here = platform::children();
+            let taken = |pid| here.iter().any(|(child, _)| child == pid);
+            left.iter().all(taken).then_some(())
+        });
+        (session, left)
+    }
+
     /// What a session left behind and the run that answers a question both stand below the
     /// service. Only the second one is part of an answer, unless the session answers just then.
     #[tokio::test(flavor = "multi_thread")]
@@ -230,33 +262,9 @@ mod tests {
         );
         let handler = DaemonHandler::new(&paths, registry, Arc::default(), &link, runtime);
 
-        let numbers = dir.path().join("numbers");
-        let script = format!(
-            "(sleep 60 & echo $!; env -i /bin/sleep 60 & echo $!) > {file}.part; \
-             mv {file}.part {file}; exec sleep 60",
-            file = numbers.display(),
-        );
-        let spec = CommandSpec {
-            program: Some("/bin/sh".into()),
-            args: vec!["-c".into(), script],
-            cwd: dir.path().to_owned(),
-        };
-        let session = match handler.start_session(None, spec, SIZE) {
-            Response::Session { session } => session.id,
-            other => panic!("{other:?}"),
-        };
-        let left: Vec<u32> = wait_for("both were left behind", || {
-            let said = std::fs::read_to_string(&numbers).ok()?;
-            Some(said.lines().map(|n| n.parse().unwrap()).collect())
-        });
+        let (session, left) = leaves_two_behind(&handler, dir.path());
         let answers = |pid| handler.answers(&Caller::of(Some(pid)));
         for pid in &left {
-            wait_for("taken in", || {
-                platform::children()
-                    .iter()
-                    .find(|(p, _)| p == pid)
-                    .map(|_| ())
-            });
             assert_eq!(answers(*pid), Answers::No);
         }
         let mut run = Command::new("sleep").arg("60").spawn().unwrap();

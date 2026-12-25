@@ -921,10 +921,9 @@ impl DaemonHandler {
             };
         };
         let sessions = self.session_pids();
-        let in_session = crate::grants::descends_from(&table, pid, &sessions);
-        let left = !in_session && crate::grants::left_a_session(&table, pid);
-        let below = crate::grants::descends_from(&table, pid, &[std::process::id()]);
-        if below && !in_session && !left {
+        let below = |roots: &[u32]| crate::grants::descends_from(&table, pid, roots);
+        let left = crate::grants::left_a_session(&table, pid);
+        if !left && !below(&sessions) && below(&[std::process::id()]) {
             return Answers::Yes;
         }
         let answering = self.conversations.answering();
@@ -932,11 +931,7 @@ impl DaemonHandler {
             return Answers::No;
         }
         let answering = self.pids_of(&answering);
-        let marked = if left {
-            Some(true)
-        } else {
-            caller.in_session()
-        };
+        let marked = marked(&table, pid, caller);
         within(&table, pid, marked, &sessions, &answering)
     }
 
@@ -959,8 +954,12 @@ impl DaemonHandler {
         }
         let process = caller.pid().zip(crate::platform::processes().ok());
         let process = process.as_ref().map(|(pid, table)| (*pid, &table[..]));
+        let marked = match process {
+            Some((pid, table)) => marked(table, pid, caller),
+            None => caller.in_session(),
+        };
         let held = self.pids_of(&sessions);
-        typed_in(process, caller.in_session(), &self.session_pids(), &held)
+        typed_in(process, marked, &self.session_pids(), &held)
     }
 
     /// As [`refused_from`]; what a caller asked itself on this connection it may follow.
@@ -1072,8 +1071,17 @@ enum Answers {
     Yes,
 }
 
+/// [`Caller::in_session`] for the program `pid`; what a session left behind here came from one,
+/// whatever its environment says (ADR-0010).
+fn marked(table: &[weavr_adapter::ProcInfo], pid: u32, caller: &Caller) -> Option<bool> {
+    match crate::grants::left_a_session(table, pid) {
+        true => Some(true),
+        false => caller.in_session(),
+    }
+}
+
 /// Whether the program `pid` runs in one of the terminals `held`, which are among `sessions`;
-/// all of them by their processes. `marked`: [`Caller::in_session`].
+/// all of them by their processes. `marked`: [`marked`].
 fn within(
     table: &[weavr_adapter::ProcInfo],
     pid: u32,
