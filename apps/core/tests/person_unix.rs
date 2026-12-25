@@ -98,6 +98,26 @@ fn a_tool_that_only_the_persons_shell_knows_is_found_and_reaches_terminals() {
     assert_eq!(wait_for(&told).trim(), expected);
 }
 
+/// Nor does such an app have a terminal to pass on: its sessions say themselves what they are.
+#[test]
+fn a_session_of_an_app_started_from_its_icon_knows_its_terminal() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let told = home.0.path().join("told");
+    let line = format!(
+        "(echo \"$TERM $COLORTERM $LANG\"; echo exit=$?) > '{}'",
+        told.display()
+    );
+    let mut start = home.command(&[
+        "session", "start", "--name", "api", "--", "/bin/sh", "-c", &line,
+    ]);
+    for name in ["TERM", "COLORTERM", "LANG"] {
+        start.env_remove(name);
+    }
+    assert!(start.output().unwrap().status.success());
+    let expected = "xterm-256color truecolor C.UTF-8\nexit=0";
+    assert_eq!(wait_for(&told).trim(), expected);
+}
+
 /// A plain question to an agent here gets its answer: the check on who asks (`adapter-3` K-8)
 /// knows an ordinary caller on this system too.
 #[test]

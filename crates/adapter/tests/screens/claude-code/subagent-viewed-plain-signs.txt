@@ -1,0 +1,17 @@
+› From main
+
+> Run exactly one Bash command: sleep 100; echo done. Then answer done.
+
+● Running 1 shell command · 39s…
+  ⎿  $ sleep 100; echo done (39s)
+
+✽ Ruminating… (41s · ↓ 34.1k tokens)
+
+───────────────────────────────────────────────────────────────────────────── Check the first part ─
+> Message @general-purpose…
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to stop · ↓ to manage
+
+  ( ) main
+  ●   general-purpose  Check the first part                                   41s · ↓ 34.1k tokens
+  ( ) general-purpose  Check the second part                                  41s · ↓ 34.1k tokens

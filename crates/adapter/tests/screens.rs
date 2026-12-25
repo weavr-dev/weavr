@@ -93,6 +93,7 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
         ("claude-code", "finished"),
         ("claude-code", "subagent-works"),
         ("claude-code", "agent-in-a-shell"),
+        ("claude-code", "subagents-plain-signs"),
         ("opencode", "finished"),
         ("antigravity", "plan-written"),
         ("qwen", "finished"),
@@ -113,6 +114,13 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
         started("subagent-works").children,
         [named(Kind::Subagent, Some("Run sleep 8 and mkdir demo2"))]
     );
+    // Where the terminal does not say what it can draw, it takes other signs.
+    assert_eq!(
+        started("subagents-plain-signs").children,
+        ["Check the first part", "Check the second part"].map(|n| named(Kind::Subagent, Some(n)))
+    );
+    let viewed = screen("claude-code", "subagent-viewed-plain-signs");
+    assert_eq!(claude.background(&viewed), None, "it is another agent's");
     assert_eq!(
         started("agent-in-a-shell").children,
         [named(Kind::Shell, None)],
