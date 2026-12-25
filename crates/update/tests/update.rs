@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -108,13 +108,20 @@ fn offer(files: &Files, base: &str, commit: &str, date: &str, archive: Vec<u8>, 
     files.insert(format!("/files/{commit}"), archive);
 }
 
+/// One test at a time. On Linux and macOS an update locks the folder it has open, and a program that
+/// another test of this process starts at that moment has that folder open too, for an instant: the
+/// next update here would find it still locked. The tests start programs all the time.
+static ALONE: Mutex<()> = Mutex::new(());
+
 struct Home {
     dir: tempfile::TempDir,
     place: Place,
     store: Store,
+    _alone: MutexGuard<'static, ()>,
 }
 
 fn home(build: &str) -> Home {
+    let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("programs");
     std::fs::create_dir(&folder).unwrap();
@@ -129,6 +136,7 @@ fn home(build: &str) -> Home {
         },
         store: Store::new(&dir.path().join("state")),
         dir,
+        _alone: alone,
     }
 }
 
