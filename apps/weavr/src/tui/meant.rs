@@ -143,6 +143,7 @@ fn does_harm(action: &Action) -> bool {
             | UpdateAsk::Restart,
         )
         | Action::CopyPairCode
+        | Action::CopyLiveCode
         | Action::AskForgetBrowser { .. }
         | Action::TakeBackClosed
         | Action::ToggleAskClosing

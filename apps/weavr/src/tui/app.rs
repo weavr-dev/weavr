@@ -225,6 +225,8 @@ pub enum Effect {
     PairBrowser,
     /// Put the code on show on the clipboard; it is not repeated here.
     CopyPairCode,
+    /// The same for the code of a terminal that is shared live.
+    CopyLiveCode,
     ForgetBrowser {
         id: String,
     },
@@ -365,6 +367,8 @@ pub struct App {
     pub shares: Shares,
     /// The person's own browsers (`remote-1`).
     pub browsers: Browsers,
+    /// The code of a terminal just shared live, until its window is closed.
+    pub live_code: Option<super::live::LiveCode>,
     /// The choices of the share window.
     pub share: Option<ShareForm>,
     /// What teammates share with this person, by owner and name.
@@ -514,6 +518,7 @@ impl App {
             looked: None,
             shares: Shares::default(),
             browsers: Browsers::default(),
+            live_code: None,
             share: None,
             team_shares: Vec::new(),
             elsewhere: Vec::new(),

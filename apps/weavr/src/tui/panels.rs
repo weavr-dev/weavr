@@ -86,6 +86,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::TurnBrowsersOff
             | Action::PairBrowser
             | Action::CopyPairCode
+            | Action::CopyLiveCode
     )
 }
 
@@ -181,7 +182,8 @@ impl App {
                 true => form.first(),
                 false => kept.unwrap_or(selected.min(form.rows.len() - 1)),
             };
-            let scroll = old.scroll;
+            // Another text begins at its first line.
+            let scroll = if old.said == form.said { old.scroll } else { 0 };
             self.overlay = Some(Overlay::Form(Form {
                 selected,
                 scroll,
@@ -292,6 +294,15 @@ impl App {
                 self.browsers_items(),
             ),
             Page::PairBrowser => ("tui.browsers.pair", self.pair_lines(), self.pair_items()),
+            Page::LiveCode => {
+                return Panel {
+                    page: Some(page),
+                    title: self.code_title(),
+                    lines: self.code_lines(),
+                    items: self.code_items(),
+                    ..Panel::default()
+                };
+            }
             Page::Integrations => {
                 let copy = self.item(
                     "tui.integrations.copy",
