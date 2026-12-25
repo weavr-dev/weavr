@@ -151,7 +151,19 @@ jobs:
 
       - name: Tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: cargo test --workspace --locked --no-fail-fast -- --test-threads ${{ matrix.threads }} 2>&1 | tee tests.log
+        # A test that hangs is ended here, and the steps below still run.
+        timeout-minutes: 25
+        run: |
+          # Into a file and not through a pipe: a service that a failed test left behind keeps a
+          # pipe open, and this step would wait for it.
+          : > tests.log
+          tail -f tests.log &
+          shown=$!
+          result=0
+          cargo test --workspace --locked --no-fail-fast -- --test-threads ${{ matrix.threads }} >> tests.log 2>&1 || result=$?
+          sleep 2
+          kill "$shown"
+          exit "$result"
 
       # Tests of two accounts need the relay, a closed service: here they look at nothing and
       # pass. A maintainer has to know which ones, and runs them by hand.
@@ -164,6 +176,7 @@ jobs:
           {
             echo "### ${{ matrix.name }}"
             echo "$(count passed) passed, $(count failed) failed, $(count ignored) ignored."
+            sed -nE 's/^test (.*) \.\.\. FAILED$/- failed: `\1`/p' tests.log
             if [ "$skipped" -gt 0 ]; then
               echo
               echo "**$skipped of those that passed looked at nothing**, because they need the relay. A maintainer runs them by hand:"
