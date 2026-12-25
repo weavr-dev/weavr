@@ -1502,3 +1502,88 @@ async fn the_interface_lets_every_workspace_go_on() {
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
 }
+
+/// A tool that a person runs in a terminal of their own, outside Weavr.
+struct Outside {
+    process: std::process::Child,
+    place: PathBuf,
+    record: PathBuf,
+}
+
+const OUTSIDE: &str = "11111111-2222-4333-8444-555555555555";
+
+impl Outside {
+    fn new(place: &Place) -> Outside {
+        use std::os::windows::process::CommandExt;
+        /// Without a terminal the stand-in only waits.
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        let mut command = std::process::Command::new(&place.tool);
+        command.current_dir(&place.work);
+        command.creation_flags(DETACHED_PROCESS);
+        let place = place.home.path().join("claude");
+        let folders = std::fs::read_dir(place.join("projects")).unwrap().flatten();
+        let folder = folders.map(|f| f.path()).next().unwrap();
+        let outside = Outside {
+            process: command.spawn().unwrap(),
+            record: folder.join(format!("{OUTSIDE}.jsonl")),
+            place,
+        };
+        outside.has_it_since(now_ms());
+        outside
+    }
+
+    /// Says so where the real one does.
+    fn has_it_since(&self, since: i64) {
+        let pid = self.process.id();
+        let said = json!({"pid": pid, "sessionId": OUTSIDE, "startedAt": 1, "sessionSince": since});
+        let file = self.place.join("sessions").join(format!("{pid}.json"));
+        std::fs::write(file, said.to_string()).unwrap();
+    }
+
+    fn talks(&self) {
+        std::fs::write(&self.record, "{}\n").unwrap();
+    }
+}
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn now_ms() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    i64::try_from(now.unwrap().as_millis()).unwrap()
+}
+
+/// `adapter-13`, L-5: somebody who also works with the tool in an editor is not asked which
+/// conversation this terminal had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_outside_weavr_does_not_keep_an_agent_from_going_on() {
+    let place = Place::new();
+    let agent = place.start("api", &[]).await;
+    place.talk(&agent.id).await;
+    let outside = Outside::new(&place);
+    outside.talks();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut view = place.attach(&agent.id).await;
+    says(&mut view, "one more").await;
+    sees(&mut view, "LIVE ANSWER: one more").await;
+    place.shows_all(&[&agent.id]).await;
+    place.restart();
+    outside.talks();
+
+    // It took that conversation up only now: it may be the one of this terminal after all.
+    let since = now_ms();
+    outside.has_it_since(since);
+    let (_, sessions, went_on) = place.go_on(&[]).await;
+    assert_eq!(went_on, Vec::new());
+    assert_eq!(sessions[0].continues, Some(Continues::Choose));
+
+    outside.has_it_since(since - 60_000);
+    let (_, _, went_on) = place.go_on(&[]).await;
+    assert_eq!(went_on.len(), 1, "{went_on:?}");
+    let next = went_on[0].new.clone().unwrap();
+    sees(&mut place.attach(&next).await, "Resumed").await;
+}

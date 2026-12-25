@@ -125,6 +125,10 @@ pub trait Conversations: Sync {
     /// What the process `pid` says of itself, in a terminal that started at `started_at_ms`.
     fn open_since(&self, home: &Path, pid: u32, started_at_ms: i64) -> Option<claude::ClaudeOpen>;
 
+    /// The one that the process `pid` has open now, and since when it has had it: in milliseconds
+    /// since 1970.
+    fn open_from(&self, home: &Path, pid: u32) -> Option<(String, i64)>;
+
     /// The newest one of `folder`.
     fn newest(&self, home: &Path, folder: &Path) -> Option<String>;
 
