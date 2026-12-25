@@ -75,6 +75,8 @@ impl DaemonHandler {
                     this.conversations.end_ungranted();
                 })
                 .await;
+                let this = Arc::clone(&h);
+                tokio::task::spawn_blocking(move || this.take_back_unused());
                 let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
                 if linked && h.sharing() {
                     let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;

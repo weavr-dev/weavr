@@ -82,6 +82,18 @@ fn wider_than(one: &Held, other: &Held) -> bool {
             .any(|(one, other)| *one && !other)
 }
 
+/// Whether they open a live terminal (`remote-2`).
+fn live(capabilities: &[Capability]) -> bool {
+    capabilities.iter().any(|c| c.is_live())
+}
+
+/// Whether `old` does not stay beside `new`. A live terminal and a question are two kinds, and
+/// neither touches the other (`remote-2` R-13).
+fn replaces(new: &Held, old: &Held) -> bool {
+    let one_kind = live(&old.capabilities) == live(&new.capabilities);
+    one_kind && same_target(old, new) && wider_than(old, new)
+}
+
 /// Which of the two gates of a question are open.
 fn opens(grant: &Held) -> [bool; 2] {
     let plan = weavr_policy::gate_plan(Capability::Ask, grant.approval_mode);
@@ -195,7 +207,7 @@ pub struct NewGrant {
 impl NewGrant {
     /// Whether it opens a live terminal (`remote-2`).
     pub fn is_live(&self) -> bool {
-        self.capabilities.iter().any(|c| c.is_live())
+        live(&self.capabilities)
     }
 
     /// The request. What a relay from before `policy-2` can grant is asked in its words; for
@@ -294,7 +306,7 @@ pub fn make(
     let now = now();
     let earlier: Vec<String> = local_copy(paths)
         .into_iter()
-        .filter(|old| old.holds(&now) && same_target(old, held) && wider_than(old, held))
+        .filter(|old| old.holds(&now) && replaces(held, old))
         .map(|old| old.id)
         .collect();
     for id in earlier {
@@ -587,6 +599,28 @@ mod tests {
         for told in for_surfaces(shares) {
             assert_eq!(json!(told)["approval_mode"], "manual");
         }
+    }
+
+    /// To ask in a terminal and to watch it are two things: an hour of the one does not take back
+    /// a week of the other (`remote-2` R-13).
+    #[test]
+    fn ac_13_a_live_terminal_and_a_question_never_replace_each_other() {
+        let make = |bundle: &str, length| {
+            let mut asked = new_grant(Scope::Session("ses_1".into()), length);
+            asked.capabilities = weavr_policy::bundle(bundle).unwrap();
+            asked.held(&json!({"id": "grt_1"}))
+        };
+        let (hour, minute) = (Length::Secs(3600), Length::Secs(60));
+        for (live, other) in [("view", "ask"), ("control", "ask"), ("view", "task")] {
+            for (one, two) in [(live, other), (other, live)] {
+                assert!(
+                    !replaces(&make(one, minute), &make(two, hour)),
+                    "{one} {two}"
+                );
+            }
+        }
+        assert!(replaces(&make("view", hour), &make("control", hour)));
+        assert!(replaces(&make("ask", minute), &make("ask", hour)));
     }
 
     #[test]

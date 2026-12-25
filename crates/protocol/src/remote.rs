@@ -13,8 +13,8 @@ use serde_json::Value;
 pub const SUBPROTOCOL: &str = "weavr-remote.1";
 /// What a device lists in `hello` when it can be called to a stream.
 pub const FEATURE: &str = "remote.1";
-/// The same for a call that names a grant (`remote-2`). No released program lists it yet: a
-/// teammate's browser stays out until that design was reviewed (WR-SEC-13).
+/// The same for a call that names a grant (`remote-2`). No released program lists it yet, only a
+/// build to try it: a teammate's browser stays out until that design was reviewed (WR-SEC-13).
 pub const SHARE_FEATURE: &str = "remote.share.1";
 /// Largest WebSocket message: a record, its 16-byte seal and the frame's kind.
 pub const MAX_FRAME: usize = MAX_RECORD + 16 + 1;
@@ -69,6 +69,9 @@ pub enum RefuseReason {
     RemoteOff,
     NoSign,
     LimitExceeded,
+    /// Nothing is shared by the grant that the call names (`remote-2`). Only said to such a call,
+    /// which no relay from before this word makes.
+    EndedByOwner,
 }
 
 /// Why a stream's WebSocket was closed. The relay can make these up, so they choose the text a

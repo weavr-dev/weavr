@@ -83,6 +83,8 @@ enum About {
     /// One sharing, and nothing beside it.
     Share {
         grant_id: String,
+        /// The terminal it is about.
+        session: String,
         /// Since when a window shows the sign ([`SignWindows::since`]).
         sign: u64,
     },
@@ -226,6 +228,7 @@ impl Inner {
         let About::Share {
             grant_id,
             sign: then,
+            ..
         } = &open.about
         else {
             return Err(ByeReason::Internal);
@@ -515,6 +518,26 @@ impl RemoteAccess {
         ended
     }
 
+    /// Ends every sharing whose code no longer works before a browser used it, and gives the ids
+    /// of their grants. Not while a stream of it is open: that may be the last attempt.
+    pub fn end_unused(&self) -> Vec<String> {
+        let now = Instant::now();
+        let mut inner = self.inner();
+        let Inner {
+            shares, streams, ..
+        } = &mut *inner;
+        let open = |id: &str| streams.values().any(|s| s.lives() && s.about.is_of(id));
+        let mut unused = Vec::new();
+        shares.retain(|id, share| {
+            let over = !open(id) && share.unused(now);
+            if over {
+                unused.push(id.clone());
+            }
+            !over
+        });
+        unused
+    }
+
     /// `account.json` was written or deleted. Unless this is still the same computer of the
     /// same account, remote access is off and every pairing is gone. Gives the account that
     /// left: its key is of no use any more.
@@ -575,9 +598,10 @@ impl RemoteAccess {
             None => return Err(RefuseReason::RemoteOff),
             Some(grant_id) => {
                 let share = standing(&mut inner.shares, grant_id);
-                let share = share.ok_or(RefuseReason::RemoteOff)?;
+                let share = share.ok_or(RefuseReason::EndedByOwner)?;
                 let about = About::Share {
                     grant_id: grant_id.clone(),
+                    session: share.session().to_owned(),
                     sign: self.windows.since().ok_or(RefuseReason::NoSign)?,
                 };
                 let (limits, streams) = (Limits::default(), inner.streams.values());
@@ -682,9 +706,16 @@ impl Ticket {
         self.gate.clone()
     }
 
-    /// Whether it is a teammate's, for one terminal.
+    /// The one terminal a teammate's stream is about; `None` for the owner's own browser.
+    pub fn shared(&self) -> Option<&str> {
+        match &self.about {
+            About::Own => None,
+            About::Share { session, .. } => Some(session),
+        }
+    }
+
     pub fn is_shared(&self) -> bool {
-        self.about != About::Own
+        self.shared().is_some()
     }
 
     fn sharing<'a>(&self, inner: &'a mut Inner) -> Result<&'a mut Share, ByeReason> {
@@ -704,7 +735,7 @@ impl Ticket {
     /// Cuts a teammate's stream when no window shows the sign any more or the time is up. Each
     /// decision looks at both as well; this is for a stream on which nothing happens.
     pub fn over(&self) -> Option<impl Future<Output = ()> + Send + use<>> {
-        let About::Share { grant_id, sign } = &self.about else {
+        let About::Share { grant_id, sign, .. } = &self.about else {
             return None;
         };
         let (gate, sign) = (self.gate(), *sign);
@@ -971,7 +1002,7 @@ pub(crate) mod tests {
         h.paired([1; 32]);
         for grant_id in [GRANT, "", "grt_", "grt_1\nx", "own_device", " "] {
             let refused = h.access.admit(&call_for(grant_id)).err();
-            assert_eq!(refused, Some(RefuseReason::RemoteOff), "{grant_id:?}");
+            assert_eq!(refused, Some(RefuseReason::EndedByOwner), "{grant_id:?}");
         }
         assert!(h.access.admit(&call()).is_ok());
     }

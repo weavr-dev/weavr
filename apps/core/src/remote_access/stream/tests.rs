@@ -111,6 +111,8 @@ struct Page {
     closed: Arc<Mutex<Option<Option<CloseCode>>>>,
     stuck: Arc<AtomicBool>,
     reader: ControlReader,
+    /// Everything that was read, as text.
+    heard: String,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -142,6 +144,7 @@ fn join_for(home: &Home, local: &Arc<Service>, noise: Browser, call: &RemoteOpen
         closed,
         stuck,
         reader: ControlReader::new(MAX_CONTROL_DOWN),
+        heard: String::new(),
         task: tokio::spawn(run(pipe, key(), ticket, Arc::clone(local) as _)),
     }
 }
@@ -198,7 +201,9 @@ impl Page {
     async fn next(&mut self) -> Value {
         loop {
             let frame = self.frame().await.expect("the stream is open");
-            let record = Record::decode(&self.noise.read(&frame).unwrap()).unwrap();
+            let raw = self.noise.read(&frame).unwrap();
+            self.heard += &String::from_utf8_lossy(&raw);
+            let record = Record::decode(&raw).unwrap();
             if let Some(json) = self.reader.push(&record).unwrap() {
                 return serde_json::from_slice(&json).unwrap();
             }
@@ -267,6 +272,7 @@ impl Page {
             let Ok(record) = self.noise.read(&frame) else {
                 continue;
             };
+            self.heard += &String::from_utf8_lossy(&record);
             if let Ok(Some(json)) = self.reader.push(&Record::decode(&record).unwrap()) {
                 last.push(serde_json::from_slice(&json).unwrap());
             }

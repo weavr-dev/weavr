@@ -189,6 +189,9 @@ async fn a_called_computer_joins_and_answers_the_paired_browser() {
     let (hello, mut link) = relay.link().await;
     let features = hello["body"]["features"].as_array().unwrap();
     assert!(features.contains(&json!("remote.1")), "{hello}");
+    // `remote-2` AC-12: what is released is called to no terminal that somebody shares.
+    let shares = features.contains(&json!("remote.share.1"));
+    assert_eq!(shares, cfg!(feature = "share-terminal"), "{hello}");
     assert_eq!(connections(&home).len(), 1, "the link and nothing else");
 
     // Another account cannot call, and what is no stream's id is not made part of an address.
@@ -510,7 +513,7 @@ async fn ac_12_a_call_for_a_sharing_is_refused_while_own_access_is_on() {
         say(&mut link, "remote_open", RELAY_ACCOUNT, body).await;
         let refusal = text_of(&mut link).await;
         assert_eq!(refusal["type"], "remote_refuse");
-        let expected = json!({"stream_id": STREAM, "reason": "remote_off"});
+        let expected = json!({"stream_id": STREAM, "reason": "ended_by_owner"});
         assert_eq!(refusal["body"], expected);
     }
     assert!(relay.joined.try_recv().is_err(), "it joined nothing");

@@ -23,6 +23,7 @@ use super::RemoteLimits;
 use super::access::{PairError, Ticket};
 use super::noise::{Accepted, Channel, DeviceKey, NoiseError, Responder, Step};
 use super::ops::{self, Local, Op};
+use super::state;
 use super::timers::{Due, Timers};
 use super::typist::Typist;
 use super::view::{Gauge, NoHistory, Shown, show};
@@ -375,9 +376,7 @@ async fn talk<F: Frames>(
         Arc::clone(local),
         events.clone(),
     ));
-    if !ticket.is_shared() {
-        tasks.spawn(watch_state(Arc::clone(local), events));
-    }
+    tasks.spawn(watch_state(Arc::clone(local), events));
     let mut timers = Timers::new(talk.wire.limits, Instant::now());
     let mut look = tokio::time::interval(LOOK);
     loop {
@@ -450,6 +449,22 @@ async fn watch_state(local: Arc<dyn Local>, events: mpsc::Sender<Event>) {
     }
 }
 
+/// What a browser must be allowed to do for a message to be carried out: the table "What the
+/// computer accepts" of `remote-2`, whose other row, input, is no message. `None`: it only keeps
+/// the stream going.
+fn needs(message: &FromBrowser) -> Option<Operation> {
+    match message {
+        FromBrowser::Hello { .. } | FromBrowser::Pong | FromBrowser::Bye => None,
+        FromBrowser::Ack { .. } | FromBrowser::Attach { .. } | FromBrowser::Detach { .. } => {
+            Some(Operation::Watch)
+        }
+        FromBrowser::Resize { .. } | FromBrowser::Release { .. } => Some(Operation::Type),
+        FromBrowser::Start { .. } | FromBrowser::Rename { .. } | FromBrowser::Terminate { .. } => {
+            Some(Operation::Other)
+        }
+    }
+}
+
 fn owner(owner: Owner, view: u64) -> SizeOwner {
     match owner {
         Owner::Computer => SizeOwner::Computer,
@@ -469,10 +484,6 @@ impl<F: Frames> Talk<'_, F> {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             })
             .await?;
-        if self.ticket.is_shared() {
-            // Not even that there are other terminals (`remote-2` AC-1).
-            return self.state(StateBody::default()).await;
-        }
         let local = Arc::clone(self.local);
         let state = tokio::task::spawn_blocking(move || local.state()).await;
         self.state(state.map_err(|_| End::Bye(ByeReason::Internal))?)
@@ -484,7 +495,13 @@ impl<F: Frames> Talk<'_, F> {
         self.ticket.gate().may(operation, None).map_err(End::Bye)
     }
 
-    async fn state(&mut self, state: StateBody) -> Result<(), End> {
+    /// `all`: what the owner sees. A teammate does not even hear that there is more than the one
+    /// terminal (`remote-2` AC-7).
+    async fn state(&mut self, all: StateBody) -> Result<(), End> {
+        let state = match self.ticket.shared() {
+            Some(session) => state::alone(all, session),
+            None => all,
+        };
         if self.state.as_ref() == Some(&state) {
             return Ok(());
         }
@@ -598,21 +615,21 @@ impl<F: Frames> Talk<'_, F> {
     }
 
     async fn message(&mut self, message: FromBrowser) -> Result<(), End> {
+        if let Some(operation) = needs(&message) {
+            self.may(operation)?;
+        }
         match message {
             FromBrowser::Bye => Err(End::Left),
             FromBrowser::Pong => Ok(()),
             FromBrowser::Ack { view, bytes } => {
-                self.may(Operation::Watch)?;
                 let shown = self.views.get(&view);
                 shown.map_or(Ok(()), |v| v.gauge.ack(bytes).map_err(|_| INVALID))
             }
             FromBrowser::Detach { view } => {
-                self.may(Operation::Watch)?;
                 self.views.remove(&view);
                 Ok(())
             }
             FromBrowser::Resize { view, cols, rows } => {
-                self.may(Operation::Type)?;
                 let Some(shown) = self.views.get(&view) else {
                     return Ok(());
                 };
@@ -624,7 +641,6 @@ impl<F: Frames> Talk<'_, F> {
                 self.tell_size(view, now).await
             }
             FromBrowser::Release { view } => {
-                self.may(Operation::Type)?;
                 let Some(shown) = self.views.get(&view) else {
                     return Ok(());
                 };
@@ -641,7 +657,6 @@ impl<F: Frames> Talk<'_, F> {
                 view,
                 session_id,
             } => {
-                self.may(Operation::Watch)?;
                 if !self.ids.insert(id) || !self.numbers.insert(view) {
                     // Without the view's number: it may belong to one that is shown.
                     return self
@@ -685,7 +700,6 @@ impl<F: Frames> Talk<'_, F> {
     }
 
     async fn request(&mut self, id: u32, op: Result<Op, RemoteError>) -> Result<(), End> {
-        self.may(Operation::Other)?;
         let op = if self.ids.insert(id) {
             op
         } else {

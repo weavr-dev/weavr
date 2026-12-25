@@ -473,3 +473,24 @@ fn a_computer_names_sharing_apart_from_its_owners_own_access() {
     assert_eq!(hello["features"], json!([FEATURE, SHARE_FEATURE]));
     assert_ne!(FEATURE, SHARE_FEATURE);
 }
+
+/// `remote-2`: a call for a sharing that is over is refused with the word that ends a stream of
+/// one, so the relay closes with the code of that name.
+#[test]
+fn a_sharing_that_is_over_has_a_word_of_its_own() {
+    let examples = contract("remote-2/messages");
+    let bodies = list(&examples["envelope_bodies"]);
+    let refusals = bodies.iter().filter(|e| e["type"] == "remote_refuse");
+    let reasons: Vec<_> = refusals
+        .map(|e| {
+            let body: RemoteRefuseBody = serde_json::from_value(e["body"].clone()).unwrap();
+            assert_eq!(json!(body), e["body"]);
+            body.reason
+        })
+        .collect();
+    assert_eq!(reasons, [RefuseReason::NoSign, RefuseReason::EndedByOwner]);
+    let bye = json!({"type": "bye", "reason": RefuseReason::EndedByOwner});
+    let bye: ToBrowser = serde_json::from_value(bye).unwrap();
+    let reason = ByeReason::EndedByOwner;
+    assert_eq!(bye, ToBrowser::Bye { reason });
+}
