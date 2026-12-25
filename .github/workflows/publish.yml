@@ -513,8 +513,28 @@ jobs:
           cat SHA256SUMS
           # A version with a suffix (v0.2.0-rc.1) is a pre-release and never becomes "latest".
           case "$tag" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          cat > ../notes.md <<EOF
+          Weavr ${tag#v}, built from $(echo "$GITHUB_SHA" | cut -c1-7). weavr.dev installs the newest build; with \`WEAVR_VERSION=${tag#v}\` in the environment it installs this one.
+
+          - Windows: \`powershell -c "irm https://weavr.dev/install.ps1 | iex"\`
+          - Linux: \`curl -fsSL https://weavr.dev/install.sh | sh\`
+
+          The installers check the SHA-256 by themselves. For a download by hand it is in \`SHA256SUMS\`.
+
+          **Code signing policy.** The programs for Windows are not signed yet, so Windows may ask before it starts one. What is planned, and who approves a release: [README](https://github.com/$GH_REPO#code-signing-policy).
+          EOF
+          # Changes since the numbered release before this one. By itself GitHub would count from
+          # `edge`, which moves with every change and leaves almost nothing to tell.
+          before=$(gh release list --exclude-drafts --limit 100 --json tagName \
+            --jq '[.[].tagName | select(test("^v[0-9]"))][0] // empty')
+          if [ -n "$before" ]; then
+            set -- --generate-notes --notes-start-tag "$before"
+          else
+            set --
+            printf '\nThis is the first release with a number of its own.\n' >> ../notes.md
+          fi
           gh release create "$tag" files/* SHA256SUMS manifest.json \
-            --verify-tag --title "weavr ${tag#v}" --generate-notes $pre
+            --verify-tag --title "weavr ${tag#v}" --notes-file ../notes.md "$@" $pre
 
       - name: The rolling pre-release
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
