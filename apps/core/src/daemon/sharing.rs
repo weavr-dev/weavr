@@ -97,8 +97,12 @@ impl DaemonHandler {
 
     /// A person takes this grant back, or `capability` of it. What is shared live ends before
     /// the relay is asked, and as a whole: with the other choice it is another sharing (R-10).
+    /// Only a capability that it never held leaves it as it is (R-13).
     pub(super) fn revoke_grant(&self, grant_id: &str, capability: Option<&str>) -> Response {
-        let ended = self.remote.keep_shares(|held| held.id != grant_id);
+        let named = capability.and_then(Capability::parse);
+        let ended = self.remote.keep_shares(|held| {
+            held.id != grant_id || named.is_some_and(|c| !held.capabilities.contains(&c))
+        });
         let capability = capability.filter(|_| ended.is_empty());
         grants::revoke(&self.paths, &self.runtime, grant_id, capability)
     }

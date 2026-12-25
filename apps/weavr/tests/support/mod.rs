@@ -1,6 +1,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg(windows)]
 
+pub mod played;
 pub mod terminal;
 
 use std::os::windows::process::CommandExt;
