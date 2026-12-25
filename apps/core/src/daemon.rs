@@ -182,8 +182,8 @@ struct DaemonHandler {
     askers: asking::Askers,
     /// Which sessions were started from inside one.
     starts: starting::Starts,
-    /// Held while a workspace goes on, so that nothing is started twice.
-    going: Mutex<()>,
+    /// Held while a workspace goes on, so that nothing is started twice: see `Self::going`.
+    going: Mutex<std::collections::HashSet<SessionId>>,
     /// What the relay was last told about the shared sessions.
     told: Mutex<Option<SessionsBody>>,
     sizes: Arc<SizeHub>,
@@ -1051,6 +1051,7 @@ impl Handler for DaemonHandler {
                 empty: true,
                 ended,
                 go_on,
+                unseen,
             } => {
                 let open = |go_on| Request::OpenWorkspace {
                     path: path.clone(),
@@ -1059,6 +1060,7 @@ impl Handler for DaemonHandler {
                     empty: true,
                     ended,
                     go_on,
+                    unseen,
                 };
                 // Too much was started from inside sessions already: it still opens.
                 let full = refusal("too_many_started");
@@ -1210,7 +1212,11 @@ impl Handler for DaemonHandler {
                 going_on,
                 cols,
                 rows,
-            } => self.start_again(&session, going_on, TermSize { cols, rows }),
+            } => {
+                // Another surface may let the same one go on in this moment.
+                let _alone = self.going();
+                self.start_again(&session, going_on, TermSize { cols, rows })
+            }
             Request::Terminate { target } => match self.target(&target) {
                 Ok(info) => session_reply(self.registry.terminate(&info.id), "terminate_failed"),
                 Err(reply) => reply,
@@ -1230,10 +1236,21 @@ impl Handler for DaemonHandler {
                 path,
                 cols,
                 rows,
+                go_on,
+                unseen: true,
+                ..
+            } => self.go_on_unseen(&path, go_on, TermSize { cols, rows }),
+            Request::OpenWorkspace {
+                path,
+                cols,
+                rows,
                 empty,
                 ended,
                 go_on,
+                unseen: false,
             } => {
+                // While something goes on, the panes still name what it was before.
+                let _alone = self.going();
                 let size = TermSize { cols, rows };
                 let shell = (!empty).then_some(size);
                 match self.registry.open_workspace(&path, shell, ended) {

@@ -73,6 +73,17 @@ impl Store {
         Ok(Some((row_to_info(row)??, row.get(10)?)))
     }
 
+    /// Whether a session is of the last instance before `now` that started any.
+    pub(crate) fn ran_last(&self, id: &SessionId, now: &str) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND daemon_instance =
+                 (SELECT daemon_instance FROM sessions WHERE daemon_instance <> ?2
+                  ORDER BY rowid DESC LIMIT 1))",
+            [id.as_str(), now],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Whoever `old` started was started by `new` from now on.
     pub(crate) fn set_starter(&self, old: &SessionId, new: &SessionId) -> Result<(), StoreError> {
         self.conn().execute(

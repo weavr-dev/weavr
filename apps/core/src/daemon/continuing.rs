@@ -1,7 +1,9 @@
 //! Starting again what ended, with the conversation of an AI tool or a new one. What is known
 //! about a tool's conversations and its options is the adapter's (`weavr_adapter::continues`).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{MutexGuard, PoisonError};
 
 use weavr_adapter::{Known, Templates, afresh, continuing, named_conversation, naming};
 use weavr_session::{
@@ -205,8 +207,43 @@ impl DaemonHandler {
         (shell && self.registry.open_tool(id).is_none()).then_some(false)
     }
 
+    /// One at a time looks at a workspace and lets it go on, so two that ask at once start
+    /// nothing twice (G-7). Holds what could not go on where nobody looks.
+    pub(super) fn going(&self) -> MutexGuard<'_, HashSet<SessionId>> {
+        self.going.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lets a stored workspace go on that nobody looks at. Only what ran last does, each is tried
+    /// once, and nothing else about the workspace changes (`adapter-13`, G-11 to G-13).
+    pub(super) fn go_on_unseen(
+        &self,
+        path: &Path,
+        away: Option<Vec<String>>,
+        size: TermSize,
+    ) -> Response {
+        let mut tried = self.going();
+        let Ok(Some(mut layout)) = self.registry.layout_of(path) else {
+            return Response::NotFound;
+        };
+        let went_on = away.map_or_else(Vec::new, |mut away| {
+            let others = layout.sessions().into_iter();
+            let stay = others.filter(|id| tried.contains(id) || !self.registry.ran_last(id));
+            away.extend(stay.map(|id| id.to_string()));
+            self.go_on_in(path, &mut layout, &away, size)
+        });
+        let refused = went_on.iter().filter(|w| w.refused.is_some());
+        tried.extend(refused.filter_map(|w| SessionId::parse(&w.old).ok()));
+        Response::Workspace {
+            path: path.to_owned(),
+            revision: weavr_session::revision(&layout),
+            sessions: self.sessions_in(&layout, true),
+            layout: Box::new(layout),
+            went_on,
+        }
+    }
+
     /// Starts what stopped with the service again in the panes of `layout`, except `away`, and
-    /// stores the layout. Two that ask at once start nothing twice (G-7).
+    /// stores the layout. Whoever calls it holds [`Self::going`].
     pub(super) fn go_on_in(
         &self,
         path: &Path,
@@ -214,11 +251,6 @@ impl DaemonHandler {
         away: &[String],
         size: TermSize,
     ) -> Vec<WentOn> {
-        let _alone = self.going.lock();
-        // Whoever was here before may have changed it.
-        if let Ok(Some(now)) = self.registry.layout_of(path) {
-            *layout = now;
-        }
         let mut done = Vec::new();
         for id in layout.sessions() {
             if away.iter().any(|a| a == id.as_str()) {

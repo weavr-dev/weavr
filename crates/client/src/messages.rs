@@ -35,7 +35,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 8: `go_on` in [`Request::OpenWorkspace`]; [`Request::GoingOn`]; the starter and the home of a
 /// session in a [`SessionView`]; `app_available` in an [`UpdateView`].
-pub const CONTRACT: u32 = 8;
+///
+/// 9: `unseen` in [`Request::OpenWorkspace`].
+pub const CONTRACT: u32 = 9;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +138,12 @@ pub enum Request {
         /// first, in its pane, except the sessions named here. `None`: nothing starts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         go_on: Option<Vec<String>>,
+        /// With `go_on`, for a stored workspace that nobody looks at: only what ran when the
+        /// service stopped last goes on, each one is tried once, and nothing else about the
+        /// workspace changes, neither its tabs nor when it was used last. One that is not
+        /// stored is [`Response::NotFound`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unseen: bool,
     },
     /// In which of these running sessions something goes on that closing them would end; of all
     /// when none is named. [`Response::GoingOn`]. What cannot be told goes on.
