@@ -1,10 +1,15 @@
 # What runs on every pull request, so that anybody's change can be judged before it is merged: on
-# each system Weavr is released for, the lints, the tests, and what a user does (install, update).
+# Windows, Linux and macOS, the lints, the tests, and what a user does (install, update).
 # The local command for each part is in CONTRIBUTING.md. Runs of people who are new here start
 # after a maintainer's yes.
 #
 # `checks`, the last job, is the one to require. It is red unless all others succeeded, so a system
 # can be added here without touching the settings of the repository.
+#
+# The Mac here is one with an Intel processor. Those with an Apple processor are scarce at GitHub: a
+# job that gets none within a quarter of an hour is cancelled, and that happened to 17 of 43 jobs on
+# 2026-12-25. Both run the same macOS and nothing in the source asks for the processor, so nothing
+# here waits for one.
 #
 # On main, publish.yml runs this workflow for every push, and releases nothing unless it is green.
 # Those runs are the ones that fill the caches: what a pull request stored would be seen by nobody
@@ -35,6 +40,33 @@ defaults:
     shell: bash
 
 jobs:
+  # Documents alone cannot break a system. Only a pull request may leave the systems out: what
+  # runs on main is what a release is made from.
+  what:
+    name: What this change touches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      program: ${{ steps.look.outputs.program }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge that GitHub made and, as its first parent, the target.
+          fetch-depth: 2
+
+      - id: look
+        run: |
+          program=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A file that was moved into docs/ is missing where it was.
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
+            printf '%s\n' "$changed"
+            # A text below apps/ or crates/ can be part of the program.
+            grep -qvE '^(docs/.*|[^/]+\.md|LICENSE)$' <<< "$changed" || program=false
+          fi
+          echo "program=$program" | tee -a "$GITHUB_OUTPUT"
+
   quick:
     name: Format, title and commits
     runs-on: ubuntu-24.04
@@ -59,6 +91,10 @@ jobs:
       - name: The numbers of releases (install/version.py)
         if: ${{ !cancelled() }}
         run: python3 install/test-version.py
+
+      - name: The two parts of the tests (ci/part.py)
+        if: ${{ !cancelled() }}
+        run: python3 ci/test-part.py
 
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit
@@ -109,17 +145,20 @@ jobs:
 
   system:
     name: ${{ matrix.name }}
+    needs: what
+    if: needs.what.outputs.program == 'true'
     strategy:
       # All systems to their end: a contributor sees every failure at once.
       fail-fast: false
       matrix:
         # Machines by their exact name: what is behind `-latest` changes without a commit here.
-        # Tests drive real terminals, so a Mac machine, which is small, runs fewer at a time.
+        # Tests drive real terminals, so a Mac machine, which is slow, runs fewer at a time. Most of
+        # those tests are for Windows: two machines share them (ci/part.py), and the other steps.
         include:
-          - { name: Windows, runner: windows-2025, target: windows-x86_64, threads: 4 }
+          - { name: Windows 1 of 2, runner: windows-2025, target: windows-x86_64, threads: 4, part: 1 }
+          - { name: Windows 2 of 2, runner: windows-2025, target: windows-x86_64, threads: 4, part: 2 }
           - { name: Linux x86_64, runner: ubuntu-24.04, target: linux-x86_64, threads: 4 }
           - { name: Linux ARM64, runner: ubuntu-24.04-arm, target: linux-aarch64, threads: 4 }
-          - { name: macOS ARM64, runner: macos-15, target: macos-aarch64, threads: 2 }
           - { name: macOS x86_64, runner: macos-15-intel, target: macos-x86_64, threads: 2 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -136,11 +175,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: checks-${{ matrix.target }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The second part on Windows has no lints: the first one builds all that both need.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 2 }}
           # What was built is good, whatever a test said afterwards.
           cache-on-failure: true
 
       - name: Lints
+        if: ${{ matrix.part != 2 }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # The steps below run even after a failed one, so that one run shows all there is to repair.
@@ -160,6 +201,10 @@ jobs:
           tail -f tests.log &
           shown=$!
           result=0
+          if [ -n "${{ matrix.part }}" ]; then
+            here=$(cygpath -m "$GITHUB_WORKSPACE")
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER="python $here/ci/part.py ${{ matrix.part }}"
+          fi
           cargo test --workspace --locked --no-fail-fast -- --test-threads ${{ matrix.threads }} >> tests.log 2>&1 || result=$?
           sleep 2
           kill "$shown"
@@ -194,7 +239,7 @@ jobs:
         run: sh install/test-install.sh target/debug/weavr
 
       - name: The installer installs this build (Windows)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' && matrix.part != 1 }}
         shell: powershell
         run: powershell -NoProfile -File install/test-install.ps1 -Exe target/debug/weavr.exe
 
@@ -202,11 +247,13 @@ jobs:
       # build in its place. It comes from GitHub, not from weavr.dev: the host of weavr.dev answers
       # some build machines with a page that asks for a browser.
       - name: The newest release becomes this build
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part != 1 }}
         run: |
           edge=https://github.com/weavr-dev/weavr/releases/download/edge
           fetch() {
-            curl -fsSL --retry 5 --retry-all-errors -o "$2" "$edge/$1" || {
+            # A release that is being replaced is not there for a moment, and GitHub remembers that
+            # for a while: this asks for about two minutes.
+            curl -fsSL --retry 7 --retry-all-errors -o "$2" "$edge/$1" || {
               echo "::error::$1 could not be downloaded from the newest release. That is not the fault of this change: run the job again."
               exit 1
             }
@@ -244,7 +291,7 @@ jobs:
     name: checks
     # Always there: a check that is skipped counts as passed.
     if: ${{ always() }}
-    needs: [quick, licences, system]
+    needs: [what, quick, licences, system]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -253,7 +300,11 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null || {
+          # Only a change of documents may leave the systems out.
+          echo "$NEEDS" | jq -e '
+            (.what.outputs.program == "false") as $documents
+            | all(to_entries[]; .value.result == "success"
+                or (.key == "system" and $documents and .value.result == "skipped"))' > /dev/null || {
             echo "::error::Open the jobs that are red to see what to repair. CONTRIBUTING.md has the local command for each."
             exit 1
           }
