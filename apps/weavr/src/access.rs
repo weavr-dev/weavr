@@ -452,10 +452,14 @@ async fn given(
     Ok(grants["given"].as_array().cloned().unwrap_or_default())
 }
 
-fn caps_of(m: &Messages, grant: &Value) -> String {
+fn capabilities_of(grant: &Value) -> Vec<Capability> {
     let caps = grant["capabilities"].as_array().into_iter().flatten();
-    let caps = caps.filter_map(|c| c.as_str().and_then(Capability::parse));
-    let caps: Vec<Capability> = caps.collect();
+    caps.filter_map(|c| c.as_str().and_then(Capability::parse))
+        .collect()
+}
+
+fn caps_of(m: &Messages, grant: &Value) -> String {
+    let caps = capabilities_of(grant);
     if live(&caps) {
         let types = caps.contains(&Capability::Control);
         return m.get(if types {
@@ -634,6 +638,9 @@ pub async fn revoke(
     }
     // The terminal the grants are for, where one is named.
     let mut terminal = None;
+    let gone = capability.as_deref().and_then(Capability::parse);
+    // With any part of it a live grant ends as a whole (`remote-2` R-13).
+    let mut ends_live = false;
     let (who, what, ids): (Option<&str>, String, Vec<String>) =
         match (all, targets.as_slice(), &wide) {
             (true, [session], None) => {
@@ -653,6 +660,10 @@ pub async fn revoke(
                 let given = given(conn, paths, m).await?;
                 let grants = grants_named(m, &given, who, session)?;
                 terminal = grants.first().map(|g| text_field(g, "session_id"));
+                ends_live = grants.iter().any(|g| {
+                    let caps = capabilities_of(g);
+                    live(&caps) && gone.is_some_and(|c| caps.contains(&c))
+                });
                 let ids = grants.iter().map(|g| text_field(g, "id")).collect();
                 (Some(who), printable(session), ids)
             }
@@ -682,9 +693,7 @@ pub async fn revoke(
         }
     }
     let login = who_text(m, who);
-    let gone = capability.as_deref().and_then(Capability::parse);
     let (key, gone) = match gone {
-        // The whole sharing ends with either of the two (`remote-2` R-13).
         Some(c) if c.is_live() => ("revoke.live", String::new()),
         Some(c) => ("revoke.capability", capability_text(m, c)),
         None => ("revoke.grant", String::new()),
@@ -695,6 +704,9 @@ pub async fn revoke(
         ("capability", &gone),
     ];
     println!("{}", m.fmt(key, &values));
+    if ends_live && key != "revoke.live" {
+        println!("{}", m.fmt("revoke.live", &values));
+    }
     match (targets.as_slice(), terminal) {
         ([_, typed], Some(id)) => say_what_still_reaches(conn, paths, m, who, &id, typed).await,
         _ => Ok(()),

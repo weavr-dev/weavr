@@ -336,6 +336,33 @@ mod live {
         }
     }
 
+    /// AC-13, R-13: `weavr revoke --capability` goes to every grant of the person for the
+    /// terminal. What this one never held was not taken from it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_13_taking_questions_back_leaves_the_terminal_shared() {
+        let whole = weavr_policy::bundle("control").unwrap();
+        for (capability, ends) in [
+            ("ask", false),
+            ("task", false),
+            ("view", true),
+            ("control", true),
+            ("discover", true),
+            ("everything", true),
+        ] {
+            let (service, _window, _, ticket) = shared(&whole);
+            service.cut_off_from_the_relay();
+            let reply = service.handler.person_request(Request::Revoke {
+                grant_id: GRANT.into(),
+                capability: Some(capability.into()),
+            });
+            assert_eq!(code_of(&reply), "not_logged_in", "{capability}");
+            let ended = ends.then_some(ByeReason::EndedByOwner);
+            assert_eq!(*ticket.cut().borrow(), ended, "{capability}");
+            assert_eq!(ticket.gate().may(Type, None).is_err(), ends);
+            assert_eq!(service.handler.remote.shares(GRANT), !ends);
+        }
+    }
+
     /// AC-5, R-9: however the session ends, and from its end itself: nothing looks from time to
     /// time here.
     #[tokio::test(flavor = "multi_thread")]

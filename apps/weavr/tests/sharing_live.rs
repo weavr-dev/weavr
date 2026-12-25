@@ -94,8 +94,19 @@ async fn the_lists_name_the_choice_and_taking_one_back_ends_both() {
         let said = text(&out.stdout);
         assert!(said.contains("neither watch nor type in api"), "{said}");
     }
+    // What a live grant holds beside them takes it along; what it never held does not.
+    for (taken, ends) in [("discover", true), ("ask", false)] {
+        let out = run(&home, &["revoke", "@deniz", "api", "--capability", taken]).await;
+        let said = text(&out.stdout);
+        assert!(said.contains("@deniz can no longer: "), "{said}");
+        assert_eq!(
+            said.contains("neither watch nor type in api"),
+            ends,
+            "{said}"
+        );
+    }
     let revoked = |r: &&Value| r["type"] == "Revoke";
-    assert_eq!(asked.lock().unwrap().iter().filter(revoked).count(), 2);
+    assert_eq!(asked.lock().unwrap().iter().filter(revoked).count(), 4);
 }
 
 #[cfg(feature = "share-terminal")]
