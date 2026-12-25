@@ -44,7 +44,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 12: `watching` in a [`RemoteStatus`]. A window sends [`Request::ShowsSign`] only to a service
 /// that says who watches: without it the window would stand for a sign that it cannot show.
-pub const CONTRACT: u32 = 12;
+///
+/// 13: `shared` in a [`RemoteStatus`].
+pub const CONTRACT: u32 = 13;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -899,6 +901,43 @@ pub struct RemoteStatus {
     /// sharing once: who may type first, then the longest connected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub watching: Vec<RemoteWatching>,
+    /// Every terminal of this computer that is shared live, whether somebody is there or not, and
+    /// for a minute also one whose sharing ended; the one that was shared first comes first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<RemoteShared>,
+}
+
+/// One live sharing, and what came of it so far (`remote-2` R-7): a short visit counts as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteShared {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    /// Whether the teammate may type.
+    pub types: bool,
+    /// When it was shared.
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
+    /// What came of its code.
+    pub code: PairState,
+    /// When the code was used. From then on that browser may come back without one.
+    pub used_at_ms: Option<i64>,
+    /// How often the teammate came; a higher number than before rings. Who was away for less
+    /// than a minute did not come anew.
+    pub visits: u32,
+    /// Whether they are connected now.
+    pub here: bool,
+    /// When they were connected last.
+    pub last_here_ms: Option<i64>,
+    /// Whether they typed there.
+    pub typed: bool,
+    /// The sign names them: they are connected, or were until a moment ago.
+    pub on_sign: bool,
+    /// The sharing is over.
+    pub ended: bool,
 }
 
 /// A teammate who sees one terminal of this computer now, and may type in it if it was shared so.

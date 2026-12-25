@@ -85,6 +85,12 @@ impl DaemonHandler {
                 one.alias = info.alias.to_string();
             }
         }
+        let mut shared = self.remote.shared();
+        for one in &mut shared {
+            if let Ok(info) = self.running(&one.session_id) {
+                one.alias = info.alias.to_string();
+            }
+        }
         Response::Remote(Box::new(RemoteStatus {
             on: self.remote.is_on(),
             connected: self.remote.connected(),
@@ -98,6 +104,7 @@ impl DaemonHandler {
             pairing,
             last_arrival: self.remote.last_arrival(),
             watching,
+            shared,
         }))
     }
 

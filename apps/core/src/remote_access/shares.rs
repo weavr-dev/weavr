@@ -7,12 +7,141 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 use weavr_client::{Held, now_ms};
-use weavr_policy::{Decision, Grant, Operation, Reason, Scope, SharedRequest, decide_shared};
+use weavr_policy::{
+    Capability, Decision, Grant, Operation, Reason, Scope, SharedRequest, decide_shared,
+};
 
 use super::RemoteLimits;
 use super::pair::PairSlot;
 use super::store::Browser;
 use crate::account::Account;
+use crate::ipc::{PairState, RemoteShared};
+
+/// How long a browser may be away before it counts as a new arrival, and how long the windows
+/// are told of a sharing that ended.
+pub const MINUTE: Duration = Duration::from_secs(60);
+
+/// What came of a sharing. It outlasts the sharing: a visit that was over before a window looked
+/// is told all the same (`remote-2` R-7).
+pub struct Seen {
+    held: Held,
+    session: String,
+    since_ms: i64,
+    code: PairState,
+    used_at_ms: Option<i64>,
+    visits: u32,
+    /// When its browser was last here; while it is, when it came.
+    last: Option<(Instant, i64)>,
+    typed: bool,
+    /// Since when it is known to be over.
+    ended: Option<Instant>,
+}
+
+/// The streams of one sharing, as the windows are told of them.
+pub struct Streams {
+    /// Any at all: one may be the last attempt with the code.
+    pub open: bool,
+    /// One whose browser proved that it is there.
+    pub here: bool,
+    /// The same, or one that was cut and is not gone yet.
+    pub going: bool,
+}
+
+impl Seen {
+    pub fn new(share: &Share) -> Seen {
+        Seen {
+            held: share.held.clone(),
+            session: share.session.clone(),
+            since_ms: now_ms(),
+            code: PairState::None,
+            used_at_ms: None,
+            visits: 0,
+            last: None,
+            typed: false,
+            ended: None,
+        }
+    }
+
+    /// The code was used, and by whom.
+    pub fn used(&mut self, code: PairState) {
+        self.code = code;
+        self.used_at_ms = Some(now_ms());
+        self.came(false);
+    }
+
+    /// How the code ended without having been used.
+    pub fn code_over(&mut self, code: PairState) {
+        self.code = code;
+    }
+
+    /// Its browser is there; `beside`: another of its streams was, all along.
+    pub fn came(&mut self, beside: bool) {
+        let now = Instant::now();
+        let back = self
+            .last
+            .is_some_and(|(at, _)| now.duration_since(at) < MINUTE);
+        if !beside && !back {
+            self.visits += 1;
+        }
+        self.last = Some((now, now_ms()));
+    }
+
+    pub fn left(&mut self) {
+        self.last = Some((Instant::now(), now_ms()));
+    }
+
+    pub fn typed(&mut self) {
+        self.typed = true;
+    }
+
+    /// As the windows are told; `None` once that is long enough after its end. `share`: while it
+    /// stands. `stays`: how long the sign names who has gone.
+    pub fn told(
+        &mut self,
+        share: Option<&mut Share>,
+        streams: &Streams,
+        stays: Duration,
+    ) -> Option<RemoteShared> {
+        let now = Instant::now();
+        let ended = share.is_none();
+        match share {
+            Some(share) => self.code = share.slot.state(now.into_std(), streams.open),
+            None => {
+                let since = *self.ended.get_or_insert(now);
+                if now.duration_since(since) >= MINUTE {
+                    return None;
+                }
+                if matches!(self.code, PairState::None | PairState::Waiting { .. }) {
+                    self.code = PairState::Withdrawn;
+                }
+            }
+        }
+        let lately = self
+            .last
+            .is_some_and(|(at, _)| now.duration_since(at) < stays);
+        Some(RemoteShared {
+            grant_id: self.held.id.clone(),
+            // A grant without the one or the other is never shared.
+            login: self.held.grantee.clone().unwrap_or_default(),
+            expires_at: self.held.expires_at.clone().unwrap_or_default(),
+            session_id: self.session.clone(),
+            alias: self.held.session_alias.clone(),
+            types: self.held.capabilities.contains(&Capability::Control),
+            since_ms: self.since_ms,
+            code: self.code.clone(),
+            used_at_ms: self.used_at_ms,
+            visits: self.visits,
+            here: streams.here,
+            last_here_ms: match streams.here {
+                true => Some(now_ms()),
+                false => self.last.map(|(_, ms)| ms),
+            },
+            typed: self.typed,
+            on_sign: streams.going || lately,
+            ended,
+        })
+    }
+}
 
 pub struct Share {
     held: Held,

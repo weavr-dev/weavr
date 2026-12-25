@@ -20,6 +20,11 @@ const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
 
 /// Shares live whatever it is asked to, and says `person` to the question whether one asks.
 fn service(contract: u32, person: Value) -> (Arc<TestHome>, Asked) {
+    service_that_knows(contract, person, json!({}))
+}
+
+/// The same, and `known` is what it says beside the rest of who is connected.
+fn service_that_knows(contract: u32, person: Value, known: Value) -> (Arc<TestHome>, Asked) {
     let home = Arc::new(TestHome::new());
     with_account(&home);
     let asked = play(&home, move |request| {
@@ -38,6 +43,16 @@ fn service(contract: u32, person: Value) -> (Arc<TestHome>, Asked) {
                 "contract": contract,
             })],
             "PersonCheck" => vec![person.clone()],
+            "RemoteStatus" => {
+                let mut status = json!({
+                    "type": "Remote", "on": false, "connected": [], "browsers": [], "offer": 0,
+                    "pairing": {"state": "none"},
+                });
+                let fields = known.as_object().unwrap().clone();
+                status.as_object_mut().unwrap().extend(fields);
+                vec![status]
+            }
+            "RevokeSession" => vec![json!({"type": "Json", "value": null})],
             "Grant" => vec![json!({
                 "type": "SharedLive", "grant": watch, "code": CODE, "expires_in_secs": 300,
             })],
@@ -77,6 +92,107 @@ async fn ac_12_a_released_program_refuses_both_choices() {
         assert!(said.contains("not available in this version"), "{said}");
         assert_eq!(text(&out.stdout), "", "{choice:?}");
         assert_eq!(granted(&asked), None, "{choice:?}");
+    }
+}
+
+/// `api`, shared with deniz, who used the code five minutes ago and has gone since.
+fn known(typed: bool, ended: bool) -> Value {
+    let now = weavr_client::now_ms();
+    json!({
+        "grant_id": "grt_1", "login": "deniz", "session_id": "ses_0a1b2c3d", "alias": "api",
+        "types": true, "since_ms": now - 600_000, "expires_at": "2027-01-01T10:15:00Z",
+        "code": {"state": "paired", "browser_id": "rbr_1", "label": "Firefox"},
+        "used_at_ms": now - 300_000, "visits": 1, "here": false,
+        "last_here_ms": now - 180_000, "typed": typed, "on_sign": false, "ended": ended,
+    })
+}
+
+/// AC-14: who is there and who was, in words and for a program; also from a service that only
+/// says who is there now.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_14_weavr_remote_says_who_is_there_and_who_was() {
+    let watching = json!([{
+        "grant_id": "grt_1", "login": "deniz", "session_id": "ses_0a1b2c3d", "alias": "api",
+        "types": false, "since_ms": weavr_client::now_ms() - 120_000,
+        "expires_at": "2027-01-01T10:15:00Z",
+    }]);
+    let gone = json!({"shared": [known(true, false)]});
+    for (contract, status, words) in [
+        (
+            12,
+            json!({"watching": watching}),
+            &["watch only", "connected now"][..],
+        ),
+        (
+            weavr_client::CONTRACT,
+            gone,
+            &[
+                "watch and type",
+                "code used 5 min ago",
+                "last connected 3 min ago",
+                "typed there",
+            ],
+        ),
+    ] {
+        let (home, _) = service_that_knows(contract, a_person(), status);
+        let out = run(&home, &["remote"]).await;
+        let said = text(&out.stdout);
+        let line = said.lines().find(|l| l.contains("@deniz"));
+        let line = line.unwrap_or_else(|| panic!("{said}{}", text(&out.stderr)));
+        for word in ["api", "2027-01-01T10:15:00Z"].iter().chain(words) {
+            assert!(line.contains(word), "{word}: {said}");
+        }
+        let out = run(&home, &["remote", "--json"]).await;
+        let said: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let there = contract == 12;
+        assert_eq!(
+            said["watching"].as_array().unwrap().len(),
+            usize::from(there)
+        );
+        assert_eq!(
+            said["shared"].as_array().unwrap().len(),
+            usize::from(!there)
+        );
+        let one = &said[if there { "watching" } else { "shared" }][0];
+        assert_eq!(
+            (&one["login"], &one["terminal"]),
+            (&json!("deniz"), &json!("api"))
+        );
+        assert_eq!(one["may_type"], !there);
+        if !there {
+            assert_eq!(
+                (&one["code"], &one["typed"]),
+                (&json!("paired"), &json!(true))
+            );
+            for time in ["code_used_at", "last_here_at", "since"] {
+                assert!(one[time].as_str().unwrap().ends_with('Z'), "{one}");
+            }
+        }
+    }
+}
+
+/// AC-14: the list of what was given says it too. And whoever ends a sharing in which somebody
+/// typed hears that what they started may go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_14_the_lists_and_the_end_say_what_was_done_there() {
+    let shared = |typed, ended| json!({"shared": [known(typed, ended)]});
+    let (home, _) = service_that_knows(weavr_client::CONTRACT, a_person(), shared(false, false));
+    let listed = text(&run(&home, &["grants"]).await.stdout);
+    let row = listed.lines().nth(1).unwrap();
+    assert!(row.contains("code used 5 min ago"), "{listed}");
+    for args in [
+        &["revoke", "@deniz", "api"][..],
+        &["revoke", "--all", "api"],
+    ] {
+        for typed in [true, false] {
+            let known = shared(typed, true);
+            let (home, _) = service_that_knows(weavr_client::CONTRACT, a_person(), known);
+            let out = run(&home, args).await;
+            let said = text(&out.stdout);
+            assert!(out.status.success(), "{args:?}: {said}");
+            let goes_on = said.contains("What @deniz started in api may still run");
+            assert_eq!(goes_on, typed, "{args:?}: {said}");
+        }
     }
 }
 

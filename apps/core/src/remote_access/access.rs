@@ -18,19 +18,16 @@ use weavr_protocol::remote::{ByeReason, Purpose, RefuseReason, RemoteOpenBody};
 
 use super::RemoteLimits;
 use super::pair::PairSlot;
-use super::shares::Share;
+use super::shares::{MINUTE, Seen, Share, Streams};
 use super::store::{Browser, Owner, Store};
 use crate::account::{self, Account};
 pub use crate::ipc::RemoteConnected as Connected;
-use crate::ipc::RemoteWatching;
 use crate::ipc::{PairCode, PairState, SignWindows};
+use crate::ipc::{RemoteShared, RemoteWatching};
 use crate::paths::StatePaths;
 use crate::sizes::SizeHub;
 use weavr_client::now_ms;
 
-/// The time [`RemoteLimits::handshakes_per_minute`] is about, and how long a browser may be away
-/// before it counts as a new arrival.
-const MINUTE: Duration = Duration::from_secs(60);
 /// The time [`Limits::per_hour`] is about.
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
@@ -119,6 +116,8 @@ struct Inner {
     slot: PairSlot,
     /// By the grant's id.
     shares: HashMap<String, Share>,
+    /// What came of each, also of those that ended a moment ago; by the grant's id.
+    seen: BTreeMap<String, Seen>,
     streams: HashMap<u64, Open>,
     next: u64,
     /// The handshakes of the last minute, and the relay's calls.
@@ -241,6 +240,40 @@ impl Inner {
         Ok((share, open.browser.as_ref().map(|b| &b.key)))
     }
 
+    /// The browser of `stream` is there, in the sharing `grant`.
+    fn came(&mut self, grant: &str, stream: u64) {
+        let mut others = self.streams.iter().filter(|(number, _)| **number != stream);
+        let beside = others.any(|(_, s)| s.about.is_of(grant) && s.browser.is_some());
+        if let Some(seen) = self.seen.get_mut(grant) {
+            seen.came(beside);
+        }
+    }
+
+    /// Every sharing as the windows are told of it; what is over for long is forgotten.
+    fn told(&mut self, stays: Duration) -> Vec<RemoteShared> {
+        let Inner {
+            shares,
+            seen,
+            streams,
+            ..
+        } = self;
+        let mut all = Vec::new();
+        seen.retain(|id, seen| {
+            let its = || streams.values().filter(|s| s.about.is_of(id));
+            let streams = Streams {
+                open: its().any(Open::lives),
+                here: its().any(|s| s.lives() && s.browser.is_some()),
+                going: its().any(|s| s.browser.is_some()),
+            };
+            let told = seen.told(standing(shares, id), &streams, stays);
+            let stays = told.is_some();
+            all.extend(told);
+            stays
+        });
+        all.sort_by_key(|s| s.since_ms);
+        all
+    }
+
     /// `Policy.decide_own` for one of the owner's browsers.
     fn own(&self, open: &Open, operation: Operation) -> Decision {
         let browser = open.browser.as_ref();
@@ -326,6 +359,7 @@ impl RemoteAccess {
                 store,
                 slot: PairSlot::new(limits),
                 shares: HashMap::new(),
+                seen: BTreeMap::new(),
                 streams: HashMap::new(),
                 next: 0,
                 shakes: VecDeque::new(),
@@ -405,6 +439,12 @@ impl RemoteAccess {
         let mut found: Vec<_> = inner.shares.values().filter_map(there).collect();
         found.sort_by_key(|w| (!w.types, w.since_ms));
         found
+    }
+
+    /// Every live sharing and what came of it, for a minute also after its end; the one that was
+    /// shared first comes first.
+    pub fn shared(&self) -> Vec<RemoteShared> {
+        self.inner().told(self.limits.sign_stays)
     }
 
     /// Stands for the last browser that came: another number is another arrival, 0 is none
@@ -519,6 +559,9 @@ impl RemoteAccess {
         let share = Share::new(held, owner, self.limits);
         let mut share = share.ok_or_else(|| io::Error::other("no grant for a live terminal"))?;
         let code = share.slot.offer(Instant::now().into_std())?;
+        // Forgets what is over also where no window asks.
+        inner.told(self.limits.sign_stays);
+        inner.seen.insert(held.id.clone(), Seen::new(&share));
         inner.shares.insert(held.id.clone(), share);
         Ok(code)
     }
@@ -553,13 +596,19 @@ impl RemoteAccess {
         let now = Instant::now();
         let mut inner = self.inner();
         let Inner {
-            shares, streams, ..
+            shares,
+            seen,
+            streams,
+            ..
         } = &mut *inner;
         let open = |id: &str| streams.values().any(|s| s.lives() && s.about.is_of(id));
         let mut unused = Vec::new();
         shares.retain(|id, share| {
             let over = !open(id) && share.unused(now);
             if over {
+                if let Some(seen) = seen.get_mut(id) {
+                    seen.code_over(share.slot.state(now.into_std(), false));
+                }
                 unused.push(id.clone());
             }
             !over
@@ -826,14 +875,26 @@ impl Ticket {
     ) -> Result<String, PairError> {
         let now = Instant::now().into_std();
         let mut inner = self.access().inner();
-        if self.is_shared() {
+        if let About::Share { grant_id, .. } = &self.about {
             let share = self.sharing(&mut inner);
             let share = share.map_err(|_| PairError::CodeOver)?;
             if !share.slot.done(psk, now) {
                 return Err(PairError::CodeOver);
             }
-            let browser = Browser::new(key, label, now_ms()).map_err(|_| PairError::NotSaved)?;
-            return Ok(share.browser.insert(browser).id.clone());
+            let Ok(browser) = Browser::new(key, label, now_ms()) else {
+                share.slot.ended(PairState::NotSaved);
+                return Err(PairError::NotSaved);
+            };
+            let paired = PairState::Paired {
+                browser_id: browser.id.clone(),
+                label: browser.label.clone(),
+            };
+            share.slot.ended(paired.clone());
+            let id = share.browser.insert(browser).id.clone();
+            if let Some(seen) = inner.seen.get_mut(grant_id) {
+                seen.used(paired);
+            }
+            return Ok(id);
         }
         if let Some(open) = inner.streams.get_mut(&self.gate.stream) {
             open.pairing = false;
@@ -891,8 +952,11 @@ impl Ticket {
         let open = open.ok_or(ByeReason::Internal)?;
         let since = there.since;
         open.browser = Some(there);
-        // What the owner's browsers leave behind is told when that access is turned off.
-        if open.lives() && !self.is_shared() {
+        let lives = open.lives();
+        if let About::Share { grant_id, .. } = &self.about {
+            inner.came(grant_id, self.gate.stream);
+        } else if lives {
+            // What the owner's browsers leave behind is told when that access is turned off.
             let left = inner.visits.entry(id).or_default().left;
             let back = left.is_some_and(|at| since.duration_since(at) < MINUTE);
             if !here && !back {
@@ -906,11 +970,16 @@ impl Ticket {
     pub fn types_in(&self, session: &str) {
         let mut inner = self.access().inner();
         let open = inner.streams.get(&self.gate.stream);
-        let open = open.filter(|s| s.lives() && !self.is_shared());
-        let browser = open.and_then(|s| s.browser.as_ref());
+        let browser = open.filter(|s| s.lives()).and_then(|s| s.browser.as_ref());
         let Some(id) = browser.map(|b| b.shown.browser_id.clone()) else {
             return;
         };
+        if let About::Share { grant_id, .. } = &self.about {
+            if let Some(seen) = inner.seen.get_mut(grant_id) {
+                seen.typed();
+            }
+            return;
+        }
         let visit = inner.visits.entry(id).or_default();
         visit.typed_in.insert(session.to_owned());
     }
@@ -920,9 +989,14 @@ impl Drop for Ticket {
     fn drop(&mut self) {
         let mut inner = self.gate.access.inner();
         let over = inner.streams.remove(&self.gate.stream);
-        if let Some(browser) = over.and_then(|s| s.browser)
-            && let Some(visit) = inner.visits.get_mut(&browser.shown.browser_id)
-        {
+        let Some(browser) = over.and_then(|s| s.browser) else {
+            return;
+        };
+        if let About::Share { grant_id, .. } = &self.about {
+            if let Some(seen) = inner.seen.get_mut(grant_id) {
+                seen.left();
+            }
+        } else if let Some(visit) = inner.visits.get_mut(&browser.shown.browser_id) {
             visit.left = Some(Instant::now());
         }
     }

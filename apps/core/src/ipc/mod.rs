@@ -21,9 +21,9 @@ pub(crate) use sign::{SignWindow, SignWindows};
 pub use weavr_client::{
     AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader, AttachWriter, Attached,
     BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView, LinkState, PROTOCOL,
-    PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus,
-    RemoteWatching, Request, Response, SessionView, ShareWhat, WorkspaceView, connect, frame,
-    messages, read_control, send_control, shutdown,
+    PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteShared,
+    RemoteStatus, RemoteWatching, Request, Response, SessionView, ShareWhat, WorkspaceView,
+    connect, frame, messages, read_control, send_control, shutdown,
 };
 
 // What a session shows when a surface attaches always fits one frame.

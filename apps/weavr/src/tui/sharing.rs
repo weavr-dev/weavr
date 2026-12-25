@@ -9,6 +9,7 @@ use super::form::{Does, Form, Row, Said};
 use super::live::{self, Drawn, LiveCode, May};
 use super::overlay::{Action, Item, Overlay, Page};
 use crate::access::{APPROVALS, approval_means, approves, consequences, live_choice, live_warning};
+use crate::browsers::came_of;
 use crate::commands::printable;
 use crate::ipc::{Request, ShareWhat};
 use crate::team::{Overview, TeamShare};
@@ -231,6 +232,9 @@ impl App {
         if let Some(form) = &mut self.share {
             form.busy = Some(about.clone());
             form.error = None;
+            if form.may.is_live() {
+                self.browsers.sharings.asks(&about);
+            }
         }
         effects.push(Effect::Share {
             request: Box::new(request),
@@ -244,6 +248,9 @@ impl App {
         let asked = |f: &&mut ShareForm| f.busy.as_deref() == Some(about);
         let form = self.share.as_mut().filter(asked);
         let its_own = form.is_some();
+        let grant = result.as_ref().ok().and_then(Option::as_ref);
+        let grant = grant.map(|code| code.grant.as_str());
+        self.browsers.sharings.answered(about, grant);
         if let Some(form) = form {
             form.busy = None;
             form.error = result.as_ref().err().cloned();
@@ -394,11 +401,10 @@ impl App {
             let types = form.may == May::Type;
             let mut said = vec![say("tui.share.can"), part("tui.share.can_watch")];
             said.extend(types.then(|| part("tui.share.can_type")));
-            said.push(say("tui.share.cannot"));
-            said.push(part(match types {
-                true => "tui.share.cannot_typing",
-                false => "tui.share.cannot_watching",
-            }));
+            // Whoever types can do what its owner can do there: the warning says that.
+            if !types {
+                said.extend([say("tui.share.cannot"), part("tui.share.cannot_watching")]);
+            }
             said.push(say("tui.share.ends"));
             let warning = live_warning(texts, &login, &form.may.capabilities());
             said.extend(warning.into_iter().map(|text| Said { text, wide: true }));
@@ -485,8 +491,10 @@ impl App {
         for g in mine {
             let (who, place) = self.grant_words(g);
             let live = live_choice(&self.texts, &g.capabilities);
-            let live = live.map(|choice| format!(" · {choice}"));
-            lines.push(format!("  {place} → {who}{}", live.unwrap_or_default()));
+            let came_of = self.sharing(&g.id).map(|one| came_of(&self.texts, one));
+            let known = live.into_iter().chain(came_of.into_iter().flatten());
+            let known: String = known.map(|part| format!(" · {part}")).collect();
+            lines.push(format!("  {place} → {who}{known}"));
         }
         if !lines.is_empty() {
             lines.push(String::new());

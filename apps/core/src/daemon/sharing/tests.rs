@@ -245,6 +245,40 @@ mod live {
         }
     }
 
+    /// AC-14: who was here is told as well when they are gone again, and before the next look at
+    /// it: the windows look once a second.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_14_a_visit_between_two_looks_is_told() {
+        let (service, _window, session, ticket) = shared(BOTH);
+        drop(ticket);
+        let told = || match service.handler.remote_status() {
+            Response::Remote(status) => {
+                assert_eq!(status.watching, [], "nobody is here now");
+                status.shared
+            }
+            other => panic!("{other:?}"),
+        };
+        let [one] = &told()[..] else {
+            panic!("{:?}", told())
+        };
+        let named = (one.grant_id.as_str(), one.login.as_str());
+        assert_eq!(named, (GRANT, "deniz"));
+        assert_eq!((&one.session_id, one.types), (&session, true));
+        assert!(one.used_at_ms.is_some() && one.last_here_ms.is_some());
+        assert_eq!((one.visits, one.here, one.on_sign), (1, false, true));
+        assert!(!one.typed && !one.ended);
+        let id = SessionId::parse(&session).unwrap();
+        let alias = weavr_types::Alias::new("vitrin").unwrap();
+        service.handler.registry.rename(&id, alias).unwrap();
+        assert_eq!(told()[0].alias, "vitrin");
+        service.cut_off_from_the_relay();
+        let _ = service.handler.revoke_grant(GRANT, None);
+        let [one] = &told()[..] else {
+            panic!("{:?}", told())
+        };
+        assert!(one.ended && one.on_sign && one.used_at_ms.is_some());
+    }
+
     /// AC-8: with the reasons that every surface knows, and before anybody else is asked.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_8_only_one_terminal_for_one_person_and_an_hour_is_shared() {
@@ -369,20 +403,44 @@ mod live {
             service.cut_off_from_the_relay();
             let _ = service.handler.person_request(whole(OTHER_GRANT));
             assert_eq!(ticket.gate().may(Type, None), Ok(()));
-            // It is over here, whatever the relay says: that is the answer, where nothing else
-            // was to be taken back.
-            let (taken, code) = match request {
-                Some(one) => (one, "share_ended_here"),
-                None => (Request::RevokeSession { target: session }, "not_logged_in"),
-            };
+            // It is over here, whatever the relay says: that is the answer.
+            let taken = request.unwrap_or(Request::RevokeSession { target: session });
             let reply = service.handler.person_request(taken.clone());
-            assert_eq!(code_of(&reply), code, "{taken:?}");
-            assert_eq!(service.copy().is_empty(), code == "share_ended_here");
+            assert_eq!(code_of(&reply), "share_ended_here", "{taken:?}");
+            assert!(service.copy().is_empty());
             assert_eq!(*ticket.cut().borrow(), Some(ByeReason::EndedByOwner));
             // Taking typing back leaves no watching behind (R-10).
             assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::EndedByOwner));
             let again = service.handler.remote.admit(&call_for(GRANT)).err();
             assert_eq!(again, Some(RefuseReason::EndedByOwner));
+        }
+    }
+
+    /// AC-5: with everything else of the terminal the answer says both, that nobody is there any
+    /// more and that the rest stands. Where nothing live was shared it is the relay's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_5_taking_all_of_a_terminal_back_says_what_still_stands() {
+        for live in [true, false] {
+            let service = service();
+            let _window = service.handler.windows.open();
+            let session = service.terminal();
+            let asks = wants(Scope::Session(session.clone()), &[Capability::Ask]);
+            service.made(OTHER_GRANT, &asks).unwrap();
+            let elsewhere = wants(Scope::Device, &[Capability::Ask]);
+            service.made("grt_616263646566", &elsewhere).unwrap();
+            if live {
+                service.share(GRANT, &session, VIEW);
+            }
+            service.cut_off_from_the_relay();
+            let taken = Request::RevokeSession { target: session };
+            let reply = service.handler.person_request(taken);
+            let code = match live {
+                true => "share_ended_here_only",
+                false => "not_logged_in",
+            };
+            assert_eq!(code_of(&reply), code);
+            assert_eq!(service.copy(), [OTHER_GRANT, "grt_616263646566"]);
+            assert!(!service.handler.remote.shares(GRANT));
         }
     }
 

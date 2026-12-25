@@ -51,7 +51,7 @@ mod live {
     use super::super::super::noise::psk_from_code;
     use super::*;
     use crate::credentials;
-    use crate::ipc::{PairCode, SignWindow};
+    use crate::ipc::{PairCode, PairState, RemoteShared, SignWindow};
 
     const OTHER_GRANT: &str = "grt_5152535455565758595a5b5c";
     const KEY: [u8; 32] = [7; 32];
@@ -201,6 +201,128 @@ mod live {
         assert!(!ticket.knows(&KEY));
         assert_eq!(ticket.proved(&KEY), Err(ByeReason::NotPaired));
         assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::NotPaired));
+    }
+
+    /// What is known of the one sharing.
+    fn known(h: &Home) -> RemoteShared {
+        let mut all = h.access.shared();
+        assert_eq!(all.len(), 1, "{all:?}");
+        all.remove(0)
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// AC-14: the code is used from the moment it is, whether its browser goes on or not.
+    #[tokio::test(start_paused = true)]
+    async fn ac_14_a_used_code_is_told_also_when_its_browser_did_not_go_on() {
+        let h = home_with(RemoteLimits::default());
+        let _window = h.windows.open();
+        let code = share(&h, GRANT, VIEW, 3600);
+        let before = known(&h);
+        assert!(matches!(before.code, PairState::Waiting { .. }));
+        assert_eq!((before.used_at_ms, before.visits), (None, 0));
+        assert!(!before.on_sign && before.last_here_ms.is_none());
+
+        let ticket = h.access.admit(&call_for(GRANT)).unwrap();
+        assert_eq!(ticket.pair_begin(), Some(code));
+        assert_eq!(known(&h).visits, 0, "an attempt is no visit");
+        ticket.pair_done(&code, KEY, "Firefox").unwrap();
+        drop(ticket);
+        let after = known(&h);
+        assert!(matches!(after.code, PairState::Paired { .. }));
+        assert!(after.used_at_ms.is_some() && after.last_here_ms.is_some());
+        assert_eq!((after.visits, after.here, after.on_sign), (1, false, true));
+        assert_eq!(h.access.watching(), []);
+    }
+
+    /// AC-14: the sign stays for ten seconds after the last stream; what is known stays longer.
+    #[tokio::test(start_paused = true)]
+    async fn ac_14_the_sign_stays_for_a_moment() {
+        let (h, _window, ticket) = shared(BOTH);
+        let one = known(&h);
+        assert_eq!((one.visits, one.here, one.on_sign), (1, true, true));
+        assert!(!one.typed);
+        ticket.types_in(SHARED);
+        assert!(known(&h).typed);
+        // It was here for long: that counts from its end, not from when it came.
+        tokio::time::advance(60 * SECOND).await;
+        drop(ticket);
+        tokio::time::advance(9 * SECOND).await;
+        let one = known(&h);
+        assert_eq!((one.here, one.on_sign, one.typed), (false, true, true));
+        tokio::time::advance(SECOND).await;
+        let one = known(&h);
+        assert!(!one.on_sign && one.typed && one.last_here_ms.is_some());
+        assert_eq!(one.visits, 1);
+        assert_eq!(h.access.last_arrival(), 0, "no browser of the owner's own");
+    }
+
+    /// R-15: a weak connection comes and goes; that is one visit.
+    #[tokio::test(start_paused = true)]
+    async fn ac_14_who_was_away_for_a_minute_came_anew() {
+        let (h, _window, ticket) = shared(VIEW);
+        let comes = || {
+            let ticket = h.access.admit(&call_for(GRANT)).unwrap();
+            assert_eq!(ticket.proved(&KEY), Ok(()));
+            ticket
+        };
+        // Beside the first one, however long that is there.
+        tokio::time::advance(120 * SECOND).await;
+        drop(comes());
+        assert_eq!(known(&h).visits, 1);
+        drop(ticket);
+        tokio::time::advance(59 * SECOND).await;
+        drop(comes());
+        assert_eq!(known(&h).visits, 1);
+        tokio::time::advance(60 * SECOND).await;
+        drop(comes());
+        assert_eq!(known(&h).visits, 2);
+    }
+
+    /// AC-14: how it ended, for the window that shows the code; for a minute.
+    #[tokio::test(start_paused = true)]
+    async fn ac_14_what_came_of_a_code_is_told_after_the_sharing_ended() {
+        type End = fn(&Home, &Ticket, [u8; 32]);
+        let mistyped: End = |h, ticket, code| {
+            for _ in 0..5 {
+                assert_eq!(ticket.pair_begin(), Some(code));
+            }
+            let one = known(h);
+            assert!(matches!(one.code, PairState::Waiting { .. }), "{one:?}");
+        };
+        let revoked: End = |h, _, _| {
+            h.access.keep_shares(|_| false);
+        };
+        let used: End = |h, ticket, code| {
+            assert_eq!(ticket.pair_begin(), Some(code));
+            ticket.pair_done(&code, KEY, "Firefox").unwrap();
+            h.access.removed();
+        };
+        type Is = fn(&PairState) -> bool;
+        let ways: [(End, u64, Is); 4] = [
+            (mistyped, 0, |code| *code == PairState::UsedUp),
+            (|_, _, _| (), 300, |code| *code == PairState::Expired),
+            (revoked, 0, |code| *code == PairState::Withdrawn),
+            (used, 0, |code| matches!(code, PairState::Paired { .. })),
+        ];
+        for (end, secs, is) in ways {
+            let h = home_with(RemoteLimits::default());
+            let _window = h.windows.open();
+            let code = share(&h, GRANT, VIEW, 3600);
+            let ticket = h.access.admit(&call_for(GRANT)).unwrap();
+            end(&h, &ticket, code);
+            drop(ticket);
+            tokio::time::advance(Duration::from_secs(secs)).await;
+            // Nobody has looked since.
+            h.access.end_unused();
+            let one = known(&h);
+            assert!(one.ended && is(&one.code), "{one:?}");
+            assert_eq!(one.used_at_ms.is_some(), one.visits == 1);
+            tokio::time::advance(59 * SECOND).await;
+            assert!(known(&h).ended);
+            tokio::time::advance(SECOND).await;
+            assert_eq!(h.access.shared(), []);
+        }
     }
 
     /// D-4: five minutes and five attempts, and no second code.
