@@ -249,18 +249,18 @@ jobs:
         with:
           sparse-checkout: install
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows
           path: out
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: linux-*
           merge-multiple: true
           path: out
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.build-macos.result == 'success'
         with:
           name: macos
@@ -375,7 +375,7 @@ jobs:
         with:
           sparse-checkout: install
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release
           path: out
@@ -405,7 +405,7 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -File install/test-install.ps1 -Exe exe/weavr.exe
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: live
           path: live
@@ -431,7 +431,7 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release
           path: out
