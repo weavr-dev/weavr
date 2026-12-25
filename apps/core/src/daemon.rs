@@ -1050,7 +1050,10 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::Questions
         | Request::OpenQuestions
         | Request::Inbox
-        | Request::InboxShow { .. } => Some(Answers::Yes),
+        | Request::InboxShow { .. }
+        // What other agents run, and what they wrote (`adapter-11` K-6).
+        | Request::Work { .. }
+        | Request::AgentExplain { .. } => Some(Answers::Yes),
         _ => None,
     }
 }
@@ -1404,6 +1407,18 @@ mod tests {
         assert_eq!(least(Request::RemoteSet { on: false }), Some(Answers::Yes));
         assert_eq!(least(Request::ListSessions), None);
         assert!(Answers::No < Answers::Perhaps && Answers::Perhaps < Answers::Yes);
+    }
+
+    /// `adapter-11` K-6: a teammate's question does not learn what other agents run.
+    #[test]
+    fn an_answer_does_not_look_into_the_work_of_others() {
+        let least = |request| super::refused_from(&request);
+        let work = Request::Work { id: "task".into() };
+        let explain = Request::AgentExplain {
+            target: "api".into(),
+        };
+        assert_eq!(least(work), Some(Answers::Yes));
+        assert_eq!(least(explain), Some(Answers::Yes));
     }
 
     /// `adapter-9` G-1: calling itself so makes no program the tool.
