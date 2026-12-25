@@ -239,6 +239,53 @@ mod live {
         }
     }
 
+    /// AC-13, R-13: neither is a part of the other, so no grant is both.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_13_a_live_terminal_is_shared_apart_from_questions() {
+        let service = service();
+        for with in [Capability::Ask, Capability::Task] {
+            let asked = wants(Scope::Session(NAMED.into()), &[with, Capability::View]);
+            let reply = service.handler.share_live(&asked, asked_nobody);
+            let code = if with.is_open() {
+                "server:invalid_request"
+            } else {
+                "server:capability_unavailable"
+            };
+            assert_eq!(code_of(&reply), code);
+        }
+        let session = service.terminal();
+        let whole = weavr_policy::bundle("view").unwrap();
+        let reply = service.share(GRANT, &session, &whole);
+        assert!(matches!(reply, Response::SharedLive { .. }), "{reply:?}");
+    }
+
+    /// AC-13, D-5: `weavr grants` lists nothing that does nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_13_a_sharing_whose_code_was_used_up_is_taken_back() {
+        let (service, _window, session, _ticket) = shared(VIEW);
+        let mut asked = wants(Scope::Session(session), VIEW);
+        asked.grantee = Some("elif".into());
+        let make = |g: &NewGrant| service.made(OTHER_GRANT, g);
+        let reply = service.handler.share_live(&asked, make);
+        assert!(matches!(reply, Response::SharedLive { .. }), "{reply:?}");
+        let ticket = service
+            .handler
+            .remote
+            .admit(&call_for(OTHER_GRANT))
+            .unwrap();
+        while ticket.pair_begin().is_some() {}
+        drop(ticket);
+        assert_eq!(service.copy(), [GRANT, OTHER_GRANT]);
+        service.handler.look_at_shares();
+        let start = std::time::Instant::now();
+        while service.copy() != [GRANT] {
+            assert!(start.elapsed() < SOON, "{:?}", service.copy());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(service.handler.remote.shares(GRANT), "it was used");
+        assert!(!service.handler.remote.shares(OTHER_GRANT));
+    }
+
     /// WR-SEC-07: the code is in the reply for the owner's eyes, and in no log.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_owner_gets_a_code_and_nobody_else() {
@@ -285,7 +332,7 @@ mod live {
             // Taking typing back leaves no watching behind (R-10).
             assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::EndedByOwner));
             let again = service.handler.remote.admit(&call_for(GRANT)).err();
-            assert_eq!(again, Some(RefuseReason::RemoteOff));
+            assert_eq!(again, Some(RefuseReason::EndedByOwner));
         }
     }
 
@@ -354,12 +401,13 @@ mod live {
         }
     }
 
-    /// R-10: typing does not stay open beside a new sharing for watching only.
+    /// R-10, R-13: typing does not stay open beside a new sharing for watching only, nor
+    /// watching beside a new one for typing.
     #[tokio::test(flavor = "multi_thread")]
     async fn sharing_again_ends_the_sharing_before_it() {
-        for kept in [false, true] {
-            let (service, _window, session, ticket) = shared(BOTH);
-            let mut asked = wants(Scope::Session(session.clone()), VIEW);
+        for (first, then, kept) in [(BOTH, VIEW, false), (VIEW, BOTH, false), (BOTH, VIEW, true)] {
+            let (service, _window, session, ticket) = shared(first);
+            let mut asked = wants(Scope::Session(session.clone()), then);
             asked.grantee = Some("elif".into());
             let theirs = "grt_6162636465666768696a6b6c";
             let reply = service
@@ -379,7 +427,8 @@ mod live {
                 assert_eq!(service.copy(), [theirs]);
             } else {
                 let again = service.connects(OTHER_GRANT, &reply);
-                assert_eq!(again.gate().may(Type, None), Err(ByeReason::Invalid));
+                let types = again.gate().may(Type, None);
+                assert_eq!(types.is_ok(), then == BOTH, "{types:?}");
                 assert_eq!(service.copy(), [theirs, OTHER_GRANT]);
             }
         }

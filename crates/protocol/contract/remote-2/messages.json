@@ -9,6 +9,7 @@
  "envelope_bodies": [
   {"type": "hello", "body": {"client_version": "0.1.0", "versions": [1], "features": ["remote.1", "remote.share.1"]}},
   {"type": "remote_open", "body": {"stream_id": "rst_3132333435363738393a3b3c", "expires_in_secs": 10, "grant_id": "grt_4142434445464748494a4b4c"}},
-  {"type": "remote_refuse", "body": {"stream_id": "rst_3132333435363738393a3b3c", "reason": "no_sign"}}
+  {"type": "remote_refuse", "body": {"stream_id": "rst_3132333435363738393a3b3c", "reason": "no_sign"}},
+  {"type": "remote_refuse", "body": {"stream_id": "rst_3132333435363738393a3b3c", "reason": "ended_by_owner"}}
  ]
 }

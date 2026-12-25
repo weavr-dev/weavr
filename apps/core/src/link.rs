@@ -52,6 +52,14 @@ pub trait LinkHooks: Send + Sync + 'static {
     fn removed(&self);
 }
 
+/// What this computer can do on the link. The relay calls it to a sharing only if it says so.
+fn features() -> Vec<&'static str> {
+    use weavr_protocol::{TALK, remote};
+    let shares = weavr_policy::Capability::View.is_open();
+    let shares = shares.then_some(remote::SHARE_FEATURE);
+    [remote::FEATURE, TALK].into_iter().chain(shares).collect()
+}
+
 pub struct Link {
     paths: StatePaths,
     runtime: tokio::runtime::Handle,
@@ -225,7 +233,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         "message_id": format!("msg_{:x}", now_ms()),
         "sent_at": weavr_types::iso8601_utc(now_ms()),
         "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
-            "features": [weavr_protocol::remote::FEATURE, weavr_protocol::TALK]}
+            "features": features()}
     });
     if ws.send(Message::text(hello.to_string())).await.is_err() {
         return Ended::Failed("the relay closed the link".into());
@@ -405,6 +413,14 @@ mod tests {
         let device = WebSocketStream::from_raw_socket(device, Role::Client, config).await;
         let relay = WebSocketStream::from_raw_socket(relay, Role::Server, None).await;
         (StreamSocket(device), relay)
+    }
+
+    /// `remote-2` AC-12: a released program is called to no sharing, so it does not say it could.
+    #[test]
+    fn ac_12_only_a_build_that_shares_terminals_says_so() {
+        let says = features().contains(&weavr_protocol::remote::SHARE_FEATURE);
+        assert_eq!(says, cfg!(feature = "share-terminal"));
+        assert!(features().contains(&weavr_protocol::remote::FEATURE));
     }
 
     #[tokio::test]

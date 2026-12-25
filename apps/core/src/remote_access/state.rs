@@ -66,6 +66,34 @@ pub fn body(
     fit(body, MAX_CONTROL_DOWN)
 }
 
+/// What a teammate gets of it (`remote-2` R-5): the terminal that is shared, and not the folder
+/// it is in.
+pub fn alone(all: StateBody, session_id: &str) -> StateBody {
+    let one = all.sessions.into_iter().find(|s| s.id == session_id);
+    let one = one.map(|session| {
+        // Each field by its name: a new one is left out until somebody decides about it.
+        let SessionState {
+            id,
+            name,
+            workspace: _,
+            started_at,
+            agent,
+        } = session;
+        SessionState {
+            id,
+            name,
+            workspace: None,
+            started_at,
+            agent,
+        }
+    });
+    StateBody {
+        workspaces: Vec::new(),
+        sessions: one.into_iter().collect(),
+        truncated: false,
+    }
+}
+
 fn pane(node: &PaneNode, running: &HashSet<&str>) -> PaneState {
     match node {
         PaneNode::Leaf { pane, session } => PaneState::Pane {

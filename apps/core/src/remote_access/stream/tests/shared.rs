@@ -32,8 +32,7 @@ fn shared(capabilities: &[Capability]) -> Shared {
 }
 
 fn shared_by(service: Arc<Service>, capabilities: &[Capability], secs: i64) -> Shared {
-    // What a teammate hears nothing of.
-    service.state.lock().unwrap().truncated = true;
+    *service.state.lock().unwrap() = everything();
     let home = home_with(RemoteLimits::default());
     home.access.turn_off().1.unwrap();
     let window = Some(home.windows.open());
@@ -70,8 +69,16 @@ impl Shared {
         assert_eq!(page.next().await["type"], "paired");
         page.say(&json!({"type": "hello", "id": 1, "client": "0.1.0"}));
         assert_eq!(page.next().await["type"], "welcome");
-        assert_eq!(page.next().await, nothing());
+        assert_eq!(page.next().await, the_terminal());
         page
+    }
+
+    /// It comes back without the code.
+    async fn comes_back(&self) -> Page {
+        let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
+        let own = example_key("browser_static");
+        let page = self.join(Browser::connect(&own, &key(), &about));
+        page.connect().await
     }
 
     /// And shows the terminal; gives the first picture too.
@@ -103,9 +110,31 @@ impl Shared {
     }
 }
 
-/// Until the page can show one terminal alone, a teammate hears of none.
-fn nothing() -> Value {
-    json!({"type": "state", "workspaces": [], "sessions": [], "truncated": false})
+/// What the owner sees of this computer: two terminals, in a folder with a telling name.
+fn everything() -> StateBody {
+    let path = "/projeler/gizli-magaza";
+    let agent = json!({"name": "example-agent", "stage": "waiting"});
+    let pane = json!({"pane": 1, "session_id": SESSION});
+    serde_json::from_value(json!({
+        "workspaces": [{"path": path, "name": "gizli-magaza", "active_tab": 0,
+            "tabs": [{"name": "gizli-sekme", "title": null, "root": pane}]}],
+        "sessions": [
+            {"id": OTHER, "name": "gizli-api", "workspace": path,
+                "started_at": "2027-01-01T09:00:00Z", "agent": agent},
+            {"id": SESSION, "name": "frontend", "workspace": path,
+                "started_at": "2027-01-01T09:30:00Z", "agent": agent},
+        ],
+        "truncated": true,
+    }))
+    .unwrap()
+}
+
+/// And what a teammate hears of it: the example of the contract.
+fn the_terminal() -> Value {
+    let examples =
+        include_str!("../../../../../../crates/protocol/contract/remote-2/messages.json");
+    let examples: Value = serde_json::from_str(examples).unwrap();
+    examples["to_browser"][0].clone()
 }
 
 /// Everything the computer sent before it closed, terminal bytes too.
@@ -144,10 +173,7 @@ async fn ac_3_a_teammate_watches_the_terminal_and_comes_back_without_the_code() 
     drop(page.tx.take());
     page.end().await;
 
-    let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
-    let own = example_key("browser_static");
-    let page = shared.join(Browser::connect(&own, &key(), &about));
-    page.connect().await;
+    shared.comes_back().await;
     assert!(!shared.home.access.is_on());
 }
 
@@ -214,21 +240,114 @@ async fn ac_7_no_other_terminal_and_nothing_but_the_terminal() {
         said.push(answer);
     }
     assert_eq!(said[0], said[1], "there is no other");
-    drop(page);
-    for asks in [
-        json!({"type": "start", "id": 4, "workspace": "/is", "cols": 80, "rows": 24}),
-        json!({"type": "rename", "id": 4, "session_id": SESSION, "name": "x"}),
-        json!({"type": "terminate", "id": 4, "session_id": SESSION}),
-    ] {
-        let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
-        let own = example_key("browser_static");
-        let page = shared.join(Browser::connect(&own, &key(), &about));
-        let mut page = page.connect().await;
-        page.say(&asks);
-        assert_eq!(page.end().await.1, Some(CloseCode::Invalid), "{asks}");
-    }
-    assert_eq!(shared.service.calls(), Vec::<String>::new());
     other.kill().unwrap();
+}
+
+/// AC-1: every row of "What the computer accepts", for each choice. A yes leaves the stream
+/// open; a no closes it, and nothing was done.
+#[tokio::test]
+async fn ac_1_each_row_of_what_the_computer_accepts() {
+    let keys = json!("input");
+    let (always, typing, never) = ([true, true], [false, true], [false, false]);
+    let rows = [
+        (json!({"type": "hello", "id": 9, "client": "0.1.0"}), always),
+        (json!({"type": "ack", "view": 1, "bytes": 1}), always),
+        (json!({"type": "pong"}), always),
+        (
+            json!({"type": "attach", "id": 9, "view": 9, "session_id": SESSION}),
+            always,
+        ),
+        (
+            json!({"type": "attach", "id": 9, "view": 9, "session_id": OTHER}),
+            always,
+        ),
+        (json!({"type": "detach", "view": 1}), always),
+        (keys.clone(), typing),
+        (
+            json!({"type": "resize", "view": 1, "cols": 60, "rows": 20}),
+            typing,
+        ),
+        (json!({"type": "release", "view": 1}), typing),
+        (
+            json!({"type": "start", "id": 9, "workspace": "/is", "cols": 80, "rows": 24}),
+            never,
+        ),
+        (
+            json!({"type": "rename", "id": 9, "session_id": SESSION, "name": "x"}),
+            never,
+        ),
+        (
+            json!({"type": "terminate", "id": 9, "session_id": SESSION}),
+            never,
+        ),
+    ];
+    for (choice, capabilities) in [VIEW, BOTH].into_iter().enumerate() {
+        let shared = shared(capabilities);
+        drop(shared.pairs().await);
+        for (row, accepts) in &rows {
+            let mut page = shared.comes_back().await;
+            page.say(&json!({"type": "attach", "id": 2, "view": 1, "session_id": SESSION}));
+            while page.next().await["last"] != true {}
+            if *row == keys {
+                page.typed(1, b"echo tus\r");
+            } else {
+                page.say(row);
+            }
+            page.say(&json!({"type": "attach", "id": 99, "view": 99, "session_id": "ses_yok"}));
+            let what = format!("{row} {capabilities:?}");
+            if accepts[choice] {
+                while page.until("error").await["id"] != 99 {}
+            } else {
+                assert_eq!(page.end().await.1, Some(CloseCode::Invalid), "{what}");
+            }
+        }
+        let mut page = shared.comes_back().await;
+        page.say(&json!({"type": "bye"}));
+        assert_eq!(page.end().await, (vec![], None));
+        assert_eq!(shared.service.calls(), Vec::<String>::new());
+    }
+}
+
+/// AC-7, R-5: looked for in every byte that was sent, whatever the browser asked for.
+#[tokio::test]
+async fn ac_7_no_folder_leaves_the_computer() {
+    let shared = shared(BOTH);
+    let (mut page, _) = shared.watches().await;
+    page.typed(1, b"echo gor^undu\r");
+    page.until_shown(1, "gorundu").await;
+    page.say(&json!({"type": "resize", "view": 1, "cols": 60, "rows": 20}));
+    page.until("size").await;
+    page.say(&json!({"type": "attach", "id": 3, "view": 3, "session_id": OTHER}));
+    page.until("error").await;
+    let renamed = |state: &mut StateBody| state.sessions[1].name = "arayuz".into();
+    renamed(&mut shared.service.state.lock().unwrap());
+    page.until("state").await;
+    shared.home.access.keep_shares(|_| false);
+    page.end().await;
+    for said in ["frontend", "arayuz", "gorundu", "ended_by_owner"] {
+        assert!(page.heard.contains(said), "{said}");
+    }
+    assert!(!page.heard.contains("gizli"), "{}", page.heard);
+}
+
+/// R-5: its name and its agent as they are now; that something else changed is not told.
+#[tokio::test(start_paused = true)]
+async fn ac_7_the_state_follows_the_shared_terminal_and_no_other() {
+    let shared = shared_by(Arc::new(Service::default()), VIEW, 3600);
+    let mut page = shared.pairs().await;
+    let state = || shared.service.state.lock().unwrap();
+    state().sessions[0].name = "gizli-yeni".into();
+    state().workspaces.clear();
+    tokio::time::sleep(LOOK * 3).await;
+    assert!(page.rx.is_empty(), "nothing about it changed");
+    state().sessions[1].name = "arayuz".into();
+    state().sessions[1].agent = None;
+    let mut now = the_terminal();
+    now["sessions"][0]["name"] = json!("arayuz");
+    now["sessions"][0]["agent"] = Value::Null;
+    assert_eq!(page.next().await, now);
+    state().sessions.remove(1);
+    assert_eq!(page.next().await["sessions"], json!([]));
 }
 
 /// AC-5: taken back while the teammate types, and while nothing gets through.
@@ -274,19 +393,29 @@ async fn ac_5_ac_6_the_end_of_the_time_and_the_last_window_close_a_quiet_stream(
     assert!(!shared.settles().await.contains("sonra"));
 }
 
-/// WR-SEC-04: every piece of output is asked about, not only the connection.
+/// WR-SEC-04: every piece of output is asked about, not only the connection; and so is every
+/// request for one.
 #[tokio::test]
 async fn ac_5_no_output_leaves_once_nothing_is_shared() {
-    let shared = shared(VIEW);
-    let (mut page, _) = shared.watches().await;
-    // The shell is awake: what comes next comes before the stream looks by itself.
-    shared.shows("echo ha^zir\r", "hazir").await;
-    page.until_shown(1, "hazir").await;
-    shared.home.loses_shares();
-    shared.shows("echo son^ra\r", "sonra").await;
-    let (said, code) = rest(&mut page).await;
-    assert_eq!(code, Some(CloseCode::EndedByOwner));
-    assert!(!said.contains("sonra"), "{said}");
+    for asks in [false, true] {
+        let shared = shared(VIEW);
+        let (mut page, _) = shared.watches().await;
+        // The shell is awake: what comes next comes before the stream looks by itself.
+        shared.shows("echo ha^zir\r", "hazir").await;
+        page.until_shown(1, "hazir").await;
+        shared.home.loses_shares();
+        if asks {
+            page.say(&json!({"type": "attach", "id": 3, "view": 3, "session_id": SESSION}));
+        } else {
+            shared.shows("echo son^ra\r", "sonra").await;
+        }
+        let (said, code) = rest(&mut page).await;
+        assert_eq!(code, Some(CloseCode::EndedByOwner));
+        // Nor is it told that there is no such terminal: the sharing is over.
+        for wrong in ["sonra", "attached", "not_found"] {
+            assert!(!said.contains(wrong), "{said}");
+        }
+    }
 }
 
 /// AC-6: at once, not when the stream looks again.

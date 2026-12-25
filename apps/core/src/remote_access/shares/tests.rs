@@ -224,6 +224,35 @@ mod live {
         assert_eq!(late, Err(PairError::CodeOver));
     }
 
+    /// AC-13, D-5: with the code goes what nobody can enter any more. Whoever used it stays.
+    #[tokio::test(start_paused = true)]
+    async fn ac_13_a_sharing_ends_with_a_code_that_no_browser_used() {
+        let minutes = |n: u64| Duration::from_secs(60 * n);
+        let (h, _window, ticket) = shared(VIEW);
+        drop(ticket);
+        tokio::time::advance(minutes(6)).await;
+        share(&h, OTHER_GRANT, VIEW, 3600);
+        tokio::time::advance(minutes(5) - Duration::from_secs(1)).await;
+        assert!(h.access.end_unused().is_empty(), "the code still works");
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(h.access.end_unused(), [OTHER_GRANT]);
+        assert!(h.access.end_unused().is_empty(), "it is told once");
+        let again = h.access.admit(&call_for(OTHER_GRANT)).err();
+        assert_eq!(again, Some(RefuseReason::EndedByOwner));
+        assert!(h.access.shares(GRANT));
+
+        // Mistyped too often; the last attempt may still be the right one.
+        let code = share(&h, OTHER_GRANT, VIEW, 3600);
+        let ticket = h.access.admit(&call_for(OTHER_GRANT)).unwrap();
+        for _ in 0..5 {
+            assert_eq!(ticket.pair_begin(), Some(code));
+        }
+        assert!(h.access.end_unused().is_empty(), "somebody is at the door");
+        drop(ticket);
+        assert_eq!(h.access.end_unused(), [OTHER_GRANT]);
+        assert!(h.access.shares(GRANT));
+    }
+
     /// AC-2, AC-7, R-10: what the choice of the owner lets happen, asked each time.
     #[test]
     fn ac_2_watching_is_not_typing_and_one_terminal_is_not_another() {
@@ -296,7 +325,7 @@ mod live {
         let refused = |id: &str| h.access.admit(&call_for(id)).err();
         assert_eq!(refused(GRANT), Some(RefuseReason::NoSign));
         // Whether there is a window is told to nobody else.
-        assert_eq!(refused(OTHER_GRANT), Some(RefuseReason::RemoteOff));
+        assert_eq!(refused(OTHER_GRANT), Some(RefuseReason::EndedByOwner));
         let window = h.windows.open();
         assert_eq!(refused(GRANT), None);
         drop(window);
@@ -357,7 +386,7 @@ mod live {
         assert_eq!(why(&other), None);
         assert_eq!(other.gate().may(Watch, None), Ok(()));
         let again = h.access.admit(&call_for(GRANT)).err();
-        assert_eq!(again, Some(RefuseReason::RemoteOff));
+        assert_eq!(again, Some(RefuseReason::EndedByOwner));
     }
 
     /// AC-5: by the clock of this computer, whatever is on its way.
@@ -376,7 +405,7 @@ mod live {
         assert_eq!(why(&ticket), Some(ByeReason::EndedByOwner));
         assert_eq!(ticket.gate().may(Type, None), Err(ByeReason::EndedByOwner));
         let again = h.access.admit(&call_for(GRANT)).err();
-        assert_eq!(again, Some(RefuseReason::RemoteOff));
+        assert_eq!(again, Some(RefuseReason::EndedByOwner));
     }
 
     /// AC-5: also if nobody cut the stream yet.
@@ -446,7 +475,7 @@ mod live {
         );
         assert!(started.is_on() && started.browsers().is_empty());
         let refused = started.admit(&call_for(GRANT)).err();
-        assert_eq!(refused, Some(RefuseReason::RemoteOff));
+        assert_eq!(refused, Some(RefuseReason::EndedByOwner));
         assert_eq!(ticket.gate().may(Watch, None), Ok(()));
     }
 }

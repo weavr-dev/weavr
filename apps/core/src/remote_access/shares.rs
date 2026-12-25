@@ -70,6 +70,15 @@ impl Share {
         self.until
     }
 
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// Whether no browser used the code and none can any more.
+    pub fn unused(&mut self, now: Instant) -> bool {
+        self.browser.is_none() && !self.slot.works(now.into_std())
+    }
+
     /// `Policy.decide_shared`. `session`: the terminal it is about, if one is named; `key`: the
     /// one the browser proved.
     pub fn decide(

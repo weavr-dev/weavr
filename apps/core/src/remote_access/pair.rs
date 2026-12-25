@@ -86,14 +86,19 @@ impl PairSlot {
         PairCode(groups.join("-"))
     }
 
+    /// Whether another attempt would be taken.
+    pub fn works(&mut self, now: Instant) -> bool {
+        let tries = self.limits.code_tries;
+        self.alive(now).is_some_and(|offer| offer.tries < tries)
+    }
+
     /// Counts an attempt and gives the key to check it with; `None` if there is no code that
     /// still works. An attempt that is never finished has been counted all the same.
     pub fn begin(&mut self, now: Instant) -> Option<[u8; 32]> {
-        let tries = self.limits.code_tries;
-        let offer = self.alive(now)?;
-        if offer.tries >= tries {
+        if !self.works(now) {
             return None;
         }
+        let offer = self.offer.as_mut()?;
         offer.tries += 1;
         Some(offer.psk)
     }

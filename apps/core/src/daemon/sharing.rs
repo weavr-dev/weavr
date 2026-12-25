@@ -3,7 +3,7 @@
 //! one never waits for the relay.
 
 use weavr_client::Held;
-use weavr_policy::{GrantError, Limits, Scope, check_new_grant};
+use weavr_policy::{Capability, GrantError, Limits, Scope, check_new_grant};
 
 use super::DaemonHandler;
 use crate::grants::{self, Made, NewGrant};
@@ -45,6 +45,11 @@ impl DaemonHandler {
         if let Err(e) = check_new_grant(what, &asked.scope, person, asked.length, None, &limits) {
             return refusal(why_not(&e));
         }
+        // To ask and to watch are shared apart (R-13): one ends without the other.
+        let asks = |c: &Capability| matches!(c, Capability::Ask | Capability::Task);
+        if what.iter().any(asks) {
+            return refusal("server:invalid_request");
+        }
         let Some(owner) = crate::account::load(&self.paths) else {
             return refusal("not_logged_in");
         };
@@ -70,6 +75,14 @@ impl DaemonHandler {
                 self.take_back(&held.id);
                 refusal("share_failed")
             }
+        }
+    }
+
+    /// Takes back what nobody can enter any more: its code ran out or was mistyped too often, and
+    /// no browser had used it (D-5). Asks the relay, so nothing else waits for it.
+    pub(super) fn take_back_unused(&self) {
+        for grant_id in self.remote.end_unused() {
+            self.take_back(&grant_id);
         }
     }
 
