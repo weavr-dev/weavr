@@ -13,12 +13,17 @@ const READY_WITHIN: Duration = Duration::from_secs(60);
 
 /// A relay with development login on a fresh database.
 pub async fn fresh() -> Option<String> {
+    fresh_with(&[]).await
+}
+
+/// The same with settings of its own.
+pub async fn fresh_with(settings: &'static [(&str, &str)]) -> Option<String> {
     let (program, admin) = (
         setting("WEAVR_TEST_RELAY")?,
         setting("WEAVR_TEST_DATABASE_URL")?,
     );
     let database = fresh_database(&admin).await;
-    let address = tokio::task::spawn_blocking(move || start(&program, &database));
+    let address = tokio::task::spawn_blocking(move || start(&program, &database, settings));
     Some(format!("http://{}", address.await.unwrap()))
 }
 
@@ -53,7 +58,7 @@ async fn fresh_database(admin: &str) -> String {
 /// Starts the relay and gives its address. It ends when its input closes, and that happens at
 /// the latest when this test program ends, however it does.
 #[allow(clippy::zombie_processes)]
-fn start(program: &str, database: &str) -> String {
+fn start(program: &str, database: &str, settings: &[(&str, &str)]) -> String {
     let mut relay = Command::new(program)
         .env("WEAVR_RELAY_FOR_TESTS", "1")
         .env("WEAVR_RELAY_LISTEN", "127.0.0.1:0")
@@ -63,6 +68,7 @@ fn start(program: &str, database: &str) -> String {
         .env("WEAVR_GITHUB_WEB", "http://127.0.0.1:9")
         .env("WEAVR_GITHUB_API", "http://127.0.0.1:9")
         .env("NO_COLOR", "1")
+        .envs(settings.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

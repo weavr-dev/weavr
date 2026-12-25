@@ -225,7 +225,8 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         "message_id": format!("msg_{:x}", now_ms()),
         "sent_at": weavr_types::iso8601_utc(now_ms()),
         "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
-            "features": [weavr_protocol::remote::FEATURE, weavr_protocol::TALK]}
+            "features": [weavr_protocol::remote::FEATURE, weavr_protocol::TALK,
+                weavr_protocol::TALK_KEPT]}
     });
     if ws.send(Message::text(hello.to_string())).await.is_err() {
         return Ended::Failed("the relay closed the link".into());

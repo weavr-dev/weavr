@@ -122,14 +122,10 @@ fn find_id(answer: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// AC-1 to AC-3: to the room of the team, to one person, and to somebody whose computer is off.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_message_arrives_also_when_its_reader_was_away() {
-    let Some(server) = relay::fresh().await else {
-        return;
-    };
-    let deniz = Home::logged_in(&server, "deniz");
-    let elif = Home::logged_in(&server, "elif");
+/// Two people whose computers are linked, and their team.
+async fn two_of_a_team(server: &str) -> (Home, Home, String) {
+    let deniz = Home::logged_in(server, "deniz");
+    let elif = Home::logged_in(server, "elif");
     deniz.ok(&["team", "create", "Shop"]);
     let invite = deniz.ok(&["team", "invite", "@elif", "--json"]);
     let invite: serde_json::Value = serde_json::from_str(&invite).unwrap();
@@ -137,19 +133,29 @@ async fn a_message_arrives_also_when_its_reader_was_away() {
     let teams = elif.ask(Request::Teams).await;
     let teams = serde_json::to_value(&teams).unwrap();
     let team = find_id(&teams).unwrap_or_else(|| panic!("{teams}"));
-    let team = team.as_str();
     deniz.carried().await;
     elif.carried().await;
+    (deniz, elif, team)
+}
+
+/// AC-1 to AC-3: to the room of the team, to one person, and to somebody whose computer is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_arrives_also_when_its_reader_was_away() {
+    let Some(server) = relay::fresh().await else {
+        return;
+    };
+    let (deniz, elif, team) = two_of_a_team(&server).await;
+    let team = team.as_str();
 
     elif.write(team, None, "Could you look at my pull requests?")
         .await;
     let got = deniz.when(|m| m.len() == 1).await;
     assert_eq!((got[0].login.as_str(), got[0].unread), ("elif", true));
     assert_eq!((got[0].room.as_str(), got[0].mine), (team, false));
-    let sent = elif
-        .when(|m| m.len() == 1 && m[0].state == TalkState::Sent)
-        .await;
-    assert!(sent[0].mine && sent[0].waits_for.is_empty(), "{sent:?}");
+    // Once the reader's own service said so.
+    let there = |m: &TalkView| m.state == TalkState::Sent && m.waits_for.is_empty();
+    let sent = elif.when(|m| m.len() == 1 && there(&m[0])).await;
+    assert!(sent[0].mine);
 
     deniz.write(team, None, "Yes").await;
     let answer = elif.when(|m| m.len() == 2).await;
@@ -171,4 +177,62 @@ async fn a_message_arrives_also_when_its_reader_was_away() {
     elif.when(|m| m[2].waits_for.is_empty()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(deniz.messages().await.len(), 3, "each is there once");
+}
+
+/// A service that stands still, as on a computer that fell asleep: its link stays open and
+/// answers nothing. It goes on when this is dropped, also when a test fails: nothing could stop
+/// it otherwise.
+#[cfg(unix)]
+struct Asleep(String);
+
+#[cfg(unix)]
+impl Asleep {
+    fn new(home: &Home) -> Asleep {
+        let file = std::fs::read_to_string(home.0.path().join("daemon.json")).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&file).unwrap();
+        let asleep = Asleep(file["pid"].as_u64().unwrap().to_string());
+        assert!(asleep.signal("STOP"));
+        asleep
+    }
+
+    fn signal(&self, name: &str) -> bool {
+        let done = Command::new("kill").args(["-s", name, &self.0]).status();
+        done.is_ok_and(|status| status.success())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Asleep {
+    fn drop(&mut self) {
+        self.signal("CONT");
+    }
+}
+
+/// AC-2 for a computer that fell asleep (#52), at first longer than its link stands, then shorter.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_a_computer_that_sleeps_arrives_once_and_its_sender_knows() {
+    // A silent link is closed after two to three of these.
+    const QUIET: &[(&str, &str)] = &[("WEAVR_LINK_PING_SECS", "2")];
+    let Some(server) = relay::fresh_with(QUIET).await else {
+        return;
+    };
+    let (deniz, elif, team) = two_of_a_team(&server).await;
+    for (i, sleeps_ms) in [9_000, 0].into_iter().enumerate() {
+        let text = format!("Could you look at number {i}?");
+        let asleep = Asleep::new(&deniz);
+        elif.write(&team, None, &text).await;
+        let sent = |m: &[TalkView]| m.len() == i + 1 && m[i].state == TalkState::Sent;
+        let waits = |m: &[TalkView]| m[i].waits_for.len() == 1;
+        let shown = elif.when(sent).await;
+        assert!(waits(&shown), "nobody has it yet: {shown:?}");
+        tokio::time::sleep(Duration::from_millis(sleeps_ms)).await;
+        assert!(waits(&elif.messages().await), "nor now");
+        drop(asleep);
+        let got = deniz.when(|m| m.len() == i + 1).await;
+        assert_eq!(texts(&got)[i], text);
+        elif.when(|m| m[i].waits_for.is_empty()).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(deniz.messages().await.len(), i + 1, "each is there once");
+    }
 }
