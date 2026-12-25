@@ -6,7 +6,7 @@ use weavr_types::{SessionId, workspace_key};
 
 use super::app::{App, Effect};
 use super::overlay::{Action, Item, Overlay, Panel};
-use super::watch::{Mark, Seen};
+use super::watch::{Mark, Seen, with_rows};
 
 /// What stands before the work at `index` of `count`.
 pub(super) fn branch(index: usize, count: usize) -> &'static str {
@@ -47,7 +47,8 @@ impl App {
     /// column.
     pub(super) fn agent_list(&self) -> Overlay {
         let mut items = Vec::new();
-        for agent in self.agents.agents() {
+        let agents = self.agents.agents();
+        for agent in &agents {
             let Ok(id) = SessionId::parse(&agent.session) else {
                 continue;
             };
@@ -61,8 +62,9 @@ impl App {
             let show = || Action::GoTo(id.clone());
             let label = format!("{} {}", sign(agent), about.join(" · "));
             items.push(Item::new(label, show()));
-            for (i, child) in agent.children.iter().enumerate() {
-                let branch = branch(i, agent.children.len());
+            let work = with_rows(&agent.children, |id| agents.iter().any(|a| a.session == id));
+            for (i, child) in work.iter().enumerate() {
+                let branch = branch(i, work.len());
                 let label = format!("{branch} {}", self.child_label(child));
                 items.push(Item::new(label, Action::LookAt(id.clone(), child.clone())));
             }
@@ -277,6 +279,63 @@ mod tests {
         app.overlay = None;
         app.on_keys(b"\x02a", area(24));
         assert_eq!(app.on_keys(b"\x1b[B\r", area(24)), asks);
+    }
+
+    /// `session-10` AC-9: `web` is a helper of `api`, which waits for it with a command.
+    #[test]
+    fn a_command_that_waits_for_a_listed_helper_has_no_row_of_its_own() {
+        let mut app = app();
+        let build = Child {
+            id: Some("b2".to_owned()),
+            ..child(Kind::Shell, "Build")
+        };
+        let waits = |session: char| Child {
+            waits_for: Some(sid(session).to_string()),
+            ..child(Kind::Shell, "Wait")
+        };
+        let works = |app: &mut App, background: Vec<Child>, helper: bool| {
+            let api = Sample {
+                background: Some(background),
+                ..sample('a', HERE, "api", "Claude Code", Stage::Idle)
+            };
+            let web = sample('b', HERE, "web", "OpenCode", Stage::Thinking);
+            let both = [api, web].into_iter().take(1 + usize::from(helper));
+            assert_eq!(app.agents.observe(both.collect()), []);
+        };
+        works(&mut app, vec![waits('b')], true);
+        let rows = sidebar(&app, 24);
+        assert_eq!(
+            rows[3..5],
+            ["  › api       bg work ", "    web       working "],
+            "it is still busy: {rows:#?}"
+        );
+        // The row after it is still the one that a click opens.
+        works(&mut app, vec![waits('b'), build], true);
+        let rows = sidebar(&app, 24);
+        assert_eq!(rows[4], "    └─ $ Build        ", "{rows:#?}");
+        let asks = [Effect::LookAt { id: "b2".into() }];
+        assert_eq!(click(&mut app, Target::Work(0, 0)), asks);
+        app.overlay = None;
+        app.on_keys(b"\x02a", area(24));
+        let labels = |app: &App| match &app.overlay {
+            Some(Overlay::Panel(panel)) => {
+                let labels = panel.items.iter().map(|i| i.label.clone());
+                labels.collect::<Vec<String>>()
+            }
+            _ => panic!("no list"),
+        };
+        assert_eq!(labels(&app)[1], "└─ $ Build");
+        assert_eq!(labels(&app).len(), 3);
+        // A helper that is no agent has no row in that window, so there the command has one.
+        app.overlay = None;
+        works(&mut app, vec![waits('b')], false);
+        assert_eq!(sidebar(&app, 24)[4], "    web               ");
+        app.on_keys(b"\x02a", area(24));
+        assert_eq!(labels(&app)[1], "└─ $ Wait");
+        // One that is listed nowhere hides nothing.
+        app.overlay = None;
+        works(&mut app, vec![waits('e')], true);
+        assert_eq!(sidebar(&app, 24)[4], "    └─ $ Wait         ");
     }
 
     #[test]
