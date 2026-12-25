@@ -1433,7 +1433,7 @@ mod tests {
     /// person's, which the run that answers a question is not.
     #[test]
     fn an_answer_does_not_look_into_messages_between_people() {
-        let list = Request::Talk { known: 0 };
+        let list = Request::Talk { known: None };
         assert_eq!(super::refused_from(&list), Some(Answers::Yes));
         let room = "team_1".to_owned();
         assert!(super::person::only(&Request::TalkRead { room }));
