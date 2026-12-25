@@ -1,5 +1,6 @@
 //! The person's own browsers in the interface (`remote-1` §4.2): the sign while one is connected, and the windows behind "Remote access" in the settings.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
@@ -41,6 +42,8 @@ pub struct Browsers {
     pub busy: bool,
     pub error: Option<String>,
     arrivals: Arrivals,
+    /// The sharings that a teammate was seen to use, once this window heard of any.
+    rung: Option<BTreeSet<String>>,
     /// The browser being forgotten, as the person sees it.
     pub forgetting: String,
     /// What cutting did, and since when that is shown.
@@ -52,6 +55,26 @@ pub struct Browsers {
 impl Browsers {
     fn connected(&self) -> &[RemoteConnected] {
         self.status.as_ref().map_or(&[], |s| s.connected.as_slice())
+    }
+
+    /// Whether a teammate came who was not here before. The same sharing rings once: a weak
+    /// connection comes and goes.
+    fn teammate_came(&mut self) -> bool {
+        let Some(status) = &self.status else {
+            return false;
+        };
+        let here = status.watching.iter().map(|w| w.grant_id.clone());
+        match &mut self.rung {
+            Some(rung) => {
+                let before = rung.len();
+                rung.extend(here);
+                rung.len() > before
+            }
+            rung => {
+                *rung = Some(here.collect());
+                false
+            }
+        }
     }
 
     fn note(&self) -> Option<&str> {
@@ -68,16 +91,17 @@ impl Browsers {
 }
 
 impl App {
-    /// The sign that a browser is connected, at the right end of the last row. On a very narrow
-    /// terminal only its light is left.
+    /// The sign that somebody is connected, at the right end of the last row. For the person's
+    /// own browser only its light is left on a very narrow terminal.
     pub(super) fn sign(&self, area: Rect) -> Option<(Rect, String)> {
-        if self.browsers.connected().is_empty() || area.width < 3 {
+        if !self.is_watched() || area.width < 3 {
             return None;
         }
-        let sign = self.texts.get("tui.marker.sign");
-        let sign = match area.width >= NAMES_FROM {
-            true => format!(" {sign} "),
-            false => format!(" {} ", sign.chars().take(1).collect::<String>()),
+        let own = !self.browsers.connected().is_empty();
+        let words = self.sign_words(own, area.width - 2);
+        let sign = match area.width >= NAMES_FROM || !self.teammates().is_empty() {
+            true => format!(" {words} "),
+            false => format!(" {} ", words.chars().take(1).collect::<String>()),
         };
         let wide = width(&sign);
         let y = area.bottom().saturating_sub(1);
@@ -101,14 +125,17 @@ impl App {
         }
     }
 
-    /// The one gesture that cuts (WR-UI-10): it also turns remote access off, or the browser
-    /// would be back within seconds.
+    /// The one gesture that cuts everybody off (WR-UI-10): it ends what teammates are connected
+    /// to, and turns remote access off where one's own browser is, or that would be back within
+    /// seconds.
     pub(super) fn cut_browsers(&mut self, effects: &mut Vec<Effect>) {
-        if self.browsers.connected().is_empty() {
+        if !self.is_watched() {
             self.notice = Some(Notice::Text(self.texts.get("tui.browsers.none_connected")));
-        } else {
+        }
+        if !self.browsers.connected().is_empty() {
             effects.push(Effect::CutBrowsers);
         }
+        self.cut_teammates(effects);
     }
 
     /// Whether a click at (`col`, `row`) is on the sign or on the note about the cut, which come
@@ -166,8 +193,9 @@ impl App {
         self.browsers.under.retain(stay);
     }
 
-    /// The service's word on remote access; `None` when it gives none. `true` if a browser came
-    /// since the last time: that rings, also with the sounds turned off, as it is a warning.
+    /// The service's word on remote access; `None` when it gives none. `true` if a browser or a
+    /// teammate came since the last time: that rings, also with the sounds turned off, as it is
+    /// a warning.
     #[must_use]
     pub fn browsers_told(&mut self, status: Option<RemoteStatus>) -> bool {
         let last = status.as_ref().map(|s| s.last_arrival);
@@ -175,7 +203,8 @@ impl App {
         if self.page().is_some_and(|(page, _)| page == Page::Connected) {
             self.refresh_page();
         }
-        last.is_some_and(|last| self.browsers.arrivals.news(last))
+        let teammate = self.browsers.teammate_came();
+        last.is_some_and(|last| self.browsers.arrivals.news(last)) || teammate
     }
 
     /// A browser was forgotten here; `text` says what that did.
@@ -232,9 +261,9 @@ impl App {
         }
     }
 
-    /// Whether a browser is connected now.
+    /// Whether a browser of one's own or a teammate is connected now.
     pub(super) fn is_watched(&self) -> bool {
-        !self.browsers.connected().is_empty()
+        !self.browsers.connected().is_empty() || !self.teammates().is_empty()
     }
 
     fn logged_in(&self) -> bool {
@@ -284,18 +313,28 @@ impl App {
             let name = shown(&c.label, &c.browser_id);
             format!("{name} · {}", lasted(texts, now_ms() - c.since_ms))
         });
-        let also = texts.get("tui.marker.also_off");
-        let settings = Action::OpenPage(Page::Browsers);
+        let mut lines: Vec<String> = self.teammate_lines().chain(each).collect();
+        let mut items = self.teammate_items();
+        let (title, disconnect) = match items.is_empty() {
+            true => ("tui.marker.connected", "tui.marker.disconnect"),
+            false => ("tui.marker.others", "tui.marker.disconnect_own"),
+        };
+        // Ending a sharing leaves remote access as it is (`remote-2` R-11).
+        if !self.browsers.connected().is_empty() {
+            lines.extend([String::new(), texts.get("tui.marker.also_off")]);
+            let settings = Action::OpenPage(Page::Browsers);
+            items.extend([
+                self.item(disconnect, Action::TurnBrowsersOff),
+                self.item("tui.marker.settings", settings),
+            ]);
+        }
         Panel {
             page: Some(Page::Connected),
             // In the corner, above the sign.
             at: Some((u16::MAX, u16::MAX)),
-            title: texts.get("tui.marker.connected"),
-            lines: each.chain([String::new(), also]).collect(),
-            items: vec![
-                self.item("tui.marker.disconnect", Action::TurnBrowsersOff),
-                self.item("tui.marker.settings", settings),
-            ],
+            title: texts.get(title),
+            lines,
+            items,
             ..Panel::default()
         }
     }

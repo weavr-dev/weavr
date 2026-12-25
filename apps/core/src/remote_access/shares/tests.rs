@@ -333,13 +333,16 @@ mod live {
         assert!(h.access.admit(&call()).is_ok(), "own access needs none");
     }
 
-    /// AC-6: also when the next one opens before anybody looked.
+    /// AC-6: also when the next one opens before anybody looked. That one names nobody whose
+    /// connection is over, though the sharing stands and the stream has not gone yet.
     #[tokio::test]
     async fn ac_6_the_last_window_that_closes_ends_the_stream() {
         let (h, window, ticket) = shared(BOTH);
+        let there = || h.access.watching().len();
         let second = h.windows.open();
         drop(window);
         assert_eq!(ticket.gate().may(Type, None), Ok(()));
+        assert_eq!(there(), 1);
         drop(second);
         let _later = h.windows.open();
         assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::NoSign));
@@ -347,10 +350,13 @@ mod live {
         assert!(!ticket.knows(&KEY));
         ticket.over().unwrap().await;
         assert_eq!(why(&ticket), Some(ByeReason::NoSign));
+        assert_eq!(there(), 0);
         // The sharing stands, and its browser may come back.
+        assert!(h.access.shares(GRANT));
         drop(ticket);
         let back = h.access.admit(&call_for(GRANT)).unwrap();
         assert_eq!(back.proved(&KEY), Ok(()));
+        assert_eq!(there(), 1);
     }
 
     /// AC-6: nothing gets paired out of sight of the owner.

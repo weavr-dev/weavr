@@ -41,7 +41,10 @@ pub const PROTOCOL: u32 = 1;
 /// 10: [`Request::Talk`], [`Request::TalkSend`], [`Request::TalkRead`].
 ///
 /// 11: [`Response::SharedLive`] to a [`Request::Grant`] of a live terminal.
-pub const CONTRACT: u32 = 11;
+///
+/// 12: `watching` in a [`RemoteStatus`]. A window sends [`Request::ShowsSign`] only to a service
+/// that says who watches: without it the window would stand for a sign that it cannot show.
+pub const CONTRACT: u32 = 12;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,9 +312,6 @@ pub enum Request {
     /// window counts until the connection ends, which anything else said on it does too. An
     /// interface keeps another one for its requests, and says it again to a service that started
     /// anew. A person's: a program started from a session is told so and does not count.
-    ///
-    /// No surface relies on it yet, so [`CONTRACT`] stays: whoever is refused, also with
-    /// `unsupported_request` by a service from before it, does not count.
     ShowsSign,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.
@@ -895,6 +895,24 @@ pub struct RemoteStatus {
     /// ring then.
     #[serde(default)]
     pub last_arrival: i64,
+    /// Teammates who are connected to a terminal that is shared live (`remote-2` R-7), each
+    /// sharing once: who may type first, then the longest connected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watching: Vec<RemoteWatching>,
+}
+
+/// A teammate who sees one terminal of this computer now, and may type in it if it was shared so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteWatching {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    pub types: bool,
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
 }
 
 /// A browser that is connected now.

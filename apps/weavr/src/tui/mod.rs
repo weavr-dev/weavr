@@ -38,6 +38,7 @@ pub mod shares;
 pub mod sharing;
 pub mod shown;
 mod teaching;
+mod teammates;
 #[cfg(test)]
 mod testing;
 pub mod theme;
@@ -367,30 +368,54 @@ fn typed_folder(text: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf>
 /// How often the interface asks who is connected (`remote-1` §3.1).
 const BROWSERS_POLL: Duration = Duration::from_secs(1);
 
+/// The service answers this from memory. One that takes longer tells nobody who is connected.
+const BROWSERS_WAIT: Duration = Duration::from_secs(5);
+
 /// Asks the service who is connected, on a connection of its own: nothing else may hold it up.
+/// Only as long as it is told, this window counts as one that shows it (`remote-2` R-7).
 async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report>) {
     let mut open = None;
+    // The connection that counts, or that it was refused, for as long as `open` lives.
+    let mut counts: Option<Option<Connection>> = None;
     loop {
         if open.is_none() {
             open = ipc::connect(&paths).await.ok();
         }
         let mut said = None;
         if let Some(conn) = &mut open {
-            match conn.call(Request::RemoteStatus {}).await {
-                Ok(Response::Remote(status)) => said = Some(*status),
-                Ok(Response::Error { code }) if crate::commands::unknown_to_service(&code) => {
+            let asked = conn.call(Request::RemoteStatus {});
+            match tokio::time::timeout(BROWSERS_WAIT, asked).await {
+                Ok(Ok(Response::Remote(status))) => said = Some(*status),
+                Ok(Ok(Response::Error { code })) if crate::commands::unknown_to_service(&code) => {
                     let _ = reports.send(Report::NoBrowsers);
                     return;
                 }
-                Ok(_) => {}
-                Err(_) => open = None,
+                Ok(Ok(_)) => {}
+                Ok(Err(_)) | Err(_) => open = None,
             }
         }
+        let told = said.is_some();
         if reports.send(Report::Browsers(said)).is_err() {
             return;
         }
+        match &open {
+            Some(conn) if told && conn.contract >= teammates::SAYS_WHO => {
+                if counts.is_none() {
+                    counts = Some(count_window(&paths).await);
+                }
+            }
+            _ => counts = None,
+        }
         tokio::time::sleep(BROWSERS_POLL).await;
     }
+}
+
+/// A connection by which the service counts this window until it is dropped; `None` where the
+/// service does not, as in a terminal that Weavr runs (OQ-19).
+async fn count_window(paths: &StatePaths) -> Option<Connection> {
+    let mut conn = ipc::connect(paths).await.ok()?;
+    let counted = conn.call(Request::ShowsSign).await;
+    matches!(counted, Ok(Response::Counted { .. })).then_some(conn)
 }
 
 /// Rings the terminal's bell; most terminals also flash their window or taskbar button.

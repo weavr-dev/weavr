@@ -5,16 +5,16 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[cfg(feature = "share-terminal")]
 #[path = "support/screen.rs"]
 mod screen;
 mod support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::played::{Asked, answer, play, run, with_account};
-use support::{TestHome, text};
+use support::{TestHome, text, wait_until};
 
 const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
 
@@ -109,11 +109,79 @@ async fn the_lists_name_the_choice_and_taking_one_back_ends_both() {
     assert_eq!(asked.lock().unwrap().iter().filter(revoked).count(), 4);
 }
 
+/// AC-6: a window stands for a sign that somebody sees. So it says that it shows one only to a
+/// service that has just told it who is there, and not to one that never does.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_6_a_window_counts_only_where_it_is_told_who_is_there() {
+    for (contract, says_who) in [(weavr_client::CONTRACT, true), (11, false)] {
+        let home = Arc::new(TestHome::new());
+        with_account(&home);
+        let folder = home.path().to_path_buf();
+        let asked = play(&home, move |request| {
+            match request["type"].as_str().unwrap() {
+                "Hello" => vec![json!({
+                    "type": "Welcome", "daemon_version": "1.0.3+0000000", "lost": [],
+                    "contract": contract,
+                })],
+                "OpenWorkspace" => vec![json!({
+                    "type": "Workspace", "path": folder, "sessions": [], "revision": 1,
+                    "layout": weavr_types::Layout::new(None),
+                })],
+                "RemoteStatus" => vec![json!({
+                    "type": "Remote", "on": false, "connected": [], "browsers": [], "offer": 0,
+                    "pairing": {"state": "none"},
+                    "watching": [{
+                        "grant_id": "grt_1", "login": "deniz", "session_id": "ses_0a1b2c3d",
+                        "alias": "api", "types": true, "since_ms": 0,
+                        "expires_at": "2027-01-01T10:15:00Z",
+                    }],
+                })],
+                "ShowsSign" => vec![json!({"type": "Counted", "windows": 1})],
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        let heard = Arc::clone(&asked);
+        let shown = move || {
+            let args = ["workspace", "open"];
+            let view = screen::run_in_terminal(&home, home.path(), &args, &[]);
+            if !says_who {
+                let asks = || view.screen_text().contains("Restart it now?");
+                assert!(
+                    wait_until(Duration::from_secs(30), asks),
+                    "{}",
+                    view.screen_text()
+                );
+                view.write_input(b"n\r").unwrap();
+            }
+            let nth = |kind: &str| {
+                let heard = heard.lock().unwrap();
+                heard.iter().position(|r| r["type"] == kind)
+            };
+            let count = |kind: &str| {
+                let heard = heard.lock().unwrap();
+                heard.iter().filter(|r| r["type"] == kind).count()
+            };
+            let looked = wait_until(Duration::from_secs(30), || count("RemoteStatus") >= 3);
+            assert!(looked, "{}", view.screen_text());
+            let named = || view.screen_text().contains("@deniz can type in api");
+            assert!(
+                wait_until(Duration::from_secs(10), named),
+                "{}",
+                view.screen_text()
+            );
+            assert_eq!(
+                count("ShowsSign"),
+                usize::from(says_who),
+                "contract {contract}"
+            );
+            assert!(!says_who || nth("RemoteStatus") < nth("ShowsSign"));
+        };
+        tokio::task::spawn_blocking(shown).await.unwrap();
+    }
+}
+
 #[cfg(feature = "share-terminal")]
 mod trial {
-    use std::time::Duration;
-
-    use super::support::wait_until;
     use super::*;
     use weavr_client::CONTRACT;
 

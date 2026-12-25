@@ -102,6 +102,7 @@ pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Fa
         "server:unauthenticated" | "server:device_only" => (EXIT_REFUSED, "error.device_removed"),
         "server:unsupported" => (EXIT_USAGE, "error.grant_server_old"),
         "share_failed" => (EXIT_UNREACHABLE, "error.share_failed"),
+        "share_ended_here" => (EXIT_UNREACHABLE, "error.share_ended_here"),
         "earlier_grant_kept" => (EXIT_UNREACHABLE, "error.grant_earlier_kept"),
         "server:unreachable" => (EXIT_UNREACHABLE, "error.grant_unreachable"),
         "server:unanswered" => (EXIT_UNREACHABLE, "error.server_unanswered"),
