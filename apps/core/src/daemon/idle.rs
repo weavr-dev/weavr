@@ -82,10 +82,7 @@ impl DaemonHandler {
         let Some(root) = process.pid() else {
             return Some(view());
         };
-        let line = |p: &weavr_adapter::ProcInfo| {
-            let listed = Some(p.command_line.clone()).filter(|l| !l.is_empty());
-            listed.or_else(|| crate::platform::command_line(p.pid))
-        };
+        let line = crate::platform::line_of;
         if let Some(program) = weavr_adapter::runs_in_shell(table, root, line) {
             return Some(named(what(&program.name)));
         }

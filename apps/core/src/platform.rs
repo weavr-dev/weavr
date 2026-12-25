@@ -360,8 +360,14 @@ fn environment_of(_pid: u32) -> Option<Vec<u8>> {
     None
 }
 
-/// The command line of `pid`, which [`processes`] leaves out on Windows. It may hold anything a
-/// person typed, so it is only compared and never kept.
+/// The command line of a process of [`processes`], which leaves it out on Windows.
+pub(crate) fn line_of(process: &weavr_adapter::ProcInfo) -> Option<String> {
+    let listed = Some(process.command_line.clone()).filter(|line| !line.is_empty());
+    listed.or_else(|| command_line(process.pid))
+}
+
+/// The command line of `pid`. It may hold anything a person typed, so it is only compared and
+/// never kept.
 #[cfg(all(windows, target_pointer_width = "64"))]
 pub(crate) fn command_line(pid: u32) -> Option<String> {
     started_with(pid, StartedWith::CommandLine)
@@ -691,6 +697,20 @@ mod parents {
             (30, 20, Some(400)),
         ];
         assert!(!below_the_service(&person));
+    }
+
+    /// The tool of a terminal that was closed still ends, and a new shell got the number of the
+    /// one that had started it: a question to the shell must not go to that tool.
+    #[test]
+    fn a_shell_with_the_number_of_an_ended_one_does_not_get_its_agent() {
+        const SHELL: u32 = 40;
+        let agent_in = |shell_started| {
+            let mut listed = table(&[(50, SHELL, Some(100)), (SHELL, SERVICE, shell_started)]);
+            listed[0].name = "opencode.exe".into();
+            weavr_adapter::find_agent(&listed, SHELL).map(|(_, tool)| tool.pid)
+        };
+        assert_eq!(agent_in(Some(300)), None);
+        assert_eq!(agent_in(Some(90)), Some(50), "its own");
     }
 
     #[test]
