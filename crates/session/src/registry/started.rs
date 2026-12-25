@@ -164,7 +164,9 @@ impl SessionRegistry {
 
     /// Notes which AI tool runs in a running session now. That there is none any more counts
     /// after a while, or at once when `sure`: when the computer shuts down, a tool may end a
-    /// moment before its session, and several windows may look in that moment.
+    /// moment before its session, and several windows may look in that moment. The same holds,
+    /// also when `sure`, for a tool that is still there and says no longer which conversation it
+    /// has: that is how one looks that is ending (`adapter-13` L-4).
     pub fn saw_tool(&self, id: &SessionId, tool: Option<OpenTool>, sure: bool) {
         let mut sessions = lock(&self.inner.sessions);
         let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) else {
@@ -174,10 +176,14 @@ impl SessionRegistry {
             return;
         }
         let now = self.inner.clock.now_ms();
+        let silent = tool.as_ref().is_some_and(|new| {
+            let had = entry.tool.as_ref();
+            new.conversation.is_none()
+                && had.is_some_and(|h| h.provider == new.provider && h.conversation.is_some())
+        });
         if entry.tool == tool {
             entry.missed_since = None;
-        } else if tool.is_none()
-            && !sure
+        } else if (silent || (tool.is_none() && !sure))
             && now - *entry.missed_since.get_or_insert(now) < GONE_AFTER_MS
         {
             // It may be back, or the session may end too.

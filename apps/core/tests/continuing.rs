@@ -707,6 +707,30 @@ async fn an_agent_goes_on_whatever_it_was_started_with() {
     assert_eq!(asks.continues, Some(Continues::Choose));
 }
 
+/// AC-8: whoever looks while everything is being stopped may see a tool that is ending. It is
+/// still there and says no longer which conversation it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_ends_a_moment_before_its_shell_goes_on() {
+    let place = Place::new();
+    let shell = place.shell(None, &[]).await;
+    let mut view = place.attach(&shell.id).await;
+    says(&mut view, &format!("\"{}\"", place.tool)).await;
+    sees(&mut view, "fix lint errors").await;
+    says(&mut view, "hello").await;
+    sees(&mut view, "LIVE ANSWER: hello").await;
+    let conversation = place.records().remove(0);
+    place.shows(Some(&shell.id)).await;
+    place.call(Request::Stages).await;
+    std::fs::remove_dir_all(place.home.path().join("claude/sessions")).unwrap();
+    place.call(Request::Stages).await;
+
+    assert_eq!(place.left().await.continues, Some(Continues::Yes));
+    let (_, _, went_on) = place.go_on(&[]).await;
+    let new = went_on[0].new.as_ref().unwrap();
+    let resumed = format!("Resumed {conversation}");
+    sees(&mut place.attach(new).await, &resumed).await;
+}
+
 /// AC-2.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_surfaces_at_once_start_nothing_twice() {
