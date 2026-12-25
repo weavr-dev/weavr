@@ -54,10 +54,19 @@ fn wait_for(file: &Path) -> String {
     panic!("no result in {}", file.display());
 }
 
+/// Another program writes it. A test beside this one that starts a program would take the open file
+/// along for a moment, and Linux starts nothing that is open for writing.
 fn write_program(file: &Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(file, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let written = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+            "sh",
+        ])
+        .arg(format!("#!/bin/sh\n{script}\n"))
+        .arg(file)
+        .status();
+    assert!(written.unwrap().success());
 }
 
 /// An app that was started from its icon has only the folders of the system on its `PATH`. A tool

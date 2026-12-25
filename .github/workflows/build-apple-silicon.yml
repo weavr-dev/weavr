@@ -1,0 +1,121 @@
+# Tests Weavr on a Mac with an Apple processor, builds it there, and tries the build as a person
+# would: installed, started from its archive, and as the update of the build that is out.
+# Leaves the archive as the artifact build-macos-aarch64 and publishes nothing.
+#
+# Called by apple-silicon.yml for a release that is out, and by publish.yml for a tag and for a
+# trial of a branch.
+name: build for Apple silicon
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: The whole hash of the commit
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      name:
+        description: What the name of the archive begins with
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    # apple-silicon.yml looks for this name.
+    name: Apple silicon ${{ inputs.version }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      COMMIT: ${{ inputs.commit }}
+      VERSION: ${{ inputs.version }}
+      NAME: ${{ inputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+
+      - name: Rust, the version of rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos-aarch64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      # As in checks.yml, which has no such machine.
+      - name: Tests
+        timeout-minutes: 25
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          cargo build --locked -p weavr-core -p weavr-cli --bins --examples
+          # Into a file: a service that a failed test left behind would keep a pipe open.
+          : > tests.log
+          tail -f tests.log &
+          shown=$!
+          result=0
+          cargo test --workspace --locked --no-fail-fast -- --test-threads 2 >> tests.log 2>&1 || result=$?
+          sleep 2
+          kill "$shown"
+          exit "$result"
+
+      - name: The number of this release
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: python3 install/version.py set "$VERSION"
+
+      - name: Build weavr
+        run: |
+          # A build notes its commit from here (crates/client/build.rs), and the machine's own value
+          # is the newest commit of main, which can be a later one.
+          export GITHUB_SHA="$COMMIT"
+          cargo build --release --locked -p weavr-cli -p weavr-core
+          said=$(target/release/weavr-core --version)
+          echo "$said"
+          [ "$said" = "weavr-core $VERSION+${COMMIT:0:7}" ] || { echo "expected $VERSION+${COMMIT:0:7}"; exit 1; }
+
+      - name: Test the installer with this build
+        run: sh install/test-install.sh target/release/weavr
+
+      - name: Package
+        run: |
+          mkdir -p out/files
+          tar -czf "out/files/$NAME-macos-aarch64.tar.gz" -C target/release weavr weavr-core
+
+      - name: The program in the archive starts and says its number
+        run: |
+          mkdir new && tar -xzf "out/files/$NAME-macos-aarch64.tar.gz" -C new
+          said=$(new/weavr --version)
+          echo "$said"
+          [ "$said" = "weavr $VERSION" ] || { echo "expected weavr $VERSION"; exit 1; }
+
+      # A release is installed by the one before it. If that fails, or the new service does not start
+      # on what the old one left, no later release reaches these computers either.
+      - name: The build that is out becomes this one
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          gh release view edge --json assets --jq '.assets[].name' > assets.txt
+          grep -- '-macos-aarch64\.tar\.gz$' assets.txt > before.txt \
+            || echo "::warning::not tested: no release holds a build for this kind of Mac yet"
+          while read -r before; do
+            echo "from $before"
+            gh release download edge --pattern "$before" --dir live
+            python3 install/test-update.py "live/$before" "out/files/$NAME-macos-aarch64.tar.gz" "${COMMIT:0:7}" < /dev/null
+          done < before.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-macos-aarch64
+          path: out/
