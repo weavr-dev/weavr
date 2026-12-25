@@ -319,6 +319,33 @@ mod tests {
         }
     }
 
+    /// AC-9: with the words of `weavr grants`, in every version.
+    #[test]
+    fn the_list_of_what_one_shares_names_the_choice() {
+        let held = |alias: &str, capabilities: &[&str]| -> weavr_client::Held {
+            let grant = serde_json::json!({
+                "id": "grt_1", "session_id": "ses_1", "session_alias": alias, "grantee": "deniz",
+                "expires_at": "2027-01-01T10:15:00Z", "capabilities": capabilities,
+            });
+            serde_json::from_value(grant).unwrap()
+        };
+        let mut app = app("en");
+        let grants = [
+            held("api", &["discover", "status", "view"]),
+            held("web", &["discover", "status", "view", "control"]),
+            held("docs", &["discover", "status", "ask"]),
+        ];
+        app.shares = crate::tui::shares::Shares::new(&grants, &[], "2027-01-01T10:00:00Z");
+        assert_eq!(
+            app.team_shares_lines()[1..4],
+            [
+                "  api → @deniz · watch only",
+                "  web → @deniz · watch and type",
+                "  docs → @deniz",
+            ]
+        );
+    }
+
     #[cfg(feature = "share-terminal")]
     mod trial {
         use std::time::Duration;
