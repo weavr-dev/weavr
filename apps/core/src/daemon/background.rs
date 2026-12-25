@@ -41,7 +41,7 @@ impl DaemonHandler {
 
     /// Keeps teammates' lists right between the link's beats: a shared session that ended is
     /// told at once, however it ended, and a changed agent state soon after.
-    fn follow_shares(&self) {
+    pub(super) fn follow_shares(&self) {
         let (me, mut events) = (self.me.clone(), self.registry.events());
         self.runtime.spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
@@ -52,6 +52,7 @@ impl DaemonHandler {
                     Err(RecvError::Closed) => return,
                 }
                 let Some(h) = me.upgrade() else { return };
+                h.end_shares_of_ended();
                 if h.sharing() {
                     h.publish();
                 }
@@ -63,8 +64,12 @@ impl DaemonHandler {
                 tokio::time::sleep(SHARES_LOOK).await;
                 let Some(h) = me.upgrade() else { return };
                 // A share also ends by itself, with its time or its session.
-                let conversations = Arc::clone(&h.conversations);
-                let _ = tokio::task::spawn_blocking(move || conversations.end_ungranted()).await;
+                let this = Arc::clone(&h);
+                let _ = tokio::task::spawn_blocking(move || {
+                    this.end_unshared();
+                    this.conversations.end_ungranted();
+                })
+                .await;
                 let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
                 if linked && h.sharing() {
                     let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;

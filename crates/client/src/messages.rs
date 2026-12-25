@@ -641,6 +641,14 @@ pub enum Response {
         offer: u64,
         expires_in_secs: u32,
     },
+    /// A terminal is shared live with one person (`remote-2`).
+    SharedLive {
+        /// As [`Request::Grant`] is answered for the other capabilities.
+        grant: serde_json::Value,
+        /// For that person's browser, once. The owner tells it to them.
+        code: PairCode,
+        expires_in_secs: u32,
+    },
     /// Remote access was turned off; every browser is cut.
     RemoteOff(RemoteCut),
     /// A browser was forgotten, and cut if it was connected.

@@ -168,6 +168,15 @@ fn relay(paths: &StatePaths) -> Result<(Relay, String), Response> {
     Ok((Relay::new(&current.server), credential))
 }
 
+/// A grant that the relay made.
+pub struct Made {
+    pub held: Held,
+    /// For the surface that asked.
+    pub shown: Value,
+    /// An earlier grant that allows more could not be taken back.
+    pub kept: bool,
+}
+
 /// What the owner confirmed.
 pub struct NewGrant {
     /// Login; `None`: everyone on the team.
@@ -184,6 +193,11 @@ pub struct NewGrant {
 }
 
 impl NewGrant {
+    /// Whether it opens a live terminal (`remote-2`).
+    pub fn is_live(&self) -> bool {
+        self.capabilities.iter().any(|c| c.is_live())
+    }
+
     /// The request. What a relay from before `policy-2` can grant is asked in its words; for
     /// the rest `scope` replaces `session_id`, which such a relay refuses instead of granting
     /// something else.
@@ -252,41 +266,66 @@ pub fn workspace_scope(paths: &StatePaths, key: &str) -> Scope {
 }
 
 pub fn create(paths: &StatePaths, runtime: &tokio::runtime::Handle, g: &NewGrant) -> Response {
-    let (remote, credential) = match relay(paths) {
-        Ok(r) => r,
-        Err(reply) => return reply,
-    };
+    match make(paths, runtime, g) {
+        Ok(Made { kept: true, .. }) => refusal("earlier_grant_kept"),
+        Ok(made) => Response::Json { value: made.shown },
+        Err(reply) => reply,
+    }
+}
+
+/// Asks the relay for the grant and keeps it.
+pub fn make(
+    paths: &StatePaths,
+    runtime: &tokio::runtime::Handle,
+    g: &NewGrant,
+) -> Result<Made, Response> {
+    let (remote, credential) = relay(paths)?;
     let reply = remote.api(Method::POST, "/api/grants", &credential, g.body());
-    let mut grant = match runtime.block_on(reply) {
+    let reply = match runtime.block_on(reply) {
         Ok(grant) => grant,
         // The body could not be read there: a relay that does not know this kind of grant.
-        Err(RelayError::Failed(422, _)) => {
-            return refusal("server:unsupported");
-        }
-        Err(e) => return relay_error(e),
+        Err(RelayError::Failed(422, _)) => return Err(refusal("server:unsupported")),
+        Err(e) => return Err(relay_error(e)),
     };
-    let held = g.held(&grant);
+    let mut made = keep_made(paths, g, reply);
+    let held = &made.held;
     // What was said last holds: an earlier grant for the same people and place that allows
     // more does not stay beside it.
     let now = now();
     let earlier: Vec<String> = local_copy(paths)
         .into_iter()
-        .filter(|old| old.holds(&now) && same_target(old, &held) && wider_than(old, &held))
+        .filter(|old| old.holds(&now) && same_target(old, held) && wider_than(old, held))
         .map(|old| old.id)
         .collect();
-    change_copy(paths, |copy| copy.push(held.clone()));
     for id in earlier {
         if let Response::Error { code } = revoke(paths, runtime, &id, None)
             && code != "server:not_found"
         {
             tracing::warn!(code, "an earlier, wider grant could not be taken back");
-            return refusal("earlier_grant_kept");
+            made.kept = true;
+            break;
         }
     }
-    if let (Some(shown), Value::Object(said)) = (grant.as_object_mut(), json!(held)) {
+    Ok(made)
+}
+
+/// Writes the grant that the relay made into the copy, as it was confirmed here.
+pub(crate) fn keep_made(paths: &StatePaths, g: &NewGrant, mut reply: Value) -> Made {
+    let held = g.held(&reply);
+    change_copy(paths, |copy| copy.push(held.clone()));
+    if let (Some(shown), Value::Object(said)) = (reply.as_object_mut(), json!(held)) {
         shown.extend(said.into_iter().filter(|(key, _)| key != "workspace"));
     }
-    Response::Json { value: grant }
+    Made {
+        held,
+        shown: reply,
+        kept: false,
+    }
+}
+
+/// Drops the copy of this grant: whatever the relay says, it allows nothing here.
+pub fn forget(paths: &StatePaths, grant_id: &str) {
+    keep(paths, |g| g.id != grant_id);
 }
 
 pub fn revoke(

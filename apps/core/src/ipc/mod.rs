@@ -54,11 +54,25 @@ impl Caller {
         self.0.as_ref()?.in_session()
     }
 
+    /// Waits until the process has ended, or cannot be told to run. The connection does not say
+    /// it: another process may have been handed its end.
+    async fn ended(&self) {
+        while let Some(process) = self.0.clone() {
+            if run_blocking(move || process.runs()).await != Some(true) {
+                return;
+            }
+            tokio::time::sleep(CALLER_LOOK).await;
+        }
+    }
+
     /// This connection, without keeping hold of it.
     pub(crate) fn to_ref(&self) -> CallerRef {
         CallerRef(self.0.as_ref().map(Arc::downgrade).unwrap_or_default())
     }
 }
+
+/// How often the program behind a window that shows the sign is looked at.
+const CALLER_LOOK: Duration = Duration::from_secs(2);
 
 /// Points to the caller of one connection while that is open.
 pub(crate) struct CallerRef(Weak<ClientProcess>);
@@ -342,7 +356,10 @@ async fn handle_connection<S>(
                         let counted = Response::Counted { windows };
                         if send_control(&mut stream, &counted).await.is_ok() {
                             // Nothing is answered from here on, so the end is seen at once.
-                            let _ = frame::read_frame(&mut stream).await;
+                            tokio::select! {
+                                _ = frame::read_frame(&mut stream) => {}
+                                () = caller.ended() => {}
+                            }
                         }
                         return;
                     }

@@ -9,6 +9,7 @@ mod followed;
 mod helpers;
 mod idle;
 mod person;
+mod sharing;
 mod starting;
 mod streams;
 mod typed;
@@ -702,6 +703,7 @@ impl DaemonHandler {
 
     /// A person gave or took back a share: questions that came by one that is gone end now.
     fn shares_changed(&self) {
+        self.end_unshared();
         self.conversations.end_ungranted();
         self.publish();
     }
@@ -967,7 +969,12 @@ impl DaemonHandler {
                     mode,
                     team,
                 };
-                let reply = crate::grants::create(&self.paths, &self.runtime, &grant);
+                let make = |g: &_| crate::grants::make(&self.paths, &self.runtime, g);
+                let reply = if grant.is_live() {
+                    self.share_live(&grant, make)
+                } else {
+                    crate::grants::create(&self.paths, &self.runtime, &grant)
+                };
                 self.shares_changed();
                 reply
             }
@@ -975,8 +982,7 @@ impl DaemonHandler {
                 grant_id,
                 capability,
             } => {
-                let taken = capability.as_deref();
-                let reply = crate::grants::revoke(&self.paths, &self.runtime, &grant_id, taken);
+                let reply = self.revoke_grant(&grant_id, capability.as_deref());
                 self.shares_changed();
                 reply
             }
@@ -987,7 +993,7 @@ impl DaemonHandler {
                     Err(_) if target.starts_with("ses_") => target,
                     Err(reply) => return reply,
                 };
-                let reply = crate::grants::revoke_session(&self.paths, &self.runtime, &id);
+                let reply = self.revoke_session_grants(&id);
                 self.shares_changed();
                 reply
             }

@@ -440,8 +440,13 @@ impl RemoteAccess {
         Ok(Offered {
             code,
             offer: inner.slot.number(),
-            expires_in_secs: u32::try_from(self.limits.code_life.as_secs()).unwrap_or(u32::MAX),
+            expires_in_secs: self.code_secs(),
         })
+    }
+
+    /// How long a new code works.
+    pub fn code_secs(&self) -> u32 {
+        u32::try_from(self.limits.code_life.as_secs()).unwrap_or(u32::MAX)
     }
 
     /// The number of the last code, and what came of it.
@@ -486,18 +491,28 @@ impl RemoteAccess {
         Ok(code)
     }
 
+    /// Whether something is shared by this grant now.
+    pub fn shares(&self, grant_id: &str) -> bool {
+        standing(&mut self.inner().shares, grant_id).is_some()
+    }
+
     /// Ends every sharing whose grant `keeps` does not want, cuts its streams at once and
-    /// forgets its code and its browser. `keeps` may ask other parts of the service.
-    pub fn keep_shares(&self, keeps: impl Fn(&Held) -> bool) {
+    /// forgets its code and its browser. `keeps` may ask other parts of the service. Gives the
+    /// ids of the grants whose sharing ended by it.
+    pub fn keep_shares(&self, keeps: impl Fn(&Held) -> bool) -> Vec<String> {
         let all: Vec<Held> = {
             let inner = self.inner();
             inner.shares.values().map(|s| s.held().clone()).collect()
         };
-        for held in all.iter().filter(|held| !keeps(held)) {
+        let mut ended = Vec::new();
+        for Held { id, .. } in all.into_iter().filter(|held| !keeps(held)) {
             let mut inner = self.inner();
-            inner.cut(Which::Share(&held.id), ByeReason::EndedByOwner);
-            inner.shares.remove(&held.id);
+            inner.cut(Which::Share(&id), ByeReason::EndedByOwner);
+            if inner.shares.remove(&id).is_some() {
+                ended.push(id);
+            }
         }
+        ended
     }
 
     /// `account.json` was written or deleted. Unless this is still the same computer of the
