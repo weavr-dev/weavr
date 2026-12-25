@@ -22,7 +22,8 @@ pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'stati
         return Err("caller_unverified");
     };
     // The session job (or, outside Windows, the sessions' environment mark) catches what the
-    // process tree cannot: a program whose parent already exited.
+    // process tree cannot: a program whose parent already exited. On Linux that one comes below
+    // the service, so the tree knows it too.
     match caller.in_session() {
         Some(true) => return Err("refused_from_session"),
         Some(false) => {}
@@ -48,8 +49,8 @@ pub fn descends_from(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32])
 /// The first of `roots` on the way up from `pid`, itself included.
 pub fn nearest_root(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) -> Option<u32> {
     let mut current = pid;
-    // A bounded walk: parent ids can be reused and even form a loop.
-    for _ in 0..64 {
+    // Parent ids can be reused and even form a loop; no way up is longer than the table.
+    for _ in 0..=table.len() {
         if roots.contains(&current) {
             return Some(current);
         }
@@ -59,6 +60,15 @@ pub fn nearest_root(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) 
         }
     }
     None
+}
+
+/// Whether `pid` is, or runs below, a program that a session left behind and that the service took
+/// in, as it does on Linux.
+pub fn left_a_session(table: &[weavr_adapter::ProcInfo], pid: u32) -> bool {
+    let me = std::process::id();
+    let children = table.iter().filter(|p| p.parent == me);
+    let children: Vec<u32> = children.map(|p| p.pid).collect();
+    nearest_root(table, pid, &children).is_some_and(crate::platform::from_a_session)
 }
 
 /// Whether `one` and `other` are for the same people and the same place.
@@ -434,6 +444,9 @@ mod tests {
         assert!(!descends_from(&table, 99, &[10]));
         let looped = [p(5, 6), p(6, 5)];
         assert!(!descends_from(&looped, 5, &[10]));
+        // However many programs stand in between.
+        let deep: Vec<_> = (10..500).map(|pid| p(pid, pid - 1)).collect();
+        assert!(descends_from(&deep, 499, &[10]));
     }
 
     #[test]

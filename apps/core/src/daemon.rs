@@ -8,6 +8,8 @@ mod continuing;
 mod followed;
 mod helpers;
 mod idle;
+#[cfg(target_os = "linux")]
+mod orphans;
 mod person;
 mod sharing;
 mod starting;
@@ -84,6 +86,11 @@ pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
 fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
     let instance = RandomIds.hex128().context("creating an instance id")?;
     let store = Store::open(&paths.db).context("opening the session database")?;
+    // Before the first session: what one starts can then not get away from the service.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = crate::platform::adopt_orphans() {
+        tracing::warn!(error = %e, "programs that leave a session cannot be followed");
+    }
     let registry = SessionRegistry::new(
         store,
         Arc::new(RandomIds),
@@ -914,8 +921,9 @@ impl DaemonHandler {
             };
         };
         let sessions = self.session_pids();
-        let in_session = crate::grants::descends_from(&table, pid, &sessions);
-        if !in_session && crate::grants::descends_from(&table, pid, &[std::process::id()]) {
+        let below = |roots: &[u32]| crate::grants::descends_from(&table, pid, roots);
+        let left = crate::grants::left_a_session(&table, pid);
+        if !left && !below(&sessions) && below(&[std::process::id()]) {
             return Answers::Yes;
         }
         let answering = self.conversations.answering();
@@ -923,7 +931,8 @@ impl DaemonHandler {
             return Answers::No;
         }
         let answering = self.pids_of(&answering);
-        within(&table, pid, caller.in_session(), &sessions, &answering)
+        let marked = marked(&table, pid, caller);
+        within(&table, pid, marked, &sessions, &answering)
     }
 
     /// The processes of those of these sessions that run.
@@ -945,8 +954,12 @@ impl DaemonHandler {
         }
         let process = caller.pid().zip(crate::platform::processes().ok());
         let process = process.as_ref().map(|(pid, table)| (*pid, &table[..]));
+        let marked = match process {
+            Some((pid, table)) => marked(table, pid, caller),
+            None => caller.in_session(),
+        };
         let held = self.pids_of(&sessions);
-        typed_in(process, caller.in_session(), &self.session_pids(), &held)
+        typed_in(process, marked, &self.session_pids(), &held)
     }
 
     /// As [`refused_from`]; what a caller asked itself on this connection it may follow.
@@ -1058,8 +1071,17 @@ enum Answers {
     Yes,
 }
 
+/// [`Caller::in_session`] for the program `pid`; what a session left behind here came from one,
+/// whatever its environment says (ADR-0010).
+fn marked(table: &[weavr_adapter::ProcInfo], pid: u32, caller: &Caller) -> Option<bool> {
+    match crate::grants::left_a_session(table, pid) {
+        true => Some(true),
+        false => caller.in_session(),
+    }
+}
+
 /// Whether the program `pid` runs in one of the terminals `held`, which are among `sessions`;
-/// all of them by their processes. `marked`: [`Caller::in_session`].
+/// all of them by their processes. `marked`: [`marked`].
 fn within(
     table: &[weavr_adapter::ProcInfo],
     pid: u32,

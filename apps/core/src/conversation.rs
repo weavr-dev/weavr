@@ -685,6 +685,12 @@ impl Conversations {
         self.panes.at_work()
     }
 
+    /// From now on the agent in `session` answers a teammate's question.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn takes(&self, session: &str) {
+        self.panes.takes(session);
+    }
+
     /// Whether an answer is being made now.
     pub fn working(&self) -> bool {
         !self.answering().is_empty() || self.read(|s| s.inbox.iter().any(|i| i.status == "running"))

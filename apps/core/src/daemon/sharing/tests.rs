@@ -574,6 +574,31 @@ mod live {
         }
     }
 
+    /// AC-16: what a terminal left behind counts as one from there, also if nothing in its
+    /// environment says so any more, and is told the reason of this rule.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_16_what_a_terminal_left_behind_reaches_no_other() {
+        use super::super::super::orphans::tests::leaves_two_behind;
+        use crate::ipc::{Caller, Handler};
+        for (capabilities, is) in [(VIEW, false), (BOTH, true)] {
+            let (service, _window, _session, _ticket) = shared(capabilities);
+            let handler = &service.handler;
+            let dir = tempfile::tempdir().unwrap();
+            let (_, left) = leaves_two_behind(handler, dir.path());
+            for (pid, name) in left.into_iter().zip(["marked", "unmarked"]) {
+                let caller = Caller::of(Some(pid));
+                for request in [Request::MayAsk, Request::Inbox, Request::StopDaemon] {
+                    let refused = handler.refuses(&request, &caller);
+                    let code = refused.map(|reply| code_of(&reply).to_owned());
+                    let expected = is.then(|| "shared_to_type".to_owned());
+                    assert_eq!(code, expected, "{name} {request:?} {capabilities:?}");
+                }
+                assert!(handler.refuses(&Request::ListSessions, &caller).is_none());
+            }
+        }
+    }
+
     /// AC-16: from a terminal that a teammate may type in nothing reaches the others, as from one
     /// that answers a teammate's question; also after the end, once somebody typed there.
     #[tokio::test(flavor = "multi_thread")]
