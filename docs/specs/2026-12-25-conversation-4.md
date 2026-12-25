@@ -1,6 +1,6 @@
 # Spec: People of a team write to each other (`conversation-4`)
 
-> Version: v1 · Slice: 4/? · Date: 2026-12-25 · Status: ✅ Approved for `main` (2026-12-25, founder); details under delegated approval · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
+> Version: v1.1 · Slice: 4/? · Date: 2026-12-25 · Status: ✅ v1 approved for `main` (2026-12-25, founder); details under delegated approval. 🟡 v1.1, a reader's own word that they have a message (S-6, R-7 to R-9, D-6, AC-12, AC-13), is a proposal under delegated approval · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
 > Based on: WR-ARC-02, WR-ARC-03, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-SEC-14, WR-CODE-13, WR-CODE-15, WR-UI-03, WR-UI-05, WR-UI-09, ADR-0010, ADR-0018
 
 ## 1. Problem and goal
@@ -14,7 +14,7 @@ Goal: people of a team write to each other beside their terminals, and what some
 | # | What crosses | From → to | Shape |
 | --- | --- | --- | --- |
 | G-1 | A message | Person → service → server → services of the readers | Command, then an envelope of the type `talk` |
-| G-2 | Who has it | Server → sender's service | Receipt with the accounts that were reached |
+| G-2 | Who has it | Reader's service → server → sender's service | Receipt with the accounts that were reached |
 | G-3 | Whose computer came back | Server → services of teammates | Envelope of the type `present` |
 | G-4 | A message for an agent | Reader → their own terminal | Typed by the surface, after a press. Nothing of it crosses to another account |
 
@@ -49,6 +49,7 @@ Goal: people of a team write to each other beside their terminals, and what some
 | S-3 | A message that comes twice is there once (WR-CODE-15) |
 | S-4 | The sender's own other computers get it too |
 | S-5 | Somebody who joins later does not get earlier messages. Somebody who left gets nothing more; what they have cannot be taken back |
+| S-6 | 🟡 The message waits for a reader until it is written down on one of their computers, not only until it was sent there: a computer that fell asleep still counts as linked for a while. That it is there does not say that it was read. Whoever left the team is not waited for any more |
 
 ### 3.3 Team commands
 
@@ -76,6 +77,9 @@ One line. It names who wrote, says that the text is a teammate's and no order of
 | R-4 | `present`, from the server: `account`, a teammate of whom a device has just linked. Nothing else about anybody's presence is told |
 | R-5 | Both types go only to devices whose `hello` names the feature `talk`, and `welcome` names the features of the server. A service that does not find `talk` there says so in the panel and sends none |
 | R-6 | A limit for each account; above it `limit_exceeded` |
+| R-7 | 🟡 `talk.kept`, a feature of its own beside `talk`, in `hello` and in `welcome`. To a sender that named it, the receipt of R-3 has a third list, `on_the_way`: accounts it was sent to, of which a device named it too. They are not in `reached`. If either side did not name it, `reached` is as in R-3 |
+| R-8 | 🟡 A reader's device that has a message written down answers it, each time it comes, with a `receipt`: `in_reply_to` and `message_id` name the message, `state` is `kept`, and `author` is the account that wrote it. The server passes that on once to the device that sent the message, as its own receipt with the state `kept` and the reader in `reached`. It does so only for an account the message was sent to, and for a short time; whatever else comes gets no answer. Nothing of it is stored. A word that got lost comes again when the message does |
+| R-9 | 🟡 The receipt of R-3 names in `gone` those of `to` who are no members now |
 
 ## 4. Decisions (🟡)
 
@@ -86,10 +90,11 @@ One line. It names who wrote, says that the text is a teammate's and no order of
 | D-3 | A command is not tied to a share. Its owner presses each time, so there is nothing that could be allowed in advance |
 | D-4 | Sending is a person's (ADR-0010): a program in a terminal cannot write to a team. So two agents cannot talk to each other over it (WR-SEC-14) |
 | D-5 | The server sees messages in transit, as it sees questions (OQ-07). The panel says so once |
+| D-6 | The reader's service says that a message is there, not the server. A receipt that is kept and delivered later would need a store on the server (S-1), so a lost one is healed by sending the message again: after 30 seconds, then after twice the time each, and whenever one of the two is back |
 
 ## 5. Acceptance
 
-AC-1 a message reaches everybody of the team who is there, and one for a person only that person · AC-2 one that nobody took waits and comes when its reader is back; the sender sees both · AC-3 the same message twice is there once · AC-4 somebody outside the team neither sends nor gets one · AC-5 a program in a terminal cannot send · AC-6 `/review` with a name in the team's room and without one in a room of two shows the card; without a name in the team's room, inside another word, in a message of one's own, or without a command of that name it does not · AC-7 nothing is typed before the press, and what is typed is one line without control characters, whatever the message has in it · AC-8 a message can be given to the terminal in front and to another one · AC-9 an older service or server is said to be one, and everything else goes on · AC-10 no text of a message is in a notification or a log · AC-11 the panel fits in both languages, in a small window and with large text, and works with the keyboard alone
+AC-1 a message reaches everybody of the team who is there, and one for a person only that person · AC-2 one that nobody took waits and comes when its reader is back; the sender sees both · AC-3 the same message twice is there once · AC-4 somebody outside the team neither sends nor gets one · AC-5 a program in a terminal cannot send · AC-6 `/review` with a name in the team's room and without one in a room of two shows the card; without a name in the team's room, inside another word, in a message of one's own, or without a command of that name it does not · AC-7 nothing is typed before the press, and what is typed is one line without control characters, whatever the message has in it · AC-8 a message can be given to the terminal in front and to another one · AC-9 an older service or server is said to be one, and everything else goes on · AC-10 no text of a message is in a notification or a log · AC-11 the panel fits in both languages, in a small window and with large text, and works with the keyboard alone · AC-12 🟡 a message sent to a computer that sleeps is shown as waiting, arrives once when it is back, and then waits no more; nobody says for somebody else that it is there · AC-13 🟡 a service or a server from before `talk.kept` works with a newer one as before
 
 ## 6. Open questions
 
@@ -104,4 +109,5 @@ AC-1 a message reaches everybody of the team who is there, and one for a person 
 - Files, pictures, reactions, editing and deleting for others.
 - The command line, the terminal interface and the browser: another slice.
 - Rooms for a part of a team.
-- A computer that falls asleep without closing its link still counts as linked for 60 to 90 seconds. A message sent to it in that time is lost, and the sender reads that it arrived (#52). A receipt from the reader's service would close this.
+- One computer of a reader is enough. Another one of theirs that was asleep or off does not get the message later.
+- If the reader's service or the server is from before `talk.kept`, a message sent to a computer that has just fallen asleep is lost, and the sender reads that it arrived (#52).

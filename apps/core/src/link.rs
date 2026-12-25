@@ -54,10 +54,11 @@ pub trait LinkHooks: Send + Sync + 'static {
 
 /// What this computer can do on the link. The relay calls it to a sharing only if it says so.
 fn features() -> Vec<&'static str> {
-    use weavr_protocol::{TALK, remote};
+    use weavr_protocol::{TALK, TALK_KEPT, remote};
     let shares = weavr_policy::Capability::View.is_open();
     let shares = shares.then_some(remote::SHARE_FEATURE);
-    [remote::FEATURE, TALK].into_iter().chain(shares).collect()
+    let always = [remote::FEATURE, TALK, TALK_KEPT];
+    always.into_iter().chain(shares).collect()
 }
 
 pub struct Link {
@@ -420,7 +421,9 @@ mod tests {
     fn ac_12_only_a_build_that_shares_terminals_says_so() {
         let says = features().contains(&weavr_protocol::remote::SHARE_FEATURE);
         assert_eq!(says, cfg!(feature = "share-terminal"));
-        assert!(features().contains(&weavr_protocol::remote::FEATURE));
+        for always in ["remote.1", weavr_protocol::TALK, weavr_protocol::TALK_KEPT] {
+            assert!(features().contains(&always), "{always}");
+        }
     }
 
     #[tokio::test]
