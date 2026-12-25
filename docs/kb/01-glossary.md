@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-25 (v1.6) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.7) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -63,7 +63,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | Receipt | `receipt` | A message saying that an envelope was received: by the relay, or by the reader's own computer (🟡) | `relay` |
 | Message | `talk` | What one person wrote to people of a team. Not a `request`: it asks no agent and has no answer of its own (🟡) | `conversation` |
 | Room | `room` | Where messages stand together: the whole team, or two people (🟡) | `conversation` |
-| Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer (🟡) | `conversation` |
+| Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer. Teammates see at most its name (🟡) | `conversation` |
 
 ## Updates
 
