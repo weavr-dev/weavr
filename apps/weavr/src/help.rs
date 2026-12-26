@@ -163,9 +163,8 @@ fn page(cmd: &clap::Command, m: &Messages, name: &str) -> String {
     let heading = |key: &str| format!("{style}{}:{style:#}", m.get(key));
     let mut parts = vec![m.get(&format!("help.cmd.{name}"))];
     let more = match name {
-        // Each says what nobody can do, as far as this build does not open it (`remote-2` D-2).
+        // The other one says that nobody can type (`remote-2` D-2).
         "grant" if Capability::Control.is_open() => "help.more.grant_type".to_owned(),
-        "grant" if Capability::View.is_open() => "help.more.grant_watch".to_owned(),
         _ => format!("help.more.{name}"),
     };
     parts.extend(m.find(&more).map(str::to_owned));
@@ -545,11 +544,10 @@ Seçenekler:
     /// somebody who mistyped it.
     #[test]
     fn ac_12_the_help_offers_only_the_live_sharing_that_this_build_opens() {
-        let watch = cfg!(feature = "share-to-watch");
         let types = cfg!(feature = "share-to-type");
         for language in LANGUAGES {
             let m = Messages::for_language(language);
-            for (option, offered) in [("--view", watch), ("--control", types)] {
+            for (option, offered) in [("--view", true), ("--control", types)] {
                 for (path, page) in pages(&m) {
                     let here = offered && path == "grant";
                     assert_eq!(page.contains(option), here, "{path}: {page}");
@@ -559,12 +557,7 @@ Seçenekler:
                 assert_eq!(said.contains(&format!("'{option}'")), offered, "{said}");
             }
             let (_, page) = pages(&m).into_iter().find(|(p, _)| p == "grant").unwrap();
-            let texts = [
-                ("help.more.grant", !watch),
-                ("help.more.grant_watch", watch && !types),
-                ("help.more.grant_type", types),
-            ];
-            for (key, said) in texts {
+            for (key, said) in [("help.more.grant", !types), ("help.more.grant_type", types)] {
                 assert_eq!(page.contains(&m.get(key)), said, "{key}: {page}");
             }
         }

@@ -9,11 +9,9 @@ repository.workspace = true
 publish = false
 
 [features]
-# Each opens one way to share a terminal live, to build and try it (`remote-2` D-2): watching it,
-# and watching it and typing in it. Never in `default`, nor on a line that names this package: a
-# release must hold neither.
-share-to-watch = []
-share-to-type = ["share-to-watch"]
+# Opens typing in a teammate's terminal, to build and try it (`remote-2` D-2); watching is open
+# without it. Never in `default`, nor on a line that names this package: a release must not hold it.
+share-to-type = []
 
 [dependencies]
 serde.workspace = true

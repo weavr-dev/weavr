@@ -20,7 +20,6 @@ use super::super::noise::{DeviceKey, psk_from_code};
 use super::super::testing::{Browser, example_key, prologue};
 use super::*;
 
-#[cfg(feature = "share-to-watch")]
 mod shared;
 
 const SESSION: &str = "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";

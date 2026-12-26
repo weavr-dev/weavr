@@ -18,8 +18,7 @@ path = "src/main.rs"
 
 [features]
 # See `weavr-types`.
-share-to-watch = ["weavr-policy/share-to-watch"]
-share-to-type = ["share-to-watch", "weavr-policy/share-to-type"]
+share-to-type = ["weavr-policy/share-to-type"]
 
 [dependencies]
 anyhow.workspace = true

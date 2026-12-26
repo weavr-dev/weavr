@@ -101,7 +101,7 @@ async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_aske
         false => "server:capability_unavailable",
     };
     for (capability, code) in [
-        (Capability::View, why(cfg!(feature = "share-to-watch"))),
+        (Capability::View, why(true)),
         (Capability::Control, why(cfg!(feature = "share-to-type"))),
         (Capability::Ask, "not_logged_in"),
     ] {
@@ -115,10 +115,6 @@ async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_aske
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
     let service = service();
-    let watching = [
-        &[Capability::View][..],
-        &[Capability::Ask, Capability::View],
-    ];
     let whole = weavr_policy::bundle("control").unwrap();
     let typing = [
         &whole[..],
@@ -126,11 +122,7 @@ async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
         &[Capability::View, Capability::Control],
         &[Capability::Ask, Capability::Control],
     ];
-    let closed = match cfg!(feature = "share-to-watch") {
-        true => typing.to_vec(),
-        false => [&watching[..], &typing].concat(),
-    };
-    for capabilities in closed {
+    for capabilities in typing {
         let asked = wants(Scope::Session(NAMED.into()), capabilities);
         assert!(asked.is_live());
         let reply = service.handler.share_live(&asked, asked_nobody);
@@ -162,7 +154,6 @@ async fn ac_6_a_window_goes_on_counting_with_each_look_of_its_program() {
     assert_eq!(counts(), 0);
 }
 
-#[cfg(feature = "share-to-watch")]
 mod live {
     use std::time::Duration;
 

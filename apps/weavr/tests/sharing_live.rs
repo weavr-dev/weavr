@@ -150,18 +150,13 @@ fn granted(asked: &Asked) -> Option<Value> {
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
     let (home, asked) = service(weavr_client::CONTRACT, a_person());
-    let watching = [&["--view"][..], &["--capability", "view", "--yes"]];
     let typing = [
         &["--control"][..],
         &["--capability", "control", "--yes"],
         &["--view", "--capability", "control"],
         &["--ask", "--capability", "control", "--yes"],
     ];
-    let closed = match cfg!(feature = "share-to-watch") {
-        true => typing.to_vec(),
-        false => [&watching[..], &typing].concat(),
-    };
-    for choice in closed {
+    for choice in typing {
         let out = run(&home, &[&["grant", "@deniz", "api"], choice].concat()).await;
         let said = text(&out.stderr);
         assert_eq!(out.status.code(), Some(3), "{choice:?}: {said}");
@@ -372,7 +367,6 @@ async fn ac_6_a_window_counts_only_where_it_is_told_who_is_there() {
     }
 }
 
-#[cfg(feature = "share-to-watch")]
 mod trial {
     use super::*;
     use weavr_client::CONTRACT;

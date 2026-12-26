@@ -23,27 +23,18 @@ pub fn held(id: &str, capabilities: &[Capability], secs: i64) -> Held {
     .unwrap()
 }
 
-/// AC-12: a program shares nothing live that it does not open, whatever asks for it. A grant
-/// with typing in it does not let anybody watch either.
+/// AC-12: a program that does not open typing shares no terminal to type in, whatever asks for
+/// it. Such a grant does not let anybody watch either.
 #[cfg(not(feature = "share-to-type"))]
 #[test]
-fn ac_12_a_program_shares_no_terminal_in_a_way_that_it_does_not_open() {
+fn ac_12_a_program_shares_no_terminal_to_type_in() {
     let h = home_with(RemoteLimits::default());
     let _window = h.windows.open();
-    let watching = &[Capability::View][..];
-    let typing = &[Capability::View, Capability::Control][..];
-    let closed = match cfg!(feature = "share-to-watch") {
-        true => vec![typing],
-        false => vec![watching, typing],
-    };
-    for capabilities in closed {
-        let asked = held(GRANT, capabilities, 3600);
-        assert!(h.access.share(&account(), &asked).is_err());
-        assert!(h.access.admit(&call_for(GRANT)).is_err());
-    }
+    let asked = held(GRANT, &[Capability::View, Capability::Control], 3600);
+    assert!(h.access.share(&account(), &asked).is_err());
+    assert!(h.access.admit(&call_for(GRANT)).is_err());
 }
 
-#[cfg(feature = "share-to-watch")]
 mod live {
     use std::sync::Arc;
 
