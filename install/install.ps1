@@ -12,6 +12,7 @@
 #   WEAVR_VERSION         a release (default: latest)
 #   WEAVR_INSTALL_DIR     where the two programs go
 #   WEAVR_NO_MODIFY_PATH  1 leaves the user's PATH alone
+#   WEAVR_NO_AUTO_UPDATE  1 turns off the daily look for a new version (weavr update --off)
 #   WEAVR_RELEASES_URL    where releases come from (tests)
 #   WEAVR_TEST_ENV_KEY    a registry key under HKCU used instead of Environment (tests)
 #
@@ -123,6 +124,15 @@ try {
     }
 
     Say "installing weavr {0} ({1})..." "weavr {0} kuruluyor ({1})..." @($m.version, $target)
+    # Before anything changes, so that whoever does not want it can stop here.
+    if ($env:WEAVR_NO_MODIFY_PATH -eq "1") {
+        Say "the programs go into {0}." "programlar {0} klas\u00f6r\u00fcne konur." $dir
+    } else {
+        Say "the programs go into {0}, and that folder onto your PATH if it is not there." "programlar {0} klas\u00f6r\u00fcne konur; bu klas\u00f6r PATH'inde yoksa eklenir." $dir
+    }
+    if ($env:WEAVR_NO_AUTO_UPDATE -ne "1") {
+        Say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" "sen kapatmad\u0131k\u00e7a Weavr g\u00fcnde bir kez weavr.dev'de yeni s\u00fcr\u00fcme bakar ve onu kurar. Kapatmak i\u00e7in: weavr update --off"
+    }
     Get-Url $t.url "$tmp\weavr.zip"
     # .NET, not Get-FileHash or Expand-Archive: those fail when PowerShell 7 starts 5.1.
     $stream = [IO.File]::OpenRead("$tmp\weavr.zip")
@@ -204,6 +214,24 @@ if ($first -and $first.Source -ne $exe) {
 }
 if (Get-ChildItem -Path $dir -Filter "weavr*.old-*.exe" -ErrorAction SilentlyContinue) {
     Say "your running sessions keep the previous version until the local service restarts." "\u00e7al\u0131\u015fan oturumlar\u0131n yerel servis yeniden ba\u015flayana kadar \u00f6nceki s\u00fcr\u00fcmle s\u00fcr\u00fcyor."
+}
+if ($env:WEAVR_NO_AUTO_UPDATE -eq "1") {
+    # The command asks the service, which alone may change this. Started through the shell of
+    # Windows, which hands on no handles: the service stays, and would keep the output of this
+    # script open for whoever reads it.
+    $off = $false
+    try {
+        $ask = Start-Process $exe "update --off" -WindowStyle Hidden -PassThru
+        # Without this, Windows PowerShell forgets how it ended.
+        $null = $ask.Handle
+        $ask.WaitForExit()
+        $off = $ask.ExitCode -eq 0
+    } catch { }
+    if ($off) {
+        Say "it does not look for new versions by itself. To get one: weavr update" "yeni s\u00fcr\u00fcmlere kendili\u011finden bakmaz. Yeni s\u00fcr\u00fcm i\u00e7in: weavr update"
+    } else {
+        Say "looking for new versions is still on. To turn it off, in a terminal outside Weavr: weavr update --off" "yeni s\u00fcr\u00fcmlere bakma h\u00e2l\u00e2 a\u00e7\u0131k. Kapatmak i\u00e7in Weavr'\u0131n d\u0131\u015f\u0131ndaki bir terminalde: weavr update --off"
+    }
 }
 Say "done. Open a new terminal and run: weavr" "tamam. Yeni bir terminal a\u00e7 ve \u00e7al\u0131\u015ft\u0131r: weavr"
 }
