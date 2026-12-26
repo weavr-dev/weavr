@@ -24,6 +24,7 @@ use crate::account::{self, Account};
 pub use crate::ipc::RemoteConnected as Connected;
 use crate::ipc::{PairCode, PairState, SignWindows};
 use crate::ipc::{RemoteShared, RemoteWatching};
+use crate::kept;
 use crate::paths::StatePaths;
 use crate::sizes::SizeHub;
 use weavr_client::now_ms;
@@ -569,6 +570,22 @@ impl RemoteAccess {
         (left, inner.store.forget(id))
     }
 
+    /// Lets the owner decide on questions in one browser (`conversation-6` S-1); `false` if there
+    /// is none with this id. Only while remote access is on, with which it ends.
+    pub fn allow_approval(&self, id: &str) -> io::Result<bool> {
+        let mut inner = self.inner();
+        if !inner.store.is_on() {
+            return Err(io::Error::other("remote access is off"));
+        }
+        inner.store.allow_approval(id)
+    }
+
+    /// Takes that back from one browser, or from all: at once, also for one that is connected. An
+    /// error says that it would be allowed again after a restart.
+    pub fn end_approval(&self, id: Option<&str>) -> io::Result<bool> {
+        self.inner().store.end_approval(id)
+    }
+
     /// Shares the terminal of the grant `held` live, and gives the code for the one browser that
     /// may reach it; there is no second code (`remote-2` D-4). `owner`: whose computer this was
     /// when the grant was made.
@@ -675,6 +692,7 @@ impl RemoteAccess {
     /// browsers and their key along, for when it is back (`identity-3`).
     pub fn change_place<T>(&self, change: impl FnOnce() -> T) -> T {
         let mut inner = self.inner();
+        let waited = kept::pairings_wait(&self.paths);
         let changed = change();
         let account = account::load(&self.paths);
         let owner = account.as_ref().map(Owner::of);
@@ -684,6 +702,11 @@ impl RemoteAccess {
             inner.seen.clear();
             inner.slot.withdraw();
             inner.visits.clear();
+        } else if !waited && !kept::pairings_wait(&self.paths) {
+            // Nothing came into place. What was taken away and could not be saved is still in the
+            // file, and does not come back by this.
+            inner.account = account;
+            return changed;
         }
         inner.store = Store::load(&self.paths, owner, now_ms());
         inner.account = account;
@@ -1131,6 +1154,39 @@ pub(crate) mod tests {
             ticket
         }
 
+        /// The browsers in which questions may be decided on, by their ids: now, and as they
+        /// would be after a restart.
+        fn approving(&self) -> [Vec<String>; 2] {
+            let (sizes, windows) = (Arc::default(), SignWindows::default());
+            let limits = RemoteLimits::default();
+            let restarted = RemoteAccess::new(self.paths.clone(), limits, sizes, windows);
+            [&self.access, &restarted].map(|access| {
+                let browsers = access.browsers().into_iter();
+                let approving = browsers.filter(|b| b.remote_approval);
+                approving.map(|b| b.id).collect()
+            })
+        }
+
+        /// Another account of this computer becomes the active one, and then the first again.
+        fn goes_and_comes_back(&self) {
+            let other = Account {
+                account_id: "acc_2".into(),
+                device_id: "dev_2".into(),
+                ..account()
+            };
+            {
+                let _one = crate::grants::one_at_a_time();
+                kept::add(&self.paths, &other).unwrap();
+            }
+            let known = self.access.browsers().len();
+            for (to, browsers) in [(other, 0), (account(), known)] {
+                let switch = || credentials::switch(&self.paths, &kept::id(&to), false);
+                self.access.change_place(switch).unwrap();
+                assert_eq!(self.access.browsers().len(), browsers);
+                assert!(!self.access.is_on());
+            }
+        }
+
         /// Nothing is shared any more, and nobody cuts the streams.
         #[cfg(feature = "share-to-watch")]
         pub fn loses_shares(&self) {
@@ -1318,6 +1374,133 @@ pub(crate) mod tests {
         assert!(!h.access.is_on());
         assert!(h.access.set_on(true).is_err());
         assert!(!h.access.is_on(), "not on without being saved");
+    }
+
+    /// `conversation-6` S-1: also for a browser that had it.
+    #[test]
+    fn ac_1_every_new_pairing_starts_without_it() {
+        let h = home_with(RemoteLimits::default());
+        let pairs = |key| {
+            h.access.offer_code().unwrap();
+            let ticket = h.access.admit(&call()).unwrap();
+            let psk = ticket.pair_begin().unwrap();
+            ticket.pair_done(&psk, key, "Chrome").unwrap()
+        };
+        let phone = pairs([1; 32]);
+        assert_eq!(h.approving(), [[""; 0]; 2]);
+        assert!(h.access.allow_approval(&phone).unwrap());
+        assert_eq!(h.approving(), [[&*phone]; 2]);
+        pairs([2; 32]);
+        assert_eq!(h.approving(), [[&*phone]; 2], "another one");
+        pairs([1; 32]);
+        assert_eq!(h.approving(), [[""; 0]; 2], "the same one");
+        assert_eq!(h.access.browsers().len(), 2);
+    }
+
+    /// `conversation-6` S-4: at once, after a restart, and when remote access is on again.
+    #[test]
+    fn ac_9_each_end_takes_the_switch_away() {
+        type End = fn(&Home, &str);
+        let ends: [(&str, End); 8] = [
+            ("off for one", |h, id| {
+                assert!(h.access.end_approval(Some(id)).unwrap());
+            }),
+            ("off for all", |h, _| {
+                assert!(h.access.end_approval(None).unwrap());
+            }),
+            ("the pairing", |h, id| {
+                assert!(h.access.forget(id).1.unwrap().is_some());
+            }),
+            ("remote access", |h, _| h.access.turn_off().1.unwrap()),
+            ("the account", |h, _| {
+                let test = h.paths.root.join("credential.test");
+                credentials::forget_in(&h.paths, Some(test));
+                assert!(h.access.account_changed().is_some());
+            }),
+            ("removed", |h, _| assert!(h.access.removed().is_some())),
+            // `identity-3` 3.1: its browsers are still known, and none may answer.
+            ("a switch, there and back", |h, _| {
+                h.access.turn_off().1.unwrap();
+                h.goes_and_comes_back();
+            }),
+            ("a switch, with an off that was not saved", |h, _| {
+                h.goes_and_comes_back();
+            }),
+        ];
+        for (what, end) in ends {
+            let h = home_with(RemoteLimits::default());
+            let (phone, desk) = (h.paired([1; 32]).id, h.paired([2; 32]).id);
+            assert!(h.access.allow_approval(&phone).unwrap());
+            // Said again while it is on: nothing ends by that.
+            h.access.set_on(true).unwrap();
+            assert_eq!(h.approving(), [[&*phone]; 2]);
+            end(&h, &phone);
+            assert_eq!(h.approving(), [[""; 0]; 2], "{what}");
+            if h.access.set_on(true).is_ok() {
+                assert_eq!(h.approving(), [[""; 0]; 2], "{what}, and on again");
+                assert!(h.access.allow_approval(&desk).unwrap(), "{what}");
+            }
+        }
+    }
+
+    /// `conversation-6`: there is nothing to allow in a browser that cannot reach this computer.
+    #[test]
+    fn a_switch_is_turned_on_only_with_remote_access_and_a_pairing() {
+        let h = home_with(RemoteLimits::default());
+        let phone = h.paired([1; 32]).id;
+        assert!(!h.access.allow_approval("rbr_yok").unwrap());
+        assert!(!h.access.end_approval(Some("rbr_yok")).unwrap());
+        h.access.turn_off().1.unwrap();
+        assert!(h.access.allow_approval(&phone).is_err());
+        h.access.set_on(true).unwrap();
+        assert_eq!(h.approving(), [[""; 0]; 2]);
+    }
+
+    /// WR-SEC-05: on counts only once it is written, and off at once.
+    #[test]
+    fn ac_9_a_switch_that_cannot_be_saved_is_off() {
+        type End = fn(&Home, &str) -> bool;
+        let ends: [(&str, End); 4] = [
+            ("off for one", |h, id| {
+                h.access.end_approval(Some(id)).is_err()
+            }),
+            ("off for all", |h, _| h.access.end_approval(None).is_err()),
+            ("the pairing", |h, id| h.access.forget(id).1.is_err()),
+            ("remote access", |h, _| h.access.turn_off().1.is_err()),
+        ];
+        for (what, end) in ends {
+            let h = home_with(RemoteLimits::default());
+            let (phone, desk) = (h.paired([1; 32]).id, h.paired([2; 32]).id);
+            assert!(h.access.allow_approval(&phone).unwrap());
+            // A folder in the file's place: it cannot be replaced.
+            let file = h.paths.root.join("remote.json");
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir_all(file.join("x")).unwrap();
+            assert!(h.access.allow_approval(&desk).is_err());
+            assert_eq!(h.approving()[0], [&*phone]);
+            assert!(end(&h, &phone), "{what} is said not to be saved");
+            assert_eq!(h.approving()[0], [""; 0], "{what}");
+        }
+    }
+
+    /// Said once more it is written, although nothing changes here any more.
+    #[test]
+    fn a_switch_that_was_not_saved_can_be_turned_off_again() {
+        let h = home_with(RemoteLimits::default());
+        let phone = h.paired([1; 32]).id;
+        assert!(h.access.allow_approval(&phone).unwrap());
+        let (file, away) = (h.paths.root.join("remote.json"), h.paths.root.join("away"));
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir_all(file.join("x")).unwrap();
+        assert!(h.access.end_approval(Some(&phone)).is_err());
+        std::fs::remove_dir_all(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        assert_eq!(h.approving()[1], [&*phone], "a restart brings it back");
+        // Nothing else does: the service looks again for files that a switch left behind.
+        h.access.change_place(|| ());
+        assert_eq!(h.approving()[0], [""; 0]);
+        assert!(h.access.end_approval(Some(&phone)).unwrap());
+        assert_eq!(h.approving(), [[""; 0]; 2]);
     }
 
     #[test]

@@ -50,7 +50,9 @@ pub const PROTOCOL: u32 = 1;
 /// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
 ///
 /// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
-pub const CONTRACT: u32 = 15;
+///
+/// 16: [`Request::RemoteApproval`]; `remote_approval` in a [`RemoteBrowser`].
+pub const CONTRACT: u32 = 16;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +320,15 @@ pub enum Request {
     RemoteForget {
         /// Its id.
         browser: String,
+    },
+    /// Whether its owner may decide on teammates' questions in a paired browser
+    /// (`conversation-6` S-2). `on` is a person's, for one browser and only while remote access is
+    /// on; [`Response::Saved`].
+    RemoteApproval {
+        on: bool,
+        /// Its id. Without one it is turned off for all.
+        #[serde(default)]
+        browser: Option<String>,
     },
     /// Says that this interface shows its person who is connected from elsewhere (`remote-2`
     /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
@@ -1083,6 +1094,10 @@ pub struct RemoteBrowser {
     pub label: String,
     pub paired_at_ms: i64,
     pub last_used_at_ms: i64,
+    /// Whether questions may be decided on there ([`Request::RemoteApproval`]). `None`: the
+    /// service does not offer that, so surfaces do not either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_approval: Option<bool>,
 }
 
 /// What a grant is asked for (`policy-2` P-1).
@@ -1247,6 +1262,29 @@ mod tests {
             }
             let list: TalkList = serde_json::from_value(said.clone()).unwrap();
             assert_eq!(serde_json::to_value(list).unwrap(), said);
+        }
+    }
+
+    /// `conversation-6`: a service that does not offer the switch says nothing of it.
+    #[test]
+    fn a_browser_has_a_switch_only_where_the_service_offers_one() {
+        let all = r#"{"type":"RemoteApproval","on":false}"#;
+        let request: Request = serde_json::from_str(all).unwrap();
+        let expected = Request::RemoteApproval {
+            on: false,
+            browser: None,
+        };
+        assert_eq!(request, expected);
+
+        let mut said = serde_json::json!({"id": "rbr_1", "label": "Chrome · Android",
+            "paired_at_ms": 1, "last_used_at_ms": 2});
+        for switch in [None, Some(false), Some(true)] {
+            if let Some(on) = switch {
+                said["remote_approval"] = on.into();
+            }
+            let browser: RemoteBrowser = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(browser.remote_approval, switch);
+            assert_eq!(serde_json::to_value(browser).unwrap(), said);
         }
     }
 

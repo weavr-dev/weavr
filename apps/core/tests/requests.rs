@@ -22,7 +22,7 @@ fn code(reply: &Response) -> &str {
     }
 }
 
-/// Every request that changes the account, a device, a team or a share.
+/// Every request that changes the account, a device, a team or a share, or lets a browser do more.
 fn changes() -> Vec<Request> {
     let text = |t: &str| t.to_owned();
     let (team, member) = (|| text("team_1"), || text("acc_1"));
@@ -96,6 +96,10 @@ fn changes() -> Vec<Request> {
         },
         Request::RevokeSession {
             target: text("ses_1"),
+        },
+        Request::RemoteApproval {
+            on: true,
+            browser: Some(text("rbr_1")),
         },
         Request::ReloadAccount,
     ]

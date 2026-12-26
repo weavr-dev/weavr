@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use weavr_policy::Capability;
 use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody, WorkBody};
 use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody};
 use weavr_session::{
@@ -12,7 +13,7 @@ use weavr_session::{
 };
 
 use super::{DaemonHandler, SeenAgent, to_relay};
-use crate::account::Account;
+use crate::account::{self, Account};
 use crate::credentials;
 use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
@@ -149,6 +150,35 @@ impl DaemonHandler {
             expires_in_secs: o.expires_in_secs,
         });
         saved(offered, "remote_code_failed")
+    }
+
+    /// Lets the owner decide on questions in one paired browser (`conversation-6` S-2), or takes
+    /// that back from one or from all. What takes it away holds even if it cannot be saved.
+    pub(super) fn remote_approval(&self, on: bool, browser: Option<&str>) -> Response {
+        let (known, unsaved) = if on {
+            if account::load(&self.paths).is_none() {
+                return refusal("not_logged_in");
+            }
+            if !Capability::Ask.may_be_approved_in_browser() {
+                return refusal("capability_unavailable");
+            }
+            if !self.remote.is_on() {
+                return refusal("remote_off");
+            }
+            // Never for all at once: what a browser may do is said for that one (S-1, S-3).
+            let Some(id) = browser else {
+                return refusal("invalid_request");
+            };
+            (self.remote.allow_approval(id), "remote_approval_failed")
+        } else {
+            let known = self.remote.end_approval(browser);
+            (known, "remote_approval_not_saved")
+        };
+        let reply = known.map(|known| match known {
+            true => Response::Saved,
+            false => Response::NotFound,
+        });
+        saved(reply, unsaved)
     }
 
     pub(super) fn remote_forget(&self, id: &str) -> Response {
@@ -327,6 +357,9 @@ fn stage(stage: weavr_adapter::Stage) -> AgentStage {
         Stage::Idle => AgentStage::Idle,
     }
 }
+
+#[cfg(test)]
+mod approval_tests;
 
 #[cfg(all(test, windows))]
 mod tests {
@@ -586,7 +619,15 @@ mod tests {
         let service = service();
         let id = service.shell("ajan");
         let pid = Local::process(&*service.handler, &id).unwrap().pid();
-        let more = [Request::RemoteSet { on: true }, Request::RemotePair];
+        let approval = |on: bool, browser: &str| Request::RemoteApproval {
+            on,
+            browser: (!browser.is_empty()).then(|| browser.to_owned()),
+        };
+        let more = [
+            Request::RemoteSet { on: true },
+            Request::RemotePair,
+            approval(true, "rbr_1"),
+        ];
         for request in more {
             let refused = |caller| service.handler.handle_from(request.clone(), caller);
             assert_eq!(refused(Caller::of(pid)), refusal("refused_from_session"));
@@ -602,6 +643,9 @@ mod tests {
         ));
         let browser = "rbr_1".to_owned();
         assert_eq!(less(Request::RemoteForget { browser }), Response::NotFound);
+        // `conversation-6` S-2.
+        assert_eq!(less(approval(false, "rbr_1")), Response::NotFound);
+        assert_eq!(less(approval(false, "")), Response::Saved);
         // Looking is free.
         let look = Request::RemoteStatus {};
         assert!(matches!(less(look.clone()), Response::Remote(_)));
@@ -660,5 +704,9 @@ fn browser_view(browser: Browser) -> RemoteBrowser {
         label: browser.label,
         paired_at_ms: browser.paired_at,
         last_used_at_ms: browser.last_used_at,
+        // Until the review no surface offers it (WR-SEC-13).
+        remote_approval: Capability::Ask
+            .may_be_approved_in_browser()
+            .then_some(browser.remote_approval),
     }
 }
