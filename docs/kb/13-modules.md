@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.15) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-26 (v1.16) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -146,6 +146,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | ✅ v3 (2026-12-25, founder), v6 (🟡); watching may open with a risk that is accepted ([`60`](60-security.md)), typing stays closed (✅ 2026-12-26, founder) |
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
+| [`remote-4`](../specs/2026-12-26-remote-4.md) | `remote` (🟡 new) | Pairing a browser with a picture (QR code) of the code, and copying the code | B6, own devices only | ✅ v1 (2026-12-26, founder), details under delegated approval |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |
 | [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
 | [`update-3`](../specs/2026-12-26-update-3.md) | `update` | An update needs the same SHA-256 at weavr.dev and at GitHub (ADR-0023) | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval), implemented |
