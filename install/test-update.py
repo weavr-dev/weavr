@@ -61,7 +61,8 @@ def main(live, new, commit):
     said = subprocess.run([str(fresh / f"weavr-core{EXE}"), "--version"], stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=60, check=True).stdout
     core = said.split()[1]
-    version = core.split("+")[0]
+    # Of a version with a suffix (1.1.0-rc.1) the number: a list names nothing else.
+    version = core.split("+")[0].split("-")[0]
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     offer = {"version": version, "commit": commit, "date": now,
              "targets": {target(): {"url": f"{base}/{build.name}", "sha256": sha, "programs": inside}}}
