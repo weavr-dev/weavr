@@ -8,6 +8,7 @@ mod cli;
 #[path = "support/relay.rs"]
 mod relay;
 
+use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::Duration;
 
@@ -86,6 +87,33 @@ impl Home {
         let (team, to, text) = (team.to_owned(), to.map(str::to_owned), text.to_owned());
         let sent = self.ask(Request::TalkSend { team, to, text }).await;
         assert!(!matches!(sent, Response::Error { .. }), "{sent:?}");
+    }
+
+    async fn shows(&self, names: &[&str]) {
+        let names = names.iter().map(|&n| n.to_owned()).collect();
+        let saved = self.ask(Request::TalkCommands { names }).await;
+        assert!(!matches!(saved, Response::Error { .. }), "{saved:?}");
+    }
+
+    /// The names of commands that each teammate shows here.
+    async fn shown(&self) -> Vec<Vec<String>> {
+        match self.ask(Request::Talk { known: None }).await {
+            Response::Talk(list) => {
+                let of_each = list.commands.unwrap().into_iter();
+                of_each.map(|teammate| teammate.names).collect()
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn when_shown(&self, wanted: &[&[&str]]) {
+        for _ in 0..150 {
+            if self.shown().await == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(self.shown().await, wanted);
     }
 
     async fn carried(&self) {
@@ -177,6 +205,76 @@ async fn a_message_arrives_also_when_its_reader_was_away() {
     elif.when(|m| m[2].waits_for.is_empty()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(deniz.messages().await.len(), 3, "each is there once");
+}
+
+/// `conversation-5` AC-4, AC-7: names of commands reach a teammate and nobody else, stay while
+/// their owner is away, and go also where the teammate was away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_sees_which_commands_somebody_shows_and_no_longer_shows() {
+    let Some(server) = relay::fresh().await else {
+        return;
+    };
+    let (deniz, elif, _) = two_of_a_team(&server).await;
+    let mert = Home::logged_in(&server, "mert");
+    mert.carried().await;
+
+    elif.shows(&["review", "Ship-It"]).await;
+    deniz.when_shown(&[&["review", "Ship-It"]]).await;
+    assert!(mert.shown().await.is_empty(), "he is in no team");
+    assert!(elif.shown().await.is_empty(), "nobody shows her any");
+
+    elif.ok(&["daemon", "stop", "--yes"]);
+    deniz.ok(&["daemon", "stop", "--yes"]);
+    deniz.ok(&["sessions"]);
+    deniz.when_shown(&[&["review", "Ship-It"]]).await;
+
+    // Now he is away, and she is there again and shows one less.
+    deniz.ok(&["daemon", "stop", "--yes"]);
+    elif.ok(&["sessions"]);
+    elif.shows(&["review"]).await;
+    deniz.ok(&["sessions"]);
+    deniz.when_shown(&[&["review"]]).await;
+    deniz.ok(&["daemon", "stop", "--yes"]);
+    elif.shows(&[]).await;
+    deniz.ok(&["sessions"]);
+    deniz.when_shown(&[]).await;
+}
+
+/// Not a test of its own: the test below runs it inside a session.
+#[tokio::test]
+#[ignore = "run inside a session by the test below"]
+async fn shows_a_command_from_inside_a_session() {
+    let home = PathBuf::from(std::env::var_os("WEAVR_HOME").unwrap());
+    let mut service = connect(&StatePaths::at(&home)).await.unwrap();
+    let names = vec!["review".to_owned()];
+    let said = service.call(Request::TalkCommands { names }).await.unwrap();
+    std::fs::write(home.join("said.part"), format!("{said:?}")).unwrap();
+    std::fs::rename(home.join("said.part"), home.join("said.txt")).unwrap();
+}
+
+/// `conversation-5` AC-9: which names teammates see is a person's to say.
+#[test]
+fn a_program_in_a_terminal_cannot_show_commands() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let this = std::env::current_exe().unwrap();
+    home.ok(&[
+        "session",
+        "start",
+        "--",
+        this.to_str().unwrap(),
+        "shows_a_command_from_inside_a_session",
+        "--exact",
+        "--ignored",
+    ]);
+    let file = home.0.path().join("said.txt");
+    for _ in 0..300 {
+        if file.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let said = std::fs::read_to_string(&file).unwrap();
+    assert!(said.contains("refused_from_session"), "{said}");
 }
 
 /// A service that stands still, as on a computer that fell asleep: its link stays open and

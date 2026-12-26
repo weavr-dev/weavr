@@ -73,7 +73,7 @@ pub use messages::{
     AgentAnswer, AgentView, Asker, CONTRACT, DaemonFile, FeatureView, GoingOnView, LinkState,
     OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
     RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
-    ShareWhat, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
+    ShareWhat, ShownCommands, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 pub use paths::StatePaths;
 pub use search::{find, installed, search_path};
