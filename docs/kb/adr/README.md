@@ -21,7 +21,7 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0011](0011-the-weave.md) | The Weavr logo: The Weave | Accepted |
 | [0012](0012-signpath-code-signing.md) | Windows code signing with the SignPath Foundation | Superseded by 0021 |
 | [0013](0013-questions-go-to-the-live-agent.md) | An accepted question goes to the agent open in the session | Accepted · point 3 superseded by 0018 |
-| [0014](0014-four-repositories.md) | Four repositories and the process boundary; the server is closed source | Accepted |
+| [0014](0014-four-repositories.md) | Four repositories and the process boundary; the server is closed source | Accepted · the repository `weavr-cli` superseded by 0022 |
 | [0015](0015-documentation-in-the-repository.md) | The documentation lives in the repository, in English | Accepted |
 | [0016](0016-no-window-for-your-own-browser.md) | Your own browser opens no window on the computer | Accepted |
 | [0017](0017-automatic-updates.md) | Automatic updates | Accepted |
@@ -29,3 +29,4 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0019](0019-mods-run-in-a-sandbox.md) | Mods run inside the app, in a sandbox, with permissions their owner sees | Accepted |
 | [0020](0020-windows-libraries-unsafe-exception.md) | An `unsafe` exception for where Windows looks for libraries | Accepted |
 | [0021](0021-builds-are-proven-by-attestations.md) | Builds are proven by attestations; Windows files stay unsigned for now | Accepted |
+| [0022](0022-the-command-line-lives-in-weavr.md) | The command line lives in the `weavr` repository | Accepted |

@@ -1,6 +1,6 @@
 # 51 · Rust standards
 
-> Last updated: 2026-12-25 (v1.3) · Status: 🟡 Proposal · Based on: ADR-0006, ADR-0014 · General rules: [`50`](50-coding-standards.md) · Tests: [`54`](54-test-strategy.md)
+> Last updated: 2026-12-26 (v1.4) · Status: 🟡 Proposal · Based on: ADR-0006, ADR-0014, ADR-0022 · General rules: [`50`](50-coding-standards.md) · Tests: [`54`](54-test-strategy.md)
 
 This file says how the rules in `50` are applied in Rust. If the two disagree, `50` wins.
 
@@ -11,7 +11,7 @@ This file says how the rules in `50` are applied in Rust. If the two disagree, `
 | WR-RS-01 | **One Cargo workspace per repository** (one for the whole project until ADR-0014). The root `Cargo.toml` lists every package; versions, edition and shared dependencies are written once under `[workspace.package]` and `[workspace.dependencies]` |
 | WR-RS-02 | **Module = package.** Each module in [`13`](13-modules.md) is its own package under `crates/<module>` (`weavr-session`, `weavr-adapter`, `weavr-protocol` …). A package's `[dependencies]` may not contain more than the table of allowed dependencies in `13`. A cycle is then a compile error, and a forbidden dependency shows as one line in review |
 | WR-RS-03 | **The published interface opens from `lib.rs`.** Everything a package opens to the outside is given from the root with `pub use`; internal modules stay `pub(crate)`. Another package's internal path (`weavr_session::internal::…`) is not used |
-| WR-RS-04 | **Executables live under `apps/`.** The package is called `weavr-cli` and the binary `weavr` (✅ 2026-12-21, decided by: founder). ~~One `weavr` binary holds the CLI, the TUI and the local service (`weavr daemon`); the relay is a separate binary in the same workspace~~: superseded by ADR-0014. The local service belongs to the core repository, the CLI and TUI to `weavr-cli`, and the relay is not in a public repository |
+| WR-RS-04 | **Executables live under `apps/`.** The package is called `weavr-cli` and the binary `weavr` (✅ 2026-12-21, decided by: founder). ~~One `weavr` binary holds the CLI, the TUI and the local service (`weavr daemon`); the relay is a separate binary in the same workspace~~: superseded by ADR-0014. The local service belongs to the core repository, ~~the CLI and TUI to `weavr-cli`~~ and so do the CLI and TUI (`apps/weavr`, ADR-0022), and the relay is not in a public repository |
 | WR-RS-05 | **Core packages know no surface.** Packages under `crates/*` may not depend on Clap, Ratatui, GPUI or a web server framework; those belong only under `apps/*` |
 | WR-RS-06 | **The toolchain is pinned.** `rust-toolchain.toml` names the channel and the components (`rustfmt`, `clippy`); the lowest supported Rust version is in the `rust-version` field |
 
