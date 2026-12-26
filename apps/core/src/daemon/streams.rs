@@ -11,7 +11,7 @@ use weavr_session::{
     Alias, CommandSpec, PtyProcess, SessionError, SessionId, SessionInfo, SessionState, TermSize,
 };
 
-use super::{DaemonHandler, to_relay};
+use super::{DaemonHandler, SeenAgent, to_relay};
 use crate::account::Account;
 use crate::credentials;
 use crate::desk::Desk;
@@ -223,6 +223,8 @@ impl Local for DaemonHandler {
             })
             .collect();
         let seen = self.agents_seen().unwrap_or_default();
+        let icon = |a: &SeenAgent| Some((a.session.id.clone(), self.icons.key(a.provider()?)?));
+        let mut icons: HashMap<String, String> = seen.iter().filter_map(icon).collect();
         let mut agents: HashMap<String, Inside> = self
             .staged(seen)
             .into_iter()
@@ -234,6 +236,7 @@ impl Local for DaemonHandler {
                 let inside = Inside {
                     agent: Some(agent),
                     background: a.background,
+                    icon: icons.remove(&a.session_id),
                 };
                 (a.session_id, inside)
             })
@@ -291,6 +294,14 @@ impl Local for DaemonHandler {
     fn look(&self, work_id: &str) -> Result<WorkBody, RemoteError> {
         let found = self.work(work_id);
         found.map(work::answer).ok_or(RemoteError::NotFound)
+    }
+
+    fn icon(&self, key: &str) -> Result<Vec<u8>, RemoteError> {
+        let listed = self.state().sessions;
+        let mut keys = listed.iter().filter_map(|s| s.icon.as_deref());
+        let found = keys.find(|one| *one == key);
+        let file = found.and_then(|key| self.icons.file(key));
+        file.ok_or(RemoteError::NotFound)
     }
 }
 
@@ -489,6 +500,38 @@ mod tests {
             (vec!["done".into()], false, true)
         );
         assert_eq!(local.look("b3"), Err(RemoteError::NotFound));
+    }
+
+    /// `remote-3` AC-14, AC-17: the icon of a tool that runs here, by the key that the list has
+    /// for it, and of no other.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_17_a_browser_gets_the_icons_of_the_tools_in_its_list() {
+        use weavr_types::Provider;
+        let service = service();
+        let local: &dyn Local = &*service.handler;
+        let agents = service.handler.paths.agents_dir();
+        std::fs::create_dir_all(&agents).unwrap();
+        // The shell stands for a tool that Weavr knows.
+        let id = Provider::OpenCode.id();
+        let tool = serde_json::json!({"id": id, "name": "OpenCode", "programs": ["cmd"]});
+        std::fs::write(agents.join(format!("{id}.json")), tool.to_string()).unwrap();
+        service.handler.icons.know(Provider::OpenCode, vec![1]);
+        service.handler.icons.know(Provider::Antigravity, vec![2]);
+        let key = |tool| service.handler.icons.key(tool).unwrap();
+        let (own, other) = (key(Provider::OpenCode), key(Provider::Antigravity));
+        assert_eq!(service.state().sessions, []);
+        assert_eq!(local.icon(&own), Err(RemoteError::NotFound), "none runs");
+
+        let session = service.shell("api");
+        let told = service.state().sessions.remove(0);
+        assert_eq!(told.icon.as_deref(), Some(&*own));
+        assert_eq!(local.icon(&own), Ok(vec![1]));
+        for wrong in [&*other, "", &own[..31]] {
+            assert_eq!(local.icon(wrong), Err(RemoteError::NotFound), "{wrong}");
+        }
+        local.terminate(&session).unwrap();
+        service.state();
+        assert_eq!(local.icon(&own), Err(RemoteError::NotFound), "it ended");
     }
 
     /// A browser names a workspace of the list, never a folder of its own choice.

@@ -23,6 +23,8 @@ pub struct Inside {
     pub agent: Option<AgentState>,
     /// What the agent runs in the background; `None` where that cannot be told.
     pub background: Option<Vec<Child>>,
+    /// The key of the icon that its program has here.
+    pub icon: Option<String>,
 }
 
 /// `workspaces` last used first, with the place its owner gave it; `sessions` the running ones,
@@ -81,6 +83,7 @@ pub fn body(
                     first.map(|child| piece(child, &listed)).collect()
                 }),
                 background_more: work.and_then(|work| number(work.len().checked_sub(MAX_WORK)?)),
+                icon: inside.icon.clone(),
             }
         })
         .collect();
@@ -143,6 +146,7 @@ pub fn alone(all: StateBody, session_id: &str) -> StateBody {
             home: _,
             background: _,
             background_more: _,
+            icon: _,
         } = session;
         SessionState {
             id,
@@ -154,6 +158,7 @@ pub fn alone(all: StateBody, session_id: &str) -> StateBody {
             home: None,
             background: None,
             background_more: None,
+            icon: None,
         }
     });
     StateBody {
@@ -189,8 +194,8 @@ fn pane(node: &PaneNode, running: &HashSet<&str>) -> PaneState {
     }
 }
 
-/// Leaves out what does not fit in one message: background work first (`remote-3` C-3), then the
-/// workspaces used longest ago, and if that is not enough the sessions started last.
+/// Leaves out what does not fit in one message: background work and icons first (`remote-3` C-3,
+/// C-8), then the workspaces used longest ago, and if that is not enough the sessions started last.
 fn fit(mut body: StateBody, most: usize) -> StateBody {
     lighten(&mut body, most, |session| {
         // Its owner still learns how much runs.
@@ -204,6 +209,7 @@ fn fit(mut body: StateBody, most: usize) -> StateBody {
     });
     lighten(&mut body, most, |session| {
         (session.background, session.background_more) = (None, None);
+        session.icon = None;
     });
     loop {
         let over = length(&body).saturating_add(TYPE).saturating_sub(most);
@@ -296,6 +302,7 @@ mod tests {
         Inside {
             agent: Some(agent),
             background: Some(work),
+            icon: Some("0c".repeat(16)),
         }
     }
 
@@ -521,8 +528,11 @@ mod tests {
         let work = vec![asks, build, watches, waits, Child::new(Kind::Task, None)];
         let mut works = leaves(vec![]);
         works.agent.as_mut().unwrap().stage = Some(AgentStage::Working);
+        works.icon = None;
+        let mut idle = leaves(work);
+        idle.icon = example["sessions"][0]["icon"].as_str().map(String::from);
         let layout = Layout::new(Some(id(0)));
-        let sessions = vec![(starter, leaves(work)), (helper, works)];
+        let sessions = vec![(starter, idle), (helper, works)];
         let said = sent(with_work(vec![(shop, layout.clone())], sessions.clone()));
         for (n, session) in example["sessions"].as_array().unwrap()[..2]
             .iter()
@@ -636,6 +646,7 @@ mod tests {
             let mut bare = s.clone();
             for session in &mut bare.sessions {
                 (session.background, session.background_more) = (None, None);
+                session.icon = None;
             }
             bare
         };

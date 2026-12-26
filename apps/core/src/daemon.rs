@@ -206,6 +206,7 @@ struct DaemonHandler {
     updates: Arc<crate::updates::Updates>,
     /// What browsers were last shown, and when it was put together.
     listed: Mutex<Option<(std::time::Instant, StateBody)>>,
+    icons: crate::remote_access::icons::Icons,
     /// For relay calls made from request handlers (they run on blocking threads).
     runtime: tokio::runtime::Handle,
 }
@@ -260,6 +261,7 @@ impl DaemonHandler {
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
             listed: Mutex::default(),
+            icons: crate::remote_access::icons::Icons::default(),
             runtime,
         })
     }

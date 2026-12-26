@@ -39,6 +39,8 @@ pub const MAX_ABOUT: usize = 4_000;
 pub const MAX_ROWS: usize = 300;
 pub const MAX_ROW: usize = 500;
 pub const MAX_WORK_ANSWER: usize = 32_768;
+/// The file of an icon (`remote-3` C-5).
+pub const MAX_PICTURE: usize = 32_768;
 /// Terminals one stream may show, and streams one device accepts.
 pub const MAX_VIEWS: usize = 8;
 pub const MAX_STREAMS: usize = 4;
@@ -215,6 +217,11 @@ pub enum FromBrowser {
         id: u32,
         work_id: String,
     },
+    /// For the icon that `state` gave this key.
+    Icon {
+        id: u32,
+        key: String,
+    },
     Pong,
     Bye,
 }
@@ -265,6 +272,11 @@ pub enum ToBrowser {
         id: u32,
         #[serde(flatten)]
         work: WorkBody,
+    },
+    /// The answer to `icon`: the content of an `.ico` file in Base64.
+    Picture {
+        id: u32,
+        data: String,
     },
     Ping,
     Bye {
@@ -350,6 +362,10 @@ pub struct SessionState {
     /// How many pieces were left out of `background`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_more: Option<u32>,
+    /// The key of its agent's icon for an `icon` request: the first 32 hexadecimal digits of the
+    /// file's SHA-256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// A piece of background work in the list (`remote-3`).
@@ -569,7 +585,7 @@ pub fn control_records(json: &[u8]) -> Vec<Record> {
 }
 
 /// Every `type` [`FromBrowser`] knows.
-const FROM_BROWSER: [&str; 12] = [
+const FROM_BROWSER: [&str; 13] = [
     "hello",
     "attach",
     "detach",
@@ -580,6 +596,7 @@ const FROM_BROWSER: [&str; 12] = [
     "rename",
     "terminate",
     "look",
+    "icon",
     "pong",
     "bye",
 ];
