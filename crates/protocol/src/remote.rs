@@ -32,6 +32,13 @@ pub const ACK_EVERY: usize = 65_536;
 /// Pieces of background work listed for one agent, and the characters of a title (`remote-3`).
 pub const MAX_WORK: usize = 20;
 pub const MAX_WORK_NAME: usize = 80;
+/// The id of a piece that can be looked into, and what such a look gives at most: characters of
+/// the command or task, rows and their characters, and the bytes of the whole answer.
+pub const MAX_WORK_ID: usize = 128;
+pub const MAX_ABOUT: usize = 4_000;
+pub const MAX_ROWS: usize = 300;
+pub const MAX_ROW: usize = 500;
+pub const MAX_WORK_ANSWER: usize = 32_768;
 /// Terminals one stream may show, and streams one device accepts.
 pub const MAX_VIEWS: usize = 8;
 pub const MAX_STREAMS: usize = 4;
@@ -203,6 +210,11 @@ pub enum FromBrowser {
         id: u32,
         session_id: String,
     },
+    /// Into a piece of background work (`remote-3`).
+    Look {
+        id: u32,
+        work_id: String,
+    },
     Pong,
     Bye,
 }
@@ -248,6 +260,11 @@ pub enum ToBrowser {
     Ended {
         view: u16,
         exit_code: Option<i64>,
+    },
+    Work {
+        id: u32,
+        #[serde(flatten)]
+        work: WorkBody,
     },
     Ping,
     Bye {
@@ -341,9 +358,27 @@ pub struct WorkState {
     pub kind: WorkKind,
     /// One row of at most [`MAX_WORK_NAME`] characters.
     pub name: Option<String>,
+    /// Names it for a `look`, if it can be looked into: at most [`MAX_WORK_ID`] letters, digits
+    /// and the signs `-`, `_` and `/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// The session of the list that this command only waits for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_for: Option<String>,
+}
+
+/// What a piece of background work was started for and what it did so far.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkBody {
+    pub kind: WorkKind,
+    pub name: Option<String>,
+    /// The whole command, or the task of a subagent.
+    pub about: Option<String>,
+    /// The end of its output, or its last steps.
+    pub rows: Vec<String>,
+    pub running: bool,
+    /// Something was left out of `about` or `rows`.
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -534,7 +569,7 @@ pub fn control_records(json: &[u8]) -> Vec<Record> {
 }
 
 /// Every `type` [`FromBrowser`] knows.
-const FROM_BROWSER: [&str; 11] = [
+const FROM_BROWSER: [&str; 12] = [
     "hello",
     "attach",
     "detach",
@@ -544,6 +579,7 @@ const FROM_BROWSER: [&str; 11] = [
     "start",
     "rename",
     "terminate",
+    "look",
     "pong",
     "bye",
 ];

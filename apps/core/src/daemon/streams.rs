@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody};
+use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody, WorkBody};
 use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody};
 use weavr_session::{
     Alias, CommandSpec, PtyProcess, SessionError, SessionId, SessionInfo, SessionState, TermSize,
@@ -23,6 +23,7 @@ use crate::remote_access::ops::Local;
 use crate::remote_access::state::{self, Inside};
 use crate::remote_access::store::Browser;
 use crate::remote_access::stream::{self, Frames};
+use crate::remote_access::work;
 
 /// How long what browsers are shown may be passed on again: all of them ask once a second.
 const LISTED: Duration = Duration::from_millis(900);
@@ -286,6 +287,11 @@ impl Local for DaemonHandler {
         let info = self.running(session_id)?;
         reply(self.registry.terminate(&info.id))
     }
+
+    fn look(&self, work_id: &str) -> Result<WorkBody, RemoteError> {
+        let found = self.work(work_id);
+        found.map(work::answer).ok_or(RemoteError::NotFound)
+    }
 }
 
 fn reply(result: Result<SessionInfo, SessionError>) -> Result<(), RemoteError> {
@@ -430,6 +436,59 @@ mod tests {
         assert_eq!(session["agent"]["name"], "Example Agent");
         let work = serde_json::json!([{"kind": "subagent", "name": "Check the cart"}]);
         assert_eq!(session["background"], work);
+    }
+
+    /// `remote-3` AC-4, AC-7: what the agent's own record tells, as it may leave this computer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_4_a_browser_looks_into_the_work_of_any_agent_here() {
+        use weavr_adapter::{Child, Kind, Recorded, Tasks, Work};
+        struct Record(&'static str);
+        impl Tasks for Record {
+            fn read(
+                &mut self,
+                _: &std::path::Path,
+                _: u32,
+                _: &[Child],
+                _: fn(i64) -> String,
+            ) -> Vec<Child> {
+                Vec::new()
+            }
+            fn recorded(
+                &mut self,
+                _: &std::path::Path,
+                _: u32,
+                _: fn(i64) -> String,
+            ) -> Option<Recorded> {
+                None
+            }
+            fn look(&self, id: &str) -> Option<Work> {
+                (id == self.0).then(|| Work {
+                    kind: Kind::Shell,
+                    name: Some("Build".into()),
+                    about: Some("npm run build".into()),
+                    rows: vec!["\u{202e}done".into()],
+                    running: false,
+                    cut: true,
+                })
+            }
+            fn command(&self, _: &str) -> Option<&str> {
+                None
+            }
+        }
+        let service = service();
+        let local: &dyn Local = &*service.handler;
+        for (pid, id) in [(7, "b1"), (8, "b2")] {
+            let mut agent = super::super::followed::Followed::of("");
+            agent.record = Some(Box::new(Record(id)));
+            service.handler.tasks.lock().unwrap().insert(pid, agent);
+        }
+        let told = local.look("b2").unwrap();
+        assert_eq!(told.about.as_deref(), Some("npm run build"));
+        assert_eq!(
+            (told.rows, told.running, told.cut),
+            (vec!["done".into()], false, true)
+        );
+        assert_eq!(local.look("b3"), Err(RemoteError::NotFound));
     }
 
     /// A browser names a workspace of the list, never a folder of its own choice.

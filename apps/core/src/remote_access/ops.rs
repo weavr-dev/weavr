@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use weavr_protocol::remote::{RemoteError, StateBody};
+use weavr_protocol::remote::{RemoteError, StateBody, WorkBody};
 use weavr_session::{PtyProcess, TermSize};
 
 /// The local service as a stream uses it. The calls may block for a moment.
@@ -16,6 +16,8 @@ pub trait Local: Send + Sync + 'static {
     fn start(&self, workspace: &str, size: TermSize) -> Result<String, RemoteError>;
     fn rename(&self, session_id: &str, name: &str) -> Result<(), RemoteError>;
     fn terminate(&self, session_id: &str) -> Result<(), RemoteError>;
+    /// What a piece of background work of an agent here did so far. Only read.
+    fn look(&self, work_id: &str) -> Result<WorkBody, RemoteError>;
 }
 
 /// A request that takes a while.

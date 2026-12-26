@@ -502,6 +502,14 @@ impl DaemonHandler {
         stages.collect()
     }
 
+    /// What the piece of background work `id` of an agent here did so far.
+    fn work(&self, id: &str) -> Option<weavr_adapter::Work> {
+        let tasks = self.tasks.lock();
+        let tasks = tasks.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut records = tasks.values().filter_map(|agent| agent.record.as_ref());
+        records.find_map(|record| record.look(id))
+    }
+
     /// The running sessions with a known agent in them, and what its screen says.
     fn agents_seen(&self) -> std::io::Result<Vec<SeenAgent>> {
         let sessions = self.registry.list();
@@ -1325,11 +1333,7 @@ impl Handler for DaemonHandler {
                 self.conversations.show_sent(&request_id, || false)
             }
             Request::Work { id } => {
-                let tasks = self.tasks.lock();
-                let tasks = tasks.unwrap_or_else(std::sync::PoisonError::into_inner);
-                let work = tasks
-                    .values()
-                    .find_map(|agent| agent.record.as_ref()?.look(&id));
+                let work = self.work(&id);
                 work.map_or(Response::NotFound, |work| Response::Work { work })
             }
             Request::SharesHere => Response::Shares {

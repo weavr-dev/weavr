@@ -12,6 +12,8 @@ use weavr_protocol::remote::{
 };
 use weavr_session::{Layout, PaneNode, SessionInfo, SplitDir, workspace_key};
 
+use super::work;
+
 const MAX_WORKSPACES: usize = 200;
 const MAX_SESSIONS: usize = 500;
 
@@ -101,11 +103,12 @@ fn piece(child: &Child, listed: &HashSet<&str>) -> WorkState {
     WorkState {
         kind: kind(child.kind),
         name: child.name.as_deref().and_then(title),
+        id: child.id.clone().filter(|id| work::is_id(id)),
         waits_for: waits_for.filter(|id| listed.contains(id.as_str())),
     }
 }
 
-fn kind(kind: Kind) -> WorkKind {
+pub(super) fn kind(kind: Kind) -> WorkKind {
     match kind {
         Kind::Subagent => WorkKind::Subagent,
         Kind::Shell => WorkKind::Shell,
@@ -116,7 +119,7 @@ fn kind(kind: Kind) -> WorkKind {
 
 /// A title on one row, without what cannot be seen (`remote-3` P-3). Programs write titles, and
 /// here they leave the computer.
-fn title(text: &str) -> Option<String> {
+pub(super) fn title(text: &str) -> Option<String> {
     let text = plain_text(text).replace('\t', " ");
     let row = text.trim().lines().next()?.trim_end();
     let row: String = row.chars().take(MAX_WORK_NAME).collect();
@@ -249,7 +252,7 @@ fn lighten(body: &mut StateBody, most: usize, less: impl Fn(&mut SessionState)) 
 /// What the message's `type` adds to its body.
 const TYPE: usize = r#""type":"state","#.len();
 
-fn length(part: &impl Serialize) -> usize {
+pub(super) fn length(part: &impl Serialize) -> usize {
     serde_json::to_vec(part).map_or(usize::MAX, |json| json.len())
 }
 
@@ -504,17 +507,18 @@ mod tests {
         helper.started_at_ms += 60_000;
         (helper.started_by, helper.home) = (Some(id(0)), Some(shop.clone()));
         let mut asks = Child::new(Kind::Subagent, Some("Check the cart".into()));
+        asks.id = Some("conv-1/task_2".into());
         // It changes every few seconds, and the state is always sent whole (C-4).
         asks.doing = Some("Read: cart.rs".into());
+        let mut build = shell("npm run build");
+        build.id = Some("b1".into());
+        let mut watches = Child::new(Kind::Monitor, Some("Errors in the log".into()));
+        // The page could not ask for it.
+        watches.id = Some("not an id".into());
         let mut waits = shell("Wait for review-1");
+        waits.id = Some("b2".into());
         waits.waits_for = Some(id(1).to_string());
-        let work = vec![
-            asks,
-            shell("npm run build"),
-            Child::new(Kind::Monitor, Some("Errors in the log".into())),
-            waits,
-            Child::new(Kind::Task, None),
-        ];
+        let work = vec![asks, build, watches, waits, Child::new(Kind::Task, None)];
         let mut works = leaves(vec![]);
         works.agent.as_mut().unwrap().stage = Some(AgentStage::Working);
         let layout = Layout::new(Some(id(0)));

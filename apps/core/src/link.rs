@@ -503,6 +503,13 @@ mod tests {
             fn terminate(&self, _: &str) -> Result<(), weavr_protocol::remote::RemoteError> {
                 panic!("asked")
             }
+            fn look(
+                &self,
+                _: &str,
+            ) -> Result<weavr_protocol::remote::WorkBody, weavr_protocol::remote::RemoteError>
+            {
+                panic!("asked")
+            }
         }
 
         let limits = RemoteLimits::default();
