@@ -143,9 +143,11 @@ impl App {
                     && old.checked_at_ms == view.checked_at_ms
                     && view.installed.is_none()
                 {
+                    // The service itself keeps this one, and says when it is over.
+                    let differed = crate::update::differs(&old);
                     view.available = old.available;
                     view.app_available = old.app_available;
-                    view.problem = view.problem.or(old.problem);
+                    view.problem = view.problem.or(old.problem.filter(|_| !differed));
                 }
                 self.updates.view = Some(view);
             }
@@ -450,21 +452,16 @@ mod tests {
     #[test]
     fn that_the_two_places_differ_stands_in_the_status_line() {
         let mut app = app();
-        let line = |app: &App, width: u16| {
-            let area = Rect::new(0, 0, width, 35);
-            app.status_bar(area).left.1
-        };
+        let line = |app: &App| app.status_bar(AREA).left.1;
         let problem = Some("update_sources_differ".to_owned());
         app.updates_told(UpdateAsk::See, Ok(UpdateView { problem, ..view() }));
         let [_, _, about] = row(&mut app, "Check for");
         assert!(about.contains("name different files"), "{about}");
         app.overlay = None;
-        for width in [60, 120] {
-            let line = line(&app, width);
-            assert!(line.contains("! Update not installed"), "{line}");
-        }
-        app.updates_told(UpdateAsk::Look, Ok(view()));
-        assert!(!line(&app, 120).contains("! Update"));
+        assert!(line(&app).contains("! Update not installed"));
+        // Another surface looked, and the two agree again.
+        app.updates_told(UpdateAsk::See, Ok(view()));
+        assert!(!line(&app).contains("! Update"));
     }
 
     #[test]
