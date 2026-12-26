@@ -1,6 +1,6 @@
 # ADR-0014: Four repositories and the process boundary; the server is closed source
 
-- **Status:** Accepted
+- **Status:** Accepted · the repository `weavr-cli` superseded by: ADR-0022
 - **Date:** 2026-12-22
 - **Decided by:** Founder
 - **Related:** WR-PRD-01, WR-PRD-09 (superseded), WR-ARC-02, WR-RS-01, WR-RS-04, ADR-0002, ADR-0003, ADR-0006

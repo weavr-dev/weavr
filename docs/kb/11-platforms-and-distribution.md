@@ -1,6 +1,6 @@
 # 11 · Platforms and distribution
 
-> Last updated: 2026-12-22 (v1.1) · Related: ADR-0001, ADR-0002, ADR-0014, ADR-0017
+> Last updated: 2026-12-26 (v1.2) · Related: ADR-0001, ADR-0002, ADR-0014, ADR-0017, ADR-0021
 
 ## Surfaces and their order (✅ WR-PRD-05)
 
@@ -33,6 +33,7 @@ Rules:
 
 - CLI and core are installed together; App and core are installed together (ADR-0014).
 - The program checks weavr.dev for a newer release, verifies the download against its SHA-256 and installs it. An update never ends a running service or its sessions by itself, and updating can be turned off (ADR-0017).
+- The files for Windows are not signed for now, so Windows may warn about an unknown publisher. The builds that people get are to carry an attestation: whoever checks it learns which workflow built the file, and from which commit (✅ 2026-12-26, decided by: founder, ADR-0021). No text says that they carry one before they do.
 
 ## Addresses
 
