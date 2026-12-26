@@ -464,7 +464,7 @@
   "tui.change_user.title": "Kullanıcı değiştir",
   "tui.change_user.about": "Bu bilgisayarda @{login} hesabından ayrılır, başka bir hesapla giriş yaparsın. Öteki hesap onaylanmadan hiçbir şey sona ermez.",
   "tui.change_user.ends": "Onaylanınca bu bilgisayarda şunlar biter: ekip arkadaşlarınla bütün paylaşımların, açık kalan sorular (onların soruları ve seninkilerin yanıtları) ve eşleştirdiğin tarayıcılarla birlikte uzaktan erişim.",
-  "tui.change_user.stays": "Terminallerin ve ajanların çalışmaya devam eder, çalışma alanların ve ayarların kalır. Mesajlar ve eski sorular burada saklanır, @{login} geri gelince yeniden gösterilir. O hesap ekiplerinde kalır.",
+  "tui.change_user.stays": "Terminallerin ve ajanların çalışmaya devam eder, çalışma alanların ve ayarların kalır. Ekip komutların da kalır; gösterdiğin adları artık öteki hesabın ekip arkadaşları görür. Mesajlar ve eski sorular burada saklanır, @{login} geri gelince yeniden gösterilir. O hesap ekiplerinde kalır.",
   "tui.change_user.go_on": "Başka bir hesapla giriş yap",
   "tui.change_user.github": "GitHub, tarayıcında orada hangi hesap açıksa onunla onaylar. İkisi de açıksa sana seçtirir. Değilse önce github.com'a git, resmine, sonra “Switch account” ve “Add account” seçeneklerine bas; ya da adresi gizli pencerede aç.",
   "tui.change_user.meanwhile": "O zamana kadar @{login} hesabı açık kalır.",

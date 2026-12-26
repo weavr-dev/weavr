@@ -464,7 +464,7 @@
   "tui.change_user.title": "Change user",
   "tui.change_user.about": "You leave @{login} on this computer and log in with another account. Nothing ends before the other account is confirmed.",
   "tui.change_user.ends": "Then these end on this computer: everything you share with teammates, questions that are still open (theirs, and the answers to yours), and remote access with the browsers you paired.",
-  "tui.change_user.stays": "Your terminals and agents go on, and your workspaces and settings stay. Messages and earlier questions are kept here and shown again when @{login} is back. That account stays in its teams.",
+  "tui.change_user.stays": "Your terminals and agents go on, and your workspaces and settings stay. Team commands stay too, and the names you show go to the teammates of the other account. Messages and earlier questions are kept here and shown again when @{login} is back. That account stays in its teams.",
   "tui.change_user.go_on": "Log in with another account",
   "tui.change_user.github": "GitHub confirms with the account that your browser is logged in with there. If it is logged in with both, it lets you choose. If not, first go to github.com, press your picture, then “Switch account” and “Add account”; or open the address in a private window.",
   "tui.change_user.meanwhile": "@{login} stays logged in until then.",
