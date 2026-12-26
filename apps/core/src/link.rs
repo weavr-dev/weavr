@@ -66,10 +66,13 @@ pub struct Link {
     runtime: tokio::runtime::Handle,
     state: Arc<Mutex<LinkState>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// The open connection's queue of outgoing envelopes; `None` while not linked.
-    outbox: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>>,
+    outbox: Outbox,
     hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
 }
+
+/// The id of the account that is linked, and its connection's queue of outgoing envelopes;
+/// `None` while not linked.
+type Outbox = Arc<Mutex<Option<(String, tokio::sync::mpsc::UnboundedSender<String>)>>>;
 
 fn set(state: &Arc<Mutex<LinkState>>, value: LinkState) {
     if let Ok(mut guard) = state.lock() {
@@ -96,20 +99,30 @@ impl Link {
         self.reload();
     }
 
-    /// Sends an envelope if linked; `false` otherwise (the caller keeps its state).
-    pub fn send(&self, envelope: &weavr_protocol::Envelope) -> bool {
+    /// Sends an envelope of `account` if that one is linked; `false` otherwise (the caller keeps
+    /// its state).
+    pub fn send(&self, account: &str, envelope: &weavr_protocol::Envelope) -> bool {
         let Ok(text) = serde_json::to_string(envelope) else {
             return false;
         };
-        self.outbox
-            .lock()
-            .ok()
-            .and_then(|o| o.as_ref().map(|tx| tx.send(text).is_ok()))
-            .unwrap_or(false)
+        let outbox = self.outbox.lock();
+        outbox.is_ok_and(|o| {
+            let its = o.as_ref().filter(|(linked, _)| linked == account);
+            its.is_some_and(|(_, tx)| tx.send(text).is_ok())
+        })
     }
 
     pub fn state(&self) -> LinkState {
         self.state.lock().map_or(LinkState::Local, |s| s.clone())
+    }
+
+    /// Ends the link, and waits until nothing that came over it is being worked on.
+    pub async fn close(&self) {
+        let task = self.task.lock().ok().and_then(|mut task| task.take());
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
     }
 
     /// Re-reads the account after `weavr login` or `logout` and links (or stops) accordingly.
@@ -158,7 +171,7 @@ fn jitter(base: Duration) -> Duration {
 /// What a connection shares with the service.
 struct Wiring {
     state: Arc<Mutex<LinkState>>,
-    outbox: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>>,
+    outbox: Outbox,
     hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
 }
 
@@ -261,7 +274,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
     tracing::info!(server = %account.server, "linked to the relay");
     let (tx, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
     if let Ok(mut outbox) = wiring.outbox.lock() {
-        *outbox = Some(tx);
+        *outbox = Some((account.account_id.clone(), tx));
     }
     let hooks = wiring.hooks.get().cloned();
     if let Some(h) = &hooks {
@@ -408,6 +421,25 @@ mod tests {
 
     use super::*;
 
+    impl Link {
+        /// Stands in for a connection of `account`: what leaves arrives here, until this is
+        /// dropped.
+        pub(crate) fn stand_in(
+            &self,
+            account: &str,
+        ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            *self.outbox.lock().unwrap() = Some((account.to_owned(), tx));
+            rx
+        }
+
+        /// The same for something that came over it and is being worked on.
+        pub(crate) fn works_on(&self, work: impl FnOnce() + Send + 'static) {
+            let task = self.runtime.spawn(async move { work() });
+            *self.task.lock().unwrap() = Some(task);
+        }
+    }
+
     /// Both ends of a joined stream, over memory.
     async fn both() -> (StreamSocket<DuplexStream>, WebSocketStream<DuplexStream>) {
         let (device, relay) = tokio::io::duplex(1 << 20);
@@ -427,6 +459,24 @@ mod tests {
         for always in talks.into_iter().chain(["remote.1"]) {
             assert!(features().contains(&always), "{always}");
         }
+    }
+
+    /// `identity-3`: whatever was begun for an account that left ends with it.
+    #[tokio::test]
+    async fn ac_8_nothing_leaves_over_the_link_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        let link = Link::start(paths, tokio::runtime::Handle::current());
+        let bye = |id: &str| {
+            let (kind, body) = (weavr_protocol::Kind::Cancel, serde_json::Value::Null);
+            weavr_protocol::from_relay(kind, id.into(), "x".into(), body)
+        };
+        assert!(!link.send("acc_elif", &bye("msg_1")), "nobody is linked");
+        let mut left = link.stand_in("acc_deniz");
+        assert!(!link.send("acc_elif", &bye("msg_2")));
+        assert!(link.send("acc_deniz", &bye("msg_3")));
+        assert!(left.try_recv().unwrap().contains("msg_3"));
+        assert!(left.try_recv().is_err());
     }
 
     #[tokio::test]
