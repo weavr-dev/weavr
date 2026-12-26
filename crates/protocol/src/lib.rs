@@ -36,6 +36,9 @@ pub enum Kind {
     Talk,
     /// A teammate's device has just linked, and can take what waits for them.
     Present,
+    /// Which team commands a device shows to its owner's teammates, by name alone
+    /// (`conversation-5`). Only between sides that named [`TALK_COMMANDS`].
+    TalkCommands,
 }
 
 /// The name of the feature with [`Kind::Talk`] and [`Kind::Present`], in `hello` and `welcome`.
@@ -45,6 +48,9 @@ pub const TALK: &str = "talk";
 /// `hello` and `welcome`: a receipt with the state [`STATE_KEPT`]. Without it a message counts as there
 /// once a device was sent it, also one that fell asleep and never took it.
 pub const TALK_KEPT: &str = "talk.kept";
+
+/// The name of the feature with [`Kind::TalkCommands`], in `hello` and `welcome`.
+pub const TALK_COMMANDS: &str = "talk.commands";
 
 /// The state of a receipt for a [`Kind::Talk`] that is written down where its reader is.
 pub const STATE_KEPT: &str = "kept";
@@ -152,6 +158,28 @@ pub struct TalkBody {
     /// Written by the relay, never taken from the sender.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<From>,
+}
+
+/// The most names in a [`TalkCommandsBody`], and the most letters of one.
+pub const MOST_COMMANDS: usize = 50;
+pub const LONGEST_COMMAND: usize = 32;
+
+/// The names of all team commands that the sender's device shows now; none is a list, too. It
+/// takes the place of what that device said before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkCommandsBody {
+    pub names: Vec<String>,
+    /// The one account it is for; `None`: every teammate. Not there for a reader.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// Whether `names` can stand in a [`TalkCommandsBody`]. The device that sends them, the relay and
+/// the device that gets them each ask here.
+pub fn are_command_names(names: &[String]) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+    let fits = |n: &String| (1..=LONGEST_COMMAND).contains(&n.len()) && n.bytes().all(plain);
+    names.len() <= MOST_COMMANDS && names.iter().all(fits)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +327,7 @@ mod tests {
             "error",
             "receipt",
             "talk",
+            "talk-commands",
             "present",
             "receipt-talk",
             "receipt-kept",
@@ -322,6 +351,26 @@ mod tests {
         let present: PresentBody =
             serde_json::from_value(parse(&contract("present")).unwrap().body).unwrap();
         assert!(is_id(&present.account, "acc_"));
+    }
+
+    /// `conversation-5` R-2.
+    #[test]
+    fn the_names_of_commands_are_few_and_short_and_have_plain_letters() {
+        let body = parse(&contract("talk-commands")).unwrap().body;
+        let body: TalkCommandsBody = serde_json::from_value(body).unwrap();
+        assert_eq!(body.names, ["Ship-It", "review"]);
+        assert_eq!(body.to.as_deref(), Some("acc_deniz"));
+        assert!(serde_json::from_str::<TalkCommandsBody>("{}").is_err());
+
+        let named = |name: &str| are_command_names(&[name.to_owned()]);
+        assert!(are_command_names(&body.names) && are_command_names(&[]));
+        assert!(named("r") && named("-9Z") && named(&"x".repeat(32)));
+        for wrong in ["", "code review", "/review", "re_view", "gözden", "a\u{1b}"] {
+            assert!(!named(wrong), "{wrong:?}");
+        }
+        assert!(!named(&"x".repeat(33)));
+        let many = |n: usize| vec!["review".to_owned(); n];
+        assert!(are_command_names(&many(50)) && !are_command_names(&many(51)));
     }
 
     /// The receipts of a message between people. The first example is from before them.

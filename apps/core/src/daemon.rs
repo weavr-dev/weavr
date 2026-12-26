@@ -1052,6 +1052,7 @@ impl DaemonHandler {
             Request::RemoteSet { on } => self.remote_set(on),
             Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
             Request::TalkRead { room } => self.talk.read(&room),
+            Request::TalkCommands { names } => self.talk.show_commands(names),
             Request::RemotePair => self.remote_pair(),
             Request::Describe {
                 target,
@@ -1588,6 +1589,8 @@ mod tests {
         let (team, text) = ("team_1".to_owned(), "hello".to_owned());
         let to = None;
         assert!(super::person::only(&Request::TalkSend { team, to, text }));
+        let names = vec!["review".to_owned()];
+        assert!(super::person::only(&Request::TalkCommands { names }));
     }
 
     /// `adapter-9` G-1: calling itself so makes no program the tool.

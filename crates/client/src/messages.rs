@@ -48,7 +48,9 @@ pub const PROTOCOL: u32 = 1;
 /// 13: `shared` in a [`RemoteStatus`].
 ///
 /// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
-pub const CONTRACT: u32 = 14;
+///
+/// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
+pub const CONTRACT: u32 = 15;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +301,12 @@ pub enum Request {
     TalkRead {
         room: String,
     },
+    /// The names of all team commands that teammates may see now (`conversation-5`); none takes
+    /// them all back. The service keeps them and tells teammates by itself. A person's;
+    /// [`Response::Saved`].
+    TalkCommands {
+        names: Vec<String>,
+    },
     /// Who may reach this computer from a browser (`remote-1`), and who does now. A new code
     /// and turning remote access on are a person's (OQ-19), the rest is not.
     RemoteStatus {},
@@ -482,6 +490,18 @@ pub struct TalkList {
     /// The oldest first; `None`: as at the revision the surface has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub messages: Option<Vec<TalkView>>,
+    /// The team commands that teammates show, by account; there when `messages` are. `None`
+    /// beside them: the service is from before the names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<ShownCommands>>,
+}
+
+/// The names of the team commands that one teammate shows, on all their computers together: each
+/// once, whatever its capital letters, in the order of the alphabet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownCommands {
+    pub account: String,
+    pub names: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1118,6 +1138,27 @@ mod tests {
             serde_json::json!(read(&agent))["background"],
             agent["background"]
         );
+    }
+
+    /// `conversation-5` G-1 and G-3. A service from before it says nothing of commands.
+    #[test]
+    fn the_names_of_commands_go_to_the_service_and_come_with_the_messages() {
+        let told = r#"{"type":"TalkCommands","names":["review"]}"#;
+        let request: Request = serde_json::from_str(told).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), told);
+
+        let mut said = serde_json::json!({"revision": 7, "messages": []});
+        for commands in [
+            None,
+            Some(serde_json::json!([])),
+            Some(serde_json::json!([{"account": "acc_elif", "names": ["review"]}])),
+        ] {
+            if let Some(commands) = commands {
+                said["commands"] = commands;
+            }
+            let list: TalkList = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(serde_json::to_value(list).unwrap(), said);
+        }
     }
 
     /// `session-10`, H-9: a service from before it leaves the time out, and so does a newer one

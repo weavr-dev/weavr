@@ -3,6 +3,7 @@
 //! For whoever has no computer on it waits here, and goes when the relay says that one is back.
 //! It waits until the reader's service says that it has it, where both sides can (#52): a
 //! computer that fell asleep still counts as linked for a while.
+//! Beside the messages: which team commands each side shows, by name (`conversation-5`).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -13,13 +14,16 @@ use serde_json::Value;
 use weavr_client::{TalkList, TalkState, TalkView, now_ms};
 use weavr_protocol::{
     Envelope, Kind, LONGEST_TALK, PresentBody, RELAY_ACCOUNT, ReceiptBody, STATE_KEPT, TALK,
-    TALK_KEPT, TalkBody, is_id,
+    TALK_COMMANDS, TALK_KEPT, TalkBody, TalkCommandsBody, are_command_names, is_id,
 };
 use weavr_types::{iso8601_utc, ms_of_iso8601, shown_text};
 
 use crate::account::Account;
 use crate::ipc::{Response, refusal};
 use crate::paths::StatePaths;
+
+mod commands;
+use commands::{Commands, Word};
 
 /// Messages kept, the newest ones. TODO(OQ-09): how long they are kept is undecided; this only
 /// bounds the file.
@@ -80,6 +84,8 @@ impl Kept {
 #[derive(Default, Serialize, Deserialize)]
 struct Store {
     messages: Vec<Kept>,
+    #[serde(default)]
+    commands: Commands,
     #[serde(skip)]
     revision: u64,
     /// The file does not have the last change.
@@ -95,6 +101,10 @@ pub struct Talk {
     carried: Mutex<Option<bool>>,
     /// Whether it also passes on a reader's word that they have one.
     confirmed: Mutex<bool>,
+    /// Whether it carries the names of commands.
+    carries_names: Mutex<bool>,
+    /// It did not take them the last time, but may at the next turn.
+    names_again: Mutex<bool>,
 }
 
 fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -118,6 +128,8 @@ impl Talk {
             store: Mutex::new(store),
             carried: Mutex::default(),
             confirmed: Mutex::default(),
+            carries_names: Mutex::default(),
+            names_again: Mutex::default(),
         }
     }
 
@@ -132,6 +144,30 @@ impl Talk {
         store.revision += 1;
         self.write(&mut store);
         true
+    }
+
+    /// Changes the names of commands for `account`, and writes them down if that changed any. A
+    /// surface hears of it only where it would show others.
+    fn update_commands(&self, account: &str, change: impl FnOnce(&mut Commands)) -> bool {
+        let mut store = held(&self.store);
+        let before = store.commands.clone();
+        store.commands.only_of(account);
+        change(&mut store.commands);
+        if store.commands == before {
+            return false;
+        }
+        if store.commands.all_shown() != before.all_shown() {
+            store.revision += 1;
+        }
+        self.write(&mut store);
+        true
+    }
+
+    /// What nobody said again for long, and what was another account's, is not kept.
+    fn forget_commands(&self) {
+        if let Some(account) = self.account() {
+            self.update_commands(&account.account_id, |c| c.forget_old(now_ms()));
+        }
     }
 
     fn write(&self, store: &mut Store) {
@@ -157,6 +193,7 @@ impl Talk {
     // ---- For surfaces -----------------------------------------------------------------------
 
     pub fn list(&self, known: Option<u64>) -> Response {
+        self.forget_commands();
         let account = self.account().map(|a| a.account_id);
         let store = held(&self.store);
         let changed = known != Some(store.revision);
@@ -169,6 +206,7 @@ impl Talk {
             revision: store.revision,
             carried: *held(&self.carried),
             messages: changed.then(all),
+            commands: changed.then(|| store.commands.shown(account.as_deref())),
         }))
     }
 
@@ -208,6 +246,20 @@ impl Talk {
             true
         });
         self.carry_these(|kept| kept.view.id == id, None, 1);
+        Response::Saved
+    }
+
+    /// Takes the names of all team commands that teammates may see from now on.
+    pub fn show_commands(&self, names: Vec<String>) -> Response {
+        if !are_command_names(&names) {
+            return refusal("invalid_command_name");
+        }
+        let Some(account) = self.account().map(|a| a.account_id) else {
+            return refusal("not_logged_in");
+        };
+        if self.update_commands(&account, |c| c.show(&account, names)) {
+            self.tell_commands(None);
+        }
         Response::Saved
     }
 
@@ -254,6 +306,27 @@ impl Talk {
         }
     }
 
+    /// Tells `to`, or every teammate, which commands this computer shows, if it ever showed any.
+    fn tell_commands(&self, to: Option<&str>) {
+        let Some(account) = self.account().map(|a| a.account_id) else {
+            return;
+        };
+        if !*held(&self.carries_names) {
+            return;
+        }
+        // Held until it went out: of two changes at once the later one must arrive last.
+        let store = held(&self.store);
+        let Some(names) = store.commands.own(&account) else {
+            return;
+        };
+        let body = serde_json::to_value(TalkCommandsBody {
+            names: names.to_vec(),
+            to: to.map(str::to_owned),
+        });
+        let (id, body) = (crate::conversation::new_id("msg"), body.unwrap_or_default());
+        (self.carry)(&from_here(Kind::TalkCommands, id, None, now_ms(), body));
+    }
+
     /// `account`, or everybody that is waited for, may have a computer on now: what waits for
     /// them goes, as much as may go at once, and the rest at the next turns.
     fn try_again(&self, account: Option<&str>) {
@@ -275,7 +348,9 @@ impl Talk {
         let named = |feature: &str| features.iter().any(|f| f == feature);
         *held(&self.carried) = Some(named(TALK));
         *held(&self.confirmed) = named(TALK_KEPT);
+        *held(&self.carries_names) = named(TALK_COMMANDS);
         self.try_again(None);
+        self.tell_commands(None);
     }
 
     /// Now and then while linked: what got lost goes again, and what waited too long ends.
@@ -289,6 +364,10 @@ impl Talk {
         let unanswered = |k: &Kept| k.view.state == TalkState::Sending;
         self.carry_these(|k| unanswered(k) && k.is_due(now), None, AT_ONCE);
         self.carry_these(|k| !unanswered(k) && k.is_due(now), None, AT_A_TURN);
+        self.forget_commands();
+        if std::mem::take(&mut *held(&self.names_again)) {
+            self.tell_commands(None);
+        }
     }
 
     // ---- From the relay ---------------------------------------------------------------------
@@ -297,9 +376,11 @@ impl Talk {
     pub fn on_envelope(&self, e: &Envelope) -> bool {
         match e.kind {
             Kind::Talk => self.on_talk(e),
+            Kind::TalkCommands => self.on_commands(e),
             Kind::Present if e.sender_account_id.as_deref() == Some(RELAY_ACCOUNT) => {
                 if let Ok(body) = serde_json::from_value::<PresentBody>(e.body.clone()) {
                     self.try_again(Some(&body.account));
+                    self.tell_commands(Some(&body.account));
                 }
             }
             Kind::Present => {}
@@ -366,6 +447,29 @@ impl Talk {
         }
     }
 
+    /// What a teammate's computer shows takes the place of what it showed before.
+    fn on_commands(&self, e: &Envelope) {
+        let (Some(me), Some(from), Some(device)) =
+            (self.account(), &e.sender_account_id, &e.sender_device_id)
+        else {
+            return;
+        };
+        let teammate = is_id(from, "acc_") && *from != me.account_id && from != RELAY_ACCOUNT;
+        let Ok(body) = serde_json::from_value::<TalkCommandsBody>(e.body.clone()) else {
+            return;
+        };
+        if !teammate || !is_id(device, "dev_") || !are_command_names(&body.names) {
+            return;
+        }
+        let word = Word {
+            account: from.clone(),
+            device: device.clone(),
+            names: body.names,
+            heard_ms: now_ms(),
+        };
+        self.update_commands(&me.account_id, |c| c.hear(&me.account_id, word));
+    }
+
     /// The relay's word on a message of this computer; `false` if it is about something else.
     fn on_reply(&self, e: &Envelope) -> bool {
         let Some(id) = e.in_reply_to.as_deref().filter(|id| is_id(id, "msg_")) else {
@@ -377,17 +481,23 @@ impl Talk {
         let known = |k: &&mut Kept| k.view.mine && k.view.id == id;
         if e.kind == Kind::Error {
             let code = e.body["code"].as_str().unwrap_or("failed").to_owned();
-            return self.update(|all| {
+            // Too many at once: it goes at a later turn.
+            let later = code == "limit_exceeded" || code == "internal";
+            let is_message = self.update(|all| {
                 let kept = all.iter_mut().find(known);
                 kept.is_some_and(|kept| {
-                    // Too many at once: it goes at a later turn.
-                    if code != "limit_exceeded" && code != "internal" {
+                    if !later {
                         kept.view.state = TalkState::Refused(shown_text(&code));
                         kept.view.waits_for.clear();
                     }
                     true
                 })
             });
+            // Then it is about the names, or at worst they go once more for nothing.
+            if later && !is_message {
+                *held(&self.names_again) = true;
+            }
+            return is_message;
         }
         let Ok(body) = serde_json::from_value::<ReceiptBody>(e.body.clone()) else {
             return false;
@@ -441,7 +551,7 @@ fn envelope(view: &TalkView, only: Option<&str>) -> Envelope {
         from: None,
     });
     let (id, body) = (view.id.clone(), body.unwrap_or_default());
-    from_here(Kind::Talk, id, &view.team, view.at_ms, body)
+    from_here(Kind::Talk, id, Some(&view.team), view.at_ms, body)
 }
 
 /// This computer's word that it has the message `id`, which `author` wrote.
@@ -453,12 +563,18 @@ fn kept_receipt(id: &str, team: &str, author: &str) -> Envelope {
         ..ReceiptBody::default()
     });
     let (own, body) = (crate::conversation::new_id("msg"), body.unwrap_or_default());
-    let mut receipt = from_here(Kind::Receipt, own, team, now_ms(), body);
+    let mut receipt = from_here(Kind::Receipt, own, Some(team), now_ms(), body);
     receipt.in_reply_to = Some(id.to_owned());
     receipt
 }
 
-fn from_here(kind: Kind, message_id: String, team: &str, at_ms: i64, body: Value) -> Envelope {
+fn from_here(
+    kind: Kind,
+    message_id: String,
+    team: Option<&str>,
+    at_ms: i64,
+    body: Value,
+) -> Envelope {
     Envelope {
         version: weavr_protocol::VERSION,
         kind,
@@ -467,7 +583,7 @@ fn from_here(kind: Kind, message_id: String, team: &str, at_ms: i64, body: Value
         request_id: None,
         grant_id: None,
         in_reply_to: None,
-        team_id: Some(team.to_owned()),
+        team_id: team.map(str::to_owned),
         sender_device_id: None,
         sender_account_id: None,
         target_session_id: None,
@@ -919,6 +1035,207 @@ mod tests {
         assert_eq!(d.sent().len(), 1);
         assert!(std::fs::read_to_string(&file).unwrap().contains("look"));
         assert_eq!(d.views().len(), 1);
+    }
+
+    impl Desk {
+        fn shows(&self, names: &[&str]) {
+            let names = names.iter().map(|&n| n.to_owned()).collect();
+            assert_eq!(self.talk.show_commands(names), Response::Saved);
+        }
+
+        /// The names that were sent, and to whom.
+        fn told_names(&self) -> Vec<Value> {
+            let sent = self.sent().into_iter();
+            let words = sent.inspect(|e| {
+                assert_eq!((e.kind, &e.team_id), (Kind::TalkCommands, &None));
+                assert!(is_id(&e.message_id, "msg_"));
+            });
+            words.map(|e| e.body).collect()
+        }
+
+        /// The names teammates show, if they changed since `known`, and the revision now.
+        fn commands(&self, known: Option<u64>) -> (Option<Vec<(String, String)>>, u64) {
+            let Response::Talk(list) = self.talk.list(known) else {
+                panic!()
+            };
+            assert_eq!(list.commands.is_some(), list.messages.is_some());
+            let of_one = |s: weavr_client::ShownCommands| (s.account, s.names.join(" "));
+            let all = list.commands.map(|c| c.into_iter().map(of_one).collect());
+            (all, list.revision)
+        }
+    }
+
+    /// What the computer `device` of `from` shows, as the relay passes it on.
+    fn word(from: &str, device: &str, names: &[&str]) -> Envelope {
+        let mut e = weavr_protocol::from_relay(
+            Kind::TalkCommands,
+            "msg_n".into(),
+            "x".into(),
+            json!({"names": names}),
+        );
+        weavr_protocol::stamp_sender(&mut e, from, device);
+        e
+    }
+
+    fn shown(account: &str, names: &str) -> Option<Vec<(String, String)>> {
+        Some(vec![(account.to_owned(), names.to_owned())])
+    }
+
+    /// `conversation-5` R-4, N-5, AC-7; and AC-5: nothing but the names is in it.
+    #[test]
+    fn names_go_with_a_link_with_a_change_and_to_somebody_who_is_back() {
+        let d = desk("elif");
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        d.shows(&[]);
+        d.talk.on_envelope(&present("acc_deniz"));
+        assert_eq!(d.told_names(), Vec::<Value>::new(), "it never showed any");
+
+        d.shows(&["ship", "review", "Review"]);
+        assert_eq!(d.told_names(), [json!({"names": ["Review", "ship"]})]);
+        d.shows(&["Review", "ship"]);
+        assert_eq!(d.told_names(), Vec::<Value>::new(), "nothing changed");
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        assert_eq!(d.told_names(), [json!({"names": ["Review", "ship"]})]);
+
+        // Deniz was away meanwhile.
+        d.shows(&[]);
+        assert_eq!(d.told_names(), [json!({"names": []})]);
+        d.talk.on_envelope(&present("acc_deniz"));
+        let to_deniz = json!({"names": [], "to": "acc_deniz"});
+        assert_eq!(d.told_names(), [to_deniz]);
+        let mut false_word = present("acc_deniz");
+        weavr_protocol::stamp_sender(&mut false_word, "acc_mallory", "dev_m");
+        d.talk.on_envelope(&false_word);
+        assert_eq!(d.told_names(), Vec::<Value>::new());
+    }
+
+    /// `conversation-5` AC-8, R-1.
+    #[test]
+    fn a_relay_that_does_not_know_names_is_not_sent_any_and_a_later_one_is() {
+        let d = desk("elif");
+        d.shows(&["review"]);
+        d.talk.on_envelope(&present("acc_deniz"));
+        assert_eq!(d.told_names(), Vec::<Value>::new());
+        // The app is closed, and the service starts again.
+        let again = open(&d.dir, &d.sent);
+        again.turn();
+        assert_eq!(d.told_names(), Vec::<Value>::new(), "there is no link yet");
+        again.linked(&named(&[TALK, TALK_COMMANDS]));
+        assert_eq!(d.told_names(), [json!({"names": ["review"]})]);
+    }
+
+    #[test]
+    fn names_that_nobody_could_read_are_refused_and_none_goes() {
+        let d = desk("elif");
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        let many = vec!["review".to_owned(); weavr_protocol::MOST_COMMANDS + 1];
+        for wrong in [vec!["ship".to_owned(), "code review".to_owned()], many] {
+            let said = d.talk.show_commands(wrong);
+            assert_eq!(said, refusal("invalid_command_name"));
+        }
+        std::fs::remove_file(d.dir.path().join("account.json")).unwrap();
+        let said = d.talk.show_commands(vec!["review".to_owned()]);
+        assert_eq!(said, refusal("not_logged_in"));
+        assert_eq!(d.told_names(), Vec::<Value>::new());
+    }
+
+    /// The relay answers names only when it did not carry them.
+    #[test]
+    fn names_that_were_too_much_go_at_a_later_turn() {
+        let d = desk("elif");
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        d.shows(&["review"]);
+        let refuse = |code: &str| {
+            let body = json!({"code": code, "detail": "x"});
+            let mut e = weavr_protocol::from_relay(Kind::Error, "msg_e".into(), "x".into(), body);
+            e.in_reply_to = Some(d.sent().remove(0).message_id);
+            d.talk.on_envelope(&e);
+            assert_eq!(d.told_names(), Vec::<Value>::new(), "not at once");
+            d.talk.turn();
+        };
+        refuse("limit_exceeded");
+        assert_eq!(held(&d.sent).len(), 1);
+        refuse("not_available");
+        assert_eq!(d.told_names(), Vec::<Value>::new(), "it would be again");
+    }
+
+    /// `conversation-5` G-3, N-4, R-4.
+    #[test]
+    fn the_names_teammates_show_are_there_also_while_they_are_away() {
+        let d = desk("deniz");
+        let (none, first) = d.commands(None);
+        assert_eq!(none, Some(Vec::new()));
+        d.talk.on_envelope(&word("acc_elif", "dev_1", &["review"]));
+        let (some, second) = d.commands(Some(first));
+        assert_eq!(some, shown("acc_elif", "review"));
+        // The same again, with their next link, brings a surface nothing.
+        d.talk.on_envelope(&word("acc_elif", "dev_1", &["review"]));
+        assert_eq!(d.commands(Some(second)), (None, second));
+        d.talk.on_envelope(&word("acc_elif", "dev_2", &["ship"]));
+        assert_eq!(d.commands(Some(second)).0, shown("acc_elif", "review ship"));
+        let again = open(&d.dir, &d.sent);
+        let Response::Talk(list) = again.list(None) else {
+            panic!()
+        };
+        assert_eq!(list.commands.unwrap()[0].names, ["review", "ship"]);
+        // Its own names are no news for a surface.
+        let (_, now) = d.commands(None);
+        d.shows(&["test"]);
+        assert_eq!(d.commands(Some(now)), (None, now));
+    }
+
+    /// WR-CODE-14: only what the relay says of the sender counts, and names are checked again.
+    #[test]
+    fn names_of_nobody_the_relay_named_are_passed_over() {
+        let d = desk("deniz");
+        let mut unsigned = word("acc_elif", "dev_1", &["review"]);
+        unsigned.sender_device_id = None;
+        let mut nobody = word("acc_elif", "dev_1", &["review"]);
+        nobody.sender_account_id = None;
+        for e in [
+            unsigned,
+            nobody,
+            word(RELAY_ACCOUNT, "dev_1", &["review"]),
+            word("acc_elif", "relay", &["review"]),
+            word("acc_elif\u{1b}[2J", "dev_1", &["review"]),
+            // One's own, from another computer.
+            word("acc_deniz", "dev_2", &["review"]),
+            word("acc_elif", "dev_1", &["review", "rm -rf"]),
+            word("acc_elif", "dev_1", &["review"; 51]),
+        ] {
+            assert!(d.talk.on_envelope(&e), "it was for here: {e:?}");
+            assert_eq!(d.commands(None).0, Some(Vec::new()), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn another_account_on_this_computer_shows_and_sees_no_names_of_the_last_one() {
+        let d = desk("deniz");
+        d.talk.on_envelope(&word("acc_elif", "dev_1", &["review"]));
+        d.shows(&["ship"]);
+        let (_, before) = d.commands(None);
+        log_in(&d.dir, "mert");
+        assert_eq!(d.commands(Some(before)).0, Some(Vec::new()));
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        assert_eq!(d.told_names(), Vec::<Value>::new());
+        let file = std::fs::read_to_string(file_of(&StatePaths::at(d.dir.path()))).unwrap();
+        assert!(!file.contains("ship") && !file.contains("review"), "{file}");
+    }
+
+    /// `conversation-5`, going back: each of the two services reads the file of the other.
+    #[test]
+    fn the_file_of_an_older_service_is_read_and_it_reads_this_one() {
+        let d = desk("deniz");
+        let of_before = json!({"messages": [{"account": "acc_deniz", "id": "msg_1",
+            "team": "team_1", "room": "team_1", "login": "elif", "text": "hello", "at_ms": 1,
+            "state": {"is": "sent"}, "tried_ms": 0}]});
+        let file = file_of(&StatePaths::at(d.dir.path()));
+        std::fs::write(&file, of_before.to_string()).unwrap();
+        let talk = open(&d.dir, &d.sent);
+        talk.on_envelope(&word("acc_elif", "dev_1", &["review"]));
+        let now: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(now["messages"], of_before["messages"]);
+        assert_eq!(now["commands"]["theirs"][0]["names"], json!(["review"]));
     }
 
     /// Nobody but the relay says who is there and what came of a message.

@@ -129,7 +129,7 @@ async fn a_service_without_messages_between_people_goes_on_working() {
         "Hello" => vec![json!({
             "type": "Welcome", "daemon_version": "1.0.2+878af2d", "lost": [], "contract": 9,
         })],
-        "Talk" | "TalkSend" | "TalkRead" => {
+        "Talk" | "TalkSend" | "TalkRead" | "TalkCommands" => {
             vec![json!({"type": "Error", "code": "unsupported_request"})]
         }
         _ => answer(request).into_iter().collect(),
@@ -146,6 +146,9 @@ async fn a_service_without_messages_between_people_goes_on_working() {
             team: "team_1".into(),
             to: None,
             text: "Good morning".into(),
+        },
+        Request::TalkCommands {
+            names: vec!["review".into()],
         },
     ] {
         let code = "unsupported_request".to_owned();
