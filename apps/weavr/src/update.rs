@@ -35,9 +35,12 @@ pub(crate) fn why_not(m: &Messages, code: &str) -> Failure {
         | "update_not_a_release"
         | "update_managed"
         | "update_busy" => EXIT_REFUSED,
-        "update_unreachable" => EXIT_UNREACHABLE,
+        "update_unreachable" | "update_github_unreachable" | "update_not_at_github" => {
+            EXIT_UNREACHABLE
+        }
         "update_list_unreadable"
         | "update_no_build"
+        | "update_sources_differ"
         | "update_checksum"
         | "update_broken"
         | "update_not_writable"
@@ -45,6 +48,22 @@ pub(crate) fn why_not(m: &Messages, code: &str) -> Failure {
         _ => return unexpected(m, code),
     };
     failure(exit, m.get(&format!("error.{code}")))
+}
+
+/// Whether weavr.dev and GitHub named different files for a new version (`update-3`).
+pub(crate) fn differs(view: &UpdateView) -> bool {
+    view.problem.as_deref() == Some("update_sources_differ")
+}
+
+/// Says that before whatever else a person asked for: who never types `weavr update` has to
+/// learn it too. Nothing is looked up for it.
+pub(crate) async fn warn(conn: &mut Connection, m: &Messages) {
+    let seen = conn.call(Request::UpdateStatus { look: false }).await;
+    if let Ok(Response::Update(view)) = seen
+        && differs(&view)
+    {
+        eprintln!("{}", m.get("notice.update_differs"));
+    }
 }
 
 pub(crate) async fn run(conn: &mut Connection, m: &Messages, ask: Ask, json: bool) -> Outcome {
@@ -126,6 +145,9 @@ mod tests {
                 "update_unreachable",
                 "update_list_unreadable",
                 "update_no_build",
+                "update_github_unreachable",
+                "update_not_at_github",
+                "update_sources_differ",
                 "update_checksum",
                 "update_broken",
                 "update_not_writable",
@@ -134,6 +156,22 @@ mod tests {
                 let text = why_not(&m, code).message;
                 assert!(!text.contains(code), "{lang} {text}");
             }
+        }
+    }
+
+    /// update-3: only a network that blocks GitHub is a reason to install by hand.
+    #[test]
+    fn who_should_wait_is_not_sent_to_the_installer() {
+        for lang in ["en", "tr"] {
+            let m = Messages::for_language(lang);
+            let said = |code: &str| {
+                let why = why_not(&m, code);
+                (why.code, why.message.contains("weavr.dev/install"))
+            };
+            let quiet = EXIT_UNREACHABLE;
+            assert_eq!(said("update_github_unreachable"), (quiet, true));
+            assert_eq!(said("update_not_at_github"), (quiet, false));
+            assert_eq!(said("update_sources_differ"), (EXIT_UNEXPECTED, false));
         }
     }
 

@@ -161,6 +161,12 @@ impl App {
         view.is_some_and(|view| view.installed.is_some())
     }
 
+    /// weavr.dev and GitHub name different files for a newer version (`update-3`).
+    pub(super) fn update_differs(&self) -> bool {
+        let view = self.updates.view.as_ref();
+        view.is_some_and(crate::update::differs)
+    }
+
     /// The rows of the settings; none while the service does not know updates.
     pub(super) fn update_rows(&self) -> Vec<Row> {
         let texts = &self.texts;
@@ -438,6 +444,27 @@ mod tests {
         let mut old = App::new("C:/proje".into(), Layout::new(None), Vec::new());
         old.updates_told(UpdateAsk::See, Err("unsupported_request".into()));
         assert!(old.update_rows().is_empty() && !old.update_ready());
+    }
+
+    /// update-3 AC-3
+    #[test]
+    fn that_the_two_places_differ_stands_in_the_status_line() {
+        let mut app = app();
+        let line = |app: &App, width: u16| {
+            let area = Rect::new(0, 0, width, 35);
+            app.status_bar(area).left.1
+        };
+        let problem = Some("update_sources_differ".to_owned());
+        app.updates_told(UpdateAsk::See, Ok(UpdateView { problem, ..view() }));
+        let [_, _, about] = row(&mut app, "Check for");
+        assert!(about.contains("name different files"), "{about}");
+        app.overlay = None;
+        for width in [60, 120] {
+            let line = line(&app, width);
+            assert!(line.contains("! Update not installed"), "{line}");
+        }
+        app.updates_told(UpdateAsk::Look, Ok(view()));
+        assert!(!line(&app, 120).contains("! Update"));
     }
 
     #[test]
