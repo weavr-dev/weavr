@@ -88,7 +88,7 @@ It brings finished programs, for Intel Macs and for Apple silicon. You do not ha
 
 These builds are new, and they are not signed with an Apple developer certificate and not notarized by Apple. So macOS may warn about a copy that you downloaded with a browser. Use the line above instead. If you prefer to build Weavr yourself: [from source](https://github.com/weavr-dev/weavr#build-from-source).
 
-The programs go into `~/.local/bin`, as on Linux. If a new terminal does not find `weavr`, add that folder to your PATH. The usual shell of a Mac, zsh, does not read the file `~/.profile` that the installer names. For zsh it is this line:
+The programs go into `~/.local/bin`, as on Linux. If a new terminal does not find `weavr`, add that folder to your PATH. The usual shell of a Mac, zsh, reads `~/.zprofile` and not `~/.profile`. For zsh it is this line:
 
 ```sh
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
@@ -166,16 +166,22 @@ On macOS:
 shasum -a 256 file.tar.gz
 ```
 
-It has to be the one that GitHub shows beside the file on the [releases page](https://github.com/weavr-dev/weavr/releases). For the Windows file the [install page](https://weavr.dev/install.html) shows it as well, and both have to be the same. If something differs, do not use the file. This finds a damaged or exchanged file. It does not say who built it.
+It has to be the one that GitHub shows beside the file on the [releases page](https://github.com/weavr-dev/weavr/releases); the app has [its own](https://github.com/weavr-dev/weavr-app/releases). For the Windows file of the command the [install page](https://weavr.dev/install.html) shows it as well, and both have to be the same. If something differs, do not use the file. This finds a damaged or exchanged file. It does not say who built it.
 
-**Was it built from Weavr's source?** For the command and its service GitHub notes this from version 1.0.38 on. The GitHub CLI, `gh`, checks it. It is a program of its own and wants you to log in to GitHub once:
+**Was it built from Weavr's source?** GitHub notes this for the command and its service from version 1.0.38 on, and for the desktop app from 1.0.13 on. The GitHub CLI, `gh`, checks it. It is a program of its own and wants you to log in to GitHub once:
 
 ```sh
 gh auth login
 gh attestation verify weavr-1.0.38-linux-x86_64.tar.gz --repo weavr-dev/weavr
 ```
 
-Name the file as you downloaded it. "Verification succeeded" means that a workflow of Weavr's public repository built exactly this file. Any other end means that it is not proven, also when it only says `HTTP 404`.
+The app comes from a repository of its own, so the last word is another one:
+
+```powershell
+gh attestation verify weavr-app-1.0.13-windows-x86_64.zip --repo weavr-dev/weavr-app
+```
+
+Name the file as you downloaded it. "Verification succeeded" means that exactly this file came out of a workflow of that public repository. Any other end means that it is not proven, also when it only says `HTTP 404`.
 
 This is not a signature for Windows, so Windows goes on asking.
 

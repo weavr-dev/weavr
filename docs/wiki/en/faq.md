@@ -53,7 +53,7 @@ weavr session start --name ps -- powershell
 
 ### How do I make the text larger?
 
-In the app: `Ctrl` and the mouse wheel, or **Text size in terminals** in the settings. In the terminal interface your terminal program decides.
+In the app: `Ctrl` with `+` or `-`, `Ctrl` and the mouse wheel, or **Text size in terminals** in the settings. In the terminal interface your terminal program decides.
 
 ### Can I change the keys?
 

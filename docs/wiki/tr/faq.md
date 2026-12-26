@@ -53,7 +53,7 @@ weavr session start --name ps -- powershell
 
 ### Yazıyı nasıl büyütürüm?
 
-Uygulamada: `Ctrl` ve fare tekerleği, ya da ayarlardaki **Terminallerdeki yazı boyutu**. Terminal arayüzünde bunu kendi terminal programın belirler.
+Uygulamada: `Ctrl` ile `+` ya da `-`, `Ctrl` ve fare tekerleği, ya da ayarlardaki **Terminallerdeki yazı boyutu**. Terminal arayüzünde bunu kendi terminal programın belirler.
 
 ### Tuşları değiştirebilir miyim?
 

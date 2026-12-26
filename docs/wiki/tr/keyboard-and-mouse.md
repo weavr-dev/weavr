@@ -47,11 +47,13 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+Shift+Q` | Sorular |
 | `Ctrl+Shift+M` | Ekip mesajları |
 | `Ctrl+,` | Ayarlar |
+| `Ctrl++`, `Ctrl+=` | Yazıyı büyüt |
+| `Ctrl+-` | Yazıyı küçült |
 | `Ctrl+Shift+B` | Sol sütunu gizle ya da göster |
 | `Ctrl+Shift+L` | Klavyeyi terminal listesine geçir |
 | `Ctrl+Shift+K` | Herkesi kes, uzaktan erişimi kapat |
 
-Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, sekmeyi yeniden adlandırmak ya da kapatmak, kapatmayı geri almak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak, yazıyı büyütmek ve küçültmek.
+Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, sekmeyi yeniden adlandırmak ya da kapatmak, kapatmayı geri almak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak.
 
 ### Bir terminalde
 
@@ -64,7 +66,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | Menü tuşu | Terminalin menüsü |
 | `Tab`, sonra `Enter` | Biten bir programın altında: Yeniden başlat gibi düğmelere gider |
 
-Yapıştırdığın birkaç satır tek seferde gönderilir. Düz bir kabukta her satır hemen çalışabilir, bu yüzden ne yapıştırdığına bak.
+İçinde satır sonu olan bir metni, her satırı hemen çalıştıracak bir kabuğa yapıştırırsan Weavr ilk satırları gösterip sorar. Ajan ya da yapıştırılanı bütün olarak alan bir kabuk, metni soru sorulmadan alır.
 
 ### Soldaki listede
 

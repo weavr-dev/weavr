@@ -47,11 +47,13 @@ These keys work wherever the keyboard is. All other keys go to the program in th
 | `Ctrl+Shift+Q` | Questions |
 | `Ctrl+Shift+M` | Team messages |
 | `Ctrl+,` | Settings |
+| `Ctrl++`, `Ctrl+=` | Larger text |
+| `Ctrl+-` | Smaller text |
 | `Ctrl+Shift+B` | Hide or show the left column |
 | `Ctrl+Shift+L` | Move the keyboard to the list of terminals |
 | `Ctrl+Shift+K` | Cut off everyone, turn remote access off |
 
-These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, rename or close a tab, undo closing, close the tabs that ended, continue the agents that were open, move a workspace up or down, larger and smaller text.
+These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, rename or close a tab, undo closing, close the tabs that ended, continue the agents that were open, move a workspace up or down.
 
 ### In a terminal
 
@@ -64,7 +66,7 @@ These have no key and stand in the command list: say what a terminal is for, pin
 | Menu key | The menu of the terminal |
 | `Tab`, then `Enter` | Below a program that ended: to its buttons, such as Start again |
 
-Several lines that you paste are sent at once. In a plain shell each line may run at once, so look at what you paste.
+If you paste text with a line break into a shell that would run each line at once, Weavr shows the first lines and asks. An agent, or a shell that takes a paste as a whole, gets the text without a question.
 
 ### In the list on the left
 

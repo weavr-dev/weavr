@@ -26,7 +26,7 @@ Bir tarayıcı dosyaya zararlı yazılım derse izin verme. [Önce sor](https://
 
 ### Kurduktan sonra "weavr" bulunamıyor
 
-**Yeni** bir terminal aç: açık olan, yeni PATH'i henüz bilmez. Linux ve macOS'ta kurulumun sonunda yazana bak: `~/.local/bin` klasörünün nasıl ekleneceğini söyler. Mac'te satır başka bir dosyaya yazılmalıdır, bkz. [kurulum](install.md).
+**Yeni** bir terminal aç: açık olan, yeni PATH'i henüz bilmez. Linux ve macOS'ta kurulumun sonunda yazana bak: `~/.local/bin` klasörünün nasıl ekleneceğini söyler. Mac'te satırın yeri `~/.zprofile` dosyasıdır, bkz. [kurulum](install.md).
 
 ### `weavr-core` bulunamadı ya da "Weavr servisi kurulu değil"
 
