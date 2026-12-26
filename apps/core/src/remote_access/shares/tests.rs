@@ -23,27 +23,31 @@ pub fn held(id: &str, capabilities: &[Capability], secs: i64) -> Held {
     .unwrap()
 }
 
-/// AC-12: a program that is released shares nothing live, whatever asks for it.
-#[cfg(not(feature = "share-terminal"))]
+/// AC-12: a program shares nothing live that it does not open, whatever asks for it. A grant
+/// with typing in it does not let anybody watch either.
+#[cfg(not(feature = "share-to-type"))]
 #[test]
-fn ac_12_a_released_program_shares_no_terminal() {
+fn ac_12_a_program_shares_no_terminal_in_a_way_that_it_does_not_open() {
     let h = home_with(RemoteLimits::default());
     let _window = h.windows.open();
-    for capabilities in [
-        &[Capability::View][..],
-        &[Capability::View, Capability::Control],
-    ] {
+    let watching = &[Capability::View][..];
+    let typing = &[Capability::View, Capability::Control][..];
+    let closed = match cfg!(feature = "share-to-watch") {
+        true => vec![typing],
+        false => vec![watching, typing],
+    };
+    for capabilities in closed {
         let asked = held(GRANT, capabilities, 3600);
         assert!(h.access.share(&account(), &asked).is_err());
         assert!(h.access.admit(&call_for(GRANT)).is_err());
     }
 }
 
-#[cfg(feature = "share-terminal")]
+#[cfg(feature = "share-to-watch")]
 mod live {
     use std::sync::Arc;
 
-    use weavr_policy::Operation::{Other, Type, Watch};
+    use weavr_policy::Operation::{self, Other, Type, Watch};
     use weavr_protocol::remote::{ByeReason, Purpose, RefuseReason};
 
     use super::super::super::access::tests::{Home, call};
@@ -57,7 +61,15 @@ mod live {
     const KEY: [u8; 32] = [7; 32];
     const STRANGER: [u8; 32] = [8; 32];
     const VIEW: &[Capability] = &[Capability::View];
-    const BOTH: &[Capability] = &[Capability::View, Capability::Control];
+    /// Whether this build opens typing too.
+    const TYPES: bool = cfg!(feature = "share-to-type");
+    /// The widest choice of this build.
+    const BOTH: &[Capability] = match TYPES {
+        true => &[Capability::View, Capability::Control],
+        false => VIEW,
+    };
+    /// The most that it lets somebody do.
+    const MOST: Operation = if TYPES { Type } else { Watch };
 
     fn psk(code: &PairCode) -> [u8; 32] {
         psk_from_code(&weavr_protocol::remote::parse_pair_code(&code.0).unwrap())
@@ -380,7 +392,7 @@ mod live {
     fn ac_2_watching_is_not_typing_and_one_terminal_is_not_another() {
         let elsewhere = "ses_1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d0a";
         let no = Err(ByeReason::Invalid);
-        for (capabilities, typing) in [(VIEW, no), (BOTH, Ok(()))] {
+        for (capabilities, typing) in [(VIEW, no), (BOTH, if TYPES { Ok(()) } else { no })] {
             let (_h, _window, ticket) = shared(capabilities);
             let gate = ticket.gate();
             assert_eq!(gate.may(Watch, None), Ok(()));
@@ -463,12 +475,12 @@ mod live {
         let there = || h.access.watching().len();
         let second = h.windows.open();
         drop(window);
-        assert_eq!(ticket.gate().may(Type, None), Ok(()));
+        assert_eq!(ticket.gate().may(MOST, None), Ok(()));
         assert_eq!(there(), 1);
         drop(second);
         let _later = h.windows.open();
         assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::NoSign));
-        assert_eq!(ticket.gate().may(Type, None), Err(ByeReason::NoSign));
+        assert_eq!(ticket.gate().may(MOST, None), Err(ByeReason::NoSign));
         assert!(!ticket.knows(&KEY));
         ticket.over().unwrap().await;
         assert_eq!(why(&ticket), Some(ByeReason::NoSign));
@@ -526,12 +538,12 @@ mod live {
         let ticket = pairs(&h, GRANT, &code, KEY);
         let over = tokio::spawn(ticket.over().unwrap());
         tokio::time::sleep(Duration::from_secs(590)).await;
-        assert_eq!(ticket.gate().may(Type, None), Ok(()));
+        assert_eq!(ticket.gate().may(MOST, None), Ok(()));
         assert_eq!(why(&ticket), None);
         tokio::time::sleep(Duration::from_secs(11)).await;
         over.await.unwrap();
         assert_eq!(why(&ticket), Some(ByeReason::EndedByOwner));
-        assert_eq!(ticket.gate().may(Type, None), Err(ByeReason::EndedByOwner));
+        assert_eq!(ticket.gate().may(MOST, None), Err(ByeReason::EndedByOwner));
         let again = h.access.admit(&call_for(GRANT)).err();
         assert_eq!(again, Some(RefuseReason::EndedByOwner));
     }
@@ -546,7 +558,7 @@ mod live {
         tokio::time::advance(Duration::from_secs(600)).await;
         assert_eq!(why(&ticket), None);
         assert_eq!(ticket.gate().may(Watch, None), Err(ByeReason::EndedByOwner));
-        assert_eq!(ticket.gate().may(Type, None), Err(ByeReason::EndedByOwner));
+        assert_eq!(ticket.gate().may(MOST, None), Err(ByeReason::EndedByOwner));
         assert!(!ticket.knows(&KEY));
     }
 

@@ -8,6 +8,7 @@ use weavr_types::SessionId;
 
 use super::app::{App, Effect};
 use super::hits::{clip, width};
+use super::live::LiveCode;
 use super::overlay::{Action, Item};
 use crate::browsers::lasted;
 use crate::commands::printable;
@@ -215,15 +216,21 @@ impl App {
         all.into_iter().map(item).collect()
     }
 
-    /// Ends every sharing that the sign tells of, and the one that the note on the screen does.
+    /// Ends every sharing that stands, whether somebody is there, was there, or has not used the
+    /// code yet: each of them could come in a moment later.
     pub(super) fn cut_teammates(&mut self, effects: &mut Vec<Effect>) {
         let mut all = self.to_end();
-        if let Some(begun) = self.browsers.sharings.close_first()
-            && !all.iter().any(|(grant, _)| *grant == begun.grant_id)
-        {
-            let about = Self::about(&begun.alias, &begun.login);
-            all.push((begun.grant_id, about));
+        let known = self.browsers.status.iter().flat_map(|s| &s.shared);
+        let stands = known.filter(|s| !s.ended);
+        let named = stands.map(|s| (s.grant_id.clone(), Self::about(&s.alias, &s.login)));
+        // The service may not have told of the one that has just begun.
+        let new = self.live_code.iter().filter_map(LiveCode::to_end);
+        for one in named.chain(new) {
+            if !all.iter().any(|(grant, _)| *grant == one.0) {
+                all.push(one);
+            }
         }
+        self.browsers.sharings.begun.clear();
         let ends = |(grant, about)| Effect::StopSharing { grant, about };
         effects.extend(all.into_iter().map(ends));
     }
@@ -480,6 +487,55 @@ mod tests {
         ] {
             assert!(screen.contains(part), "{part}:\n{screen}");
         }
+    }
+
+    /// AC-5, R-8: also one whose code nobody has used, whose note was clicked away, or whose
+    /// teammate is away and could come back without a code. What is over is not ended again.
+    #[test]
+    fn ac_5_the_key_ends_every_sharing_that_stands() {
+        let area = whole(SIZE);
+        let of = |grant: &str, alias: &str, one: RemoteShared| RemoteShared {
+            grant_id: grant.into(),
+            alias: alias.into(),
+            ..one
+        };
+        let away = RemoteShared {
+            on_sign: false,
+            ..was_there(false)
+        };
+        let over = RemoteShared {
+            ended: true,
+            ..was_there(false)
+        };
+        let mut app = app();
+        let _ = app.browsers_told(Some(RemoteStatus {
+            watching: vec![deniz(false)],
+            shared: vec![
+                of("grt_1", "api", was_there(false)),
+                of("grt_2", "web", just_begun(false)),
+                of("grt_3", "test", away),
+                of("grt_4", "logs", over),
+            ],
+            ..RemoteStatus::default()
+        }));
+        while button(&app, SIZE).is_some() {
+            read(&mut app);
+            let at = button(&app, SIZE).unwrap();
+            assert_eq!(app.on_mouse(press(at.0, at.1 - 1), area), []);
+        }
+        assert_eq!(
+            app.on_keys(b"\x02k", area),
+            [
+                ends("grt_1", "api (@deniz)"),
+                ends("grt_2", "web (@deniz)"),
+                ends("grt_3", "test (@deniz)"),
+            ]
+        );
+        // The menu of the sign has only what the sign names.
+        app.on_mouse(press(78, 23), area);
+        let screen = rows(&app, SIZE).join("\n");
+        assert!(screen.contains("› End sharing"), "{screen}");
+        assert!(!screen.contains("web"), "{screen}");
     }
 
     #[test]

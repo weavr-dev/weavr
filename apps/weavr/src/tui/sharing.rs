@@ -93,16 +93,23 @@ impl ShareForm {
             Choice::Approval(i) => self.approval = i,
         }
         // It does not go along to somebody or something else: what is left is the least.
-        if self.may.is_live() && !self.offers_live() {
+        if !self.mays().contains(&self.may) {
             self.may = May::See;
         }
     }
 
-    /// One terminal for one person, in a build that can (`remote-2` R-1, D-2).
-    fn offers_live(&self) -> bool {
+    /// What there is to choose from. Live is one terminal for one person, and only as far as
+    /// this build opens it (`remote-2` R-1, D-2).
+    fn mays(&self) -> Vec<May> {
         let person = matches!(&self.who, Some((_, Some(_))));
         let terminal = matches!(self.places[self.place].0, ShareWhat::Session(_));
-        Capability::View.is_open() && person && terminal
+        let open = |may: &May| match may {
+            May::See | May::Ask => true,
+            May::Watch => person && terminal && Capability::View.is_open(),
+            May::Type => person && terminal && Capability::Control.is_open(),
+        };
+        let all = [May::See, May::Ask, May::Watch, May::Type];
+        all.into_iter().filter(open).collect()
     }
 
     /// The offered lengths, and which one is chosen.
@@ -350,10 +357,7 @@ impl App {
             May::Watch => "grants.view",
             May::Type => "grants.control",
         });
-        let mays: &[May] = match form.offers_live() {
-            true => &[May::See, May::Ask, May::Watch, May::Type],
-            false => &[May::See, May::Ask],
-        };
+        let mays = form.mays();
         let at = mays.iter().position(|m| *m == form.may).unwrap_or(0);
         let mut rows = vec![
             row("tui.share.what", place.clone(), what),

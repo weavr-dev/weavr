@@ -417,11 +417,12 @@ mod tests {
         (StreamSocket(device), relay)
     }
 
-    /// `remote-2` AC-12: a released program is called to no sharing, so it does not say it could.
+    /// `remote-2` AC-12: a program that shares nothing live is called to no sharing, so it does
+    /// not say it could. Whether it opens typing the relay does not learn from it.
     #[test]
     fn ac_12_only_a_build_that_shares_terminals_says_so() {
         let says = features().contains(&weavr_protocol::remote::SHARE_FEATURE);
-        assert_eq!(says, cfg!(feature = "share-terminal"));
+        assert_eq!(says, cfg!(feature = "share-to-watch"));
         let talks = [TALK, TALK_KEPT, TALK_COMMANDS];
         for always in talks.into_iter().chain(["remote.1"]) {
             assert!(features().contains(&always), "{always}");

@@ -1192,6 +1192,10 @@ impl Handler for DaemonHandler {
                 let start = || self.start_request(request, by.as_ref());
                 self.starts.counted(self, &caller, start)
             }
+            Request::RemoteStatus {} => {
+                self.windows.told(caller.pid());
+                self.remote_status()
+            }
             Request::OpenWorkspace {
                 path,
                 cols,
@@ -1268,7 +1272,8 @@ impl Handler for DaemonHandler {
 
     /// An agent is not to stand in for a sign that nobody sees.
     fn sign_window(&self, caller: &Caller) -> Result<SignWindow, Response> {
-        self.person_check(caller).map(|()| self.windows.open())
+        let shows = || self.windows.open_for(caller.pid());
+        self.person_check(caller).map(|()| shows())
     }
 
     fn attach_target(

@@ -96,14 +96,13 @@ async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_aske
         mode: ApprovalMode::Manual,
         team: None,
     };
-    let why = if cfg!(feature = "share-terminal") {
-        "server:invalid_duration"
-    } else {
-        "server:capability_unavailable"
+    let why = |open| match open {
+        true => "server:invalid_duration",
+        false => "server:capability_unavailable",
     };
     for (capability, code) in [
-        (Capability::View, why),
-        (Capability::Control, why),
+        (Capability::View, why(cfg!(feature = "share-to-watch"))),
+        (Capability::Control, why(cfg!(feature = "share-to-type"))),
         (Capability::Ask, "not_logged_in"),
     ] {
         let reply = service.handler.person_request(ask(capability));
@@ -111,16 +110,27 @@ async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_aske
     }
 }
 
-/// AC-12: whatever a relay would allow, a released program does not ask it.
-#[cfg(not(feature = "share-terminal"))]
+/// AC-12: whatever a relay would allow, a program does not ask it for what it does not open.
+#[cfg(not(feature = "share-to-type"))]
 #[tokio::test(flavor = "multi_thread")]
-async fn ac_12_a_released_program_refuses_both_choices() {
+async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
     let service = service();
-    for capabilities in [
+    let watching = [
         &[Capability::View][..],
-        &[Capability::View, Capability::Control],
         &[Capability::Ask, Capability::View],
-    ] {
+    ];
+    let whole = weavr_policy::bundle("control").unwrap();
+    let typing = [
+        &whole[..],
+        &[Capability::Control],
+        &[Capability::View, Capability::Control],
+        &[Capability::Ask, Capability::Control],
+    ];
+    let closed = match cfg!(feature = "share-to-watch") {
+        true => typing.to_vec(),
+        false => [&watching[..], &typing].concat(),
+    };
+    for capabilities in closed {
         let asked = wants(Scope::Session(NAMED.into()), capabilities);
         assert!(asked.is_live());
         let reply = service.handler.share_live(&asked, asked_nobody);
@@ -128,12 +138,36 @@ async fn ac_12_a_released_program_refuses_both_choices() {
     }
 }
 
-#[cfg(feature = "share-terminal")]
+/// AC-6: the look that a window has at who is there is what lets it go on counting.
+#[tokio::test(start_paused = true)]
+async fn ac_6_a_window_goes_on_counting_with_each_look_of_its_program() {
+    use crate::ipc::{Caller, Handler};
+    let service = service();
+    let caller = Caller::of(Some(std::process::id()));
+    let mut window = service.handler.windows.open_for(caller.pid());
+    tokio::spawn(async move { window.follow().await });
+    let counts = || service.handler.windows.count();
+    let after = |secs| tokio::time::sleep(std::time::Duration::from_secs(secs));
+    for _ in 0..4 {
+        after(5).await;
+        let look = Request::RemoteStatus {};
+        let told = service.handler.handle_from(look, caller.clone());
+        assert!(matches!(told, Response::Remote(_)));
+        assert_eq!(counts(), 1);
+    }
+    // Another request says nothing about what its person sees.
+    after(8).await;
+    let _ = service.handler.handle_from(Request::ListSessions, caller);
+    after(5).await;
+    assert_eq!(counts(), 0);
+}
+
+#[cfg(feature = "share-to-watch")]
 mod live {
     use std::time::Duration;
 
     use serde_json::{Value, json};
-    use weavr_policy::Operation::{Type, Watch};
+    use weavr_policy::Operation::{self, Type, Watch};
     use weavr_protocol::remote::{ByeReason, RefuseReason, parse_pair_code};
     use weavr_session::SessionId;
 
@@ -145,7 +179,15 @@ mod live {
 
     const OTHER_GRANT: &str = "grt_5152535455565758595a5b5c";
     const VIEW: &[Capability] = &[Capability::View];
-    const BOTH: &[Capability] = &[Capability::View, Capability::Control];
+    /// Whether this build opens typing too.
+    const TYPES: bool = cfg!(feature = "share-to-type");
+    /// The widest choice of this build.
+    const BOTH: &[Capability] = match TYPES {
+        true => &[Capability::View, Capability::Control],
+        false => VIEW,
+    };
+    /// The most that it lets somebody do.
+    const MOST: Operation = if TYPES { Type } else { Watch };
     const SOON: Duration = Duration::from_secs(20);
 
     impl Service {
@@ -205,7 +247,7 @@ mod live {
     /// moment they are there until they are not.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_6_every_window_is_told_who_is_there() {
-        for (capabilities, types) in [(VIEW, false), (BOTH, true)] {
+        for (capabilities, types) in [(VIEW, false), (BOTH, TYPES)] {
             let (service, _window, session, ticket) = shared(capabilities);
             let told = || match service.handler.remote_status() {
                 Response::Remote(status) => {
@@ -263,7 +305,7 @@ mod live {
         };
         let named = (one.grant_id.as_str(), one.login.as_str());
         assert_eq!(named, (GRANT, "deniz"));
-        assert_eq!((&one.session_id, one.types), (&session, true));
+        assert_eq!((&one.session_id, one.types), (&session, TYPES));
         assert!(one.used_at_ms.is_some() && one.last_here_ms.is_some());
         assert_eq!((one.visits, one.here, one.on_sign), (1, false, true));
         assert!(!one.typed && !one.ended);
@@ -394,15 +436,15 @@ mod live {
             grant_id: id.into(),
             capability: None,
         };
-        let typing = Request::Revoke {
+        let part = Request::Revoke {
             grant_id: GRANT.into(),
-            capability: Some("control".into()),
+            capability: Some(if TYPES { "control" } else { "view" }.into()),
         };
-        for request in [Some(whole(GRANT)), Some(typing), None] {
+        for request in [Some(whole(GRANT)), Some(part), None] {
             let (service, _window, session, ticket) = shared(BOTH);
             service.cut_off_from_the_relay();
             let _ = service.handler.person_request(whole(OTHER_GRANT));
-            assert_eq!(ticket.gate().may(Type, None), Ok(()));
+            assert_eq!(ticket.gate().may(MOST, None), Ok(()));
             // It is over here, whatever the relay says: that is the answer.
             let taken = request.unwrap_or(Request::RevokeSession { target: session });
             let reply = service.handler.person_request(taken.clone());
@@ -448,12 +490,12 @@ mod live {
     /// terminal. What this one never held was not taken from it.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_13_taking_questions_back_leaves_the_terminal_shared() {
-        let whole = weavr_policy::bundle("control").unwrap();
+        let whole = weavr_policy::bundle(if TYPES { "control" } else { "view" }).unwrap();
         for (capability, ends) in [
             ("ask", false),
             ("task", false),
             ("view", true),
-            ("control", true),
+            ("control", TYPES),
             ("discover", true),
             ("everything", true),
         ] {
@@ -471,7 +513,8 @@ mod live {
             assert_eq!(code_of(&reply), code, "{capability}");
             let ended = ends.then_some(ByeReason::EndedByOwner);
             assert_eq!(*ticket.cut().borrow(), ended, "{capability}");
-            assert_eq!(ticket.gate().may(Type, None).is_err(), ends);
+            assert_eq!(ticket.gate().may(Watch, None).is_err(), ends);
+            assert_eq!(ticket.gate().may(Type, None).is_err(), ends || !TYPES);
             assert_eq!(service.handler.remote.shares(GRANT), !ends);
         }
     }
@@ -568,7 +611,7 @@ mod live {
             } else {
                 let again = service.connects(OTHER_GRANT, &reply);
                 let types = again.gate().may(Type, None);
-                assert_eq!(types.is_ok(), then == BOTH, "{types:?}");
+                assert_eq!(types.is_ok(), TYPES && then == BOTH, "{types:?}");
                 assert_eq!(service.copy(), [theirs, OTHER_GRANT]);
             }
         }
@@ -581,7 +624,7 @@ mod live {
     async fn ac_16_what_a_terminal_left_behind_reaches_no_other() {
         use super::super::super::orphans::tests::leaves_two_behind;
         use crate::ipc::{Caller, Handler};
-        for (capabilities, is) in [(VIEW, false), (BOTH, true)] {
+        for (capabilities, is) in [(VIEW, false), (BOTH, TYPES)] {
             let (service, _window, _session, _ticket) = shared(capabilities);
             let handler = &service.handler;
             let dir = tempfile::tempdir().unwrap();
@@ -604,7 +647,7 @@ mod live {
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_16_a_terminal_that_others_type_in_reaches_no_other() {
         use crate::ipc::{Caller, Handler};
-        for (capabilities, types) in [(VIEW, false), (BOTH, false), (BOTH, true)] {
+        for (capabilities, types) in [(VIEW, false), (BOTH, false), (BOTH, TYPES)] {
             let (service, _window, session, ticket) = shared(capabilities);
             let other = service.terminal();
             let handler = &service.handler;
@@ -648,7 +691,7 @@ mod live {
                 let told = serde_json::to_string(&told).unwrap();
                 assert_eq!(told.contains("build"), !is, "{told}");
             };
-            let types_now = capabilities == BOTH;
+            let types_now = TYPES && capabilities == BOTH;
             refused(&caller(&session), types_now);
             refused(&caller(&other), false);
             // Who cannot be told may be from there: what reaches other terminals is refused.
@@ -682,7 +725,7 @@ mod live {
         for (first, then) in [(BOTH, VIEW), (BOTH, BOTH), (VIEW, VIEW), (VIEW, BOTH)] {
             for relay_agrees in [true, false] {
                 let (service, _window, session, ticket) = shared(first);
-                let narrower = first == BOTH && then == VIEW;
+                let narrower = TYPES && first == BOTH && then == VIEW;
                 let asked = wants(Scope::Session(session.clone()), then);
                 let reply = service.handler.share_live(&asked, |g| {
                     assert_eq!(ticket.cut().borrow().is_some(), narrower);
@@ -817,7 +860,7 @@ mod live {
             (given(json!([listed(OTHER_GRANT, all.clone())])), false),
             (given(json!([])), false),
             // Typing was taken back there: that is the end of this sharing (R-10).
-            (given(json!([listed(GRANT, json!(["view"]))])), false),
+            (given(json!([listed(GRANT, json!(["view"]))])), !TYPES),
             (given(json!([{"id": GRANT}])), true),
             (Err(refusal("unreachable")), true),
             (Ok(Response::Json { value: json!({}) }), true),

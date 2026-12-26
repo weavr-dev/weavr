@@ -89,6 +89,15 @@ impl LiveCode {
         }
     }
 
+    /// Its grant, and what it is about, while the sharing stands.
+    pub(super) fn to_end(&self) -> Option<(String, String)> {
+        let over = self.came.as_ref().is_some_and(|one| one.ended);
+        (!over).then(|| {
+            let about = format!("{} ({})", self.terminal, self.who);
+            (self.grant.clone(), about)
+        })
+    }
+
     /// How long it still works; `None` when it does not.
     fn left(&self) -> Option<Duration> {
         let left = self.ends.checked_duration_since(Instant::now());
@@ -320,26 +329,34 @@ mod tests {
         window(app).contains(&row.to_owned())
     }
 
-    /// AC-12: a released program neither offers the two choices nor takes them.
+    /// What this build opens of the two choices.
+    const OFFERED: [(May, &str, bool); 2] = [
+        (May::Watch, "watch only", cfg!(feature = "share-to-watch")),
+        (May::Type, "watch and type", cfg!(feature = "share-to-type")),
+    ];
+
+    /// AC-12: a program neither offers nor takes what it does not open. Where that is only
+    /// watching, nothing in the window speaks of typing as something they could do.
     #[test]
-    fn ac_12_only_a_build_to_try_it_has_the_two_choices_in_its_window() {
-        let offered = cfg!(feature = "share-terminal");
+    fn ac_12_the_window_has_only_the_choices_that_this_build_opens() {
         let mut app = app("en");
         app.a_while_later(AREA);
         app.on_keys(b"\x1b[B\x1b[B\x1b[B", AREA);
-        for value in ["watch only", "watch and type"] {
-            assert!(has(&app, "May: see it and ask its agent") || offered);
+        for (_, value, offered) in OFFERED {
             app.on_keys(b"\x1b[C", AREA);
             assert_eq!(has(&app, &format!("May: {value}")), offered, "{value}");
         }
-        for may in [May::Watch, May::Type] {
+        for (may, _, offered) in OFFERED {
             let mut app = self::app("en");
             choose(&mut app, Choice::May(may));
             assert_eq!(has(&app, "For: 15 minutes"), offered, "{may:?}");
             app.was_drawn(AREA);
             let effects = act(&mut app, Action::ShareNow);
-            let live = |e: &Effect| format!("{e:?}").contains("View");
-            assert_eq!(effects.iter().any(live), offered, "{effects:?}");
+            let asks_for = |e: &Effect| format!("{e:?}").contains("View");
+            assert_eq!(effects.iter().any(asks_for), offered, "{effects:?}");
+            let types = |e: &Effect| format!("{e:?}").contains("Control");
+            let may_type = offered && may == May::Type;
+            assert_eq!(effects.iter().any(types), may_type, "{effects:?}");
         }
     }
 
@@ -370,7 +387,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "share-terminal")]
+    #[cfg(feature = "share-to-watch")]
     mod trial {
         use std::time::Duration;
 
@@ -382,6 +399,11 @@ mod tests {
         use weavr_types::ApprovalMode;
 
         const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
+
+        /// The live choices of this build, the widest one last.
+        fn open() -> impl Iterator<Item = May> {
+            OFFERED.into_iter().filter(|o| o.2).map(|(may, ..)| may)
+        }
 
         /// What a person sees, without the frame and as one line.
         fn seen(app: &App, size: (u16, u16)) -> String {
@@ -417,6 +439,9 @@ mod tests {
                     "grant.warns.control",
                 ),
             ] {
+                if !open().any(|open| open == may) {
+                    continue;
+                }
                 let mut app = app("en");
                 choose(&mut app, Choice::Who(Some("deniz".into())));
                 app.was_drawn(AREA);
@@ -471,7 +496,7 @@ mod tests {
             for size in [(80, 14), (40, 14), (60, 11)] {
                 let area = whole(size);
                 let mut app = app("en");
-                choose(&mut app, Choice::May(May::Type));
+                choose(&mut app, Choice::May(open().last().unwrap()));
                 let mut pages = 0;
                 let mut words = String::new();
                 loop {
@@ -488,7 +513,11 @@ mod tests {
                     app.on_keys(b"\x1b[6~", area);
                 }
                 assert!(pages > 0, "{size:?}");
-                assert!(words.contains("sit at your"), "{size:?}: {words}");
+                let last = match cfg!(feature = "share-to-type") {
+                    true => "sit at your",
+                    false => "They cannot",
+                };
+                assert!(words.contains(last), "{size:?}: {words}");
             }
             // Where nothing of it is to be seen nothing is shared.
             let area = whole((80, 7));
@@ -501,11 +530,46 @@ mod tests {
             }
         }
 
+        /// AC-4: what counts as read was seen: no note lies over this window.
+        #[test]
+        fn ac_4_no_note_covers_the_warning() {
+            let waiting = PairState::Waiting {
+                expires_in_secs: 290,
+            };
+            let mut app = app("en");
+            let _ = app.browsers_told(Some(RemoteStatus::default()));
+            let _ = app.browsers_told(Some(known(waiting, false, false)));
+            let texts = Messages::for_language("en");
+            let named = [("login", "@deniz")];
+            choose(&mut app, Choice::May(May::Watch));
+            for cut in [None, Some("What it had started may go on. ".repeat(4))] {
+                if let Some(text) = &cut {
+                    app.browsers_cut(text.clone());
+                }
+                let screen = seen(&app, (80, 24));
+                for text in [
+                    texts.fmt("grant.warns.seen", &named),
+                    texts.get("grant.warns.view"),
+                ] {
+                    assert!(screen.contains(&text), "{text}\n{screen}");
+                }
+                let window = app.overlay.take();
+                let below = rows(&app, (80, 24)).join(" ");
+                let note = if cut.is_some() {
+                    "may go on"
+                } else {
+                    "Shared live from this computer"
+                };
+                assert!(below.contains(note), "{below}");
+                app.overlay = window;
+            }
+        }
+
         /// In either language it is all there at once on a screen of the usual size.
         #[test]
         fn the_whole_window_fits_the_usual_screen() {
             for (language, _) in crate::messages::LANGUAGES {
-                for may in [May::Watch, May::Type] {
+                for may in open() {
                     let mut app = app(language);
                     choose(&mut app, Choice::May(may));
                     let screen = seen(&app, (80, 24));
@@ -525,7 +589,7 @@ mod tests {
                 (Choice::Place(2), Choice::Place(0)),
                 (Choice::Who(None), Choice::Who(Some("deniz".into()))),
             ] {
-                for may in [May::Watch, May::Type] {
+                for may in open() {
                     let mut app = app("en");
                     choose(&mut app, Choice::Who(Some("deniz".into())));
                     choose(&mut app, Choice::May(may));
@@ -557,11 +621,13 @@ mod tests {
             // To the length, and further than there is.
             app.on_keys(b"\x1b[B\x1b[B\x1b[C\x1b[C\x1b[C", AREA);
             assert!(has(&app, "For: 1 hour"), "{:?}", window(&app));
-            choose(&mut app, Choice::May(May::Type));
+            // From the one to the other the time stays; from the others it begins anew.
+            let widest = open().last().unwrap();
+            choose(&mut app, Choice::May(widest));
             assert!(has(&app, "For: 1 hour"));
             choose(&mut app, Choice::May(May::Ask));
             assert!(has(&app, "For: until I take it back"));
-            choose(&mut app, Choice::May(May::Type));
+            choose(&mut app, Choice::May(widest));
             assert!(has(&app, "For: 15 minutes"));
         }
 
@@ -753,6 +819,37 @@ mod tests {
                 assert_eq!(rang, !answered);
                 app.overlay = None;
                 assert_eq!(warns(&app), !answered);
+            }
+        }
+
+        /// AC-5, R-8: the key ends it while its code is on the screen or waits behind another
+        /// window, also before the service has told of it.
+        #[test]
+        fn ac_5_the_key_ends_a_sharing_whose_code_was_just_made() {
+            for (other, told) in [(false, false), (true, false), (false, true)] {
+                let mut app = app("en");
+                let about = shares(&mut app);
+                if other {
+                    app.overlay = None;
+                    app.open_page(Page::Settings, &mut Vec::new());
+                }
+                app.shared(&about, Ok(Some(code(290))));
+                assert_eq!(seen(&app, (80, 24)).contains(CODE), !other);
+                let waiting = PairState::Waiting {
+                    expires_in_secs: 290,
+                };
+                if told {
+                    let _ = app.browsers_told(Some(known(waiting, false, false)));
+                }
+                let end = Effect::StopSharing {
+                    grant: "grt_1".into(),
+                    about: "api (@deniz)".into(),
+                };
+                assert_eq!(app.on_keys(b"\x02k", AREA), [end], "{other} {told}");
+                // Once it is over there is nothing left to end.
+                let over = known(PairState::Withdrawn, false, true);
+                let _ = app.browsers_told(Some(over));
+                assert_eq!(app.on_keys(b"\x02k", AREA), [], "{other} {told}");
             }
         }
 

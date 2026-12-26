@@ -323,7 +323,9 @@ pub enum Request {
     /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
     /// window counts until the connection ends, which anything else said on it does too. An
     /// interface keeps another one for its requests, and says it again to a service that started
-    /// anew. A person's: a program started from a session is told so and does not count.
+    /// anew. Meanwhile it counts only while the same program asks for [`Request::RemoteStatus`]
+    /// every few seconds: one that hangs shows nobody anything. A person's: a program started
+    /// from a session is told so and does not count.
     ShowsSign,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.

@@ -121,9 +121,8 @@ impl App {
         }
     }
 
-    /// The one gesture that cuts everybody off (WR-UI-10): it ends what the sign and the note
-    /// tell of teammates, and turns remote access off where one's own browser is, or that would be back within
-    /// seconds.
+    /// The one gesture that cuts everybody off (WR-UI-10): it ends every sharing with a teammate,
+    /// and turns remote access off where one's own browser is, or that would be back within seconds.
     pub(super) fn cut_browsers(&mut self, effects: &mut Vec<Effect>) {
         let before = effects.len();
         if !self.browsers.connected().is_empty() {

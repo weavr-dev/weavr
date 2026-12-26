@@ -191,7 +191,7 @@ async fn a_called_computer_joins_and_answers_the_paired_browser() {
     assert!(features.contains(&json!("remote.1")), "{hello}");
     // `remote-2` AC-12: what is released is called to no terminal that somebody shares.
     let shares = features.contains(&json!("remote.share.1"));
-    assert_eq!(shares, cfg!(feature = "share-terminal"), "{hello}");
+    assert_eq!(shares, cfg!(feature = "share-to-watch"), "{hello}");
     assert_eq!(connections(&home).len(), 1, "the link and nothing else");
 
     // Another account cannot call, and what is no stream's id is not made part of an address.
