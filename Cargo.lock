@@ -3392,6 +3392,7 @@ dependencies = [
  "vt100",
  "weavr-adapter",
  "weavr-client",
+ "weavr-count",
  "weavr-policy",
  "weavr-protocol",
  "weavr-session",

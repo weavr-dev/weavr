@@ -3,6 +3,7 @@
 //! Surfaces speak to it through `weavr-client`; none of them needs this package.
 
 mod conversation;
+mod count;
 mod credentials;
 pub mod daemon;
 mod desk;

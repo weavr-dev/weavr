@@ -21,6 +21,11 @@ impl StatePaths {
         if let Some(home) = std::env::var_os("WEAVR_HOME") {
             return Ok(StatePaths::at(Path::new(&home)));
         }
+        StatePaths::usual()
+    }
+
+    /// The user's local data directory, whatever `WEAVR_HOME` says.
+    pub fn usual() -> io::Result<StatePaths> {
         let dirs = directories::ProjectDirs::from("dev", "weavr", "weavr")
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home directory"))?;
         Ok(StatePaths::at(dirs.data_local_dir()))

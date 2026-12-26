@@ -46,7 +46,10 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TeamRename { .. }
         | Request::TeamDelete { .. }
         | Request::UpdateNow
-        | Request::UpdateAutomatic { .. } => true,
+        | Request::UpdateAutomatic { .. }
+        | Request::CountAsk
+        | Request::CountAnswer { yes: true, .. }
+        | Request::CountApp { .. } => true,
         Request::LinkStatus
         | Request::Shutdown { .. }
         | Request::Hello { .. }
@@ -101,6 +104,8 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::AgentExplain { .. }
         | Request::AgentTemplate { .. }
         | Request::UpdateStatus { .. }
+        | Request::CountStatus
+        | Request::CountAnswer { yes: false, .. }
         // Refused as unknown, whoever asks.
         | Request::Unsupported => false,
     }

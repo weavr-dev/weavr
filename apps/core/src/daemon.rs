@@ -204,6 +204,7 @@ struct DaemonHandler {
     windows: SignWindows,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
+    count: Arc<crate::count::Count>,
     /// What browsers were last shown, and when it was put together.
     listed: Mutex<Option<(std::time::Instant, StateBody)>>,
     icons: crate::remote_access::icons::Icons,
@@ -262,6 +263,7 @@ impl DaemonHandler {
             windows,
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
+            count: Arc::new(crate::count::Count::new(paths)),
             listed: Mutex::default(),
             icons: crate::remote_access::icons::Icons::default(),
             runtime,
@@ -992,6 +994,9 @@ impl DaemonHandler {
         match request {
             Request::UpdateNow => self.runtime.block_on(self.updates.now()),
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
+            Request::CountAsk => self.count.ask(self.updates.off()),
+            Request::CountAnswer { question, yes } => self.count.answer(question, yes),
+            Request::CountApp { version, mods } => self.count.app_open(&version, &mods),
             Request::Grant {
                 grantee,
                 what,
@@ -1318,6 +1323,8 @@ impl Handler for DaemonHandler {
             Request::Shutdown { .. } => refusal("not_first_message"),
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
+            Request::CountStatus => self.count.status(),
+            Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),

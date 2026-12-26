@@ -175,6 +175,16 @@ impl State {
         })
     }
 
+    /// What is written down. Which mods somebody uses is not, unless it is on: without that only
+    /// what went, or was tried, matters later on this day.
+    pub fn kept(&self, here: &Here) -> State {
+        let mut kept = self.clone();
+        if self.off(here).is_some() {
+            kept.day.entries.retain(|e| e.sent || e.tries > 0);
+        }
+        kept
+    }
+
     /// Why nothing is sent; `None`: it is on.
     pub fn off(&self, here: &Here) -> Option<Off> {
         here.reason().or(match self.answer {
