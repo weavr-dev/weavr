@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "long-wait",
+  "name": {"en": "Long wait", "tr": "Uzun bekleyen"},
+  "about": {
+    "en": "Shows which agents wait for you, and for how long.",
+    "tr": "Hangi ajanların seni beklediğini ve ne kadardır beklediğini gösterir."
+  },
+  "version": "1.0.0",
+  "author": "deniz",
+  "panel": {"side": "right", "size": 260},
+  "commands": [
+    {"id": "longest", "title": {"en": "Go to who waits longest", "tr": "En uzun bekleyene git"}}
+  ],
+  "permissions": {"terminals": true, "notify": true},
+  "settings": [
+    {
+      "id": "limit",
+      "title": {"en": "Tell me after", "tr": "Şu süreden sonra haber ver"},
+      "kind": "choice",
+      "default": "5",
+      "choices": [
+        {"id": "2", "title": {"en": "2 minutes", "tr": "2 dakika"}},
+        {"id": "5", "title": {"en": "5 minutes", "tr": "5 dakika"}},
+        {"id": "15", "title": {"en": "15 minutes", "tr": "15 dakika"}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,143 @@
+---
+title: Agents
+summary: Which coding agents Weavr knows, what their states mean, how to start one, and how agents ask each other.
+order: 6
+group: Use
+---
+
+# Agents
+
+Weavr brings no agent of its own. It works with the coding agents that you installed, and they use your account and your settings in their own tool.
+
+## Which agents Weavr knows
+
+| Agent | Its command | Shows its state | Weavr can start it | Answers `weavr ask` here |
+| --- | --- | --- | --- | --- |
+| Claude Code | `claude` | Yes | Yes | Yes |
+| Antigravity | `agy` | Yes | Yes | Yes |
+| OpenCode | `opencode` | Yes | Yes | From version 2 |
+| Codex | `codex` | Yes | Yes | No |
+| Qwen Code | `qwen` | Yes | Yes | No |
+| Gemini CLI | `gemini` | Yes | Yes | No |
+| GitHub Copilot | `copilot` | Yes | Yes | No |
+| Cline | `cline` | Yes | Type its command yourself | No |
+| Cursor | `cursor-agent` | Yes | Type its command yourself | No |
+
+"Weavr can start it" means `weavr agents start` and the terminal interface. The **New terminal** window of the app offers the first four; open a shell and type the command for the others.
+
+Any other program runs in Weavr too. It just has no state.
+
+What Weavr can do with the agent in one terminal:
+
+```sh
+weavr agents features api
+```
+
+## Start an agent
+
+- **App:** `Ctrl+Shift+N`, choose the agent and where it opens.
+- **Terminal interface:** `Ctrl+B`, then `C`.
+- **In a shell:** type its command, for example `claude`. Weavr recognises it.
+- **As a command**, also with a first task and a name:
+
+  ```sh
+  weavr agents start claude-code "Run the tests and fix what fails" --name tests
+  ```
+
+An agent has your permissions on the computer and asks for its own, as it does outside Weavr.
+
+If an agent is not in the list although you installed it, see [troubleshooting](troubleshooting.md).
+
+## What the states mean
+
+| State | Meaning |
+| --- | --- |
+| working, thinking, running a tool | It is busy. You need not do anything |
+| waiting for you | It asked something or wants a permission. Only you can go on |
+| finished | It is done and you have not looked yet |
+| working in the background | Its own turn is over, but something it started still runs |
+| idle | It waits for the next task |
+
+Weavr reads the state from what the agent shows on its screen. After an update of the agent's tool this can be wrong for a while. This shows what Weavr sees:
+
+```sh
+weavr agents explain api
+```
+
+### Go to the one that needs you
+
+`Ctrl+Shift+G` in the app, `Ctrl+B` and then `g` in the terminal interface. Press it again for the next one.
+
+You also get a short message, and in the app a Windows notification while its window is not in front. The notification names the terminal, never what is on its screen. [Settings](settings.md) says how to turn each of them off.
+
+## Background work and sub-agents
+
+An agent can start a command, a monitor or a sub-agent that goes on beside its own work. These stand below the agent in the left column.
+
+A click on such a row shows what it does, if the tool keeps a record that Weavr can read. Today these are Claude Code and Antigravity. For other tools the click takes you to the agent's terminal.
+
+## List and wait
+
+```sh
+weavr agents
+weavr agents wait tests
+```
+
+The first lists every agent and its state. The second comes back when the agent is done or asks something; this is useful in a script.
+
+## Ask an agent a question
+
+```sh
+weavr ask api "Where are the migrations?"
+```
+
+For an agent on your own computer this starts a **separate run that only reads**. The agent you see is not disturbed, and nothing is changed. The answer waits up to 300 seconds; `--timeout` changes that.
+
+Asking a **teammate's** agent works differently: see [questions and answers](questions.md).
+
+## The Weavr skill
+
+The skill is a short text that teaches your agents which other agents there are and how to ask them. With it, an agent in the project `web` can ask the one in `api` for the name of a field instead of guessing.
+
+```sh
+weavr skill install
+```
+
+- It is put into `~/.claude/skills/weavr` and `~/.agents/skills/weavr`. Claude Code, Codex, Antigravity and OpenCode look there.
+- It needs no account.
+- An agent that is already open may notice it only after a new start.
+- A copy that you changed by hand is left alone, unless you add `--force`.
+
+Weavr offers the skill in a line when an agent does not have it. Take it away again:
+
+```sh
+weavr skill remove
+```
+
+### Weavr's tools for an agent (MCP)
+
+An agent that speaks MCP can use Weavr's tools directly. For Claude Code:
+
+```sh
+claude mcp add weavr -- weavr mcp
+```
+
+It can then list agents, look at their state, ask one, start one and wait for one.
+
+## An agent that Weavr does not know
+
+Weavr reads each tool with a template, a small JSON file. You can write one:
+
+1. Print an existing one as a pattern:
+
+   ```sh
+   weavr agents template claude-code
+   ```
+
+2. Save yours in the folder `agents` of [Weavr's own folder](files.md).
+3. Look at how Weavr reads the screen with `weavr agents explain`.
+
+## Next
+
+- [Questions and answers in the team](questions.md)
+- [All commands](commands.md)

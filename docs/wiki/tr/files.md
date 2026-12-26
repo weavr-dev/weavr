@@ -1,0 +1,77 @@
+---
+title: Weavr'ın tuttuğu dosyalar
+summary: Programlar nerede, çalışma alanların ve ayarların nerede, neyi silebilirsin.
+order: 25
+group: Güvenlik ve yardım
+---
+
+# Weavr'ın tuttuğu dosyalar
+
+## Programlar
+
+| Sistem | Klasör |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Programs\weavr` |
+| Linux, macOS | `~/.local/bin` |
+
+İçinde `weavr` ve `weavr-core`, uygulama da kuruluysa Windows'ta `weavr-app` bulunur. Hepsi aynı klasörde durmalıdır.
+
+## Çalışma alanların ve ayarların
+
+| Sistem | Klasör |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\weavr\weavr\data` |
+| Linux | `~/.local/share/weavr` |
+| macOS | `~/Library/Application Support/dev.weavr.weavr` |
+
+Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka klasörü olan bir Weavr'ın kendi servisi, kendi terminalleri ve kendi hesabı olur.
+
+| Bu klasörde | Nedir |
+| --- | --- |
+| `weavr.db` | Çalışma alanları, sekmeler, paneller ve terminallerin listesi |
+| `settings.json` | Terminal arayüzünün ayarları |
+| `app.json` | Masaüstü uygulamasının ayarları, sabitlenmiş terminaller, ekip komutları |
+| `account.json` | Bu bilgisayarda hangi hesap ve hangi ad olduğu. Parola ve anahtar yoktur |
+| `grants.json` | Paylaştıkların |
+| `conversations.json` | Ekip arkadaşlarınla sorular ve yanıtlar |
+| `talk.json` | Ekip mesajları, en yeni 2.000 tanesi |
+| `team-commands` | Ekip komutlarının yönergeleri, Weavr oluşturduysa |
+| `remote.json` | Uzaktan erişimin açık olup olmadığı ve eşleştirdiğin tarayıcılar |
+| `update.json`, `update-app.json` | Güncellemelerin kendiliğinden gelip gelmediği ve hangi sürümün hazır olduğu |
+| `mods`, `designs` | Kurduğun ya da yazdığın modlar ve temalar |
+| `mods-data`, `mods.json` | Modların sakladıkları ve onlara verdiğin izinler |
+| `agents` | Ajanlar için kendi şablonların |
+| `daemon.log` | Yerel servisin, hata bulmak için yazdıkları |
+| `daemon.json`, `daemon.lock`, `app.lock`, `app.door` | Programların birbirini bulması için |
+
+Bu dosyalar senin kullanıcına aittir. **Terminallerinde yazılanlar onlarda yoktur.** Biten bir programın son ekranı yalnızca bellekte tutulur ve servis durunca gider.
+
+Bu bilgisayarın anahtarları o klasörde değildir. Sisteminin güvenli deposundadır.
+
+## Ajanlarının klasörlerinde
+
+[Weavr becerisini](coding-agents.md) kurduysan:
+
+- `~/.claude/skills/weavr`
+- `~/.agents/skills/weavr`
+
+`weavr skill` nerede olduğunu gösterir. `weavr skill remove` onu kaldırır.
+
+## Sıfırdan başla
+
+Bu, çalışma alanlarını, ayarlarını, modlarını, mesajlarını ve eşleşmelerini siler. Proje klasörlerine dokunulmaz.
+
+1. Hesabın varsa çıkış yap: `weavr logout`.
+2. Servisi durdur. Bütün terminaller biter: `weavr daemon stop`.
+3. Çalışma alanlarının ve ayarlarının olduğu klasörü sil.
+
+## Yedekle
+
+Önce servisi durdur, sonra klasörü kopyala. Modları ve temaları başka bir bilgisayara taşımak için `mods` ve `designs` klasörlerini kopyalamak yeter.
+
+Hesap kopyayla birlikte taşınmaz: anahtar ilk bilgisayarın güvenli deposundadır. Ötekinde giriş yap.
+
+## Sırada
+
+- [Sorun giderme](troubleshooting.md)
+- [Güncelle ve kaldır](update-and-uninstall.md)

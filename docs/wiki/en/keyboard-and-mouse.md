@@ -1,0 +1,194 @@
+---
+title: Keyboard and mouse
+summary: Every key and every mouse action, for the desktop app and for the terminal interface.
+order: 7
+group: Use
+---
+
+# Keyboard and mouse
+
+You need only one key: `F1` opens a list of all commands, in the app and in the terminal interface. Everything else is a shortcut.
+
+If a program in the terminal needs `F1` itself, turn **F1 opens the command list** off in the [settings](settings.md).
+
+## The desktop app
+
+These keys work wherever the keyboard is. All other keys go to the program in the terminal.
+
+### Commands with a key
+
+| Key | What it does |
+| --- | --- |
+| `F1` or `Ctrl+Shift+P` | Command list |
+| `Ctrl+Shift+G` | Next one that needs you |
+| `Ctrl+Shift+N` | New terminal, choose which |
+| `Ctrl+Shift+T` | New tab with a shell |
+| `Ctrl+Shift+D` | Split side by side |
+| `Ctrl+Shift+E` | Split top and bottom |
+| `Ctrl+Shift+Z` | Show this pane alone, and back |
+| `Ctrl+Shift+R` | Rename this terminal |
+| `Ctrl+Shift+S` | Share this terminal |
+| `Ctrl+Shift+W` | Close the pane |
+| `Ctrl+Shift+X` | End the program |
+| `Ctrl+Shift+O` | Open a workspace |
+| `Ctrl+Tab` | Next tab |
+| `Ctrl+Shift+Tab` | Previous tab |
+| `Ctrl+1` to `Ctrl+9` | Go to the tab with this number |
+| `Ctrl+Shift+PageUp` | Move the tab to the left |
+| `Ctrl+Shift+PageDown` | Move the tab to the right |
+| `Ctrl+Alt+Left`, `Ctrl+Alt+Right`, `Ctrl+Alt+Up`, `Ctrl+Alt+Down` | To the pane on that side |
+| `Ctrl+Alt+Shift+Left` | Make the pane narrower |
+| `Ctrl+Alt+Shift+Right` | Make the pane wider |
+| `Ctrl+Alt+Shift+Up` | Make the pane lower |
+| `Ctrl+Alt+Shift+Down` | Make the pane higher |
+| `Ctrl+Shift+F` | Find in this terminal |
+| `Ctrl+Shift+C` | Copy the selection |
+| `Ctrl+Shift+V` | Paste |
+| `Ctrl+Shift+Q` | Questions |
+| `Ctrl+Shift+M` | Team messages |
+| `Ctrl+,` | Settings |
+| `Ctrl+Shift+B` | Hide or show the left column |
+| `Ctrl+Shift+L` | Move the keyboard to the list of terminals |
+| `Ctrl+Shift+K` | Cut off everyone, turn remote access off |
+
+These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, rename or close a tab, undo closing, close the tabs that ended, continue the agents that were open, move a workspace up or down, larger and smaller text.
+
+### In a terminal
+
+| Key | What it does |
+| --- | --- |
+| `Ctrl+C` | Copies if text is selected; otherwise it interrupts the program |
+| `Ctrl+V`, `Shift+Insert` | Paste |
+| `Shift+Enter` | A new line in the message to an agent |
+| `Shift+PageUp`, `Shift+PageDown` | Read what went by |
+| Menu key | The menu of the terminal |
+| `Tab`, then `Enter` | Below a program that ended: to its buttons, such as Start again |
+
+Several lines that you paste are sent at once. In a plain shell each line may run at once, so look at what you paste.
+
+### In the list on the left
+
+| Key | What it does |
+| --- | --- |
+| `Up`, `Down`, `Home`, `End` | Move |
+| `Left`, `Right` | Fold and unfold |
+| `Enter` | Go there |
+| `Alt+Up`, `Alt+Down` | Move the workspace or the tab |
+| Menu key or `Shift+F10` | Its menu |
+| `Esc` | Back to the terminal |
+
+### In the window for a new terminal
+
+`Up` and `Down` or `1` to `9` choose the program, `Left` and `Right` choose where it opens, `Enter` starts it.
+
+### Mouse
+
+| Do this | What happens |
+| --- | --- |
+| Click | Goes to a pane, a tab or a terminal in the list |
+| Right click | Opens the menu of a terminal, a tab or a workspace |
+| Double click on a tab | Renames it |
+| Middle click on a tab | Closes it |
+| Double click on the head of a pane | Shows it alone, and back |
+| Drag a tab, a workspace or a pinned terminal | Moves it |
+| Drag the border between panes, or the edge of the left column | Changes the size; a double click on the edge of the column sets it back |
+| Drag over text | Selects it |
+| Double click, triple click | Selects a word, a line |
+| `Ctrl+` click on a web address | Opens it |
+| Wheel | Reads what went by |
+| `Ctrl+` wheel | Larger or smaller text |
+| Hold `Shift` | Selects, also when the program in the terminal uses the mouse itself |
+
+## The terminal interface
+
+Press `Ctrl+B`, let go, then press one of these. Capital letters need `Shift`. If you wait a moment after `Ctrl+B`, a sheet with all keys appears.
+
+<!-- picture: The sheet with all keys that appears after Ctrl+B -->
+
+### Terminals
+
+| Key | What it does |
+| --- | --- |
+| `C` | New terminal, choose which |
+| `c` | New tab with a shell |
+| `r` | Rename the terminal |
+| `f` | Find in this terminal |
+| `x` | Close the pane |
+| `u` | Undo closing |
+| `B` | Put it in the background |
+| `X` | End the program |
+
+### Panes
+
+| Key | What it does |
+| --- | --- |
+| `%` | Split side by side |
+| `"` | Split top and bottom |
+| `←` `→` `↑` `↓` | Go to the pane on that side |
+| `Ctrl+←` `Ctrl+→` `Ctrl+↑` `Ctrl+↓` | Change the size |
+| `z` | Show the pane alone, or all again |
+| `m` | Menu of the pane |
+
+### Tabs
+
+| Key | What it does |
+| --- | --- |
+| `1` to `9` | Go to the tab with this number |
+| `n`, `p` | Next tab, previous tab |
+| `<`, `>` | Move the tab to the left, to the right |
+| `,` | Rename the tab |
+| `&` | Close the tab |
+
+### Go to
+
+| Key | What it does |
+| --- | --- |
+| `g` | What needs you |
+| `a` | Agents |
+| `w` | Workspaces |
+| `N` | New workspace |
+| `{`, `}` | Move the workspace up, down |
+
+### Team
+
+| Key | What it does |
+| --- | --- |
+| `q` | The question waiting for you |
+| `S` | Share this terminal |
+| `t` | Team |
+
+### Weavr
+
+| Key | What it does |
+| --- | --- |
+| `Space` | All commands |
+| `?` | Help with all keys |
+| `s` | Settings |
+| `b` | Hide or show the left column |
+| `k` | Cut off everyone connected, turn remote access off |
+| `d` | Leave Weavr; everything keeps running |
+| `Ctrl+B` | Sends `Ctrl+B` to the program |
+| `Esc` | Cancel |
+
+### Mouse
+
+| Do this | What happens |
+| --- | --- |
+| Click | Goes to a pane, a tab or a name on the left |
+| Click on `[≡]`, `[x]` | Opens the menu of the pane, closes the pane |
+| Right click | Opens a menu; with a selection it copies |
+| Middle click on a tab | Closes it |
+| Drag a border | Changes the size |
+| Drag a tab or a workspace | Moves it |
+| Drag in a pane | Copies the text |
+| Double click, triple click | Copies a word, a line |
+| `Ctrl+` click on a web address | Opens it |
+| Wheel | Scrolls back, up to 10,000 lines |
+| `Shift` and drag | Selects with your own terminal program |
+
+If you paste several lines into a shell, Weavr asks first, because each line would run at once. An agent gets the text as a whole.
+
+## Next
+
+- [The desktop app](desktop-app.md)
+- [The terminal interface](terminal-interface.md)

@@ -1,0 +1,848 @@
+##### weavr 
+Kodlama ajanlarının terminalleri, tek başına ya da ekiple. Yalın `weavr` bu klasörde arayüzü açar.
+
+Kullanım: weavr [KOMUT]
+
+Başlat ve bak:
+  sessions      Bu bilgisayardaki terminalleri listele: ad, durum, klasör ve kimlik
+  session       Bir terminali başlat, göster, yeniden adlandır, açıkla ya da sonlandır
+  workspace     Bir proje klasörünü arayüzde aç ya da açtıklarını listele
+Ajanlar:
+  agents        Terminallerindeki ajanları listele; seni bekleyen varsa gör
+  ask           Bir ajana soru sor: buradaki ya da ekip arkadaşının seninle paylaştığı
+  skill         Ajanlarına bir şeyi kimin bildiğini bulup ona sormayı öğret
+  mcp           Bir ajana Weavr'ın araçlarını ver (MCP); bunu sen değil, ajan başlatır
+Ekip ve paylaşım:
+  grant         Bir terminali, çalışma alanını ya da buradaki her şeyi ekibinle paylaş
+  grants        Paylaştıklarını ve seninle paylaşılanları listele
+  revoke        Paylaşmayı bitir: tek kişiyle ya da herkesle
+  inbox         Ekip arkadaşlarından ajanlarına gelen soruları listele, kabul et ya da reddet
+  conversation  Ekip arkadaşına sorduğun bir soruya bak ya da onu iptal et
+  teams         Ekiplerini listele; etkin olan işaretlidir
+  team          Ekip kur, davet et, üyeleri yönet, neler paylaştıklarını gör
+Bu bilgisayar ve hesabın:
+  login         Giriş yap: ekip ve uzaktan erişim için; yerel kullanım hesap istemez
+  logout        Bu bilgisayarı hesaptan çıkar; terminalleri çalışmaya devam eder
+  whoami        Bu bilgisayarda hangi hesaba giriş yapıldığını göster
+  status        Giriş yapıldı mı, sunucuya bağlı mı, göster
+  devices       Hesabındaki bilgisayarları listele, birini adlandır ya da çıkar
+  remote        Bu bilgisayarın terminallerini kendi tarayıcından kullan
+  daemon        Terminallerini çalışır tutan yerel servisi durdur
+Weavr'ı güncel tut:
+  update        En yeni Weavr'ı şimdi kur; hiçbir terminali kapatmaz
+
+Örnekler:
+  weavr session start -- claude               Yeni bir terminalde ajan başlat
+  weavr ask api "Migration'lar nerede?"       api adlı terminaldeki ajana sor
+  weavr grant @deniz api --ask --duration 2h  Deniz o ajana iki saat boyunca soru sorabilsin
+
+  -h, --help     Bu yardımı göster
+  -V, --version  Bunun hangi sürüm olduğunu göster; --verbose ile yapıldığı commit de
+
+##### weavr sessions
+Bu bilgisayardaki terminalleri listele: ad, durum, klasör ve kimlik
+
+Kullanım: weavr sessions [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr session
+Bir terminali başlat, göster, yeniden adlandır, açıkla ya da sonlandır
+
+Kullanım: weavr session <KOMUT>
+
+Komutlar:
+  start      Yeni bir terminalde program başlat; program yazmazsan kabuğun açılır
+  terminate  Terminali sonlandır: programı durur
+  attach     Terminali bu pencerede göster; Ctrl+B, sonra d onu çalışır bırakıp çıkar
+  rename     Terminale yeni bir ad ver; kimliği aynı kalır
+  describe   Terminalin neye baktığını tek satırda yaz
+  help       Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr session start
+Yeni bir terminalde program başlat; program yazmazsan kabuğun açılır
+
+Arka planda çalışır. Görmek için: weavr session attach <ad>
+
+Kullanım: weavr session start [SEÇENEKLER] [-- <KOMUT>...]
+
+Argümanlar:
+  [KOMUT]...  Program ve argümanları, -- işaretinden sonra
+
+Seçenekler:
+      --name <AD>     Terminalin adı; yazmazsan programın adı
+      --cwd <KLASÖR>  Başlayacağı klasör; yazmazsan bu klasör
+      --json          Sonucu betikler için JSON olarak yaz
+  -h, --help          Bu yardımı göster
+
+##### weavr session terminate
+Terminali sonlandır: programı durur
+
+Kullanım: weavr session terminate [SEÇENEKLER] <TERMİNAL>
+
+Argümanlar:
+  <TERMİNAL>  Terminalin adı ya da kimliği; weavr sessions gösterir
+
+Seçenekler:
+      --yes   Önce sormadan yap
+  -h, --help  Bu yardımı göster
+
+##### weavr session attach
+Terminali bu pencerede göster; Ctrl+B, sonra d onu çalışır bırakıp çıkar
+
+Kullanım: weavr session attach <TERMİNAL>
+
+Argümanlar:
+  <TERMİNAL>  Terminalin adı ya da kimliği; weavr sessions gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr session rename
+Terminale yeni bir ad ver; kimliği aynı kalır
+
+Kullanım: weavr session rename <TERMİNAL> <AD>
+
+Argümanlar:
+  <TERMİNAL>  Terminalin adı ya da kimliği; weavr sessions gösterir
+  <AD>        Yeni adı; boşluk, @ ve / olmaz
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr session describe
+Terminalin neye baktığını tek satırda yaz
+
+Ajanlar ve adını gören ekip arkadaşların, kime soracaklarını bundan anlar.
+
+Kullanım: weavr session describe [SEÇENEKLER] <TERMİNAL> [METİN]
+
+Argümanlar:
+  <TERMİNAL>  Terminalin adı ya da kimliği; weavr sessions gösterir
+  [METİN]     Neye baktığı, en çok 160 karakter
+
+Seçenekler:
+      --clear  Açıklamayı kaldır
+  -h, --help   Bu yardımı göster
+
+##### weavr workspace
+Bir proje klasörünü arayüzde aç ya da açtıklarını listele
+
+Kullanım: weavr workspace <KOMUT>
+
+Komutlar:
+  open  Bir klasörü arayüzde çalışma alanı olarak aç
+  list  Çalışma alanlarını listele; son kullanılan başta
+  help  Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr workspace open
+Bir klasörü arayüzde çalışma alanı olarak aç
+
+Kullanım: weavr workspace open [KLASÖR]
+
+Argümanlar:
+  [KLASÖR]  Proje klasörü; yazmazsan bu klasör
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr workspace list
+Çalışma alanlarını listele; son kullanılan başta
+
+Kullanım: weavr workspace list [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr agents
+Terminallerindeki ajanları listele; seni bekleyen varsa gör
+
+Kullanım: weavr agents [SEÇENEKLER] [KOMUT]
+
+Komutlar:
+  start     Kendi terminalinde yeni bir ajan başlat
+  wait      Bir ajan işini bitirene ya da bir şey sorana kadar bekle
+  features  Weavr'ın bir terminaldeki ajanla neler yapabildiğini göster
+  explain   Weavr'ın bir terminaldeki ajanın ekranını nasıl okuduğunu göster
+  template  Weavr'ın bir aracın ekranını okuduğu şablonu yazdır
+  help      Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr agents start
+Kendi terminalinde yeni bir ajan başlat
+
+Açık arayüzde yeni sekme olarak görünür. Senin yetkilerinle çalışır ve kendi izinlerini sorar.
+Hangi modellerin olduğunu araç belirler.
+
+Kullanım: weavr agents start [SEÇENEKLER] <ARAÇ> [GÖREV]
+
+Argümanlar:
+  <ARAÇ>   Araç: claude-code, codex, opencode, qwen… Yanlış bir ad hepsini sıralar
+  [GÖREV]  Başlayacağı iş, tırnak içinde
+
+Seçenekler:
+      --model <MODEL>  Model, aracın yazdığı gibi; opencode için sağlayıcı/model
+      --name <AD>      Adı; yazmazsan aracın adı
+      --cwd <KLASÖR>   Başlayacağı klasör; yazmazsan bu klasör
+      --json           Sonucu betikler için JSON olarak yaz
+  -h, --help           Bu yardımı göster
+
+##### weavr agents wait
+Bir ajan işini bitirene ya da bir şey sorana kadar bekle
+
+Alt ajanlar çalıştıkça beklemeyi sürdürür.
+Arka plandaki bir komut hiç bitmeyebilir; bu yüzden adı söylenir ama beklenmez.
+
+Kullanım: weavr agents wait [SEÇENEKLER] <TERMİNAL>
+
+Argümanlar:
+  <TERMİNAL>  Terminalin adı ya da kimliği; weavr sessions gösterir
+
+Seçenekler:
+      --json              Sonucu betikler için JSON olarak yaz
+      --timeout <SANİYE>  En çok kaç saniye bekleneceği; yazmazsan 300
+  -h, --help              Bu yardımı göster
+
+##### weavr agents features
+Weavr'ın bir terminaldeki ajanla neler yapabildiğini göster
+
+Kullanım: weavr agents features [SEÇENEKLER] <TERMİNAL>
+
+Argümanlar:
+  <TERMİNAL>  Terminalin adı ya da kimliği; weavr sessions gösterir
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr agents explain
+Weavr'ın bir terminaldeki ajanın ekranını nasıl okuduğunu göster
+
+Bir ajanın durumu yanlış görünüyorsa ya da başka bir araç için şablon yazıyorsan kullan.
+
+Kullanım: weavr agents explain [SEÇENEKLER] <TERMİNAL>
+
+Argümanlar:
+  <TERMİNAL>  Terminalin adı ya da kimliği; weavr sessions gösterir
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr agents template
+Weavr'ın bir aracın ekranını okuduğu şablonu yazdır
+
+Kullanım: weavr agents template <ARAÇ>
+
+Argümanlar:
+  <ARAÇ>  Araç: claude-code, codex, opencode, antigravity, qwen, …
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr ask
+Bir ajana soru sor: buradaki ya da ekip arkadaşının seninle paylaştığı
+
+Bu bilgisayardaki ajana ayrı, salt okunur bir çalıştırmada sorulur; kendi işi sürer.
+Ekip arkadaşının ajanı, sahibi soruyu kabul edince yanıtlar.
+
+Kullanım: weavr ask [SEÇENEKLER] <TERMİNAL> <SORU>
+
+Argümanlar:
+  <TERMİNAL>  Buradaki terminalin adı ya da kimliği; ekip arkadaşınınki @deniz/frontend gibi
+  <SORU>      Öğrenmek istediğin, tırnak içinde
+
+Seçenekler:
+      --json              Sonucu betikler için JSON olarak yaz
+      --timeout <SANİYE>  Yanıtın ne kadar bekleneceği; yazmazsan 300
+  -h, --help              Bu yardımı göster
+
+##### weavr skill
+Ajanlarına bir şeyi kimin bildiğini bulup ona sormayı öğret
+
+Komut yazmazsan Weavr becerisinin nerede kurulu olduğunu gösterir.
+
+Kullanım: weavr skill [SEÇENEKLER] [KOMUT]
+
+Komutlar:
+  install  Beceriyi ajanlarının baktığı yere kur ya da güncelle
+  remove   Beceriyi ajanlarından kaldır
+  help     Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr skill install
+Beceriyi ajanlarının baktığı yere kur ya da güncelle
+
+Kullanım: weavr skill install [SEÇENEKLER]
+
+Seçenekler:
+      --force  Elle değiştirilmiş kopyayı da değiştir
+  -h, --help   Bu yardımı göster
+
+##### weavr skill remove
+Beceriyi ajanlarından kaldır
+
+Kullanım: weavr skill remove [SEÇENEKLER]
+
+Seçenekler:
+      --force  Elle değiştirilmiş kopyayı da kaldır
+  -h, --help   Bu yardımı göster
+
+##### weavr mcp
+Bir ajana Weavr'ın araçlarını ver (MCP); bunu sen değil, ajan başlatır
+
+Kullanım: weavr mcp
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr grant
+Bir terminali, çalışma alanını ya da buradaki her şeyi ekibinle paylaş
+
+Adını mı, durumunu mu görecekler, ajanına da sorabilecekler mi, sen seçersin. Kimse terminali
+izleyemez ve ona yazamaz. Paylaşmadan önce ne yapıp ne yapamayacaklarını görürsün.
+
+Kullanım: weavr grant [SEÇENEKLER] <KİM> <TERMİNAL|--workspace [<KLASÖR>]|--everything>
+
+Argümanlar:
+  <KİM>       Ekip arkadaşın, @kullanıcı; bütün ekip için everyone
+  [TERMİNAL]  Terminalin adı ya da kimliği
+
+Seçenekler:
+      --workspace [<KLASÖR>]  Çalışma alanının bütün terminalleri, sonra açılanlar da; klasör
+                              yazmazsan bu klasörünkiler
+      --everything            Bu bilgisayardaki bütün terminaller, sonra açılanlar da
+      --ask                   Kendisini ve durumunu görürler, ajanına sorabilirler; her soruyu
+                              sen kabul edersin, ajanın yanıtı kendiliğinden gider
+      --capability <NE>       --ask yerine tek bir şey: discover, status ya da ask;
+                              daha fazlası için yinele
+      --duration <SÜRE>       Ne kadar süreyle: 30m, 4h, 7d ya da unlimited; yazmazsan 1h
+      --approve <NE>          Sana ne sorulsun: both (her soru ve her yanıt), questions (her soru;
+                              varsayılan), answers (her yanıt) ya da nothing (hiçbiri)
+      --team <EKİP>           Hangi ekipte paylaştığın; o kişiyle birden çok ekipteysen gerekir
+      --yes                   Önce sormadan yap
+      --json                  Sonucu betikler için JSON olarak yaz
+  -h, --help                  Bu yardımı göster
+
+##### weavr grants
+Paylaştıklarını ve seninle paylaşılanları listele
+
+Kullanım: weavr grants [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr revoke
+Paylaşmayı bitir: tek kişiyle ya da herkesle
+
+Kullanım: weavr revoke [SEÇENEKLER] <@KULLANICI> <TERMİNAL|--workspace [<KLASÖR>]|--everything>
+          weavr revoke [SEÇENEKLER] --all <TERMİNAL|--workspace [<KLASÖR>]|--everything>
+
+Argümanlar:
+  [@KULLANICI TERMİNAL]...  Kişi ve terminal; --all, --workspace ya da --everything ile yalnızca
+                            geriye kalan
+
+Seçenekler:
+      --workspace [<KLASÖR>]  Çalışma alanı olarak paylaştığın; klasör yazmazsan bu klasör
+      --everything            Bu bilgisayardaki her şey olarak paylaştığın
+      --capability <NE>       Yalnızca bunu geri al: discover, status ya da ask
+      --all                   Paylaştığın herkesten
+  -h, --help                  Bu yardımı göster
+
+##### weavr inbox
+Ekip arkadaşlarından ajanlarına gelen soruları listele, kabul et ya da reddet
+
+Kullanım: weavr inbox [SEÇENEKLER] [KOMUT]
+
+Komutlar:
+  show     Soruyu, kimin sorduğunu ve varsa taslak yanıtı göster
+  accept   Soruyu o terminaldeki ajana ver; yanıtı kendiliğinden geri gider
+  decline  Soruyu reddet; sorana nedeni söylenmez
+  release  Taslak yanıtı ya da --text ile kendi yanıtını gönder; geri alınamaz
+  discard  Taslağı at; soran, sorunun reddedildiğini görür
+  help     Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr inbox show
+Soruyu, kimin sorduğunu ve varsa taslak yanıtı göster
+
+Kullanım: weavr inbox show [SEÇENEKLER] <KİMLİK>
+
+Argümanlar:
+  <KİMLİK>  Sorunun kimliği; weavr inbox gösterir
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr inbox accept
+Soruyu o terminaldeki ajana ver; yanıtı kendiliğinden geri gider
+
+Kullanım: weavr inbox accept <KİMLİK>
+
+Argümanlar:
+  <KİMLİK>  Sorunun kimliği; weavr inbox gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr inbox decline
+Soruyu reddet; sorana nedeni söylenmez
+
+Kullanım: weavr inbox decline <KİMLİK>
+
+Argümanlar:
+  <KİMLİK>  Sorunun kimliği; weavr inbox gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr inbox release
+Taslak yanıtı ya da --text ile kendi yanıtını gönder; geri alınamaz
+
+Kullanım: weavr inbox release [SEÇENEKLER] <KİMLİK>
+
+Argümanlar:
+  <KİMLİK>  Sorunun kimliği; weavr inbox gösterir
+
+Seçenekler:
+      --text <METİN>  Bu metni gönder; hiçbir ajanın yanıtlamadığı soruda da olur
+      --yes           Önce sormadan yap
+  -h, --help          Bu yardımı göster
+
+##### weavr inbox discard
+Taslağı at; soran, sorunun reddedildiğini görür
+
+Kullanım: weavr inbox discard <KİMLİK>
+
+Argümanlar:
+  <KİMLİK>  Sorunun kimliği; weavr inbox gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr conversation
+Ekip arkadaşına sorduğun bir soruya bak ya da onu iptal et
+
+Kullanım: weavr conversation <KOMUT>
+
+Komutlar:
+  list    Sorduğun soruları göster, en yenisi üstte
+  show    Sorunun durumunu ve geldiyse yanıtını göster
+  cancel  Bekleyen soruyu iptal et; gelmiş yanıt kalır
+  help    Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr conversation list
+Sorduğun soruları göster, en yenisi üstte
+
+Kullanım: weavr conversation list [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr conversation show
+Sorunun durumunu ve geldiyse yanıtını göster
+
+Kullanım: weavr conversation show [SEÇENEKLER] <KİMLİK>
+
+Argümanlar:
+  <KİMLİK>  Sorunun kimliği; weavr ask yazar
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr conversation cancel
+Bekleyen soruyu iptal et; gelmiş yanıt kalır
+
+Kullanım: weavr conversation cancel <KİMLİK>
+
+Argümanlar:
+  <KİMLİK>  Sorunun kimliği; weavr ask yazar
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr teams
+Ekiplerini listele; etkin olan işaretlidir
+
+Kullanım: weavr teams [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr team
+Ekip kur, davet et, üyeleri yönet, neler paylaştıklarını gör
+
+Bunlar etkin ekipte ya da --team ile verilen ekipte çalışır.
+weavr team use etkin olanı değiştirir.
+
+Kullanım: weavr team <KOMUT>
+
+Komutlar:
+  create    Ekip kur; sahibi sen olursun
+  use       Etkin ekibi, komutların çalıştığı ekibi seç
+  sessions  Ekip arkadaşlarının seninle paylaştığı terminalleri ve durumlarını listele
+  members   Ekibin üyelerini ve rollerini listele
+  invite    Bir kişiyi ya da --open ile kodu ilk kullananı davet et
+  invites   Henüz kullanılmamış davetleri listele
+  uninvite  Henüz kullanılmamış bir daveti iptal et
+  join      Davet edildiğin ekibe katıl
+  role      Bir üyenin ekipteki rolünü değiştir
+  remove    Bir üyeyi ekipten çıkar
+  leave     Ekipten ayrıl
+  transfer  Ekibi başka bir üyeye devret; sen yönetici olarak kalırsın
+  rename    Ekibe yeni bir ad ver
+  delete    Ekibi herkes için sil; adını yazman istenir
+  help      Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr team create
+Ekip kur; sahibi sen olursun
+
+Kullanım: weavr team create [SEÇENEKLER] <AD>
+
+Argümanlar:
+  <AD>  Ekibin adı
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr team use
+Etkin ekibi, komutların çalıştığı ekibi seç
+
+Kullanım: weavr team use <EKİP>
+
+Argümanlar:
+  <EKİP>  Ekibin adı ya da kimliği; weavr teams gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr team sessions
+Ekip arkadaşlarının seninle paylaştığı terminalleri ve durumlarını listele
+
+Kullanım: weavr team sessions [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr team members
+Ekibin üyelerini ve rollerini listele
+
+Kullanım: weavr team members [SEÇENEKLER]
+
+Seçenekler:
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+      --json         Sonucu betikler için JSON olarak yaz
+  -h, --help         Bu yardımı göster
+
+##### weavr team invite
+Bir kişiyi ya da --open ile kodu ilk kullananı davet et
+
+Kullanım: weavr team invite [SEÇENEKLER] [@KULLANICI]
+
+Argümanlar:
+  [@KULLANICI]  Davet edeceğin kişi, @kullanıcı; daveti yalnızca o kullanabilir
+
+Seçenekler:
+      --open            Kodu bilen herkes daveti bir kez kullanabilir
+      --expires <SÜRE>  Davetin ne kadar geçerli olduğu, örneğin 24h ya da 7d
+      --team <EKİP>     Etkin ekip yerine başka bir ekip: adı ya da kimliği
+      --json            Sonucu betikler için JSON olarak yaz
+  -h, --help            Bu yardımı göster
+
+##### weavr team invites
+Henüz kullanılmamış davetleri listele
+
+Kullanım: weavr team invites [SEÇENEKLER]
+
+Seçenekler:
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+      --json         Sonucu betikler için JSON olarak yaz
+  -h, --help         Bu yardımı göster
+
+##### weavr team uninvite
+Henüz kullanılmamış bir daveti iptal et
+
+Kullanım: weavr team uninvite [SEÇENEKLER] <DAVET>
+
+Argümanlar:
+  <DAVET>  Davetin kimliği; weavr team invites gösterir
+
+Seçenekler:
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help         Bu yardımı göster
+
+##### weavr team join
+Davet edildiğin ekibe katıl
+
+Kullanım: weavr team join <KOD>
+
+Argümanlar:
+  <KOD>  Davetin kodu ya da bağlantısı
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr team role
+Bir üyenin ekipteki rolünü değiştir
+
+Kullanım: weavr team role [SEÇENEKLER] <@KULLANICI> <ROL>
+
+Argümanlar:
+  <@KULLANICI>  Ekip arkadaşın, @kullanıcı
+  <ROL>         admin üyeleri yönetir, member yönetmez
+
+Seçenekler:
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help         Bu yardımı göster
+
+##### weavr team remove
+Bir üyeyi ekipten çıkar
+
+Kullanım: weavr team remove [SEÇENEKLER] <@KULLANICI>
+
+Argümanlar:
+  <@KULLANICI>  Ekip arkadaşın, @kullanıcı
+
+Seçenekler:
+      --yes          Önce sormadan yap
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help         Bu yardımı göster
+
+##### weavr team leave
+Ekipten ayrıl
+
+Kullanım: weavr team leave [SEÇENEKLER]
+
+Seçenekler:
+      --yes          Önce sormadan yap
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help         Bu yardımı göster
+
+##### weavr team transfer
+Ekibi başka bir üyeye devret; sen yönetici olarak kalırsın
+
+Kullanım: weavr team transfer [SEÇENEKLER] <@KULLANICI>
+
+Argümanlar:
+  <@KULLANICI>  Ekip arkadaşın, @kullanıcı
+
+Seçenekler:
+      --yes          Önce sormadan yap
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help         Bu yardımı göster
+
+##### weavr team rename
+Ekibe yeni bir ad ver
+
+Kullanım: weavr team rename [SEÇENEKLER] <AD>
+
+Argümanlar:
+  <AD>  Yeni adı
+
+Seçenekler:
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help         Bu yardımı göster
+
+##### weavr team delete
+Ekibi herkes için sil; adını yazman istenir
+
+Kullanım: weavr team delete [SEÇENEKLER]
+
+Seçenekler:
+      --confirm <AD>  Ekibin adı; yazarsan ayrıca sorulmaz
+      --team <EKİP>   Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help          Bu yardımı göster
+
+##### weavr login
+Giriş yap: ekip ve uzaktan erişim için; yerel kullanım hesap istemez
+
+Kullanım: weavr login [SEÇENEKLER]
+
+Seçenekler:
+      --server <ADRES>  Kendi Weavr sunucun, örneğin https://weavr.example.org
+      --name <AD>       Bu bilgisayarın hesaptaki adı; yazmazsan kendi adı
+  -h, --help            Bu yardımı göster
+
+##### weavr logout
+Bu bilgisayarı hesaptan çıkar; terminalleri çalışmaya devam eder
+
+Kullanım: weavr logout
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr whoami
+Bu bilgisayarda hangi hesaba giriş yapıldığını göster
+
+Kullanım: weavr whoami
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr status
+Giriş yapıldı mı, sunucuya bağlı mı, göster
+
+Kullanım: weavr status [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr devices
+Hesabındaki bilgisayarları listele, birini adlandır ya da çıkar
+
+Kullanım: weavr devices [SEÇENEKLER] [KOMUT]
+
+Komutlar:
+  rename  Bilgisayara hesapta yeni bir ad ver
+  remove  Bilgisayarı hesaptan çıkar; bağlantısı hemen kesilir
+  help    Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr devices rename
+Bilgisayara hesapta yeni bir ad ver
+
+Kullanım: weavr devices rename <BİLGİSAYAR> <AD>
+
+Argümanlar:
+  <BİLGİSAYAR>  Bilgisayarın weavr devices'ta görünen adı ya da kimliği
+  <AD>          Yeni adı
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr devices remove
+Bilgisayarı hesaptan çıkar; bağlantısı hemen kesilir
+
+Kullanım: weavr devices remove [SEÇENEKLER] <BİLGİSAYAR>
+
+Argümanlar:
+  <BİLGİSAYAR>  Bilgisayarın weavr devices'ta görünen adı ya da kimliği
+
+Seçenekler:
+      --yes   Önce sormadan yap
+  -h, --help  Bu yardımı göster
+
+##### weavr remote
+Bu bilgisayarın terminallerini kendi tarayıcından kullan
+
+Sen açana kadar kapalıdır; hesap ister. Komut yazmazsan açık olup olmadığını, bağlı ve eşleşmiş
+tarayıcıları gösterir.
+
+Kullanım: weavr remote [SEÇENEKLER] [KOMUT]
+
+Komutlar:
+  on      Eşleştirdiğin tarayıcılar bu bilgisayara ulaşabilsin
+  off     Bağlı tarayıcıları kes ve hiçbirini alma
+  pair    Tarayıcında yazacağın kodu göster ve onu bekle
+  forget  Eşleşmiş bir tarayıcıyı unut; artık bağlanamaz
+  help    Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr remote on
+Eşleştirdiğin tarayıcılar bu bilgisayara ulaşabilsin
+
+Kullanım: weavr remote on
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote off
+Bağlı tarayıcıları kes ve hiçbirini alma
+
+Kullanım: weavr remote off
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote pair
+Tarayıcında yazacağın kodu göster ve onu bekle
+
+Kullanım: weavr remote pair
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote forget
+Eşleşmiş bir tarayıcıyı unut; artık bağlanamaz
+
+Kullanım: weavr remote forget <TARAYICI>
+
+Argümanlar:
+  <TARAYICI>  Tarayıcının adı ya da kimliği; weavr remote gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr daemon
+Terminallerini çalışır tutan yerel servisi durdur
+
+Kullanım: weavr daemon <KOMUT>
+
+Komutlar:
+  stop  Yerel servisi durdur; çalıştırdığı bütün terminaller sonlanır
+  help  Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr daemon stop
+Yerel servisi durdur; çalıştırdığı bütün terminaller sonlanır
+
+Kullanım: weavr daemon stop [SEÇENEKLER]
+
+Seçenekler:
+      --yes   Önce sormadan yap
+  -h, --help  Bu yardımı göster
+
+##### weavr update
+En yeni Weavr'ı şimdi kur; hiçbir terminali kapatmaz
+
+Yeni sürümler kendiliğinden de gelir; istemezsen kapatabilirsin.
+
+Kullanım: weavr update [SEÇENEKLER]
+
+Seçenekler:
+      --check  Yalnızca daha yenisi var mı, söyle
+      --on     Yeni sürümler kendiliğinden gelsin
+      --off    Yeni sürümler yalnızca sen isteyince kurulsun
+      --json   Sonucu betikler için JSON olarak yaz
+  -h, --help   Bu yardımı göster
+
