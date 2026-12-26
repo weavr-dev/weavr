@@ -303,9 +303,10 @@ async fn without_a_word_from_github_nothing_is_installed() {
         (None, false, "update_not_at_github"),
         (other_system, false, "update_not_at_github"),
         (
-            Some(b"<!doctype html>".to_vec()),
+            // Of a network that answers for GitHub itself.
+            Some(b"\n<!doctype html>".to_vec()),
             false,
-            "update_not_at_github",
+            "update_github_unreachable",
         ),
         (too_long, false, "update_github_unreachable"),
         (Some(sums(&sha, BUILD)), true, "update_github_unreachable"),

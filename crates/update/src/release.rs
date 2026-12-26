@@ -81,6 +81,12 @@ fn is_sha256(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// A web page instead of a file: the login page of a hotel, a network that blocks the address, or
+/// a host that asks for a browser. The next try may get through.
+fn is_page(text: &[u8]) -> bool {
+    text.trim_ascii_start().starts_with(b"<")
+}
+
 /// The SHA-256 of `file` in a list as `sha256sum` writes it: `<hash>  <file>` or `<hash> *<file>`.
 fn listed(text: &str, file: &str) -> Option<String> {
     text.lines().find_map(|line| {
@@ -258,7 +264,9 @@ impl Source {
         let silent = |why: &str| UpdateError::GithubUnreachable(why.to_owned());
         let answer = tokio::time::timeout(limit, self.text(&address)).await;
         let text = match answer.map_err(|_| silent("no answer in time"))? {
-            Ok(text) => text.ok_or_else(|| silent("too long"))?,
+            Ok(None) => return Err(silent("too long")),
+            Ok(Some(text)) if is_page(&text) => return Err(silent("a web page answered")),
+            Ok(Some(text)) => text,
             Err(e) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
                 return Err(UpdateError::NotAtGithub(file));
             }
@@ -310,9 +318,7 @@ impl Source {
     }
 
     fn read_list(&self, text: &[u8]) -> Result<Release, UpdateError> {
-        // A page instead of the list: a login page of a hotel, or a host that asks for a
-        // browser. The next try may get through.
-        if text.trim_ascii_start().starts_with(b"<") {
+        if is_page(text) {
             return Err(UpdateError::Unreachable("a web page answered".into()));
         }
         let mut list: List =
