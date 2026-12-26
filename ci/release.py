@@ -18,8 +18,8 @@ INSTALLED COPIES DEPEND ON THIS. From the version with update-3 on, one installs
 v<number>/SHA256SUMS here has a line for weavr-<number>-<system>.zip or .tar.gz with the SHA-256 that
 weavr.dev names. So:
  - the names of tags and files stay as they are: with others, no copy out there is updated again;
- - one number has one build for each system. It is never replaced, and `edge`, from which weavr.dev
-   takes its versions, gets its files from here. Two builds would look like an attack.
+ - one number has one build for each system. It is never replaced. weavr.dev takes its versions from
+   here, and `edge` gets its files from here. Two builds would look like an attack.
 """
 
 import json
