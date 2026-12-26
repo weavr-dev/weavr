@@ -8,12 +8,12 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Effect, Notice};
 use super::hits::{self, width};
-use super::overlay::{Action, Input, Item, Overlay, Page, Panel, wrap};
+use super::overlay::{Action, Input, Item, Overlay, Page, Panel, Picture, wrap};
 use super::shown::NAMES_FROM;
 use super::teammates::Sharings;
 use super::theme::Theme;
 use crate::browsers::{Arrivals, before_pairing, lasted, shown};
-use crate::ipc::{PairCode, PairState, RemoteConnected, RemoteStatus};
+use crate::ipc::{PairCode, PairPicture, PairState, RemoteConnected, RemoteStatus};
 use crate::output::iso8601_utc;
 use crate::output::now_ms;
 
@@ -29,6 +29,8 @@ pub struct Code {
     /// Where the browser goes, and what this computer is called there.
     pub server: String,
     pub computer: String,
+    /// For a phone's camera; it holds the code too.
+    pub picture: Option<PairPicture>,
 }
 
 /// Remote access, as far as the interface knows it.
@@ -428,6 +430,22 @@ impl App {
         lines
     }
 
+    /// The picture stands beside the code as long as that works (`remote-4` C-2).
+    pub(super) fn pair_picture(&self) -> Option<Picture> {
+        let waits = matches!(self.browsers.outcome(), Some(PairState::Waiting { .. }));
+        let picture = self
+            .browsers
+            .code
+            .as_ref()
+            .filter(|_| waits)?
+            .picture
+            .as_ref()?;
+        Some(Picture {
+            rows: picture.lines(),
+            caption: self.texts.get("tui.pair.camera"),
+        })
+    }
+
     pub(super) fn pair_items(&self) -> Vec<Item> {
         let back = self.item("tui.menu.back", Action::OpenPage(Page::Browsers));
         let first = match (&self.browsers.code, self.browsers.outcome()) {
@@ -503,6 +521,9 @@ mod tests {
     use crate::tui::testing;
     use crate::tui::testing::sid;
 
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
     use weavr_types::{Layout, SplitDir};
 
     use super::*;
@@ -816,6 +837,99 @@ mod tests {
         assert_eq!(click(&mut app, "Kapat ve bağlı"), CUT);
     }
 
+    fn account() -> crate::account::Account {
+        crate::account::Account {
+            server: "https://weavr.example.org".into(),
+            account_id: "acc_1".into(),
+            login: "elif".into(),
+            device_id: "dev_1112131415161718191a1b1c".into(),
+            device_name: "İş bilgisayarı".into(),
+            team: None,
+        }
+    }
+
+    /// The rows of the picture as the terminal shows them, with the colours of each cell.
+    fn picture_on(app: &App, (width, height): (u16, u16)) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| crate::tui::view::render(app, f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let (black, white) = (Color::Indexed(16), Color::Indexed(231));
+        let row = |y| {
+            let cells = (0..width).map(|x| &buffer[(x, y)]);
+            let drawn = cells.filter(|c| c.fg == black && c.bg == white);
+            drawn.map(|c| c.symbol()).collect::<String>()
+        };
+        (0..height).map(row).filter(|r| !r.is_empty()).collect()
+    }
+
+    #[test]
+    fn ac_6_the_picture_stands_beside_the_code_while_that_works() {
+        let mut app = app();
+        app.open_page(Page::PairBrowser, &mut Vec::new());
+        assert!(picture_on(&app, (120, 30)).is_empty(), "no code yet");
+        offered(
+            &mut app,
+            PairState::Waiting {
+                expires_in_secs: 299,
+            },
+        );
+        let made = PairPicture::new(&account(), &PairCode(CODE.into())).unwrap();
+        // The window that a terminal of Windows opens with.
+        assert_eq!(picture_on(&app, (120, 30)), made.lines());
+        // The size that the wiki names.
+        assert_eq!(picture_on(&app, (90, 28)), made.lines());
+        let shown = said(&app);
+        assert!(shown.contains(CODE), "{shown}");
+        offered(&mut app, PairState::Expired);
+        assert!(picture_on(&app, (120, 30)).is_empty(), "it is over");
+    }
+
+    #[test]
+    fn ac_7_without_room_for_all_of_the_picture_the_code_stands_alone() {
+        let mut app = app();
+        app.open_page(Page::PairBrowser, &mut Vec::new());
+        offered(
+            &mut app,
+            PairState::Waiting {
+                expires_in_secs: 299,
+            },
+        );
+        for size in [(80, 40), (120, 22), (40, 12)] {
+            assert!(picture_on(&app, size).is_empty(), "{size:?}");
+        }
+        assert!(!format!("{:?}", app.overlay).contains("7K3M"));
+    }
+
+    /// The choices moved to the side with the text; a click still finds them.
+    #[test]
+    fn the_choices_beside_the_picture_are_where_they_are_drawn() {
+        let mut app = app();
+        app.open_page(Page::PairBrowser, &mut Vec::new());
+        offered(
+            &mut app,
+            PairState::Waiting {
+                expires_in_secs: 299,
+            },
+        );
+        let area = Rect::new(0, 0, 120, 30);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal
+            .draw(|f| crate::tui::view::render(&app, f))
+            .unwrap();
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no page")
+        };
+        let rects = panel.rects(area);
+        assert_eq!(rects.items.len(), panel.items.len());
+        for (rect, index) in &rects.items {
+            let buffer = terminal.backend().buffer();
+            let row: String = (rect.x..rect.right())
+                .map(|x| buffer[(x, rect.y)].symbol())
+                .collect();
+            assert!(row.contains(&panel.items[*index].label), "{row}");
+        }
+    }
+
     fn offered(app: &mut App, pairing: PairState) {
         app.browsers.busy = false;
         app.browsers.code = Some(Code {
@@ -823,6 +937,7 @@ mod tests {
             offer: 3,
             server: "https://weavr.example.org".into(),
             computer: "İş bilgisayarı".into(),
+            picture: PairPicture::new(&account(), &PairCode(CODE.into())),
         });
         let _ = app.browsers_told(Some(RemoteStatus {
             offer: 3,
