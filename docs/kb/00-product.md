@@ -1,6 +1,6 @@
 # 00 · Product
 
-> Last updated: 2026-12-22 (v1.1) · People in the examples are fictional.
+> Last updated: 2026-12-26 (v1.2) · People in the examples are fictional.
 
 ## What is Weavr?
 
@@ -10,7 +10,7 @@ Weavr is an open source tool that manages a developer's terminal sessions and ma
 | --- | --- | --- |
 | Sign-up | Not needed | The user logs in |
 | What can you do? | Manage workspaces, tabs, panes and sessions; work with the agents on the same device | Everything local, plus: create a team, share sessions, reach your own devices remotely |
-| Network | Opens no connection for your sessions; only the update check contacts weavr.dev, and it can be turned off (ADR-0017) | The device connects out to the Weavr service |
+| Network | Opens no connection for your sessions; only the update check contacts weavr.dev, and GitHub when there is a newer version; it can be turned off (ADR-0017, ADR-0023) | The device connects out to the Weavr service |
 | Limit | Weavr does not interfere with what the user runs in a terminal | What the other side can do depends on capabilities and the approval system |
 
 ## Product invariants

@@ -224,7 +224,7 @@ impl DaemonHandler {
         // unmarked, it could pass the gates (fails closed).
         let registry = registry.marking(crate::platform::mark_session_process);
         let carry = Arc::clone(link);
-        let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |e| carry.send(e)));
+        let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |of, e| carry.send(of, e)));
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -675,15 +675,6 @@ fn to_relay(
     }
 }
 
-fn tell_relay(paths: &StatePaths, link: &crate::link::Link, body: &SessionsBody) -> bool {
-    let envelope = to_relay(weavr_protocol::Kind::Sessions, "msg_dir", body);
-    let sent = link.send(&envelope);
-    if sent {
-        crate::grants::forget_sessions(paths, &body.ended);
-    }
-    sent
-}
-
 /// A name fit to show to others: no control characters, at most 64, never empty.
 fn short_name(text: &str) -> String {
     let name: String = text.chars().filter(|c| !c.is_control()).take(64).collect();
@@ -740,6 +731,10 @@ impl DaemonHandler {
 
     /// Tells the relay about the shared sessions; unless `always`, only when that changed.
     fn tell_shares(&self, always: bool) {
+        // Before what it shares is read: should another account come meanwhile, nothing leaves.
+        let Some(account) = crate::account::load(&self.paths) else {
+            return;
+        };
         let running = self.running_views();
         let agents = self.agents_seen().unwrap_or_default();
         let body = directory(&self.paths, &running, &agents);
@@ -747,7 +742,9 @@ impl DaemonHandler {
             .told
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if (always || told.as_ref() != Some(&body)) && tell_relay(&self.paths, &self.link, &body) {
+        let news = to_relay(weavr_protocol::Kind::Sessions, "msg_dir", &body);
+        if (always || told.as_ref() != Some(&body)) && self.link.send(&account.account_id, &news) {
+            crate::grants::forget_sessions(&self.paths, &body.ended);
             *told = Some(body);
         }
     }
@@ -1044,12 +1041,7 @@ impl DaemonHandler {
                 self.shares_changed();
                 reply
             }
-            Request::ReloadAccount => {
-                self.account_changed();
-                Response::Link {
-                    state: self.link.state(),
-                }
-            }
+            Request::ReloadAccount => self.reload_account(),
             Request::PersonCheck => Response::Json {
                 value: serde_json::Value::Null,
             },

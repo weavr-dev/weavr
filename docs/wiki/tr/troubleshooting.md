@@ -26,7 +26,7 @@ Bir tarayıcı dosyaya zararlı yazılım derse izin verme. [Önce sor](https://
 
 ### Kurduktan sonra "weavr" bulunamıyor
 
-**Yeni** bir terminal aç: açık olan, yeni PATH'i henüz bilmez. Linux ve macOS'ta kurulumun sonunda yazana bak: `~/.local/bin` klasörünün nasıl ekleneceğini söyler.
+**Yeni** bir terminal aç: açık olan, yeni PATH'i henüz bilmez. Linux ve macOS'ta kurulumun sonunda yazana bak: `~/.local/bin` klasörünün nasıl ekleneceğini söyler. Mac'te satır başka bir dosyaya yazılmalıdır, bkz. [kurulum](install.md).
 
 ### `weavr-core` bulunamadı ya da "Weavr servisi kurulu değil"
 
@@ -35,6 +35,36 @@ Bir tarayıcı dosyaya zararlı yazılım derse izin verme. [Önce sor](https://
 ### Eski sürümde kalıyor
 
 Yeni sürüm, Weavr yeniden başladıktan sonra kullanılır. "Yerel servis bu uygulamadan eski" yazısı da aynı anlama gelir.
+
+Neden bu değilse Weavr'a sor, Weavr dışındaki bir terminalde:
+
+```sh
+weavr update
+```
+
+Aşağıdaki üçü bunun yanıtlarıdır. Üçünde de hiçbir şey kurulmamıştır ve terminallerin sürer. Güncellemeler kendiliğinden geliyorsa Weavr bir saat içinde yeniden bakar. Masaüstü uygulaması yalnızca yanlarında yazan sözcüğü gösterebilir.
+
+### "GitHub yeni sürüm için yanıt vermedi"
+
+Uygulamada: `update_github_unreachable`. Weavr yeni bir sürümü ancak weavr.dev ile GitHub aynı dosyayı gösterince kurar; GitHub'a ise sorulamadı.
+
+Çoğunlukla beklemek yeter. Ağın GitHub'ı sürekli engelliyorsa [elle kur](install.md).
+
+### "weavr.dev yeni bir sürüm sunuyor ama GitHub'da henüz yok"
+
+Uygulamada: `update_not_at_github`. İkisi henüz aynı yerde değil. Bir şey yapman gerekmez. Sonraki bakışı bekle.
+
+### "weavr.dev ile GitHub yeni bir sürüm için farklı dosyalar gösteriyor"
+
+Uygulamada: `update_sources_differ`. Terminal arayüzü en alt satırında **! Güncelleme kurulmadı** yazar, yazdığın `weavr` komutları da bunu kendi yanıtlarından önce söyler.
+
+Bunu ciddiye al. Bizim bir hatamız olabilir. Biri iki yerden birinde dosyayı değiştirmiş de olabilir.
+
+1. Bu açıklığa kavuşana kadar Weavr'ı elle kurma, kuran satırı da çalıştırma.
+2. Bilinen bir durum mu diye [GitHub'daki issue'lara](https://github.com/weavr-dev/weavr/issues) bak.
+3. Değilse orada bildir; saatini ve `weavr --version` çıktısını yaz.
+
+Sonraki bir bakış sorun bulmayınca ileti kendiliğinden gider.
 
 ## Ajanlar
 
