@@ -28,8 +28,9 @@ pub struct Said {
     /// Instead of whose computer it is that asks.
     pub silent: Option<StatusCode>,
     /// What else it was asked, and with which credential. But for whose computer it is that asks,
-    /// it answers that it cannot.
+    /// it answers that it cannot, or that it did if `does_all`.
     pub rest: Vec<(String, String)>,
+    pub does_all: bool,
 }
 
 fn bearer(headers: &HeaderMap) -> String {
@@ -123,7 +124,10 @@ pub async fn relay(said: &Arc<Mutex<Said>>) -> String {
         let what = format!("{method} {}", uri.path());
         let mut said = other.lock().unwrap();
         said.rest.push((bearer(&headers), what));
-        StatusCode::SERVICE_UNAVAILABLE
+        match said.does_all {
+            true => StatusCode::NO_CONTENT,
+            false => StatusCode::SERVICE_UNAVAILABLE,
+        }
     };
     let routes = Router::new()
         .route("/api/login/start", post(start))

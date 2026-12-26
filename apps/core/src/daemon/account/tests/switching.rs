@@ -922,6 +922,51 @@ async fn ac_12_shares_beside_the_record_of_another_account_are_not_in_force() {
     assert_eq!(pc.names().await, ["deniz", "mert"]);
 }
 
+/// Taken back while the file that lists it could not be moved into place yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_13_a_share_that_was_taken_back_does_not_return_with_its_file() {
+    let name = "ac_13_a_share_that_was_taken_back_does_not_return_with_its_file";
+    let Some(store) = store(name).await else {
+        return;
+    };
+    let (said, server) = elifs_relay().await;
+    let take_back: [fn(&DaemonHandler) -> Response; 3] = [
+        |h| h.revoke_grant(ALL[1].2, None),
+        |h| h.revoke_grant(ALL[1].2, Some("ask")),
+        |h| h.revoke_session_grants("ses_1"),
+    ];
+    for (which, take_back) in take_back.into_iter().enumerate() {
+        said.lock().unwrap().does_all = false;
+        let mut waits = None;
+        for n in 0..30 {
+            let pc = Computer::at(&store, Arc::clone(&said), &server);
+            let account = pc.id("deniz").await;
+            let end_live = false;
+            trouble::expect(Some(Trouble::At(n)));
+            let _ = pc.ask(Request::AccountUse { account, end_live }).await;
+            trouble::expect(None);
+            if kept::grants_wait(&pc.handler.paths) {
+                waits = Some(pc);
+                break;
+            }
+        }
+        let pc = waits.expect("a switch whose last step failed");
+        said.lock().unwrap().does_all = true;
+        let handler = Arc::clone(&pc.handler);
+        let taken = tokio::task::spawn_blocking(move || take_back(&handler));
+        let value = Value::Null;
+        assert_eq!(taken.await.unwrap(), Response::Json { value }, "{which}");
+        pc.handler.finish_switch();
+        assert_eq!(pc.has().login, "deniz");
+        assert!(pc.has().shares.is_empty(), "{which}");
+        let pc = pc.starts_again();
+        assert!(pc.has().shares.is_empty(), "{which}");
+        // What elif shares of the same terminal is not deniz's to take back.
+        logged_in(pc.switch("elif").await);
+        assert_eq!(pc.has().shares, [GRANT], "{which}");
+    }
+}
+
 /// AC-14 and AC-15: in the secure store and nowhere else, and there only while the account is.
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_15_a_credential_is_in_the_secure_store_alone_and_leaves_with_its_account() {
@@ -930,6 +975,24 @@ async fn ac_15_a_credential_is_in_the_secure_store_alone_and_leaves_with_its_acc
         return;
     };
     let pc = Computer::new(&store).await;
+    let log = pc.dir.path().join("daemon.log");
+    std::fs::write(&log, "").unwrap();
+    let file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    // As the service does.
+    let logger = tracing_subscriber::fmt().with_writer(Mutex::new(file));
+    logger.try_init().unwrap();
+    let mut hidden = [
+        "dev_1 of elif",
+        "dev_2 of deniz",
+        "dev_3 of mert",
+        "dev_4 of can",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for entry in std::fs::read_dir(&store).unwrap() {
+        hidden.push(std::fs::read_to_string(entry.unwrap().path()).unwrap());
+    }
+    assert_eq!(hidden.len(), 10);
     let entries = || Computer::entries(&store);
     let both = |devices: &[&str]| {
         let of = |device: &&str| [(*device).to_owned(), format!("{device}_remote")];
@@ -954,18 +1017,16 @@ async fn ac_15_a_credential_is_in_the_secure_store_alone_and_leaves_with_its_acc
         pc.left(),
         ["dev_3 of mert", "dev_4 of can", "dev_1 of elif"]
     );
+    said.push(pc.switch("deniz").await);
+    pc.said.lock().unwrap().knows.clear();
+    pc.handler.link.reload();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!std::fs::read_to_string(&log).unwrap().is_empty());
     let files = pc.state();
     let texts = files.iter().map(|(_, text)| String::from_utf8_lossy(text));
     let shown = said.iter().map(|reply| format!("{reply:?}").into());
     for text in texts.chain(shown) {
-        for login in ["elif", "deniz", "mert", "can"] {
-            assert!(
-                !text.contains(&format!(" of {login}\"")) || text.contains("Chrome"),
-                "{text}"
-            );
-            assert!(!text.contains(&format!("dev_1 of {login}")), "{text}");
-            assert!(!text.contains(&format!("dev_2 of {login}")), "{text}");
-        }
+        assert!(hidden.iter().all(|value| !text.contains(value)), "{text}");
     }
 }
 

@@ -123,8 +123,11 @@ pub fn forget_sessions(paths: &StatePaths, owner: &Account, ended: &[String]) {
     if ended.is_empty() {
         return;
     }
-    let over = |g: &Held| matches!(g.scope(), Some(Scope::Session(id)) if ended.contains(&id));
-    change_copy(paths, owner, |copy| copy.retain(|g| !over(g)));
+    let over = |e: &HeldBy| {
+        let session = matches!(e.held.scope(), Some(Scope::Session(id)) if ended.contains(&id));
+        session && e.counts_for(Some(owner))
+    };
+    take_away(paths, |copy| copy.retain(|e| !over(e)));
 }
 
 /// Drops the active account's copy: this computer left it, and its grants ended there.
@@ -208,6 +211,21 @@ fn entries(file: &Path) -> Vec<HeldBy> {
     let all: Option<Vec<Value>> = read.and_then(|text| serde_json::from_slice(&text).ok());
     let all = all.unwrap_or_default().into_iter();
     all.filter_map(|e| serde_json::from_value(e).ok()).collect()
+}
+
+/// Takes something out of the copies, wherever they lie: also out of one that could not be moved
+/// into place yet, or what was taken back would return with it (WR-TEST-12).
+fn take_away(paths: &StatePaths, change: impl Fn(&mut Vec<HeldBy>)) {
+    let _one = one_at_a_time();
+    for place in kept::places(paths) {
+        let file = place.join(kept::GRANTS);
+        let before = entries(&file);
+        let mut copy = before.clone();
+        change(&mut copy);
+        if copy != before {
+            write_entries(&file, &copy);
+        }
+    }
 }
 
 fn write_entries(file: &Path, entries: &[HeldBy]) {
@@ -446,16 +464,7 @@ pub(crate) fn keep_made(
 /// Drops the copy of this grant, whichever account made it: whatever the relay says, it allows
 /// nothing here.
 pub fn forget(paths: &StatePaths, grant_id: &str) {
-    let _one = one_at_a_time();
-    for place in kept::places(paths) {
-        let file = place.join(kept::GRANTS);
-        let mut copy = entries(&file);
-        let before = copy.len();
-        copy.retain(|entry| entry.held.id != grant_id);
-        if copy.len() < before {
-            write_entries(&file, &copy);
-        }
-    }
+    take_away(paths, |copy| copy.retain(|e| e.held.id != grant_id));
 }
 
 pub fn revoke(
@@ -471,7 +480,7 @@ pub fn revoke(
     if !well_formed {
         return Response::NotFound;
     }
-    let (owner, remote, credential) = match relay_of(holder(paths, grant_id)) {
+    let (_, remote, credential) = match relay_of(holder(paths, grant_id)) {
         Ok(r) => r,
         Err(reply) => return reply,
     };
@@ -480,11 +489,12 @@ pub fn revoke(
     match runtime.block_on(remote.api(Method::DELETE, &path, &credential, body)) {
         Ok(_) => {
             let taken = capability.and_then(Capability::parse);
-            change_copy(paths, &owner, |copy| {
-                for g in copy.iter_mut().filter(|g| g.id == grant_id) {
-                    g.capabilities.retain(|c| taken.is_some_and(|t| *c != t));
+            take_away(paths, |copy| {
+                for e in copy.iter_mut().filter(|e| e.held.id == grant_id) {
+                    let capabilities = &mut e.held.capabilities;
+                    capabilities.retain(|c| taken.is_some_and(|t| *c != t));
                 }
-                copy.retain(|g| !g.capabilities.is_empty());
+                copy.retain(|e| !e.held.capabilities.is_empty());
             });
             Response::Json { value: Value::Null }
         }
