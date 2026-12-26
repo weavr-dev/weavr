@@ -37,6 +37,16 @@ weavr remote on
 weavr remote pair
 ```
 
+### Telefonla
+
+Komut ve terminal arayüzü, kodu bir resim (QR kod) olarak da gösterir.
+
+1. Telefonunun kamerasını resme tut ve bulduğu adresi aç.
+2. İstenirse **aynı hesapla** giriş yap. Kod seni bekler, ama beş dakikası işlemeye devam eder.
+3. Kod dolu gelir. Tarayıcının neler yapabileceğini oku, sonra **Eşleştir**'e bas.
+
+Adresi açmak tek başına hiçbir şeyi eşleştirmez. Resmi görmüyorsan terminali büyüt: terminal arayüzünde en az 90 sütun ve 28 satır ister. Kodu elle de yazabilirsin.
+
 Bir tarayıcıyı bir kez eşleştirirsin. Sonrasında app.weavr.dev adresinde giriş yapmak yeter. 90 gün kullanmadığın tarayıcı unutulur.
 
 ## Orada ne yapabilirsin

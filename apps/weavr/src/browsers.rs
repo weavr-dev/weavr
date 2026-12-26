@@ -1,7 +1,7 @@
 //! `weavr remote …` (`remote-1` §4.1), and how every surface names browsers and what they do.
 //! The rules live in the local service; this surface says them.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::time::Duration;
 
 use crate::account;
@@ -9,7 +9,9 @@ use crate::commands::{
     EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
     call, confirmed, failure, interactive, logged_in, print_json, printable, unexpected,
 };
-use crate::ipc::{Connection, PairState, RemoteCut, RemoteShared, RemoteStatus, Request, Response};
+use crate::ipc::{
+    Connection, PairPicture, PairState, RemoteCut, RemoteShared, RemoteStatus, Request, Response,
+};
 use crate::messages::Messages;
 use crate::output::{iso8601_utc, now_ms};
 use crate::paths::StatePaths;
@@ -445,6 +447,11 @@ pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages
         m.fmt("remote.pair_where", &args),
         code.0
     );
+    if let Some(picture) = PairPicture::new(&account, &code)
+        && let Some(lines) = for_this_terminal(&picture)
+    {
+        println!("{}\n\n{}\n", m.get("remote.pair_camera"), lines.join("\n"));
+    }
     println!("{}", m.fmt("remote.pair_waits", &[("minutes", &minutes)]));
     let _ = std::io::stdout().flush();
     loop {
@@ -467,6 +474,36 @@ pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages
         };
         return Err(failure(exit, m.get(key)));
     }
+}
+
+/// The picture as this terminal can show it; `None` where it does not fit whole or where nobody
+/// looks at it (`remote-4` C-4). The code stands above it in any case.
+fn for_this_terminal(picture: &PairPicture) -> Option<Vec<String>> {
+    if !std::io::stdout().is_terminal() || !draws_colours() {
+        return None;
+    }
+    let size = crossterm::terminal::size().ok()?;
+    picture_lines(picture, size)
+}
+
+#[cfg(windows)]
+fn draws_colours() -> bool {
+    crossterm::ansi_support::supports_ansi()
+}
+
+#[cfg(not(windows))]
+fn draws_colours() -> bool {
+    std::env::var("TERM").is_ok_and(|term| term != "dumb")
+}
+
+/// Black on white from the part of the palette that no theme changes: a camera reads nothing else.
+fn picture_lines(picture: &PairPicture, (cols, rows): (u16, u16)) -> Option<Vec<String>> {
+    let lines = picture.lines();
+    // Below it stand an empty line, the one that says it waits (two, when it is long) and the
+    // cursor.
+    let fits = picture.width() < usize::from(cols) && lines.len() + 4 <= usize::from(rows);
+    let drawn = |line: String| format!("\x1b[38;5;16;48;5;231m{line}\x1b[0m");
+    fits.then(|| lines.into_iter().map(drawn).collect())
 }
 
 /// `weavr remote forget`: `wanted` is an id or a name, whatever its case.
@@ -526,6 +563,29 @@ fn say_cut(text: String, saved: bool) -> Outcome {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn ac_7_the_picture_is_shown_whole_or_not_at_all() {
+        let account = account::Account {
+            server: "https://app.weavr.dev".into(),
+            account_id: "acc_1".into(),
+            login: "elif".into(),
+            device_id: "dev_1112131415161718191a1b1c".into(),
+            device_name: "desk".into(),
+            team: None,
+        };
+        let code = crate::ipc::PairCode("7K3M-Q2XV-9TBD-H4NE".into());
+        let picture = PairPicture::new(&account, &code).unwrap();
+        let (wide, high) = (picture.width() as u16, picture.lines().len() as u16);
+        let shown = picture_lines(&picture, (wide + 1, high + 4)).unwrap();
+        assert_eq!(shown.len(), picture.lines().len());
+        // Its own colours on every line, and the terminal's again after it.
+        for line in &shown {
+            assert!(line.starts_with("\x1b[38;5;16;48;5;231m") && line.ends_with("\x1b[0m"));
+        }
+        assert_eq!(picture_lines(&picture, (wide, high + 4)), None);
+        assert_eq!(picture_lines(&picture, (wide + 1, high + 3)), None);
+    }
 
     #[test]
     fn time_is_said_in_words_of_the_language() {

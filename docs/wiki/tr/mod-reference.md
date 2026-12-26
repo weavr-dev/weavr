@@ -26,6 +26,7 @@ Mod, `mod.json` ve en az bir betik bulunan bir klasördür. Klasörün adı `id`
 | `commands` | | `{"id", "title"}` listesi. İnsanlar onları `F1` ile bulur |
 | `permissions` | | Aşağıda |
 | `settings` | | `{"id", "title", "kind", "default"}` listesi |
+| `needs` | | Modun çalıştığı en düşük uygulama sürümü, örneğin `"1.0.17"`. Daha eski bir uygulama bunu söyler ve modu başlatmaz |
 
 `name`, `about` ve her `title` tek bir metin ya da dil başına bir metindir: `{"en": "To do", "tr": "Yapılacaklar"}`. Bu tabloda olmayan bir alan hatadır.
 
@@ -57,6 +58,7 @@ Bir ayarın ya da komutun `id` değeri modda yalnızca bir kez kullanılabilir.
 | `"folders": true` | Çalışma alanlarının bilgisayarda nerede olduğu |
 | `"notify": true` | Bildirimler, her zaman modun adıyla |
 | `"send": true` | Ajana bir satır |
+| `"act": true` | Yeni bir terminalde, görev vererek ajan başlatmak |
 | `"net": ["api.example.com"]` | Bu sunuculara HTTPS ile istek. Yalın adlar, `https://` olmadan |
 | `"run": ["git"]` | Bu programları başlatmak. Yalın adlar, yol olmadan |
 
@@ -78,6 +80,8 @@ Betik, kendi klasöründeki öteki `.js` dosyalarını `import` ile alabilir: `i
 | `weavr.language` | `"en"` ya da `"tr"` |
 | `weavr.theme` | `text`, `muted`, `accent`, `base`, `screen` ve `raised` renkleri, bir de `dark` |
 | `weavr.on(what, do)` | Bir şey değişince `do` işlevini çağırır. `what` şunlardan biridir: `terminals`, `settings`, `command`; komutta `do` onun `id` değerini alır. Bunu bitiren bir işlev döndürür |
+| `weavr.agents()` | Burada başlatılabilen ajanlar, `{id, name}`; `act` ister. Mod başladıktan sonra kısa bir an boştur |
+| `weavr.may` | `{start, lines}`: izin yoksa `"no"`, kişi her birini önce görüyorsa `"asks"`, görmüyorsa `"unseen"` |
 
 Bir terminalin alanları:
 
@@ -117,6 +121,7 @@ Her biri bir promise döndürür. Modun buna izni yoksa nedenini söyleyerek hat
 | `weavr.hide()` | | Gizler |
 | `weavr.notify(title, body)` | `notify` | Başlık en çok 120, metin en çok 240 karakter. İki bildirim arasında en az 3 saniye |
 | `weavr.send(terminal, line)` | `send` | Ajana tek satır. Sahibi onu önce görür |
+| `weavr.start({agent, workspace, name, task})` | `act` | Yeni terminalde ajan başlatır ve `{id, name}` verir. Kişi görevi önce görür |
 | `weavr.fetch(address, {method, headers, body})` | `net` | `{status, ok, headers, text, json()}` verir. Başka bir adrese yönlenmez |
 | `weavr.exec(program, [arguments], {input, folder})` | `run` | `{code, out, err}` verir. `folder` çalışma alanlarından biri olmalıdır; yazmazsan modun klasörüdür |
 
@@ -127,6 +132,29 @@ Her biri bir promise döndürür. Modun buna izni yoksa nedenini söyleyerek hat
 `weavr.fetch` şunları bilir: `GET`, `POST`, `PUT`, `PATCH` ve `DELETE`.
 
 `weavr.send` ile gelen satır, ajan boşken ve orada kimse yazmıyorken yazılır. On dakika içinde bu olmazsa vazgeçilir. İnsanlar bir moda **Ajanlara sormadan yazsın** iznini verebilir. O zaman da terminali bir ekip arkadaşı görebiliyorsa satır önce gösterilir. Bütün modlardan birlikte saatte en çok 20 satır gösterilmeden gider; sonraki, nedenini söyleyerek hata verir. Aynı anda en çok 8 satır bekler.
+
+### Ajan başlatmak
+
+`weavr.start` için `"act": true` ve uygulamanın 1.0.17 ya da daha yeni sürümü gerekir: bu sayıyı `needs` alanına yaz.
+
+| Verdiğin | Nedir |
+| --- | --- |
+| `agent` | `weavr.agents()` listesinden bir `id` |
+| `workspace` | Weavr'ın listelediği bir çalışma alanı: klasörü ya da tek bir alanda varsa adı |
+| `task` | 1 ile 4000 karakter arası. Tek satıra dönüşür |
+| `name` | Terminalin adı; yazılmayabilir. Kullanılan bir ad sonuna sayı alır |
+
+Model ya da seçenek belirleyemezsin, ajanın yanıtını da duymazsın. Ajan izinleri her zamanki gibi sahibine sorar. Yeni terminal öndekinin arkasında açılır.
+
+İnsanlar modun ayarlarındaki **Sormadan ajan başlatsın** ile her görevi önce görmekten vazgeçebilir. Modun bunu kendisi açamaz. O zaman da:
+
+- Biriyle paylaşılan bir çalışma alanı için verilen görev önce gösterilir.
+- Bütün modlardan birlikte saatte en çok 6 ajan gösterilmeden başlar.
+- Modların başlattığı en çok 3 ajan aynı anda açık olur. Biten ajan, terminali kapatılana kadar sayılır.
+
+Fazlasında çağrı, nedenini söyleyerek hata verir.
+
+**Göreve asla yabancıların sözlerini koyma.** Bir sorunun başlığını, bir yorumu ya da bir dalın adını herkes yazabilir ve ajan bunu emir sanabilir. Modunu kullanan kişinin sözlerini ve sayı gibi denetlediğin değerleri kullan.
 
 ## Panelin parçaları
 

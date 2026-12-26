@@ -26,6 +26,7 @@ A mod is a folder with `mod.json` and at least one script. The folder has the na
 | `commands` | | A list of `{"id", "title"}`. People find them with `F1` |
 | `permissions` | | See below |
 | `settings` | | A list of `{"id", "title", "kind", "default"}` |
+| `needs` | | The lowest version of the app that the mod works with, such as `"1.0.17"`. An earlier app says so and does not start the mod |
 
 `name`, `about` and every `title` are a text, or one for each language: `{"en": "To do", "tr": "Yapılacaklar"}`. A field that is not in this table is an error.
 
@@ -57,6 +58,7 @@ The `id` of a setting and of a command may be used only once in a mod.
 | `"folders": true` | Where the workspaces are on the computer |
 | `"notify": true` | Notices, always under the name of the mod |
 | `"send": true` | A line for an agent |
+| `"act": true` | Starting an agent in a new terminal, with a task |
 | `"net": ["api.example.com"]` | Requests to these servers, over HTTPS. Plain names, without `https://` |
 | `"run": ["git"]` | Starting these programs. Plain names, without a path |
 
@@ -78,6 +80,8 @@ A script can `import` other `.js` files of its own folder: `import { words } fro
 | `weavr.language` | `"en"` or `"tr"` |
 | `weavr.theme` | The colours `text`, `muted`, `accent`, `base`, `screen` and `raised`, and `dark` |
 | `weavr.on(what, do)` | Calls `do` when something changed. `what` is `terminals`, `settings` or `command`; for a command `do` gets its `id`. It returns a function that ends it |
+| `weavr.agents()` | The agents that can be started here, `{id, name}`; needs `act`. Empty for a moment after the start of your mod |
+| `weavr.may` | `{start, lines}`: `"no"` without the permission, `"asks"` if the person sees each one first, or `"unseen"` |
 
 A terminal has these fields:
 
@@ -117,6 +121,7 @@ Each of these returns a promise. It fails with a reason if the mod may not do it
 | `weavr.hide()` | | Hides it |
 | `weavr.notify(title, body)` | `notify` | Title up to 120 characters, text up to 240. At least 3 seconds between two notices |
 | `weavr.send(terminal, line)` | `send` | One line for an agent. Its owner sees it first |
+| `weavr.start({agent, workspace, name, task})` | `act` | Starts an agent in a new terminal and gives `{id, name}`. The person sees the task first |
 | `weavr.fetch(address, {method, headers, body})` | `net` | Gives `{status, ok, headers, text, json()}`. Follows to no other address |
 | `weavr.exec(program, [arguments], {input, folder})` | `run` | Gives `{code, out, err}`. `folder` has to be one of the workspaces; else it is the folder of the mod |
 
@@ -127,6 +132,29 @@ Each of these returns a promise. It fails with a reason if the mod may not do it
 `weavr.fetch` knows `GET`, `POST`, `PUT`, `PATCH` and `DELETE`.
 
 A line from `weavr.send` is typed when the agent is free and nobody types there. If that does not happen within ten minutes, it is given up. People can allow a mod to send **Lines for agents without asking**. Even then a line is shown first where a teammate can see the terminal, and at most 20 an hour go unseen, from all mods together: the next one fails with a reason. At most 8 lines wait at the same time.
+
+### Starting an agent
+
+`weavr.start` needs `"act": true` and app 1.0.17 or newer: write that number into `needs`.
+
+| What you give | What it is |
+| --- | --- |
+| `agent` | An `id` from `weavr.agents()` |
+| `workspace` | A workspace that Weavr lists: its folder, or its name if only one has it |
+| `task` | 1 to 4000 characters. They become one line |
+| `name` | For the terminal; can be left out. One that is taken gets a number |
+
+You cannot choose a model or an option, and you do not hear what the agent answers. The agent asks its owner for permissions as always. The new terminal opens behind the one in front.
+
+People can let a mod start agents without seeing each task first, with **Starts agents without asking** in its settings. Your mod cannot turn that on. Even then:
+
+- A task for a workspace that is shared with somebody is shown first.
+- At most 6 agents an hour start unseen, from all mods together.
+- At most 3 agents that mods started are open at the same time. A finished one counts until its terminal is closed.
+
+Beyond that the call fails with a reason.
+
+**Never put words of strangers into a task.** The title of an issue, a comment or the name of a branch can be written by anybody, and an agent may take it for an order. Use the words of the person who uses your mod, and values that you check, such as a number.
 
 ## Parts of a panel
 

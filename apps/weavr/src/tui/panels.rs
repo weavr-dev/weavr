@@ -328,7 +328,16 @@ impl App {
                 self.browsers_lines(),
                 self.browsers_items(),
             ),
-            Page::PairBrowser => ("tui.browsers.pair", self.pair_lines(), self.pair_items()),
+            Page::PairBrowser => {
+                return Panel {
+                    page: Some(page),
+                    title: self.texts.get("tui.browsers.pair"),
+                    lines: self.pair_lines(),
+                    items: self.pair_items(),
+                    picture: self.pair_picture(),
+                    ..Panel::default()
+                };
+            }
             Page::LiveCode => {
                 return Panel {
                     page: Some(page),
