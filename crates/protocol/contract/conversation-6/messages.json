@@ -1,0 +1,28 @@
+{
+ "from_browser": [
+  {"type": "open", "id": 7, "request_id": "req_5152535455565758595a5b5c"},
+  {"type": "decide", "id": 8, "request_id": "req_5152535455565758595a5b5c", "rev": 1, "decision": "accept"},
+  {"type": "decide", "id": 9, "request_id": "req_6162636465666768696a6b6c", "rev": 2, "decision": "decline"},
+  {"type": "decide", "id": 10, "request_id": "req_5152535455565758595a5b5c", "rev": 4, "decision": "send"},
+  {"type": "decide", "id": 11, "request_id": "req_6162636465666768696a6b6c", "rev": 2, "decision": "send", "text": "Port 5173.\nIt is in vite.config.ts."},
+  {"type": "decide", "id": 12, "request_id": "req_5152535455565758595a5b5c", "rev": 4, "decision": "discard"}
+ ],
+ "to_browser": [
+  {"type": "welcome", "id": 1, "device_name": "Work computer", "version": "0.1.0", "features": ["questions.1"]},
+  {"type": "questions", "allowed": false, "items": []},
+  {"type": "questions", "allowed": true, "items": [
+   {"request_id": "req_4142434445464748494a4b4c", "rev": 5, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "frontend", "from": "elif", "from_device": "Laptop", "agent": "example-agent", "way": null, "approve_answer": false, "status": "answered", "created_at": "2027-01-01T09:20:00Z", "expires_at": "2027-01-01T10:00:00Z", "decided_by": {"at": "2027-01-01T09:29:30Z", "browser": null}},
+   {"request_id": "req_5152535455565758595a5b5c", "rev": 4, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "frontend", "from": "elif", "from_device": "Laptop", "agent": "example-agent", "way": null, "approve_answer": true, "status": "draft", "created_at": "2027-01-01T09:25:00Z", "expires_at": "2027-01-01T10:00:00Z", "decided_by": {"at": "2027-01-01T09:28:00Z", "browser": "Chrome · Android"}},
+   {"request_id": "req_6162636465666768696a6b6c", "rev": 2, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "frontend", "from": "elif", "from_device": "Laptop", "agent": "example-agent", "way": "live", "approve_answer": true, "status": "delivered", "created_at": "2027-01-01T09:28:00Z", "expires_at": "2027-01-01T10:00:00Z"},
+   {"request_id": "req_7172737475767778797a7b7c", "rev": 1, "session_id": "ses_4e5f60714e5f60714e5f60714e5f6071", "name": "shell", "from": "deniz", "from_device": "Desktop", "agent": null, "way": "none", "approve_answer": true, "status": "delivered", "created_at": "2027-01-01T09:29:00Z", "expires_at": "2027-01-01T09:45:00Z"},
+   {"request_id": "req_8182838485868788898a8b8c", "rev": 1, "session_id": "ses_5e6f70815e6f70815e6f70815e6f7081", "name": "review-1", "from": "deniz", "from_device": "Desktop", "agent": "other-agent", "way": "yourself", "approve_answer": true, "status": "delivered", "created_at": "2027-01-01T09:30:00Z", "expires_at": "2027-01-01T09:45:00Z"}
+  ]},
+  {"type": "question", "id": 7, "request_id": "req_6162636465666768696a6b6c", "rev": 2, "text": "Which port does the shop use?", "draft": null, "from_screen": false},
+  {"type": "question", "id": 7, "request_id": "req_5152535455565758595a5b5c", "rev": 4, "text": "Which port does the shop use?\nI need it for the tests.", "draft": "It runs on port 5173.", "from_screen": true},
+  {"type": "ok", "id": 8},
+  {"type": "error", "code": "refused", "reason": "not_allowed", "id": 9},
+  {"type": "error", "code": "refused", "reason": "changed", "id": 10},
+  {"type": "error", "code": "limit_exceeded", "id": 7}
+ ],
+ "envelope_bodies": []
+}

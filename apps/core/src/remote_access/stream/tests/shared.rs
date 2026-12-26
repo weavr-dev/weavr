@@ -297,6 +297,14 @@ async fn ac_1_each_row_of_what_the_computer_accepts() {
         ),
         (json!({"type": "look", "id": 9, "work_id": "task/1"}), never),
         (json!({"type": "icon", "id": 9, "key": ICON}), never),
+        (
+            json!({"type": "open", "id": 9, "request_id": "req_1"}),
+            never,
+        ),
+        (
+            json!({"type": "decide", "id": 9, "request_id": "req_1", "rev": 1, "decision": "accept"}),
+            never,
+        ),
     ];
     for (choice, capabilities) in [VIEW, BOTH].into_iter().enumerate() {
         let shared = shared(capabilities);

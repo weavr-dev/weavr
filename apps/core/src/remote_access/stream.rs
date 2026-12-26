@@ -480,7 +480,9 @@ fn needs(message: &FromBrowser) -> Option<Operation> {
         | FromBrowser::Rename { .. }
         | FromBrowser::Terminate { .. }
         | FromBrowser::Look { .. }
-        | FromBrowser::Icon { .. } => Some(Operation::Other),
+        | FromBrowser::Icon { .. }
+        | FromBrowser::Open { .. }
+        | FromBrowser::Decide { .. } => Some(Operation::Other),
     }
 }
 
@@ -501,6 +503,7 @@ impl<F: Frames> Talk<'_, F> {
                 id,
                 device_name: self.ticket.account().device_name.clone(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
+                features: Vec::new(),
             })
             .await?;
         let local = Arc::clone(self.local);
@@ -594,7 +597,13 @@ impl<F: Frames> Talk<'_, F> {
         if let Some(view) = view {
             self.views.remove(&view);
         }
-        self.wire.tell(&ToBrowser::Error { code, id, view }).await
+        let error = ToBrowser::Error {
+            code,
+            reason: None,
+            id,
+            view,
+        };
+        self.wire.tell(&error).await
     }
 
     async fn take(&mut self, frame: &[u8]) -> Result<(), End> {
@@ -736,6 +745,11 @@ impl<F: Frames> Talk<'_, F> {
                     Ok(ToBrowser::Picture { id, data })
                 };
                 self.read(Reading::Icon, id, true, read).await
+            }
+            // Answered like a word it does not know: no browser decides on questions yet
+            // (`conversation-6`).
+            FromBrowser::Open { id, .. } | FromBrowser::Decide { id, .. } => {
+                self.refuse(RemoteError::Unsupported, Some(id), None).await
             }
         }
     }
