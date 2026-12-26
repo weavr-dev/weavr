@@ -49,7 +49,7 @@ Most tests that drive a real terminal are written for Windows and run only there
 
 ## What a merge releases
 
-A merge into `main` that changes the program or its installers is a release; there is nothing to prepare. The workflow [`publish`](.github/workflows/publish.yml) builds it, tests it and puts it out twice: as a release of its own that stays, `v1.0.N`, with notes, `SHA256SUMS` and `manifest.json`, and then on the rolling pre-release `edge`, from which weavr.dev takes new versions. The build for Apple silicon is [added later](.github/workflows/apple-silicon.yml), in the same order.
+A merge into `main` that changes the program or its installers is a release; there is nothing to prepare. The workflow [`publish`](.github/workflows/publish.yml) builds it, tests it and puts it out twice: as a release of its own that stays, `v1.0.N`, with notes, `SHA256SUMS` and `manifest.json`, and then on the rolling pre-release `edge`, from which weavr.dev takes new versions. The build for Apple silicon is [added later](.github/workflows/apple-silicon.yml), in the same order. Each build is [attested](https://docs.github.com/en/actions/concepts/security/artifact-attestations) by the run that made it before it goes out; if that fails, it does not (ADR-0021).
 
 - **The number** counts up by itself. For a new feature or a break, raise `version` in `Cargo.toml` in the same pull request: the merge then gets that number.
 - **The list of changes** is made of the titles of the pull requests since the numbered release before, so a title is also a line that people read.

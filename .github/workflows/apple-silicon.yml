@@ -127,6 +127,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      "id-token": write
+      "attestations": write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +139,13 @@ jobs:
         with:
           name: build-macos-aarch64
           path: out
+
+      # Here, because this run built these bytes. If it fails, the build goes nowhere. It names the
+      # commit of main this run began on, which can be a later one than that of the build.
+      - name: Attest where the build comes from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/files/*
 
       - name: Add it to the release with its number
         env:

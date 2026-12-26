@@ -169,7 +169,13 @@ The installers do this by themselves. For a file from this page, `SHA256SUMS` ho
 - macOS: `shasum -a 256 --check --ignore-missing SHA256SUMS`
 - Windows: compare its line with what `Get-FileHash <file>` prints
 
-The programs for Windows are not signed, so Windows may ask before it starts one.
+With the [GitHub CLI](https://cli.github.com) you can also check who built it:
+
+```sh
+gh attestation verify <file> --repo {os.environ['GH_REPO']}
+```
+
+This proves where the file was built, by the workflow of this repository, and is not a Windows signature. The programs for Windows are not signed, so Windows may ask before it starts one.
 
 {changes}
 """

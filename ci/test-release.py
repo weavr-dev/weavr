@@ -391,7 +391,8 @@ class Notes(Case):
     def test_they_say_what_it_is_and_how_to_install_and_check_it(self):
         notes = self.notes("1.0.37")
         for part in ("aaaaaaa", "irm https://weavr.dev/install.ps1 | iex", "https://weavr.dev/install.sh | WEAVR_VERSION=1.0.37 sh",
-                     "sha256sum --check --ignore-missing SHA256SUMS", "Get-FileHash", "not signed", "Apple silicon"):
+                     "sha256sum --check --ignore-missing SHA256SUMS", "Get-FileHash", "not signed", "Apple silicon",
+                     f"gh attestation verify <file> --repo {SHOP}", "not a Windows signature"):
             self.assertIn(part, notes)
         self.assertNotIn("\n ", notes, "an indented line is shown as code")
 
