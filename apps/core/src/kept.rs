@@ -247,6 +247,10 @@ fn settle_grants(paths: &StatePaths, active: Option<&Account>) -> io::Result<()>
     let its = |entry: &Value| entry["owner"].is_null() || entry["owner"] == active;
     let (mut own, foreign): (Vec<_>, Vec<_>) = all.into_iter().partition(its);
     settle_foreign(paths, foreign)?;
+    if own.is_empty() {
+        // An empty copy in place would count more than what waits for the active account.
+        return files::remove(&file);
+    }
     for entry in &mut own {
         entry["owner"] = active.clone();
     }

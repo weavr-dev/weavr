@@ -901,6 +901,25 @@ async fn ac_12_an_earlier_version_in_between_finds_the_active_account() {
     assert!(names[1] == "mert", "{names:?}");
 }
 
+/// Put there by hand: elif's files beside the record of deniz, and nobody wrote down elif.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_12_shares_beside_the_record_of_another_account_are_not_in_force() {
+    let name = "ac_12_shares_beside_the_record_of_another_account_are_not_in_force";
+    let Some(store) = store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    let paths = pc.handler.paths.clone();
+    let deniz = account_of("deniz", "dev_2", &pc.server());
+    credentials::save(&paths, &deniz).unwrap();
+    assert!(grants::local_copy(&paths).is_empty());
+    assert_eq!(grants::whole_copy(&paths), None);
+    let pc = pc.starts_again();
+    assert_eq!(pc.has(), all_of("deniz"));
+    assert!(!pc.remote_is_on());
+    assert_eq!(pc.names().await, ["deniz", "mert"]);
+}
+
 /// AC-14 and AC-15: in the secure store and nowhere else, and there only while the account is.
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_15_a_credential_is_in_the_secure_store_alone_and_leaves_with_its_account() {
