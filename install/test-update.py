@@ -6,6 +6,8 @@
 A release is installed by the one before it, and its service opens what that one left. If either
 fails, people cannot be helped by yet another release. So: the live release gets some state, looks
 at a list on this computer, installs the new build, and that one has to start on the same state.
+GitHub's half, which has to name the same SHA-256 (update-3), lies on this computer beside the list; a
+release from before that does not ask for it.
 <commit> is the one the release is listed under; its programs may come from others.
 """
 
@@ -59,10 +61,15 @@ def main(live, new, commit):
     said = subprocess.run([str(fresh / f"weavr-core{EXE}"), "--version"], stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=60, check=True).stdout
     core = said.split()[1]
+    version = core.split("+")[0]
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    offer = {"version": "0", "commit": commit, "date": now,
+    offer = {"version": version, "commit": commit, "date": now,
              "targets": {target(): {"url": f"{base}/{build.name}", "sha256": sha, "programs": inside}}}
     (web / "latest.json").write_text(json.dumps(offer))
+    github = web / "github/weavr-dev/weavr/releases/download" / f"v{version}"
+    github.mkdir(parents=True)
+    file = f"weavr-{version}-{target()}{'.zip' if WINDOWS else '.tar.gz'}"
+    (github / "SHA256SUMS").write_text(f"{sha}  {file}\n")
 
     env = dict(os.environ, WEAVR_HOME=str(home), WEAVR_LANG="en", WEAVR_RELEASES_URL=base,
                WEAVR_CREDENTIAL_FILE=str(home / "credential.test"))
