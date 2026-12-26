@@ -63,8 +63,27 @@ release latest "" ""
 release 9.9.9 "0000000000000000000000000000000000000000000000000000000000000000" ""
 release 9.9.8 "" "http://example.com/weavr.tar.gz"
 release 0.0.1 "" "" single
+# The files are elsewhere, as at GitHub: once behind a forwarding, and once nobody answers there.
+release 9.9.7 "" "$base/releases/elsewhere/weavr-9.9.7-$target.tar.gz"
+release 9.9.6 "" "$base/releases/nowhere/weavr-9.9.6-$target.tar.gz"
+release 9.9.5 "0000000000000000000000000000000000000000000000000000000000000000" "$base/releases/nowhere/weavr-9.9.5-$target.tar.gz"
 
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" >/dev/null 2>&1 &
+cat > "$root/server.py" <<'EOF'
+import functools, http.server, sys
+
+
+class Files(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if not self.path.startswith("/releases/elsewhere/"):
+            return super().do_GET()
+        self.send_response(302)
+        self.send_header("Location", self.path.replace("/elsewhere/", "/files/"))
+        self.end_headers()
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), functools.partial(Files, directory=sys.argv[2])).serve_forever()
+EOF
+python3 "$root/server.py" "$port" "$serve" >"$root/asked" 2>&1 &
 server=$!
 daemon=""
 cleanup() {
@@ -142,6 +161,18 @@ check "checksum mismatch installs nothing" $? "$out"
 out="$(install WEAVR_VERSION=9.9.8)"
 echo "$out" | grep -q "HTTPS"
 check "a manifest pointing to plain HTTP is refused" $? "$out"
+
+out="$(install WEAVR_VERSION=9.9.7)"
+echo "$out" | grep -q "installed weavr " && grep -q "GET /releases/elsewhere/.* 302" "$root/asked" && ! echo "$out" | grep -q "copy"
+check "a download that is forwarded is followed" $? "$out"
+
+out="$(install WEAVR_VERSION=9.9.6)"
+echo "$out" | grep -q "installed weavr " && echo "$out" | grep -q "taking the copy at $base/releases/files/weavr-9.9.6-"
+check "if nobody answers there, the copy beside the list is taken" $? "$out"
+
+out="$(install WEAVR_VERSION=9.9.5)"
+echo "$out" | grep -q "checksum" && ! echo "$out" | grep -q "installed weavr "
+check "and it is compared like any other" $? "$out"
 
 # weavr cannot be copied into the folder: weavr-core is not replaced either.
 printf 'an earlier copy' > "$bin/weavr-core"

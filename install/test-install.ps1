@@ -73,8 +73,27 @@ Write-Release "latest" $null $null
 Write-Release "9.9.9" ("0" * 64) $null
 Write-Release "9.9.8" $null "http://example.com/weavr.zip"
 Write-Release "0.0.1" $null $null -WithoutCore
+# The files are elsewhere, as at GitHub: once behind a forwarding, and once nobody answers there.
+Write-Release "9.9.7" $null "$base/releases/elsewhere/weavr-9.9.7-windows-x86_64.zip"
+Write-Release "9.9.6" $null "$base/releases/nowhere/weavr-9.9.6-windows-x86_64.zip"
+Write-Release "9.9.5" ("0" * 64) "$base/releases/nowhere/weavr-9.9.5-windows-x86_64.zip"
+[IO.File]::WriteAllText("$root\server.py", @'
+import functools, http.server, sys
 
-$server = Start-Process -FilePath python -ArgumentList @("-m", "http.server", $port, "--bind", "127.0.0.1", "--directory", $serve) -PassThru -WindowStyle Hidden
+
+class Files(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if not self.path.startswith("/releases/elsewhere/"):
+            return super().do_GET()
+        self.send_response(302)
+        self.send_header("Location", self.path.replace("/elsewhere/", "/files/"))
+        self.end_headers()
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), functools.partial(Files, directory=sys.argv[2])).serve_forever()
+'@)
+
+$server = Start-Process -FilePath python -ArgumentList @("`"$root\server.py`"", $port, "`"$serve`"") -PassThru -WindowStyle Hidden
 $daemon = $null
 try {
     # Until it answers: on a busy machine Python takes longer to start than any fixed pause.
@@ -122,6 +141,14 @@ try {
 
     $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.8" })
     Check "a manifest pointing to plain HTTP is refused" ($out -match "HTTPS" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
+
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.7" })
+    Check "a download that is forwarded is followed" ($out -match "installed weavr|weavr \S+ kuruldu" -and $out -notmatch "releases/files") $out
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.6" })
+    Check "if nobody answers there, the copy beside the list is taken" ($out -match "installed weavr|weavr \S+ kuruldu" -and $out -match "$base/releases/files/weavr-9\.9\.6-") $out
+    $before = (Get-Sha256 $exePath) + (Get-Sha256 $corePath)
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.5" })
+    Check "and it is compared like any other" ($out -match "checksum|toplam" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
 
     $out = Invoke-Installer @{ WEAVR_RELEASES_URL = "http://example.com/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_NO_MODIFY_PATH = "1" }
     Check "plain HTTP releases are refused" ($out -match "HTTPS") $out
