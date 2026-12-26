@@ -1,15 +1,26 @@
 ---
 title: What the server sees
-summary: What stays on your computer, what passes through Weavr's server, what is stored there, and where protection ends.
+summary: What Weavr connects to, what stays on your computer, what passes through Weavr's server, what is stored there, and where protection ends.
 order: 24
 group: Safety and help
 ---
 
 # What the server sees
 
-Without an account Weavr goes to the network for two things: once a day it looks at weavr.dev for a new version, which you can [turn off](update-and-uninstall.md), and when you open the gallery it gets the list from weavr.dev and what you install from GitHub. Everything else happens on your computer. The short version of this page is [what Weavr sends, and when](https://weavr.dev/install.html#sends).
+Without an account no server stands between you and your terminals: they run on your computer, and what is in them stays there. With an account your computer keeps a connection to Weavr's server until you log out. It carries questions, answers and messages between people, and finds your computer for your browser.
 
-With an account your computer keeps a connection to Weavr's server. It carries questions, answers and messages between people, and finds your computer for your browser.
+## What Weavr connects to
+
+| When | Where to | What is learned there |
+| --- | --- | --- |
+| Once a day, by itself | weavr.dev, for the newest version | That a Weavr asks, and whether it has the app. When it gets a new version, also for which system |
+| Only if there is a newer version | GitHub, whether it names the same file | That a Weavr is about to go to this version. For the app also for which system |
+| When you open the gallery in the app | weavr.dev for the list, GitHub for what you install | At weavr.dev, that somebody opened the gallery. At GitHub, what you install |
+| While you are logged in | Weavr's server, app.weavr.dev | What the next table says |
+
+As with every connection, the other side also sees your network address and the time. The two looks for a new version say nothing about your account, the name of your computer, your terminals or your projects, and not which version you have. `weavr update --off` [turns both off](update-and-uninstall.md).
+
+Two things in Weavr make connections of their own. A mod reaches only the addresses you [allowed it](mods-and-themes.md). Your AI tools connect to their providers.
 
 ## Who sees what
 
@@ -54,6 +65,12 @@ A page about safety has to say this as well.
 **If somebody has a browser that you paired,** and it is still logged in, they can do on your computer what you can do. Remove it: see [your terminals in the browser](browser.md).
 
 **If there is harmful software on your computer** that runs under your user, Weavr cannot protect you from it. Commands that share, approve or log in are refused inside Weavr's own terminals, so that an agent does not give permission in your name. This is a gate, not a hard boundary.
+
+**If somebody changes what weavr.dev or GitHub offers.** An update needs the same file at both, so one of the two alone cannot bring you another program that way. This has limits:
+
+- The first installation, and installing by hand, compare with weavr.dev only. [Is this download genuine?](install.md) says how you check more.
+- It does not help if somebody can publish at GitHub in our name.
+- Whoever controls weavr.dev could hold new versions back, and nobody would tell you.
 
 **When a teammate asks your agent,** it works with the permissions it has in that terminal. [Sharing](sharing.md) says what that means.
 

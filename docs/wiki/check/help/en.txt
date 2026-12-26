@@ -690,7 +690,7 @@ Log in, for teams and remote access; local use needs no account
 Usage: weavr login [OPTIONS]
 
 Options:
-      --server <ADDRESS>  Your own Weavr server, for example https://weavr.example.org
+      --server <ADDRESS>  The server to log in to; https://app.weavr.dev if you leave it out
       --name <NAME>       This computer's name in the account; its own name if you leave it out
   -h, --help              Show this help
 

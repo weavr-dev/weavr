@@ -42,7 +42,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `mods-data`, `mods.json` | Modların sakladıkları ve onlara verdiğin izinler |
 | `agents` | Ajanlar için kendi şablonların |
 | `daemon.log` | Yerel servisin, hata bulmak için yazdıkları |
-| `daemon.json`, `daemon.lock`, `app.lock`, `app.door` | Programların birbirini bulması için |
+| `daemon.json`, `daemon.lock`, `app.lock`, `app.door`, Linux ve macOS'ta `weavr.sock` | Programların birbirini bulması için |
 
 Bu dosyalar senin kullanıcına aittir. **Terminallerinde yazılanlar onlarda yoktur.** Biten bir programın son ekranı yalnızca bellekte tutulur ve servis durunca gider.
 
