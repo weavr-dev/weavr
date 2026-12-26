@@ -112,6 +112,15 @@ impl Link {
         })
     }
 
+    /// Whether an envelope of `account` could leave now.
+    pub fn stands(&self, account: &str) -> bool {
+        let outbox = self.outbox.lock();
+        outbox.is_ok_and(|o| {
+            let its = o.as_ref().filter(|(linked, _)| linked == account);
+            its.is_some_and(|(_, tx)| !tx.is_closed())
+        })
+    }
+
     pub fn state(&self) -> LinkState {
         self.state.lock().map_or(LinkState::Local, |s| s.clone())
     }
