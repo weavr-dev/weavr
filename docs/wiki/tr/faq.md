@@ -27,11 +27,11 @@ Aynı terminalleri gösterirler. Uygulamada mesajlar, modlar, temalar ve Windows
 
 ### Windows neden uyarıyor?
 
-Çünkü programlar henüz imzalı değil. Kurulum her indirmeyi SHA-256 özetiyle doğrular. Bkz. [Windows uyarırsa](install.md) ve [indirdiğin dosyanın bizden olduğunu nasıl anlarsın](https://weavr.dev/kurulum.html#genuine).
+Çünkü programlar henüz imzalı değil. Kurulum her indirmeyi SHA-256 özetiyle doğrular. Bkz. [Windows uyarırsa ve indirdiğin dosyanın bizden olduğunu nasıl anlarsın](install.md).
 
 ### Weavr hesapsızken internete bağlanır mı?
 
-Günde bir kez weavr.dev'e yeni sürüm olup olmadığını sorar. Bu istek seninle, terminallerinle ya da projelerinle ilgili hiçbir şey söylemez. `weavr update --off` bunu kapatır; Weavr'ı [bu olmadan da kurabilirsin](install.md). Uygulama galeriyi sen açınca alır. Tamamı: [Weavr ne gönderir, ne zaman](https://weavr.dev/kurulum.html#sends).
+Günde bir kez weavr.dev'e yeni sürüm olup olmadığını sorar, GitHub'a da yalnızca varsa. Bu istekler seninle, terminallerinle ya da projelerinle ilgili hiçbir şey söylemez. `weavr update --off` onları kapatır; Weavr'ı [onlar olmadan da kurabilirsin](install.md). Uygulama galeriyi sen açınca alır. Listenin tamamı [sunucu ne görür](what-the-server-sees.md) sayfasındadır.
 
 ## Terminaller
 

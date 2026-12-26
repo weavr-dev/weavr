@@ -135,7 +135,7 @@ More: [account](account.md), [your terminals in the browser](browser.md).
 
 | Command | What it does | Example |
 | --- | --- | --- |
-| `weavr update` ◆ | Installs the newest version now | `weavr update` |
+| `weavr update` ◆ | Installs the newest version now, or says why not | `weavr update` |
 | `weavr update --check` | Only says whether there is one | `weavr update --check` |
 | `weavr update --off` ◆ | Installs new versions only when you ask | `weavr update --off` |
 | `weavr update --on` ◆ | Lets new versions come by themselves | `weavr update --on` |

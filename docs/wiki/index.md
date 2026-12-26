@@ -9,7 +9,7 @@ The number is the place of a page in the list; it stands in the header of the pa
 | | English | Türkçe | What it says |
 | --- | --- | --- | --- |
 | 1 | [What Weavr is](en/what-is-weavr.md) | [Weavr nedir](tr/what-is-weavr.md) | Weavr keeps your terminals and coding agents running in one place and shows which one needs you. |
-| 2 | [Install Weavr](en/install.md) | [Weavr'ı kur](tr/install.md) | What there is for Windows, Linux and macOS, the line that installs it, and what to do when Windows warns. |
+| 2 | [Install Weavr](en/install.md) | [Weavr'ı kur](tr/install.md) | What there is for Windows, Linux and macOS, the line that installs it, what to do when Windows warns, and how to tell whether a download is genuine. |
 | 3 | [Your first ten minutes](en/first-steps.md) | [İlk on dakika](tr/first-steps.md) | Open a project, start an agent beside your terminal, leave, and come back to everything still running. |
 | 4 | [Update and uninstall](en/update-and-uninstall.md) | [Güncelle ve kaldır](tr/update-and-uninstall.md) | How new versions arrive, how to turn that off, what a restart ends, and how to remove Weavr. |
 
@@ -56,7 +56,7 @@ The number is the place of a page in the list; it stands in the header of the pa
 
 | | English | Türkçe | What it says |
 | --- | --- | --- | --- |
-| 24 | [What the server sees](en/what-the-server-sees.md) | [Sunucu ne görür](tr/what-the-server-sees.md) | What stays on your computer, what passes through Weavr's server, what is stored there, and where protection ends. |
+| 24 | [What the server sees](en/what-the-server-sees.md) | [Sunucu ne görür](tr/what-the-server-sees.md) | What Weavr connects to, what stays on your computer, what passes through Weavr's server, what is stored there, and where protection ends. |
 | 25 | [Files that Weavr keeps](en/files.md) | [Weavr'ın tuttuğu dosyalar](tr/files.md) | Where the programs are, where your workspaces and settings are, and what you may delete. |
 | 26 | [Troubleshooting](en/troubleshooting.md) | [Sorun giderme](tr/troubleshooting.md) | What to do when something does not work - installing, agents, colours, the browser, the team. |
 | 27 | [Questions people ask](en/faq.md) | [Sık sorulanlar](tr/faq.md) | Short answers about cost, accounts, privacy, agents, systems and mods. |

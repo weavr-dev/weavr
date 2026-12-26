@@ -135,7 +135,7 @@ Daha fazlası: [hesap](account.md), [terminallerin tarayıcıda](browser.md).
 
 | Komut | Ne yapar | Örnek |
 | --- | --- | --- |
-| `weavr update` ◆ | En yeni sürümü şimdi kurar | `weavr update` |
+| `weavr update` ◆ | En yeni sürümü şimdi kurar ya da neden kuramadığını söyler | `weavr update` |
 | `weavr update --check` | Yalnızca yenisi olup olmadığını söyler | `weavr update --check` |
 | `weavr update --off` ◆ | Yeni sürümleri yalnızca sen isteyince kurar | `weavr update --off` |
 | `weavr update --on` ◆ | Yeni sürümler kendiliğinden gelir | `weavr update --on` |
