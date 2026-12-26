@@ -20,6 +20,7 @@ path = "src/main.rs"
 # See `weavr-types`.
 share-to-watch = ["weavr-policy/share-to-watch"]
 share-to-type = ["share-to-watch", "weavr-policy/share-to-type"]
+answer-in-browser = ["weavr-policy/answer-in-browser"]
 
 [dependencies]
 anyhow.workspace = true

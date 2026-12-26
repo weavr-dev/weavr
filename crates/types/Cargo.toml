@@ -14,6 +14,9 @@ publish = false
 # release must hold neither.
 share-to-watch = []
 share-to-type = ["share-to-watch"]
+# Lets the owner decide on a teammate's question from a paired browser (`conversation-6`). Closed
+# in the same way, until somebody independent has reviewed it (WR-SEC-13).
+answer-in-browser = []
 
 [dependencies]
 serde.workspace = true

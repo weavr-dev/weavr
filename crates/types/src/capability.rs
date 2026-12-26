@@ -57,6 +57,13 @@ impl Capability {
         }
     }
 
+    /// Whether its owner may approve it in a paired browser (`conversation-6` D-3): questions
+    /// only, and in no release until somebody independent has reviewed it (WR-SEC-13). A build
+    /// with `answer-in-browser` opens it.
+    pub fn may_be_approved_in_browser(self) -> bool {
+        self == Capability::Ask && cfg!(feature = "answer-in-browser")
+    }
+
     /// Whether it opens a live terminal, where nothing is approved piece by piece (WR-SEC-08).
     pub fn is_live(self) -> bool {
         matches!(self, Capability::View | Capability::Control)

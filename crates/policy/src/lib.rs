@@ -256,6 +256,8 @@ pub enum Reason {
     /// Reaching one's own computer (`remote-1` §3.6): only that computer knows these.
     RemoteOff,
     NotPaired,
+    /// This paired browser may not decide on questions (`conversation-6` S-1).
+    ApprovalOff,
     /// The grant of a shared terminal (`remote-2`) names somebody else, or a whole team.
     PersonNotNamed,
     /// It names another session, or a wider place.
@@ -279,6 +281,7 @@ impl Reason {
             Reason::LimitExceeded => "limit_exceeded",
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
+            Reason::ApprovalOff => "approval_off",
             Reason::PersonNotNamed => "person_not_named",
             Reason::SessionNotNamed => "session_not_named",
             Reason::CapabilityNotGranted => "capability_not_granted",
@@ -297,6 +300,8 @@ impl Reason {
             // is still open: they have to know what to do.
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
+            // The word of the contract (`conversation-6` §5).
+            Reason::ApprovalOff => "not_allowed",
             Reason::NotMember
             | Reason::TeamPolicyDenied
             | Reason::NoGrant
@@ -404,14 +409,20 @@ pub struct OwnLocal {
 /// `Policy.decide_own`: the relay asks when a stream opens and while it is open, the computer
 /// at every request and every key.
 pub fn decide_own(r: &OwnRequest) -> Decision {
+    // Asking and giving work go through a grant and its gates, not through a browser.
+    let open = !matches!(r.capability, Capability::Ask | Capability::Task);
+    reach_own(r, open)
+}
+
+/// What reaching one's own computer takes, if what is asked for is `open` this way at all.
+fn reach_own(r: &OwnRequest, open: bool) -> Decision {
     if !r.authenticated {
         return deny(Reason::Unauthenticated, Checkpoint::K1);
     }
     if !r.same_account || !r.device_active {
         return deny(Reason::NotMember, Checkpoint::K2);
     }
-    // Asking and giving work go through a grant and its gates, not through a browser.
-    if matches!(r.capability, Capability::Ask | Capability::Task) {
+    if !open {
         return deny(Reason::CapabilityUnavailable, Checkpoint::K2);
     }
     if let Some(local) = r.local {
@@ -425,6 +436,32 @@ pub fn decide_own(r: &OwnRequest) -> Decision {
     Decision::Allow {
         grant_id: OWN_DEVICE.to_owned(),
     }
+}
+
+/// A browser of the owner that wants to decide on a teammate's question (`conversation-6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApprovalRequest {
+    pub own: OwnRequest,
+    /// The switch of this one browser, which its owner sets at the computer (S-1, S-2).
+    pub switch_on: bool,
+}
+
+/// `Policy.may_approve`: the computer asks before every decision that comes from a browser. It
+/// takes all that reaching the computer takes, and the switch, which is asked for last: only a
+/// paired browser hears of it.
+pub fn may_approve(r: &ApprovalRequest) -> Decision {
+    let decision = reach_own(&r.own, r.own.capability.may_be_approved_in_browser());
+    if matches!(decision, Decision::Deny { .. }) {
+        return decision;
+    }
+    // Whoever does not know how the computer stands cannot say yes for it (WR-SEC-04).
+    if r.own.local.is_none() {
+        return deny(Reason::RemoteOff, Checkpoint::K4);
+    }
+    if !r.switch_on {
+        return deny(Reason::ApprovalOff, Checkpoint::K4);
+    }
+    decision
 }
 
 /// Why a new grant cannot be saved.
