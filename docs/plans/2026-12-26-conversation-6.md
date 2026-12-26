@@ -1,6 +1,6 @@
 # Plan: Answering a teammate's question from one's own browser (`conversation-6`)
 
-> Date: 2026-12-26 · Status: 🟡 Waiting for the founder's approval · Spec: [`2026-12-26-conversation-6.md`](../specs/2026-12-26-conversation-6.md)
+> Date: 2026-12-26 · Status: ✅ Under the founder's delegated approval (2026-12-26); PR 10 waits for the review and the founder's own yes · Spec: [`2026-12-26-conversation-6.md`](../specs/2026-12-26-conversation-6.md)
 
 ## What is there already, and what is missing
 
@@ -147,7 +147,7 @@ Findings are fixed, each with a red test, and looked at again. The founder then 
 
 ## What the spec leaves open
 
-Each is followed as written here and settled with the PR that needs it. The first two read the spec more narrowly than its words and need the founder's yes.
+Each is followed as written here and settled with the PR that needs it. The first two read the spec more narrowly than its words, which is the safer side; the founder is told.
 
 | Point | 🟡 Followed by default | PR |
 | --- | --- | --- |
