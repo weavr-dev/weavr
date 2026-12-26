@@ -38,6 +38,7 @@ pub mod questions;
 pub mod shares;
 pub mod sharing;
 pub mod shown;
+mod switching;
 mod teaching;
 mod teammates;
 #[cfg(test)]
@@ -68,6 +69,7 @@ use tokio::time::MissedTickBehavior;
 use weavr_types::{Layout, PaneId, SessionId, SessionState};
 
 use crate::account;
+use crate::accounts::{self, Switch};
 use crate::attach::terminal::{self, RawTerminal};
 use crate::browsers::FEW;
 use crate::commands::{
@@ -75,11 +77,11 @@ use crate::commands::{
     start_failure, unexpected,
 };
 use crate::ipc::{
-    self, AttachEvent, AttachWriter, Connection, GoingOnView, QuestionView, RemoteStatus, Request,
-    Response, SessionView, WentOn,
+    self, AccountView, AttachEvent, AttachWriter, Connection, GoingOnView, QuestionView,
+    RemoteStatus, Request, Response, SessionView, WentOn,
 };
 use crate::language;
-use crate::login;
+use crate::login::{self, Finished};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
@@ -93,6 +95,7 @@ use page::Page;
 use panels::{Login, TeamState};
 use questions::Decision;
 use shares::Shares;
+use switching::Waits;
 use tree::Elsewhere;
 use watch::Sample;
 use watching::watch_agents;
@@ -639,11 +642,30 @@ impl Stored {
 /// it may ask up to three times for one change.
 const RELAY_WAIT: Duration = weavr_client::RELAY_LIMIT.saturating_mul(4);
 
-/// What came of a login that was to change the user; empty after any other.
-#[derive(Default)]
-struct Changed {
-    told: Option<String>,
-    same: bool,
+/// What a person wants of an account that is kept here.
+enum Wanted {
+    Use { end_live: bool },
+    Remove,
+}
+
+enum Came {
+    Switched(Switch),
+    /// `told`: the relay knows it.
+    Removed {
+        told: bool,
+    },
+}
+
+/// What came of a login.
+enum LoggedIn {
+    /// Of the first one, or of one that took the place of a lost one.
+    Connected,
+    Added {
+        told: String,
+        same: bool,
+    },
+    /// The account is kept here, but a switch to it would end something live.
+    Live(Option<AccountView>, Vec<String>),
 }
 
 /// News from work that runs beside the interface. Nothing that waits for the network runs in
@@ -656,8 +678,10 @@ enum Report {
     },
     LoginEnded {
         round: u64,
-        result: Result<Changed, String>,
+        result: Result<LoggedIn, String>,
     },
+    /// What came of going on with this account, or of taking it away.
+    Account(AccountView, Result<Came, String>),
     Team(Result<Overview, String>),
     /// An answer to what was asked for this account.
     For {
@@ -1041,14 +1065,14 @@ impl Service<'_> {
                 pending.finish(&texts, &paths).await.map(drop)
             };
             let result = work.await.map_err(|f: Failure| f.message);
-            let result = result.map(|()| Changed::default());
+            let result = result.map(|()| LoggedIn::Connected);
             let _ = reports.send(Report::LoginEnded { round, result });
         }));
     }
 
-    /// The account that is here stays, and so does what is known of its team, until the other one
-    /// is confirmed (`identity-2` U-1).
-    async fn change_user(&mut self, app: &mut App, server: String) {
+    /// The account that is active stays so, and what is known of its team, until the other one is
+    /// confirmed (`identity-3` A-7).
+    async fn add_account(&mut self, app: &mut App, server: String) {
         self.cancel_login(app).await;
         app.team.login = Some(Login::Starting);
         app.team.server.clone_from(&server);
@@ -1057,17 +1081,87 @@ impl Service<'_> {
         let round = self.round;
         self.login = Some(tokio::spawn(async move {
             let work = async {
-                let pending = login::begin_change(&paths, &texts, server).await?;
+                let pending = login::begin_adding(&paths, &texts, server).await?;
                 let _ = reports.send(Report::started(round, &pending));
                 pending.finish(&texts, &paths).await
             };
             let result = work.await.map_err(|f: Failure| f.message);
-            let result = result.map(|done| Changed {
-                told: Some(printable(&done.told(&texts))),
-                same: done.same,
+            let result = result.map(|finished| match finished {
+                Finished::In(done) => LoggedIn::Added {
+                    told: printable(&done.told(&texts)),
+                    same: done.same,
+                },
+                Finished::Live(account, ends) => LoggedIn::Live(account, ends),
             });
             let _ = reports.send(Report::LoginEnded { round, result });
         }));
+    }
+
+    /// Where the service tells it: not inside a session, nor from an older one. The window then
+    /// shows the active account alone (`identity-3` A-11).
+    async fn load_accounts(&mut self, app: &mut App) {
+        app.team.accounts = match self.conn.call(Request::Accounts).await {
+            Ok(Response::Accounts { accounts }) => accounts,
+            _ => Vec::new(),
+        };
+    }
+
+    /// Asks the service beside the interface: it asks the relay before it changes anything.
+    fn on_account(&self, app: &App, account: AccountView, wanted: Wanted) {
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let work = async {
+                let conn = ipc::connect(&paths).await;
+                let mut conn = conn.map_err(|e| unexpected(&texts, e))?;
+                let (conn, texts, account) = (&mut conn, &texts, &account);
+                match wanted {
+                    Wanted::Use { end_live } => {
+                        let switch = accounts::switch(conn, texts, account, end_live);
+                        switch.await.map(Came::Switched)
+                    }
+                    Wanted::Remove => {
+                        let told = accounts::remove(conn, texts, account).await?;
+                        Ok(Came::Removed { told })
+                    }
+                }
+            };
+            let result = tokio::time::timeout(RELAY_WAIT, work).await;
+            let result = result.unwrap_or_else(|_| {
+                let late = RemoteError::Unreachable("timeout".to_owned());
+                Err(remote_failure(&texts, &account.server, late))
+            });
+            let _ = reports.send(Report::Account(account, result.map_err(|f| f.message)));
+        });
+    }
+
+    async fn account_came(
+        &mut self,
+        app: &mut App,
+        account: AccountView,
+        result: Result<Came, String>,
+    ) {
+        app.team.at_work = None;
+        self.refresh(app).await;
+        self.load_accounts(app).await;
+        let (login, server) = (printable(&account.login), printable(&account.server));
+        let named = [("login", login.as_str()), ("server", server.as_str())];
+        let said = |app: &App, key: &str| app.texts.fmt(key, &named);
+        match result {
+            Ok(Came::Switched(Switch::Done(_))) => app.say_in_team(said(app, "accounts.done")),
+            Ok(Came::Switched(Switch::Live(ends))) => {
+                app.switch_waits(Waits { to: account, ends });
+            }
+            Ok(Came::Switched(Switch::NeedsLogin)) => {
+                self.add_account(app, account.server.clone()).await;
+                app.team.note = Some(said(app, "accounts.refused"));
+            }
+            Ok(Came::Removed { told: true }) => app.say_in_team(said(app, "tui.accounts.removed")),
+            // Something is left to do.
+            Ok(Came::Removed { told: false }) => {
+                app.failed_in_team(said(app, "accounts.removed_untold"));
+            }
+            Err(reason) => app.failed_in_team(reason),
+        }
     }
 
     async fn read_link(&mut self, app: &mut App) {
@@ -1089,16 +1183,26 @@ impl Service<'_> {
             }
             // Confirmed and stored, even if it was cancelled in the same moment.
             Report::LoginEnded {
-                result: Ok(changed),
-                ..
+                result: Ok(done), ..
             } => {
                 app.team.login = None;
-                // Nothing changed otherwise, and the link stands.
-                if !changed.same {
+                // An account that is added has its link already.
+                if matches!(done, LoggedIn::Connected) {
                     let _ = self.conn.call(Request::ReloadAccount).await;
                 }
                 self.refresh(app).await;
-                (app.team.note, app.team.same) = (changed.told, changed.same);
+                self.load_accounts(app).await;
+                app.team.note = None;
+                match done {
+                    LoggedIn::Connected => app.team.same = false,
+                    LoggedIn::Added { told, same } => {
+                        app.team.same = same;
+                        app.say_in_team(told);
+                    }
+                    LoggedIn::Live(Some(to), ends) => app.switch_waits(Waits { to, ends }),
+                    // It is in the list, and its row asks.
+                    LoggedIn::Live(None, _) => app.tell(app.texts.get("tui.accounts.kept_only")),
+                }
             }
             Report::LoginEnded {
                 round,
@@ -1108,6 +1212,7 @@ impl Service<'_> {
                 app.team.error = Some(reason);
             }
             Report::LoginStarted { .. } | Report::LoginEnded { .. } | Report::For { .. } => {}
+            Report::Account(account, result) => self.account_came(app, account, result).await,
             Report::Agents(samples) => {
                 let news = app.agents_seen(samples, std::time::Instant::now());
                 app.refresh_share();
@@ -1252,6 +1357,7 @@ impl Service<'_> {
         if app.team.turn_to(account) {
             app.team_shares.clear();
             (self.asking_shares, self.shares_asked) = (false, None);
+            self.load_accounts(app).await;
         }
         self.read_link(app).await;
         let team = &app.team;
@@ -1827,9 +1933,19 @@ impl Service<'_> {
                     self.connect(app, server).await;
                     app.refresh_page();
                 }
-                Effect::ChangeUser { server } => {
-                    self.change_user(app, server).await;
+                Effect::AddAccount { server } => {
+                    self.add_account(app, server).await;
                     app.refresh_page();
+                }
+                Effect::LoadAccounts => {
+                    self.load_accounts(app).await;
+                    app.refresh_page();
+                }
+                Effect::UseAccount { account, end_live } => {
+                    self.on_account(app, account, Wanted::Use { end_live });
+                }
+                Effect::RemoveAccount { account } => {
+                    self.on_account(app, account, Wanted::Remove);
                 }
                 Effect::CancelLogin => {
                     self.cancel_login(app).await;

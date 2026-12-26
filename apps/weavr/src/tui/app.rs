@@ -39,7 +39,7 @@ use super::tree::{Elsewhere, sidebar_width};
 use super::watch::{Mark, Watch};
 use super::welcome::Welcome;
 
-use crate::ipc::Request;
+use crate::ipc::{AccountView, Request};
 use crate::messages::Messages;
 use crate::settings::Settings;
 use crate::team::{Change, TeamShare};
@@ -180,9 +180,19 @@ pub enum Effect {
     Connect {
         server: String,
     },
-    /// The same for another account, which takes the place of the one that is here.
-    ChangeUser {
+    /// The same for another account beside those that are here.
+    AddAccount {
         server: String,
+    },
+    /// Ask the service which accounts are on this computer.
+    LoadAccounts,
+    /// Go on with an account that is kept here.
+    UseAccount {
+        account: AccountView,
+        end_live: bool,
+    },
+    RemoveAccount {
+        account: AccountView,
     },
     CancelLogin,
     Browse {

@@ -32,6 +32,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `settings.json` | Settings of the terminal interface |
 | `app.json` | Settings of the desktop app, pinned terminals, team commands |
 | `account.json` | Which account and which name this computer has. No password and no key |
+| `accounts` | The other accounts kept here, each with what it shares and its paired browsers. No password and no key |
 | `grants.json` | What you share |
 | `conversations.json` | Questions and answers with teammates |
 | `talk.json` | Messages in the team, the newest 2,000 |
@@ -61,7 +62,7 @@ If you installed the [Weavr skill](coding-agents.md):
 
 This deletes your workspaces, settings, mods, messages and pairings. Your project folders are not touched.
 
-1. Log out, if you have an account: `weavr logout`.
+1. Log out of every account, if you have one: `weavr logout --all`.
 2. Stop the service. Every terminal ends: `weavr daemon stop`.
 3. Delete the folder with your workspaces and settings.
 

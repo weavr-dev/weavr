@@ -117,6 +117,9 @@ Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve y
 | --- | --- | --- |
 | `weavr login` ◆ | Bu bilgisayarda giriş yapar | `weavr login --name office` |
 | `weavr logout` ◆ | Bu bilgisayarı hesaptan çıkarır; terminalleri sürer | `weavr logout` |
+| `weavr logout --all` ◆ | Aynısını burada duran bütün hesaplar için yapar | `weavr logout --all` |
+| `weavr accounts` ◆ | Bu bilgisayardaki hesapları listeler | `weavr accounts` |
+| `weavr account use` ◆ | Burada duran başka bir hesaba geçer | `weavr account use deniz` |
 | `weavr whoami` | Hesabı gösterir | `weavr whoami` |
 | `weavr status` | Giriş yapılı ve bağlı olup olmadığını gösterir | `weavr status` |
 | `weavr devices` | Hesabındaki bilgisayarları listeler | `weavr devices` |

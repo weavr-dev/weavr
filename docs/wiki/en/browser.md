@@ -86,7 +86,7 @@ What was typed in the browser may still run. Weavr names the terminals; look at 
 
 **Did you lose the phone?** Remove its browser here, or turn remote access off. That shuts it out of your terminals: a login alone does not reach them. If somebody used the connection meanwhile, treat the computer as if they had sat at it.
 
-Logging out of the account on this computer, and changing the user, also ends every pairing.
+Logging out of the account on this computer also ends every pairing. When you change to [another account](account.md), remote access goes off, and the pairings are remembered.
 
 ## If it does not connect
 

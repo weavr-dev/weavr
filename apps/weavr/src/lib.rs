@@ -1,6 +1,7 @@
 //! Weavr command line and terminal interface: surfaces of the local service, `weavr-core`.
 
 mod access;
+mod accounts;
 pub mod agents;
 pub mod attach;
 mod browsers;
@@ -93,8 +94,19 @@ pub enum Command {
         #[arg(long, hide = true)]
         dev: Option<String>,
     },
-    Logout,
+    Logout {
+        #[arg(long)]
+        all: bool,
+    },
     Whoami,
+    Accounts {
+        #[arg(long)]
+        json: bool,
+    },
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
+    },
     Devices {
         #[command(subcommand)]
         action: Option<DevicesAction>,
@@ -275,6 +287,15 @@ pub enum ConversationAction {
     },
     Cancel {
         id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AccountAction {
+    Use {
+        login: String,
+        #[arg(long)]
+        yes: bool,
     },
 }
 
