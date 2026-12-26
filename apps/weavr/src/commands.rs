@@ -399,8 +399,12 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
     );
     if opens {
         conn = with_this_build(conn, &paths, m, program).await?;
-    } else if interactive() && conn.is_older() {
-        eprintln!("{}", m.get("notice.other_build"));
+    } else if interactive() {
+        if conn.is_older() {
+            eprintln!("{}", m.get("notice.other_build"));
+        } else if !matches!(command, Command::Update { .. }) {
+            crate::update::warn(&mut conn, m).await;
+        }
     }
     match command {
         Command::Sessions { json } => list(&mut conn, m, json).await,

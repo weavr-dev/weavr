@@ -42,7 +42,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `mods-data`, `mods.json` | What mods kept, and what you allowed them |
 | `agents` | Your own templates for agents |
 | `daemon.log` | What the local service noted, for finding errors |
-| `daemon.json`, `daemon.lock`, `app.lock`, `app.door` | For the programs to find each other |
+| `daemon.json`, `daemon.lock`, `app.lock`, `app.door`, on Linux and macOS `weavr.sock` | For the programs to find each other |
 
 These files belong to your user. **What was written in your terminals is not in them.** The last screen of an ended program is kept in memory only, and is gone when the service stops.
 

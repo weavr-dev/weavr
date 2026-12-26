@@ -8,7 +8,7 @@
 use serde_json::{Value, json};
 use weavr_policy::{ApprovalMode, Capability, Length, Scope};
 
-use crate::account;
+use crate::account::{self, Account};
 use crate::credentials;
 use crate::ipc::{Caller, RelayError, Response, refusal};
 use crate::paths::StatePaths;
@@ -135,7 +135,7 @@ fn keep(paths: &StatePaths, wanted: impl Fn(&Held) -> bool) {
     change_copy(paths, |copy| copy.retain(|g| wanted(g)));
 }
 
-fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -183,11 +183,12 @@ fn relay_error(e: RelayError) -> Response {
 }
 
 /// The logged-in account's relay and credential.
-fn relay(paths: &StatePaths) -> Result<(Relay, String), Response> {
+fn relay(paths: &StatePaths) -> Result<(Account, Relay, String), Response> {
     let current = account::load(paths).ok_or_else(|| refusal("not_logged_in"))?;
     let credential =
         credentials::credential(&current).ok_or_else(|| refusal("credential_missing"))?;
-    Ok((Relay::new(&current.server), credential))
+    let relay = Relay::new(&current.server);
+    Ok((current, relay, credential))
 }
 
 /// A grant that the relay made.
@@ -301,7 +302,7 @@ pub fn make(
     runtime: &tokio::runtime::Handle,
     g: &NewGrant,
 ) -> Result<Made, Response> {
-    let (remote, credential) = relay(paths)?;
+    let (owner, remote, credential) = relay(paths)?;
     let reply = remote.api(Method::POST, "/api/grants", &credential, g.body());
     let reply = match runtime.block_on(reply) {
         Ok(grant) => grant,
@@ -309,7 +310,7 @@ pub fn make(
         Err(RelayError::Failed(422, _)) => return Err(refusal("server:unsupported")),
         Err(e) => return Err(relay_error(e)),
     };
-    let mut made = keep_made(paths, g, reply);
+    let mut made = keep_made(paths, &owner, g, reply)?;
     let held = &made.held;
     // What was said last holds: an earlier grant for the same people and place that allows
     // more does not stay beside it.
@@ -331,18 +332,34 @@ pub fn make(
     Ok(made)
 }
 
-/// Writes the grant that the relay made into the copy, as it was confirmed here.
-pub(crate) fn keep_made(paths: &StatePaths, g: &NewGrant, mut reply: Value) -> Made {
+/// Writes the grant that the relay made for `owner` into the copy, as it was confirmed here. If
+/// that computer has left its account meanwhile, the grant ended with it, and whoever is here now
+/// does not get it.
+pub(crate) fn keep_made(
+    paths: &StatePaths,
+    owner: &Account,
+    g: &NewGrant,
+    mut reply: Value,
+) -> Result<Made, Response> {
     let held = g.held(&reply);
-    change_copy(paths, |copy| copy.push(held.clone()));
+    let mut its = false;
+    change_copy(paths, |copy| {
+        its = account::load(paths).is_some_and(|now| credentials::same(&now, owner));
+        if its {
+            copy.push(held.clone());
+        }
+    });
+    if !its {
+        return Err(relay_error(RelayError::Unauthorized));
+    }
     if let (Some(shown), Value::Object(said)) = (reply.as_object_mut(), json!(held)) {
         shown.extend(said.into_iter().filter(|(key, _)| key != "workspace"));
     }
-    Made {
+    Ok(Made {
         held,
         shown: reply,
         kept: false,
-    }
+    })
 }
 
 /// Drops the copy of this grant: whatever the relay says, it allows nothing here.
@@ -363,7 +380,7 @@ pub fn revoke(
     if !well_formed {
         return Response::NotFound;
     }
-    let (remote, credential) = match relay(paths) {
+    let (_, remote, credential) = match relay(paths) {
         Ok(r) => r,
         Err(reply) => return reply,
     };
@@ -395,7 +412,7 @@ pub fn revoke_session(
     runtime: &tokio::runtime::Handle,
     session_id: &str,
 ) -> Response {
-    let (remote, credential) = match relay(paths) {
+    let (_, remote, credential) = match relay(paths) {
         Ok(r) => r,
         Err(reply) => return reply,
     };

@@ -3,7 +3,9 @@
 
     python3 ci/release.py out <version>              prints its tag if that release is out
     python3 ci/release.py publish <folder>           makes the release of the builds in it
-    python3 ci/release.py take <version> <folder>    fills the folder with what that release holds
+    python3 ci/release.py take <version> <folder> [<system>]
+                                                     makes the folder hold what that release holds,
+                                                     or its build for one system
     python3 ci/release.py later <version> <commit> <archive>
                                                      adds the build for Apple silicon to it
     python3 ci/release.py mend                       ends what `later` began before it broke off
@@ -14,12 +16,15 @@ signed in, and the repository in GH_REPO.
 A release begins as a draft, which nobody sees, and comes out when GitHub holds every file of it. So
 one that is out is whole, and what broke off is made anew.
 
+Nothing is downloaded only to compare it: GitHub names the SHA-256 of every file it holds, and it
+counts our downloads with those of people. A file without that is an error.
+
 INSTALLED COPIES DEPEND ON THIS. From the version with update-3 on, one installs an update only if
 v<number>/SHA256SUMS here has a line for weavr-<number>-<system>.zip or .tar.gz with the SHA-256 that
 weavr.dev names. So:
  - the names of tags and files stay as they are: with others, no copy out there is updated again;
- - one number has one build for each system. It is never replaced, and `edge`, from which weavr.dev
-   takes its versions, gets its files from here. Two builds would look like an attack.
+ - one number has one build for each system. It is never replaced. weavr.dev takes its versions from
+   here, and `edge` gets its files from here. Two builds would look like an attack.
 """
 
 import json
@@ -123,8 +128,9 @@ def is_latest(version, there):
     return "-" not in version and all(n < number(version) for n in numbered(there))
 
 
-def digest(path):
-    return manifest.hash_of(path.read_bytes())
+def hash_of(what):
+    """Of a file or its content, as GitHub shows it."""
+    return f"sha256:{manifest.hash_of(what if isinstance(what, bytes) else what.read_bytes())}"
 
 
 def sums(listed):
@@ -199,8 +205,8 @@ def commit_of(tag):
 def builds_in(folder, listed):
     """The builds, if they are those of the list and nothing else."""
     files = {file.name: file for file in (folder / "files").iterdir()}
-    wanted = {build["file"]: build["sha256"] for build in listed["targets"].values()}
-    if {name: digest(file) for name, file in files.items()} != wanted:
+    wanted = {build["file"]: f"sha256:{build['sha256']}" for build in listed["targets"].values()}
+    if {name: hash_of(file) for name, file in files.items()} != wanted:
         sys.exit(f"{folder} does not hold the builds that its list names")
     for target, build in listed["targets"].items():
         check_name(listed["version"], target, build["file"])
@@ -209,33 +215,53 @@ def builds_in(folder, listed):
     return [files[name] for name in sorted(files)]
 
 
-def read(tag, folder):
-    """The list of a release that is out, with all its files, as people get them, in the folder."""
-    gh("release", "download", tag, "--dir", str(folder))
-    listed = manifest.read(folder / LIST)
-    for build in listed["targets"].values():
-        file = folder / build["file"]
-        if not file.exists() or digest(file) != build["sha256"]:
-            sys.exit(f"{tag} does not hold {build['file']} as its list names it")
-    if (folder / SUMS).read_bytes().decode() != sums(listed):
-        sys.exit(f"{tag}: {SUMS} does not say the same as {LIST}")
+def download(tag, name, folder, want):
+    """A file of a release that is out, if it has the hash that is wanted."""
+    if not want:
+        sys.exit(f"{tag} holds no {name}, or GitHub shows no hash of it")
+    gh("release", "download", tag, "--pattern", name, "--dir", str(folder))
+    if hash_of(folder / name) != want:
+        sys.exit(f"{name} came from {tag} with another content than GitHub names")
+    return folder / name
+
+
+def whole(tag, ours=None):
+    """The list of a release that is out, if it holds what that names. `ours` is the list it should
+    have: if it has, not even that is downloaded."""
+    release = json.loads(api(f"releases/tags/{tag}", FIELDS))
+    there = {asset["name"]: asset["digest"] for asset in release["assets"]}
+    if ours and there.get(LIST) == hash_of(manifest.text(ours).encode()):
+        listed = ours
+    else:
+        with tempfile.TemporaryDirectory() as folder:
+            listed = manifest.read(download(tag, LIST, pathlib.Path(folder), there.get(LIST)))
+    want = {build["file"]: f"sha256:{build['sha256']}" for build in listed["targets"].values()}
+    want[SUMS] = hash_of(sums(listed).encode())
+    for name, one in want.items():
+        if there.get(name) != one:
+            sys.exit(f"{tag} does not hold {name} as {LIST} names it: that is {one}, GitHub shows {there.get(name)}")
     return listed
 
 
-def whole(tag):
-    with tempfile.TemporaryDirectory() as folder:
-        return read(tag, pathlib.Path(folder))
-
-
-def take(version, folder):
-    with tempfile.TemporaryDirectory() as got:
-        got = pathlib.Path(got)
-        listed = read(f"v{version}", got)
-        (folder / "files").mkdir(parents=True)
-        for build in listed["targets"].values():
-            shutil.copy(got / build["file"], folder / "files")
-        shutil.copy(got / LIST, folder)
-    print(f"{folder} holds the {len(listed['targets'])} builds of v{version}")
+def take(version, folder, system=None):
+    """What the run built is in the folder already, as an artifact. It is kept only where it is what
+    the release holds: the run of a tag can have been quicker with this number."""
+    tag, ours, files = f"v{version}", folder / LIST, folder / "files"
+    listed = whole(tag, manifest.read(ours) if ours.exists() else None)
+    builds = [build for target, build in listed["targets"].items() if system in (None, target)]
+    if not builds:
+        sys.exit(f"{tag} holds no build for {system}")
+    files.mkdir(parents=True, exist_ok=True)
+    wanted = {build["file"]: f"sha256:{build['sha256']}" for build in builds}
+    for file in list(files.iterdir()):
+        if hash_of(file) != wanted.get(file.name):
+            file.unlink()
+    for name, want in wanted.items():
+        if not (files / name).exists():
+            print(f"{name} comes from {tag}")
+            download(tag, name, files, want)
+    manifest.write(ours, listed)
+    print(f"{folder} holds {len(builds)} of the {len(listed['targets'])} builds of {tag}")
 
 
 def taken(tag, theirs, ours):
@@ -252,7 +278,7 @@ def publish(folder):
     if release:
         if LIST not in names(release):
             sys.exit(f"{tag} is out without {LIST}. If it was made by hand, delete that release, not its tag, and run this again")
-        theirs = whole(tag)
+        theirs = whole(tag, listed)
         if theirs["commit"] != listed["commit"]:
             sys.exit(taken(tag, theirs["commit"], listed["commit"]))
         print(f"{tag} is out already and stays as it is")
@@ -271,7 +297,7 @@ def publish(folder):
         files = [*builds, made / SUMS, made / LIST]
         gh("release", "create", tag, *map(str, files), "--draft", "--title", f"weavr {version}",
            "--notes-file", str(text), *(["--prerelease"] if "-" in version else []))
-        want = {file.name: f"sha256:{digest(file)}" for file in files}
+        want = {file.name: hash_of(file) for file in files}
     draft = seen(lambda: (r for r in drafts(tag, releases()) if {a["name"]: a["digest"] for a in r["assets"]} == want))
     # The tag comes first and by itself. Making it by publishing is refused when main has changed a
     # workflow since this commit, and a tag made here starts no run.
@@ -279,13 +305,13 @@ def publish(folder):
         api("git/refs", ".ref", "POST", ref=f"refs/tags/{tag}", sha=commit)
     api(f"releases/{draft['id']}", ".html_url", "PATCH", draft=False,
         make_latest="true" if is_latest(version, there) else "false")
-    whole(tag)
+    whole(tag, listed)
     print(f"{tag} is out")
 
 
 def stage(release, file):
     """Sends a file to a release that is out, under a name that nobody looks for."""
-    want, sent = f"sha256:{digest(file)}", file.rename(file.with_name(file.name + NEW))
+    want, sent = hash_of(file), file.rename(file.with_name(file.name + NEW))
     gh("release", "upload", release["tag"], str(sent))
     seen(lambda: (a for a in reread(release)["assets"] if (a["name"], a["digest"]) == (sent.name, want)))
 
@@ -307,16 +333,6 @@ def settle(release):
         api(f"releases/assets/{sent[name]['id']}", ".name", "PATCH", name=name)
 
 
-def download(tag, name, folder):
-    gh("release", "download", tag, "--pattern", name, "--dir", str(folder))
-    return folder / name
-
-
-def list_of(tag):
-    with tempfile.TemporaryDirectory() as folder:
-        return manifest.read(download(tag, LIST, pathlib.Path(folder)))
-
-
 def mend():
     """Needs no new build: while a list is away, installed copies of every system wait for it."""
     there = releases()
@@ -335,20 +351,20 @@ def later(version, commit, archive):
     if not release:
         sys.exit(f"there is no release {tag} for {archive.name}")
     settle(release)
-    listed = list_of(tag)
+    listed = whole(tag)
     if manifest.LATER in listed["targets"]:
-        whole(tag)
         print(f"{tag} holds a build for Apple silicon already, and it stays")
         return
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
         file = pathlib.Path(shutil.copy(archive, folder))
         build = manifest.new(version, commit, str(file))["targets"][manifest.LATER]
-        write_lists(folder, manifest.complete(listed, build))
+        listed = manifest.complete(listed, build)
+        write_lists(folder, listed)
         for name in (archive.name, SUMS, LIST):
             stage(release, folder / name)
     settle(release)
-    whole(tag)
+    whole(tag, listed)
     print(f"{tag} holds its build for Apple silicon now")
 
 
@@ -358,8 +374,8 @@ def main(todo="", *args):
             print(f"v{args[0]}")
     elif todo == "publish" and len(args) == 1:
         publish(pathlib.Path(args[0]))
-    elif todo == "take" and len(args) == 2:
-        take(args[0], pathlib.Path(args[1]))
+    elif todo == "take" and len(args) in (2, 3):
+        take(args[0], pathlib.Path(args[1]), *args[2:])
     elif todo == "later" and len(args) == 3:
         later(args[0], args[1], pathlib.Path(args[2]))
     elif todo == "mend" and not args:

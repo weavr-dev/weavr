@@ -690,7 +690,7 @@ Giriş yap: ekip ve uzaktan erişim için; yerel kullanım hesap istemez
 Kullanım: weavr login [SEÇENEKLER]
 
 Seçenekler:
-      --server <ADRES>  Kendi Weavr sunucun, örneğin https://weavr.example.org
+      --server <ADRES>  Giriş yapılacak sunucu; yazmazsan https://app.weavr.dev
       --name <AD>       Bu bilgisayarın hesaptaki adı; yazmazsan kendi adı
   -h, --help            Bu yardımı göster
 

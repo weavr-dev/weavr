@@ -37,19 +37,21 @@ With the desktop app, an early version for Windows 10 and 11 (x86_64) that shows
 powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-Linux (x86_64 and ARM64, preview):
+Linux (x86_64 and ARM64) and macOS (Intel and Apple silicon), both as a preview:
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. To install without it, set the environment variable `WEAVR_NO_AUTO_UPDATE` to `1` first. The programs are not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
+No administrator rights. The download is checked against its SHA-256 before anything changes, and on Windows `weavr` is added to your PATH; on Linux and macOS the installer prints the line that does it, if it is needed. Open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. To install without it, set the environment variable `WEAVR_NO_AUTO_UPDATE` to `1` first. The programs are not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
 
-Every version stays on the [releases page](https://github.com/weavr-dev/weavr/releases), with what changed in it, how to install exactly that one and how to check a download. The pre-release `edge` there is where weavr.dev takes new versions from; it is replaced with each of them.
+For macOS there are finished programs as well, so nothing has to be built. They are new, not signed with an Apple developer certificate and not notarized. The build for Apple silicon comes somewhat later than the others, and a version that was soon followed by the next can be without it.
+
+Every version stays on the [releases page](https://github.com/weavr-dev/weavr/releases), with what changed in it, how to install exactly that one and how to check a download. weavr.dev takes new versions from there. The pre-release `edge` holds the newest one again; it is replaced with each of them.
 
 ### Build from source
 
-To try a change, or for macOS. The releases on GitHub hold a build for Intel Macs and one for Apple silicon as well; they are new. The one for Apple silicon comes somewhat later than the others, and a version that was soon followed by the next can be without it. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
+To try a change. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
 
 ```sh
 cargo build --release --locked -p weavr-cli -p weavr-core
@@ -119,13 +121,13 @@ certutil -hashfile file.zip SHA256
 
 On Linux it is `sha256sum file.tar.gz`, on macOS `shasum -a 256 file.tar.gz`. The value has to be the one that GitHub shows beside the file in the [releases](https://github.com/weavr-dev/weavr/releases). It finds a damaged or mixed-up file. It does not prove who built it.
 
-**Proof of origin is being added:** with it, anybody can check that a file was built by a workflow of this repository, and from which commit. It is not there yet. It will not be a signature for Windows either, so Windows goes on asking.
+**Proof of origin.** GitHub attests every build in a release that has a number: with the [GitHub CLI](https://cli.github.com), `gh attestation verify <file> --repo weavr-dev/weavr` tells whether a workflow of this repository built that file. It is not a signature for Windows, so Windows goes on asking.
 
 **Who releases.** The [workflows](.github/workflows) of this repository build, test and publish every release from the source in it. A change gets into `main` only through a pull request that a maintainer merges. Responsible for releases: [@AquaReqia](https://github.com/AquaReqia).
 
 ## What Weavr connects to
 
-By itself Weavr opens one connection: once a day it asks weavr.dev for a newer version and installs it. The request says nothing about you, your terminals or your projects, and `weavr update --off` turns it off. Every other connection begins with something you do:
+By itself Weavr looks for one thing: once a day it asks weavr.dev for a newer version. Only if there is one, it also asks github.com, and installs it if both name the same file. The requests say nothing about you, your terminals or your projects, and `weavr update --off` turns them off. Every other connection begins with something you do:
 
 - After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`.
   - **What the server keeps:** your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom, about which terminal and when.
