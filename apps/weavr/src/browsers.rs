@@ -405,6 +405,11 @@ fn settings_file(paths: &StatePaths) -> String {
     paths.root.join("remote.json").display().to_string()
 }
 
+/// What a person reads before a code is shown, on every surface (`remote-1` §8, question 1).
+pub(crate) fn before_pairing(m: &Messages) -> [String; 2] {
+    ["remote.allows", "remote.page"].map(|key| m.get(key))
+}
+
 /// `weavr remote pair`: says what it allows, shows a code and waits for the browser.
 pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Outcome {
     let account = logged_in(conn, paths, m).await?;
@@ -417,7 +422,7 @@ pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages
     if !on && !interactive() {
         return Err(failure(EXIT_USAGE, m.get("error.remote_off")));
     }
-    println!("{}", m.get("remote.allows"));
+    println!("{}", before_pairing(m).join("\n"));
     if !on {
         if !confirmed(&m.get("prompt.remote_on")) {
             return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
@@ -576,6 +581,36 @@ mod tests {
                 ..RemoteCut::default()
             };
             assert_eq!(cut(&m, &paths, &nobody, FEW), m.get("remote.turned_off"));
+        }
+    }
+
+    /// `remote-1` §3.11, item 1, is accepted only for somebody who was told.
+    #[test]
+    fn who_pairs_is_told_where_the_page_comes_from_and_what_follows() {
+        for (language, parts) in [
+            (
+                "en",
+                [
+                    "can do on this computer what you can do",
+                    "comes from Weavr's server",
+                    "changed page",
+                    "turn remote access off",
+                ],
+            ),
+            (
+                "tr",
+                [
+                    "senin yapabildiğin her şeyi yapabilir",
+                    "Weavr'ın sunucusundan gelir",
+                    "değiştirilmiş bir sayfa",
+                    "uzaktan erişimi kapat",
+                ],
+            ),
+        ] {
+            let told = before_pairing(&Messages::for_language(language)).join("\n");
+            for part in parts {
+                assert!(told.contains(part), "{part}: {told}");
+            }
         }
     }
 
