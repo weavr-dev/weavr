@@ -150,18 +150,28 @@ pub enum Choice {
 }
 
 /// The owner of a session, deciding.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Owner<'a> {
     /// The browser they decide in, by its label; `None`: at this computer.
     pub browser: Option<&'a str>,
     /// [`Incoming::rev`] of what they saw, if their surface knows it.
     pub saw: Option<u64>,
+    /// Asked last, right before it is written down and with the inbox held: whether that browser
+    /// still may. It must not come back here.
+    pub may: Option<&'a dyn Fn() -> bool>,
+    /// No window of this computer is open: the next one tells of it (A-2).
+    pub unseen: bool,
 }
 
 /// Why nothing was decided: a code, or `None` where the question itself says it.
 type Refused = Option<&'static str>;
 
 impl Choice {
+    /// Whether something leaves this computer by it, or an agent begins.
+    pub fn says_yes(&self) -> bool {
+        matches!(self, Choice::Accept | Choice::Send(_))
+    }
+
     fn word(&self) -> &'static str {
         match self {
             Choice::Accept => "accept",
@@ -259,6 +269,10 @@ struct Store {
     account: String,
     sent: Vec<Sent>,
     inbox: Vec<Incoming>,
+    /// The questions decided on in a browser while no window was open, until one was told
+    /// (`conversation-6` A-2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    news: Vec<String>,
     /// What belongs to accounts that were here before, for when they are back (`identity-2`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     others: Vec<Store>,
@@ -762,14 +776,56 @@ impl Conversations {
         choice: &Choice,
         owner: Option<Owner<'_>>,
     ) -> Response {
-        let Some(item) = self.incoming_of(account, id) else {
-            return Response::NotFound;
-        };
-        let settled = self.may_be_decided(account, &item, choice);
-        match settled.and_then(|()| self.settle(account, &item, choice, owner)) {
-            Ok(()) => self.carry_out(account, &item, choice),
+        match self.decided(account, id, choice, owner) {
+            Ok(shown) => shown,
             Err(Some(code)) => refusal(code),
             Err(None) => self.show_of(account, id),
+        }
+    }
+
+    /// The same, and it stays visible whether it was decided.
+    fn decided(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        choice: &Choice,
+        owner: Option<Owner<'_>>,
+    ) -> Result<Response, Refused> {
+        let item = self.incoming_of(account, id).ok_or(None)?;
+        self.may_be_decided(account, &item, choice)?;
+        self.settle(account, &item, choice, owner)?;
+        Ok(self.carry_out(account, &item, choice))
+    }
+
+    /// [`Self::decide`] for a browser, which hears why not also where this computer's own
+    /// surfaces read it from the question. The error is that code, or `None`: `account` has no
+    /// such question.
+    pub fn decide_in_browser(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        choice: &Choice,
+        owner: Owner<'_>,
+    ) -> Result<(), Option<String>> {
+        let decided = self.decided(account, id, choice, Some(owner));
+        if let Err(Some(code)) = decided {
+            return Err(Some(code.to_owned()));
+        }
+        let item = self.incoming_of(account, id).ok_or(None)?;
+        // Also where the share ended between the decision and its leaving.
+        let ended = matches!(choice, Choice::Send(_)) && item.status == "revoked";
+        match decided {
+            Ok(_) if !ended => Ok(()),
+            _ => Err(Some(item.status)),
+        }
+    }
+
+    /// The questions that browsers decided on while no window of this computer was open. Each is
+    /// told once, and only while its account is here.
+    pub fn browser_news(&self) -> Vec<String> {
+        match self.read(|s| s.news.is_empty()) {
+            true => Vec::new(),
+            false => self.update(|s| std::mem::take(&mut s.news)),
         }
     }
 
@@ -828,6 +884,9 @@ impl Conversations {
             if s.account != account {
                 return Err(Some("unverified"));
             }
+            if owner.and_then(|o| o.may).is_some_and(|may| !may()) {
+                return Err(Some("not_allowed"));
+            }
             let mut inbox = s.inbox.iter_mut();
             let item = inbox.find(|i| i.request_id == seen.request_id);
             let item = item.ok_or(None)?;
@@ -845,6 +904,10 @@ impl Conversations {
                 return Err(barred);
             }
             choice.write(item, owner);
+            let unseen = owner.is_some_and(|o| o.unseen);
+            if unseen && !s.news.contains(&seen.request_id) {
+                s.news.push(seen.request_id.clone());
+            }
             Ok(())
         })
     }
@@ -1441,7 +1504,7 @@ fn leaving(item: &Incoming) -> AnswerBody {
 mod grants_relay;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
@@ -1536,6 +1599,92 @@ mod tests {
             failure_untold: false,
             rev: 0,
             decided: Vec::new(),
+        }
+    }
+
+    /// An inbox whose account is linked and has a share that stands, for tests of what decides
+    /// in it from elsewhere.
+    #[cfg(feature = "answer-in-browser")]
+    pub(crate) struct Inbox {
+        pub c: Arc<Conversations>,
+        account: crate::account::Account,
+        link: Mutex<tokio::sync::mpsc::UnboundedReceiver<String>>,
+    }
+
+    /// The one of the computer at `paths`, where `account` is logged in.
+    #[cfg(feature = "answer-in-browser")]
+    pub(crate) fn inbox(paths: &StatePaths, account: &crate::account::Account) -> Inbox {
+        let runtime = tokio::runtime::Handle::current();
+        let c = Arc::new(started(paths.clone(), runtime));
+        let link = Mutex::new(linked(&c));
+        let account = account.clone();
+        Inbox { c, account, link }
+    }
+
+    #[cfg(feature = "answer-in-browser")]
+    impl Inbox {
+        /// One question, in place of what was there under this id.
+        pub fn has(&self, id: &str, status: &str, draft: &str) {
+            let new = Incoming {
+                request_id: id.into(),
+                draft: (status == "draft").then(|| draft.into()),
+                ..item(status, "grt_1")
+            };
+            self.c.update(|s| {
+                s.inbox.retain(|i| i.request_id != id);
+                s.inbox.push(new);
+            });
+        }
+
+        pub fn item(&self, id: &str) -> Incoming {
+            self.c.incoming(id).unwrap()
+        }
+
+        /// What left since the last look: the answers, and why others got none.
+        pub fn left(&self) -> Vec<String> {
+            let left = left(&mut self.link.lock().unwrap()).into_iter();
+            left.map(|(_, said)| said).collect()
+        }
+
+        fn change(&self, id: &str, change: impl FnOnce(&mut Incoming)) {
+            let find =
+                |s: &mut Store| change(s.inbox.iter_mut().find(|i| i.request_id == id).unwrap());
+            self.c.update(find);
+        }
+
+        pub fn drafts(&self, id: &str, text: &str) {
+            self.change(id, |i| i.draft = Some(text.into()));
+        }
+
+        pub fn becomes(&self, id: &str, status: &str) {
+            self.change(id, |i| i.status = status.into());
+        }
+
+        pub fn lacks(&self, id: &str, field: &str) {
+            self.change(id, |i| match field {
+                "from" => i.from.clear(),
+                "from_device" => i.from_device.clear(),
+                "alias" => i.alias.clear(),
+                "expires_ms" => i.expires_ms = 0,
+                other => panic!("{other}"),
+            });
+        }
+
+        pub fn loses_its_share(&self) {
+            std::fs::write(weavr_client::grants_file(&self.c.paths), "[]").unwrap();
+        }
+
+        pub fn restarted(&self) -> Conversations {
+            started(self.c.paths.clone(), self.c.runtime.clone())
+        }
+
+        pub fn turns_to(&self, login: &str) {
+            log_in(&self.c, login);
+        }
+
+        pub fn turns_back(&self) {
+            crate::credentials::save(&self.c.paths, &self.account).unwrap();
+            self.c.account_changed();
         }
     }
 
@@ -2053,6 +2202,7 @@ mod tests {
         Some(Owner {
             browser: Some("Chrome · Android"),
             saw: Some(c.incoming("req_1").unwrap().rev),
+            ..Owner::default()
         })
     }
 
@@ -2120,6 +2270,7 @@ mod tests {
                         let owner = Some(Owner {
                             browser: Some(browser),
                             saw,
+                            ..Owner::default()
                         });
                         ready.wait();
                         f.c.settle(&f.c.account(), &seen, choice, owner)
@@ -2361,6 +2512,7 @@ mod tests {
             Some(Owner {
                 browser: Some("Chrome"),
                 saw: Some(0),
+                ..Owner::default()
             })
         };
         let choices = [Choice::Accept, Choice::Decline, own(), Choice::Discard];

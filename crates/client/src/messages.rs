@@ -52,7 +52,9 @@ pub const PROTOCOL: u32 = 1;
 /// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
 ///
 /// 16: [`Request::RemoteApproval`]; `remote_approval` in a [`RemoteBrowser`].
-pub const CONTRACT: u32 = 16;
+///
+/// 17: [`Request::DecidedInBrowser`].
+pub const CONTRACT: u32 = 17;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +332,9 @@ pub enum Request {
         #[serde(default)]
         browser: Option<String>,
     },
+    /// The questions that were decided on in a browser while no window was open
+    /// (`conversation-6` A-2). Each is told once: [`Response::DecidedInBrowser`].
+    DecidedInBrowser,
     /// Says that this interface shows its person who is connected from elsewhere (`remote-2`
     /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
     /// window counts until the connection ends, which anything else said on it does too. An
@@ -817,6 +822,9 @@ pub enum Response {
     RemoteOff(RemoteCut),
     /// A browser was forgotten, and cut if it was connected.
     RemoteForgotten(RemoteCut),
+    DecidedInBrowser {
+        request_ids: Vec<String>,
+    },
     /// This window counts now.
     Counted {
         /// How many do, this one among them.

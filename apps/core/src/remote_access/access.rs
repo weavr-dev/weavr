@@ -897,6 +897,13 @@ impl Gate {
     pub fn approval(&self) -> Approval {
         self.access.approval(self.stream)
     }
+
+    /// The label of the browser that proved to be there.
+    pub fn browser(&self) -> Option<String> {
+        let inner = self.access.inner();
+        let browser = inner.streams.get(&self.stream)?.browser.as_ref()?;
+        Some(browser.shown.label.clone())
+    }
 }
 
 /// One stream's place among the open ones; dropping it frees the place.

@@ -20,6 +20,8 @@ use super::super::noise::{DeviceKey, psk_from_code};
 use super::super::questions::Asked;
 use super::super::testing::{Browser, example_key, prologue};
 use super::*;
+use crate::conversation::Conversations;
+use crate::ipc::SignWindows;
 
 mod questions;
 #[cfg(feature = "share-to-watch")]
@@ -66,6 +68,12 @@ struct Service {
     work: Mutex<Option<WorkBody>>,
     icon: Mutex<Option<Vec<u8>>>,
     questions: Mutex<Vec<Asked>>,
+    /// The questions of a real inbox instead, and decisions on them.
+    inbox: Option<Arc<Conversations>>,
+    /// Whether a window of this computer is open.
+    windows: SignWindows,
+    /// The next decision waits for this.
+    decides: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     /// The next look, the next icon, or the next list of questions waits for this.
     holds: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
@@ -127,7 +135,30 @@ impl Local for Service {
     }
     fn questions(&self, account: &str) -> Vec<Asked> {
         self.read(format!("questions {account}"));
-        self.questions.lock().unwrap().clone()
+        let Some(inbox) = &self.inbox else {
+            return self.questions.lock().unwrap().clone();
+        };
+        let views = inbox.questions_of(account).into_iter();
+        let asked = views.map(|view| Asked {
+            agent: None,
+            ends_ms: view.expires_ms,
+            view,
+        });
+        asked.collect()
+    }
+    fn decide(&self, press: &Press, owner: crate::conversation::Owner<'_>) -> Result<(), No> {
+        self.note(format!("decides {}", press.request_id));
+        let holds = self.decides.lock().unwrap().take();
+        holds.map(|until| until.recv());
+        let owner = crate::conversation::Owner {
+            unseen: self.windows.count() == 0,
+            ..owner
+        };
+        let inbox = self.inbox.as_ref().expect("a real inbox");
+        let (account, id) = (&press.account, &press.request_id);
+        let decided = inbox.decide_in_browser(account, id, &press.choice, owner);
+        self.note(format!("decided {id}"));
+        decided.map_err(|code| code.map_or(RemoteError::NotFound.into(), No::refused))
     }
 }
 

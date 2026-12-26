@@ -14,22 +14,24 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use weavr_policy::Operation;
 use weavr_protocol::remote::{
-    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, QUESTIONS_FEATURE,
-    QuestionsBody, Record, RemoteError, SizeOwner, StateBody, ToBrowser, control_records,
-    from_browser, prologue,
+    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, OwnerDecision,
+    QUESTIONS_FEATURE, QuestionsBody, Record, RemoteError, SizeOwner, StateBody, ToBrowser,
+    control_records, from_browser, prologue,
 };
 use weavr_session::{Change, Owner};
+use weavr_types::shown_text;
 
 use super::RemoteLimits;
 use super::access::{Approval, Gate, PairError, Ticket};
 use super::noise::{Accepted, Channel, DeviceKey, NoiseError, Responder, Step};
-use super::ops::{self, Local, No, Op, approves};
+use super::ops::{self, Local, No, Op, Press, approves};
 use super::questions;
 use super::state;
 use super::timers::{Due, Timers};
 use super::typist::Typist;
 use super::view::{ForTeammate, Gauge, Shown, show};
 use super::work;
+use crate::conversation::Choice;
 use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
@@ -364,6 +366,8 @@ struct Talk<'a, F> {
     state: Option<StateBody>,
     /// How the questions of teammates stood when the browser was last told.
     questions: Option<QuestionsBody>,
+    /// The questions whose text it got, each by the number it had then.
+    opened: HashMap<String, u64>,
     /// Has another owner for every thread that types for this stream.
     typists: Arc<()>,
 }
@@ -390,6 +394,7 @@ async fn talk<F: Frames>(
         reading: HashMap::new(),
         state: None,
         questions: None,
+        opened: HashMap::new(),
         typists: Arc::default(),
     };
     if let Err(end) = talk.welcome(hello).await {
@@ -450,10 +455,11 @@ async fn carry_out(
         let (gate, local) = (gate.clone(), Arc::clone(&local));
         let work = move || {
             // Again: waiting for a thread can take a while.
-            gate.allows(Operation::Other).then(|| op.run(&*local))
+            let allowed = gate.allows(Operation::Other);
+            allowed.then(|| op.run(&*local, &gate))
         };
         let result = match tokio::task::spawn_blocking(work).await {
-            Ok(Some(result)) => result.map_err(No::from),
+            Ok(Some(result)) => result,
             Ok(None) => return,
             Err(_) => Err(RemoteError::Internal.into()),
         };
@@ -628,7 +634,16 @@ impl<F: Frames> Talk<'_, F> {
                     Reading::Work | Reading::Icon => result,
                 };
                 match result {
-                    Ok(answer) => self.wire.tell(&answer).await,
+                    Ok(answer) => {
+                        self.wire.tell(&answer).await?;
+                        if let ToBrowser::Question {
+                            request_id, rev, ..
+                        } = answer
+                        {
+                            self.opened.insert(request_id, rev);
+                        }
+                        Ok(())
+                    }
                     Err(code) => self.refuse(code, Some(id), None).await,
                 }
             }
@@ -793,9 +808,13 @@ impl<F: Frames> Talk<'_, F> {
                 id,
                 session_id,
                 name,
-            } => self.request(id, Ok(Op::Rename { session_id, name })).await,
+            } => {
+                let op: Result<_, No> = Ok(Op::Rename { session_id, name });
+                self.request(id, op).await
+            }
             FromBrowser::Terminate { id, session_id } => {
-                self.request(id, Ok(Op::Terminate { session_id })).await
+                let op: Result<_, No> = Ok(Op::Terminate { session_id });
+                self.request(id, op).await
             }
             FromBrowser::Look { id, work_id } => {
                 let valid = work::is_id(&work_id);
@@ -825,11 +844,48 @@ impl<F: Frames> Talk<'_, F> {
                 };
                 self.read(Reading::Question, id, true, read).await
             }
-            // No browser decides on questions yet (`conversation-6`).
-            FromBrowser::Decide { id, .. } => {
-                self.refuse(RemoteError::Unsupported, Some(id), None).await
+            FromBrowser::Decide {
+                id,
+                request_id,
+                rev,
+                decision,
+                text,
+            } => {
+                let op = self.press(request_id, rev, decision, text);
+                self.request(id, op).await
             }
         }
+    }
+
+    /// A decision on a question, if the page may make this one.
+    fn press(
+        &self,
+        request_id: String,
+        rev: u64,
+        decision: OwnerDecision,
+        text: Option<String>,
+    ) -> Result<Op, No> {
+        approves(&self.ticket.gate())?;
+        let choice = match (decision, text) {
+            (OwnerDecision::Accept, None) => Choice::Accept,
+            (OwnerDecision::Decline, None) => Choice::Decline,
+            (OwnerDecision::Discard, None) => Choice::Discard,
+            (OwnerDecision::Send, None) => Choice::Send(None),
+            (OwnerDecision::Send, Some(text)) if !shown_text(&text).trim().is_empty() => {
+                Choice::Send(Some(text))
+            }
+            _ => return Err(RemoteError::InvalidRequest.into()),
+        };
+        // Nobody says yes to a text that this page did not get (AC-7).
+        if choice.says_yes() && self.opened.get(&request_id) != Some(&rev) {
+            return Err(No::refused("changed"));
+        }
+        Ok(Op::Decide(Press {
+            account: self.ticket.account().account_id.clone(),
+            request_id,
+            rev,
+            choice,
+        }))
     }
 
     /// Reads something beside the other requests: neither waits for the other. One of each kind at
@@ -870,15 +926,15 @@ impl<F: Frames> Talk<'_, F> {
         Ok(())
     }
 
-    async fn request(&mut self, id: u32, op: Result<Op, RemoteError>) -> Result<(), End> {
+    async fn request(&mut self, id: u32, op: Result<Op, impl Into<No>>) -> Result<(), End> {
         let op = if self.ids.insert(id) {
-            op
+            op.map_err(Into::into)
         } else {
-            Err(RemoteError::InvalidRequest)
+            Err(RemoteError::InvalidRequest.into())
         };
         let queued = op.and_then(|op| {
             let queued = self.ops.try_send((id, op));
-            queued.map_err(|_| RemoteError::LimitExceeded)
+            queued.map_err(|_| No::from(RemoteError::LimitExceeded))
         });
         match queued {
             Ok(()) => Ok(()),

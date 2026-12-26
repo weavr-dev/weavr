@@ -1064,6 +1064,9 @@ impl DaemonHandler {
             Request::TalkCommands { names } => self.talk.show_commands(names),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
             Request::RemotePair => self.remote_pair(),
+            Request::DecidedInBrowser => Response::DecidedInBrowser {
+                request_ids: self.conversations.browser_news(),
+            },
             Request::Describe {
                 target,
                 description,
