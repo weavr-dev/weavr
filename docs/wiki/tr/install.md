@@ -166,16 +166,22 @@ macOS'ta:
 shasum -a 256 file.tar.gz
 ```
 
-GitHub'ın [sürümler sayfasında](https://github.com/weavr-dev/weavr/releases) dosyanın yanında gösterdiğiyle aynı olmalı. Windows dosyasının özeti [kurulum sayfasında](https://weavr.dev/kurulum.html) da yazar; ikisi de aynı olmalı. Bir şey farklıysa dosyayı kullanma. Bu, bozulmuş ya da değiştirilmiş bir dosyayı ortaya çıkarır. Onu kimin derlediğini söylemez.
+GitHub'ın [sürümler sayfasında](https://github.com/weavr-dev/weavr/releases) dosyanın yanında gösterdiğiyle aynı olmalı; uygulamanınki [ayrı bir sayfadadır](https://github.com/weavr-dev/weavr-app/releases). Komutun Windows dosyasının özeti [kurulum sayfasında](https://weavr.dev/kurulum.html) da yazar; ikisi de aynı olmalı. Bir şey farklıysa dosyayı kullanma. Bu, bozulmuş ya da değiştirilmiş bir dosyayı ortaya çıkarır. Onu kimin derlediğini söylemez.
 
-**Weavr'ın kaynağından mı derlendi?** GitHub bunu komut ve servisi için 1.0.38'den beri kaydeder. Kaydı GitHub'ın komut satırı programı `gh` denetler. Ayrı bir programdır ve GitHub'a bir kez giriş yapmanı ister:
+**Weavr'ın kaynağından mı derlendi?** GitHub bunu komut ve servisi için 1.0.38'den, masaüstü uygulaması için 1.0.13'ten beri kaydeder. Kaydı GitHub'ın komut satırı programı `gh` denetler. Ayrı bir programdır ve GitHub'a bir kez giriş yapmanı ister:
 
 ```sh
 gh auth login
 gh attestation verify weavr-1.0.38-linux-x86_64.tar.gz --repo weavr-dev/weavr
 ```
 
-Dosyayı indirdiğin adıyla yaz. "Verification succeeded" çıkarsa tam bu dosyayı Weavr'ın herkese açık deposundaki bir iş akışı derlemiştir. Başka her sonuç, yalnızca `HTTP 404` yazsa bile, kanıtlanmadığı anlamına gelir.
+Uygulama ayrı bir depodan gelir, bu yüzden son sözcük değişir:
+
+```powershell
+gh attestation verify weavr-app-1.0.13-windows-x86_64.zip --repo weavr-dev/weavr-app
+```
+
+Dosyayı indirdiğin adıyla yaz. "Verification succeeded" çıkarsa tam bu dosyayı herkese açık o depodaki bir iş akışı derlemiştir. Başka her sonuç, yalnızca `HTTP 404` yazsa bile, kanıtlanmadığı anlamına gelir.
 
 Bu, Windows için bir imza değildir; Windows sormaya devam eder.
 
