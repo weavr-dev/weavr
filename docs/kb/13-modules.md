@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.9) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-26 (v1.10) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -128,6 +128,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`adapter-12`](../specs/2026-12-24-adapter-12.md) | `adapter` | Offering the skill | — | v1, implemented |
 | [`adapter-13`](../specs/2026-12-24-adapter-13.md) | `adapter` | Agents and shells go on by themselves after a restart, in every workspace | — | v3, implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
+| [`identity-2`](../specs/2026-12-26-identity-2.md) | `identity`, `conversation` | Changing the user: the earlier account stays until the other one is confirmed | B3 | v1 (2026-12-26, asked for by the founder); details under delegated approval |
 | [`protocol-1`](../specs/2026-12-21-protocol-1.md) | `protocol` | Envelope, version, error codes | B3, B4 | v1, B3 part implemented |
 | `relay` slices | `relay` | Link, routing, delivery; then the status feed of shared sessions and resolving an alias to a session id (OQ-18) | B3, B4 | not published (closed service) |
 | `web-1` | surface | Web shell: navigation, responsive frame, the browser client's identity and transport (OQ-02, OQ-21) | B3 | not published (closed client) |
