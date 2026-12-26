@@ -126,7 +126,7 @@ Her biri bir promise döndürür. Modun buna izni yoksa nedenini söyleyerek hat
 
 `weavr.fetch` şunları bilir: `GET`, `POST`, `PUT`, `PATCH` ve `DELETE`.
 
-`weavr.send` ile gelen satır, ajan boşken ve orada kimse yazmıyorken yazılır. On dakika içinde bu olmazsa vazgeçilir. İnsanlar bir moda **Ajanlara sormadan yazsın** iznini verebilir.
+`weavr.send` ile gelen satır, ajan boşken ve orada kimse yazmıyorken yazılır. On dakika içinde bu olmazsa vazgeçilir. İnsanlar bir moda **Ajanlara sormadan yazsın** iznini verebilir. O zaman da terminali bir ekip arkadaşı görebiliyorsa satır önce gösterilir. Bütün modlardan birlikte saatte en çok 20 satır gösterilmeden gider; sonraki, nedenini söyleyerek hata verir. Aynı anda en çok 8 satır bekler.
 
 ## Panelin parçaları
 

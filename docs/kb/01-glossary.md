@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-26 (v1.9) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.11) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -70,7 +70,9 @@ Code, file, message-field and command names are in English, and so are the docum
 
 | Term | Code name | Meaning | Owning module |
 | --- | --- | --- | --- |
-| Release | `release` | A published build of Weavr for one system, named by version and commit (🟡) | `update` |
+| Release | `release` | A published version with a number of its own. It holds one build for each system, and it stays (🟡) | `update` |
+| Build | `build` | The programs of one version for one system, as one archive (🟡) | `update` |
+| Attestation | `attestation` | A statement, signed by GitHub, of which workflow built a file. Not a signature of the program (🟡) | `update` |
 | Update | `update` | Putting the programs of a newer release in place of the installed ones (🟡) | `update` |
 
 ## Mods and designs
@@ -82,6 +84,8 @@ A surface concept: only the desktop app knows them (ADR-0019, 🟡).
 | Mod | `mod` (in Rust `mods`) | A folder with a manifest and a script that adds a panel, commands or notices to the app |
 | Design | `design` | How the whole window looks and which mods stand where. Data only. Not a `layout`: that is the tree of tabs and panes and belongs to `session` |
 | Permission | `permission` | Something a mod may do beyond drawing, agreed to by its owner. Not a `grant`: that is between people |
+| Unseen | `unasked` | Its owner's choice, for one mod, that a line or a start is not shown to them first. Not an `approval_mode`: that is about requests of other people (🟡) |
+| What a mod did | `deeds` | The list, on this computer only, of the lines a mod gave to agents and the agents it started. The limits are counted from it (🟡) |
 | Gallery | `gallery` | The public list of mods and designs that people publish in repositories of their own. Being in it is no promise |
 
 ## Surfaces

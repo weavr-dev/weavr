@@ -1,4 +1,4 @@
-@ weavr 1f38550 with the corrected texts that go in before this change (the programs are those that follow 1.0.38) and weavr-app 75a9b5a (those that follow 1.0.12)
+@ weavr aadaace (shortly after 1.0.39) and weavr-app 2c1b686 (those of 1.0.13)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -24,11 +24,12 @@ Inside Weavr it stays on, and the installer says so | w:install/install.ps1 | lo
 What the SHA-256 shows and what not | w:README.md | It finds a damaged or mixed-up file.
 Each system may carry an older version than the newest | w:install/install.sh | A target may carry an older build than the release
 macOS: finished programs through install.sh | w:install/install.sh | system="macos"
-The line that the installer names for the PATH; that zsh reads another file is of zsh, not of Weavr | w:install/install.sh | >> ~/.profile
+The installer prints the line for the PATH; which file zsh reads is of zsh, not of Weavr | w:install/install.sh | to your PATH, for example
 Every version stays, and `edge` holds the newest again | w:README.md | Every version stays on the
 How to install one certain version, and that it goes on to newer ones | w:ci/release.py | WEAVR_VERSION=
 The app always comes in its newest version | a:packaging/windows/app.ps1 | the app is always the latest
 Proof of origin | w:README.md | gh attestation verify <file>
+The same for the app, from its repository | a:.github/workflows/release.yml | gh attestation verify <file>
 The installer compares with weavr.dev only | w:docs/specs/2026-12-26-update-3.md | **The first installation.**
 
 # first-steps.md
@@ -93,7 +94,7 @@ Copy, paste, new line | a:src/ui/keys.rs | pub fn press
 Shift+PageUp, menu key, Tab, Alt+Up | a:locales/en.json | key:keyboard.more
 Keys in the list | a:src/ui/column.rs | ("home", _)
 Ctrl and the wheel change the size of the text | a:src/ui/terminal.rs | TerminalEvent::TextSize
-Several lines are pasted at once in the app | a:src/ui/terminal.rs | pub fn paste
+Several lines into a shell: the app asks too | a:src/ui/pasting.rs | Paste::Asks
 Mouse in the terminal interface | w:apps/weavr/messages/en.json | key:tui.mouse.buttons
 10,000 lines | w:apps/weavr/src/tui/find.rs | HISTORY_LINES
 Several lines into a shell: a question | w:docs/specs/2026-12-23-session-7.md | P-4
@@ -184,6 +185,7 @@ The line that the agent gets | a:locales/en.json | key:talk.line
 
 # browser.md
 What a paired browser may do | w:apps/weavr/messages/en.json | key:remote.allows
+Its page comes from Weavr's server | a:locales/en.json | key:remote.page
 The code: once, five minutes | w:apps/weavr/messages/en.json | key:remote.pair_waits
 Browsers that are new enough | w:docs/specs/2026-12-22-remote-1.md | A browser without X25519
 90 days | w:docs/specs/2026-12-22-remote-1.md | D-6
@@ -208,6 +210,7 @@ The interface | a:docs/mods.md | ## Your first mod
 What a script finds | a:crates/mods/src/prelude.js | const weavr = {
 An unknown field is an error | a:crates/model/src/mods.rs | struct Written {
 The folder has the name of the id | a:src/mods/store.rs | the folder is called
+Another name of the folder is shown as a mistake | a:src/mods/store.rs | const NAME
 A new permission stops the mod | a:locales/en.json | key:mods.asks_more
 
 # mod-reference.md

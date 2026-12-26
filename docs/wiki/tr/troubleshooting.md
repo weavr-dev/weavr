@@ -26,7 +26,7 @@ Bir tarayıcı dosyaya zararlı yazılım derse izin verme. [Önce sor](https://
 
 ### Kurduktan sonra "weavr" bulunamıyor
 
-**Yeni** bir terminal aç: açık olan, yeni PATH'i henüz bilmez. Linux ve macOS'ta kurulumun sonunda yazana bak: `~/.local/bin` klasörünün nasıl ekleneceğini söyler. Mac'te satır başka bir dosyaya yazılmalıdır, bkz. [kurulum](install.md).
+**Yeni** bir terminal aç: açık olan, yeni PATH'i henüz bilmez. Linux ve macOS'ta kurulumun sonunda yazana bak: `~/.local/bin` klasörünün nasıl ekleneceğini söyler. Mac'te satırın yeri `~/.zprofile` dosyasıdır, bkz. [kurulum](install.md).
 
 ### `weavr-core` bulunamadı ya da "Weavr servisi kurulu değil"
 
@@ -42,21 +42,21 @@ Neden bu değilse Weavr'a sor, Weavr dışındaki bir terminalde:
 weavr update
 ```
 
-Aşağıdaki üçü bunun yanıtlarıdır. Üçünde de hiçbir şey kurulmamıştır ve terminallerin sürer. Güncellemeler kendiliğinden geliyorsa Weavr bir saat içinde yeniden bakar. Masaüstü uygulaması yalnızca yanlarında yazan sözcüğü gösterebilir.
+Aşağıdaki üçü bunun yanıtlarıdır. Üçünde de hiçbir şey kurulmamıştır ve terminallerin sürer. Güncellemeler kendiliğinden geliyorsa Weavr bir saat içinde yeniden bakar. 1.0.14'ten eski bir uygulama yalnızca yanlarında yazan sözcüğü gösterir.
 
 ### "GitHub yeni sürüm için yanıt vermedi"
 
-Uygulamada: `update_github_unreachable`. Weavr yeni bir sürümü ancak weavr.dev ile GitHub aynı dosyayı gösterince kurar; GitHub'a ise sorulamadı.
+Eski uygulamada: `update_github_unreachable`. Weavr yeni bir sürümü ancak weavr.dev ile GitHub aynı dosyayı gösterince kurar; GitHub'a ise sorulamadı.
 
 Çoğunlukla beklemek yeter. Ağın GitHub'ı sürekli engelliyorsa [elle kur](install.md).
 
 ### "weavr.dev yeni bir sürüm sunuyor ama GitHub'da henüz yok"
 
-Uygulamada: `update_not_at_github`. İkisi henüz aynı yerde değil. Bir şey yapman gerekmez. Sonraki bakışı bekle.
+Eski uygulamada: `update_not_at_github`. İkisi henüz aynı yerde değil. Bir şey yapman gerekmez. Sonraki bakışı bekle.
 
 ### "weavr.dev ile GitHub yeni bir sürüm için farklı dosyalar gösteriyor"
 
-Uygulamada: `update_sources_differ`. Terminal arayüzü en alt satırında **! Güncelleme kurulmadı** yazar, yazdığın `weavr` komutları da bunu kendi yanıtlarından önce söyler.
+Eski uygulamada: `update_sources_differ`. Uygulama, penceresi boyunca bir satırda **Güncelleme kurulmadı** yazar; terminal arayüzü en alt satırında **! Güncelleme kurulmadı** yazar, yazdığın `weavr` komutları da bunu kendi yanıtlarından önce söyler.
 
 Bunu ciddiye al. Bizim bir hatamız olabilir. Biri iki yerden birinde dosyayı değiştirmiş de olabilir.
 

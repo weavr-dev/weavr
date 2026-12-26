@@ -258,9 +258,9 @@ setInterval(look, 20000);
 
 | Gördüğün | Nedeni |
 | --- | --- |
-| Mod sayfada yok | Klasör, modlar klasörünün hemen içinde değil ya da adında küçük harf, rakam ve `-` dışında bir işaret var |
+| Mod sayfada yok | Klasör, modlar klasörünün hemen içinde değil |
 | "Bu modda bir hata var" | Orada yazan dosyaya ve satıra bak |
-| "Okunamıyor" | `mod.json` içinde bir yanlış var: Weavr'ın bilmediği bir alan ya da klasörün adıyla aynı olmayan bir `id` |
+| "Okunamıyor" | Nedeni arkasında yazar: `mod.json` yok, içinde Weavr'ın bilmediği bir alan var, `id` klasörün adıyla aynı değil ya da bu adda küçük harf, rakam ve `-` dışında bir işaret var |
 | Panel boş | Henüz izin verilmedi ya da işlevin hiçbir şey döndürmedi |
 | Basınca bir şey olmuyor | **Ayrıntılar** bölümüne bak. `weavr.go` ve benzerleri yalnızca bir basıştan hemen sonra çalışır |
 
