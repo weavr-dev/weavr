@@ -45,7 +45,7 @@ curl -fsSL https://weavr.dev/install.sh | sh
 
 No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. To install without it, set the environment variable `WEAVR_NO_AUTO_UPDATE` to `1` first. The programs are not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
 
-Every version stays on the [releases page](https://github.com/weavr-dev/weavr/releases), with what changed in it, how to install exactly that one and how to check a download. The pre-release `edge` there is where weavr.dev takes new versions from; it is replaced with each of them.
+Every version stays on the [releases page](https://github.com/weavr-dev/weavr/releases), with what changed in it, how to install exactly that one and how to check a download. weavr.dev takes new versions from there. The pre-release `edge` holds the newest one again; it is replaced with each of them.
 
 ### Build from source
 
@@ -119,13 +119,13 @@ certutil -hashfile file.zip SHA256
 
 On Linux it is `sha256sum file.tar.gz`, on macOS `shasum -a 256 file.tar.gz`. The value has to be the one that GitHub shows beside the file in the [releases](https://github.com/weavr-dev/weavr/releases). It finds a damaged or mixed-up file. It does not prove who built it.
 
-**Proof of origin is being added:** with it, anybody can check that a file was built by a workflow of this repository, and from which commit. It is not there yet. It will not be a signature for Windows either, so Windows goes on asking.
+**Proof of origin.** GitHub attests every build in a release that has a number: with the [GitHub CLI](https://cli.github.com), `gh attestation verify <file> --repo weavr-dev/weavr` tells whether a workflow of this repository built that file. It is not a signature for Windows, so Windows goes on asking.
 
 **Who releases.** The [workflows](.github/workflows) of this repository build, test and publish every release from the source in it. A change gets into `main` only through a pull request that a maintainer merges. Responsible for releases: [@AquaReqia](https://github.com/AquaReqia).
 
 ## What Weavr connects to
 
-By itself Weavr opens one connection: once a day it asks weavr.dev for a newer version and installs it. The request says nothing about you, your terminals or your projects, and `weavr update --off` turns it off. Every other connection begins with something you do:
+By itself Weavr looks for one thing: once a day it asks weavr.dev for a newer version. Only if there is one, it also asks github.com, and installs it if both name the same file. The requests say nothing about you, your terminals or your projects, and `weavr update --off` turns them off. Every other connection begins with something you do:
 
 - After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`.
   - **What the server keeps:** your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom, about which terminal and when.

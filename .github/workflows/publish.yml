@@ -548,7 +548,7 @@ jobs:
       - name: The release with this number
         run: python3 ci/release.py publish out
 
-  # `edge`, which weavr.dev looks at. It gets the files of the release that stays, not those of this
+  # `edge`, the newest build under one name. It gets the files of the release that stays, not those of this
   # run: they are the same but for one case, a tag whose run was quicker with this number.
   publish:
     needs: [changes, numbered]
