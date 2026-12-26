@@ -54,6 +54,7 @@ mod connection;
 pub mod frame;
 mod grants;
 pub mod messages;
+mod pair_picture;
 mod paths;
 mod platform;
 mod program_icon;
@@ -77,6 +78,7 @@ pub use messages::{
     SessionView, ShareWhat, ShownCommands, TalkList, TalkState, TalkView, UpdateView, WentOn,
     WorkspaceView,
 };
+pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;
 pub use program_icon::program_icon;
 pub use search::{find, installed, search_path};

@@ -994,6 +994,9 @@ impl Service<'_> {
             }
             Ok(Response::RemoteCode { code, offer, .. }) => {
                 let account = account::load(self.paths);
+                let picture = account
+                    .as_ref()
+                    .and_then(|a| crate::ipc::PairPicture::new(a, &code));
                 let place = account.map(|a| (printable(&a.server), printable(&a.device_name)));
                 let (server, computer) = place.unwrap_or_default();
                 app.browsers.code = Some(browsers::Code {
@@ -1001,6 +1004,7 @@ impl Service<'_> {
                     offer,
                     server,
                     computer,
+                    picture,
                 });
             }
             Ok(_) => {}
