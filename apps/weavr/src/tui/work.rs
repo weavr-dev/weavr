@@ -139,6 +139,7 @@ mod tests {
             about: Some("npm run build".into()),
             rows: (1..=number).map(|n| format!("row {n}")).collect(),
             running,
+            cut: false,
         })
     }
 

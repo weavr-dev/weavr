@@ -28,6 +28,8 @@ struct Waiting {
     /// Not asked for again before.
     next: Instant,
     ends: Instant,
+    /// The computer id of the account that leaves once this one is confirmed (`identity-2`).
+    replaces: Option<String>,
 }
 
 /// What asking once led to.
@@ -69,7 +71,15 @@ impl Logins {
         all.insert(login, one);
     }
 
-    pub async fn start(&self, server: String, device_name: String, dev: Option<&str>) -> Response {
+    /// `replaces`: the computer id of an account that works here and that this login is to take
+    /// the place of.
+    pub async fn start(
+        &self,
+        server: String,
+        device_name: String,
+        dev: Option<&str>,
+        replaces: Option<String>,
+    ) -> Response {
         let relay = Relay::new(&server);
         let started = relay
             .login_start(&device_name, std::env::consts::OS, dev)
@@ -92,6 +102,7 @@ impl Logins {
             ends: now
                 .checked_add(ends)
                 .unwrap_or(now + Duration::from_secs(3600)),
+            replaces,
         };
         self.keep(login.clone(), one);
         Response::LoginStarted {
@@ -101,9 +112,12 @@ impl Logins {
         }
     }
 
-    /// Whether `login` still waits for its person.
-    pub fn waits(&self, login: &str) -> bool {
-        self.waiting().contains_key(login)
+    /// Whether `login` waits for its person and may not take the place of `here`: it began
+    /// without the wish to, or when another account was here.
+    pub fn is_barred_by(&self, login: &str, here: &Account) -> bool {
+        let waiting = self.waiting();
+        let one = waiting.get(login);
+        one.is_some_and(|one| one.replaces.as_ref() != Some(&here.device_id))
     }
 
     /// Asks the relay once whether the person confirmed `login`.
@@ -174,6 +188,7 @@ mod tests {
             interval: Duration::from_secs(5),
             next: now + Duration::from_secs(5),
             ends: now + Duration::from_secs(ends_in),
+            replaces: None,
         }
     }
 

@@ -367,10 +367,13 @@ impl Channel {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use serde_json::Value;
     use weavr_protocol::remote::{Purpose, parse_pair_code};
 
     use super::super::store::hex;
-    use super::super::testing::{Browser, example_key, prologue, text, unhex, vectors};
+    use super::super::testing::{
+        Browser, example_key, key_in, prologue, sharing_vectors, text, unhex, vectors,
+    };
     use super::*;
 
     const DEVICE: &str = "dev_1112131415161718191a1b1c";
@@ -433,11 +436,10 @@ mod tests {
 
     /// Both sides against the published frames: this computer's code answers a browser played
     /// by `snow`, and every frame of either side is byte for byte the example.
-    #[test]
-    fn ac_1_snow_produces_the_published_example() {
-        let v = vectors();
-        assert_eq!(hex(&psk_from_code(&code())), text(&v["psk_hex"]));
-        let key = device();
+    fn snow_produces(v: &Value, purposes: [Purpose<'_>; 2], label: &str) {
+        let psk = psk_from_code(&parse_pair_code(text(&v["pair_code"])).unwrap());
+        assert_eq!(hex(&psk), text(&v["psk_hex"]));
+        let key = DeviceKey::from_private(key_in(v, "device_static")).unwrap();
         assert_eq!(
             hex(&key.public()),
             text(&v["keys"]["device_static"]["public_hex"])
@@ -445,14 +447,13 @@ mod tests {
         let browser: [u8; 32] = unhex(&v["keys"]["browser_static"]["public_hex"])
             .try_into()
             .unwrap();
-        let ephemeral = example_key("device_ephemeral");
-        let psk = psk_from_code(&code());
-        for (purpose, meant) in [("connect", Purpose::Connect), ("pair", Purpose::Pair)] {
+        let ephemeral = key_in(v, "device_ephemeral");
+        for (purpose, meant) in ["connect", "pair"].into_iter().zip(purposes) {
             let case = &v[purpose];
             let about = unhex(&case["prologue_hex"]);
             assert_eq!(about, prologue(meant, DEVICE));
-            let own = example_key("browser_static");
-            let first = Some(example_key("browser_ephemeral"));
+            let own = key_in(v, "browser_static");
+            let first = Some(key_in(v, "browser_ephemeral"));
             let mut played = if purpose == "pair" {
                 Browser::pair_with(&own, &psk, &about, first.as_ref())
             } else {
@@ -497,10 +498,10 @@ mod tests {
                 Accepted::Known(it) => (it.browser, it.channel),
                 Accepted::Paired {
                     browser,
-                    label,
+                    label: said,
                     channel,
                 } => {
-                    assert_eq!(label, "Chrome · Windows");
+                    assert_eq!(said, label);
                     (browser, channel)
                 }
             };
@@ -516,6 +517,55 @@ mod tests {
                     assert_eq!(channel.opened(), message["nonce"].as_u64().unwrap());
                     assert_eq!(channel.open(&frame).unwrap(), record);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn ac_1_snow_produces_the_published_example() {
+        let own = [Purpose::Connect, Purpose::Pair];
+        snow_produces(&vectors(), own, "Chrome · Windows");
+    }
+
+    /// `remote-2`, AC-3: the channel of one sharing, the first time and when the browser is back.
+    #[test]
+    fn ac_3_snow_produces_the_published_example_of_a_sharing() {
+        let v = sharing_vectors();
+        let grant_id = text(&v["grant_id"]);
+        snow_produces(&v, [Purpose::Share { grant_id }; 2], "Firefox · Linux");
+    }
+
+    /// `remote-2`, AC-11: neither side opens the other's first message when one of them means
+    /// another sharing or the owner's own access.
+    #[test]
+    fn ac_11_the_channel_of_a_sharing_opens_for_nothing_else() {
+        let v = sharing_vectors();
+        let key = DeviceKey::from_private(key_in(&v, "device_static")).unwrap();
+        let own = key_in(&v, "browser_static");
+        let psk: [u8; 32] = unhex(&v["psk_hex"]).try_into().unwrap();
+        let here = unhex(&v["connect"]["prologue_hex"]);
+        let others = v["refused_prologues"].as_array().unwrap();
+        assert_eq!(others.len(), 3);
+        for other in others.iter().map(|o| unhex(&o["prologue_hex"])) {
+            for (meant, said) in [(&here, &other), (&other, &here)] {
+                let first = Browser::connect(&own, &key, said).write(b"");
+                let responder = Responder::connect(&key, meant).unwrap();
+                let step = responder.step(&first, &anybody);
+                assert_eq!(refused(step), NoiseError::Failed);
+                let first = Browser::pair(&own, &psk, said).write(b"");
+                let responder = Responder::pair(&key, meant, &psk).unwrap();
+                assert_eq!(refused(responder.step(&first, &nobody)), NoiseError::Failed);
+            }
+            // The computer's answer, to a browser that began with the other one.
+            for kind in ["connect", "pair"] {
+                let ephemeral = Some(key_in(&v, "browser_ephemeral"));
+                let mut browser = match kind {
+                    "pair" => Browser::pair_with(&own, &psk, &other, ephemeral.as_ref()),
+                    _ => Browser::connect_with(&own, &key, &other, ephemeral.as_ref()),
+                };
+                browser.write(b"");
+                let answer = unhex(&v[kind]["handshake"][1]["frame_hex"]);
+                assert!(browser.read(&answer).is_err(), "{kind}");
             }
         }
     }

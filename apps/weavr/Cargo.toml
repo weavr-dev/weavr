@@ -15,6 +15,11 @@ path = "src/lib.rs"
 name = "weavr"
 path = "src/main.rs"
 
+[features]
+# See `weavr-types`.
+share-to-watch = ["weavr-types/share-to-watch"]
+share-to-type = ["share-to-watch", "weavr-types/share-to-type"]
+
 [dependencies]
 clap.workspace = true
 crossterm.workspace = true

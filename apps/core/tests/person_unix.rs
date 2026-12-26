@@ -181,20 +181,13 @@ fn a_program_in_a_session_cannot_describe_one() {
     assert!(text.contains("exit=3"), "{text}");
 }
 
-#[test]
-fn an_orphan_from_a_session_cannot_pass_the_gates() {
-    let home = Home(tempfile::tempdir().unwrap());
-    // From a person's own shell the command gets past the check: there is no such question.
-    let person = home.weavr(&["inbox", "accept", "req_1"]);
-    let said = String::from_utf8_lossy(&person.stderr).into_owned();
-    assert_ne!(person.status.code(), Some(3), "{said}");
-
-    // The pane's shell leaves a program behind and exits: its parent is gone when it asks.
+/// What `command` says when a pane's shell leaves it behind and exits: its parent is gone when it
+/// asks.
+fn said_by_an_orphan(home: &Home, command: &str) -> String {
     let result = home.0.path().join("orphan.txt");
     let script = format!(
-        "(trap '' HUP; sleep 1; {weavr} inbox accept req_1 > {out}.tmp 2>&1; \
+        "(trap '' HUP; sleep 1; {command} > {out}.tmp 2>&1; \
          echo \"exit=$?\" >> {out}.tmp; mv {out}.tmp {out}) & trap '' HUP; sleep 0.2",
-        weavr = cli(),
         out = result.display()
     );
     let started = home.weavr(&[
@@ -205,8 +198,43 @@ fn an_orphan_from_a_session_cannot_pass_the_gates() {
         "{}",
         String::from_utf8_lossy(&started.stderr)
     );
-    let text = wait_for(&result);
+    wait_for(&result)
+}
+
+#[test]
+fn an_orphan_from_a_session_cannot_pass_the_gates() {
+    let home = Home(tempfile::tempdir().unwrap());
+    // From a person's own shell the command gets past the check: there is no such question.
+    let person = home.weavr(&["inbox", "accept", "req_1"]);
+    let said = String::from_utf8_lossy(&person.stderr).into_owned();
+    assert_ne!(person.status.code(), Some(3), "{said}");
+
+    let text = said_by_an_orphan(&home, &format!("{} inbox accept req_1", cli()));
     assert!(text.contains("exit=3"), "refused as not a person: {text}");
+}
+
+/// The same with nothing of the session left on it (ADR-0010). Only Linux gives the service what
+/// left one of its sessions.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_left_the_tree_and_cleared_its_environment_is_refused() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let command = format!(
+        "env -i WEAVR_HOME={} {} inbox accept req_1",
+        home.0.path().display(),
+        cli()
+    );
+    let text = said_by_an_orphan(&home, &command);
+    assert!(text.contains("exit=3"), "refused as not a person: {text}");
+}
+
+/// What a person leaves running from a session, as a terminal multiplexer does, is no answer to a
+/// teammate's question: it goes on reaching what every program in a session reaches.
+#[test]
+fn an_orphan_from_a_session_is_not_taken_for_an_answer() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let text = said_by_an_orphan(&home, &format!("{} inbox", cli()));
+    assert!(text.contains("exit=0"), "{text}");
 }
 
 /// Says what an interface says that shows who is connected. The window is open while the

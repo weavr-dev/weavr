@@ -92,6 +92,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::PairBrowser
         | Action::ForgetBrowser(_)
         | Action::CancelLogin
+        | Action::ChangeUser
         | Action::Update(UpdateAsk::Install)
         | Action::Paste(_)
         | Action::PasteLines(..)
@@ -143,6 +144,7 @@ fn does_harm(action: &Action) -> bool {
             | UpdateAsk::Restart,
         )
         | Action::CopyPairCode
+        | Action::CopyLiveCode
         | Action::AskForgetBrowser { .. }
         | Action::TakeBackClosed
         | Action::ToggleAskClosing

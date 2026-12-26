@@ -1,5 +1,6 @@
-//! A teammate's browser at a shared terminal (`remote-2`, AC-1, AC-8, AC-12). Watching and typing
-//! are open only in a build with `share-terminal`, so these tests run with it and without it.
+//! A teammate's browser at a shared terminal (`remote-2`, AC-1, AC-8, AC-12). Each of the two
+//! choices has a build feature that opens it, `share-to-watch` and `share-to-type`, so these tests
+//! run without both, with the first and with the second, which holds the first.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use weavr_policy::*;
@@ -140,16 +141,30 @@ fn grants() -> Vec<(&'static str, Option<Grant>, Answers)> {
     ]
 }
 
+/// Whether this build knows nothing of it: what the operation needs is closed, or the grant holds
+/// something that is.
+#[cfg(feature = "share-to-watch")]
+fn closed(grant: Option<&Grant>, operation: Operation) -> bool {
+    let needs = match operation {
+        Operation::Watch => Capability::View,
+        Operation::Type | Operation::Other => Capability::Control,
+    };
+    let held = grant.iter().flat_map(|g| &g.capabilities);
+    !needs.is_open() || held.into_iter().any(|c| c.is_live() && !c.is_open())
+}
+
 /// AC-1, AC-11 · WR-SEC-01, 02: every row, grant and key. A browser that proved no key, the key
 /// of another sharing or that of the owner's own access reaches nothing, and what is refused
 /// anyway is refused for the same reason with any key.
-#[cfg(feature = "share-terminal")]
+#[cfg(feature = "share-to-watch")]
 #[test]
 fn only_the_named_person_with_the_paired_browser_reaches_the_named_session() {
     let keys = [Some("grt_1"), None, Some("grt_2"), Some(OWN_DEVICE)];
     let mut allowed = Vec::new();
     for (name, grant, answers) in grants() {
         for ((row, session_id, operation), answer) in ROWS.into_iter().zip(answers) {
+            let unknown = closed(grant.as_ref(), operation);
+            let answer = unknown.then_some(Reason::CapabilityUnavailable).or(answer);
             for paired_grant_id in keys {
                 let decision = decide_shared(&SharedRequest {
                     session_id,
@@ -180,12 +195,47 @@ fn only_the_named_person_with_the_paired_browser_reaches_the_named_session() {
     let rows = ROWS.map(|(row, ..)| row);
     let watching = [rows[0], rows[1]].map(|row| ("view", row));
     let typing = [rows[0], rows[1], rows[3], rows[4]].map(|row| ("view with control", row));
-    assert_eq!(allowed, [&watching[..], &typing[..]].concat());
+    let typing = if cfg!(feature = "share-to-type") {
+        &typing[..]
+    } else {
+        &[]
+    };
+    assert_eq!(allowed, [&watching[..], typing].concat());
+}
+
+/// AC-12, WR-SEC-03: where only watching is open, nobody types, whatever they hold. A grant that
+/// says so opens nothing, not even the watching in it, and none can be made.
+#[cfg(all(feature = "share-to-watch", not(feature = "share-to-type")))]
+#[test]
+fn a_build_that_only_lets_watch_lets_nobody_type() {
+    assert!(Capability::View.is_open() && !Capability::Control.is_open());
+    let one = Scope::Session(FRONTEND.into());
+    for set in 0..1 << Capability::ALL.len() {
+        let held: Vec<Capability> = (0..Capability::ALL.len())
+            .filter(|i| set & (1 << i) != 0)
+            .map(|i| Capability::ALL[i])
+            .collect();
+        let grant = grant(&held);
+        for operation in [Operation::Watch, Operation::Type, Operation::Other] {
+            let decision = decide_shared(&request(Some(&grant), operation));
+            let watches = operation == Operation::Watch
+                && held.contains(&Capability::View)
+                && !held.contains(&Capability::Control);
+            let allowed = matches!(decision, Decision::Allow { .. });
+            assert_eq!(allowed, watches, "{held:?} {operation:?}");
+        }
+        if held.contains(&Capability::Control) {
+            let (elif, limits) = (Some("acc_elif"), Limits::default());
+            let new = check_new_grant(&held, &one, elif, Length::Secs(900), None, &limits);
+            let refused = matches!(new, Err(GrantError::CapabilityUnavailable(_)));
+            assert!(refused, "{held:?}: {new:?}");
+        }
+    }
 }
 
 /// AC-1, WR-SEC-03: whatever else a grant holds, typing takes both `view` and `control`, and
 /// watching takes `view`. No other capability stands in for one of them.
-#[cfg(feature = "share-terminal")]
+#[cfg(feature = "share-to-type")]
 #[test]
 fn watching_never_becomes_typing() {
     for set in 0..1 << Capability::ALL.len() {
@@ -208,10 +258,16 @@ fn watching_never_becomes_typing() {
 
 /// AC-1, WR-TEST-02: until its end and not at it, and never for longer than an hour from now,
 /// also when the clock of the computer was set back.
-#[cfg(feature = "share-terminal")]
+#[cfg(feature = "share-to-watch")]
 #[test]
 fn a_shared_terminal_closes_at_its_end() {
-    let both = grant(&[Capability::View, Capability::Control]);
+    let (whole, operations): (_, &[Operation]) = match Capability::Control.is_open() {
+        true => (
+            grant(&[Capability::View, Capability::Control]),
+            &[Operation::Watch, Operation::Type],
+        ),
+        false => (grant(&[Capability::View]), &[Operation::Watch]),
+    };
     let edges = [
         (NOW - 1, Some(Reason::Expired)),
         (NOW, Some(Reason::Expired)),
@@ -223,9 +279,9 @@ fn a_shared_terminal_closes_at_its_end() {
     for (end, refused) in edges {
         let grant = Grant {
             expires_at: Some(end),
-            ..both.clone()
+            ..whole.clone()
         };
-        for operation in [Operation::Watch, Operation::Type] {
+        for operation in operations.iter().copied() {
             let reason = match decide_shared(&request(Some(&grant), operation)) {
                 Decision::Allow { .. } => None,
                 Decision::Deny { reason, .. } => Some(reason),
@@ -236,7 +292,7 @@ fn a_shared_terminal_closes_at_its_end() {
     // A clock that is far off is no way in either.
     let endless = Grant {
         expires_at: Some(i64::MAX),
-        ..both
+        ..whole
     };
     let decision = decide_shared(&SharedRequest {
         now: -1,
@@ -273,7 +329,7 @@ fn sharing_a_terminal_is_the_only_approval() {
 
 /// AC-8: one session, one person, an end within the hour or within what the team allows; each
 /// with a reason of its own.
-#[cfg(feature = "share-terminal")]
+#[cfg(feature = "share-to-watch")]
 #[test]
 fn a_live_terminal_is_shared_with_one_person_for_an_hour_at_most() {
     use GrantError::{Duration, NotOnePerson, NotOneSession};
@@ -300,7 +356,8 @@ fn a_live_terminal_is_shared_with_one_person_for_an_hour_at_most() {
         vec![Capability::Ask, Capability::View],
         bundle("control").unwrap(),
     ];
-    for caps in &asked {
+    let open = |caps: &&Vec<Capability>| caps.iter().all(|c| c.is_open());
+    for caps in asked.iter().filter(open) {
         for (scope, grantee, length, expected) in cases {
             let result = check_new_grant(caps, scope, grantee, length, None, &limits);
             assert_eq!(
@@ -327,9 +384,9 @@ fn a_live_terminal_is_shared_with_one_person_for_an_hour_at_most() {
     }
 }
 
-/// AC-12: without the build feature both are closed: nothing can be shared, and a grant that is
+/// AC-12: without a build feature both are closed: nothing can be shared, and a grant that is
 /// there anyway opens nothing, whoever asks for what with whichever key.
-#[cfg(not(feature = "share-terminal"))]
+#[cfg(not(feature = "share-to-watch"))]
 #[test]
 fn a_released_program_refuses_both() {
     for (name, grant, _) in grants() {

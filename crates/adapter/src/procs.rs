@@ -112,7 +112,9 @@ pub(crate) fn words(line: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// All processes of this machine: a CIM query on Windows, `ps` elsewhere.
+/// All processes of this machine: a CIM query on Windows, `ps` elsewhere. On Windows a parent may
+/// be one that has ended and whose number another process has now; the service asks with
+/// `platform::processes`, which leaves such a parent out.
 pub fn process_table() -> io::Result<Vec<ProcInfo>> {
     let output = table_command().output()?;
     if !output.status.success() {
@@ -178,10 +180,18 @@ fn table_command() -> std::process::Command {
     cmd
 }
 
+/// A program that ended is listed until its parent asks how. It stands there for what it started,
+/// and without a name: it is no tool that runs.
 #[cfg(not(any(windows, target_os = "macos")))]
 fn table_command() -> std::process::Command {
+    const LINE: &str = r#"
+        {
+            pid = $1; ppid = $2; comm = $3 ~ /^Z/ ? "" : $4; $1 = $2 = $3 = $4 = ""; sub(/^ +/, "")
+            print pid "\t" ppid "\t" comm "\t" $0
+        }"#;
     let mut cmd = std::process::Command::new("sh");
-    cmd.args(["-c", "ps -eo pid=,ppid=,comm=,args= | awk '{pid=$1; ppid=$2; comm=$3; $1=$2=$3=\"\"; sub(/^ +/, \"\"); print pid \"\\t\" ppid \"\\t\" comm \"\\t\" $0}'"]);
+    let list = "ps -eo pid=,ppid=,stat=,comm=,args= | awk \"$0\"";
+    cmd.args(["-c", list, LINE]);
     cmd
 }
 
@@ -317,6 +327,31 @@ mod tests {
             assert_eq!(name_of(path), "claude", "{path}");
         }
         assert_eq!(name_of("npm exec @openai/codex"), "npm");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_ended_is_listed_without_its_name() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let listed = || {
+            let table = process_table().unwrap();
+            table.into_iter().find(|p| p.pid == child.id()).unwrap()
+        };
+        let runs = listed();
+        assert_eq!((&*runs.name, &*runs.command_line), ("sleep", "sleep 60"));
+        std::process::Command::new("kill")
+            .arg(child.id().to_string())
+            .status()
+            .unwrap();
+        let begun = std::time::Instant::now();
+        while !listed().name.is_empty() {
+            assert!(begun.elapsed().as_secs() < 20);
+        }
+        assert_eq!(listed().parent, std::process::id());
+        child.wait().unwrap();
     }
 
     #[test]

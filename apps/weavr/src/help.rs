@@ -13,6 +13,7 @@ use std::process::ExitCode;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, CommandFactory, FromArgMatches};
+use weavr_types::Capability;
 
 use crate::Cli;
 use crate::commands::printable;
@@ -161,7 +162,13 @@ fn page(cmd: &clap::Command, m: &Messages, name: &str) -> String {
     let style = cmd.get_styles().get_header();
     let heading = |key: &str| format!("{style}{}:{style:#}", m.get(key));
     let mut parts = vec![m.get(&format!("help.cmd.{name}"))];
-    parts.extend(m.find(&format!("help.more.{name}")).map(str::to_owned));
+    let more = match name {
+        // Each says what nobody can do, as far as this build does not open it (`remote-2` D-2).
+        "grant" if Capability::Control.is_open() => "help.more.grant_type".to_owned(),
+        "grant" if Capability::View.is_open() => "help.more.grant_watch".to_owned(),
+        _ => format!("help.more.{name}"),
+    };
+    parts.extend(m.find(&more).map(str::to_owned));
     parts.push(format!("{style}{}{style:#} {{usage}}", m.get("help.usage")));
     if name == PROGRAM {
         parts.push(groups(cmd, &heading));
@@ -290,8 +297,13 @@ const OTHER_NAMES: &[(&str, &str)] = &[("share", "grant"), ("unshare", "revoke")
 
 /// What the person may have meant.
 fn tip(e: &clap::Error, m: &Messages, cmd: &clap::Command) -> Option<String> {
+    // Clap suggests options too that the help leaves out.
+    let hidden = |name: &str| {
+        let mut args = cmd.get_arguments().filter(|a| a.is_hide_set());
+        args.any(|a| a.get_long() == Some(name.trim_start_matches('-')))
+    };
     let similar = detail(e, ContextKind::SuggestedSubcommand)
-        .or_else(|| detail(e, ContextKind::SuggestedArg))
+        .or_else(|| detail(e, ContextKind::SuggestedArg).filter(|name| !hidden(name)))
         .map(|names| names.replace(", ", "', '"))
         .or_else(|| {
             let given = detail(e, ContextKind::InvalidSubcommand)?;
@@ -527,6 +539,35 @@ Seçenekler:
         let opens = "Plain `weavr` opens the interface in this folder.";
         assert!(page("en", "").contains(opens));
         assert!(page("tr", "").contains("Yalın `weavr` bu klasörde arayüzü açar."));
+    }
+
+    /// `remote-2` AC-12: what a program does not open it does not speak of either, not even to
+    /// somebody who mistyped it.
+    #[test]
+    fn ac_12_the_help_offers_only_the_live_sharing_that_this_build_opens() {
+        let watch = cfg!(feature = "share-to-watch");
+        let types = cfg!(feature = "share-to-type");
+        for language in LANGUAGES {
+            let m = Messages::for_language(language);
+            for (option, offered) in [("--view", watch), ("--control", types)] {
+                for (path, page) in pages(&m) {
+                    let here = offered && path == "grant";
+                    assert_eq!(page.contains(option), here, "{path}: {page}");
+                }
+                let mistyped = format!("weavr grant @deniz api {}", &option[..option.len() - 1]);
+                let said = error(&mistyped, language);
+                assert_eq!(said.contains(&format!("'{option}'")), offered, "{said}");
+            }
+            let (_, page) = pages(&m).into_iter().find(|(p, _)| p == "grant").unwrap();
+            let texts = [
+                ("help.more.grant", !watch),
+                ("help.more.grant_watch", watch && !types),
+                ("help.more.grant_type", types),
+            ];
+            for (key, said) in texts {
+                assert_eq!(page.contains(&m.get(key)), said, "{key}: {page}");
+            }
+        }
     }
 
     #[test]

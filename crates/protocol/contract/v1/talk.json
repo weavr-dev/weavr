@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "type": "talk",
+  "message_id": "msg_5b1f",
+  "team_id": "team_shop",
+  "sender_device_id": "dev_a",
+  "sender_account_id": "acc_elif",
+  "sent_at": "2026-12-25T09:15:00Z",
+  "body": {
+    "text": "@deniz could you look at my three pull requests? /review",
+    "to_all": true,
+    "from": { "login": "elif", "device": "elif-laptop" }
+  }
+}

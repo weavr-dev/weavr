@@ -10,6 +10,7 @@ use super::app::{App, Effect, Notice};
 use super::hits::{self, width};
 use super::overlay::{Action, Input, Item, Overlay, Page, Panel, wrap};
 use super::shown::NAMES_FROM;
+use super::teammates::Sharings;
 use super::theme::Theme;
 use crate::browsers::{Arrivals, lasted, shown};
 use crate::ipc::{PairCode, PairState, RemoteConnected, RemoteStatus};
@@ -41,10 +42,12 @@ pub struct Browsers {
     pub busy: bool,
     pub error: Option<String>,
     arrivals: Arrivals,
+    /// What this window has heard of terminals shared live.
+    pub(super) sharings: Sharings,
     /// The browser being forgotten, as the person sees it.
     pub forgetting: String,
     /// What cutting did, and since when that is shown.
-    note: Option<(Instant, String)>,
+    pub(super) note: Option<(Instant, String)>,
     /// Fields with something typed in them, while what the sign opened is in their place.
     under: Vec<Overlay>,
 }
@@ -67,17 +70,34 @@ impl Browsers {
     }
 }
 
+/// The note at the top of the panes.
+struct Note {
+    outer: Rect,
+    lines: Vec<String>,
+    /// How wide the button is that its last line has.
+    button: Option<u16>,
+}
+
+impl Note {
+    fn button(&self) -> Option<Rect> {
+        let width = self.button?.min(self.outer.width.saturating_sub(4));
+        let y = self.outer.bottom().checked_sub(2)?;
+        Some(Rect::new(self.outer.x + 2, y, width, 1))
+    }
+}
+
 impl App {
-    /// The sign that a browser is connected, at the right end of the last row. On a very narrow
-    /// terminal only its light is left.
+    /// The sign that somebody is connected, at the right end of the last row. For the person's
+    /// own browser only its light is left on a very narrow terminal.
     pub(super) fn sign(&self, area: Rect) -> Option<(Rect, String)> {
-        if self.browsers.connected().is_empty() || area.width < 3 {
+        if !self.is_watched() || area.width < 3 {
             return None;
         }
-        let sign = self.texts.get("tui.marker.sign");
-        let sign = match area.width >= NAMES_FROM {
-            true => format!(" {sign} "),
-            false => format!(" {} ", sign.chars().take(1).collect::<String>()),
+        let own = !self.browsers.connected().is_empty();
+        let words = self.sign_words(own, area.width - 2);
+        let sign = match area.width >= NAMES_FROM || self.has_guests() {
+            true => format!(" {words} "),
+            false => format!(" {} ", words.chars().take(1).collect::<String>()),
         };
         let wide = width(&sign);
         let y = area.bottom().saturating_sub(1);
@@ -101,13 +121,16 @@ impl App {
         }
     }
 
-    /// The one gesture that cuts (WR-UI-10): it also turns remote access off, or the browser
-    /// would be back within seconds.
+    /// The one gesture that cuts everybody off (WR-UI-10): it ends every sharing with a teammate,
+    /// and turns remote access off where one's own browser is, or that would be back within seconds.
     pub(super) fn cut_browsers(&mut self, effects: &mut Vec<Effect>) {
-        if self.browsers.connected().is_empty() {
-            self.notice = Some(Notice::Text(self.texts.get("tui.browsers.none_connected")));
-        } else {
+        let before = effects.len();
+        if !self.browsers.connected().is_empty() {
             effects.push(Effect::CutBrowsers);
+        }
+        self.cut_teammates(effects);
+        if effects.len() == before {
+            self.notice = Some(Notice::Text(self.texts.get("tui.browsers.none_connected")));
         }
     }
 
@@ -135,13 +158,15 @@ impl App {
             self.open_page(Page::Connected, effects);
             return true;
         }
-        let note = self.note_box(area);
-        if self.overlay.is_none() && note.is_some_and(|(outer, _)| hits::contains(outer, col, row))
-        {
-            self.browsers.note = None;
-            return true;
+        let note = self.note_box(area).filter(|_| self.overlay.is_none());
+        let Some(note) = note.filter(|note| hits::contains(note.outer, col, row)) else {
+            return false;
+        };
+        match note.button() {
+            Some(button) => self.click_begun(hits::contains(button, col, row), effects),
+            None => self.browsers.note = None,
         }
-        false
+        true
     }
 
     /// Shows the field again that the sign's menu took the place of.
@@ -166,16 +191,19 @@ impl App {
         self.browsers.under.retain(stay);
     }
 
-    /// The service's word on remote access; `None` when it gives none. `true` if a browser came
-    /// since the last time: that rings, also with the sounds turned off, as it is a warning.
+    /// The service's word on remote access; `None` when it gives none. `true` if a browser or a
+    /// teammate came since the last time: that rings, also with the sounds turned off, as it is
+    /// a warning.
     #[must_use]
     pub fn browsers_told(&mut self, status: Option<RemoteStatus>) -> bool {
         let last = status.as_ref().map(|s| s.last_arrival);
         self.browsers.status = status;
+        self.look_at_code();
         if self.page().is_some_and(|(page, _)| page == Page::Connected) {
             self.refresh_page();
         }
-        last.is_some_and(|last| self.browsers.arrivals.news(last))
+        let teammate = self.look_at_sharings();
+        last.is_some_and(|last| self.browsers.arrivals.news(last)) || teammate
     }
 
     /// A browser was forgotten here; `text` says what that did.
@@ -193,48 +221,67 @@ impl App {
         }
     }
 
-    /// The note about the cut: where it is, and its lines.
-    fn note_box(&self, area: Rect) -> Option<(Rect, Vec<String>)> {
+    /// The note about the cut, or else about a sharing that began: where it is, and its lines.
+    fn note_box(&self, area: Rect) -> Option<Note> {
         let on_page = matches!(
             &self.overlay,
             Some(Overlay::Panel(panel)) if panel.page == Some(Page::Browsers)
         );
-        let text = self.browsers.note().filter(|_| !on_page)?;
+        let cut = self.browsers.note().filter(|_| !on_page);
+        let (text, button) = match cut {
+            Some(text) => (text.to_owned(), None),
+            None => self.begun_note().map(|(text, end)| (text, Some(end)))?,
+        };
         let panes = self.panes(area);
         let width = NOTE_WIDTH.min(panes.width.saturating_sub(2));
-        let mut lines = wrap(text, width.saturating_sub(4));
+        let mut lines = wrap(&text, width.saturating_sub(4));
         // At the top, as people type further down; a question's card has that place first.
         let top = self
             .card(area)
             .map_or(panes.y + 1, |card| card.outer.y + card.outer.height);
-        // Cut short where there is little room: its beginning still says what happened.
-        let room = (panes.y + panes.height).checked_sub(top + 3)?;
-        lines.truncate(usize::from(room));
+        // Cut short where there is little room: its beginning still says what happened. The
+        // button is there in any case.
+        let room = usize::from((panes.y + panes.height).checked_sub(top + 3)?);
+        lines.truncate(room.saturating_sub(usize::from(button.is_some())));
+        lines.extend(button.clone().filter(|_| room > 0));
         let height = u16::try_from(lines.len()).ok()?.checked_add(2)?;
         let x = panes.x + panes.width - width - 1;
-        (!lines.is_empty()).then(|| (Rect::new(x, top, width, height), lines))
+        (!lines.is_empty()).then(|| Note {
+            outer: Rect::new(x, top, width, height),
+            lines,
+            button: button.map(|label| hits::width(&label)),
+        })
     }
 
     pub(super) fn note_rect(&self, area: Rect) -> Option<Rect> {
-        self.note_box(area).map(|(outer, _)| outer)
+        self.note_box(area).map(|note| note.outer)
+    }
+
+    #[cfg(test)]
+    pub(super) fn note_lines(&self, area: Rect) -> Option<Vec<String>> {
+        self.note_box(area).map(|note| note.lines)
     }
 
     pub(super) fn render_note(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
-        let Some((outer, lines)) = self.note_box(area) else {
+        let Some(note) = self.note_box(area) else {
             return;
         };
+        let (outer, button) = (note.outer, note.button());
         frame.render_widget(Clear, outer);
         let block = Block::bordered().border_style(theme.warning_line());
         frame.render_widget(block.style(theme.raised()), outer);
-        for (y, line) in (outer.y + 1..).zip(lines) {
+        for (y, line) in (outer.y + 1..).zip(note.lines) {
             let row = Rect::new(outer.x + 2, y, outer.width - 4, 1);
             frame.render_widget(Paragraph::new(line), row);
         }
+        if let Some(button) = button {
+            frame.buffer_mut().set_style(button, theme.accent());
+        }
     }
 
-    /// Whether a browser is connected now.
+    /// Whether a browser of one's own or a teammate is connected now.
     pub(super) fn is_watched(&self) -> bool {
-        !self.browsers.connected().is_empty()
+        !self.browsers.connected().is_empty() || self.has_guests()
     }
 
     fn logged_in(&self) -> bool {
@@ -284,18 +331,33 @@ impl App {
             let name = shown(&c.label, &c.browser_id);
             format!("{name} · {}", lasted(texts, now_ms() - c.since_ms))
         });
-        let also = texts.get("tui.marker.also_off");
-        let settings = Action::OpenPage(Page::Browsers);
+        let mut lines = self.teammate_lines();
+        let (title, disconnect) = match lines.is_empty() {
+            true => ("tui.marker.connected", "tui.marker.disconnect"),
+            false => ("tui.marker.others", "tui.marker.disconnect_own"),
+        };
+        lines.extend(each);
+        let mut items = self.teammate_items();
+        // Ending a sharing leaves remote access as it is (`remote-2` R-11).
+        if !self.browsers.connected().is_empty() {
+            lines.extend([String::new(), texts.get("tui.marker.also_off")]);
+            let settings = Action::OpenPage(Page::Browsers);
+            items.extend([
+                self.item(disconnect, Action::TurnBrowsersOff),
+                self.item("tui.marker.settings", settings),
+            ]);
+        }
+        // Everybody has gone, and what they had is over.
+        if items.is_empty() {
+            items.push(self.item("tui.menu.close", Action::Dismiss));
+        }
         Panel {
             page: Some(Page::Connected),
             // In the corner, above the sign.
             at: Some((u16::MAX, u16::MAX)),
-            title: texts.get("tui.marker.connected"),
-            lines: each.chain([String::new(), also]).collect(),
-            items: vec![
-                self.item("tui.marker.disconnect", Action::TurnBrowsersOff),
-                self.item("tui.marker.settings", settings),
-            ],
+            title: texts.get(title),
+            lines,
+            items,
             ..Panel::default()
         }
     }
@@ -697,7 +759,8 @@ mod tests {
         // What the browser may do comes before the code.
         assert!(click(&mut app, "Tarayıcı eşleştir").is_empty());
         for part in [
-            "onlara yazar",
+            "ajanlarının arka planda çalıştırdıklarını görür",
+            "terminallere yazar",
             "90 gün",
             "senin yapabildiğin her şeyi yapabilir",
             "kendi tarayıcına",

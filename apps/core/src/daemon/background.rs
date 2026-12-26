@@ -11,11 +11,17 @@ use crate::link::LinkHooks;
 
 /// How often the shared sessions are looked at for a changed agent state.
 const SHARES_LOOK: Duration = Duration::from_secs(2);
+/// How often what is shared live is compared with what the relay knows of it.
+const SHARES_COMPARE: Duration = Duration::from_secs(60);
 
 /// Starts all of it; called once, inside the runtime.
 pub(super) fn start(handler: &Arc<DaemonHandler>) {
-    handler.follow_shares();
+    handler.follow_ended();
+    handler.look_at_shares();
+    handler.compare_shares_again();
     handler.follow_releases();
+    #[cfg(target_os = "linux")]
+    handler.collect_orphans();
     // Links only while this computer is logged in (WR-ARC-03).
     handler.link.begin(Arc::new(Hooks {
         handler: Arc::downgrade(handler),
@@ -40,8 +46,8 @@ impl DaemonHandler {
     }
 
     /// Keeps teammates' lists right between the link's beats: a shared session that ended is
-    /// told at once, however it ended, and a changed agent state soon after.
-    fn follow_shares(&self) {
+    /// told at once, however it ended. What was shared live of it ends too.
+    pub(super) fn follow_ended(&self) {
         let (me, mut events) = (self.me.clone(), self.registry.events());
         self.runtime.spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
@@ -52,23 +58,46 @@ impl DaemonHandler {
                     Err(RecvError::Closed) => return,
                 }
                 let Some(h) = me.upgrade() else { return };
+                h.end_shares_of_ended();
                 if h.sharing() {
                     h.publish();
                 }
             }
         });
+    }
+
+    /// The same for what no event tells: a changed agent state, and a share that ended by itself.
+    pub(super) fn look_at_shares(&self) {
         let me = self.me.clone();
         self.runtime.spawn(async move {
             loop {
                 tokio::time::sleep(SHARES_LOOK).await;
                 let Some(h) = me.upgrade() else { return };
                 // A share also ends by itself, with its time or its session.
-                let conversations = Arc::clone(&h.conversations);
-                let _ = tokio::task::spawn_blocking(move || conversations.end_ungranted()).await;
+                let this = Arc::clone(&h);
+                let _ = tokio::task::spawn_blocking(move || {
+                    this.end_unshared();
+                    this.conversations.end_ungranted();
+                })
+                .await;
+                let this = Arc::clone(&h);
+                tokio::task::spawn_blocking(move || this.take_back_unused());
                 let linked = matches!(h.link.state(), ipc::LinkState::Connected { .. });
                 if linked && h.sharing() {
                     let _ = tokio::task::spawn_blocking(move || h.tell_shares(false)).await;
                 }
+            }
+        });
+    }
+
+    /// What ended only at the relay ends here too, soon after; see [`Hooks::linked`].
+    fn compare_shares_again(&self) {
+        let me = self.me.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(SHARES_COMPARE).await;
+                let Some(h) = me.upgrade() else { return };
+                h.compare_shares(crate::teams::grants(&h.paths)).await;
             }
         });
     }
@@ -85,6 +114,9 @@ impl LinkHooks for Hooks {
             if envelope.kind == weavr_protocol::Kind::RemoteOpen {
                 return h.called(envelope);
             }
+            if h.talk.on_envelope(&envelope) {
+                return;
+            }
             let running = h.running_views();
             h.conversations.on_envelope(envelope, &running);
         }
@@ -95,7 +127,16 @@ impl LinkHooks for Hooks {
             return;
         };
         h.conversations.retry_ready();
+        h.talk.turn();
         h.publish();
+        let runtime = h.runtime.clone();
+        runtime.spawn(async move { h.compare_shares(crate::teams::grants(&h.paths)).await });
+    }
+
+    fn welcomed(&self, features: &[String]) {
+        if let Some(h) = self.handler.upgrade() {
+            h.talk.linked(features);
+        }
     }
 
     fn removed(&self) {

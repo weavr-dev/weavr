@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use weavr_protocol::remote::{
-    ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN, Purpose, VIEW_WINDOW, control_records,
-    parse_pair_code,
+    ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN, Purpose, RemoteOpenBody, VIEW_WINDOW, WorkBody,
+    control_records, parse_pair_code,
 };
 use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 
@@ -19,6 +19,9 @@ use super::super::access::tests::{DEVICE, Home, call, home_with};
 use super::super::noise::{DeviceKey, psk_from_code};
 use super::super::testing::{Browser, example_key, prologue};
 use super::*;
+
+#[cfg(feature = "share-to-watch")]
+mod shared;
 
 const SESSION: &str = "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";
 /// Long enough for a busy computer; nothing waits for it to pass.
@@ -58,11 +61,22 @@ struct Service {
     other: Option<Arc<PtyProcess>>,
     calls: Mutex<Vec<String>>,
     state: Mutex<StateBody>,
+    work: Mutex<Option<WorkBody>>,
+    icon: Mutex<Option<Vec<u8>>>,
+    /// The next look, or the next icon, waits for this.
+    holds: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Service {
     fn note(&self, call: String) {
         self.calls.lock().unwrap().push(call);
+    }
+
+    /// Something that is only read, and may take as long as a test wants.
+    fn read(&self, call: String) {
+        self.note(call);
+        let holds = self.holds.lock().unwrap().take();
+        holds.map(|until| until.recv());
     }
 
     fn calls(&self) -> Vec<String> {
@@ -98,6 +112,29 @@ impl Local for Service {
         self.note(format!("terminate {session_id}"));
         Ok(())
     }
+    fn look(&self, work_id: &str) -> Result<WorkBody, RemoteError> {
+        self.read(format!("look {work_id}"));
+        let work = self.work.lock().unwrap();
+        work.clone().ok_or(RemoteError::NotFound)
+    }
+    fn icon(&self, key: &str) -> Result<Vec<u8>, RemoteError> {
+        self.read(format!("icon {key}"));
+        let icon = self.icon.lock().unwrap();
+        icon.clone().ok_or(RemoteError::NotFound)
+    }
+}
+
+/// The piece of work in the example of `remote-3`, and the service that has it.
+fn working() -> (Arc<Service>, Value) {
+    let examples = include_str!("../../../../../crates/protocol/contract/remote-3/messages.json");
+    let examples: Value = serde_json::from_str(examples).unwrap();
+    let work = examples["to_browser"][1].clone();
+    let ToBrowser::Work { work: body, .. } = serde_json::from_value(work.clone()).unwrap() else {
+        panic!("{work}");
+    };
+    let service = Service::default();
+    *service.work.lock().unwrap() = Some(body);
+    (Arc::new(service), work)
 }
 
 /// The browser's end of one stream.
@@ -108,6 +145,8 @@ struct Page {
     closed: Arc<Mutex<Option<Option<CloseCode>>>>,
     stuck: Arc<AtomicBool>,
     reader: ControlReader,
+    /// Everything that was read, as text.
+    heard: String,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -117,7 +156,11 @@ fn key() -> DeviceKey {
 
 /// Lets the computer join a stream whose other end is played by `noise`.
 fn join(home: &Home, local: &Arc<Service>, noise: Browser) -> Page {
-    let ticket = home.access.admit(&call()).unwrap();
+    join_for(home, local, noise, &call())
+}
+
+fn join_for(home: &Home, local: &Arc<Service>, noise: Browser, call: &RemoteOpenBody) -> Page {
+    let ticket = home.access.admit(call).unwrap();
     let (tx, from_browser) = mpsc::unbounded_channel();
     let (to_browser, rx) = mpsc::unbounded_channel();
     let closed = Arc::new(Mutex::new(None));
@@ -135,6 +178,7 @@ fn join(home: &Home, local: &Arc<Service>, noise: Browser) -> Page {
         closed,
         stuck,
         reader: ControlReader::new(MAX_CONTROL_DOWN),
+        heard: String::new(),
         task: tokio::spawn(run(pipe, key(), ticket, Arc::clone(local) as _)),
     }
 }
@@ -151,12 +195,17 @@ fn home() -> Home {
 
 fn home_of(limits: RemoteLimits) -> Home {
     let home = home_with(limits);
+    pairs_own(&home);
+    home
+}
+
+/// The computer learns the browser of [`known`].
+fn pairs_own(home: &Home) {
     let ticket = home.access.admit(&call()).unwrap();
     home.access.offer_code().unwrap();
     let psk = ticket.pair_begin().unwrap();
     let own = DeviceKey::from_private(example_key("browser_static")).unwrap();
     ticket.pair_done(&psk, own.public(), "Chrome").unwrap();
-    home
 }
 
 impl Page {
@@ -191,7 +240,9 @@ impl Page {
     async fn next(&mut self) -> Value {
         loop {
             let frame = self.frame().await.expect("the stream is open");
-            let record = Record::decode(&self.noise.read(&frame).unwrap()).unwrap();
+            let raw = self.noise.read(&frame).unwrap();
+            self.heard += &String::from_utf8_lossy(&raw);
+            let record = Record::decode(&raw).unwrap();
             if let Some(json) = self.reader.push(&record).unwrap() {
                 return serde_json::from_slice(&json).unwrap();
             }
@@ -260,6 +311,7 @@ impl Page {
             let Ok(record) = self.noise.read(&frame) else {
                 continue;
             };
+            self.heard += &String::from_utf8_lossy(&record);
             if let Ok(Some(json)) = self.reader.push(&Record::decode(&record).unwrap()) {
                 last.push(serde_json::from_slice(&json).unwrap());
             }
@@ -581,6 +633,193 @@ async fn ac_13_requests_are_carried_out_once_each_and_checked() {
     );
 }
 
+/// `remote-3` AC-4, AC-10.
+#[tokio::test]
+async fn ac_4_a_browser_looks_into_a_piece_of_work() {
+    let home = home();
+    let (service, work) = working();
+    let mut page = join(&home, &service, known()).connect().await;
+    let look = |id: u32, work_id: &str| json!({"type": "look", "id": id, "work_id": work_id});
+    page.say(&look(7, "conv-1/task_2"));
+    assert_eq!(page.next().await, work);
+    let error = |code: &str, id: u32| json!({"type": "error", "code": code, "id": id});
+    page.say(&look(7, "b1"));
+    assert_eq!(page.next().await, error("invalid_request", 7));
+    // What cannot be an id is not even looked for.
+    let long = "x".repeat(129);
+    for (id, wrong) in [(8, ""), (9, "../b1"), (10, "b 1"), (11, &*long)] {
+        page.say(&look(id, wrong));
+        assert_eq!(page.next().await, error("not_found", id));
+    }
+    *service.work.lock().unwrap() = None;
+    page.say(&look(12, "gone"));
+    assert_eq!(page.next().await, error("not_found", 12));
+    assert_eq!(service.calls(), ["look conv-1/task_2", "look gone"]);
+}
+
+/// `remote-3` AC-10: one at a time, and nothing else waits for it.
+#[tokio::test]
+async fn ac_10_a_second_look_is_refused_until_the_first_is_answered() {
+    let home = home();
+    let (service, work) = working();
+    let (release, held) = std::sync::mpsc::channel();
+    *service.holds.lock().unwrap() = Some(held);
+    let mut page = join(&home, &service, known()).connect().await;
+    let look = |id: u32| json!({"type": "look", "id": id, "work_id": "b1"});
+    page.say(&look(7));
+    page.say(&look(8));
+    let refused = json!({"type": "error", "code": "limit_exceeded", "id": 8});
+    assert_eq!(page.next().await, refused);
+    page.say(&json!({"type": "rename", "id": 9, "session_id": SESSION, "name": "x"}));
+    assert_eq!(page.next().await, json!({"type": "ok", "id": 9}));
+    release.send(()).unwrap();
+    assert_eq!(page.next().await, work);
+    page.say(&look(10));
+    assert_eq!(page.next().await["id"], 10);
+}
+
+/// `remote-3` AC-14: the picture of the contract's example, asked for as its browser does.
+#[tokio::test]
+async fn ac_14_a_browser_gets_the_icon_that_the_list_names() {
+    let home = home();
+    let (service, _) = working();
+    let examples = include_str!("../../../../../crates/protocol/contract/remote-3/messages.json");
+    let examples: Value = serde_json::from_str(examples).unwrap();
+    let ask = &examples["from_browser"][1];
+    let answers = examples["to_browser"].as_array().unwrap();
+    let answer = answers.iter().find(|m| m["type"] == "picture").unwrap();
+    // A bitmap of one point, as the example has it.
+    let mut file = vec![
+        0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 32, 0, 48, 0, 0, 0, 22, 0, 0, 0,
+    ];
+    file.extend([
+        40, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 8,
+    ]);
+    file.resize(62, 0);
+    file.extend([200, 120, 40, 255, 0, 0, 0, 0]);
+    *service.icon.lock().unwrap() = Some(file);
+    let mut page = join(&home, &service, known()).connect().await;
+    page.say(ask);
+    assert_eq!(page.next().await, *answer);
+    page.say(ask);
+    let used = json!({"type": "error", "code": "invalid_request", "id": 8});
+    assert_eq!(page.next().await, used);
+    *service.icon.lock().unwrap() = None;
+    page.say(&json!({"type": "icon", "id": 9, "key": "0c"}));
+    let none = json!({"type": "error", "code": "not_found", "id": 9});
+    assert_eq!(page.next().await, none);
+    let key = ask["key"].as_str().unwrap();
+    assert_eq!(service.calls(), [format!("icon {key}"), "icon 0c".into()]);
+}
+
+/// `remote-3` AC-17: one icon at a time, and a look beside it.
+#[tokio::test]
+async fn ac_17_a_second_icon_is_refused_and_a_look_does_not_wait_for_the_first() {
+    let home = home();
+    let (service, work) = working();
+    *service.icon.lock().unwrap() = Some(vec![0; weavr_protocol::remote::MAX_PICTURE]);
+    let (release, held) = std::sync::mpsc::channel();
+    *service.holds.lock().unwrap() = Some(held);
+    let mut page = join(&home, &service, known()).connect().await;
+    let icon = |id: u32| json!({"type": "icon", "id": id, "key": "0c"});
+    page.say(&icon(5));
+    wait_for("the icon", || !service.calls().is_empty()).await;
+    page.say(&icon(6));
+    let refused = json!({"type": "error", "code": "limit_exceeded", "id": 6});
+    assert_eq!(page.next().await, refused);
+    page.say(&json!({"type": "look", "id": 7, "work_id": "b1"}));
+    assert_eq!(page.next().await, work);
+    release.send(()).unwrap();
+    let whole = page.next().await;
+    assert_eq!(whole["id"], 5);
+    let data = whole["data"].as_str().unwrap();
+    assert_eq!(data.len(), 43_692, "the largest one arrives whole");
+    page.say(&icon(8));
+    assert_eq!(page.next().await["id"], 8);
+}
+
+/// `remote-3` AC-6 and AC-16: what was being read when access ended stays here.
+#[tokio::test]
+async fn ac_6_nothing_that_was_read_is_told_once_the_browser_may_not_ask() {
+    let look = json!({"type": "look", "id": 7, "work_id": "b1"});
+    let icon = json!({"type": "icon", "id": 7, "key": "0c"});
+    let all = [(false, &look), (true, &look), (false, &icon), (true, &icon)];
+    for (forgets, asks) in all {
+        let home = home();
+        let (service, _) = working();
+        let (release, held) = std::sync::mpsc::channel();
+        *service.holds.lock().unwrap() = Some(held);
+        *service.icon.lock().unwrap() = Some(b"some picture".to_vec());
+        let mut page = join(&home, &service, known()).connect().await;
+        page.say(asks);
+        wait_for("the request", || !service.calls().is_empty()).await;
+        if forgets {
+            let browser = home.access.browsers().remove(0).id;
+            home.access.forget(&browser).1.unwrap();
+        } else {
+            home.access.set_on(false).unwrap();
+        }
+        release.send(()).unwrap();
+        page.end().await;
+        for hidden in ["cart.rs", "picture"] {
+            assert!(!page.heard.contains(hidden), "{}", page.heard);
+        }
+    }
+}
+
+/// `remote-3` AC-7: with everything logged that can be.
+#[tokio::test]
+async fn ac_7_no_log_has_a_piece_of_work_or_an_icon() {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&lines);
+    let logger = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || Lines(Arc::clone(&sink)))
+        .finish();
+    let logs = tracing::subscriber::set_default(logger);
+    let home = home();
+    let (service, _) = working();
+    let mut page = join(&home, &service, known()).connect().await;
+    for id in [7, 7, 8] {
+        page.say(&json!({"type": "look", "id": id, "work_id": "conv-1/task_2"}));
+        page.next().await;
+        *service.work.lock().unwrap() = None;
+    }
+    *service.icon.lock().unwrap() = Some(b"some picture".to_vec());
+    for id in [9, 9, 10] {
+        page.say(&json!({"type": "icon", "id": id, "key": "0c0ffee0"}));
+        page.next().await;
+        *service.icon.lock().unwrap() = None;
+    }
+    page.say(&json!({"type": "bye"}));
+    page.end().await;
+    drop(logs);
+    let log = String::from_utf8(lines.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("remote stream closed"), "the log works: {log}");
+    for hidden in [
+        "cart",
+        "conv-1",
+        "wrong",
+        "0c0ffee0",
+        "picture",
+        "c29tZSBwaWN0dXJl",
+    ] {
+        assert!(!log.contains(hidden), "{log}");
+    }
+}
+
+struct Lines(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn the_ninth_view_is_refused_and_a_views_number_is_used_once() {
     let home = home();
@@ -727,7 +966,7 @@ async fn ac_9_no_key_reaches_the_terminal_after_forgetting_or_turning_off() {
             assert_eq!(said.last().unwrap()["reason"], reason);
         }
         // Nothing is on its way to the terminal any more, and what came before is on its screen.
-        wait_for("the last key", || home.access.typing() == 0).await;
+        wait_for("the last key", || home.access.typing(false) == 0).await;
         process.write_input(&keys(b"echo bi^tti\r")).unwrap();
         wait_for("the last word", || process.screen_text().contains("bitti")).await;
         assert!(!process.screen_text().contains("son"), "forget: {forget}");
@@ -771,7 +1010,7 @@ async fn ac_9_what_waits_for_the_terminals_writer_is_not_typed_after_the_cut() {
     home.access.set_on(false).unwrap();
     page.end().await;
     drop(turn);
-    wait_for("the last key", || home.access.typing() == 0).await;
+    wait_for("the last key", || home.access.typing(false) == 0).await;
     process.write_input(&keys(b"echo so^n\r")).unwrap();
     wait_for("the last word", || process.screen_text().contains("son")).await;
     let screen = process.screen_text();
@@ -797,7 +1036,7 @@ async fn views_closed_while_their_input_waits_count_towards_the_limit() {
         (&json!(10), &json!("limit_exceeded"))
     );
     drop(turn);
-    wait_for("their threads to end", || home.access.typing() == 0).await;
+    wait_for("their threads to end", || home.access.typing(false) == 0).await;
     page.say(&json!({"type": "attach", "id": 20, "view": 20, "session_id": SESSION}));
     page.until("attached").await;
     process.kill().unwrap();
@@ -820,7 +1059,9 @@ fn ac_9_a_request_that_waited_is_not_carried_out_after_the_cut() {
         });
         held.recv().unwrap();
         page.say(&json!({"type": "terminate", "id": 2, "session_id": SESSION}));
-        // Answered without a thread, so the request before it is waiting for one now.
+        page.say(&json!({"type": "look", "id": 4, "work_id": "b1"}));
+        page.say(&json!({"type": "icon", "id": 5, "key": "0c"}));
+        // Answered without a thread, so the requests before it are waiting for one now.
         page.say(&json!({"type": "attach", "id": 3, "view": 1, "session_id": "ses_none"}));
         assert_eq!(page.until("error").await["id"], json!(3));
         home.access.set_on(false).unwrap();

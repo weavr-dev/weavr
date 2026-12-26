@@ -184,6 +184,12 @@ impl App {
                 server: self.team.server.clone(),
             }),
             Action::CancelLogin => effects.push(Effect::CancelLogin),
+            Action::ChangeUser => {
+                if let Some((_, server)) = self.team.account.clone() {
+                    effects.push(Effect::ChangeUser { server });
+                    self.open_page(Page::Team, effects);
+                }
+            }
             Action::AskServer => {
                 let server = self.team.server.clone();
                 self.ask_text("server", Purpose::Server, &server);
@@ -233,6 +239,7 @@ impl App {
             | Action::CopyPairCode
             | Action::AskForgetBrowser { .. }
             | Action::ForgetBrowser(_) => self.browser_action(action, effects),
+            Action::CopyLiveCode => self.copy_code(effects),
             Action::Skill { install } => effects.push(Effect::Skill { install }),
             Action::Update(ask) => self.ask_updates(ask, effects),
             Action::ToggleSound => {

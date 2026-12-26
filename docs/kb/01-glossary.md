@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-25 (v1.5) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.9) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -18,6 +18,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | Pin | `pin` | A terminal that its owner keeps at the top of the list (🟡) | `session` |
 | Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
+| Background work | `background` | A command, a monitor or a sub-agent that an agent's tool runs inside the agent's own terminal. Not a helper: that is a session of its own (🟡) | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
 | Adapter | `adapter` | The component that exchanges questions, work and answers with one provider | `adapter` |
 | Adapter feature | `adapter_feature` | Something the adapter reports it can do with that provider (find a session, run read-only, and so on) | `adapter` |
@@ -60,7 +61,10 @@ Code, file, message-field and command names are in English, and so are the docum
 | Answer source | `answer_source` | How the answer was produced: `live_session` (the live session's context) or `selected_summary` (a summary the owner chose) | `conversation` |
 | Relay | `relay` | The service that devices connect out to and that carries envelopes. Its server side is closed source (ADR-0014) | `relay` |
 | Link | `link` | The open two-way channel between a device and the relay | `relay` |
-| Receipt | `receipt` | A message saying that an envelope was received | `relay` |
+| Receipt | `receipt` | A message saying that an envelope was received: by the relay, or by the reader's own computer (🟡) | `relay` |
+| Message | `talk` | What one person wrote to people of a team. Not a `request`: it asks no agent and has no answer of its own (🟡) | `conversation` |
+| Room | `room` | Where messages stand together: the whole team, or two people (🟡) | `conversation` |
+| Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer. Teammates see at most its name (🟡) | `conversation` |
 
 ## Updates
 
@@ -68,6 +72,17 @@ Code, file, message-field and command names are in English, and so are the docum
 | --- | --- | --- | --- |
 | Release | `release` | A published build of Weavr for one system, named by version and commit (🟡) | `update` |
 | Update | `update` | Putting the programs of a newer release in place of the installed ones (🟡) | `update` |
+
+## Mods and designs
+
+A surface concept: only the desktop app knows them (ADR-0019, 🟡).
+
+| Term | Code name | Meaning |
+| --- | --- | --- |
+| Mod | `mod` (in Rust `mods`) | A folder with a manifest and a script that adds a panel, commands or notices to the app |
+| Design | `design` | How the whole window looks and which mods stand where. Data only. Not a `layout`: that is the tree of tabs and panes and belongs to `session` |
+| Permission | `permission` | Something a mod may do beyond drawing, agreed to by its owner. Not a `grant`: that is between people |
+| Gallery | `gallery` | The public list of mods and designs that people publish in repositories of their own. Being in it is no promise |
 
 ## Surfaces
 
@@ -94,6 +109,7 @@ The desktop app and the web client speak of these concepts in everyday words, th
 | Grant | share; to share, to take back | ✅ 2026-12-25, decided by: founder |
 | Request that asks an agent | question | 🟡 |
 | Capability | what somebody may do, in a sentence: "May ask the agent" | 🟡 |
+| Design | theme | 🟡 |
 
 ## Identifier prefixes
 

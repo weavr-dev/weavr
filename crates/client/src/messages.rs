@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use weavr_types::{
-    AgentState, AnswerSource, ApprovalMode, Capability, Continues, Feature, Layout, Provider,
-    SessionState, Support,
+    AgentState, AnswerSource, ApprovalMode, Capability, Child, Continues, Feature, Layout,
+    Provider, SessionState, Support,
 };
 
 use crate::account::Account;
@@ -37,7 +37,20 @@ pub const PROTOCOL: u32 = 1;
 /// session in a [`SessionView`]; `app_available` in an [`UpdateView`].
 ///
 /// 9: `unseen` in [`Request::OpenWorkspace`].
-pub const CONTRACT: u32 = 9;
+///
+/// 10: [`Request::Talk`], [`Request::TalkSend`], [`Request::TalkRead`].
+///
+/// 11: [`Response::SharedLive`] to a [`Request::Grant`] of a live terminal.
+///
+/// 12: `watching` in a [`RemoteStatus`]. A window sends [`Request::ShowsSign`] only to a service
+/// that says who watches: without it the window would stand for a sign that it cannot show.
+///
+/// 13: `shared` in a [`RemoteStatus`].
+///
+/// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
+///
+/// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
+pub const CONTRACT: u32 = 15;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,7 +228,7 @@ pub enum Request {
     MayAsk,
     /// What the agents in the running sessions are doing, read from their screens
     /// (`adapter-2`); [`Response::Stages`] has stages and what each still runs in the
-    /// background, with its name, never other screen text (A-7).
+    /// background, with its name and what a subagent does now, never other screen text (A-7).
     Stages,
     /// What the background work with this id, from [`Request::Stages`], did so far
     /// (`adapter-11`): [`Response::Work`], or [`Response::NotFound`].
@@ -270,6 +283,30 @@ pub enum Request {
     InboxDiscard {
         request_id: String,
     },
+    /// What people of the account's teams wrote (`conversation-4`); [`Response::Talk`].
+    Talk {
+        /// The revision the surface has: while it is still that one, `messages` stay out.
+        #[serde(default)]
+        known: Option<u64>,
+    },
+    /// Writes to a teammate, or to the whole team. A person's; [`Response::Saved`].
+    TalkSend {
+        team: String,
+        /// An account id; `None`: everybody.
+        #[serde(default)]
+        to: Option<String>,
+        text: String,
+    },
+    /// A person has read what is in this room. A person's.
+    TalkRead {
+        room: String,
+    },
+    /// The names of all team commands that teammates may see now (`conversation-5`); none takes
+    /// them all back. The service keeps them and tells teammates by itself. A person's;
+    /// [`Response::Saved`].
+    TalkCommands {
+        names: Vec<String>,
+    },
     /// Who may reach this computer from a browser (`remote-1`), and who does now. A new code
     /// and turning remote access on are a person's (OQ-19), the rest is not.
     RemoteStatus {},
@@ -286,10 +323,9 @@ pub enum Request {
     /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
     /// window counts until the connection ends, which anything else said on it does too. An
     /// interface keeps another one for its requests, and says it again to a service that started
-    /// anew. A person's: a program started from a session is told so and does not count.
-    ///
-    /// No surface relies on it yet, so [`CONTRACT`] stays: whoever is refused, also with
-    /// `unsupported_request` by a service from before it, does not count.
+    /// anew. Meanwhile it counts only while the same program asks for [`Request::RemoteStatus`]
+    /// every few seconds: one that hangs shows nobody anything. A person's: a program started
+    /// from a session is told so and does not count.
     ShowsSign,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.
@@ -314,6 +350,11 @@ pub enum Request {
         /// Also when an account is still here that the relay no longer lets in.
         #[serde(default)]
         replace_removed: bool,
+        /// Also when an account works here: that one stays until this login is confirmed, and
+        /// leaves then (`identity-2`). A service from before this refuses it as it refuses any
+        /// other, with `already_logged_in`, and has changed nothing.
+        #[serde(default)]
+        change: bool,
     },
     /// Asks once whether the login was confirmed. Asked again and again while a surface waits;
     /// without that nothing more comes of the login.
@@ -392,6 +433,9 @@ pub enum Request {
     TeamRemove {
         team: String,
         member: String,
+        /// Whose sharings end here at once; without it those of everybody on the team.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
     },
     TeamLeave {
         team: String,
@@ -443,6 +487,68 @@ pub enum Request {
     Unsupported,
 }
 
+/// What people of a team wrote to each other.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkList {
+    pub revision: u64,
+    /// The relay carries messages. `None`: not known while there is no link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<bool>,
+    /// The oldest first; `None`: as at the revision the surface has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<TalkView>>,
+    /// The team commands that teammates show, by account; there when `messages` are. `None`
+    /// beside them: the service is from before the names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<ShownCommands>>,
+}
+
+/// The names of the team commands that one teammate shows, on all their computers together: each
+/// once, whatever its capital letters, in the order of the alphabet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownCommands {
+    pub account: String,
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkView {
+    pub id: String,
+    pub team: String,
+    /// The team's id for the room of everybody, or the account id of the other person.
+    pub room: String,
+    /// Who wrote it, as the relay knows them.
+    pub login: String,
+    /// The person of this computer wrote it, here or on another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
+    /// As it was written; a surface shows no control characters of it.
+    pub text: String,
+    pub at_ms: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+    #[serde(default)]
+    pub state: TalkState,
+    /// Accounts of which no computer was on yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<String>,
+}
+
+/// How far a message of one's own came.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "is", content = "why")]
+pub enum TalkState {
+    /// It is where it can be now.
+    #[default]
+    Sent,
+    /// It has not left this computer.
+    Sending,
+    /// Those it still waits for did not come in time.
+    GivenUp,
+    /// The relay took it from nobody, with its code.
+    Refused(String),
+}
+
 /// Who puts a question, as the asked agent is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -466,6 +572,10 @@ pub struct AgentView {
     #[serde(default)]
     pub ambiguous: bool,
     pub state: AgentState,
+    /// What it runs in the background, as in a [`StageView`]. `None` too where only one agent was
+    /// asked for, and from a service that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Vec<Child>>,
     /// Who asked for this runs inside the agent's session.
     #[serde(default)]
     pub current: bool,
@@ -498,6 +608,10 @@ pub struct SessionView {
     pub state: SessionState,
     pub started_at_ms: i64,
     pub exit_code: Option<i32>,
+    /// When its program ended. `None`: it runs, nobody saw the end, or the service is an older
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at_ms: Option<i64>,
     /// The session's process id while it runs; lets `weavr agents` find what runs inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -625,6 +739,7 @@ pub enum Response {
     Error {
         code: String,
     },
+    Talk(Box<TalkList>),
     /// A relay answer passed on as it came.
     Json {
         value: serde_json::Value,
@@ -635,6 +750,14 @@ pub enum Response {
         code: PairCode,
         /// [`RemoteStatus::offer`] while the status is about this code.
         offer: u64,
+        expires_in_secs: u32,
+    },
+    /// A terminal is shared live with one person (`remote-2`).
+    SharedLive {
+        /// As [`Request::Grant`] is answered for the other capabilities.
+        grant: serde_json::Value,
+        /// For that person's browser, once. The owner tells it to them.
+        code: PairCode,
         expires_in_secs: u32,
     },
     /// Remote access was turned off; every browser is cut.
@@ -666,6 +789,13 @@ pub enum Response {
     },
     LoggedIn {
         account: Box<Account>,
+        /// It is the account that was here already, and nothing changed (`identity-2`).
+        #[serde(default)]
+        same: bool,
+        /// Why the relay could not be told that a login ended: that of the earlier account, or
+        /// this one if it was the `same`. The account still lists that computer.
+        #[serde(default)]
+        relay: Option<RelayError>,
     },
     LoginRefused {
         /// The relay's word for it.
@@ -806,6 +936,61 @@ pub struct RemoteStatus {
     /// ring then.
     #[serde(default)]
     pub last_arrival: i64,
+    /// Teammates who are connected to a terminal that is shared live (`remote-2` R-7), each
+    /// sharing once: who may type first, then the longest connected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watching: Vec<RemoteWatching>,
+    /// Every terminal of this computer that is shared live, whether somebody is there or not, and
+    /// for a minute also one whose sharing ended; the one that was shared first comes first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<RemoteShared>,
+}
+
+/// One live sharing, and what came of it so far (`remote-2` R-7): a short visit counts as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteShared {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    /// Whether the teammate may type.
+    pub types: bool,
+    /// When it was shared.
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
+    /// What came of its code.
+    pub code: PairState,
+    /// When the code was used. From then on that browser may come back without one.
+    pub used_at_ms: Option<i64>,
+    /// How often the teammate came; a higher number than before rings. Who was away for less
+    /// than a minute did not come anew.
+    pub visits: u32,
+    /// Whether they are connected now.
+    pub here: bool,
+    /// When they were connected last.
+    pub last_here_ms: Option<i64>,
+    /// Whether they typed there.
+    pub typed: bool,
+    /// The sign names them: they are connected, or were until a moment ago.
+    pub on_sign: bool,
+    /// The sharing is over.
+    pub ended: bool,
+}
+
+/// A teammate who sees one terminal of this computer now, and may type in it if it was shared so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteWatching {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    pub types: bool,
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
 }
 
 /// A browser that is connected now.
@@ -946,5 +1131,85 @@ mod tests {
         assert_eq!(serde_json::from_str::<Request>(text).unwrap(), expected);
         let text = r#"{"type": "LoginStart", "server": "s", "name": "n", "later": 1}"#;
         assert!(serde_json::from_str::<Request>(text).is_ok());
+    }
+
+    /// `identity-2`: a surface or a service from before the change of the user names neither.
+    #[test]
+    fn a_login_from_before_the_change_of_the_user_is_one_like_any_other() {
+        let text = r#"{"type":"LoginStart","server":"s","name":"n"}"#;
+        let request: Request = serde_json::from_str(text).unwrap();
+        assert!(matches!(request, Request::LoginStart { change: false, .. }));
+        let account = r#"{"server":"s","account_id":"acc_1","login":"elif","device_id":"dev_1","device_name":"pc"}"#;
+        let text = format!(r#"{{"type":"LoggedIn","account":{account}}}"#);
+        let reply: Response = serde_json::from_str(&text).unwrap();
+        let like_any = |r: &Response| {
+            matches!(
+                r,
+                Response::LoggedIn {
+                    same: false,
+                    relay: None,
+                    ..
+                }
+            )
+        };
+        assert!(like_any(&reply));
+    }
+
+    /// `adapter-8` AC-9: a list from an earlier service names no work, and says so.
+    #[test]
+    fn an_agent_from_an_earlier_service_has_no_word_about_its_background() {
+        let mut agent = serde_json::json!({
+            "session": {"id": "ses_1", "alias": "api", "workspace": "shop-api", "pid": 7,
+                "state": "running", "started_at_ms": 0, "exit_code": null},
+            "provider": "claude-code", "conversation": null, "ambiguous": false,
+            "state": "idle", "current": false,
+        });
+        let read = |agent: &serde_json::Value| -> AgentView {
+            serde_json::from_value(agent.clone()).unwrap()
+        };
+        assert_eq!(read(&agent).background, None);
+        assert!(serde_json::json!(read(&agent)).get("background").is_none());
+        agent["background"] = serde_json::json!([{"kind": "shell", "name": "npm run dev"}]);
+        assert_eq!(
+            serde_json::json!(read(&agent))["background"],
+            agent["background"]
+        );
+    }
+
+    /// `conversation-5` G-1 and G-3. A service from before it says nothing of commands.
+    #[test]
+    fn the_names_of_commands_go_to_the_service_and_come_with_the_messages() {
+        let told = r#"{"type":"TalkCommands","names":["review"]}"#;
+        let request: Request = serde_json::from_str(told).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), told);
+
+        let mut said = serde_json::json!({"revision": 7, "messages": []});
+        for commands in [
+            None,
+            Some(serde_json::json!([])),
+            Some(serde_json::json!([{"account": "acc_elif", "names": ["review"]}])),
+        ] {
+            if let Some(commands) = commands {
+                said["commands"] = commands;
+            }
+            let list: TalkList = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(serde_json::to_value(list).unwrap(), said);
+        }
+    }
+
+    /// `session-10`, H-9: a service from before it leaves the time out, and so does a newer one
+    /// of a session that runs.
+    #[test]
+    fn when_a_session_ended_is_said_where_it_is_known() {
+        let mut said = serde_json::json!({"id": "ses_1", "alias": "api", "workspace": "/shop",
+            "state": "exited", "started_at_ms": 5, "exit_code": 0});
+        let read = |said: &serde_json::Value| -> SessionView {
+            serde_json::from_value(said.clone()).unwrap()
+        };
+        assert_eq!(read(&said).ended_at_ms, None);
+        assert_eq!(serde_json::to_value(read(&said)).unwrap(), said);
+        said["ended_at_ms"] = 70.into();
+        assert_eq!(read(&said).ended_at_ms, Some(70));
+        assert_eq!(serde_json::to_value(read(&said)).unwrap(), said);
     }
 }

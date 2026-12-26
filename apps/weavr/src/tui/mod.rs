@@ -10,6 +10,7 @@ pub mod closing;
 pub mod ended;
 pub mod field;
 pub mod find;
+pub mod finished;
 pub mod folders;
 mod form;
 pub mod frame;
@@ -20,6 +21,7 @@ pub mod keys;
 pub mod keysheet;
 pub mod launch;
 pub mod links;
+pub mod live;
 #[cfg(test)]
 mod look;
 mod meant;
@@ -37,6 +39,7 @@ pub mod shares;
 pub mod sharing;
 pub mod shown;
 mod teaching;
+mod teammates;
 #[cfg(test)]
 mod testing;
 pub mod theme;
@@ -53,13 +56,14 @@ mod work;
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::MissedTickBehavior;
 use weavr_types::{Layout, PaneId, SessionId, SessionState};
 
@@ -305,7 +309,9 @@ pub(crate) async fn run(
         stored,
     };
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
-    let marker = tokio::spawn(watch_browsers(paths.clone(), service.reports.clone()));
+    let drawn = Arc::new(Notify::new());
+    let watches = watch_browsers(paths.clone(), service.reports.clone(), Arc::clone(&drawn));
+    let marker = tokio::spawn(watches);
     service.attach_all(&mut app, &sessions).await;
     let everywhere = !app.settings.stay_stopped && service.conn.contract >= UNSEEN;
     let went_on = (app.workspace.clone(), went_on);
@@ -325,7 +331,7 @@ pub(crate) async fn run(
         if app.asks_background() {
             tell_terminal(keys::ASK_BACKGROUND);
         }
-        let result = event_loop(&mut app, &mut service, events, reports).await;
+        let result = event_loop(&mut app, &mut service, events, reports, &drawn).await;
         tell_terminal(REPORTS_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
@@ -366,30 +372,71 @@ fn typed_folder(text: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf>
 /// How often the interface asks who is connected (`remote-1` §3.1).
 const BROWSERS_POLL: Duration = Duration::from_secs(1);
 
+/// The service answers this from memory. One that takes longer tells nobody who is connected.
+const BROWSERS_WAIT: Duration = Duration::from_secs(5);
+
 /// Asks the service who is connected, on a connection of its own: nothing else may hold it up.
-async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report>) {
+/// Only as long as it is told and draws, this window counts as one that shows it (`remote-2` R-7).
+async fn watch_browsers(
+    paths: StatePaths,
+    reports: mpsc::UnboundedSender<Report>,
+    drawn: Arc<Notify>,
+) {
     let mut open = None;
+    // The connection that counts, or that it was refused, for as long as `open` lives.
+    let mut counts: Option<Option<Connection>> = None;
     loop {
         if open.is_none() {
             open = ipc::connect(&paths).await.ok();
         }
         let mut said = None;
         if let Some(conn) = &mut open {
-            match conn.call(Request::RemoteStatus {}).await {
-                Ok(Response::Remote(status)) => said = Some(*status),
-                Ok(Response::Error { code }) if crate::commands::unknown_to_service(&code) => {
+            let asked = conn.call(Request::RemoteStatus {});
+            match tokio::time::timeout(BROWSERS_WAIT, asked).await {
+                Ok(Ok(Response::Remote(status))) => said = Some(*status),
+                Ok(Ok(Response::Error { code })) if crate::commands::unknown_to_service(&code) => {
                     let _ = reports.send(Report::NoBrowsers);
                     return;
                 }
-                Ok(_) => {}
-                Err(_) => open = None,
+                Ok(Ok(_)) => {}
+                Ok(Err(_)) | Err(_) => open = None,
             }
         }
+        let told = said.is_some();
         if reports.send(Report::Browsers(said)).is_err() {
             return;
         }
+        match &open {
+            Some(conn) if told && conn.contract >= teammates::SAYS_WHO => {
+                if counts.is_none() {
+                    counts = Some(count_window(&paths).await);
+                }
+            }
+            _ => counts = None,
+        }
         tokio::time::sleep(BROWSERS_POLL).await;
+        drawn_again(&drawn, &mut counts).await;
     }
+}
+
+/// Waits until the window was drawn since the last look. One that hangs, or whose terminal takes
+/// nothing more, shows nobody who is there: it asks no further and counts no longer.
+async fn drawn_again<T>(drawn: &Notify, counts: &mut Option<T>) {
+    if tokio::time::timeout(BROWSERS_WAIT, drawn.notified())
+        .await
+        .is_err()
+    {
+        *counts = None;
+        drawn.notified().await;
+    }
+}
+
+/// A connection by which the service counts this window until it is dropped; `None` where the
+/// service does not, as in a terminal that Weavr runs (OQ-19).
+async fn count_window(paths: &StatePaths) -> Option<Connection> {
+    let mut conn = ipc::connect(paths).await.ok()?;
+    let counted = conn.call(Request::ShowsSign).await;
+    matches!(counted, Ok(Response::Counted { .. })).then_some(conn)
 }
 
 /// Rings the terminal's bell; most terminals also flash their window or taskbar button.
@@ -420,6 +467,7 @@ async fn event_loop(
     service: &mut Service<'_>,
     mut events: mpsc::Receiver<(SessionId, Option<AttachEvent>)>,
     mut reports: mpsc::UnboundedReceiver<Report>,
+    on_screen: &Notify,
 ) -> std::io::Result<()> {
     let mut page = Page::new(std::io::stdout());
     let mut area = whole();
@@ -460,8 +508,18 @@ async fn event_loop(
         service.look_into(app);
         let waiting = !keys.is_empty() || !events.is_empty();
         if !waiting || drawn.is_none_or(|at| at.elapsed() >= DRAW_WITHIN) {
+            // Before they are drawn: of those that finished long ago nothing is to be seen.
+            if app.finished_leave(std::time::Instant::now(), weavr_client::now_ms()) {
+                // Nobody asked for it, so nobody is told how it went. The next change of the tabs
+                // is stored with this one.
+                let _ = service.save(app).await;
+                // What was beside them has more room now and is fitted to it first.
+                continue;
+            }
             terminal.draw(|frame| view::render(app, frame))?;
             page.send()?;
+            on_screen.notify_one();
+            app.was_drawn(area);
             drawn = Some(std::time::Instant::now());
         }
         let effects = tokio::select! {
@@ -529,6 +587,7 @@ fn refusal(reply: &Response, texts: &Messages) -> Option<String> {
             "nothing_to_continue" => texts.get("tui.nothing_to_continue"),
             "refused_from_session" => texts.get("error.refused_from_session"),
             "caller_unverified" => texts.get("error.caller_unverified"),
+            "shared_to_type" => texts.get("error.shared_to_type"),
             _ => texts.fmt("error.unexpected", &[("detail", code)]),
         }),
         Response::NotFound => Some(texts.get("tui.not_found")),
@@ -580,6 +639,13 @@ impl Stored {
 /// it may ask up to three times for one change.
 const RELAY_WAIT: Duration = weavr_client::RELAY_LIMIT.saturating_mul(4);
 
+/// What came of a login that was to change the user; empty after any other.
+#[derive(Default)]
+struct Changed {
+    told: Option<String>,
+    same: bool,
+}
+
 /// News from work that runs beside the interface. Nothing that waits for the network runs in
 /// the event loop, so drawing and typing go on (W-10).
 enum Report {
@@ -590,9 +656,14 @@ enum Report {
     },
     LoginEnded {
         round: u64,
-        result: Result<(), String>,
+        result: Result<Changed, String>,
     },
     Team(Result<Overview, String>),
+    /// An answer to what was asked for this account.
+    For {
+        account: Option<(String, String)>,
+        report: Box<Report>,
+    },
     Agents(Vec<Sample>),
     /// What a piece of background work did so far; `None` when the service does not know it.
     Work(String, Option<weavr_types::Work>),
@@ -626,7 +697,8 @@ enum Report {
     },
     Shared {
         about: String,
-        result: Result<(), String>,
+        /// With the code where a terminal was shared live.
+        result: Result<Option<live::LiveCode>, String>,
     },
     TeamShares(Result<Vec<TeamShare>, String>),
     /// Remote access as it is now; `None` when the service did not say.
@@ -660,6 +732,24 @@ enum Report {
     Tools(Vec<weavr_types::Provider>, Vec<ipc::OtherTool>),
     /// A sentence about the change, and an invite's link.
     Changed(Result<(Option<String>, Option<String>), String>),
+}
+
+impl Report {
+    /// Unless it is the answer to an account that is no longer here.
+    fn still_meant(self, now: Option<&(String, String)>) -> Option<Report> {
+        match self {
+            Report::For { account, report } => (account.as_ref() == now).then_some(*report),
+            report => Some(report),
+        }
+    }
+
+    fn started(round: u64, pending: &login::Pending) -> Report {
+        Report::LoginStarted {
+            round,
+            url: printable(&pending.start.verification_uri),
+            code: printable(&pending.start.user_code),
+        }
+    }
 }
 
 /// What the owner is told about a question they decided. The name comes with the reply: an
@@ -728,6 +818,7 @@ impl Service<'_> {
         work: impl Future<Output = Result<T, Failure>> + Send + 'static,
         report: fn(Result<T, String>) -> Report,
     ) {
+        let account = app.team.account.clone();
         let reports = self.reports.clone();
         let texts = app.texts.clone();
         let server = app.team.account.clone().map(|(_, s)| s).unwrap_or_default();
@@ -737,7 +828,8 @@ impl Service<'_> {
                 let late = RemoteError::Unreachable("timeout".to_owned());
                 Err(remote_failure(&texts, &server, late))
             });
-            let _ = reports.send(report(result.map_err(|f| f.message)));
+            let report = Box::new(report(result.map_err(|f| f.message)));
+            let _ = reports.send(Report::For { account, report });
         });
     }
 
@@ -781,6 +873,39 @@ impl Service<'_> {
                 })
             };
             let _ = reports.send(report(result.unwrap_or_else(late)));
+        });
+    }
+
+    /// Shares a terminal live; the answer is the code for the other person. Only with a service
+    /// that says who is there: without it this window could not show the sign.
+    fn share_live(&self, app: &App, about: String, request: Request) {
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let work = async {
+                let failed = |e: String| unexpected(&texts, e).message;
+                let mut conn = ipc::connect(&paths)
+                    .await
+                    .map_err(|e| failed(e.to_string()))?;
+                if conn.contract < teammates::SAYS_WHO {
+                    return Err(texts.get("error.older_service"));
+                }
+                match conn.call(request).await {
+                    Ok(Response::SharedLive {
+                        grant,
+                        code,
+                        expires_in_secs,
+                    }) => {
+                        let server = account::load(&paths).map(|a| a.server).unwrap_or_default();
+                        let said = (&grant, code, expires_in_secs);
+                        Ok(Some(live::LiveCode::new(&texts, &server, said)))
+                    }
+                    Ok(other) => Err(crate::access::live_failure(&texts, &about, other).message),
+                    Err(e) => Err(failed(e.to_string())),
+                }
+            };
+            let result = tokio::time::timeout(RELAY_WAIT, work).await;
+            let result = result.unwrap_or_else(|_| Err(unexpected(&texts, "timeout").message));
+            let _ = reports.send(Report::Shared { about, result });
         });
     }
 
@@ -912,14 +1037,35 @@ impl Service<'_> {
                 let Some(pending) = login::begin_again(&paths, &texts, server).await? else {
                     return Ok(());
                 };
-                let _ = reports.send(Report::LoginStarted {
-                    round,
-                    url: printable(&pending.start.verification_uri),
-                    code: printable(&pending.start.user_code),
-                });
-                pending.finish(&texts, &paths).await.map(|_| ())
+                let _ = reports.send(Report::started(round, &pending));
+                pending.finish(&texts, &paths).await.map(drop)
             };
             let result = work.await.map_err(|f: Failure| f.message);
+            let result = result.map(|()| Changed::default());
+            let _ = reports.send(Report::LoginEnded { round, result });
+        }));
+    }
+
+    /// The account that is here stays, and so does what is known of its team, until the other one
+    /// is confirmed (`identity-2` U-1).
+    async fn change_user(&mut self, app: &mut App, server: String) {
+        self.cancel_login(app).await;
+        app.team.login = Some(Login::Starting);
+        app.team.server.clone_from(&server);
+        (app.team.note, app.team.error, app.team.same) = (None, None, false);
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        let round = self.round;
+        self.login = Some(tokio::spawn(async move {
+            let work = async {
+                let pending = login::begin_change(&paths, &texts, server).await?;
+                let _ = reports.send(Report::started(round, &pending));
+                pending.finish(&texts, &paths).await
+            };
+            let result = work.await.map_err(|f: Failure| f.message);
+            let result = result.map(|done| Changed {
+                told: Some(printable(&done.told(&texts))),
+                same: done.same,
+            });
             let _ = reports.send(Report::LoginEnded { round, result });
         }));
     }
@@ -931,6 +1077,9 @@ impl Service<'_> {
     }
 
     async fn on_report(&mut self, app: &mut App, report: Report) {
+        let Some(report) = report.still_meant(app.team.account.as_ref()) else {
+            return;
+        };
         match report {
             Report::LoginStarted { round, url, code } if round == self.round => {
                 if let Some(safe) = browser_url(&url) {
@@ -939,10 +1088,17 @@ impl Service<'_> {
                 app.team.login = Some(Login::Waiting { url, code });
             }
             // Confirmed and stored, even if it was cancelled in the same moment.
-            Report::LoginEnded { result: Ok(()), .. } => {
+            Report::LoginEnded {
+                result: Ok(changed),
+                ..
+            } => {
                 app.team.login = None;
-                let _ = self.conn.call(Request::ReloadAccount).await;
+                // Nothing changed otherwise, and the link stands.
+                if !changed.same {
+                    let _ = self.conn.call(Request::ReloadAccount).await;
+                }
                 self.refresh(app).await;
+                (app.team.note, app.team.same) = (changed.told, changed.same);
             }
             Report::LoginEnded {
                 round,
@@ -951,7 +1107,7 @@ impl Service<'_> {
                 app.team.login = None;
                 app.team.error = Some(reason);
             }
-            Report::LoginStarted { .. } | Report::LoginEnded { .. } => {}
+            Report::LoginStarted { .. } | Report::LoginEnded { .. } | Report::For { .. } => {}
             Report::Agents(samples) => {
                 let news = app.agents_seen(samples, std::time::Instant::now());
                 app.refresh_share();
@@ -1093,12 +1249,9 @@ impl Service<'_> {
     /// with `weavr login`. Without an account nothing here reaches the network (WR-PRD-01).
     async fn refresh_team(&mut self, app: &mut App) {
         let account = account::load(self.paths).map(|a| (printable(&a.login), a.server));
-        if account != app.team.account {
-            app.team.overview = None;
-            app.team.invite = None;
-            app.team.note = None;
-            app.team.error = None;
-            app.team.account = account;
+        if app.team.turn_to(account) {
+            app.team_shares.clear();
+            (self.asking_shares, self.shares_asked) = (false, None);
         }
         self.read_link(app).await;
         let team = &app.team;
@@ -1674,6 +1827,10 @@ impl Service<'_> {
                     self.connect(app, server).await;
                     app.refresh_page();
                 }
+                Effect::ChangeUser { server } => {
+                    self.change_user(app, server).await;
+                    app.refresh_page();
+                }
                 Effect::CancelLogin => {
                     self.cancel_login(app).await;
                     app.refresh_page();
@@ -1720,10 +1877,17 @@ impl Service<'_> {
                     });
                 }
                 Effect::Share { request, about } => {
-                    self.person_asks(app, about.clone(), *request, |result| Report::Shared {
-                        about,
-                        result: result.map(|_| ()),
-                    });
+                    let live = matches!(&*request, Request::Grant { capabilities, .. }
+                        if crate::access::live(capabilities));
+                    let asked = about.clone();
+                    if live {
+                        self.share_live(app, asked, *request);
+                    } else {
+                        self.person_asks(app, asked, *request, |result| Report::Shared {
+                            about,
+                            result: result.map(|_| None),
+                        });
+                    }
                 }
                 Effect::Ask { share, text } => {
                     let request = asking::request(&share, &text);
@@ -1764,6 +1928,12 @@ impl Service<'_> {
                 Effect::PairBrowser => self.change_browsers(app, Request::RemotePair),
                 Effect::ForgetBrowser { id } => {
                     self.change_browsers(app, Request::RemoteForget { browser: id });
+                }
+                Effect::CopyLiveCode => {
+                    if let Some(code) = &app.live_code {
+                        let text = code.code.0.clone();
+                        drop(tokio::task::spawn_blocking(move || clipboard::copy(&text)));
+                    }
                 }
                 Effect::CopyPairCode => {
                     if let Some(code) = &app.browsers.code {
@@ -1839,12 +2009,57 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
+    /// R-7: a window that hangs shows nobody who is there. It asks no further, so the service does
+    /// not count it either.
+    #[tokio::test(start_paused = true)]
+    async fn r_7_a_window_that_does_not_draw_does_not_count() {
+        let drawn = Arc::new(Notify::new());
+        let mut counts = Some(());
+        drawn.notify_one();
+        drawn_again(&drawn, &mut counts).await;
+        assert_eq!(counts, Some(()), "drawn since the last look");
+
+        let waits = Arc::clone(&drawn);
+        let hangs = tokio::spawn(async move {
+            drawn_again(&waits, &mut counts).await;
+            counts
+        });
+        tokio::time::sleep(BROWSERS_WAIT * 20).await;
+        assert!(!hangs.is_finished(), "nothing is asked meanwhile");
+        drawn.notify_one();
+        assert_eq!(hangs.await.unwrap(), None, "it has to say so again");
+        let mut slow = Some(());
+        let draws = async {
+            tokio::time::sleep(BROWSERS_WAIT / 2).await;
+            drawn.notify_one();
+        };
+        tokio::join!(drawn_again(&drawn, &mut slow), draws);
+        assert_eq!(slow, Some(()));
+    }
+
     #[test]
     fn the_asker_is_named_by_the_reply_not_by_the_list() {
         let texts = crate::messages::Messages::for_language("en");
         let item = serde_json::json!({"from": "elif", "status": "answered"});
         let said = super::decision_said(&texts, &item);
         assert_eq!(said.as_deref(), Some("Sent to @elif."));
+    }
+
+    /// `identity-2` AC-6: the relay may answer after the user changed.
+    #[test]
+    fn a_late_answer_to_the_account_before_is_dropped() {
+        let of = |login: &str| Some((login.to_owned(), "https://ornek.test".to_owned()));
+        let late = || Report::For {
+            account: of("elif"),
+            report: Box::new(Report::TeamShares(Ok(Vec::new()))),
+        };
+        assert!(late().still_meant(of("deniz").as_ref()).is_none());
+        let meant = late().still_meant(of("elif").as_ref());
+        assert!(matches!(meant, Some(Report::TeamShares(Ok(_)))));
+        assert!(matches!(
+            Report::NoBrowsers.still_meant(None),
+            Some(Report::NoBrowsers)
+        ));
     }
 
     #[test]
@@ -1854,6 +2069,9 @@ mod tests {
         let said = refusal(&Response::Error { code }, &texts).unwrap();
         assert!(said.contains("weavr daemon stop"), "{said}");
         assert_eq!(refusal(&Response::Saved, &texts), None);
+        let code = "shared_to_type".to_owned();
+        let said = refusal(&Response::Error { code }, &texts).unwrap();
+        assert!(said.contains("Use another terminal"), "{said}");
     }
 
     #[test]

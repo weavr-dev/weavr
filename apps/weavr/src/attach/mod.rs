@@ -10,7 +10,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use crate::commands::{
-    EXIT_REFUSED, EXIT_USAGE, Outcome, failure, interactive, resolve_target, unexpected,
+    EXIT_REFUSED, EXIT_USAGE, Outcome, failure, interactive, others_type, resolve_target,
+    unexpected,
 };
 use crate::ipc::{AttachError, AttachEvent, AttachReader, AttachWriter, Connection, Response};
 use crate::messages::Messages;
@@ -40,6 +41,9 @@ pub(crate) async fn run(mut conn: Connection, m: &Messages, target: &str) -> Out
             .map_err(|e| match e {
                 AttachError::Refused(Response::Error { code }) if code == "answering_question" => {
                     failure(EXIT_REFUSED, m.get("error.answering_only"))
+                }
+                AttachError::Refused(Response::Error { code }) if code == "shared_to_type" => {
+                    others_type(m)
                 }
                 e => unexpected(m, e),
             })?,

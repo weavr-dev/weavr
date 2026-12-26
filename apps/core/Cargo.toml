@@ -16,6 +16,11 @@ path = "src/lib.rs"
 name = "weavr-core"
 path = "src/main.rs"
 
+[features]
+# See `weavr-types`.
+share-to-watch = ["weavr-policy/share-to-watch"]
+share-to-type = ["share-to-watch", "weavr-policy/share-to-type"]
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

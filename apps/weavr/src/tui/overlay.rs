@@ -148,6 +148,8 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Team,
+    /// What ends when the user changes, before anything does.
+    ChangeUser,
     Settings,
     /// The colours by name.
     Colours,
@@ -168,6 +170,8 @@ pub enum Page {
     PairBrowser,
     /// The menu of the sign that a browser is connected.
     Connected,
+    /// The code of a terminal just shared live.
+    LiveCode,
 }
 
 /// What a chosen menu item does.
@@ -186,6 +190,7 @@ pub enum Action {
     OpenLink(String),
     Connect,
     CancelLogin,
+    ChangeUser,
     AskServer,
     LoadTeam,
     UseTeam(String),
@@ -225,6 +230,7 @@ pub enum Action {
     TurnBrowsersOff,
     PairBrowser,
     CopyPairCode,
+    CopyLiveCode,
     /// Asks first.
     AskForgetBrowser {
         id: String,

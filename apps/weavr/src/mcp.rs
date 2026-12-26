@@ -25,12 +25,12 @@ fn tools(startable: &[String]) -> Value {
     json!([
         {
             "name": "list_agents",
-            "description": "List the AI agents running in Weavr sessions on this computer. `description`, when there is one, says what a session looks after.",
+            "description": "List the AI agents running in Weavr sessions on this computer. `description`, when there is one, says what a session looks after. `background` is what an agent runs on in the background, also when its `state` is idle; null means it cannot be told.",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
             "name": "get_agent_status",
-            "description": "Which agent runs in a session and whether it is busy.",
+            "description": "Which agent runs in a session, whether it is busy, and in `background` what it runs on in the background.",
             "inputSchema": {"type": "object", "properties": {"target": target}, "required": ["target"]}
         },
         {
@@ -63,7 +63,7 @@ fn tools(startable: &[String]) -> Value {
         },
         {
             "name": "wait_for_agent",
-            "description": "Wait until the agent in a session here stops working. `state` is idle (done), blocked (it asks its user something), gone (it ended), busy (the time was over) or unknown (the time was over and its screen does not tell).",
+            "description": "Wait until the agent in a session here stops working. `state` is idle (its turn is over and none of its subagents work), blocked (it asks its user something), gone (it ended), busy (the time was over) or unknown (the time was over and its screen does not tell). `background` is what it still runs; null means it cannot be told. A command there is not waited for, as it may be a server that never ends: if you need its result, wait again later.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -128,7 +128,7 @@ async fn wait_for_agent(conn: &mut Connection, m: &Messages, target: &str, secs:
     let waited = match agents::resolve(conn, target).await {
         Ok(session) => agents::wait(conn, &session, Duration::from_secs(secs))
             .await
-            .map(|ended| agents::WaitedJson::new(&session, ended)),
+            .map(|ended| agents::WaitedJson::new(&session, &ended)),
         Err(e) => Err(e),
     };
     match waited {

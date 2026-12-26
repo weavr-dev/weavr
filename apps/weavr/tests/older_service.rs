@@ -8,113 +8,18 @@
 mod screen;
 mod support;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use support::played::{Asked, answer, play, run, with_account};
 use support::*;
-use tokio::net::windows::named_pipe::ServerOptions;
-use weavr_client::{PROTOCOL, StatePaths, read_control, send_control};
+use weavr_client::{CONTRACT, Request, Response, StatePaths, connect};
 use weavr_types::{Layout, SessionId};
 
-/// What that service said to `request`; `None` for one it could not read.
-fn answer(request: &Value) -> Option<Value> {
-    let session = || {
-        json!({
-            "id": "ses_0a1b2c3d", "alias": "api", "workspace": "C:\\shop-api",
-            "state": "running", "started_at_ms": 0, "exit_code": null,
-        })
-    };
-    Some(match request["type"].as_str()? {
-        "Hello" => json!({"type": "Welcome", "daemon_version": "0.1.0+d8def75", "lost": []}),
-        "ListSessions" => json!({"type": "Sessions", "sessions": [session()]}),
-        "Resolve" | "Rename" => json!({"type": "Session", "session": session()}),
-        "Terminate" => json!({"type": "Session", "session": session()}),
-        "ListWorkspaces" => json!({"type": "Workspaces", "workspaces": []}),
-        "LinkStatus" => json!({"type": "Link", "state": {"state": "local"}}),
-        "AgentStages" | "OpenQuestions" | "Inbox" | "Conversations" => {
-            json!({"type": "Json", "value": []})
-        }
-        "PersonCheck" | "MayAsk" | "Revoke" | "Grant" => json!({"type": "Json", "value": null}),
-        _ => return None,
-    })
-}
-
 /// Plays the service of that build in `home`; gives what it was asked.
-fn older_service(home: &TestHome) -> Arc<Mutex<Vec<Value>>> {
+fn older_service(home: &TestHome) -> Asked {
     play(home, |request| answer(request).into_iter().collect())
-}
-
-/// Plays a service in `home` that says `answers`, or nothing it could read.
-fn play(
-    home: &TestHome,
-    answers: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static,
-) -> Arc<Mutex<Vec<Value>>> {
-    let answers = Arc::new(answers);
-    let paths = StatePaths::at(home.path());
-    paths.ensure_root().unwrap();
-    let lock = std::fs::File::create(&paths.lock).unwrap();
-    lock.try_lock().unwrap();
-    let lock = Arc::new(Mutex::new(Some(lock)));
-    let name = home.path().file_name().unwrap().to_string_lossy();
-    let endpoint = format!(r"\\.\pipe\weavr-older-{name}");
-    let mut next = ServerOptions::new().create(&endpoint).unwrap();
-    let daemon = json!({
-        "endpoint": endpoint, "cookie": "synthetic", "pid": std::process::id(),
-        "daemon_version": "0.1.0+d8def75", "protocol": PROTOCOL, "instance": "older",
-    });
-    std::fs::write(&paths.daemon_file, daemon.to_string()).unwrap();
-    let asked = Arc::new(Mutex::new(Vec::new()));
-    let heard = Arc::clone(&asked);
-    tokio::spawn(async move {
-        while next.connect().await.is_ok() {
-            let another = ServerOptions::new().create(&endpoint).unwrap();
-            let mut stream = std::mem::replace(&mut next, another);
-            let (heard, lock) = (Arc::clone(&heard), Arc::clone(&lock));
-            let answers = Arc::clone(&answers);
-            tokio::spawn(async move {
-                while let Ok(request) = read_control::<_, Value>(&mut stream).await {
-                    if request["type"] == "Shutdown" {
-                        let _ = send_control(&mut stream, &json!({"type": "Stopped"})).await;
-                        // A free lock means that the service is gone.
-                        lock.lock().unwrap().take();
-                        return;
-                    }
-                    let mut replies = answers(&request);
-                    heard.lock().unwrap().push(request);
-                    if replies.is_empty() {
-                        replies.push(json!({"type": "Error", "code": "invalid_request"}));
-                    }
-                    for reply in replies {
-                        if send_control(&mut stream, &reply).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-            });
-        }
-    });
-    asked
-}
-
-fn with_account(home: &TestHome) {
-    std::fs::write(home.path().join("credential.test"), "synthetic").unwrap();
-    let account = json!({
-        "server": "http://127.0.0.1:9", "account_id": "acc_1", "login": "elif",
-        "device_id": "dev_1", "device_name": "Masaustu", "team": null,
-    });
-    std::fs::write(home.path().join("account.json"), account.to_string()).unwrap();
-}
-
-/// Runs `weavr` while this test plays the service.
-async fn run(home: &Arc<TestHome>, args: &[&str]) -> std::process::Output {
-    let home = Arc::clone(home);
-    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-    let run = move || {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        home.weavr(&args)
-    };
-    tokio::task::spawn_blocking(run).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -212,6 +117,54 @@ async fn only_a_service_that_lacks_something_is_pointed_out() {
     let home = Arc::new(TestHome::new());
     assert!(run(&home, &["sessions"]).await.status.success());
     assert!(!sees_notice(&home).await.unwrap());
+}
+
+/// `conversation-4` AC-9: a service of contract 9 refuses messages between people by name. That
+/// says that it is older; the connection stays, and everything it knows goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_without_messages_between_people_goes_on_working() {
+    let home = Arc::new(TestHome::new());
+    with_account(&home);
+    play(&home, |request| match request["type"].as_str().unwrap() {
+        "Hello" => vec![json!({
+            "type": "Welcome", "daemon_version": "1.0.2+878af2d", "lost": [], "contract": 9,
+        })],
+        "Talk" | "TalkSend" | "TalkRead" | "TalkCommands" => {
+            vec![json!({"type": "Error", "code": "unsupported_request"})]
+        }
+        _ => answer(request).into_iter().collect(),
+    });
+    let mut service = connect(&StatePaths::at(home.path())).await.unwrap();
+    assert_eq!(service.contract, 9);
+    assert!(service.is_older(), "it lacks messages between people");
+    for request in [
+        Request::Talk { known: None },
+        Request::TalkRead {
+            room: "team_1".into(),
+        },
+        Request::TalkSend {
+            team: "team_1".into(),
+            to: None,
+            text: "Good morning".into(),
+        },
+        Request::TalkCommands {
+            names: vec!["review".into()],
+        },
+    ] {
+        let code = "unsupported_request".to_owned();
+        assert_eq!(
+            service.call(request).await.unwrap(),
+            Response::Error { code }
+        );
+    }
+    let listed = service.call(Request::ListSessions).await.unwrap();
+    assert!(matches!(listed, Response::Sessions { .. }), "{listed:?}");
+    for args in [&["sessions"][..], &["inbox"], &["status"]] {
+        let out = run(&home, args).await;
+        let said = text(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {said}");
+        assert!(!said.contains("older"), "{args:?}: {said}");
+    }
 }
 
 /// A service of contract 3 cannot start again by itself what ended. The interface then starts
@@ -424,7 +377,7 @@ async fn the_other_workspaces_go_on_after_the_open_one() {
                     view.screen_text().contains(text)
                 })
             };
-            if contract < 9 && sees("[y/N]", 10) {
+            if contract < CONTRACT && sees("[y/N]", 10) {
                 view.write_input(b"n\r").unwrap();
             }
             assert!(sees(said, 20), "{contract} {off}:\n{}", view.screen_text());

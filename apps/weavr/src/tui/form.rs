@@ -87,6 +87,8 @@ struct Places {
     value: u16,
     buttons: Vec<(Rect, usize)>,
     text: Vec<(Rect, String, bool)>,
+    /// Which lines of the whole text those are, and how many it has.
+    lines: (std::ops::Range<usize>, usize),
     furthest: usize,
 }
 
@@ -161,7 +163,10 @@ impl Form {
             Key::Esc => return Outcome::Close,
             Key::PageUp => self.scroll = self.scroll.saturating_sub(5),
             Key::PageDown => {
-                self.scroll = (self.scroll + 5).min(self.places(area).furthest);
+                // On a small screen no line is left out.
+                let places = self.places(area);
+                let there = places.lines.0.len().clamp(1, 5);
+                self.scroll = (self.scroll + there).min(places.furthest);
             }
             _ => {}
         }
@@ -190,6 +195,11 @@ impl Form {
         let arrows = [value, value + 2 + width(&row.value)];
         let arrow = arrows.iter().any(|x| (*x..x + 2).contains(&col));
         row.list.is_some() && !self.careful && !arrow
+    }
+
+    /// Which lines of the text are on a screen of this size, and how many there are.
+    pub(super) fn text_on(&self, area: Rect) -> (std::ops::Range<usize>, usize) {
+        self.places(area).lines
     }
 
     pub(super) fn outer(&self, area: Rect) -> Rect {
@@ -279,6 +289,11 @@ impl Form {
         };
         let shown_text = if furthest > 0 { room } else { said.len() };
         let scroll = self.scroll.min(furthest);
+        let there = match furthest {
+            0 => said.len(),
+            _ => room.saturating_sub(1),
+        };
+        let lines = (scroll..scroll + there, said.len());
         if furthest > 0 && room > 0 {
             let more = format!("↑ {scroll}  ↓ {}", furthest - scroll);
             said = said.into_iter().skip(scroll).take(room - 1).collect();
@@ -327,6 +342,7 @@ impl Form {
             top,
             rows,
             value: outer.x + 3 + (longest + GAP).min(inner / 2),
+            lines,
             buttons: placed,
             text,
             furthest,

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::said::{OwnWord, Records, understood};
-use crate::{SERVICE_MARKER_ENV, SESSION_MARKER_ENV, TermSize};
+use crate::{OnlyDrawn, SERVICE_MARKER_ENV, SESSION_MARKER_ENV, TermSize};
 
 /// Lines of history kept per session (K-8).
 pub const SCROLLBACK_LINES: usize = 10_000;
@@ -429,6 +429,15 @@ impl PtyProcess {
         (crate::snapshot::view_screen(&parser), receiver)
     }
 
+    /// [`Self::view_screen_and_subscribe`] for somebody who is to get only what can be seen:
+    /// what takes the rest out of the output, which may stand in the middle of it.
+    pub fn view_only_drawn(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>, OnlyDrawn) {
+        let parser = lock(&self.inner.parser);
+        let receiver = self.inner.output.subscribe();
+        let screen = crate::snapshot::view_screen(&parser);
+        (screen, receiver, parser.callbacks().drawn)
+    }
+
     /// Live output from now on. Never blocks the process: a slow receiver lags.
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<[u8]>> {
         self.inner.output.subscribe()
@@ -476,6 +485,7 @@ fn read_output(inner: &Inner, mut reader: Box<dyn Read + Send>) {
                 let (replies, typed) = {
                     let mut parser = lock(&inner.parser);
                     parser.process(&chunk);
+                    parser.callbacks_mut().drawn.follow(&chunk);
                     // Published under the parser lock (see `snapshot_and_subscribe`). No
                     // subscriber is not an error: the screen above already has the output.
                     let _ = inner.output.send(chunk);
@@ -516,6 +526,8 @@ struct TerminalReplies {
     /// Something in `pending` is written as typed keys (see `understood`).
     typed: bool,
     records: Records,
+    /// Whether the output stands inside a string that is not drawn.
+    drawn: OnlyDrawn,
 }
 
 impl TerminalReplies {

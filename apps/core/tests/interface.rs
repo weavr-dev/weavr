@@ -377,9 +377,13 @@ async fn a_window_counts_while_it_is_open_and_not_after() {
     assert_eq!(said(&mut second, &shows_sign()).await, counted(2));
 
     drop(first);
-    // Only a new window hears the number, and it counts itself.
+    // Only a new window hears the number, and it counts itself. The program of the second goes on
+    // asking who is there: one that does not would stop counting (`remote-2` R-15).
     let start = std::time::Instant::now();
+    let (mut asks, _) = plain_connection(home.path()).await;
     loop {
+        let told = said(&mut asks, &serde_json::json!({"type": "RemoteStatus"})).await;
+        assert_eq!(told["type"], "Remote", "{told}");
         let (mut next, _) = plain_connection(home.path()).await;
         let reply = said(&mut next, &shows_sign()).await;
         if reply == counted(2) {

@@ -46,8 +46,19 @@ fn limits() -> (Duration, Duration) {
 pub trait LinkHooks: Send + Sync + 'static {
     fn envelope(&self, envelope: weavr_protocol::Envelope);
     fn linked(&self);
+    /// A new link stands, to a relay with these features.
+    fn welcomed(&self, features: &[String]);
     /// The relay no longer accepts this device; the link does not come back by itself.
     fn removed(&self);
+}
+
+/// What this computer can do on the link. The relay calls it to a sharing only if it says so.
+fn features() -> Vec<&'static str> {
+    use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT, remote};
+    let shares = weavr_policy::Capability::View.is_open();
+    let shares = shares.then_some(remote::SHARE_FEATURE);
+    let always = [remote::FEATURE, TALK, TALK_KEPT, TALK_COMMANDS];
+    always.into_iter().chain(shares).collect()
 }
 
 pub struct Link {
@@ -223,7 +234,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         "message_id": format!("msg_{:x}", now_ms()),
         "sent_at": weavr_types::iso8601_utc(now_ms()),
         "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
-            "features": [weavr_protocol::remote::FEATURE]}
+            "features": features()}
     });
     if ws.send(Message::text(hello.to_string())).await.is_err() {
         return Ended::Failed("the relay closed the link".into());
@@ -237,12 +248,15 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         None
     })
     .await;
-    match welcomed {
-        Ok(Some(e)) if e.kind == weavr_protocol::Kind::Welcome => {}
+    let features = match welcomed {
+        Ok(Some(e)) if e.kind == weavr_protocol::Kind::Welcome => {
+            let body = serde_json::from_value::<weavr_protocol::WelcomeBody>(e.body);
+            body.map(|body| body.features).unwrap_or_default()
+        }
         Ok(Some(e)) if is_removal(&e) => return Ended::Removed,
         Ok(Some(_)) => return Ended::Failed("the relay refused this version".into()),
         _ => return Ended::Failed("no welcome from the relay".into()),
-    }
+    };
     set(state, LinkState::Connected { since_ms: now_ms() });
     tracing::info!(server = %account.server, "linked to the relay");
     let (tx, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -252,6 +266,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
     let hooks = wiring.hooks.get().cloned();
     if let Some(h) = &hooks {
         h.linked();
+        h.welcomed(&features);
     }
     let (idle, tick) = limits();
     let mut ping = tokio::time::interval(tick);
@@ -389,6 +404,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use tokio::io::DuplexStream;
     use tokio_tungstenite::tungstenite::protocol::Role;
+    use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT};
 
     use super::*;
 
@@ -399,6 +415,18 @@ mod tests {
         let device = WebSocketStream::from_raw_socket(device, Role::Client, config).await;
         let relay = WebSocketStream::from_raw_socket(relay, Role::Server, None).await;
         (StreamSocket(device), relay)
+    }
+
+    /// `remote-2` AC-12: a program that shares nothing live is called to no sharing, so it does
+    /// not say it could. Whether it opens typing the relay does not learn from it.
+    #[test]
+    fn ac_12_only_a_build_that_shares_terminals_says_so() {
+        let says = features().contains(&weavr_protocol::remote::SHARE_FEATURE);
+        assert_eq!(says, cfg!(feature = "share-to-watch"));
+        let talks = [TALK, TALK_KEPT, TALK_COMMANDS];
+        for always in talks.into_iter().chain(["remote.1"]) {
+            assert!(features().contains(&always), "{always}");
+        }
     }
 
     #[tokio::test]
@@ -476,6 +504,16 @@ mod tests {
                 panic!("asked")
             }
             fn terminate(&self, _: &str) -> Result<(), weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
+            fn look(
+                &self,
+                _: &str,
+            ) -> Result<weavr_protocol::remote::WorkBody, weavr_protocol::remote::RemoteError>
+            {
+                panic!("asked")
+            }
+            fn icon(&self, _: &str) -> Result<Vec<u8>, weavr_protocol::remote::RemoteError> {
                 panic!("asked")
             }
         }

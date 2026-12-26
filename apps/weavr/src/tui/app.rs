@@ -20,6 +20,7 @@ use super::begun::Begun;
 use super::browsers::Browsers;
 use super::ended::{Again, Endings};
 use super::find::HISTORY_LINES;
+use super::finished::Helpers;
 use super::folders::{Completion, Inside};
 use super::hits::{self, Labels, Target};
 use super::keys::KeyParser;
@@ -179,6 +180,10 @@ pub enum Effect {
     Connect {
         server: String,
     },
+    /// The same for another account, which takes the place of the one that is here.
+    ChangeUser {
+        server: String,
+    },
     CancelLogin,
     Browse {
         url: String,
@@ -224,6 +229,8 @@ pub enum Effect {
     PairBrowser,
     /// Put the code on show on the clipboard; it is not repeated here.
     CopyPairCode,
+    /// The same for the code of a terminal that is shared live.
+    CopyLiveCode,
     ForgetBrowser {
         id: String,
     },
@@ -364,6 +371,8 @@ pub struct App {
     pub shares: Shares,
     /// The person's own browsers (`remote-1`).
     pub browsers: Browsers,
+    /// The code of a terminal just shared live, until its window is closed.
+    pub live_code: Option<super::live::LiveCode>,
     /// The choices of the share window.
     pub share: Option<ShareForm>,
     /// What teammates share with this person, by owner and name.
@@ -372,6 +381,8 @@ pub struct App {
     pub elsewhere: Vec<Elsewhere>,
     /// What was closed and can still be taken back.
     pub closings: super::closing::Closings,
+    /// What agents started and what came of it.
+    pub helpers: Helpers,
     /// To be done with the next turn of the loop.
     pub soon: Vec<Effect>,
     /// Weavr starts again when the interface is left.
@@ -511,10 +522,12 @@ impl App {
             looked: None,
             shares: Shares::default(),
             browsers: Browsers::default(),
+            live_code: None,
             share: None,
             team_shares: Vec::new(),
             elsewhere: Vec::new(),
             closings: Default::default(),
+            helpers: Helpers::default(),
             soon: Vec::new(),
             restarting: false,
             places: HashMap::new(),
@@ -645,6 +658,10 @@ impl App {
             workspace.place = Some(place);
         }
         self.workspaces.iter().map(|w| w.path.clone()).collect()
+    }
+
+    pub(super) fn holds_something(&self) -> bool {
+        self.drag.is_some()
     }
 
     /// What the mouse holds is not held any more.

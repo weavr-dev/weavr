@@ -9,10 +9,13 @@ use crate::commands::{
     EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
     call, confirmed, failure, interactive, logged_in, print_json, printable, unexpected,
 };
-use crate::ipc::{Connection, PairState, RemoteCut, RemoteStatus, Request, Response};
+use crate::ipc::{Connection, PairState, RemoteCut, RemoteShared, RemoteStatus, Request, Response};
 use crate::messages::Messages;
 use crate::output::{iso8601_utc, now_ms};
 use crate::paths::StatePaths;
+
+/// From this contract on the service says what came of each live sharing.
+const SAYS_WHAT_CAME: u32 = 13;
 
 /// How often a waiting `weavr remote pair` looks for the browser.
 const POLL: Duration = Duration::from_millis(500);
@@ -55,6 +58,147 @@ pub(crate) fn lasted(m: &Messages, ms: i64) -> String {
         (0, n, _) => text("remote.lasted.hours_minutes", n, minutes % 60),
         (n, _, _) => text("remote.lasted.days", n, 0),
     }
+}
+
+/// How long ago something was, in words that need no time zone.
+pub(crate) fn ago(m: &Messages, ms: i64) -> String {
+    match ms.max(0) / 60_000 {
+        0 => m.get("remote.ago.moment"),
+        minutes => m.fmt("remote.ago.minutes", &[("count", &minutes.to_string())]),
+    }
+}
+
+/// What came of a live sharing so far, as every list says it (`remote-2` R-7): whether and when
+/// its code was used, and what was done there since.
+pub(crate) fn came_of(m: &Messages, one: &RemoteShared) -> Vec<String> {
+    let since = |key: &str, at: i64| m.fmt(key, &[("ago", &ago(m, now_ms() - at))]);
+    let mut said = Vec::new();
+    match one.used_at_ms {
+        Some(at) => said.push(since("remote.shared.used", at)),
+        None => said.push(m.get(match one.code {
+            PairState::UsedUp => "remote.shared.mistyped",
+            PairState::Expired => "remote.shared.too_old",
+            _ => "remote.shared.unused",
+        })),
+    }
+    if one.here {
+        said.push(m.get("remote.shared.here"));
+    } else if let Some(at) = one.last_here_ms {
+        said.push(since("remote.shared.last", at));
+    }
+    if one.typed {
+        said.push(m.get("remote.shared.typed"));
+    }
+    if one.ended {
+        said.push(m.get("remote.shared.over"));
+    }
+    said
+}
+
+/// What a teammate started may outlast the sharing.
+pub(crate) fn goes_on(m: &Messages, one: &RemoteShared) -> String {
+    let login = format!("@{}", printable(&one.login));
+    let named = [
+        ("login", login.as_str()),
+        ("terminal", &printable(&one.alias)),
+    ];
+    m.fmt("remote.shared.goes_on", &named)
+}
+
+/// What the service knows of the live sharings; nothing from one that does not count them, or
+/// that gives no answer: every list says the rest without it.
+pub(crate) async fn shared_live(conn: &mut Connection) -> Vec<RemoteShared> {
+    if conn.contract < SAYS_WHAT_CAME {
+        return Vec::new();
+    }
+    match conn.call(Request::RemoteStatus {}).await {
+        Ok(Response::Remote(status)) => status.shared,
+        _ => Vec::new(),
+    }
+}
+
+/// One terminal that is shared live, in `weavr remote`.
+struct Live<'a> {
+    login: &'a str,
+    terminal: &'a str,
+    types: bool,
+    until: &'a str,
+    came_of: Vec<String>,
+}
+
+fn live_line(m: &Messages, one: &Live<'_>) -> String {
+    let choice = m.get(match one.types {
+        true => "grants.control",
+        false => "grants.view",
+    });
+    let login = format!("@{}", printable(one.login));
+    let terminal = printable(one.terminal);
+    let until = m.fmt("grant.until", &[("time", &printable(one.until))]);
+    let named = [
+        ("login", login.as_str()),
+        ("terminal", &terminal),
+        ("choice", &choice),
+        ("until", &until),
+        ("came_of", &one.came_of.join(", ")),
+    ];
+    m.fmt("remote.shared.line", &named)
+}
+
+/// Every live sharing; from a service that does not count them, who is there now.
+fn live_lines(m: &Messages, status: &RemoteStatus) -> Vec<String> {
+    let shared = status.shared.iter().map(|s| Live {
+        login: &s.login,
+        terminal: &s.alias,
+        types: s.types,
+        until: &s.expires_at,
+        came_of: came_of(m, s),
+    });
+    let counted = |id: &str| status.shared.iter().any(|s| s.grant_id == id);
+    let there = status.watching.iter().filter(|w| !counted(&w.grant_id));
+    let there = there.map(|w| Live {
+        login: &w.login,
+        terminal: &w.alias,
+        types: w.types,
+        until: &w.expires_at,
+        came_of: vec![m.get("remote.shared.here")],
+    });
+    shared.chain(there).map(|one| live_line(m, &one)).collect()
+}
+
+/// Who is there now, and every live sharing, for a program.
+fn live_json(status: &RemoteStatus) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let watching = status.watching.iter().map(|w| {
+        serde_json::json!({
+            "grant_id": w.grant_id,
+            "login": w.login,
+            "session_id": w.session_id,
+            "terminal": w.alias,
+            "may_type": w.types,
+            "since": iso8601_utc(w.since_ms),
+            "ends_at": w.expires_at,
+        })
+    });
+    let shared = status.shared.iter().map(|s| {
+        // Only the name of the state: what else it holds is for the window with the code.
+        let code = serde_json::to_value(&s.code).unwrap_or_default();
+        serde_json::json!({
+            "grant_id": s.grant_id,
+            "login": s.login,
+            "session_id": s.session_id,
+            "terminal": s.alias,
+            "may_type": s.types,
+            "since": iso8601_utc(s.since_ms),
+            "ends_at": s.expires_at,
+            "code": code["state"],
+            "code_used_at": s.used_at_ms.map(iso8601_utc),
+            "visits": s.visits,
+            "connected": s.here,
+            "last_here_at": s.last_here_ms.map(iso8601_utc),
+            "typed": s.typed,
+            "ended": s.ended,
+        })
+    });
+    (watching.collect(), shared.collect())
 }
 
 /// The service's refusal codes as every surface says them.
@@ -137,10 +281,13 @@ pub(crate) async fn status(
                 "last_used_at": iso8601_utc(b.last_used_at_ms),
             })
         });
+        let (watching, shared) = live_json(&status);
         let out = serde_json::json!({
             "on": status.on,
             "connected": connected.collect::<Vec<_>>(),
             "browsers": browsers.collect::<Vec<_>>(),
+            "watching": watching,
+            "shared": shared,
         });
         return print_json(&out, m);
     }
@@ -155,6 +302,9 @@ pub(crate) async fn status(
         );
         let args = [("browser", name.as_str()), ("time", &time)];
         println!("{}", m.fmt("remote.connected", &args));
+    }
+    for line in live_lines(m, &status) {
+        println!("{line}");
     }
     if status.browsers.is_empty() {
         println!("{}", m.get("remote.none_paired"));

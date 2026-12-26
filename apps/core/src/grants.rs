@@ -22,7 +22,8 @@ pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'stati
         return Err("caller_unverified");
     };
     // The session job (or, outside Windows, the sessions' environment mark) catches what the
-    // process tree cannot: a program whose parent already exited.
+    // process tree cannot: a program whose parent already exited. On Linux that one comes below
+    // the service, so the tree knows it too.
     match caller.in_session() {
         Some(true) => return Err("refused_from_session"),
         Some(false) => {}
@@ -48,8 +49,8 @@ pub fn descends_from(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32])
 /// The first of `roots` on the way up from `pid`, itself included.
 pub fn nearest_root(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) -> Option<u32> {
     let mut current = pid;
-    // A bounded walk: parent ids can be reused and even form a loop.
-    for _ in 0..64 {
+    // Parent ids can be reused and even form a loop; no way up is longer than the table.
+    for _ in 0..=table.len() {
         if roots.contains(&current) {
             return Some(current);
         }
@@ -59,6 +60,15 @@ pub fn nearest_root(table: &[weavr_adapter::ProcInfo], pid: u32, roots: &[u32]) 
         }
     }
     None
+}
+
+/// Whether `pid` is, or runs below, a program that a session left behind and that the service took
+/// in, as it does on Linux.
+pub fn left_a_session(table: &[weavr_adapter::ProcInfo], pid: u32) -> bool {
+    let me = std::process::id();
+    let children = table.iter().filter(|p| p.parent == me);
+    let children: Vec<u32> = children.map(|p| p.pid).collect();
+    nearest_root(table, pid, &children).is_some_and(crate::platform::from_a_session)
 }
 
 /// Whether `one` and `other` are for the same people and the same place.
@@ -80,6 +90,18 @@ fn wider_than(one: &Held, other: &Held) -> bool {
             .iter()
             .zip(opens(other))
             .any(|(one, other)| *one && !other)
+}
+
+/// Whether they open a live terminal (`remote-2`).
+pub fn live(capabilities: &[Capability]) -> bool {
+    capabilities.iter().any(|c| c.is_live())
+}
+
+/// Whether `old` does not stay beside `new`. A live terminal and a question are two kinds, and
+/// neither touches the other (`remote-2` R-13).
+fn replaces(new: &Held, old: &Held) -> bool {
+    let one_kind = live(&old.capabilities) == live(&new.capabilities);
+    one_kind && same_target(old, new) && wider_than(old, new)
 }
 
 /// Which of the two gates of a question are open.
@@ -168,6 +190,15 @@ fn relay(paths: &StatePaths) -> Result<(Relay, String), Response> {
     Ok((Relay::new(&current.server), credential))
 }
 
+/// A grant that the relay made.
+pub struct Made {
+    pub held: Held,
+    /// For the surface that asked.
+    pub shown: Value,
+    /// An earlier grant that allows more could not be taken back.
+    pub kept: bool,
+}
+
 /// What the owner confirmed.
 pub struct NewGrant {
     /// Login; `None`: everyone on the team.
@@ -184,6 +215,11 @@ pub struct NewGrant {
 }
 
 impl NewGrant {
+    /// Whether it opens a live terminal (`remote-2`).
+    pub fn is_live(&self) -> bool {
+        live(&self.capabilities)
+    }
+
     /// The request. What a relay from before `policy-2` can grant is asked in its words; for
     /// the rest `scope` replaces `session_id`, which such a relay refuses instead of granting
     /// something else.
@@ -252,41 +288,66 @@ pub fn workspace_scope(paths: &StatePaths, key: &str) -> Scope {
 }
 
 pub fn create(paths: &StatePaths, runtime: &tokio::runtime::Handle, g: &NewGrant) -> Response {
-    let (remote, credential) = match relay(paths) {
-        Ok(r) => r,
-        Err(reply) => return reply,
-    };
+    match make(paths, runtime, g) {
+        Ok(Made { kept: true, .. }) => refusal("earlier_grant_kept"),
+        Ok(made) => Response::Json { value: made.shown },
+        Err(reply) => reply,
+    }
+}
+
+/// Asks the relay for the grant and keeps it.
+pub fn make(
+    paths: &StatePaths,
+    runtime: &tokio::runtime::Handle,
+    g: &NewGrant,
+) -> Result<Made, Response> {
+    let (remote, credential) = relay(paths)?;
     let reply = remote.api(Method::POST, "/api/grants", &credential, g.body());
-    let mut grant = match runtime.block_on(reply) {
+    let reply = match runtime.block_on(reply) {
         Ok(grant) => grant,
         // The body could not be read there: a relay that does not know this kind of grant.
-        Err(RelayError::Failed(422, _)) => {
-            return refusal("server:unsupported");
-        }
-        Err(e) => return relay_error(e),
+        Err(RelayError::Failed(422, _)) => return Err(refusal("server:unsupported")),
+        Err(e) => return Err(relay_error(e)),
     };
-    let held = g.held(&grant);
+    let mut made = keep_made(paths, g, reply);
+    let held = &made.held;
     // What was said last holds: an earlier grant for the same people and place that allows
     // more does not stay beside it.
     let now = now();
     let earlier: Vec<String> = local_copy(paths)
         .into_iter()
-        .filter(|old| old.holds(&now) && same_target(old, &held) && wider_than(old, &held))
+        .filter(|old| old.holds(&now) && replaces(held, old))
         .map(|old| old.id)
         .collect();
-    change_copy(paths, |copy| copy.push(held.clone()));
     for id in earlier {
         if let Response::Error { code } = revoke(paths, runtime, &id, None)
             && code != "server:not_found"
         {
             tracing::warn!(code, "an earlier, wider grant could not be taken back");
-            return refusal("earlier_grant_kept");
+            made.kept = true;
+            break;
         }
     }
-    if let (Some(shown), Value::Object(said)) = (grant.as_object_mut(), json!(held)) {
+    Ok(made)
+}
+
+/// Writes the grant that the relay made into the copy, as it was confirmed here.
+pub(crate) fn keep_made(paths: &StatePaths, g: &NewGrant, mut reply: Value) -> Made {
+    let held = g.held(&reply);
+    change_copy(paths, |copy| copy.push(held.clone()));
+    if let (Some(shown), Value::Object(said)) = (reply.as_object_mut(), json!(held)) {
         shown.extend(said.into_iter().filter(|(key, _)| key != "workspace"));
     }
-    Response::Json { value: grant }
+    Made {
+        held,
+        shown: reply,
+        kept: false,
+    }
+}
+
+/// Drops the copy of this grant: whatever the relay says, it allows nothing here.
+pub fn forget(paths: &StatePaths, grant_id: &str) {
+    keep(paths, |g| g.id != grant_id);
 }
 
 pub fn revoke(
@@ -383,6 +444,9 @@ mod tests {
         assert!(!descends_from(&table, 99, &[10]));
         let looped = [p(5, 6), p(6, 5)];
         assert!(!descends_from(&looped, 5, &[10]));
+        // However many programs stand in between.
+        let deep: Vec<_> = (10..500).map(|pid| p(pid, pid - 1)).collect();
+        assert!(descends_from(&deep, 499, &[10]));
     }
 
     #[test]
@@ -548,6 +612,28 @@ mod tests {
         for told in for_surfaces(shares) {
             assert_eq!(json!(told)["approval_mode"], "manual");
         }
+    }
+
+    /// To ask in a terminal and to watch it are two things: an hour of the one does not take back
+    /// a week of the other (`remote-2` R-13).
+    #[test]
+    fn ac_13_a_live_terminal_and_a_question_never_replace_each_other() {
+        let make = |bundle: &str, length| {
+            let mut asked = new_grant(Scope::Session("ses_1".into()), length);
+            asked.capabilities = weavr_policy::bundle(bundle).unwrap();
+            asked.held(&json!({"id": "grt_1"}))
+        };
+        let (hour, minute) = (Length::Secs(3600), Length::Secs(60));
+        for (live, other) in [("view", "ask"), ("control", "ask"), ("view", "task")] {
+            for (one, two) in [(live, other), (other, live)] {
+                assert!(
+                    !replaces(&make(one, minute), &make(two, hour)),
+                    "{one} {two}"
+                );
+            }
+        }
+        assert!(replaces(&make("view", hour), &make("control", hour)));
+        assert!(replaces(&make("ask", minute), &make("ask", hour)));
     }
 
     #[test]
