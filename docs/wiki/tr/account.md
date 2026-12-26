@@ -56,16 +56,16 @@ Bu bilgisayarda başka hesaplar da duruyorsa onlar kalır. `weavr logout --all` 
 
 İki GitHub hesabı mı kullanıyorsun? İkisi de bu bilgisayarda durabilir, toplam en çok beş hesap. Bunlardan biri etkindir. Birinden ötekine GitHub'a uğramadan ve kod yazmadan geçersin.
 
-1. Terminal arayüzünün ekip penceresini aç: `Ctrl+B`, sonra `t`.
-2. **Başka bir hesap ekle…** seç ve girişi onayla. Artık yeni hesap etkindir, ilki de durur.
-3. Bundan sonra **@deniz olarak sürdür**, dönerken de **@elif olarak sürdür** seç.
+1. **İkincisini ekle**, bir kez. Uygulama: **Ayarlar** → **Ekip** → **Başka bir hesap ekle…**. Terminal arayüzü: `Ctrl+B`, sonra `t`, sonra aynı sözcükler. Girişi onayla. Artık yeni hesap etkindir, ilki de durur.
+2. İstediğin zaman **geç**:
+   - **Uygulama:** **Ayarlar** → **Ekip**, sonra hesabın yanındaki **Geç**.
+   - **Terminal arayüzü:** `Ctrl+B`, sonra `t`, sonra **@deniz olarak sürdür**.
+   - **Komut**, Weavr dışındaki bir terminalde:
 
-Ya da komutla, Weavr dışındaki bir terminalde:
-
-```sh
-weavr accounts
-weavr account use deniz
-```
+     ```sh
+     weavr accounts
+     weavr account use deniz
+     ```
 
 Başka bir hesap etkinken bilgisayarın, ilk hesabın ekip arkadaşları için çevrimdışıdır:
 
@@ -78,11 +78,11 @@ Uzaktan erişim her geçişte kapanır ve kendiliğinden açılmaz. Eşleştirdi
 
 Bir tarayıcı bağlıysa ya da bir terminal canlı paylaşılıyorsa Weavr bunu bitirmeden önce sorar. Sunucu bu bilgisayarı bir hesap için artık kabul etmiyorsa, örneğin onu orada çıkardıysan, Weavr seni girişe götürür.
 
-Bir hesabı bu bilgisayardan kaldırmak için **@deniz hesabını bu bilgisayardan çıkar…** seç. Onunla buradan paylaştıkların biter. Hesabın kendisi kalır.
+Bir hesabı bu bilgisayardan kaldırmak için **@deniz hesabını bu bilgisayardan çıkar…** seç; uygulamada bu, yanındaki ✕ düğmesidir. Onunla buradan paylaştıkların biter. Hesabın kendisi kalır.
 
 GitHub, girişi tarayıcında hangi hesap açıksa onunla onaylar. O yanlış hesapsa önce github.com'a git, resmine, sonra "Switch account" ve "Add account" seçeneklerine bas. Ya da sayfayı gizli pencerede aç.
 
-**Uygulamada** henüz hesap listesi yok. **Ekip** sayfasındaki **Kullanıcı değiştir…** şu anki hesaptan çıkar: paylaştıkların, açık sorular ve eşleştirdiğin tarayıcılar o zaman biter. Bilgisayarı başka biri mi devralıyor? O zaman bunun yerine çıkış yap.
+Bilgisayarı başka biri mi devralıyor? O zaman hesap değiştirme, `weavr logout --all` ile hepsinden çık: bu bilgisayarı kullanan herkes burada duran her hesapla sürdürebilir.
 
 ## Bilgisayarların
 
