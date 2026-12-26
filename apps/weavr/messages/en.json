@@ -102,7 +102,7 @@
   "error.provider_error": "{provider} could not answer: {detail}",
   "login.open": "Open {url} in your browser and enter the code {code}. Waiting for you to confirm…",
   "login.done": "Logged in as {login}. This computer is \"{name}\" in the account; your local terminals are unchanged.",
-  "login.already": "Already logged in as {login} on {server}. To switch, run weavr logout first.",
+  "login.already": "Already logged in as {login} on {server}. To switch, choose Change user… under Team in the settings, or run weavr logout first.",
   "login.logged_out": "Logged out. This computer was removed from the account; your local terminals keep running.",
   "whoami.local": "Local use: not logged in. Everything local works without an account.",
   "whoami.account": "Logged in as {login} on {server}; this computer is \"{name}\".",

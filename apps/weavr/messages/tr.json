@@ -102,7 +102,7 @@
   "error.provider_error": "{provider} yanıt veremedi: {detail}",
   "login.open": "Tarayıcıda {url} adresini aç ve {code} kodunu gir. Onaylaman bekleniyor…",
   "login.done": "{login} olarak giriş yapıldı. Bu bilgisayar hesapta \"{name}\" adıyla kayıtlı; yerel terminallerin değişmedi.",
-  "login.already": "{server} üzerinde zaten {login} olarak giriş yapılmış. Değiştirmek için önce weavr logout çalıştır.",
+  "login.already": "{server} üzerinde zaten {login} olarak giriş yapılmış. Değiştirmek için ayarlarda Ekip altından Kullanıcı değiştir… seçeneğini kullan ya da önce weavr logout çalıştır.",
   "login.logged_out": "Çıkış yapıldı. Bu bilgisayar hesaptan çıkarıldı; yerel terminallerin çalışmaya devam ediyor.",
   "whoami.local": "Yerel kullanım: giriş yapılmadı. Yerel her şey hesap olmadan çalışır.",
   "whoami.account": "{server} üzerinde {login} olarak giriş yapıldı; bu bilgisayar \"{name}\".",
