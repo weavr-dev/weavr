@@ -1,9 +1,9 @@
-//! New releases (ADR-0017): looks at weavr.dev, checks what it downloads, and puts the new
-//! programs in place of the old ones. Programs that run go on as they are; nothing here ends
-//! or restarts one.
+//! New releases (ADR-0017): looks at weavr.dev, has GitHub confirm what is newer (ADR-0023),
+//! checks what it downloads, and puts the new programs in place of the old ones. Programs that
+//! run go on as they are; nothing here ends or restarts one.
 //!
-//! The check asks for one public file and sends nothing about the person or the computer
-//! beyond what every download does.
+//! The check asks for public files and sends nothing about the person or the computer beyond
+//! what every download does.
 
 mod archive;
 mod install;
@@ -34,6 +34,12 @@ pub enum UpdateError {
     List(String),
     #[error("there is no build for {0}")]
     NoBuild(String),
+    #[error("GitHub gives no word on the release: {0}")]
+    GithubUnreachable(String),
+    #[error("GitHub holds no {0} yet")]
+    NotAtGithub(String),
+    #[error("weavr.dev and GitHub name different files for {0}")]
+    SourcesDiffer(String),
     #[error("the download is damaged or was changed")]
     Checksum,
     #[error("the download cannot be unpacked: {0}")]
@@ -56,6 +62,9 @@ impl UpdateError {
             UpdateError::Address(_) | UpdateError::List(_) => "update_list_unreadable",
             UpdateError::Unreachable(_) => "update_unreachable",
             UpdateError::NoBuild(_) => "update_no_build",
+            UpdateError::GithubUnreachable(_) => "update_github_unreachable",
+            UpdateError::NotAtGithub(_) => "update_not_at_github",
+            UpdateError::SourcesDiffer(_) => store::SOURCES_DIFFER,
             UpdateError::Checksum => "update_checksum",
             UpdateError::Archive(_) | UpdateError::DoesNotRun(_) => "update_broken",
             UpdateError::Replace(_) | UpdateError::Io(_) => "update_not_writable",
@@ -119,17 +128,31 @@ const MANAGED: [&str; 6] = [
 /// How long the new program may take to say its version.
 const TRIAL: Duration = Duration::from_secs(30);
 
-/// Whether there is something newer than `place` has, without changing anything.
+/// Whether there is something newer than `place` has, without installing it. Only what GitHub
+/// confirmed counts, so nothing gets past that on its way to being installed.
 pub async fn look(
     source: &Source,
     store: &Store,
     place: &Place,
 ) -> Result<Option<Release>, UpdateError> {
+    let found = confirmed(source, store, place).await;
+    let kept = store.looked(&found);
+    let found = found?;
+    kept?;
+    Ok(found)
+}
+
+async fn confirmed(
+    source: &Source,
+    store: &Store,
+    place: &Place,
+) -> Result<Option<Release>, UpdateError> {
     let release = source.latest().await?;
-    let state = store.load();
-    Ok(release
-        .newer_than(place, state.installed.as_ref())
-        .then_some(release))
+    if !release.newer_than(place, store.load().installed.as_ref()) {
+        return Ok(None);
+    }
+    source.confirm(&release).await?;
+    Ok(Some(release))
 }
 
 /// Looks, and installs what is newer. Everything is checked before the first program is

@@ -12,7 +12,7 @@ use super::overlay::{Action, Input, Item, Overlay, Page, Panel, wrap};
 use super::shown::NAMES_FROM;
 use super::teammates::Sharings;
 use super::theme::Theme;
-use crate::browsers::{Arrivals, lasted, shown};
+use crate::browsers::{Arrivals, before_pairing, lasted, shown};
 use crate::ipc::{PairCode, PairState, RemoteConnected, RemoteStatus};
 use crate::output::iso8601_utc;
 use crate::output::now_ms;
@@ -393,11 +393,10 @@ impl App {
         let texts = &self.texts;
         let mut lines: Vec<String> = self.browsers.error.iter().cloned().collect();
         let Some(code) = &self.browsers.code else {
-            lines.extend([
-                texts.get("remote.allows"),
-                String::new(),
-                texts.get("tui.pair.only_yours"),
-            ]);
+            for said in before_pairing(texts) {
+                lines.extend([said, String::new()]);
+            }
+            lines.push(texts.get("tui.pair.only_yours"));
             return lines;
         };
         let ended = match self.browsers.outcome() {
@@ -759,10 +758,11 @@ mod tests {
         // What the browser may do comes before the code.
         assert!(click(&mut app, "Tarayıcı eşleştir").is_empty());
         for part in [
-            "ajanlarının arka planda çalıştırdıklarını görür",
+            "çalıştırdıklarını görür",
             "terminallere yazar",
             "90 gün",
             "senin yapabildiğin her şeyi yapabilir",
+            "Weavr'ın sunucusundan gelir",
             "kendi tarayıcına",
         ] {
             assert!(said(&app).contains(part), "{part}: {}", said(&app));
