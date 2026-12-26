@@ -22,7 +22,7 @@ use super::pasting::Pasted;
 use super::questions::Decision;
 use super::sharing::Choice;
 use super::theme::Theme;
-use crate::ipc::ShareWhat;
+use crate::ipc::{AccountView, ShareWhat};
 use crate::team::{ShownTeam, TeamShare};
 
 /// Widest a centred window gets, border included.
@@ -148,8 +148,8 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Team,
-    /// What ends when the user changes, before anything does.
-    ChangeUser,
+    /// What a switch to another account would end, before it does.
+    EndLive,
     Settings,
     /// The colours by name.
     Colours,
@@ -190,7 +190,14 @@ pub enum Action {
     OpenLink(String),
     Connect,
     CancelLogin,
-    ChangeUser,
+    /// A login for another account beside those that are here.
+    AddAccount,
+    UseAccount(AccountView),
+    /// The same after the person agreed that what is live ends.
+    EndLiveAndUse(AccountView),
+    /// Asks first.
+    AskRemoveAccount(AccountView),
+    RemoveAccount(AccountView),
     AskServer,
     LoadTeam,
     UseTeam(String),

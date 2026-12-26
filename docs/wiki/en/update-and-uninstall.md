@@ -60,10 +60,10 @@ Begin with these two, while Weavr is still installed, in a terminal outside Weav
 
 ```sh
 weavr skill remove
-weavr logout
+weavr logout --all
 ```
 
-The first takes Weavr's [skill](coding-agents.md) away from your agents. The second takes this computer out of your account, if you have one, and ends what you share. It also deletes this computer's keys from the secure store of your system. Once Weavr is gone, nothing does that for you.
+The first takes Weavr's [skill](coding-agents.md) away from your agents. The second takes this computer out of every account that is kept on it, if there is one, and ends what you share. If the server cannot be told about one, it names that account: remove the computer there. It also deletes this computer's keys from the secure store of your system. Once Weavr is gone, nothing does that for you.
 
 If you gave an agent [Weavr's tools](coding-agents.md) yourself, take the entry out of that agent's settings.
 

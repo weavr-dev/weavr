@@ -12,7 +12,8 @@ use std::process::ExitCode;
 use weavr_types::SessionState;
 
 use self::about_account::{
-    devices_list, devices_remove, devices_rename, log_in, logout, status, whoami,
+    account_use, accounts_list, devices_list, devices_remove, devices_rename, log_in, logout,
+    logout_all, status, whoami,
 };
 use self::about_agents::{
     agents_explain, agents_features, agents_list, agents_template, agents_wait, ask_agent,
@@ -29,7 +30,7 @@ use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::{
-    AgentsAction, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
+    AccountAction, AgentsAction, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
     WorkspaceAction,
 };
 
@@ -523,7 +524,12 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
         }
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => log_in(&paths, m, server, name, dev).await,
-        Command::Logout => logout(&mut conn, &paths, m).await,
+        Command::Logout { all: false } => logout(&mut conn, &paths, m).await,
+        Command::Logout { all: true } => logout_all(&mut conn, m).await,
+        Command::Accounts { json } => accounts_list(&mut conn, m, json).await,
+        Command::Account {
+            action: AccountAction::Use { login, yes },
+        } => account_use(&mut conn, &paths, m, &login, yes).await,
         Command::Whoami => whoami(&mut conn, &paths, m).await,
         Command::Devices { action: None, json } => devices_list(&mut conn, &paths, m, json).await,
         Command::Devices {
@@ -803,7 +809,25 @@ pub(crate) fn account_failure(
             Some(("device", about.as_str())),
         ),
         "login_expired" => (EXIT_TIMED_OUT, "error.login_expired", None),
-        _ => return unexpected(m, code),
+        "credential_unreadable" => (
+            EXIT_UNEXPECTED,
+            "error.credential_unreadable",
+            Some(("login", about.as_str())),
+        ),
+        "account_not_found" => (
+            EXIT_UNREACHABLE,
+            "error.account_unknown",
+            Some(("login", about.as_str())),
+        ),
+        "too_many_accounts" => (EXIT_REFUSED, "error.too_many_accounts", None),
+        code => match code.strip_prefix("switch_failed: ") {
+            Some(why) => (
+                EXIT_UNEXPECTED,
+                "error.switch_failed",
+                Some(("detail", why)),
+            ),
+            None => return unexpected(m, code),
+        },
     };
     match args {
         Some(arg) => failure(exit, m.fmt(key, &[arg])),

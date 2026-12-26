@@ -172,9 +172,10 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr aa
 | --- | --- |
 | Logging in with GitHub | weavr `apps/weavr/messages/en.json:456` (`key:tui.team.github`) |
 | What logging out ends | weavr-app `locales/en.json:563` (`key:team.log_out_what`) |
-| Changing the user: what ends, what stays | weavr `docs/specs/2026-12-26-identity-2.md:31` (`### 3.1 What ends, and what stays`) |
-| Nothing ends before the other account is confirmed | weavr-app `locales/en.json:526` (`key:team.change_about`) |
-| Two accounts at GitHub | weavr-app `locales/en.json:529` (`key:team.change_github`) |
+| Several accounts: what waits, what ends | weavr `docs/specs/2026-12-26-identity-3.md:39` (`### 3.1 What becomes of the account that is left`) |
+| Five accounts at most | weavr `apps/core/src/kept.rs:23` (`const MOST`) |
+| Changing the user in the app: what ends | weavr `docs/specs/2026-12-26-identity-2.md:31` (`### 3.1 What ends, and what stays`) |
+| Two accounts at GitHub | weavr `apps/weavr/messages/en.json:505` (`key:tui.accounts.github`) |
 | Computers of the account | `weavr devices --help`: rename or remove one |
 
 ## teams.md

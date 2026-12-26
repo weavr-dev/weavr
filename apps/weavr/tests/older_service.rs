@@ -54,6 +54,9 @@ async fn what_it_does_not_know_names_the_older_service() {
         &["devices"],
         &["team", "create", "Site"],
         &["logout"],
+        &["logout", "--all"],
+        &["accounts"],
+        &["account", "use", "deniz"],
         &["update"],
     ] {
         let out = run(&home, args).await;

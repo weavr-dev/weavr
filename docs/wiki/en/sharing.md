@@ -103,7 +103,7 @@ In the app: **Settings** → **Team** → **End it** beside the share.
 
 It works at once. Answers that were already sent cannot be taken back.
 
-These also end shares: logging out, changing the user, and leaving the team.
+These also end shares: logging out, and leaving the team. While [another account](account.md) is active on this computer, they pause.
 
 ## Next
 

@@ -96,7 +96,7 @@ Tarayıcıda yazılanlar hâlâ çalışıyor olabilir. Weavr o terminallerin ad
 
 **Telefonunu mu kaybettin?** Tarayıcısını burada kaldır ya da uzaktan erişimi kapat. Bu onu terminallerinin dışında bırakır: yalnızca giriş yapmış olmak onlara ulaşmaya yetmez. O arada biri bağlantıyı kullandıysa bilgisayarının başına oturmuş say.
 
-Bu bilgisayarda hesaptan çıkmak ve kullanıcı değiştirmek de bütün eşleşmeleri bitirir.
+Bu bilgisayarda hesaptan çıkmak da bütün eşleşmeleri bitirir. [Başka bir hesaba](account.md) geçince uzaktan erişim kapanır, eşleşmeler unutulmaz.
 
 ## Bağlanmazsa
 
