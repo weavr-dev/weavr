@@ -206,7 +206,7 @@
   "revoke.still_device": "Still shared with {login}, because everything on this computer is. To end that: weavr revoke {typed} --everything",
   "revoke.still_terminal": "Still shared with {login} on its own. To end that: weavr revoke {typed} {terminal}",
   "error.workspace_unknown": "Weavr knows no {name}. Open it once with weavr workspace open, or start a terminal there.",
-  "error.grant_server_old": "Your server does not know this kind of sharing yet, so nothing was shared. One person, one terminal and a time limit work; ask whoever runs the server to update it.",
+  "error.grant_server_old": "The server does not know this kind of sharing yet, so nothing was shared. One person, one terminal and a time limit work; try this one again later.",
   "error.grant_earlier_kept": "The new grant was saved, but an earlier one that allows more could not be taken back. Check weavr grants and take it back there.",
   "grant.preview_can": "On {alias}, {login} will be able to:",
   "grant.preview_cannot": "and will not be able to:",

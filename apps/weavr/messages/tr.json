@@ -206,7 +206,7 @@
   "revoke.still_device": "Bu bilgisayardaki her şey paylaşıldığı için hâlâ {login} ile paylaşılıyor. Bitirmek için: weavr revoke {typed} --everything",
   "revoke.still_terminal": "Ayrıca {login} ile hâlâ paylaşılıyor. Bitirmek için: weavr revoke {typed} {terminal}",
   "error.workspace_unknown": "Weavr burayı tanımıyor: {name}. Bir kez weavr workspace open ile aç ya da orada bir terminal başlat.",
-  "error.grant_server_old": "Sunucun bu paylaşım türünü henüz bilmiyor; hiçbir şey paylaşılmadı. Tek kişi, tek terminal ve süreli paylaşım çalışır; sunucuyu yöneten kişiden güncellemesini iste.",
+  "error.grant_server_old": "Sunucu bu paylaşım türünü henüz bilmiyor; hiçbir şey paylaşılmadı. Tek kişi, tek terminal ve süreli paylaşım çalışır; bunu daha sonra yeniden dene.",
   "error.grant_earlier_kept": "Yeni yetki kaydedildi ama daha geniş olan eski yetki geri alınamadı. weavr grants ile bak ve oradan geri al.",
   "grant.preview_can": "{login}, {alias} için şunları yapabilecek:",
   "grant.preview_cannot": "Şunları yapamayacak:",
