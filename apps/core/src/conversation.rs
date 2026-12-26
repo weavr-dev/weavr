@@ -302,6 +302,18 @@ impl Conversations {
         }
     }
 
+    /// Sends an envelope about a question over the link of the account whose question it is:
+    /// `false` also when another one is here by now.
+    fn send(&self, e: &Envelope) -> bool {
+        let account = self.read(|s| {
+            let sent = s.sent.iter().map(|x| &x.request_id);
+            let mut known = sent.chain(s.inbox.iter().map(|i| &i.request_id));
+            let its = known.any(|id| Some(id) == e.request_id.as_ref());
+            its.then(|| s.account.clone())
+        });
+        account.is_some_and(|account| self.link.send(&account, e))
+    }
+
     fn incoming(&self, id: &str) -> Option<Incoming> {
         self.read(|s| s.inbox.iter().find(|i| i.request_id == id).cloned())
     }
@@ -375,7 +387,7 @@ impl Conversations {
             unread: false,
         };
         self.update(|s| s.sent.push(sent.clone()));
-        if !self.link.send(&e) {
+        if !self.send(&e) {
             self.set_sent(&request, |x| {
                 x.status = "offline".into();
                 // It is said right here.
@@ -430,7 +442,7 @@ impl Conversations {
         if final_sent(&sent.status) {
             return Response::Json { value: json!(sent) };
         }
-        if !self.link.send(&envelope(Kind::Cancel, id, Value::Null)) {
+        if !self.send(&envelope(Kind::Cancel, id, Value::Null)) {
             return refusal("not_linked");
         }
         self.set_sent(id, |x| x.status = "cancelled".into());
@@ -534,8 +546,7 @@ impl Conversations {
     }
 
     fn decline_to_relay(&self, id: &str, reason: &str) -> bool {
-        self.link
-            .send(&envelope(Kind::Decline, id, json!({"reason": reason})))
+        self.send(&envelope(Kind::Decline, id, json!({"reason": reason})))
     }
 
     /// The intake gate: the owner lets the question reach the agent open in the session. A busy
@@ -826,7 +837,7 @@ impl Conversations {
             serde_json::to_value(body).unwrap_or_default(),
         );
         e.conversation_id = item.conversation_id.clone();
-        self.link.send(&e)
+        self.send(&e)
     }
 
     // ---- From the relay ---------------------------------------------------------------------
@@ -855,7 +866,7 @@ impl Conversations {
                 // Only the asker's word makes it "answered" for the owner; said
                 // again for a repeated answer, which is ignored above.
                 if known {
-                    self.link.send(&envelope(
+                    self.send(&envelope(
                         Kind::Receipt,
                         &request,
                         json!({"state": "answered"}),
@@ -1016,7 +1027,7 @@ impl Conversations {
                 let mut note =
                     envelope(Kind::Receipt, request, json!({"state": "pending_approval"}));
                 note.in_reply_to = Some(e.message_id);
-                self.link.send(&note);
+                self.send(&note);
                 if automatic {
                     // Every check of a person's yes runs here too; when the relay cannot
                     // confirm the grant, the question keeps waiting for the owner.
@@ -1264,6 +1275,36 @@ mod tests {
         std::fs::remove_file(crate::account::account_file(&again.paths)).unwrap();
         again.account_changed();
         assert_eq!(shown(&again), all);
+    }
+
+    /// `identity-3`: whoever still works on a question when another account comes does not speak
+    /// for that one.
+    #[test]
+    fn ac_8_nothing_about_a_question_leaves_for_another_account() {
+        let f = fixture();
+        log_in(&f.c, "elif");
+        f.c.update(|s| {
+            s.inbox.push(item("draft", "grt_1"));
+            s.sent.push(asked("req_2", false));
+        });
+        let its = f.c.incoming("req_1").unwrap();
+        let speaks = |c: &Conversations| {
+            [
+                c.send_answer(&its),
+                c.decline_to_relay("req_1", "revoked"),
+                c.send(&envelope(Kind::Cancel, "req_2", Value::Null)),
+            ]
+        };
+        for (login, leaves) in [("deniz", false), ("elif", true)] {
+            log_in(&f.c, login);
+            let mut link = f.c.link.stand_in(&format!("acc_{login}"));
+            assert_eq!(speaks(&f.c), [leaves; 3], "{login}");
+            let left = std::iter::from_fn(|| link.try_recv().ok()).count();
+            assert_eq!(left, if leaves { 3 } else { 0 }, "{login}");
+        }
+        // The other way round: its question is there again, and the link is not yet its own.
+        let _link = f.c.link.stand_in("acc_deniz");
+        assert_eq!(speaks(&f.c), [false; 3]);
     }
 
     #[test]

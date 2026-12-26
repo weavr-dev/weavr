@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Takes the release that is live to the next one, as it happens on a person's computer.
 
-    python install/test-update.py <archive of the live release> <archive of the new one> <commit>
+    python install/test-update.py <archive of the live release> <archive of the new one> <commit> [<number>]
 
 A release is installed by the one before it, and its service opens what that one left. If either
 fails, people cannot be helped by yet another release. So: the live release gets some state, looks
 at a list on this computer, installs the new build, and that one has to start on the same state.
 GitHub's half, which has to name the same SHA-256 (update-3), lies on this computer beside the list; a
 release from before that does not ask for it.
-<commit> is the one the release is listed under; its programs may come from others.
+<commit> is the one the release is listed under; its programs may come from others. <number> is the
+same for the version: only a release is built with a number of its own, every other build says the one
+in Cargo.toml, and a lower number than the live one is never installed (update-3).
 """
 
 import datetime
@@ -40,7 +42,7 @@ def target():
     return f"{system}-{'aarch64' if machine in ('arm64', 'aarch64') else 'x86_64'}"
 
 
-def main(live, new, commit):
+def main(live, new, commit, number=None):
     top = pathlib.Path(tempfile.mkdtemp(prefix="weavr-update-test-"))
     programs, web, home = top / "programs", top / "web", top / "home"
     for folder in (programs, web, home):
@@ -62,7 +64,7 @@ def main(live, new, commit):
                           capture_output=True, text=True, timeout=60, check=True).stdout
     core = said.split()[1]
     # Of a version with a suffix (1.1.0-rc.1) the number: a list names nothing else.
-    version = core.split("+")[0].split("-")[0]
+    version = number or core.split("+")[0].split("-")[0]
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     offer = {"version": version, "commit": commit, "date": now,
              "targets": {target(): {"url": f"{base}/{build.name}", "sha256": sha, "programs": inside}}}
@@ -123,4 +125,4 @@ def main(live, new, commit):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])
