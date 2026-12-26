@@ -1,15 +1,26 @@
 ---
 title: Sunucu ne görür
-summary: Bilgisayarında ne kalır, Weavr'ın sunucusundan ne geçer, orada ne saklanır ve koruma nerede biter.
+summary: Weavr nereye bağlanır, bilgisayarında ne kalır, Weavr'ın sunucusundan ne geçer, orada ne saklanır ve koruma nerede biter.
 order: 24
 group: Güvenlik ve yardım
 ---
 
 # Sunucu ne görür
 
-Hesapsız Weavr ağa iki şey için çıkar: günde bir kez weavr.dev adresinde yeni sürüm arar, bunu [kapatabilirsin](update-and-uninstall.md); galeriyi açtığında da listeyi weavr.dev adresinden, kurduğunu GitHub'dan alır. Geri kalan her şey bilgisayarında olur. Bu sayfanın kısası: [Weavr ne gönderir, ne zaman](https://weavr.dev/kurulum.html#sends).
+Hesapsızken terminallerinle arana giren bir sunucu yoktur: bilgisayarında çalışırlar, içlerinde yazanlar da orada kalır. Hesap varsa bilgisayarın, sen çıkış yapana kadar Weavr'ın sunucusuyla bir bağlantıyı açık tutar. Bu bağlantı insanlar arasındaki soruları, yanıtları ve mesajları taşır, tarayıcına bilgisayarını buldurur.
 
-Hesap varsa bilgisayarın Weavr'ın sunucusuyla bir bağlantıyı açık tutar. Bu bağlantı insanlar arasındaki soruları, yanıtları ve mesajları taşır, tarayıcına bilgisayarını buldurur.
+## Weavr nereye bağlanır
+
+| Ne zaman | Nereye | Orada ne öğrenilir |
+| --- | --- | --- |
+| Günde bir kez, kendiliğinden | weavr.dev, en yeni sürüm için | Bir Weavr'ın sorduğu ve uygulamanın kurulu olup olmadığı. Yeni sürümü alırken hangi sistem için olduğu da |
+| Yalnızca yeni bir sürüm varsa | GitHub, aynı dosyayı mı gösteriyor diye | Bir Weavr'ın bu sürüme geçmek üzere olduğu. Uygulamada hangi sistem için olduğu da |
+| Uygulamada galeriyi açınca | Liste için weavr.dev, kurduğun şey için GitHub | weavr.dev'de birinin galeriyi açtığı. GitHub'da ne kurduğun |
+| Giriş yapmış olduğun sürece | Weavr'ın sunucusu, app.weavr.dev | Sonraki tabloda yazanlar |
+
+Her bağlantıda olduğu gibi karşı taraf ağ adresini ve saati de görür. Yeni sürüm için yapılan iki bakış hesabın, bilgisayarının adı, terminallerin ya da projelerin hakkında hiçbir şey söylemez; hangi sürümün sende olduğunu da söylemez. `weavr update --off` [ikisini de kapatır](update-and-uninstall.md).
+
+Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin verdiğin](mods-and-themes.md) adreslere ulaşır. AI araçların da kendi sağlayıcılarına bağlanır.
 
 ## Kim neyi görür
 
@@ -54,6 +65,12 @@ Güvenlik üzerine bir sayfa bunu da söylemelidir.
 **Biri eşleştirdiğin bir tarayıcıyı eline geçirirse** ve orada giriş hâlâ açıksa, bilgisayarında senin yapabildiğini yapabilir. Onu kaldır: bkz. [terminallerin tarayıcıda](browser.md).
 
 **Bilgisayarında, senin kullanıcınla çalışan zararlı bir yazılım varsa** Weavr seni ondan koruyamaz. Paylaşan, onaylayan ya da giriş yapan komutlar Weavr'ın kendi terminallerinde reddedilir; böylece bir ajan senin adına izin vermez. Bu bir kapıdır, aşılmaz bir sınır değildir.
+
+**Biri weavr.dev'in ya da GitHub'ın sunduğunu değiştirirse.** Güncelleme ikisinde de aynı dosyayı ister; bu yüzden biri tek başına sana bu yolla başka bir program getiremez. Bunun sınırları vardır:
+
+- İlk kurulum ve elle kurulum yalnızca weavr.dev ile karşılaştırır. Daha fazlasını nasıl denetleyeceğini [indirdiğin dosya gerçekten bizden mi?](install.md) bölümü söyler.
+- Biri GitHub'da bizim adımıza yayımlayabiliyorsa işe yaramaz.
+- weavr.dev'i ele geçiren biri yeni sürümleri tutabilir, sana da kimse söylemez.
 
 **Bir ekip arkadaşın ajanına sorunca** ajan, o terminaldeki izinleriyle çalışır. Bunun ne demek olduğunu [paylaşım](sharing.md) sayfası anlatır.
 
