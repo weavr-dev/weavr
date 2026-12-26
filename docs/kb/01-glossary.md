@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-26 (v1.12) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.13) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -76,6 +76,15 @@ Code, file, message-field and command names are in English, and so are the docum
 | Build | `build` | The programs of one version for one system, as one archive (🟡) | `update` |
 | Attestation | `attestation` | A statement, signed by GitHub, of which workflow built a file. Not a signature of the program (🟡) | `update` |
 | Update | `update` | Putting the programs of a newer release in place of the installed ones (🟡) | `update` |
+
+## Parts of a window
+
+A surface concept: the desktop app and the web client know it (🟡).
+
+| Term | Code name | Meaning |
+| --- | --- | --- |
+| Column | `column` | The list of terminals at the left, with the ways to everything else |
+| Strip | `strip` | The column while it is small: the same rows without their words. A panel of a mod can have one too |
 
 ## Mods and designs
 
