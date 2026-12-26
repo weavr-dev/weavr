@@ -46,7 +46,7 @@ Uygulamada **Ayarlar** → **Modlar ve temalar** → **Kurulu** → **Klasörü 
 
 Şimdi ayarlar sayfasında temanın yanındaki **Kullan** düğmesine bas. Dosyada bir rengi değiştir ve kaydet, pencere hemen uyar.
 
-<!-- picture: Bu sayfadaki temayla pencere: sıcak kahverengi, paneller arasında boşluk -->
+![Bu sayfadaki temayla pencere: sıcak kahverengi, paneller arasında boşluk](../pictures/evening-shop-tr.png)
 
 ## 2. Alanlar
 

@@ -14,7 +14,7 @@ cd shop
 weavr
 ```
 
-<!-- picture: The terminal interface: workspaces on the left, tabs at the top, two panes, the status row at the bottom -->
+![The terminal interface: workspaces on the left, tabs at the top, two panes, the status row at the bottom](../pictures/terminal-interface-en.png)
 
 ## Move in it
 

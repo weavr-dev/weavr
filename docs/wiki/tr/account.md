@@ -28,7 +28,7 @@ GitHub ile giriş yaparsın. Weavr GitHub parolanı asla sormaz.
 
 Weavr bir adres ve bir kod gösterir. Adresi tarayıcında aç, kodu yaz ve onayla. Bilgisayar artık hesabındadır; adını değiştirebilirsin.
 
-<!-- picture: Uygulamanın Ekip sayfasında GitHub'a yazılacak kod -->
+![Uygulamanın Ekip sayfasında GitHub'a yazılacak kod](../pictures/login-code-tr.png)
 
 Her şey bağlı mı?
 

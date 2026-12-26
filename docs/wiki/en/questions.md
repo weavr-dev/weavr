@@ -56,7 +56,7 @@ With every answer stands where it came from: from the agent that works in that t
 
 When somebody asks, a card appears with the person, the terminal and the whole question.
 
-<!-- picture: A question from elif on top of the screen, with the buttons Yes, No and Later -->
+![A question from elif on top of the screen, with the buttons Yes, No and Later](../pictures/question-en.png)
 
 | | What happens |
 | --- | --- |

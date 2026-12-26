@@ -23,7 +23,7 @@ You need an [account](account.md) and a [team](teams.md).
 
 Before anything is shared, Weavr shows in words what the other person will be able to do and what not. Read it to the end.
 
-<!-- picture: The window for sharing: with whom, what, for how long, and what they can and cannot do -->
+![The window for sharing: with whom, what, for how long, and what they can and cannot do](../pictures/share-a-terminal-en.png)
 
 ## What they may do
 

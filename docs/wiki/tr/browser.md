@@ -28,7 +28,7 @@ Kod bir kez ve beş dakika çalışır. Onu yalnızca kendi tarayıcına yaz, ki
 
 Weavr koddan önce, eşleşmiş bir tarayıcının neler yapabildiğini ve sayfasının Weavr'ın sunucusundan geldiğini söyler. Bundan ne çıktığı [sunucu ne görür](what-the-server-sees.md) sayfasındadır. Kısacası: ihtiyacın olmadığında uzaktan erişimi kapat.
 
-<!-- picture: Uzaktan erişim sayfasında tarayıcı için kod -->
+![Uzaktan erişim sayfasında tarayıcı için kod](../pictures/browser-code-tr.png)
 
 Komutla, Weavr dışındaki bir terminalde:
 

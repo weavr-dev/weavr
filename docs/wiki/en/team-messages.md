@@ -11,7 +11,7 @@ In the desktop app you can write to your teammates. A message is for people: no 
 
 Open it with `Ctrl+Shift+M`. You need a [team](teams.md).
 
-<!-- picture: The messages at the right: the rooms above, the conversation with elif below -->
+![The messages at the right: the rooms above, the conversation with elif below](../pictures/messages-en.png)
 
 ## Write
 

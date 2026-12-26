@@ -28,7 +28,7 @@ You log in with GitHub. Weavr never asks for your GitHub password.
 
 Weavr shows an address and a code. Open the address in your browser, enter the code and confirm. The computer is then in your account, with a name that you can change.
 
-<!-- picture: The code to enter at GitHub, on the Team page of the app -->
+![The code to enter at GitHub, on the Team page of the app](../pictures/login-code-en.png)
 
 Is everything connected?
 

@@ -20,7 +20,7 @@ You can use all of it on your own computer without an account.
 - **A team works with permission.** A teammate can see or ask only what you shared, for as long as you said. You can take it back at any moment.
 - **Your terminals from elsewhere.** You can open them in your own browser, for example on your phone. This is off until you turn it on.
 
-<!-- picture: Weavr with one project: workspaces and terminals on the left, two agents side by side, one of them waiting for an answer -->
+![Weavr with one project: workspaces and terminals on the left, two agents side by side, one of them waiting for an answer](../pictures/one-project-en.png)
 
 ## Its parts
 

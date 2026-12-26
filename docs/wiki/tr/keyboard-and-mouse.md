@@ -105,7 +105,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 
 `Ctrl+B` tuşlarına bas, bırak, sonra bunlardan birine bas. Büyük harfler için `Shift` gerekir. `Ctrl+B` tuşlarından sonra biraz beklersen bütün tuşları gösteren bir sayfa belirir.
 
-<!-- picture: Ctrl+B tuşlarından sonra beliren, bütün tuşların olduğu sayfa -->
+![Ctrl+B tuşlarından sonra beliren, bütün tuşların olduğu sayfa](../pictures/key-sheet-tr.png)
 
 ### Terminaller
 

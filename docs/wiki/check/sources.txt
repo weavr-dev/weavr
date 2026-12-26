@@ -1,4 +1,4 @@
-@ weavr aadaace (shortly after 1.0.39) and weavr-app 2c1b686 (those of 1.0.13)
+@ weavr 639628f (shortly after 1.0.43) and weavr-app 59d0185 (those of 1.0.21)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -221,6 +221,8 @@ Sizes of a panel | a:crates/model/src/mods.rs | Side::Left | Side::Right => (160
 Calls | a:crates/mods/src/prelude.js | const weavr = {
 What each call needs | a:crates/model/src/calls.rs | pub fn read(
 Commands a mod may run | a:crates/model/src/calls.rs | pub const COMMANDS
+Starting an agent | a:docs/mods.md | **Starting an agent.**
+Six an hour, three at a time | a:docs/mods.md | six agents start unseen in an hour
 A press holds 3 seconds | a:src/ui/mods.rs | const PRESSED
 3 seconds between notices | a:src/ui/mods.rs | const BETWEEN_NOTICES
 64 calls, timers of a second | a:crates/mods/src/prelude.js | const MOST_CALLS

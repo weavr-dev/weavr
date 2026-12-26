@@ -46,7 +46,7 @@ The `id` has to be the name of the folder.
 
 Now press **Use** at the theme on the settings page. Change a colour in the file and save, and the window follows.
 
-<!-- picture: The window with the theme of this page: warm brown, with room between the panes -->
+![The window with the theme of this page: warm brown, with room between the panes](../pictures/evening-shop-en.png)
 
 ## 2. The fields
 

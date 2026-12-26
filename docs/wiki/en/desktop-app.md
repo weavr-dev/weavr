@@ -9,7 +9,7 @@ group: Use
 
 The app is for Windows 10 and 11. It is an early version. It shows the same workspaces and terminals as the `weavr` command. [Install Weavr](install.md) says how to get it.
 
-<!-- picture: The whole window with its parts numbered -->
+![The whole window with its parts numbered](../pictures/parts-of-the-window-en.png)
 
 ## The parts of the window
 

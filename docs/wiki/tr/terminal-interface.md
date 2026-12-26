@@ -14,7 +14,7 @@ cd shop
 weavr
 ```
 
-<!-- picture: Terminal arayüzü: solda çalışma alanları, üstte sekmeler, iki panel, altta durum satırı -->
+![Terminal arayüzü: solda çalışma alanları, üstte sekmeler, iki panel, altta durum satırı](../pictures/terminal-interface-tr.png)
 
 ## İçinde gez
 
