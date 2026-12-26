@@ -150,6 +150,7 @@ impl App {
             folder: session.workspace.clone(),
         };
         self.endings.told(&id, session.continues);
+        self.helpers.told(&id, session);
         if session.left {
             self.endings.left.insert(id.clone());
         }
@@ -524,6 +525,7 @@ mod tests {
             state: SessionState::Exited,
             started_at_ms: 0,
             exit_code: Some(3),
+            ended_at_ms: None,
             pid: None,
             description: None,
             program: program.map(str::to_owned),

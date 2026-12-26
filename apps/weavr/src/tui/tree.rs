@@ -27,6 +27,10 @@ pub(super) const COLUMN_FROM: u16 = 72;
 const NAME_LEAST: u16 = 8;
 /// Fewer columns than this tell nothing of a tool's name.
 const TOOL_LEAST: u16 = 4;
+/// Columns of the sign and the title of work that go before what it does now, and the fewest
+/// that tell something of that.
+const TITLE_LEAST: u16 = 14;
+const DOING_LEAST: u16 = 5;
 
 /// How wide the left column is on a terminal of `total` columns; 0 when there is none.
 pub fn sidebar_width(total: u16) -> u16 {
@@ -611,13 +615,20 @@ impl App {
         }
     }
 
+    /// `    ├─ » Check the cart Run the te…`: its title, and quieter what it does now.
     fn work_row(&self, children: &[Child], index: usize, room: u16) -> Line<'static> {
-        let label = children.get(index).map(|c| self.child_label(c));
+        let child = children.get(index);
+        let label = child.map(|c| self.child_label(c)).unwrap_or_default();
         let branch = super::agent_list::branch(index, children.len());
-        let label = clip(&label.unwrap_or_default(), room.saturating_sub(7));
+        let room = room.saturating_sub(7);
+        let left = room.saturating_sub(width(&label).min(TITLE_LEAST) + 1);
+        let doing = child.and_then(|c| c.doing.as_deref());
+        let doing = doing.filter(|_| left >= DOING_LEAST);
+        let doing = doing.map_or(String::new(), |d| format!(" {}", clip(d, left)));
         Line::from(vec![
             Span::styled(format!("    {branch} "), self.theme.muted()),
-            label.into(),
+            clip(&label, room.saturating_sub(width(&doing))).into(),
+            Span::styled(doing, self.theme.muted()),
         ])
     }
 

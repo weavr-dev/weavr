@@ -33,9 +33,21 @@ pub fn unhex(value: &Value) -> Vec<u8> {
         .collect()
 }
 
+/// The same for a terminal that is shared with somebody (`remote-2`).
+pub fn sharing_vectors() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../crates/protocol/contract/remote-2/vectors.json"
+    ))
+    .unwrap()
+}
+
 /// One of the example's private keys.
 pub fn example_key(name: &str) -> [u8; 32] {
-    unhex(&vectors()["keys"][name]["private_hex"])
+    key_in(&vectors(), name)
+}
+
+pub fn key_in(example: &Value, name: &str) -> [u8; 32] {
+    unhex(&example["keys"][name]["private_hex"])
         .try_into()
         .unwrap()
 }

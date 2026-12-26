@@ -1,5 +1,50 @@
 //! ADR-0010: one of the modules allowed to contain unsafe code (WR-RS-08): which process is at
-//! the other end of the local endpoint, and whether it was started from a session.
+//! the other end of the local endpoint, and whether it was started from a session; and what the
+//! service was handed by accident when it was started (ADR-0008).
+
+/// ADR-0008: closes the handles that this process was given without being told of them. Windows
+/// hands on whatever may be handed on, through every program in between: when a script runs
+/// `weavr`, also the script's own output, and whoever reads that would wait for its end as long
+/// as the service runs. To be called before the service opens anything: until then a handle
+/// that may be handed on is one that came from outside.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn close_foreign_handles() {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+
+    /// Far more than a program has when it starts.
+    const MOST: usize = 1 << 16;
+
+    // SAFETY: these calls only read what this process was started with.
+    let own = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .map(|which| unsafe { GetStdHandle(which) });
+    let mut left: u32 = 0;
+    // SAFETY: the handle always means this process, and the call only writes the number.
+    if unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut left) } == 0 {
+        return;
+    }
+    // A handle is a multiple of four, and the first ones are given out first.
+    for handle in (1..=MOST).map(|n| std::ptr::without_provenance_mut(n * 4)) {
+        if left == 0 {
+            return;
+        }
+        let mut flags: u32 = 0;
+        // SAFETY: the call reads the flags of a handle, and fails for a number that is none.
+        if unsafe { GetHandleInformation(handle, &raw mut flags) } == 0 {
+            continue;
+        }
+        left -= 1;
+        if flags & HANDLE_FLAG_INHERIT != 0 && !own.contains(&handle) {
+            // SAFETY: nothing in this process knows this handle: it opened none itself yet, and
+            // the three it was told of are left out above.
+            let _ = unsafe { CloseHandle(handle) };
+        }
+    }
+}
 
 /// ADR-0010 · OQ-19: the process at the other end of the local service's pipe, so the service
 /// can refuse approval commands that come from inside one of its own sessions.
@@ -42,6 +87,14 @@ impl ClientProcess {
         self.pid
     }
 
+    /// Whether it has not ended; `false` also when that cannot be told.
+    pub(crate) fn runs(&self) -> bool {
+        #[cfg(windows)]
+        return session_job::runs(&self.handle);
+        #[cfg(not(windows))]
+        environment_of(self.pid).is_some_and(|e| !e.is_empty())
+    }
+
     /// Whether it was started from a session, as far as the system knows; `None` when that
     /// cannot be told, as of a process that ended.
     #[cfg(windows)]
@@ -65,7 +118,8 @@ impl ClientProcess {
     /// The mark every session's environment carries survives `setsid`, `nohup`, a parent that
     /// exits and a Windows app that is started outside the session's job. It counts if it was
     /// there when the process connected or is there now. A program that clears its environment
-    /// on purpose, and left the tree and the job, is still missed.
+    /// on purpose is known by the job on Windows and by the tree on Linux ([`adopt_orphans`]);
+    /// on macOS it is missed once it left the tree.
     fn carries_the_mark(&self) -> Option<bool> {
         match (self.from_session, marked(self.pid)) {
             (Some(true), _) | (_, Some(true)) => Some(true),
@@ -307,8 +361,14 @@ fn environment_of(_pid: u32) -> Option<Vec<u8>> {
     None
 }
 
-/// The command line of `pid`, which [`processes`] leaves out on Windows. It may hold anything a
-/// person typed, so it is only compared and never kept.
+/// The command line of a process of [`processes`], which leaves it out on Windows.
+pub(crate) fn line_of(process: &weavr_adapter::ProcInfo) -> Option<String> {
+    let listed = Some(process.command_line.clone()).filter(|line| !line.is_empty());
+    listed.or_else(|| command_line(process.pid))
+}
+
+/// The command line of `pid`. It may hold anything a person typed, so it is only compared and
+/// never kept.
 #[cfg(all(windows, target_pointer_width = "64"))]
 pub(crate) fn command_line(pid: u32) -> Option<String> {
     started_with(pid, StartedWith::CommandLine)
@@ -461,6 +521,100 @@ pub(crate) fn mark_session_process(pid: u32) -> bool {
         let _ = pid;
         true
     }
+}
+
+/// ADR-0010: a program whose parent ends comes below this service again if one of its sessions
+/// started it, so it cannot leave the tree in which [`crate::grants::person_check`] looks for it.
+/// That holds for this process alone and until it ends; what a session left behind then goes on
+/// without it. macOS has nothing like it.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(crate) fn adopt_orphans() -> std::io::Result<()> {
+    use std::ffi::{c_int, c_ulong};
+
+    const PR_SET_CHILD_SUBREAPER: c_int = 36;
+    // From the C library, which the standard library uses here as well.
+    unsafe extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    const ON: c_ulong = 1;
+    const UNUSED: c_ulong = 0;
+    // SAFETY: with this option the call takes numbers only and sets a flag of this process.
+    match unsafe { prctl(PR_SET_CHILD_SUBREAPER, ON, UNUSED, UNUSED, UNUSED) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// Lets the system forget `child`, a child of this process that ended. Whoever asks for its exit
+/// status afterwards gets none.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(crate) fn collect(child: u32) {
+    use std::ffi::c_int;
+
+    const WNOHANG: c_int = 1;
+    unsafe extern "C" {
+        fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    }
+    // Zero and less would mean any child.
+    if let Ok(child @ 1..) = c_int::try_from(child) {
+        // SAFETY: no status is written where the pointer is null, and the call does not wait.
+        unsafe { waitpid(child, std::ptr::null_mut(), WNOHANG) };
+    }
+}
+
+/// What Linux says of a process.
+#[cfg(target_os = "linux")]
+pub(crate) struct Stat {
+    /// It ended, and its parent has not asked how.
+    pub ended: bool,
+    pub parent: u32,
+    /// The system's own kind of session: each terminal is one, and what it starts stays in it or
+    /// opens another.
+    session: u32,
+    /// Together with the process id it means one process only.
+    pub started: u64,
+}
+
+#[cfg(target_os = "linux")]
+fn stat_of(pid: u32) -> Option<Stat> {
+    let said = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let said = String::from_utf8_lossy(&said);
+    // The name comes first, in brackets, and may hold anything.
+    let fields: Vec<&str> = said.rsplit_once(") ")?.1.split(' ').collect();
+    Some(Stat {
+        ended: *fields.first()? == "Z",
+        parent: fields.get(1)?.parse().ok()?,
+        session: fields.get(3)?.parse().ok()?,
+        started: fields.get(19)?.parse().ok()?,
+    })
+}
+
+/// The children of this process, also those that ended.
+#[cfg(target_os = "linux")]
+pub(crate) fn children() -> Vec<(u32, Stat)> {
+    let me = std::process::id();
+    let listed = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    let child = |entry: std::fs::DirEntry| {
+        let pid = entry.file_name().to_str()?.parse().ok()?;
+        Some((pid, stat_of(pid).filter(|stat| stat.parent == me)?))
+    };
+    listed.filter_map(child).collect()
+}
+
+/// Whether `child`, a child of this process, comes from one of its sessions. What the service
+/// starts itself stays where the service is.
+#[cfg(target_os = "linux")]
+pub(crate) fn from_a_session(child: u32) -> bool {
+    let sessions = stat_of(child).zip(stat_of(std::process::id()));
+    sessions.is_some_and(|(child, me)| child.session != me.session)
+}
+
+/// Elsewhere a child of the service is always one that it started.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn from_a_session(_child: u32) -> bool {
+    false
 }
 
 /// Whether `pid` carries the mark of a session in the environment it was started with; `None`
@@ -638,6 +792,20 @@ mod parents {
             (30, 20, Some(400)),
         ];
         assert!(!below_the_service(&person));
+    }
+
+    /// The tool of a terminal that was closed still ends, and a new shell got the number of the
+    /// one that had started it: a question to the shell must not go to that tool.
+    #[test]
+    fn a_shell_with_the_number_of_an_ended_one_does_not_get_its_agent() {
+        const SHELL: u32 = 40;
+        let agent_in = |shell_started| {
+            let mut listed = table(&[(50, SHELL, Some(100)), (SHELL, SERVICE, shell_started)]);
+            listed[0].name = "opencode.exe".into();
+            weavr_adapter::find_agent(&listed, SHELL).map(|(_, tool)| tool.pid)
+        };
+        assert_eq!(agent_in(Some(300)), None);
+        assert_eq!(agent_in(Some(90)), Some(50), "its own");
     }
 
     #[test]

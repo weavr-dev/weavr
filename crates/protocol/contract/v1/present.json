@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "type": "present",
+  "message_id": "msg_5b20",
+  "sender_device_id": "relay",
+  "sender_account_id": "acc_relay",
+  "sent_at": "2026-12-25T09:16:00Z",
+  "body": { "account": "acc_deniz" }
+}

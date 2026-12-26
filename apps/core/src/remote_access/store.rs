@@ -25,6 +25,25 @@ pub struct Browser {
     pub last_used_at: i64,
 }
 
+impl Browser {
+    /// One that completed a pairing just now.
+    pub(super) fn new(key: [u8; 32], label: &str, now: i64) -> io::Result<Browser> {
+        let mut random = [0u8; 12];
+        getrandom::fill(&mut random).map_err(io::Error::other)?;
+        Ok(Browser {
+            id: format!("rbr_{}", hex(&random)),
+            public_key: hex(&key),
+            label: label.to_owned(),
+            paired_at: now,
+            last_used_at: now,
+        })
+    }
+
+    pub(super) fn has(&self, key: &[u8; 32]) -> bool {
+        self.public_key == hex(key)
+    }
+}
+
 /// Without the key: even public ones stay out of logs.
 impl fmt::Debug for Browser {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -140,15 +159,7 @@ impl Store {
 
     /// Remembers a browser that completed a pairing.
     pub fn add(&mut self, key: [u8; 32], label: &str, now: i64) -> io::Result<Browser> {
-        let mut random = [0u8; 12];
-        getrandom::fill(&mut random).map_err(io::Error::other)?;
-        let browser = Browser {
-            id: format!("rbr_{}", hex(&random)),
-            public_key: hex(&key),
-            label: label.to_owned(),
-            paired_at: now,
-            last_used_at: now,
-        };
+        let browser = Browser::new(key, label, now)?;
         let before = self.kept.browsers.clone();
         self.kept
             .browsers

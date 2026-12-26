@@ -936,11 +936,19 @@ struct Drawn<'a> {
 impl<'a> Drawn<'a> {
     /// Shows `screens` one after the other; the last one stays.
     async fn new(place: &'a Place, screens: &[&str]) -> Drawn<'a> {
+        Drawn::with(place, "", screens).await
+    }
+
+    /// The same with an option of the fake tool.
+    async fn with(place: &'a Place, option: &str, screens: &[&str]) -> Drawn<'a> {
         let shell = place.shell(Some("cmd.exe"), &["/d"]).await;
         let mut view = place.attach(&shell.id).await;
         let screens: Vec<String> = screens.iter().map(|s| format!("\"{s}\"")).collect();
         let screens = screens.join(" ");
-        let typed = format!("\"{}\" --with-record --fake-stages {screens}", place.tool);
+        let typed = format!(
+            "\"{}\" --with-record {option} --fake-stages {screens}",
+            place.tool
+        );
         sees(&mut view, "shop-api>").await;
         says(&mut view, &typed).await;
         Drawn {
@@ -956,12 +964,16 @@ impl<'a> Drawn<'a> {
         files.next().unwrap().unwrap().path()
     }
 
+    fn record(&self) -> PathBuf {
+        let folder = self.only_file("projects");
+        let record = std::fs::read_dir(folder).unwrap().next();
+        record.unwrap().unwrap().path()
+    }
+
     fn writes(&self, lines: &[Value]) {
         use std::io::Write;
-        let folder = self.only_file("projects");
-        let record = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap();
         let mut file = std::fs::OpenOptions::new();
-        let mut file = file.append(true).open(record.path()).unwrap();
+        let mut file = file.append(true).open(self.record()).unwrap();
         for line in lines {
             writeln!(file, "{line}").unwrap();
         }
@@ -1023,6 +1035,80 @@ async fn an_agent_behind_a_view_is_told_from_its_record() {
     agent.tells((None, None)).await;
     agent.is("idle");
     agent.tells((Some(Stage::Idle), Some(vec![]))).await;
+}
+
+/// `adapter-5` AC-9: Claude Code calls itself working while only its background work runs, and a
+/// view takes away the screen that would outweigh that.
+#[tokio::test(flavor = "multi_thread")]
+async fn behind_a_view_the_record_outweighs_what_the_tool_says_of_itself() {
+    let place = Place::new();
+    let mut agent = Drawn::with(&place, "--says working", &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    // Its record tells of no turn yet, so its word is all there is.
+    agent.tells((Some(Stage::Working), None)).await;
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    let build = Some(vec![Some("Wait for the build".to_owned())]);
+    agent.tells((Some(Stage::Idle), build)).await;
+}
+
+/// `adapter-8` AC-9: one place decides, so the command line says what the interface shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_of_agents_says_what_the_interface_does_behind_a_view() {
+    let place = Place::new();
+    let mut agent = Drawn::new(&place, &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    agent.writes(&begins("b1", "Wait for the build"));
+    agent.writes(&[turn_over()]);
+    let build = Some(vec![Some("Wait for the build".to_owned())]);
+    agent.tells((Some(Stage::Idle), build)).await;
+    let list = json(&place.home, &["agents", "--json"]);
+    assert_eq!(list[0]["state"], "idle", "{list}");
+    let work = json!([{"kind": "shell", "name": "Wait for the build"}]);
+    assert_eq!(list[0]["background"], work, "{list}");
+    let table = ok(&place.home, &["agents"]);
+    assert!(table.contains("working in the background"), "{table}");
+}
+
+/// `adapter-11` AC-6: from the subagent's own record to its owner's surfaces, without the path.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_subagent_does_now_is_told_with_its_title() {
+    const AT: &str = "2026-12-25T10:00:00.000Z";
+    let place = Place::new();
+    let mut agent = Drawn::new(&place, &[DETAILS]).await;
+    sees(&mut agent.view, "Status: running").await;
+    let used = |id: &str, tool: &str, input: Value| {
+        json!({"type": "assistant", "timestamp": AT, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": tool, "input": input}]}})
+    };
+    let task = json!({"description": "Check the cart", "prompt": "Read all of it"});
+    let began = json!({"type": "user", "timestamp": AT,
+        "toolUseResult": {"isAsync": true, "agentId": "a1"}, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "u1", "content": ""}]}});
+    agent.writes(&[used("u1", "Agent", task), began, turn_over()]);
+    let own = agent.record().with_extension("").join("subagents");
+    std::fs::create_dir_all(&own).unwrap();
+    let step = used("u2", "Read", json!({"file_path": "/shop/src/cart.rs"}));
+    std::fs::write(own.join("agent-a1.jsonl"), format!("{step}\n")).unwrap();
+    let mut told = Vec::new();
+    for _ in 0..75 {
+        let Response::Stages { stages } = place.call(Request::Stages).await else {
+            panic!("no stages")
+        };
+        assert!(!format!("{stages:?}").contains("shop/src"), "{stages:?}");
+        let found = stages.into_iter().find(|s| s.session_id == agent.id);
+        told = found.and_then(|s| s.background).unwrap_or_default();
+        if told.iter().any(|child| child.doing.is_some()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let told: Vec<_> = told.into_iter().map(|c| (c.name, c.doing)).collect();
+    let cart = (
+        Some("Check the cart".to_owned()),
+        Some("Read: cart.rs".to_owned()),
+    );
+    assert_eq!(told, [cart]);
 }
 
 /// What the screen counted before the view was opened runs on, although no record knows it.
@@ -1415,4 +1501,89 @@ async fn the_interface_lets_every_workspace_go_on() {
     assert!(place.running().await.is_empty());
     view.write_input(b"\x02d").unwrap();
     assert!(view.wait_exit(Duration::from_secs(10)).is_some());
+}
+
+/// A tool that a person runs in a terminal of their own, outside Weavr.
+struct Outside {
+    process: std::process::Child,
+    place: PathBuf,
+    record: PathBuf,
+}
+
+const OUTSIDE: &str = "11111111-2222-4333-8444-555555555555";
+
+impl Outside {
+    fn new(place: &Place) -> Outside {
+        use std::os::windows::process::CommandExt;
+        /// Without a terminal the stand-in only waits.
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        let mut command = std::process::Command::new(&place.tool);
+        command.current_dir(&place.work);
+        command.creation_flags(DETACHED_PROCESS);
+        let place = place.home.path().join("claude");
+        let folders = std::fs::read_dir(place.join("projects")).unwrap().flatten();
+        let folder = folders.map(|f| f.path()).next().unwrap();
+        let outside = Outside {
+            process: command.spawn().unwrap(),
+            record: folder.join(format!("{OUTSIDE}.jsonl")),
+            place,
+        };
+        outside.has_it_since(now_ms());
+        outside
+    }
+
+    /// Says so where the real one does.
+    fn has_it_since(&self, since: i64) {
+        let pid = self.process.id();
+        let said = json!({"pid": pid, "sessionId": OUTSIDE, "startedAt": 1, "sessionSince": since});
+        let file = self.place.join("sessions").join(format!("{pid}.json"));
+        std::fs::write(file, said.to_string()).unwrap();
+    }
+
+    fn talks(&self) {
+        std::fs::write(&self.record, "{}\n").unwrap();
+    }
+}
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn now_ms() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    i64::try_from(now.unwrap().as_millis()).unwrap()
+}
+
+/// `adapter-13`, L-5: somebody who also works with the tool in an editor is not asked which
+/// conversation this terminal had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_outside_weavr_does_not_keep_an_agent_from_going_on() {
+    let place = Place::new();
+    let agent = place.start("api", &[]).await;
+    place.talk(&agent.id).await;
+    let outside = Outside::new(&place);
+    outside.talks();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut view = place.attach(&agent.id).await;
+    says(&mut view, "one more").await;
+    sees(&mut view, "LIVE ANSWER: one more").await;
+    place.shows_all(&[&agent.id]).await;
+    place.restart();
+    outside.talks();
+
+    // It took that conversation up only now: it may be the one of this terminal after all.
+    let since = now_ms();
+    outside.has_it_since(since);
+    let (_, sessions, went_on) = place.go_on(&[]).await;
+    assert_eq!(went_on, Vec::new());
+    assert_eq!(sessions[0].continues, Some(Continues::Choose));
+
+    outside.has_it_since(since - 60_000);
+    let (_, _, went_on) = place.go_on(&[]).await;
+    assert_eq!(went_on.len(), 1, "{went_on:?}");
+    let next = went_on[0].new.clone().unwrap();
+    sees(&mut place.attach(&next).await, "Resumed").await;
 }

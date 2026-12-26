@@ -187,7 +187,11 @@ async fn a_called_computer_joins_and_answers_the_paired_browser() {
     let mut relay = Relay::start().await;
     let home = computer(&relay.server, true);
     let (hello, mut link) = relay.link().await;
-    assert_eq!(hello["body"]["features"], json!(["remote.1"]));
+    let features = hello["body"]["features"].as_array().unwrap();
+    assert!(features.contains(&json!("remote.1")), "{hello}");
+    // `remote-2` AC-12: what is released is called to no terminal that somebody shares.
+    let shares = features.contains(&json!("remote.share.1"));
+    assert_eq!(shares, cfg!(feature = "share-to-watch"), "{hello}");
     assert_eq!(connections(&home).len(), 1, "the link and nothing else");
 
     // Another account cannot call, and what is no stream's id is not made part of an address.
@@ -497,6 +501,24 @@ async fn ac_4_a_computer_with_remote_access_off_refuses_every_call() {
     assert!(relay.joined.try_recv().is_err(), "it joined nothing");
 }
 
+/// `remote-2`, AC-11, AC-12: a call that names a grant never leads to the owner's own access,
+/// which is on here. In a released program there is no sharing it could be about.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_12_a_call_for_a_sharing_is_refused_while_own_access_is_on() {
+    let mut relay = Relay::start().await;
+    let _home = computer(&relay.server, true);
+    let (_, mut link) = relay.link().await;
+    for grant in ["grt_4142434445464748494a4b4c", ""] {
+        let body = json!({"stream_id": STREAM, "expires_in_secs": 15, "grant_id": grant});
+        say(&mut link, "remote_open", RELAY_ACCOUNT, body).await;
+        let refusal = text_of(&mut link).await;
+        assert_eq!(refusal["type"], "remote_refuse");
+        let expected = json!({"stream_id": STREAM, "reason": "ended_by_owner"});
+        assert_eq!(refusal["body"], expected);
+    }
+    assert!(relay.joined.try_recv().is_err(), "it joined nothing");
+}
+
 /// The relay no longer accepts this computer: the pairings and the key go, and the service
 /// does not write them again from its own copy (AC-22).
 #[tokio::test(flavor = "multi_thread")]
@@ -549,16 +571,20 @@ fn from_a_session(home: &TestHome, args: &[&str]) -> i64 {
     state()["exit_code"].as_i64().unwrap()
 }
 
+/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates.
+fn nothing() -> Value {
+    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": []})
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     let relay = Relay::start().await;
     let home = new_computer(&relay.server);
-    let nothing = json!({"on": false, "connected": [], "browsers": []});
-    assert_eq!(json(&home, &["remote", "--json"]), nothing);
+    assert_eq!(json(&home, &["remote", "--json"]), nothing());
     assert!(ok(&home, &["remote"]).contains("Remote access is off"));
 
     assert_eq!(from_a_session(&home, &["remote", "on"]), 3);
-    assert_eq!(json(&home, &["remote", "--json"]), nothing);
+    assert_eq!(json(&home, &["remote", "--json"]), nothing());
     // Refused before anything else, also before the question whether to turn it on.
     assert_eq!(from_a_session(&home, &["remote", "pair"]), 3);
 
@@ -568,7 +594,7 @@ async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     // Taking away is free to everyone (`remote-1` §3.1 item 2); this browser does not exist.
     assert_eq!(from_a_session(&home, &["remote", "forget", "Chrome"]), 4);
     assert_eq!(from_a_session(&home, &["remote", "off"]), 0);
-    assert_eq!(json(&home, &["remote", "--json"]), nothing);
+    assert_eq!(json(&home, &["remote", "--json"]), nothing());
 }
 
 #[test]
@@ -665,7 +691,7 @@ async fn off_and_forget_say_when_they_could_not_be_saved() {
         }
     }
     let left = json(&home, &["remote", "--json"]);
-    assert_eq!(left, json!({"on": false, "connected": [], "browsers": []}));
+    assert_eq!(left, nothing());
     let out = weavr(&home, &["remote", "on"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(json(&home, &["remote", "--json"])["on"], false);

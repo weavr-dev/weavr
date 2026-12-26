@@ -413,6 +413,9 @@ impl App {
     }
 
     pub(super) fn go_to_wanting(&mut self, effects: &mut Vec<Effect>) {
+        if self.go_to_begun(effects) {
+            return;
+        }
         match self.next_wanting() {
             Some(id) => {
                 self.go_to(&id, effects);

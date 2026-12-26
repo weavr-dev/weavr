@@ -8,18 +8,25 @@ use serde_json::Value;
 use weavr_client::Held;
 use weavr_types::{ApprovalMode, Capability, Scope};
 
+use crate::browsers::{came_of, goes_on, shared_live};
 use crate::commands::{
     EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
     account_here, ambiguous, call, confirmed, failure, interactive, logged_in, not_found,
     print_json, printable, remote_failure, text_field, unexpected,
 };
-use crate::ipc::{Connection, Request, Response, ShareWhat};
+use crate::ipc::{Connection, RemoteShared, Request, Response, ShareWhat};
 use crate::messages::Messages;
 use crate::output::{iso8601_utc, now_ms};
 use crate::paths::StatePaths;
 
 /// Default grant length when none is given (`policy-1` §5).
 const DEFAULT_SECS: i64 = 3600;
+
+/// The same for a live terminal (`remote-2` R-1).
+pub(crate) const LIVE_SECS: i64 = 15 * 60;
+
+/// The contract from which on the service answers with the code of a live terminal.
+const SHARES_LIVE: u32 = 11;
 
 /// Stands for the whole team where a login goes; the login itself is written `@everyone`.
 const EVERYONE: &str = "everyone";
@@ -59,6 +66,9 @@ pub(crate) struct Wanted {
     pub grantee: String,
     pub what: ShareWhat,
     pub ask: bool,
+    /// Live: watch only, or watch and type (`remote-2`).
+    pub view: bool,
+    pub control: bool,
     pub capabilities: Vec<String>,
     pub duration: Option<String>,
     /// At which of the two steps its owner is asked: a name of [`APPROVALS`].
@@ -92,6 +102,10 @@ pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Fa
         "server:not_found" => (EXIT_UNREACHABLE, "error.grant_not_found"),
         "server:unauthenticated" | "server:device_only" => (EXIT_REFUSED, "error.device_removed"),
         "server:unsupported" => (EXIT_USAGE, "error.grant_server_old"),
+        "share_failed" => (EXIT_UNREACHABLE, "error.share_failed"),
+        "share_ended_here" => (EXIT_UNREACHABLE, "error.share_ended_here"),
+        "share_ended_here_only" => (EXIT_UNREACHABLE, "error.share_ended_here_only"),
+        "typing_ended_only" => (EXIT_UNREACHABLE, "error.typing_ended_only"),
         "earlier_grant_kept" => (EXIT_UNREACHABLE, "error.grant_earlier_kept"),
         "server:unreachable" => (EXIT_UNREACHABLE, "error.grant_unreachable"),
         "server:unanswered" => (EXIT_UNREACHABLE, "error.server_unanswered"),
@@ -105,11 +119,14 @@ fn capability_text(m: &Messages, c: Capability) -> String {
     m.get(&format!("capability.{}", c.as_str()))
 }
 
-/// What the grant will hold: the `--ask` bundle and/or single capabilities.
+/// What the grant will hold: the bundle of `--ask`, `--view` or `--control` and/or single
+/// capabilities.
 fn wanted_capabilities(m: &Messages, w: &Wanted) -> Result<Vec<Capability>, Failure> {
     let mut caps = Vec::new();
-    if w.ask {
-        caps.extend(weavr_types::bundle("ask").unwrap_or_default());
+    for (wanted, bundle) in [(w.ask, "ask"), (w.view, "view"), (w.control, "control")] {
+        if wanted {
+            caps.extend(weavr_types::bundle(bundle).unwrap_or_default());
+        }
     }
     for name in &w.capabilities {
         match Capability::parse(name) {
@@ -125,7 +142,60 @@ fn wanted_capabilities(m: &Messages, w: &Wanted) -> Result<Vec<Capability>, Fail
     if caps.is_empty() {
         return Err(failure(EXIT_USAGE, m.get("error.grant_what")));
     }
+    // A released program does not even ask a service that would (`remote-2` AC-12).
+    if caps.iter().any(|c| c.is_live() && !c.is_open()) {
+        return Err(failure(EXIT_REFUSED, m.get("error.grant_unavailable")));
+    }
     Ok(weavr_types::normalize(&caps))
+}
+
+/// Whether they open a terminal live, however that was written.
+pub(crate) fn live(capabilities: &[Capability]) -> bool {
+    capabilities.iter().any(|c| c.is_live())
+}
+
+/// [`service_failure`] for a live terminal, which has a longest time of its own.
+pub(crate) fn live_failure(m: &Messages, target: &str, reply: Response) -> Failure {
+    match reply {
+        Response::Error { code } if code == "server:invalid_duration" => {
+            failure(EXIT_USAGE, m.get("error.live_duration"))
+        }
+        reply => service_failure(m, target, reply),
+    }
+}
+
+/// What sharing a terminal live means, said before the question (`remote-2` R-2).
+pub(crate) fn live_warning(m: &Messages, login: &str, capabilities: &[Capability]) -> Vec<String> {
+    let types = capabilities.contains(&Capability::Control);
+    let choice = if types { "control" } else { "view" };
+    let seen = m.fmt("grant.warns.seen", &[("login", login)]);
+    vec![seen, m.get(&format!("grant.warns.{choice}"))]
+}
+
+/// Says before anybody reads a warning what the service would refuse after it: something else
+/// than one terminal for one person and an hour, or a program that asks (OQ-19).
+async fn may_share_live(
+    conn: &mut Connection,
+    m: &Messages,
+    w: &Wanted,
+    capabilities: &[Capability],
+    secs: Option<i64>,
+) -> Outcome {
+    let asks = |c: &Capability| matches!(c, Capability::Ask | Capability::Task);
+    let one = matches!(w.what, ShareWhat::Session(_)) && w.grantee != EVERYONE;
+    if !one || w.approve.is_some() || capabilities.iter().any(asks) {
+        return Err(failure(EXIT_USAGE, m.get("error.live_alone")));
+    }
+    if secs.is_none_or(|secs| secs > Capability::View.catalog_max_secs()) {
+        return Err(failure(EXIT_USAGE, m.get("error.live_duration")));
+    }
+    if conn.contract < SHARES_LIVE {
+        return Err(failure(EXIT_UNEXPECTED, m.get("error.older_service")));
+    }
+    match call(conn, m, Request::PersonCheck).await? {
+        Response::Json { .. } => Ok(()),
+        other => Err(service_failure(m, "", other)),
+    }
 }
 
 fn human_duration(secs: i64) -> String {
@@ -164,6 +234,7 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
     logged_in(conn, paths, m).await?;
     let capabilities = wanted_capabilities(m, &w)?;
     let asks = capabilities.contains(&Capability::Ask);
+    let live = live(&capabilities);
     let mode = match w.approve.as_deref() {
         None => APPROVALS[1].1,
         Some(name) => {
@@ -175,10 +246,13 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
     // Who may not ask gives nothing to approve.
     let mode = if asks { mode } else { ApprovalMode::Manual };
     let duration_secs = match w.duration.as_deref() {
-        None => Some(DEFAULT_SECS),
+        None => Some(if live { LIVE_SECS } else { DEFAULT_SECS }),
         Some("unlimited") => None,
         Some(text) => Some(crate::team::duration(m, text)?),
     };
+    if live {
+        may_share_live(conn, m, &w, &capabilities, duration_secs).await?;
+    }
     // What it names, as the preview says it; the service looks it up again when it saves.
     let (what, name) = match &w.what {
         ShareWhat::Session(target) => {
@@ -234,6 +308,9 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
         lines.push(format!("  ✗ {}", capability_text(m, *c)));
     }
     lines.extend(through.clone());
+    if live {
+        lines.extend(live_warning(m, &who, &capabilities));
+    }
     lines.extend(asks.then(|| approval_means(m, mode)));
     lines.extend(consequences(m, everyone, &what, duration_secs.is_none()));
     if let Some(secs) = duration_secs {
@@ -241,13 +318,18 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
         lines.push(m.fmt("grant.preview_until", &[("duration", &duration)]));
     }
     let preview_text = lines.join("\n");
-    if !w.yes {
-        if !interactive() {
+    let (unasked, prompt) = match live {
+        true => ("error.confirm_live", "prompt.grant_live"),
+        false => ("error.confirm_grant", "prompt.grant"),
+    };
+    if live || !w.yes {
+        // Nobody says yes beforehand to a warning that has to be read (`remote-2` AC-4).
+        if !interactive() || w.yes || (live && w.json) {
             println!("{preview_text}");
-            return Err(failure(EXIT_USAGE, m.get("error.confirm_grant")));
+            return Err(failure(EXIT_USAGE, m.get(unasked)));
         }
         eprintln!("{preview_text}");
-        if !confirmed(&m.get("prompt.grant")) {
+        if !confirmed(&m.get(prompt)) {
             return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
         }
     }
@@ -274,6 +356,27 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
             EXIT_UNREACHABLE,
             m.fmt("error.workspace_unknown", &[("name", &name)]),
         )),
+        Response::SharedLive {
+            grant,
+            code,
+            expires_in_secs,
+        } => {
+            let server = printable(&account_here(paths, m)?.server);
+            let (until, minutes) = (until(m, &grant), expires_in_secs.div_ceil(60).to_string());
+            let args = [
+                ("login", who.as_str()),
+                ("alias", &name),
+                ("until", &until),
+                ("server", &server),
+                ("minutes", &minutes),
+                ("terminal", name.trim_matches('"')),
+            ];
+            let said = |key: &str| m.fmt(key, &args);
+            println!("{}\n\n    {}\n", said("grant.live_saved"), code.0);
+            println!("{}", said("grant.live_code"));
+            println!("{}", said("grant.live_window"));
+            Ok(())
+        }
         Response::Json { value } => {
             if w.json {
                 return print_json(&value, m);
@@ -291,11 +394,12 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
             }
             Ok(())
         }
+        other if live => Err(live_failure(m, &who, other)),
         other => Err(service_failure(m, &who, other)),
     }
 }
 
-fn until(m: &Messages, grant: &Value) -> String {
+pub(crate) fn until(m: &Messages, grant: &Value) -> String {
     match grant["expires_at"].as_str() {
         Some(end) => m.fmt("grant.until", &[("time", &printable(end))]),
         None => m.get("grant.no_end"),
@@ -360,15 +464,28 @@ async fn given(
     Ok(grants["given"].as_array().cloned().unwrap_or_default())
 }
 
+/// The name of the choice, where they open a terminal live.
+pub(crate) fn live_choice(m: &Messages, capabilities: &[Capability]) -> Option<String> {
+    let key = match capabilities.contains(&Capability::Control) {
+        true => "grants.control",
+        false => "grants.view",
+    };
+    live(capabilities).then(|| m.get(key))
+}
+
+fn capabilities_of(grant: &Value) -> Vec<Capability> {
+    let caps = grant["capabilities"].as_array().into_iter().flatten();
+    caps.filter_map(|c| c.as_str().and_then(Capability::parse))
+        .collect()
+}
+
 fn caps_of(m: &Messages, grant: &Value) -> String {
-    grant["capabilities"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|c| c.as_str().and_then(Capability::parse))
-        .map(|c| capability_text(m, c))
-        .collect::<Vec<_>>()
-        .join(", ")
+    let caps = capabilities_of(grant);
+    if let Some(choice) = live_choice(m, &caps) {
+        return choice;
+    }
+    let texts = caps.iter().map(|c| capability_text(m, *c));
+    texts.collect::<Vec<_>>().join(", ")
 }
 
 pub async fn list(conn: &mut Connection, paths: &StatePaths, m: &Messages, json: bool) -> Outcome {
@@ -378,6 +495,10 @@ pub async fn list(conn: &mut Connection, paths: &StatePaths, m: &Messages, json:
     }
     let given = grants["given"].as_array().cloned().unwrap_or_default();
     let received = grants["received"].as_array().cloned().unwrap_or_default();
+    let shared = match given.iter().any(|g| live(&capabilities_of(g))) {
+        true => shared_live(conn).await,
+        false => Vec::new(),
+    };
     println!("{}", m.get("grants.given"));
     if given.is_empty() {
         println!("  {}", m.get("grants.none"));
@@ -401,7 +522,10 @@ pub async fn list(conn: &mut Connection, paths: &StatePaths, m: &Messages, json:
             false => String::new(),
         };
         let (place, caps, until) = (place(m, g), caps_of(m, g), until(m, g));
-        println!("  {who}\t{place}\t{caps}\t{until}{approve}");
+        let known = shared.iter().find(|s| g["id"] == s.grant_id.as_str());
+        let came_of = known.map(|s| format!("\t{}", came_of(m, s).join(", ")));
+        let came_of = came_of.unwrap_or_default();
+        println!("  {who}\t{place}\t{caps}\t{until}{approve}{came_of}");
     }
     println!("{}", m.get("grants.received"));
     if received.is_empty() {
@@ -515,6 +639,35 @@ fn grants_named<'a>(
     Err(failure(EXIT_USAGE, lines.join("\n")))
 }
 
+/// What a teammate started may outlast a live sharing that ended just now: a line for each of
+/// those `meant` in which somebody typed.
+async fn what_goes_on(
+    conn: &mut Connection,
+    m: &Messages,
+    meant: impl Fn(&RemoteShared) -> bool,
+) -> Vec<String> {
+    let shared = shared_live(conn).await;
+    let typed = shared.iter().filter(|s| s.ended && s.typed && meant(s));
+    typed.map(|s| goes_on(m, s)).collect()
+}
+
+/// Why not all was taken back. What was shared live may be over all the same, and then this
+/// says that too, with what may go on.
+async fn not_taken_back(
+    conn: &mut Connection,
+    m: &Messages,
+    target: &str,
+    reply: Response,
+    meant: impl Fn(&RemoteShared) -> bool,
+) -> Failure {
+    let mut why = service_failure(m, target, reply);
+    for line in what_goes_on(conn, m, meant).await {
+        why.message += "\n";
+        why.message += &line;
+    }
+    why
+}
+
 pub async fn revoke(
     conn: &mut Connection,
     paths: &StatePaths,
@@ -537,25 +690,36 @@ pub async fn revoke(
     }
     // The terminal the grants are for, where one is named.
     let mut terminal = None;
+    let gone = capability.as_deref().and_then(Capability::parse);
+    // With any part of it a live grant ends as a whole (`remote-2` R-13).
+    let mut ends_live = false;
     let (who, what, ids): (Option<&str>, String, Vec<String>) =
         match (all, targets.as_slice(), &wide) {
             (true, [session], None) => {
                 let request = Request::RevokeSession {
                     target: session.clone(),
                 };
+                let meant = |s: &RemoteShared| [&s.session_id, &s.alias].contains(&session);
                 return match call(conn, m, request).await? {
                     Response::Json { .. } => {
                         let alias = printable(session);
                         println!("{}", m.fmt("revoke.session", &[("alias", &alias)]));
+                        for line in what_goes_on(conn, m, meant).await {
+                            println!("{line}");
+                        }
                         say_what_still_reaches(conn, paths, m, None, session, session).await
                     }
-                    other => Err(service_failure(m, session, other)),
+                    other => Err(not_taken_back(conn, m, session, other, meant).await),
                 };
             }
             (false, [who, session], None) => {
                 let given = given(conn, paths, m).await?;
                 let grants = grants_named(m, &given, who, session)?;
                 terminal = grants.first().map(|g| text_field(g, "session_id"));
+                ends_live = grants.iter().any(|g| {
+                    let caps = capabilities_of(g);
+                    live(&caps) && gone.is_some_and(|c| caps.contains(&c))
+                });
                 let ids = grants.iter().map(|g| text_field(g, "id")).collect();
                 (Some(who), printable(session), ids)
             }
@@ -574,19 +738,23 @@ pub async fn revoke(
     if ids.is_empty() {
         return Err(failure(EXIT_UNREACHABLE, m.get("error.grant_not_found")));
     }
-    for id in ids {
+    let meant = |s: &RemoteShared| ids.contains(&s.grant_id);
+    for id in &ids {
         let request = Request::Revoke {
-            grant_id: id,
+            grant_id: id.clone(),
             capability: capability.clone(),
         };
         match call(conn, m, request).await? {
             Response::Json { .. } => {}
-            other => return Err(service_failure(m, who.unwrap_or_default(), other)),
+            other => {
+                let target = who.unwrap_or_default();
+                return Err(not_taken_back(conn, m, target, other, meant).await);
+            }
         }
     }
     let login = who_text(m, who);
-    let gone = capability.as_deref().and_then(Capability::parse);
     let (key, gone) = match gone {
+        Some(c) if c.is_live() => ("revoke.live", String::new()),
         Some(c) => ("revoke.capability", capability_text(m, c)),
         None => ("revoke.grant", String::new()),
     };
@@ -596,6 +764,12 @@ pub async fn revoke(
         ("capability", &gone),
     ];
     println!("{}", m.fmt(key, &values));
+    if ends_live && key != "revoke.live" {
+        println!("{}", m.fmt("revoke.live", &values));
+    }
+    for line in what_goes_on(conn, m, meant).await {
+        println!("{line}");
+    }
     match (targets.as_slice(), terminal) {
         ([_, typed], Some(id)) => say_what_still_reaches(conn, paths, m, who, &id, typed).await,
         _ => Ok(()),

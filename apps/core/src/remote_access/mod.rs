@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 pub mod access;
+pub mod icons;
 pub mod noise;
 pub mod ops;
 pub mod pair;
+mod shares;
 pub mod state;
 pub mod store;
 pub mod stream;
@@ -14,6 +16,7 @@ pub(crate) mod testing;
 pub mod timers;
 mod typist;
 pub mod view;
+pub mod work;
 
 /// Limits that may change without changing the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +47,9 @@ pub struct RemoteLimits {
     /// How long a stream that ends may take for what is being sent, and for each of its last
     /// words.
     pub last_words: Duration,
+    /// How long the sign still names a teammate who has gone: windows look once a second, and
+    /// people less often.
+    pub sign_stays: Duration,
 }
 
 impl Default for RemoteLimits {
@@ -63,6 +69,7 @@ impl Default for RemoteLimits {
             calls_per_minute: 30,
             max_requests: 100_000,
             last_words: Duration::from_millis(500),
+            sign_stays: Duration::from_secs(10),
         }
     }
 }

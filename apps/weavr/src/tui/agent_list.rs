@@ -65,7 +65,10 @@ impl App {
             let work = with_rows(&agent.children, |id| agents.iter().any(|a| a.session == id));
             for (i, child) in work.iter().enumerate() {
                 let branch = branch(i, work.len());
-                let label = format!("{branch} {}", self.child_label(child));
+                let mut label = format!("{branch} {}", self.child_label(child));
+                if let Some(doing) = &child.doing {
+                    label = format!("{label} · {doing}");
+                }
                 items.push(Item::new(label, Action::LookAt(id.clone(), child.clone())));
             }
         }
@@ -120,6 +123,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
+    use ratatui::style::Modifier;
     use weavr_types::{Child, Kind, Stage};
     use weavr_types::{Layout, SplitDir, workspace_key};
 
@@ -279,6 +283,78 @@ mod tests {
         app.overlay = None;
         app.on_keys(b"\x02a", area(24));
         assert_eq!(app.on_keys(b"\x1b[B\r", area(24)), asks);
+    }
+
+    /// `adapter-11` AC-9.
+    #[test]
+    fn a_subagent_says_beside_its_title_what_it_does_now() {
+        let mut app = app();
+        let works = |name: &str, doing: &str| Child {
+            id: Some("a1".to_owned()),
+            doing: Some(doing.to_owned()),
+            ..child(Kind::Subagent, name)
+        };
+        let mut api = sample('a', HERE, "api", "Claude Code", Stage::Idle);
+        api.background = Some(vec![
+            works("Check the first part", "Run the tests of the cart"),
+            works("Check the second part", "Read: cart.rs"),
+            // In the narrow column 5 columns are left beside this one, and 4 beside the next.
+            works("Basket", "Read: cart.rs"),
+            works("Kod oku", "Read: cart.rs"),
+            works("Check the third part", "Bash"),
+            child(Kind::Subagent, "Check the last part"),
+        ]);
+        app.agents.observe(vec![api]);
+        let column = |total: u16, wide: usize| -> Vec<String> {
+            let rows = crate::tui::testing::rows(&app, (total, 30));
+            let work = rows.iter().skip(4).take(6);
+            work.map(|r| r.chars().take(wide).collect()).collect()
+        };
+        assert_eq!(
+            column(120, 27),
+            [
+                "    ├─ » Check the f… Run …",
+                "    ├─ » Check the s… Read…",
+                "    ├─ » Basket Read: cart…",
+                "    ├─ » Kod oku Read: car…",
+                "    ├─ » Check the th… Bash",
+                "    └─ » Check the last pa…",
+            ]
+        );
+        assert_eq!(
+            column(100, 21),
+            [
+                "    ├─ » Check the f…",
+                "    ├─ » Check the s…",
+                "    ├─ » Basket Read…",
+                "    ├─ » Kod oku     ",
+                "    ├─ » Check the t…",
+                "    └─ » Check the l…",
+            ]
+        );
+        // Quieter than the title.
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let draw = |f: &mut ratatui::Frame<'_>| super::super::view::render(&app, f);
+        terminal.draw(draw).unwrap();
+        let buffer = terminal.backend().buffer();
+        let quiet = |x: u16| buffer[(x, 6)].modifier.contains(Modifier::DIM);
+        assert_eq!(
+            (buffer[(9, 6)].symbol(), buffer[(16, 6)].symbol()),
+            ("B", "R")
+        );
+        assert_eq!((quiet(9), quiet(16)), (false, true));
+        // Where there is room both are whole, and the window of the work has the title alone.
+        app.on_keys(b"\x02a", area(24));
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no list")
+        };
+        let listed = &panel.items[1].label;
+        assert_eq!(
+            listed,
+            "├─ » Check the first part · Run the tests of the cart"
+        );
+        app.on_keys(b"\x1b[B\r", area(24));
+        assert_eq!(app.work_window().title, "» Check the first part · running");
     }
 
     /// `session-10` AC-9: `web` is a helper of `api`, which waits for it with a command.

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 pub use self::folders::{claude_conversation, claude_project_dir};
 pub use self::resume::{Known, afresh, continues, continuing, named_conversation, naming};
-pub use self::tasks::{ClaudeOpen, claude_open, claude_open_since};
+pub use self::tasks::{ClaudeOpen, claude_open, claude_open_from, claude_open_since};
 
 use super::{Conversations, Keeps, NoAnswer, Said, Tasks, Tool, owned, text_of};
 use crate::ask::{Question, kind};
@@ -116,6 +116,10 @@ impl Conversations for Claude {
 
     fn open_since(&self, home: &Path, pid: u32, started_at_ms: i64) -> Option<ClaudeOpen> {
         claude_open_since(home, pid, started_at_ms)
+    }
+
+    fn open_from(&self, home: &Path, pid: u32) -> Option<(String, i64)> {
+        claude_open_from(home, pid)
     }
 
     fn newest(&self, home: &Path, folder: &Path) -> Option<String> {

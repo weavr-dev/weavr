@@ -126,6 +126,7 @@ impl App {
                         if !self.key_is_meant(key, area) {
                             continue;
                         }
+                        self.reads_on(key);
                         let Some(open) = &mut self.overlay else { break };
                         let outcome = open.key(key, windows);
                         self.on_outcome(outcome, area, &mut effects);

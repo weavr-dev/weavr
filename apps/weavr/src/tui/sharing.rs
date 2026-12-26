@@ -6,8 +6,10 @@ use weavr_types::{ApprovalMode, Capability, Scope};
 
 use super::app::{App, Effect};
 use super::form::{Does, Form, Row, Said};
+use super::live::{self, Drawn, LiveCode, May};
 use super::overlay::{Action, Item, Overlay, Page};
-use crate::access::{APPROVALS, approval_means, approves, consequences};
+use crate::access::{APPROVALS, approval_means, approves, consequences, live_choice, live_warning};
+use crate::browsers::came_of;
 use crate::commands::printable;
 use crate::ipc::{Request, ShareWhat};
 use crate::team::{Overview, TeamShare};
@@ -36,8 +38,12 @@ pub struct ShareForm {
     /// place of one who left.
     who: Option<(String, Option<String>)>,
     length: usize,
-    /// They may ask the agent, not only see the session.
-    asks: bool,
+    pub(super) may: May,
+    /// The same for a live terminal, whose lengths are others.
+    live_length: usize,
+    /// What of the window's text was on the screen: a terminal is shared live only after all
+    /// of it was.
+    pub(super) drawn: Drawn,
     /// What the owner approves then: an index of [`APPROVALS`].
     approval: usize,
     /// What was asked for and is not answered yet, as the notice names it.
@@ -51,7 +57,7 @@ pub enum Choice {
     Place(usize),
     Who(Option<String>),
     Length(usize),
-    Asks,
+    May(May),
     Approval(usize),
 }
 
@@ -62,7 +68,9 @@ impl ShareForm {
             place: 0,
             who: None,
             length: 0,
-            asks: true,
+            may: May::Ask,
+            live_length: 0,
+            drawn: Drawn::default(),
             approval: 1,
             busy: None,
             error: None,
@@ -74,15 +82,47 @@ impl ShareForm {
         match choice {
             Choice::Place(i) => self.place = i,
             Choice::Who(who) => self.who = team.map(|team| (team, who)),
+            Choice::Length(i) if self.may.is_live() => self.live_length = i,
             Choice::Length(i) => self.length = i,
-            Choice::Asks => self.asks = !self.asks,
+            Choice::May(may) => {
+                if !self.may.is_live() {
+                    self.live_length = 0;
+                }
+                self.may = may;
+            }
             Choice::Approval(i) => self.approval = i,
+        }
+        // It does not go along to somebody or something else: what is left is the least.
+        if !self.mays().contains(&self.may) {
+            self.may = May::See;
+        }
+    }
+
+    /// What there is to choose from. Live is one terminal for one person, and only as far as
+    /// this build opens it (`remote-2` R-1, D-2).
+    fn mays(&self) -> Vec<May> {
+        let person = matches!(&self.who, Some((_, Some(_))));
+        let terminal = matches!(self.places[self.place].0, ShareWhat::Session(_));
+        let open = |may: &May| match may {
+            May::See | May::Ask => true,
+            May::Watch => person && terminal && Capability::View.is_open(),
+            May::Type => person && terminal && Capability::Control.is_open(),
+        };
+        let all = [May::See, May::Ask, May::Watch, May::Type];
+        all.into_iter().filter(open).collect()
+    }
+
+    /// The offered lengths, and which one is chosen.
+    fn lengths(&self) -> (&'static [(Option<i64>, &'static str)], usize) {
+        match self.may.is_live() {
+            true => (live::LENGTHS, self.live_length),
+            false => (LENGTHS, self.length),
         }
     }
 
     /// Who may not ask gives nothing to approve.
     fn mode(&self) -> ApprovalMode {
-        match self.asks {
+        match self.may == May::Ask {
             true => APPROVALS[self.approval].1,
             false => ApprovalMode::Manual,
         }
@@ -177,23 +217,31 @@ impl App {
         let Some(who) = Self::chosen_who(form, &team, &people) else {
             return;
         };
-        let (what, place) = form.places[form.place].clone();
-        let mut capabilities = vec![Capability::Discover, Capability::Status];
-        if form.asks {
-            capabilities.push(Capability::Ask);
+        if form.may.is_live() && !form.drawn.whole(&self.share_form().said) {
+            let why = self.texts.get("tui.share.read_on");
+            if let Some(form) = &mut self.share {
+                form.error = Some(why);
+            }
+            return;
         }
+        let (what, place) = form.places[form.place].clone();
+        let capabilities = form.may.capabilities();
+        let (lengths, at) = form.lengths();
         let about = format!("{place} ({})", self.who_label(who.as_deref(), name));
         let request = Request::Grant {
             grantee: who,
             what,
             capabilities,
-            duration_secs: LENGTHS[form.length].0,
+            duration_secs: lengths[at].0,
             mode: form.mode(),
             team: Some(team),
         };
         if let Some(form) = &mut self.share {
             form.busy = Some(about.clone());
             form.error = None;
+            if form.may.is_live() {
+                self.browsers.sharings.asks(&about);
+            }
         }
         effects.push(Effect::Share {
             request: Box::new(request),
@@ -203,16 +251,19 @@ impl App {
 
     /// What came of it: the window closes, or says why not and keeps the choices. A window
     /// that was opened since then waits for its own reply.
-    pub fn shared(&mut self, about: &str, result: Result<(), String>) {
+    pub fn shared(&mut self, about: &str, result: Result<Option<LiveCode>, String>) {
         let asked = |f: &&mut ShareForm| f.busy.as_deref() == Some(about);
         let form = self.share.as_mut().filter(asked);
         let its_own = form.is_some();
+        let grant = result.as_ref().ok().and_then(Option::as_ref);
+        let grant = grant.map(|code| code.grant.as_str());
+        self.browsers.sharings.answered(about, grant);
         if let Some(form) = form {
             form.busy = None;
             form.error = result.as_ref().err().cloned();
         }
         match result {
-            Ok(()) => {
+            Ok(code) => {
                 if its_own {
                     self.share = None;
                     if self.on_share_page() {
@@ -221,6 +272,10 @@ impl App {
                 }
                 let said = self.texts.fmt("tui.share.done", &[("about", about)]);
                 self.notice = Some(super::app::Notice::Text(said));
+                if code.is_some() {
+                    self.live_code = code;
+                    self.show_code();
+                }
             }
             Err(reason) => {
                 if !its_own || !self.on_share_page() {
@@ -274,10 +329,6 @@ impl App {
             let to = |i: usize| (i < count).then(|| Action::Choose(choice(i)));
             Does::Turn(at.checked_sub(1).and_then(to), to(at + 1))
         };
-        let either = |second: bool, choice: Choice| {
-            let to = |there: bool| there.then(|| Action::Choose(choice.clone()));
-            Does::Turn(to(second), to(!second))
-        };
         let chosen = Self::chosen_who(form, id, &people);
         let login = match &chosen {
             Some(who) => self.who_label(who.as_deref(), team),
@@ -295,20 +346,31 @@ impl App {
         if people.len() > FEW {
             with.list = Some(Action::OpenPage(Page::ShareWho));
         }
-        let length = texts.get(LENGTHS[form.length].1);
-        let lengths = turn(form.length, LENGTHS.len(), &Choice::Length);
-        let may = texts.get(match form.asks {
-            true => "tui.share.may_ask",
-            false => "tui.share.may_see",
+        let (offered, at) = form.lengths();
+        let length = texts.get(offered[at].1);
+        let endless = offered[at].0.is_none();
+        let lengths = turn(at, offered.len(), &Choice::Length);
+        let asks = form.may == May::Ask;
+        let may = texts.get(match form.may {
+            May::See => "tui.share.may_see",
+            May::Ask => "tui.share.may_ask",
+            May::Watch => "grants.view",
+            May::Type => "grants.control",
         });
+        let mays = form.mays();
+        let at = mays.iter().position(|m| *m == form.may).unwrap_or(0);
         let mut rows = vec![
             row("tui.share.what", place.clone(), what),
             with,
             row("tui.share.length", length.clone(), lengths),
-            row("tui.share.may", may, either(form.asks, Choice::Asks)),
+            row(
+                "tui.share.may",
+                may,
+                turn(at, mays.len(), &|i| Choice::May(mays[i])),
+            ),
         ];
         let mode = form.mode();
-        if form.asks {
+        if asks {
             let does = turn(form.approval, APPROVALS.len(), &Choice::Approval);
             rows.push(row("tui.share.approve", approves(texts, mode), does));
         }
@@ -339,6 +401,19 @@ impl App {
             plain(first.chain(rest.clone()).collect())
         };
         let part = |key: &str| plain(format!("  {}", texts.fmt(key, &named)));
+        if form.may.is_live() {
+            let types = form.may == May::Type;
+            let mut said = vec![say("tui.share.can"), part("tui.share.can_watch")];
+            said.extend(types.then(|| part("tui.share.can_type")));
+            // Whoever types can do what its owner can do there: the warning says that.
+            if !types {
+                said.extend([say("tui.share.cannot"), part("tui.share.cannot_watching")]);
+            }
+            said.push(say("tui.share.ends"));
+            let warning = live_warning(texts, &login, &form.may.capabilities());
+            said.extend(warning.into_iter().map(|text| Said { text, wide: true }));
+            return window(rows, said);
+        }
         let mut said = vec![
             say("tui.share.can"),
             part(match what {
@@ -346,7 +421,7 @@ impl App {
                 _ => "tui.share.can_see_all",
             }),
         ];
-        if form.asks {
+        if asks {
             said.push(part("tui.share.can_ask"));
             // Nobody looks at a question first: that is said like every wide choice.
             let wide = matches!(mode, ApprovalMode::AutoIntake | ApprovalMode::Auto);
@@ -354,16 +429,15 @@ impl App {
             said.push(Said { text, wide });
         }
         said.extend([say("tui.share.cannot"), part("tui.share.cannot_watch")]);
-        if !form.asks {
+        if !asks {
             said.push(part("tui.share.cannot_ask"));
         }
-        let endless = LENGTHS[form.length].0.is_none();
         if !endless {
             said.push(say("tui.share.ends"));
         }
         let wide = consequences(texts, who.is_none(), what, endless);
         said.extend(wide.into_iter().map(|text| Said { text, wide: true }));
-        if let (true, ShareWhat::Session(id)) = (form.asks, what)
+        if let (true, ShareWhat::Session(id)) = (asks, what)
             && self.agents.none_in(id)
         {
             let text = texts.fmt("tui.share.no_agent", &named);
@@ -420,7 +494,11 @@ impl App {
         }
         for g in mine {
             let (who, place) = self.grant_words(g);
-            lines.push(format!("  {place} → {who}"));
+            let live = live_choice(&self.texts, &g.capabilities);
+            let came_of = self.sharing(&g.id).map(|one| came_of(&self.texts, one));
+            let known = live.into_iter().chain(came_of.into_iter().flatten());
+            let known: String = known.map(|part| format!(" · {part}")).collect();
+            lines.push(format!("  {place} → {who}{known}"));
         }
         if !lines.is_empty() {
             lines.push(String::new());
@@ -599,7 +677,7 @@ mod tests {
             1,
             "it can be tried again"
         );
-        app.shared(about, Ok(()));
+        app.shared(about, Ok(None));
         assert!(app.overlay.is_none());
     }
 
@@ -621,9 +699,9 @@ mod tests {
         app.refresh_share();
         assert_eq!(warns(&app), 1);
         // Not about those who may only see it, nor about a wider choice.
-        act(&mut app, Action::Choose(Choice::Asks));
+        act(&mut app, Action::Choose(Choice::May(May::See)));
         assert_eq!(warns(&app), 0);
-        act(&mut app, Action::Choose(Choice::Asks));
+        act(&mut app, Action::Choose(Choice::May(May::Ask)));
         act(&mut app, Action::Choose(Choice::Place(1)));
         assert_eq!(warns(&app), 0);
         act(&mut app, Action::Choose(Choice::Place(0)));
@@ -743,7 +821,7 @@ mod tests {
         let mut app = app();
         act(&mut app, Action::OpenShare(places()));
         act(&mut app, Action::Choose(Choice::Approval(3)));
-        act(&mut app, Action::Choose(Choice::Asks));
+        act(&mut app, Action::Choose(Choice::May(May::See)));
         let (lines, items) = window(&app);
         assert!(!items.iter().any(|i| i.starts_with("You approve")));
         assert!(!lines.join(" ").contains("without asking you"));
@@ -763,7 +841,7 @@ mod tests {
 
     #[test]
     fn a_late_reply_does_not_reach_the_window_opened_since() {
-        for late in [Ok(()), Err("Refused.".to_owned())] {
+        for late in [Ok(None), Err("Refused.".to_owned())] {
             let mut app = app();
             act(&mut app, Action::OpenShare(places()));
             let first = act(&mut app, Action::ShareNow);

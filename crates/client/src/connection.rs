@@ -48,6 +48,9 @@ pub enum ConnectError {
     /// The session that asked is answering a question, and may not end others.
     #[error("this session is answering a question")]
     Answering,
+    /// A teammate may type in the session that asked, or did, and it may not end others.
+    #[error("a teammate may type in this session")]
+    OthersType,
     #[error("the local service refused the connection")]
     Rejected,
     #[error("local service connection failed: {0}")]
@@ -126,6 +129,7 @@ pub async fn shutdown(paths: &StatePaths) -> Result<(), ConnectError> {
         Ok(Response::Error { code }) if code == "answering_question" => {
             Err(ConnectError::Answering)
         }
+        Ok(Response::Error { code }) if code == "shared_to_type" => Err(ConnectError::OthersType),
         Ok(other) => Err(ConnectError::Io(io::Error::other(format!(
             "unexpected {other:?}"
         )))),

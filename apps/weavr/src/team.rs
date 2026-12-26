@@ -371,6 +371,7 @@ pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: 
             let request = Request::TeamRemove {
                 team: found.id,
                 member: text_field(&found.member, "account_id"),
+                login: Some(text_field(&found.member, "login")),
             };
             api.ask(m, "", request).await?;
             println!("{}", m.fmt("team.removed", &args));

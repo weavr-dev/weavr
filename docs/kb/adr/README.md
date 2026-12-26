@@ -26,4 +26,5 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0016](0016-no-window-for-your-own-browser.md) | Your own browser opens no window on the computer | Accepted |
 | [0017](0017-automatic-updates.md) | Automatic updates | Accepted |
 | [0018](0018-the-owner-chooses-at-each-gate.md) | The owner chooses at each gate, and only the open agent answers | Accepted |
+| [0019](0019-mods-run-in-a-sandbox.md) | Mods run inside the app, in a sandbox, with permissions their owner sees | Accepted |
 | [0020](0020-windows-libraries-unsafe-exception.md) | An `unsafe` exception for where Windows looks for libraries | Accepted |

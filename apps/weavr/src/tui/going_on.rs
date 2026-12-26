@@ -312,6 +312,7 @@ mod tests {
                 state: SessionState::Lost,
                 started_at_ms: 0,
                 exit_code: None,
+                ended_at_ms: None,
                 pid: None,
                 unplaced: false,
                 description: None,

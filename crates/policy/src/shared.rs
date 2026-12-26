@@ -44,6 +44,15 @@ pub fn decide_shared(r: &SharedRequest<'_>) -> Decision {
     let Some(grant) = r.grant else {
         return deny(Reason::NoGrant, Checkpoint::K4);
     };
+    // Such a grant was not made here. It opens nothing, not even the part that is open: its owner
+    // said yes to more than this program can show and end (WR-SEC-04).
+    if grant
+        .capabilities
+        .iter()
+        .any(|c| c.is_live() && !c.is_open())
+    {
+        return deny(Reason::CapabilityUnavailable, Checkpoint::K3);
+    }
     match refusal(grant, needed, r) {
         Some(reason) => deny(reason, Checkpoint::K4),
         None => Decision::Allow {

@@ -2,11 +2,12 @@
 
 What a second implementation of [`remote-2`](../../../../docs/specs/2026-12-24-remote-2.md) checks itself against. The messages, frames and records are those of [`remote-1`](../../../../docs/specs/2026-12-22-remote-1.md) (§3.3 and §3.8); only what is written here is different. Copy both files as they are.
 
-**Nothing here is open.** `remote.share.1` is defined, and no released program lists it among its features (WR-SEC-13).
+**Nothing here is open.** No released program lists `remote.share.1` among its features (WR-SEC-13). Only a build that is made to try it does.
 
 ## What is different
 
 - **The call.** `remote_open` has a new field, `grant_id`. Without it, or with `null`, the call is for the owner's own browser, as before. It is sent only to a computer that lists `remote.share.1`: one from before this field ignores it and takes the call for the owner's own. Nobody gets in that way, because the browser's prologue is another one and the handshake fails, but the teammate would not learn why.
+- **The refusal.** `remote_refuse` has one more reason, `ended_by_owner`: nothing is shared by the grant the call names, because it ended or there never was one. The relay closes the browser's side with the code of the same name, 4007. Only a call with a `grant_id` is answered so, which a relay from before this word never makes. The others mean what they mean there: `no_sign` that no window is open that could show who is watching, `limit_exceeded` that there were too many calls.
 - **The prologue** has the purpose `share` and a fifth line, the grant's id. UTF-8, lines end with `\n`, none after the last one:
 
   ```text
@@ -28,7 +29,7 @@ Unchanged: the key made from the code is `SHA-256("weavr-remote/1 pair-code\n" +
 
 ## `messages.json`
 
-The call, the features of a computer that can do this, a refusal, and `state` as a teammate gets it: the one terminal, no workspace, no folder.
+The call, the features of a computer that can do this, both refusals, and `state` as a teammate gets it: the one terminal, no workspace, no folder.
 
 ## `vectors.json`
 

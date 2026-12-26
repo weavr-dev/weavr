@@ -142,6 +142,11 @@ impl Panes {
         self.busy().iter().cloned().collect()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn takes(&self, session: &str) {
+        self.busy().insert(session.to_owned());
+    }
+
     fn pane(&self, session: &str) -> Option<Pane> {
         let process = self.registry.process(&SessionId::parse(session).ok()?)?;
         let table = crate::platform::processes().ok()?;

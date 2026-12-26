@@ -46,13 +46,14 @@ impl Capability {
 
     /// Open in this release (B4): discover, status and ask. The others are catalogued and
     /// refused with `capability_unavailable` until their step (§3.2 rule 4). `view` and `control`
-    /// wait for a review (`remote-2` D-2): only a build with `share-terminal` opens them, and no
-    /// release is one.
+    /// are closed in every release (`remote-2` D-2): a build with `share-to-watch` opens the first,
+    /// one with `share-to-type` both.
     pub fn is_open(self) -> bool {
         match self {
             Capability::Discover | Capability::Status | Capability::Ask => true,
             Capability::Task => false,
-            Capability::View | Capability::Control => cfg!(feature = "share-terminal"),
+            Capability::View => cfg!(feature = "share-to-watch"),
+            Capability::Control => cfg!(feature = "share-to-type"),
         }
     }
 

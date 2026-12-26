@@ -21,9 +21,9 @@ pub(crate) use sign::{SignWindow, SignWindows};
 pub use weavr_client::{
     AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader, AttachWriter, Attached,
     BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView, LinkState, PROTOCOL,
-    PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteStatus,
-    Request, Response, SessionView, ShareWhat, WorkspaceView, connect, frame, messages,
-    read_control, send_control, shutdown,
+    PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteShared,
+    RemoteStatus, RemoteWatching, Request, Response, SessionView, ShareWhat, WorkspaceView,
+    connect, frame, messages, read_control, send_control, shutdown,
 };
 
 // What a session shows when a surface attaches always fits one frame.
@@ -54,11 +54,25 @@ impl Caller {
         self.0.as_ref()?.in_session()
     }
 
+    /// Waits until the process has ended, or cannot be told to run. The connection does not say
+    /// it: another process may have been handed its end.
+    async fn ended(&self) {
+        while let Some(process) = self.0.clone() {
+            if run_blocking(move || process.runs()).await != Some(true) {
+                return;
+            }
+            tokio::time::sleep(CALLER_LOOK).await;
+        }
+    }
+
     /// This connection, without keeping hold of it.
     pub(crate) fn to_ref(&self) -> CallerRef {
         CallerRef(self.0.as_ref().map(Arc::downgrade).unwrap_or_default())
     }
 }
+
+/// How often the program behind a window that shows the sign is looked at.
+const CALLER_LOOK: Duration = Duration::from_secs(2);
 
 /// Points to the caller of one connection while that is open.
 pub(crate) struct CallerRef(Weak<ClientProcess>);
@@ -83,6 +97,7 @@ pub(crate) fn view(info: &weavr_session::SessionInfo) -> SessionView {
         state: info.state,
         started_at_ms: info.started_at_ms,
         exit_code: info.exit_code,
+        ended_at_ms: info.ended_at_ms,
         pid: None,
         unplaced: false,
         description: info.description.clone().map(String::from),
@@ -337,12 +352,16 @@ async fn handle_connection<S>(
             Ok(Request::ShowsSign) => {
                 let (asked, from) = (Arc::clone(&handler), caller.clone());
                 match run_blocking(move || asked.sign_window(&from)).await {
-                    Some(Ok(window)) => {
+                    Some(Ok(mut window)) => {
                         let windows = window.among();
                         let counted = Response::Counted { windows };
                         if send_control(&mut stream, &counted).await.is_ok() {
                             // Nothing is answered from here on, so the end is seen at once.
-                            let _ = frame::read_frame(&mut stream).await;
+                            tokio::select! {
+                                _ = frame::read_frame(&mut stream) => {}
+                                () = caller.ended() => {}
+                                () = window.follow() => {}
+                            }
                         }
                         return;
                     }

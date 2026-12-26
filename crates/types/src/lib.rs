@@ -17,16 +17,25 @@
 //! # Ok::<(), weavr_types::IdError>(())
 //! ```
 
-// `--all-features` switches it on too, so a program that is built to be released cannot have it.
-#[cfg(all(feature = "share-terminal", not(debug_assertions)))]
-compile_error!("share-terminal is for trying it out: no release may hold it (remote-2, D-2)");
+// `--all-features` switches them on too, so a program that is built to be released cannot have
+// them. `share-to-type` holds `share-to-watch`, and is named where it is there.
+#[cfg(all(feature = "share-to-type", not(debug_assertions)))]
+compile_error!("share-to-type is for trying it out: no release may hold it (remote-2, D-2)");
+#[cfg(all(
+    feature = "share-to-watch",
+    not(feature = "share-to-type"),
+    not(debug_assertions)
+))]
+compile_error!("share-to-watch is for trying it out: no release may hold it (remote-2, D-2)");
 
 mod agent;
 mod alias;
+mod base64;
 mod capability;
 mod description;
 mod env;
 mod feature;
+mod finished;
 mod id;
 mod layout;
 mod provider;
@@ -36,12 +45,14 @@ mod time;
 
 pub use agent::{AgentState, AnswerSource, Child, Kind, Said, Stage, Work};
 pub use alias::{Alias, AliasError, default_name, is_shown, shown_text};
+pub use base64::base64;
 pub use capability::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };
 pub use description::{DESCRIPTION_MAX_CHARS, Description, DescriptionError};
 pub use env::{ANSWERING_ENV, SERVICE_MARKER_ENV, SESSION_MARKER_ENV, claude_dir};
 pub use feature::{Feature, Support};
+pub use finished::{Finished, HELPER_STAYS, Leaving};
 pub use id::{IdError, SessionId};
 pub use layout::{
     Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab,
