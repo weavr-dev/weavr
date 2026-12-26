@@ -42,21 +42,21 @@ If that is not it, let Weavr say why, in a terminal outside Weavr:
 weavr update
 ```
 
-The next three are answers to this. In all three nothing was installed and your terminals go on. If updates come by themselves, Weavr looks again within the hour. The desktop app may show only the word that stands with each of them.
+The next three are answers to this. In all three nothing was installed and your terminals go on. If updates come by themselves, Weavr looks again within the hour. An app older than 1.0.14 shows only the word that stands with each of them.
 
 ### "GitHub gave no answer about the new version"
 
-In the app: `update_github_unreachable`. Weavr installs a new version only if weavr.dev and GitHub name the same file, and GitHub could not be asked.
+In an older app: `update_github_unreachable`. Weavr installs a new version only if weavr.dev and GitHub name the same file, and GitHub could not be asked.
 
 Most often waiting is enough. If your network blocks GitHub for good, [install by hand](install.md).
 
 ### "weavr.dev offers a new version that GitHub does not have yet"
 
-In the app: `update_not_at_github`. The two are not equally far. You do not have to do anything. Wait for the next look.
+In an older app: `update_not_at_github`. The two are not equally far. You do not have to do anything. Wait for the next look.
 
 ### "weavr.dev and GitHub name different files for a new version"
 
-In the app: `update_sources_differ`. The terminal interface shows **! Update not installed** in its lowest line, and a `weavr` command that you type says it before its own answer.
+In an older app: `update_sources_differ`. The app shows **Update not installed** in a line across its window, the terminal interface shows **! Update not installed** in its lowest line, and a `weavr` command that you type says it before its own answer.
 
 Take this one seriously. It can be a mistake of ours. It can also mean that somebody changed the file at one of the two places.
 

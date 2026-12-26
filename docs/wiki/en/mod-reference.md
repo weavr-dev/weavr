@@ -126,7 +126,7 @@ Each of these returns a promise. It fails with a reason if the mod may not do it
 
 `weavr.fetch` knows `GET`, `POST`, `PUT`, `PATCH` and `DELETE`.
 
-A line from `weavr.send` is typed when the agent is free and nobody types there. If that does not happen within ten minutes, it is given up. People can allow a mod to send **Lines for agents without asking**.
+A line from `weavr.send` is typed when the agent is free and nobody types there. If that does not happen within ten minutes, it is given up. People can allow a mod to send **Lines for agents without asking**. Even then a line is shown first where a teammate can see the terminal, and at most 20 an hour go unseen, from all mods together: the next one fails with a reason. At most 8 lines wait at the same time.
 
 ## Parts of a panel
 
