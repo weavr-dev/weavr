@@ -84,7 +84,7 @@ pub(crate) fn used(tool: &str, input: &Value) -> Vec<String> {
 /// the name of the file, or of the program of a command. The list is always in view, so it gets
 /// neither the path nor the command.
 pub(crate) fn doing(tool: &str, input: &Value) -> Option<String> {
-    let plain = |text: &str| plain_name(&shown_text(&without_sequences(text)));
+    let plain = |text: &str| plain_name(&plain_text(text));
     // What a tool of another server is given has a meaning of its own there.
     let other = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__"));
     if let Some((server, tool)) = other {
@@ -169,6 +169,12 @@ fn plain(text: &str) -> Vec<String> {
         shown_text(line).replace('\t', "    ").trim_end().to_owned()
     };
     text.lines().map(row).collect()
+}
+
+/// `text` of a program as anybody may be shown it: without sequences for the terminal and without
+/// what cannot be seen.
+pub fn plain_text(text: &str) -> String {
+    shown_text(&without_sequences(text))
 }
 
 /// Without colours, titles and movements of the cursor.

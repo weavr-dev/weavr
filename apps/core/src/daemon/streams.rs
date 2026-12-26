@@ -20,7 +20,7 @@ use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::Local;
-use crate::remote_access::state;
+use crate::remote_access::state::{self, Inside};
 use crate::remote_access::store::Browser;
 use crate::remote_access::stream::{self, Frames};
 
@@ -222,18 +222,19 @@ impl Local for DaemonHandler {
             })
             .collect();
         let seen = self.agents_seen().unwrap_or_default();
-        let mut agents: HashMap<String, AgentState> = self
+        let mut agents: HashMap<String, Inside> = self
             .staged(seen)
             .into_iter()
             .map(|a| {
-                let stage = a.stage.map(stage);
-                (
-                    a.session_id,
-                    AgentState {
-                        name: a.name,
-                        stage,
-                    },
-                )
+                let agent = AgentState {
+                    name: a.name,
+                    stage: a.stage.map(stage),
+                };
+                let inside = Inside {
+                    agent: Some(agent),
+                    background: a.background,
+                };
+                (a.session_id, inside)
             })
             .collect();
         let sessions = self
@@ -242,8 +243,8 @@ impl Local for DaemonHandler {
             .into_iter()
             .filter(|s| s.state == SessionState::Running)
             .map(|s| {
-                let agent = agents.remove(s.id.as_str());
-                (s, agent)
+                let inside = agents.remove(s.id.as_str()).unwrap_or_default();
+                (s, inside)
             })
             .collect();
         let state = state::body(workspaces, sessions);
@@ -397,6 +398,38 @@ mod tests {
         assert!(service.state().sessions.is_empty(), "only running ones");
         assert_eq!(local.process(&id).err(), Some(RemoteError::NotFound));
         assert_eq!(local.terminate(&id), Err(RemoteError::NotFound));
+    }
+
+    /// `remote-3` AC-1: what this computer's own windows show below an agent is told here too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_1_a_browser_is_told_what_an_agent_runs_in_the_background() {
+        let service = service();
+        let agents = service.handler.paths.agents_dir();
+        std::fs::create_dir_all(&agents).unwrap();
+        // The tool is the shell: what it prints is its screen.
+        let tool = serde_json::json!({
+            "id": "example-agent", "name": "Example Agent", "programs": ["cmd"],
+            "background": {
+                "edge": "ready",
+                "rows": [{"kind": "subagent", "starts": "* ", "name": "* {skip}  {name}  "}],
+            },
+        });
+        std::fs::write(agents.join("example-agent.json"), tool.to_string()).unwrap();
+        let id = service.shell("api");
+        let told = || service.state().sessions.remove(0);
+        assert_eq!(told().background, None, "its screen does not tell yet");
+        let shell = Local::process(&*service.handler, &id).unwrap();
+        let line = b"cls & echo ready & echo your turn & echo * one  Check the cart   3s\r";
+        shell.write_input(line).unwrap();
+        let start = Instant::now();
+        while told().background.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let session = serde_json::to_value(told()).unwrap();
+        assert_eq!(session["agent"]["name"], "Example Agent");
+        let work = serde_json::json!([{"kind": "subagent", "name": "Check the cart"}]);
+        assert_eq!(session["background"], work);
     }
 
     /// A browser names a workspace of the list, never a folder of its own choice.
