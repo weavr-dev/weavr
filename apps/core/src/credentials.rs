@@ -1,5 +1,5 @@
-//! Writing down and forgetting this computer's account (`identity-1`). The device credential
-//! lives in the operating system's secure store, never in a plain file (`identity-1` §3.1), and
+//! Writing down and forgetting this computer's accounts (`identity-1`, `identity-3`). A device
+//! credential lives in the operating system's secure store, never in a plain file (`identity-1` §3.1), and
 //! never leaves the service. Without `account.json` the computer is in local use and nothing
 //! here touches the network (WR-PRD-01).
 
@@ -7,6 +7,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::account::{Account, account_file, load};
+use crate::kept::{self, Kept};
 use crate::paths::StatePaths;
 use crate::remote_access::{self, noise::DeviceKey};
 
@@ -20,21 +21,96 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Does `work` while nobody else reads or changes which account is active and what is whose. Not
+/// for the secure store, which can take long.
+fn among_the_files<T>(work: impl FnOnce() -> T) -> T {
+    let _one = crate::grants::one_at_a_time();
+    work()
+}
+
 pub(crate) fn save(paths: &StatePaths, account: &Account) -> io::Result<()> {
     paths.ensure_root()?;
     let text = serde_json::to_vec_pretty(account).map_err(io::Error::other)?;
-    crate::ipc::transport::write_private_file(&account_file(paths), &text)
+    crate::files::write(&account_file(paths), &text)
 }
 
-/// Stores a new login with its credential. What was still kept for an earlier one goes.
-pub fn log_in(paths: &StatePaths, account: &Account, credential: &str) -> io::Result<()> {
+/// The active account and the kept ones, as they are in one moment.
+pub(crate) fn accounts(paths: &StatePaths) -> (Option<Account>, Vec<Kept>) {
+    among_the_files(|| (load(paths), kept::list(paths)))
+}
+
+/// Writes down a new login as a kept account, with its credential. An earlier login of the same
+/// account goes, with what was bound to it.
+pub(crate) fn keep(paths: &StatePaths, account: &Account, credential: &str) -> io::Result<()> {
     let _alone = alone();
-    if let Some(earlier) = load(paths) {
-        delete_credential(&earlier);
-        forget_in(paths, test_store());
+    let earlier = among_the_files(|| kept::find(paths, &kept::id(account)));
+    if let Some(earlier) = earlier {
+        erase(&earlier.account);
     }
-    Slot::credential(account, test_store()).write(credential)?;
-    save(paths, account)
+    // First the record: should the service stop now, a credential that nobody knows of would stay.
+    among_the_files(|| kept::add(paths, account))?;
+    let stored = Slot::credential(account, test_store()).write(credential);
+    if stored.is_err() {
+        drop_files(paths, account);
+    }
+    stored
+}
+
+/// Notes whether a kept account needs a login.
+pub(crate) fn mark(paths: &StatePaths, account: &Account, needs_login: bool) {
+    let _alone = alone();
+    let note = |kept: &mut Kept| kept.needs_login = needs_login;
+    if let Err(e) = among_the_files(|| kept::change(paths, account, note)) {
+        tracing::warn!(kind = ?e.kind(), "whether an account needs a login was not noted");
+    }
+}
+
+/// Makes the kept account with this id the active one ([`kept::switch`]).
+pub(crate) fn switch(paths: &StatePaths, wanted: &str, needs_login: bool) -> io::Result<Account> {
+    let _alone = alone();
+    among_the_files(|| kept::switch(paths, wanted, needs_login))
+}
+
+/// Puts the files of the accounts where they belong ([`kept::settle`]).
+pub(crate) fn settle(paths: &StatePaths) {
+    let _alone = alone();
+    if let Err(e) = among_the_files(|| kept::settle(paths)) {
+        tracing::warn!(kind = ?e.kind(), "not everything of the active account is in place yet");
+    }
+}
+
+/// Drops what was kept for an earlier login of the active account, which nobody can use any more.
+/// Gives that login and its credential, for the relay to be told.
+pub(crate) fn drop_earlier(paths: &StatePaths) -> Option<(Account, String)> {
+    let _alone = alone();
+    let earlier = among_the_files(|| kept::earlier_login(paths))?;
+    let credential = credential(&earlier);
+    // Before the record, which alone says that they are there.
+    erase(&earlier);
+    drop_files(paths, &earlier);
+    Some((earlier, credential?))
+}
+
+/// Takes a kept account off this computer, with all that it has here.
+pub(crate) fn remove(paths: &StatePaths, account: &Account) {
+    let _alone = alone();
+    // As above.
+    erase(account);
+    drop_files(paths, account);
+}
+
+fn drop_files(paths: &StatePaths, account: &Account) {
+    if let Err(e) = among_the_files(|| kept::remove(paths, account)) {
+        tracing::warn!(kind = ?e.kind(), "something of an account that left was not deleted");
+    }
+}
+
+/// Deletes the credential and the key for browsers of `account`.
+fn erase(account: &Account) {
+    if let Err(e) = Slot::credential(account, test_store()).delete() {
+        tracing::warn!(kind = ?e.kind(), "the credential was not deleted");
+    }
+    delete_remote_key(account);
 }
 
 /// Whether `now` is the login that `account` is of.
@@ -42,22 +118,28 @@ pub(crate) fn same(now: &Account, account: &Account) -> bool {
     now.server == account.server && now.device_id == account.device_id
 }
 
-/// Changes what is kept of `account`, unless this computer has another one by now.
+/// Changes what is written down about `account`, active or kept, unless it left this computer.
 pub fn change(
     paths: &StatePaths,
     account: &Account,
     change: impl FnOnce(&mut Account),
 ) -> io::Result<()> {
     let _alone = alone();
-    let Some(mut now) = load(paths).filter(|now| same(now, account)) else {
-        return Err(io::Error::other("this computer left the account"));
-    };
-    change(&mut now);
-    save(paths, &now)
+    let changed = among_the_files(|| match load(paths).filter(|now| same(now, account)) {
+        Some(mut now) => {
+            change(&mut now);
+            save(paths, &now).map(|()| true)
+        }
+        None => kept::change(paths, account, |kept| change(&mut kept.account)),
+    });
+    match changed? {
+        true => Ok(()),
+        false => Err(io::Error::other("this computer left the account")),
+    }
 }
 
-/// Leaves the account: its credential and all that was kept for it go. If this computer has
-/// another one by now, that one stays.
+/// Leaves the active account: its credential and all that was kept for it go. If this computer
+/// has another one by now, that one stays.
 pub fn log_out(paths: &StatePaths, account: &Account) {
     log_out_in(paths, account, test_store());
 }
@@ -80,7 +162,13 @@ pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
         // In one step for whoever changes the grants: they find both here, or neither.
         let _one = crate::grants::one_at_a_time();
         crate::grants::forget_all(paths);
-        let _ = std::fs::remove_file(account_file(paths));
+        // What a switch could not move into place yet is not to be offered as an account.
+        if let Some(account) = &account
+            && let Err(e) = kept::remove(paths, account)
+        {
+            tracing::warn!(kind = ?e.kind(), "something of the account was not deleted");
+        }
+        let _ = crate::files::remove(&account_file(paths));
     }
     // `remote-1` §3.5. A leftover would be of no use: another login has another device id and
     // makes another key. So a failure is noted and does not stop the rest.
@@ -94,7 +182,8 @@ pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
     }
 }
 
-/// Tests point this at a file of their own instead of the user's real secure store.
+/// Tests point this at a file of their own instead of the user's real secure store, or at a
+/// folder, which has an entry for each login as that store has.
 fn test_store() -> Option<PathBuf> {
     std::env::var_os("WEAVR_CREDENTIAL_FILE").map(PathBuf::from)
 }
@@ -109,20 +198,26 @@ enum Slot {
 impl Slot {
     /// The credential this device logs in to the relay with.
     fn credential(account: &Account, test: Option<PathBuf>) -> Slot {
-        test.map_or_else(
-            || Slot::Secure(format!("{}|{}", account.server, account.device_id)),
-            Slot::File,
-        )
+        let user = format!("{}|{}", account.server, account.device_id);
+        Slot::named(user, test, "")
     }
 
     /// This computer's lasting key for its owner's browsers (`remote-1` §3.4).
     fn remote_key(account: &Account, test: Option<PathBuf>) -> Slot {
+        let user = format!("{}|{}|remote", account.server, account.device_id);
+        Slot::named(user, test, ".remote")
+    }
+
+    fn named(user: String, test: Option<PathBuf>, ending: &str) -> Slot {
         match test {
-            Some(mut path) => {
-                path.as_mut_os_string().push(".remote");
-                Slot::File(path)
+            None => Slot::Secure(user),
+            Some(folder) if folder.is_dir() => {
+                Slot::File(folder.join(user.replace(|c: char| !c.is_ascii_alphanumeric(), "_")))
             }
-            None => Slot::Secure(format!("{}|{}|remote", account.server, account.device_id)),
+            Some(mut file) => {
+                file.as_mut_os_string().push(ending);
+                Slot::File(file)
+            }
         }
     }
 
@@ -131,6 +226,7 @@ impl Slot {
     }
 
     fn write(&self, value: &str) -> io::Result<()> {
+        crate::files::may()?;
         match self {
             Slot::File(path) => std::fs::write(path, value),
             Slot::Secure(user) => Slot::entry(user)?
@@ -168,14 +264,12 @@ impl Slot {
 }
 
 pub fn credential(account: &Account) -> Option<String> {
-    Slot::credential(account, test_store())
-        .read()
-        .ok()
-        .flatten()
+    stored_credential(account).ok().flatten()
 }
 
-fn delete_credential(account: &Account) {
-    let _ = Slot::credential(account, test_store()).delete();
+/// `None` if none is stored; an error if the secure store cannot say.
+pub fn stored_credential(account: &Account) -> io::Result<Option<String>> {
+    Slot::credential(account, test_store()).read()
 }
 
 /// Deletes this computer's key for its owner's browsers; no browser can use it any more.

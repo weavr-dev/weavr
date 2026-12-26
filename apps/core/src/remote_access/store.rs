@@ -4,12 +4,12 @@
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::account::Account;
 use crate::paths::StatePaths;
+pub use weavr_client::Owner;
 
 /// A pairing not used for this long ends (`remote-1` D-6), in milliseconds.
 const PAIRING_LIFE: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -54,24 +54,6 @@ impl fmt::Debug for Browser {
     }
 }
 
-/// One computer of one account. A new login makes another one, also of the same account.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Owner {
-    server: String,
-    account_id: String,
-    device_id: String,
-}
-
-impl Owner {
-    pub fn of(account: &Account) -> Owner {
-        Owner {
-            server: account.server.clone(),
-            account_id: account.account_id.clone(),
-            device_id: account.device_id.clone(),
-        }
-    }
-}
-
 /// The local service's copy of `remote.json`; the service alone writes the file. What takes
 /// access away counts at once, even if the file cannot be written; what gives access counts
 /// only once it is written.
@@ -95,10 +77,27 @@ fn file(paths: &StatePaths) -> PathBuf {
 
 /// Forgets every pairing and turns remote access off: this computer left its account.
 pub fn forget_all(paths: &StatePaths) -> io::Result<()> {
-    match std::fs::remove_file(file(paths)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    crate::files::remove(&file(paths))
+}
+
+/// Whose settings `file` holds; `None` if it does not say so.
+pub(crate) fn owner_in(file: &Path) -> io::Result<Option<Owner>> {
+    let kept = serde_json::from_slice::<Kept>(&std::fs::read(file)?).ok();
+    Ok(kept.and_then(|kept| kept.owner))
+}
+
+/// Turns remote access off in a file that is not in use.
+pub(crate) fn turn_off_in(file: &Path) -> io::Result<()> {
+    let kept = serde_json::from_slice::<Kept>(&std::fs::read(file)?).ok();
+    match kept.filter(|kept| kept.on) {
+        Some(kept) => write(file, &Kept { on: false, ..kept }),
+        None => Ok(()),
     }
+}
+
+fn write(file: &Path, kept: &Kept) -> io::Result<()> {
+    let text = serde_json::to_vec_pretty(kept).map_err(io::Error::other)?;
+    crate::files::write(file, &text)
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
@@ -208,9 +207,12 @@ impl Store {
     }
 
     fn save(&self) -> io::Result<()> {
+        // What is written now would take the place of the browsers that were paired before.
+        if crate::kept::pairings_wait(&self.paths) {
+            return Err(io::Error::other("the paired browsers are not in place yet"));
+        }
         self.paths.ensure_root()?;
-        let text = serde_json::to_vec_pretty(&self.kept).map_err(io::Error::other)?;
-        crate::ipc::transport::write_private_file(&file(&self.paths), &text)
+        write(&file(&self.paths), &self.kept)
     }
 }
 

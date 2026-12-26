@@ -26,6 +26,10 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::LoginStart { .. }
         | Request::LoginWait { .. }
         | Request::Logout
+        | Request::Accounts
+        | Request::AccountUse { .. }
+        | Request::AccountAdd { .. }
+        | Request::AccountRemove { .. }
         | Request::ReloadAccount
         | Request::DeviceRename { .. }
         | Request::DeviceRemove { .. }

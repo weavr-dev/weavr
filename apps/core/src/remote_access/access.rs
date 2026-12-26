@@ -660,6 +660,34 @@ impl RemoteAccess {
         inner.leave(now)
     }
 
+    /// Whether a browser is connected or a terminal is shared live.
+    pub fn is_live(&self) -> bool {
+        let connected = !self.connected().is_empty();
+        let mut inner = self.inner();
+        inner.shares.retain(|_, share| share.stands());
+        connected || !inner.shares.is_empty()
+    }
+
+    /// Carries out `change`, which moves the files of accounts, while nothing here writes them,
+    /// and goes on with what is in place then. An account that is not active any more takes its
+    /// browsers and their key along, for when it is back (`identity-3`).
+    pub fn change_place<T>(&self, change: impl FnOnce() -> T) -> T {
+        let mut inner = self.inner();
+        let changed = change();
+        let account = account::load(&self.paths);
+        let owner = account.as_ref().map(Owner::of);
+        if inner.account.as_ref().map(Owner::of) != owner {
+            inner.cut(Which::All, ByeReason::EndedByOwner);
+            inner.shares.clear();
+            inner.seen.clear();
+            inner.slot.withdraw();
+            inner.visits.clear();
+        }
+        inner.store = Store::load(&self.paths, owner, now_ms());
+        inner.account = account;
+        changed
+    }
+
     /// The relay no longer knows this computer: the same end as logging out. Gives the account
     /// that left.
     pub fn removed(&self) -> Option<Account> {

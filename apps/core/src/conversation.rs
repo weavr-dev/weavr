@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -130,6 +131,11 @@ impl Incoming {
 
 /// How long a question lives (R-12), as the relay keeps it.
 const REQUEST_TTL_MS: i64 = 24 * 3600 * 1000;
+/// `detail` of a question whose agent was at it when another account became the active one.
+const ACCOUNT_CHANGED: &str = "account_changed";
+/// So long a question that is accepted anew waits for the end of its last run, which looks more
+/// often than that whether it is to go on.
+const LAST_RUN: Duration = Duration::from_secs(1);
 /// `detail` of a draft that was read from the agent's screen.
 const FROM_SCREEN: &str = "from_screen";
 /// How long an ended question is still told to the interface, so that it can say how it went.
@@ -152,8 +158,32 @@ struct Store {
     others: Vec<Store>,
 }
 
+/// Whether its grant going ends it. An answer already on its way is the relay's to stop.
+fn is_open(i: &Incoming) -> bool {
+    matches!(
+        i.status.as_str(),
+        "delivered" | "running" | "draft" | "ready"
+    )
+}
+
+/// The grant it came by is gone.
+fn end(i: &mut Incoming) {
+    i.status = "revoked".into();
+    i.detail = Some("grant_gone".into());
+    i.updated_ms = now_ms();
+}
+
+/// Its owner decides anew about a question that an agent was at; who asked goes on waiting.
+fn wait_again(i: &mut Incoming, why: &str) {
+    i.status = "delivered".into();
+    i.live = false;
+    i.detail = Some(why.into());
+    i.updated_ms = now_ms();
+}
+
 impl Store {
-    /// Puts what `account` has in the place of what the one before it had.
+    /// Puts what `account` has in the place of what the one before it had. What an agent was at
+    /// for that one waits again: no second model call starts by itself.
     fn turn_to(&mut self, account: &str) {
         if self.account.is_empty() {
             self.account = account.to_owned();
@@ -161,6 +191,8 @@ impl Store {
         if self.account == account {
             return;
         }
+        let at_work = self.inbox.iter_mut().filter(|i| i.status == "running");
+        at_work.for_each(|i| wait_again(i, ACCOUNT_CHANGED));
         let mut others = std::mem::take(&mut self.others);
         let known = others.iter().position(|o| o.account == account);
         let its = known.map(|at| others.swap_remove(at));
@@ -289,7 +321,7 @@ impl Conversations {
         let out = change(&mut store);
         store.drop_old();
         if let Ok(bytes) = serde_json::to_vec_pretty(&*store) {
-            let _ = crate::ipc::transport::write_private_file(&Self::file_of(&self.paths), &bytes);
+            let _ = crate::files::write(&Self::file_of(&self.paths), &bytes);
         }
         out
     }
@@ -300,6 +332,21 @@ impl Conversations {
         if let Some(account) = account.filter(|a| self.read(|s| s.account != *a)) {
             self.update(|s| s.turn_to(&account));
         }
+    }
+
+    /// An account that was not active left this computer: its open questions are over, and
+    /// nobody is told, for the relay ends what this computer was asked.
+    pub fn account_removed(&self, account: &str) {
+        self.update(|s| {
+            let its = s.others.iter_mut().filter(|o| o.account == account);
+            let open = its.flat_map(|o| &mut o.inbox).filter(|i| is_open(i));
+            open.for_each(end);
+        });
+    }
+
+    /// The account whose questions these are.
+    fn account(&self) -> String {
+        self.read(|s| s.account.clone())
     }
 
     /// Sends an envelope about a question over the link of the account whose question it is:
@@ -506,18 +553,13 @@ impl Conversations {
     }
 
     /// Ends the open questions whose grant is gone, however it ended: nobody can accept them
-    /// any more, and their askers are told. An answer already on its way is the relay's to stop.
+    /// any more, and their askers are told.
     pub fn end_ungranted(&self) {
-        let open = |i: &Incoming| {
-            matches!(
-                i.status.as_str(),
-                "delivered" | "running" | "draft" | "ready"
-            )
-        };
-        if !self.read(|s| s.inbox.iter().any(open)) {
+        let (account, any) = self.read(|s| (s.account.clone(), s.inbox.iter().any(is_open)));
+        if !any {
             return;
         }
-        let Some(copy) = crate::grants::whole_copy(&self.paths) else {
+        let Some(copy) = crate::grants::whole_copy_of(&self.paths, &account) else {
             return;
         };
         let now = crate::grants::now();
@@ -525,17 +567,17 @@ impl Conversations {
             let mut grants = copy.iter();
             grants.any(|g| lets_ask(g, &i.grant_id, &now) && covers(g, &i.session_id))
         };
-        let gone = |i: &Incoming| open(i) && !held(i);
+        let gone = |i: &Incoming| is_open(i) && !held(i);
         if !self.read(|s| s.inbox.iter().any(gone)) {
             return;
         }
         let ended: Vec<String> = self.update(|s| {
-            let ending = s.inbox.iter_mut().filter(|i| gone(i));
+            // Another account may have come in between, whose grants these are not.
+            let its = s.account == account;
+            let ending = s.inbox.iter_mut().filter(|i| its && gone(i));
             ending
                 .map(|i| {
-                    i.status = "revoked".into();
-                    i.detail = Some("grant_gone".into());
-                    i.updated_ms = now_ms();
+                    end(i);
                     i.request_id.clone()
                 })
                 .collect()
@@ -554,6 +596,7 @@ impl Conversations {
     /// A question whose request expired or whose grant is gone never reaches the agent, even
     /// if the grant was taken back elsewhere (WR-SEC-05).
     pub fn accept(self: &Arc<Self>, id: &str) -> Response {
+        let account = self.account();
         let Some(item) = self.incoming(id) else {
             return Response::NotFound;
         };
@@ -563,7 +606,10 @@ impl Conversations {
             "revoked" => return refusal("revoked"),
             _ => return refusal("not_waiting"),
         }
-        if let Err(code) = self.still_allowed(&item) {
+        if !self.last_run_ended(id) {
+            return refusal("not_waiting");
+        }
+        if let Err(code) = self.still_allowed(&account, &item) {
             return refusal(code);
         }
         match self.panes.way(&item.session_id) {
@@ -591,27 +637,44 @@ impl Conversations {
         let this = Arc::clone(self);
         let owned = id.to_owned();
         self.runtime.spawn_blocking(move || {
-            this.ask_live(&owned, &item);
+            this.ask_live(&account, &owned, &item);
             this.stages().remove(&owned);
         });
         shown
     }
 
+    /// Whether nothing is at this question any more. A run that was stopped, as by a switch of
+    /// the account, notices that a moment later, and must not take the next one's place.
+    fn last_run_ended(&self, id: &str) -> bool {
+        let until = Instant::now() + LAST_RUN;
+        while self.stages().contains_key(id) {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(LAST_RUN / 20);
+        }
+        true
+    }
+
     /// Whether the question may reach the agent now: not expired, and its grant stands here
     /// and at the relay. One that may not is ended; `unverified` leaves it waiting (WR-SEC-04).
-    fn still_allowed(&self, item: &Incoming) -> Result<(), &'static str> {
+    /// `account`: whose question it is.
+    fn still_allowed(&self, account: &str, item: &Incoming) -> Result<(), &'static str> {
         let id = &item.request_id;
         if item.expires_ms != 0 && now_ms() >= item.expires_ms {
             self.set_incoming(id, "expired", None);
             self.decline_to_relay(id, "expired");
             return Err("expired");
         }
-        let held = grant_still_held(&self.paths, &item.grant_id, &item.session_id);
-        let relay = || relay_holds(&self.paths, &item.grant_id);
-        match held.then(|| self.runtime.block_on(relay())) {
-            Some(Some(true)) => Ok(()),
-            Some(None) => Err("unverified"),
-            None | Some(Some(false)) => {
+        let relay = || relay_holds(&self.paths, account, &item.grant_id);
+        let held = match self.still_held(account, item) {
+            Some(true) => self.runtime.block_on(relay()),
+            held => held,
+        };
+        match held {
+            Some(true) => Ok(()),
+            None => Err("unverified"),
+            Some(false) => {
                 self.set_incoming(id, "revoked", Some("grant_gone"));
                 self.decline_to_relay(id, "revoked");
                 Err("revoked")
@@ -622,7 +685,7 @@ impl Conversations {
     /// Puts the question to the agent open in its session and sends what it answers, or shows it
     /// to its owner first, as the grant says (`policy-3`). Nothing is sent when they stop it, or
     /// the grant ends, meanwhile.
-    fn ask_live(&self, id: &str, item: &Incoming) {
+    fn ask_live(&self, account: &str, id: &str, item: &Incoming) {
         // For a person: "2026-12-23 09:15 UTC".
         let at = weavr_types::iso8601_utc(item.created_ms).replace('T', " ");
         let at = format!("{} UTC", at.get(..16).unwrap_or(&at));
@@ -635,9 +698,9 @@ impl Conversations {
         let open = || {
             let running = self.incoming(id).is_some_and(|i| i.status == "running");
             let in_time = item.expires_ms == 0 || now_ms() < item.expires_ms;
-            running && in_time && grant_still_held(&self.paths, &item.grant_id, &item.session_id)
+            running && in_time && self.still_held(account, item) == Some(true)
         };
-        let check = || match self.still_allowed(item) {
+        let check = || match self.still_allowed(account, item) {
             Ok(()) => Check::Go,
             Err("unverified") => Check::Wait,
             Err(_) => Check::Stop,
@@ -699,24 +762,37 @@ impl Conversations {
                     code,
                     "the open agent did not get the question"
                 );
-                self.update(|s| {
-                    let mut inbox = s.inbox.iter_mut();
-                    let item = inbox.find(|i| i.request_id == id && i.status == "running");
-                    if let Some(i) = item {
-                        i.status = "delivered".into();
-                        i.live = false;
-                        i.detail = Some(code.into());
-                        i.updated_ms = now_ms();
-                    }
-                });
+                self.put_back(id, code);
             }
-            // Ended by its asker or `check` already; or its time or its grant ended just now.
+            // Ended by its asker or `check` already; or its time or its grant ended just now, or
+            // nobody can tell whether that stands.
             Outcome::Stopped => {
-                if self.incoming(id).is_some_and(|i| i.status == "running") {
-                    let _ = self.still_allowed(item);
+                if self.incoming(id).is_some_and(|i| i.status == "running")
+                    && self.still_allowed(account, item) == Err("unverified")
+                {
+                    self.put_back(id, "interrupted");
                 }
             }
         }
+    }
+
+    /// Lets a question wait again that its agent did not answer.
+    fn put_back(&self, id: &str, why: &str) {
+        self.update(|s| {
+            let mut inbox = s.inbox.iter_mut();
+            if let Some(i) = inbox.find(|i| i.request_id == id && i.status == "running") {
+                wait_again(i, why);
+            }
+        });
+    }
+
+    /// Whether the grant that a question of `account` came in by still stands; `None` when
+    /// nobody can tell now, because another account is active.
+    fn still_held(&self, account: &str, item: &Incoming) -> Option<bool> {
+        let copy = crate::grants::local_copy_of(&self.paths, account)?;
+        let now = crate::grants::now();
+        let mut copy = copy.iter();
+        Some(copy.any(|g| lets_ask(g, &item.grant_id, &now) && covers(g, &item.session_id)))
     }
 
     fn stages(&self) -> std::sync::MutexGuard<'_, HashMap<String, Step>> {
@@ -779,6 +855,7 @@ impl Conversations {
     /// waiting question themselves. The relay
     /// checks the grant once more right before it leaves (K9).
     pub fn release(&self, id: &str, text: Option<String>) -> Response {
+        let account = self.account();
         let Some(item) = self.incoming(id) else {
             return Response::NotFound;
         };
@@ -790,7 +867,7 @@ impl Conversations {
                 if queued && self.waits_for(&item).is_none() {
                     return refusal("no_draft");
                 }
-                if let Err(code) = self.still_allowed(&item) {
+                if let Err(code) = self.still_allowed(&account, &item) {
                     return refusal(code);
                 }
                 if queued && !self.take_back(id) {
@@ -817,10 +894,14 @@ impl Conversations {
             return Response::NotFound;
         };
         // The device's own copy first (K9 at the device): a grant gone here never sends.
-        if !grant_still_held(&self.paths, &item.grant_id, &item.session_id) {
-            self.set_incoming(id, "revoked", Some("grant_gone"));
-            self.decline_to_relay(id, "revoked");
-            return self.show_incoming(id);
+        match self.still_held(&account, &item) {
+            Some(true) => {}
+            Some(false) => {
+                self.set_incoming(id, "revoked", Some("grant_gone"));
+                self.decline_to_relay(id, "revoked");
+                return self.show_incoming(id);
+            }
+            None => return refusal("unverified"),
         }
         if !self.send_answer(&item) {
             return refusal("not_linked");
@@ -914,7 +995,7 @@ impl Conversations {
                         "answered" => self.set_incoming(&request, "answered", None),
                         // R-9: the asker is back; send it now instead of at the next tick.
                         "peer_online" if i.status == "ready" => {
-                            if grant_still_held(&self.paths, &i.grant_id, &i.session_id) {
+                            if self.still_held(&self.account(), &i) == Some(true) {
                                 self.send_answer(&i);
                             }
                         }
@@ -979,7 +1060,10 @@ impl Conversations {
             device: "?".into(),
         });
         let session = sessions.iter().find(|s| s.id == session_id);
-        let held = asking_grant(&self.paths, &grant);
+        let now = crate::grants::now();
+        let copy = crate::grants::local_copy_of(&self.paths, &self.account());
+        let mut copy = copy.unwrap_or_default().into_iter();
+        let held = copy.find(|g| lets_ask(g, &grant, &now));
         let reason = match (session, &held) {
             (None, _) => Some("session_changed"),
             (Some(s), Some(g)) if g.reaches(&s.id, &workspace_key(&s.workspace)) => None,
@@ -1066,21 +1150,24 @@ impl Conversations {
                 .cloned()
                 .collect()
         });
+        let account = self.account();
         for item in ready {
-            if grant_still_held(&self.paths, &item.grant_id, &item.session_id) {
-                self.send_answer(&item);
-            } else {
-                self.set_incoming(&item.request_id, "revoked", Some("grant_gone"));
-                self.decline_to_relay(&item.request_id, "revoked");
+            match self.still_held(&account, &item) {
+                Some(true) => drop(self.send_answer(&item)),
+                Some(false) => {
+                    self.set_incoming(&item.request_id, "revoked", Some("grant_gone"));
+                    self.decline_to_relay(&item.request_id, "revoked");
+                }
+                None => return,
             }
         }
     }
 }
 
-/// The relay's word on whether a grant it routed by still stands: `None` when it cannot be
-/// asked (not logged in, offline).
-async fn relay_holds(paths: &StatePaths, grant: &str) -> Option<bool> {
-    let account = crate::account::load(paths)?;
+/// The relay's word on whether a grant it routed by to the account with the id `of` still stands:
+/// `None` when it cannot be asked (not logged in, offline, another account is active).
+async fn relay_holds(paths: &StatePaths, of: &str, grant: &str) -> Option<bool> {
+    let account = crate::account::load(paths).filter(|a| a.account_id == of)?;
     let credential = crate::credentials::credential(&account)?;
     let grants = crate::relay::Relay::new(&account.server)
         .api(
@@ -1123,18 +1210,6 @@ fn covers(grant: &crate::grants::Held, session: &str) -> bool {
         Some(weavr_policy::Scope::Session(id)) => id == session,
         wide => wide.is_some(),
     }
-}
-
-/// The device's copy of a grant, if it lets ask now.
-fn asking_grant(paths: &StatePaths, grant: &str) -> Option<crate::grants::Held> {
-    let now = crate::grants::now();
-    let mut copy = crate::grants::local_copy(paths).into_iter();
-    copy.find(|g| lets_ask(g, grant, &now))
-}
-
-/// Whether the grant a question came in by still stands.
-pub fn grant_still_held(paths: &StatePaths, grant: &str, session: &str) -> bool {
-    asking_grant(paths, grant).is_some_and(|g| covers(&g, session))
 }
 
 /// The answer as it leaves: what its owner could not see in the draft does not.
@@ -1305,6 +1380,78 @@ mod tests {
         // The other way round: its question is there again, and the link is not yet its own.
         let _link = f.c.link.stand_in("acc_deniz");
         assert_eq!(speaks(&f.c), [false; 3]);
+    }
+
+    /// `identity-3` 3.1: nobody can say anything about its grant while another account is here,
+    /// so it is not over, and no agent answers it for that one.
+    #[test]
+    fn ac_2_a_question_at_work_waits_again_after_a_switch() {
+        let f = fixture();
+        log_in(&f.c, "elif");
+        let grant = json!([{"id": "grt_1", "session_id": "ses_1", "capabilities": ["ask"],
+            "expires_at": "2999-01-01T00:00:00Z"}]);
+        std::fs::write(weavr_client::grants_file(&f.c.paths), grant.to_string()).unwrap();
+        let of = |id: &str, status: &str| Incoming {
+            request_id: id.into(),
+            ..item(status, "grt_1")
+        };
+        f.c.update(|s| s.inbox = vec![of("req_1", "running"), of("req_2", "ready")]);
+        let its = f.c.incoming("req_1").unwrap();
+        assert_eq!(f.c.still_held("acc_elif", &its), Some(true));
+
+        log_in(&f.c, "deniz");
+        assert_eq!(f.c.still_held("acc_elif", &its), None);
+        assert_eq!(f.c.still_allowed("acc_elif", &its), Err("unverified"));
+        // What its agent says now comes too late.
+        f.c.put_back("req_1", "interrupted");
+        f.c.end_ungranted();
+        f.c.retry_ready();
+        log_in(&f.c, "elif");
+        let now = |id| {
+            let item = f.c.incoming(id).unwrap();
+            (item.status, item.detail)
+        };
+        assert_eq!(
+            now("req_1"),
+            ("delivered".into(), Some(ACCOUNT_CHANGED.into()))
+        );
+        assert_eq!(now("req_2"), ("ready".into(), None));
+        assert!(f.c.stages().is_empty());
+    }
+
+    /// A run that was stopped is still at its last step.
+    #[test]
+    fn a_question_is_accepted_anew_only_after_its_last_run() {
+        let f = fixture();
+        f.c.update(|s| s.inbox.push(item("delivered", "grt_gone")));
+        f.c.stages()
+            .insert("req_1".into(), Step::At(weavr_adapter::Stage::Tool));
+        assert_eq!(f.c.accept("req_1"), refusal("not_waiting"));
+        assert_eq!(status(&f.c), "delivered");
+        std::thread::scope(|s| {
+            let accepted = s.spawn(|| f.c.accept("req_1"));
+            std::thread::sleep(LAST_RUN / 4);
+            f.c.stages().clear();
+            assert_eq!(accepted.join().unwrap(), refusal("revoked"));
+        });
+    }
+
+    #[test]
+    fn ac_9_the_open_questions_of_an_account_that_was_removed_are_over() {
+        let f = fixture();
+        log_in(&f.c, "deniz");
+        let of = |id: &str, status: &str| Incoming {
+            request_id: id.into(),
+            ..item(status, "grt_1")
+        };
+        f.c.update(|s| s.inbox = vec![of("req_1", "draft"), of("req_2", "answered")]);
+        log_in(&f.c, "elif");
+        f.c.update(|s| s.inbox.push(of("req_3", "delivered")));
+        f.c.account_removed("acc_deniz");
+        let is = |id: &str| f.c.incoming(id).unwrap().status;
+        assert_eq!(is("req_3"), "delivered");
+        log_in(&f.c, "deniz");
+        assert_eq!([is("req_1"), is("req_2")], ["revoked", "answered"]);
     }
 
     #[test]

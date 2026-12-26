@@ -219,6 +219,8 @@ impl DaemonHandler {
         link: &Arc<crate::link::Link>,
         runtime: tokio::runtime::Handle,
     ) -> Arc<DaemonHandler> {
+        // Before anything reads a file that belongs to an account.
+        account::put_in_order(paths, &runtime);
         // Everything a session ever starts stays marked as coming from a session, even if its
         // parent exits (OQ-19). A session that cannot be marked does not run:
         // unmarked, it could pass the gates (fails closed).
@@ -744,7 +746,7 @@ impl DaemonHandler {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let news = to_relay(weavr_protocol::Kind::Sessions, "msg_dir", &body);
         if (always || told.as_ref() != Some(&body)) && self.link.send(&account.account_id, &news) {
-            crate::grants::forget_sessions(&self.paths, &body.ended);
+            crate::grants::forget_sessions(&self.paths, &account, &body.ended);
             *told = Some(body);
         }
     }

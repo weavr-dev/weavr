@@ -362,6 +362,30 @@ pub enum Request {
         login: String,
     },
     Logout,
+    /// The accounts of this computer, the active one first (`identity-3`). A person's, like the
+    /// three that follow. A service from before them answers `unsupported_request` and has done
+    /// nothing.
+    Accounts,
+    /// Makes an account of [`Request::Accounts`] the active one, by its id there.
+    AccountUse {
+        account: String,
+        /// The person agreed that connected browsers and terminals shared live end.
+        #[serde(default)]
+        end_live: bool,
+    },
+    /// Starts a login like [`Request::LoginStart`]; the active account is kept.
+    AccountAdd {
+        server: String,
+        /// This computer's name in the account.
+        name: String,
+        /// Development relays only: log in as this name.
+        #[serde(default)]
+        dev: Option<String>,
+    },
+    /// Takes an account off this computer; the active one is logged out by it.
+    AccountRemove {
+        account: String,
+    },
     /// Whether the relay still knows this computer.
     AccountCheck,
     /// The account's computers, as the relay lists them.
@@ -793,7 +817,7 @@ pub enum Response {
         #[serde(default)]
         same: bool,
         /// Why the relay could not be told that a login ended: that of the earlier account, or
-        /// this one if it was the `same`. The account still lists that computer.
+        /// this one where one from before stays in use. The account still lists that computer.
         #[serde(default)]
         relay: Option<RelayError>,
     },
@@ -801,9 +825,14 @@ pub enum Response {
         /// The relay's word for it.
         reason: String,
     },
-    /// This computer is in local use now. `relay`: why the relay could not be told.
+    /// The account left this computer, which is in local use if it was the active one. `relay`:
+    /// why the relay could not be told.
     LoggedOut {
         relay: Option<RelayError>,
+    },
+    /// To [`Request::Accounts`].
+    Accounts {
+        accounts: Vec<AccountView>,
     },
     /// The relay was asked and did not do it, or did not answer.
     RelayRefused {
@@ -876,6 +905,18 @@ pub struct OtherTool {
     pub id: String,
     pub name: String,
     pub program: String,
+}
+
+/// One account of this computer, as its person sees it (`identity-3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountView {
+    /// Names it in the requests about it, on this computer only.
+    pub id: String,
+    pub login: String,
+    pub server: String,
+    pub active: bool,
+    /// The relay no longer accepts this computer for it.
+    pub login_needed: bool,
 }
 
 /// Why the relay did not do what it was asked.
@@ -1153,6 +1194,18 @@ mod tests {
             )
         };
         assert!(like_any(&reply));
+    }
+
+    /// `identity-3`: what may end is ended only where a person said so.
+    #[test]
+    fn a_switch_ends_nothing_live_unless_it_says_so() {
+        let text = r#"{"type":"AccountUse","account":"x"}"#;
+        let request: Request = serde_json::from_str(text).unwrap();
+        let expected = Request::AccountUse {
+            account: "x".into(),
+            end_live: false,
+        };
+        assert_eq!(request, expected);
     }
 
     /// `adapter-8` AC-9: a list from an earlier service names no work, and says so.
