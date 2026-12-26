@@ -82,6 +82,25 @@ class Add(unittest.TestCase):
             manifest.add(release("1.0.8", "bbbbbbb"), release("1.0.8", "bbbbbbb", arm=NEW))
 
 
+class Complete(unittest.TestCase):
+    """The list of the release with that number (ci/release.py), which holds its own builds only."""
+
+    def test_its_build_comes_in_and_nothing_else_changes(self):
+        """The date stays: whoever compares dates must never take this list for one after `edge`."""
+        numbered = release("1.0.8", "bbbbbbb")
+        kept = copy.deepcopy(numbered)
+        self.assertEqual(manifest.complete(numbered, NEW), release("1.0.8", "bbbbbbb", arm=NEW))
+        self.assertEqual(numbered, kept, "what was given is left as it is")
+
+    def test_a_build_that_is_there_stays(self):
+        self.assertIsNone(manifest.complete(release("1.0.8", "bbbbbbb", arm=NEW), {**NEW, "sha256": "3" * 64}))
+
+    def test_a_build_of_another_release_or_commit_is_refused(self):
+        for other in (OLD, build("1.0.8", "ddddddd", ARM), build("1.0.9", "bbbbbbb", ARM)):
+            with self.assertRaises(SystemExit):
+                manifest.complete(release("1.0.8", "bbbbbbb"), other)
+
+
 class Carry(unittest.TestCase):
     def test_a_release_keeps_the_build_of_the_one_before(self):
         after = manifest.carry(release("1.0.8", "bbbbbbb"), release("1.0.7", "aaaaaaa", arm=OLD))
