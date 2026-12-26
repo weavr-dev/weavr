@@ -248,7 +248,7 @@
   "error.grant_not_teammate": "{login} is not in a team with you. Invite them first with weavr team invite.",
   "error.grant_team_required": "You share more than one team with {login}. Add --team <name>.",
   "error.revoke_ambiguous": "You share more than one terminal named {alias} with {login}. Nothing was taken back. Run the command again with one of these ids instead of the name:",
-  "error.grant_unavailable": "That capability is not available in this version. Discover, status, ask and view are.",
+  "error.grant_unavailable": "That capability is not available in this version, or not yet at its server. Discover, status and ask always are.",
   "error.grant_team_policy": "Your team's policy does not allow that capability. See weavr team policy.",
   "error.grant_duration": "That is longer than allowed: up to 365 days, or less if your team set a shorter limit. A team with a limit does not allow grants without an end.",
   "error.live_duration": "A terminal is shared live for an hour at most, or less if your team set a shorter limit, and never without an end.",
