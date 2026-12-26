@@ -336,7 +336,9 @@ fn bye(reason: Reason) -> ByeReason {
         Reason::Unauthenticated
         | Reason::NotMember
         | Reason::TeamPolicyDenied
-        | Reason::LimitExceeded => ByeReason::Internal,
+        | Reason::LimitExceeded
+        // Refuses one decision and ends no connection (`conversation-6` §5).
+        | Reason::ApprovalOff => ByeReason::Internal,
     }
 }
 
