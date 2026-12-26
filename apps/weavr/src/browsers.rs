@@ -4,13 +4,16 @@
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
 
+use weavr_types::Capability;
+
 use crate::account;
 use crate::commands::{
     EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
     call, confirmed, failure, interactive, logged_in, print_json, printable, unexpected,
 };
 use crate::ipc::{
-    Connection, PairPicture, PairState, RemoteCut, RemoteShared, RemoteStatus, Request, Response,
+    Connection, PairPicture, PairState, RemoteBrowser, RemoteCut, RemoteShared, RemoteStatus,
+    Request, Response,
 };
 use crate::messages::Messages;
 use crate::output::{iso8601_utc, now_ms};
@@ -220,6 +223,9 @@ pub(crate) fn reply_failure(m: &Messages, paths: &StatePaths, reply: Response) -
         "credential_missing" => (EXIT_USAGE, "error.credential_missing"),
         "remote_off" => (EXIT_USAGE, "error.remote_off"),
         "remote_on_failed" => (EXIT_UNEXPECTED, "error.remote_on_failed"),
+        "remote_approval_failed" => (EXIT_UNEXPECTED, "error.remote_approval_failed"),
+        "remote_approval_not_saved" => (EXIT_UNEXPECTED, "error.remote_approval_not_saved"),
+        "capability_unavailable" => (EXIT_REFUSED, "ask.capability_unavailable"),
         _ => return unexpected(m, code),
     };
     failure(exit, m.fmt(key, &[("file", &settings_file(paths))]))
@@ -276,12 +282,17 @@ pub(crate) async fn status(
             })
         });
         let browsers = status.browsers.iter().map(|b| {
-            serde_json::json!({
+            let mut browser = serde_json::json!({
                 "id": b.id,
                 "label": b.label,
                 "paired_at": iso8601_utc(b.paired_at_ms),
                 "last_used_at": iso8601_utc(b.last_used_at_ms),
-            })
+            });
+            // Nothing from a service that does not offer it.
+            if let Some(may) = b.remote_approval {
+                browser["remote_approval"] = may.into();
+            }
+            browser
         });
         let (watching, shared) = live_json(&status);
         let out = serde_json::json!({
@@ -321,6 +332,100 @@ pub(crate) async fn status(
             iso8601_utc(b.last_used_at_ms)
         );
     }
+    let may = status.browsers.iter();
+    let may = may.filter(|b| b.remote_approval == Some(true));
+    let names: Vec<String> = may.map(|b| shown(&b.label, &b.id)).collect();
+    if !names.is_empty() {
+        let args = [("browsers", names.join(", "))];
+        println!(
+            "{}",
+            crate::team::fmt_owned(m, "remote.approval.which", &args)
+        );
+    }
+    Ok(())
+}
+
+/// What a person reads before a browser may answer questions, on every surface (`conversation-6`
+/// S-3).
+pub(crate) fn before_answering(m: &Messages, browser: &str) -> [String; 3] {
+    let keys = ["can", "who", "not_here"];
+    keys.map(|key| m.fmt(&format!("remote.approval.{key}"), &[("browser", browser)]))
+}
+
+/// `weavr remote-approval on`.
+pub(crate) async fn let_answer(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    wanted: &str,
+) -> Outcome {
+    let closed = || failure(EXIT_REFUSED, m.get("ask.capability_unavailable"));
+    if !Capability::Ask.may_be_approved_in_browser() {
+        return Err(closed());
+    }
+    account_needed(paths, m)?;
+    // Refused from inside a session before anything is asked or shown.
+    match call(conn, m, Request::PersonCheck).await? {
+        Response::Json { .. } => {}
+        other => return Err(reply_failure(m, paths, other)),
+    }
+    let status = status_now(conn, paths, m).await?;
+    if !status.on {
+        return Err(failure(EXIT_USAGE, m.get("error.remote_approval_off")));
+    }
+    let browser = one_browser(m, &status.browsers, wanted)?;
+    if browser.remote_approval.is_none() {
+        return Err(closed());
+    }
+    let name = shown(&browser.label, &browser.id);
+    let id = printable(&browser.id);
+    let args = [("browser", name.as_str()), ("id", &id)];
+    if browser.remote_approval == Some(false) {
+        // Nobody says yes to this without reading it: there is no option for that.
+        let said = before_answering(m, &name).join("\n");
+        if !interactive() {
+            println!("{said}");
+            return Err(failure(EXIT_USAGE, m.get("error.confirm_remote_approval")));
+        }
+        eprintln!("{said}");
+        if !confirmed(&m.fmt("prompt.remote_approval", &args)) {
+            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
+        }
+        let request = Request::RemoteApproval {
+            on: true,
+            browser: Some(browser.id.clone()),
+        };
+        change(conn, paths, m, request).await?;
+    }
+    println!("{}", m.fmt("remote.approval.on", &args));
+    Ok(())
+}
+
+/// `weavr remote-approval off`: from one browser, or from all. Anybody may, also an agent.
+pub(crate) async fn end_answering(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    wanted: Option<&str>,
+) -> Outcome {
+    let Some(wanted) = wanted else {
+        let request = Request::RemoteApproval {
+            on: false,
+            browser: None,
+        };
+        change(conn, paths, m, request).await?;
+        println!("{}", m.get("remote.approval.off_all"));
+        return Ok(());
+    };
+    let status = status_now(conn, paths, m).await?;
+    let browser = one_browser(m, &status.browsers, wanted)?;
+    let request = Request::RemoteApproval {
+        on: false,
+        browser: Some(browser.id.clone()),
+    };
+    change(conn, paths, m, request).await?;
+    let name = shown(&browser.label, &browser.id);
+    println!("{}", m.fmt("remote.approval.off", &[("browser", &name)]));
     Ok(())
 }
 
@@ -506,7 +611,38 @@ fn picture_lines(picture: &PairPicture, (cols, rows): (u16, u16)) -> Option<Vec<
     fits.then(|| lines.into_iter().map(drawn).collect())
 }
 
-/// `weavr remote forget`: `wanted` is an id or a name, whatever its case.
+/// The paired browser that a person means: `wanted` is an id or a name, whatever its case.
+fn one_browser<'a>(
+    m: &Messages,
+    browsers: &'a [RemoteBrowser],
+    wanted: &str,
+) -> Result<&'a RemoteBrowser, Failure> {
+    let name = wanted.to_lowercase();
+    let mut found = browsers
+        .iter()
+        .filter(|b| b.id == wanted || b.label.to_lowercase() == name);
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(one),
+        (None, _) => {
+            let args = [("browser", wanted)];
+            Err(failure(
+                EXIT_UNREACHABLE,
+                m.fmt("error.remote_browser_unknown", &args),
+            ))
+        }
+        (Some(first), Some(second)) => {
+            let ids = [first, second].into_iter().chain(found);
+            let ids: Vec<String> = ids.map(|b| printable(&b.id)).collect();
+            let args = [("browser", wanted), ("ids", &ids.join(", "))];
+            Err(failure(
+                EXIT_USAGE,
+                m.fmt("error.remote_browser_ambiguous", &args),
+            ))
+        }
+    }
+}
+
+/// `weavr remote forget`.
 pub(crate) async fn forget(
     conn: &mut Connection,
     paths: &StatePaths,
@@ -515,29 +651,7 @@ pub(crate) async fn forget(
 ) -> Outcome {
     account_needed(paths, m)?;
     let browsers = status_now(conn, paths, m).await?.browsers;
-    let name = wanted.to_lowercase();
-    let mut found = browsers
-        .iter()
-        .filter(|b| b.id == wanted || b.label.to_lowercase() == name);
-    let browser = match (found.next(), found.next()) {
-        (Some(one), None) => one,
-        (None, _) => {
-            let args = [("browser", wanted)];
-            return Err(failure(
-                EXIT_UNREACHABLE,
-                m.fmt("error.remote_browser_unknown", &args),
-            ));
-        }
-        (Some(first), Some(second)) => {
-            let ids = [first, second].into_iter().chain(found);
-            let ids: Vec<String> = ids.map(|b| printable(&b.id)).collect();
-            let args = [("browser", wanted), ("ids", &ids.join(", "))];
-            return Err(failure(
-                EXIT_USAGE,
-                m.fmt("error.remote_browser_ambiguous", &args),
-            ));
-        }
-    };
+    let browser = one_browser(m, &browsers, wanted)?;
     let request = Request::RemoteForget {
         browser: browser.id.clone(),
     };

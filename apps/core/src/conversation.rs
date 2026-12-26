@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use weavr_client::{Decided, QuestionView, now_ms};
 use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
 use weavr_session::{IdSource, RandomIds, workspace_key};
-use weavr_types::shown_text;
+use weavr_types::{Capability, shown_text};
 
 use crate::ipc::{Response, SessionView, refusal};
 use crate::link::Link;
@@ -707,10 +707,12 @@ impl Conversations {
     /// As the inbox gives it: while its agent does not have it yet, also what it `waits_for`.
     fn told(&self, item: &Incoming) -> Value {
         let mut told = json!(item);
-        // Kept, and shown by no command yet (`conversation-6` A-3).
         if let Some(fields) = told.as_object_mut() {
             fields.remove("rev");
-            fields.remove("decided");
+            // Said where a decision can come from elsewhere (`conversation-6` A-3).
+            if !Capability::Ask.may_be_approved_in_browser() {
+                fields.remove("decided");
+            }
         }
         if let Some(wait) = self.waits_for(item) {
             told["waits_for"] = json!(wait);
@@ -2236,8 +2238,10 @@ pub(crate) mod tests {
             panic!("refused")
         };
         assert_eq!(left(&mut link), [(Kind::Answer, "Port 8081".into())]);
-        // `weavr inbox` says it in a step of its own.
-        assert!(value.get("rev").or(value.get("decided")).is_none());
+        // `weavr inbox` says who decided, where that can be in a browser (A-3).
+        assert_eq!(value.get("rev"), None);
+        let says = Capability::Ask.may_be_approved_in_browser();
+        assert_eq!(value.get("decided").is_some(), says);
         let view = f.c.questions().remove(0);
         assert!(view.rev > owner.unwrap().saw, "{view:?}");
         let [decided] = &view.decided[..] else {
