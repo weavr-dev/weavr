@@ -258,9 +258,9 @@ setInterval(look, 20000);
 
 | What you see | Why |
 | --- | --- |
-| The mod is not on the page | The folder is not directly in the folder of mods, or its name has other signs than small letters, digits and `-` |
+| The mod is not on the page | The folder is not directly in the folder of mods |
 | "There is an error in this mod" | Look at the file and line that stand there |
-| "It cannot be read" | There is a mistake in `mod.json`: a field that Weavr does not know, or an `id` that is not the name of the folder |
+| "It cannot be read" | The reason stands behind it: there is no `mod.json`, it has a field that Weavr does not know, its `id` is not the name of the folder, or that name has other signs than small letters, digits and `-` |
 | The panel is empty | No permission yet, or your function returned nothing |
 | Nothing happens after a press | Look at **Details**. `weavr.go` and others only work right after a press |
 
