@@ -11,7 +11,7 @@ group: Kendine göre
 
 [Masaüstü uygulaması](desktop-app.md) ve bir metin düzenleyici gerekir. Hiçbir şey kurman ya da derlemen gerekmez. Biraz JavaScript bilmek işini kolaylaştırır.
 
-<!-- picture: Pencerenin sağında bitmiş mod: "2 waiting", web 12 min, api 3 min -->
+![Pencerenin sağında bitmiş mod: "2 waiting", web 12 min, api 3 min](../pictures/long-wait-tr.png)
 
 ## 1. İki dosya
 

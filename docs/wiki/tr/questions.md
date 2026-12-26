@@ -56,7 +56,7 @@ Her yanıtın yanında nereden geldiği yazar: o terminalde çalışan ajandan y
 
 Biri sorunca kişinin, terminalin ve sorunun tamamının olduğu bir kart belirir.
 
-<!-- picture: Ekranın üstünde elif'ten gelen soru; Evet, Hayır ve Sonra düğmeleriyle -->
+![Ekranın üstünde elif'ten gelen soru; Evet, Hayır ve Sonra düğmeleriyle](../pictures/question-tr.png)
 
 | | Ne olur |
 | --- | --- |

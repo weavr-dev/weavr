@@ -32,7 +32,7 @@ The left column lists your workspaces and the terminals in each. The order never
 
 A right click on a workspace offers **Take it off the list** in the app. Weavr then forgets its tabs. The folder and what is in it stay.
 
-<!-- picture: The left column with two workspaces, a pinned terminal and an agent with background work below it -->
+![The left column with two workspaces, a pinned terminal and an agent with background work below it](../pictures/left-column-en.png)
 
 ### Pin a terminal
 

@@ -11,7 +11,7 @@ You build a mod with the name "Long wait". It shows which agents wait for you an
 
 You need the [desktop app](desktop-app.md) and a text editor. Nothing has to be installed or compiled. A little JavaScript helps.
 
-<!-- picture: The finished mod at the right side of the window: "2 waiting", web 12 min, api 3 min -->
+![The finished mod at the right side of the window: "2 waiting", web 12 min, api 3 min](../pictures/long-wait-en.png)
 
 ## 1. Two files
 

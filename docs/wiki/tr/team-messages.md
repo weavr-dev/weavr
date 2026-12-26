@@ -11,7 +11,7 @@ Masaüstü uygulamasında ekip arkadaşlarına yazabilirsin. Mesaj insanlar içi
 
 `Ctrl+Shift+M` ile açılır. Bir [ekip](teams.md) gerekir.
 
-<!-- picture: Sağda mesajlar: üstte odalar, altta elif ile konuşma -->
+![Sağda mesajlar: üstte odalar, altta elif ile konuşma](../pictures/messages-tr.png)
 
 ## Yaz
 

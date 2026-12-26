@@ -9,7 +9,7 @@ group: Kullanım
 
 Uygulama Windows 10 ve 11 içindir ve erken bir sürümdür. `weavr` komutuyla aynı çalışma alanlarını, aynı terminalleri gösterir. Nasıl kurulacağı [Weavr'ı kur](install.md) sayfasında.
 
-<!-- picture: Bölümleri numaralanmış pencerenin tamamı -->
+![Bölümleri numaralanmış pencerenin tamamı](../pictures/parts-of-the-window-tr.png)
 
 ## Pencerenin bölümleri
 

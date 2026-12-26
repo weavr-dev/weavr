@@ -22,7 +22,7 @@ Ya da masaüstü uygulamasında: Başlat menüsünden Weavr'ı aç, `Ctrl+Shift+
 
 Klasör artık bir çalışma alanı, içinde de bir terminal açık. Bu sıradan bir terminal: her zaman ne yazıyorsan onu yaz.
 
-<!-- picture: Terminalde ilk açılış: solda çalışma alanı, bir terminal ve karşılama penceresi -->
+![Terminalde ilk açılış: solda çalışma alanı, bir terminal ve karşılama penceresi](../pictures/first-start-tr.png)
 
 ## 2. Bir komut bul
 

@@ -20,7 +20,7 @@ Hepsini kendi bilgisayarında hesapsız kullanabilirsin.
 - **Ekip izinle çalışır.** Ekip arkadaşın yalnızca paylaştığını görür ya da ona soru sorar, senin verdiğin süre boyunca. İstediğin an geri alırsın.
 - **Terminallerine başka yerden de ulaşırsın.** Onları kendi tarayıcında, örneğin telefonunda açabilirsin. Sen açana kadar kapalıdır.
 
-<!-- picture: Tek projeyle Weavr: solda çalışma alanları ve terminaller, yan yana iki ajan, biri yanıt bekliyor -->
+![Tek projeyle Weavr: solda çalışma alanları ve terminaller, yan yana iki ajan, biri yanıt bekliyor](../pictures/one-project-tr.png)
 
 ## Parçaları
 

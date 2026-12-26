@@ -22,7 +22,7 @@ Or in the desktop app: open Weavr from the Start menu, press `Ctrl+Shift+O` and 
 
 The folder is now a workspace, and a terminal is open in it. It is a normal terminal: type what you always type.
 
-<!-- picture: The first start in a terminal: the workspace on the left, one terminal, and the welcome window -->
+![The first start in a terminal: the workspace on the left, one terminal, and the welcome window](../pictures/first-start-en.png)
 
 ## 2. Find a command
 

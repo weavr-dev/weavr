@@ -28,7 +28,7 @@ The code works once and for five minutes. Type it only into your own browser, an
 
 Before the code Weavr says what a paired browser may do, and that its page comes from Weavr's server. What follows from that is in [what the server sees](what-the-server-sees.md). In short: turn remote access off when you do not need it.
 
-<!-- picture: The code for a browser, on the page Remote access -->
+![The code for a browser, on the page Remote access](../pictures/browser-code-en.png)
 
 As commands, in a terminal outside Weavr:
 

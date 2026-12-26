@@ -32,7 +32,7 @@ Sol sütun çalışma alanlarını ve her birindeki terminalleri listeler. Sıra
 
 Uygulamada çalışma alanına sağ tıklayınca **Listeden çıkar** seçeneği gelir. Weavr o zaman sekmelerini unutur. Klasör ve içindekiler kalır.
 
-<!-- picture: İki çalışma alanı, sabitlenmiş bir terminal ve altında arka plan işi olan bir ajanla sol sütun -->
+![İki çalışma alanı, sabitlenmiş bir terminal ve altında arka plan işi olan bir ajanla sol sütun](../pictures/left-column-tr.png)
 
 ### Bir terminali sabitle
 

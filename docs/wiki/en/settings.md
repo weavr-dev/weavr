@@ -13,7 +13,7 @@ The app and the terminal interface each keep their own settings. If you use both
 
 Open them with `Ctrl+,`. Every change works at once.
 
-<!-- picture: The settings of the app, open on the page "Look and language" -->
+![The settings of the app, open on the page "Look and language"](../pictures/settings-look-en.png)
 
 ### Look and language
 

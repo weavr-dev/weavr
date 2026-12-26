@@ -23,7 +23,7 @@ Bir [hesap](account.md) ve bir [ekip](teams.md) gerekir.
 
 Hiçbir şey paylaşılmadan önce Weavr, karşındakinin neyi yapabileceğini, neyi yapamayacağını yazıyla gösterir. Sonuna kadar oku.
 
-<!-- picture: Paylaşma penceresi: kiminle, ne, ne kadar süreyle, neyi yapabilir ve yapamaz -->
+![Paylaşma penceresi: kiminle, ne, ne kadar süreyle, neyi yapabilir ve yapamaz](../pictures/share-a-terminal-tr.png)
 
 ## Ne yapabilirler
 

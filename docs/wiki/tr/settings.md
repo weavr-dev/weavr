@@ -13,7 +13,7 @@ Uygulama ve terminal arayüzü kendi ayarlarını ayrı ayrı tutar. İkisini de
 
 `Ctrl+,` ile açılır. Her değişiklik hemen geçerli olur.
 
-<!-- picture: Uygulamanın ayarları, "Görünüm ve dil" sayfası açık -->
+![Uygulamanın ayarları, "Görünüm ve dil" sayfası açık](../pictures/settings-look-tr.png)
 
 ### Görünüm ve dil
 

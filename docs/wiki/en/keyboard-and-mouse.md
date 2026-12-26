@@ -105,7 +105,7 @@ If you paste text with a line break into a shell that would run each line at onc
 
 Press `Ctrl+B`, let go, then press one of these. Capital letters need `Shift`. If you wait a moment after `Ctrl+B`, a sheet with all keys appears.
 
-<!-- picture: The sheet with all keys that appears after Ctrl+B -->
+![The sheet with all keys that appears after Ctrl+B](../pictures/key-sheet-en.png)
 
 ### Terminals
 
