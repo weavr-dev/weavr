@@ -3401,6 +3401,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavr-count"
+version = "1.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "weavr-policy"
 version = "1.0.1"
 dependencies = [

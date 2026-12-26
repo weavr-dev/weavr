@@ -35,6 +35,7 @@ const LOCAL_CRATES: &[&str] = &[
     "weavr-session",
     "weavr-adapter",
     "weavr-protocol",
+    "weavr-count",
 ];
 
 /// Everything `package` is built with on any system, tests left out.
@@ -62,6 +63,30 @@ fn ac2_local_core_crates_have_no_network_dependencies() {
         assert!(built.contains(*package));
         for name in FORBIDDEN {
             assert!(!built.contains(*name), "network crate {name} in {package}");
+        }
+    }
+}
+
+/// WR-TEST-09: the row of `count` in the table of allowed dependencies (`13`). It is given the
+/// time, the chance and the names of mods, and gets nothing itself (WR-CODE-08).
+#[test]
+fn wr_test_09_the_daily_count_knows_no_other_module() {
+    let built = built_with("weavr-count");
+    let ours: Vec<_> = built.iter().filter(|p| p.starts_with("weavr")).collect();
+    assert_eq!(ours, ["weavr-count"]);
+    let mut files = Vec::new();
+    rust_files(&workspace_root().join("crates/count/src"), &mut files);
+    assert!(!files.is_empty());
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for outside in [
+            "std::fs",
+            "std::net",
+            "std::env::var",
+            "std::time",
+            "std::process",
+        ] {
+            assert!(!text.contains(outside), "{outside} in {}", file.display());
         }
     }
 }
