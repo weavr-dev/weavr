@@ -350,6 +350,11 @@ pub enum Request {
         /// Also when an account is still here that the relay no longer lets in.
         #[serde(default)]
         replace_removed: bool,
+        /// Also when an account works here: that one stays until this login is confirmed, and
+        /// leaves then (`identity-2`). A service from before this refuses it as it refuses any
+        /// other, with `already_logged_in`, and has changed nothing.
+        #[serde(default)]
+        change: bool,
     },
     /// Asks once whether the login was confirmed. Asked again and again while a surface waits;
     /// without that nothing more comes of the login.
@@ -784,6 +789,13 @@ pub enum Response {
     },
     LoggedIn {
         account: Box<Account>,
+        /// It is the account that was here already, and nothing changed (`identity-2`).
+        #[serde(default)]
+        same: bool,
+        /// Why the relay could not be told that a login ended: that of the earlier account, or
+        /// this one if it was the `same`. The account still lists that computer.
+        #[serde(default)]
+        relay: Option<RelayError>,
     },
     LoginRefused {
         /// The relay's word for it.
@@ -1119,6 +1131,28 @@ mod tests {
         assert_eq!(serde_json::from_str::<Request>(text).unwrap(), expected);
         let text = r#"{"type": "LoginStart", "server": "s", "name": "n", "later": 1}"#;
         assert!(serde_json::from_str::<Request>(text).is_ok());
+    }
+
+    /// `identity-2`: a surface or a service from before the change of the user names neither.
+    #[test]
+    fn a_login_from_before_the_change_of_the_user_is_one_like_any_other() {
+        let text = r#"{"type":"LoginStart","server":"s","name":"n"}"#;
+        let request: Request = serde_json::from_str(text).unwrap();
+        assert!(matches!(request, Request::LoginStart { change: false, .. }));
+        let account = r#"{"server":"s","account_id":"acc_1","login":"elif","device_id":"dev_1","device_name":"pc"}"#;
+        let text = format!(r#"{{"type":"LoggedIn","account":{account}}}"#);
+        let reply: Response = serde_json::from_str(&text).unwrap();
+        let like_any = |r: &Response| {
+            matches!(
+                r,
+                Response::LoggedIn {
+                    same: false,
+                    relay: None,
+                    ..
+                }
+            )
+        };
+        assert!(like_any(&reply));
     }
 
     /// `adapter-8` AC-9: a list from an earlier service names no work, and says so.

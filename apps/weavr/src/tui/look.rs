@@ -108,11 +108,14 @@ const KEYS: [&str; 11] = [
 fn no_key_is_named_on_the_screen_or_in_a_window() {
     type Open = (&'static str, fn(&mut App));
     const ANY: Rect = Rect::new(0, 0, 120, 30);
-    let windows: [Open; 13] = [
+    let windows: [Open; 14] = [
         ("nothing", |_| {}),
         ("commands", |a| a.open_commands(ANY)),
         ("settings", |a| a.open_page(Page::Settings, &mut Vec::new())),
         ("team", |a| a.open_page(Page::Team, &mut Vec::new())),
+        ("change user", |a| {
+            a.open_page(Page::ChangeUser, &mut Vec::new());
+        }),
         ("colours", |a| a.open_page(Page::Colours, &mut Vec::new())),
         ("remote", |a| a.open_page(Page::Browsers, &mut Vec::new())),
         ("connected", |a| {
@@ -459,10 +462,11 @@ fn a_name_stays_readable_beside_every_word() {
 
 #[test]
 fn every_window_closes_by_mouse() {
-    let open: [fn(&mut App); 5] = [
+    let open: [fn(&mut App); 6] = [
         |a| a.open_commands(Rect::new(0, 0, 80, 24)),
         |a| a.open_page(Page::Settings, &mut Vec::new()),
         |a| a.open_page(Page::Team, &mut Vec::new()),
+        |a| a.open_page(Page::ChangeUser, &mut Vec::new()),
         |a| a.open_page(Page::Browsers, &mut Vec::new()),
         |a| drop(a.on_keys(b"\x02C", Rect::new(0, 0, 80, 24))),
     ];

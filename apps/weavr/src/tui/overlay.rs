@@ -148,6 +148,8 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Team,
+    /// What ends when the user changes, before anything does.
+    ChangeUser,
     Settings,
     /// The colours by name.
     Colours,
@@ -188,6 +190,7 @@ pub enum Action {
     OpenLink(String),
     Connect,
     CancelLogin,
+    ChangeUser,
     AskServer,
     LoadTeam,
     UseTeam(String),

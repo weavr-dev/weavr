@@ -45,7 +45,7 @@ pub(super) async fn log_in(
             open_browser(safe);
         }
     }
-    let new = pending.finish(m, paths).await?;
+    let new = pending.finish(m, paths).await?.account;
     let args = [
         ("login", new.login.as_str()),
         ("name", new.device_name.as_str()),

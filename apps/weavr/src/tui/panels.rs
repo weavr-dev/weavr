@@ -41,6 +41,8 @@ pub struct TeamState {
     /// The result of the last change.
     pub note: Option<String>,
     pub error: Option<String>,
+    /// The account that is here was confirmed again instead of another one.
+    pub same: bool,
     /// The link of the invite made last.
     pub invite: Option<String>,
     /// What was to be shared when it turned out that there is no account yet.
@@ -48,6 +50,22 @@ pub struct TeamState {
 }
 
 impl TeamState {
+    /// Whose team it is now; nothing stays of the one before. `false`: it is the same one.
+    pub(super) fn turn_to(&mut self, account: Option<(String, String)>) -> bool {
+        if account == self.account {
+            return false;
+        }
+        *self = TeamState {
+            account,
+            link: self.link.take(),
+            login: self.login.take(),
+            server: std::mem::take(&mut self.server),
+            to_share: self.to_share.take(),
+            ..TeamState::default()
+        };
+        true
+    }
+
     /// The account is known here but the relay will not take it: connecting starts over.
     pub(super) fn lost(&self) -> bool {
         matches!(
@@ -250,6 +268,11 @@ impl App {
     fn panel(&self, page: Page) -> Panel {
         let (title, lines, items) = match page {
             Page::Team => ("tui.page.team", self.team_lines(), self.team_items()),
+            Page::ChangeUser => (
+                "tui.change_user.title",
+                self.change_lines(),
+                self.change_items(),
+            ),
             Page::Settings | Page::Share => return Panel::default(),
             Page::Colours => {
                 let about = vec![self.texts.get("tui.colours.about")];
@@ -411,14 +434,21 @@ impl App {
                 self.texts
                     .fmt("status.connecting", &[("server", &team.server)]),
             ),
-            (Some(Login::Waiting { url, code }), _) => lines.extend([
-                self.texts.get("tui.team.confirm"),
-                String::new(),
-                url.clone(),
-                code.clone(),
-                String::new(),
-                self.texts.get("tui.team.waiting_long"),
-            ]),
+            (Some(Login::Waiting { url, code }), here) => {
+                lines.extend([
+                    self.texts.get("tui.team.confirm"),
+                    String::new(),
+                    url.clone(),
+                    code.clone(),
+                    String::new(),
+                ]);
+                if let Some((login, _)) = here.as_ref().filter(|_| !team.lost()) {
+                    let stays = self.about_user("tui.change_user.meanwhile", login);
+                    lines.extend([self.texts.get("tui.change_user.github"), stays]);
+                    lines.push(String::new());
+                }
+                lines.push(self.texts.get("tui.team.waiting_long"));
+            }
             (None, Some((login, server))) if !team.lost() => {
                 lines.push(format!("@{login} · {server}"));
                 if let Some(LinkState::Disconnected {
@@ -450,6 +480,30 @@ impl App {
             }
         }
         lines
+    }
+
+    fn about_user(&self, key: &str, login: &str) -> String {
+        self.texts.fmt(key, &[("login", login)])
+    }
+
+    /// What ends and what stays when the user changes (`identity-2` §3.1).
+    fn change_lines(&self) -> Vec<String> {
+        let Some((login, _)) = &self.team.account else {
+            return Vec::new();
+        };
+        let mut lines = vec![self.about_user("tui.change_user.about", login)];
+        for key in ["ends", "stays"] {
+            let what = self.about_user(&format!("tui.change_user.{key}"), login);
+            lines.extend([String::new(), what]);
+        }
+        lines
+    }
+
+    fn change_items(&self) -> Vec<Item> {
+        vec![
+            self.item("tui.menu.back", Action::OpenPage(Page::Team)),
+            self.item("tui.change_user.go_on", Action::ChangeUser),
+        ]
     }
 
     fn overview_lines(&self) -> Vec<String> {
@@ -498,6 +552,9 @@ impl App {
                 items.push(self.item("tui.team.cancel", Action::CancelLogin));
             }
             (None, Some(_)) if !team.lost() => {
+                if team.same {
+                    items.push(self.item("tui.change_user.again", Action::ChangeUser));
+                }
                 if let (Some(places), Some(Overview::Team { .. })) =
                     (&team.to_share, &team.overview)
                     && let Some((_, name)) = places.first()
@@ -533,6 +590,8 @@ impl App {
                     items.push(self.item("tui.team.join", Action::AskJoinCode));
                 }
                 items.push(self.item("tui.team.reload", Action::LoadTeam));
+                let change = Action::OpenPage(Page::ChangeUser);
+                items.push(self.item("tui.team.change_user", change));
             }
             _ => {
                 items.push(self.item("tui.team.github", Action::Connect));
@@ -711,6 +770,81 @@ mod tests {
         assert_eq!(app.team_label(), "● Ödeme");
         app.team.link = Some(LinkState::Removed);
         assert_eq!(offers(&app)[0], Action::Connect, "removed: connect again");
+    }
+
+    /// `identity-2` AC-8.
+    #[test]
+    fn who_changes_the_user_reads_first_what_ends() {
+        for (language, _) in LANGUAGES {
+            let mut app = app();
+            app.speak(crate::messages::Messages::for_language(language));
+            app.team.account = Some(("elif".into(), "https://ornek.test".into()));
+            let opens = Action::OpenPage(Page::ChangeUser);
+            assert!(offers(&app).contains(&opens));
+            app.open_page(Page::Team, &mut Vec::new());
+            let mut effects = Vec::new();
+            app.run(opens, AREA, &mut effects);
+            let Some(Overlay::Panel(panel)) = &app.overlay else {
+                panic!("nothing is said first")
+            };
+            let said = panel.lines.join(" ");
+            assert!(said.contains("@elif") && panel.lines.len() >= 5, "{said}");
+            assert_eq!(panel.items[0].action, Action::OpenPage(Page::Team));
+            assert_eq!(panel.items[1].action, Action::ChangeUser);
+            assert!(
+                !effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::ChangeUser { .. }))
+            );
+
+            app.run(Action::ChangeUser, AREA, &mut effects);
+            let server = "https://ornek.test".into();
+            assert!(effects.contains(&Effect::ChangeUser { server }));
+            let page = app.page().map(|(page, _)| page);
+            assert_eq!(page, Some(Page::Team), "it waits there");
+        }
+    }
+
+    /// `identity-2` AC-6.
+    #[test]
+    fn nothing_of_the_account_before_stays_in_the_window() {
+        let mut app = app();
+        let of = |login: &str| Some((login.to_owned(), "https://ornek.test".to_owned()));
+        app.team.account = of("elif");
+        app.team.server = "https://ornek.test".into();
+        app.team.overview = Some(Overview::None);
+        (app.team.busy, app.team.changing, app.team.same) = (true, true, true);
+        (app.team.note, app.team.invite) = (Some("note".into()), Some("link".into()));
+        assert!(!app.team.turn_to(of("elif")));
+        assert!(app.team.busy, "the same one");
+
+        assert!(app.team.turn_to(of("deniz")));
+        let team = &app.team;
+        assert_eq!(team.account, of("deniz"));
+        assert_eq!(team.server, "https://ornek.test");
+        assert!(team.overview.is_none() && team.note.is_none() && team.invite.is_none());
+        assert!(!team.busy && !team.changing && !team.same);
+    }
+
+    /// `identity-2` AC-8: the browser may be logged in at GitHub with the same account.
+    #[test]
+    fn while_the_other_account_is_waited_for_the_window_says_what_to_do() {
+        let mut app = app();
+        let said = |app: &App| app.team_lines().join(" ");
+        app.team.login = Some(Login::Waiting {
+            url: "https://github.com/login/device".into(),
+            code: "AB-12".into(),
+        });
+        assert!(!said(&app).contains("Switch account"), "a first login");
+        app.team.account = Some(("elif".into(), "https://ornek.test".into()));
+        for word in ["AB-12", "@elif", "Switch account", "Add account"] {
+            assert!(said(&app).contains(word), "{word}: {}", said(&app));
+        }
+        // The same one came back.
+        app.team.login = None;
+        assert!(!offers(&app).contains(&Action::ChangeUser));
+        app.team.same = true;
+        assert_eq!(offers(&app)[0], Action::ChangeUser, "try again");
     }
 
     /// While a login is typed, another window may change the active team.

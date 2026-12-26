@@ -142,11 +142,36 @@ const RESEND_AFTER_MS: i64 = 30_000;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Store {
+    /// The account these belong to; empty until the first one is found.
+    #[serde(default)]
+    account: String,
     sent: Vec<Sent>,
     inbox: Vec<Incoming>,
+    /// What belongs to accounts that were here before, for when they are back (`identity-2`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<Store>,
 }
 
 impl Store {
+    /// Puts what `account` has in the place of what the one before it had.
+    fn turn_to(&mut self, account: &str) {
+        if self.account.is_empty() {
+            self.account = account.to_owned();
+        }
+        if self.account == account {
+            return;
+        }
+        let mut others = std::mem::take(&mut self.others);
+        let known = others.iter().position(|o| o.account == account);
+        let its = known.map(|at| others.swap_remove(at));
+        let its = its.unwrap_or_else(|| Store {
+            account: account.to_owned(),
+            ..Store::default()
+        });
+        others.push(std::mem::replace(self, its));
+        self.others = others;
+    }
+
     /// Keeps what is open or untold, and of the rest the newest [`KEPT`].
     fn drop_old(&mut self) {
         fn newest<T>(list: &mut Vec<T>, matters: impl Fn(&T) -> bool) {
@@ -230,6 +255,7 @@ impl Conversations {
             store: Mutex::new(store),
             stages: Mutex::default(),
         };
+        conversations.account_changed();
         // A draft being made when the service stopped has no result to wait for (AC-7): it
         // failed, and no second model call is started for it.
         conversations.update(|s| {
@@ -266,6 +292,14 @@ impl Conversations {
             let _ = crate::ipc::transport::write_private_file(&Self::file_of(&self.paths), &bytes);
         }
         out
+    }
+
+    /// Another account may be here now; without one, those of the last stay.
+    pub fn account_changed(&self) {
+        let account = crate::account::load(&self.paths).map(|a| a.account_id);
+        if let Some(account) = account.filter(|a| self.read(|s| s.account != *a)) {
+            self.update(|s| s.turn_to(&account));
+        }
     }
 
     fn incoming(&self, id: &str) -> Option<Incoming> {
@@ -1111,6 +1145,17 @@ mod tests {
         c: Arc<Conversations>,
     }
 
+    fn started(paths: StatePaths, runtime: tokio::runtime::Handle) -> Conversations {
+        let link = Arc::new(Link::start(paths.clone(), runtime.clone()));
+        let registry = weavr_session::SessionRegistry::new(
+            weavr_session::Store::open(&paths.db).unwrap(),
+            Arc::new(RandomIds),
+            Arc::new(weavr_session::SystemClock),
+            "test".into(),
+        );
+        Conversations::new(paths, runtime, link, registry)
+    }
+
     /// A device with no account: the link sends nothing, so only local state changes.
     fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
@@ -1120,15 +1165,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let link = Arc::new(Link::start(paths.clone(), runtime.handle().clone()));
-        let registry = weavr_session::SessionRegistry::new(
-            weavr_session::Store::open(&paths.db).unwrap(),
-            Arc::new(RandomIds),
-            Arc::new(weavr_session::SystemClock),
-            "test".into(),
-        );
-        let handle = runtime.handle().clone();
-        let c = Arc::new(Conversations::new(paths, handle, link, registry));
+        let c = Arc::new(started(paths, runtime.handle().clone()));
         Fixture {
             _dir: dir,
             _runtime: runtime,
@@ -1192,6 +1229,41 @@ mod tests {
             live: false,
             failure_untold: false,
         }
+    }
+
+    fn log_in(c: &Conversations, login: &str) {
+        let account = json!({"server": "http://x", "account_id": format!("acc_{login}"),
+            "login": login, "device_id": "dev_1", "device_name": "pc"});
+        let file = crate::account::account_file(&c.paths);
+        std::fs::write(file, account.to_string()).unwrap();
+        c.account_changed();
+    }
+
+    /// `identity-2` AC-6. Those from before accounts were noted go to the first one found.
+    #[test]
+    fn questions_are_shown_only_while_their_account_is_here() {
+        let f = fixture();
+        f.c.update(|s| s.inbox.push(item("answered", "grt_1")));
+        let shown = |c: &Conversations| {
+            let Response::Json { value } = c.list_inbox() else {
+                panic!("no list");
+            };
+            let list = value.as_array().unwrap().len();
+            (list, c.questions().len(), c.incoming("req_1").is_some())
+        };
+        let (all, none) = ((1, 1, true), (0, 0, false));
+        for (login, sees) in [("elif", all), ("deniz", none), ("elif", all)] {
+            log_in(&f.c, login);
+            assert_eq!(shown(&f.c), sees, "{login}");
+        }
+        log_in(&f.c, "deniz");
+        // Also after a restart, and logging out hides nothing by itself.
+        let again = started(f.c.paths.clone(), f.c.runtime.clone());
+        assert_eq!(shown(&again), none);
+        log_in(&again, "elif");
+        std::fs::remove_file(crate::account::account_file(&again.paths)).unwrap();
+        again.account_changed();
+        assert_eq!(shown(&again), all);
     }
 
     #[test]

@@ -180,6 +180,10 @@ pub enum Effect {
     Connect {
         server: String,
     },
+    /// The same for another account, which takes the place of the one that is here.
+    ChangeUser {
+        server: String,
+    },
     CancelLogin,
     Browse {
         url: String,
