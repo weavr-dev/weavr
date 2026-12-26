@@ -102,7 +102,7 @@ jobs:
 
       - name: The wiki, its links and both languages (docs/wiki/check/check.py)
         if: ${{ !cancelled() }}
-        run: python3 docs/wiki/check/check.py
+        run: python3 docs/wiki/check/check.py && python3 docs/wiki/check/test-check.py
 
       - name: The release with a number (ci/release.py)
         if: ${{ !cancelled() }}

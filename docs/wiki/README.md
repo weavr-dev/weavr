@@ -48,6 +48,8 @@ A new page needs a file in both languages and a row in `index.md`. Number 23 is 
 - Names of buttons and settings are written **bold**, exactly as in the message catalogs: `apps/weavr/messages/` here, `locales/` in the repository `weavr-app`. In Turkish the text of the same key.
 - Address the reader as "you", in Turkish as "sen".
 - Link to other pages by file name (`teams.md`), without a heading (`#…`), because headings differ between the languages. Links to anything outside the wiki are whole addresses, so that they work in the repository and on the site.
+- Only these forms: headings, paragraphs, lists, tables, code, notes (`>`), bold and leaning words, links, and a picture on a line of its own (PNG, at most 4000 × 4000 and 1 MB). weavr.dev cannot show HTML, footnotes or struck words, and shows no new version of the wiki while one is in it. The check names the file and the line.
+- The name of a file is the address of its page, so it stays when the title changes: small letters, digits and `-`.
 - A picture that is still missing is a comment, `<!-- picture: what it shows -->`, and has a section in `pictures.md`.
 - Examples use the project `shop` and the made-up people deniz and elif.
 - Never: real names, accounts, paths or output of a computer; keys; anything about how the server is run; a weakness that is not public. For a weakness use [private reporting](https://github.com/weavr-dev/weavr/security).
@@ -62,7 +64,9 @@ python check/check.py --online
 python check/check.py --core <weavr> --app <weavr-app>
 ```
 
-The first looks at headers, links between pages, the same headings, tables, code and commands in both languages, every command and option against the help of the program, and the examples. The second also asks every address on the web. The third also compares the names of buttons and the tables of keys with the two repositories. It ends with 1 if something is wrong. Lines with `look:` are for a person to judge: text in bold that is no label of the program.
+The first looks at headers, links between pages, forms that weavr.dev cannot show, the same headings, tables, code and commands in both languages, every command and option against the help of the program, and the examples. The second also asks every address on the web. The third also compares the names of buttons and the tables of keys with the two repositories. It ends with 1 if something is wrong. Lines with `look:` are for a person to judge: text in bold that is no label of the program.
+
+`check/markdown.py` is the file that draws the pages on weavr.dev, byte for byte. A form that it does not know is therefore wrong here too. It changes only together with weavr.dev. After changing the check, run `python check/test-check.py`.
 
 When a new version changes commands, renew `check/help/en.txt` and `check/help/tr.txt`: the output of `--help` of every command, each after a line `##### weavr <command>`.
 

@@ -7,6 +7,7 @@
 
 Ends with 1 if anything is wrong."""
 import json, os, re, sys, urllib.request
+import markdown
 sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -35,6 +36,7 @@ class Page:
         head = re.match(r"---\n(.*?)\n---\n", text, re.S)
         self.head = dict(l.split(": ", 1) for l in head[1].splitlines() if ": " in l) if head else {}
         self.body = text[head.end():] if head else text
+        self.first = text[:head.end()].count("\n") + 1 if head else 1
         self.blocks = [(kind, re.sub(r"^" + pad, "", code, flags=re.M)) for pad, kind, code in FENCE.findall(self.body)]
         self.prose = FENCE.sub("", self.body)
         self.heads = re.findall(r"^(#+) (.+)$", self.prose, re.M)
@@ -93,6 +95,30 @@ for lang in pages:
 for to in re.findall(r"\]\(([^)\s]+\.md)\)", index):
     if not os.path.exists(os.path.join(ROOT, to)):
         bad("index.md", f"dead link: {to}")
+
+# ---- what weavr.dev can show ----
+# It draws the pages with the same markdown.py, and shows no new wiki at all while one form is not known to it.
+def picture(to, says):
+    path = os.path.join(ROOT, "en", to)
+    if not re.fullmatch(r"\.\./pictures/([\w-]+/)*[\w.-]+\.png", to) or not os.path.exists(path):
+        raise ValueError(f"{to}: there is no such picture in pictures/")
+    with open(path, "rb") as file:
+        data = file.read()
+    whole = data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR" and data.endswith(b"IEND\xaeB`\x82")
+    if not whole or len(data) > 1 << 20 or not all(0 < int.from_bytes(data[at:at + 4], "big") <= 4000 for at in (16, 20)):
+        raise ValueError(f"{to}: not a PNG of at most 4000 x 4000 and 1 MB")
+    return ""
+for lang in pages:
+    for name, p in pages[lang].items():
+        if not re.fullmatch(r"(?!(index|tr)\.)[a-z0-9]+(-[a-z0-9]+)*\.md", name):
+            bad(p.at, "its name is its address: small letters, digits and -, and neither index nor tr")
+        if not p.head.get("order", "1").isdecimal():
+            bad(p.at, "order is not a number")
+        try:
+            markdown.page(p.body, p.first, picture=picture)
+        except markdown.Unknown as e:
+            bad(f"{p.at}, line {e.line}", f"{e} (weavr.dev cannot show it)")
+
 if ONLINE:
     for address in sorted(addresses):
         try:
