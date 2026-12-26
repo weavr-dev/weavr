@@ -1030,9 +1030,15 @@ impl Conversations {
 
     /// The questions the interface shows: open ones, and those that ended just now.
     pub fn questions(&self) -> Vec<QuestionView> {
+        self.questions_of(&self.account())
+    }
+
+    /// The same for one account; nothing while another one is here.
+    pub fn questions_of(&self, account: &str) -> Vec<QuestionView> {
         let fresh = now_ms() - JUST_ENDED_MS;
         let mut list = self.read(|s| {
-            let shown = s.inbox.iter().filter(|i| {
+            let its = s.inbox.iter().filter(|_| s.account == account);
+            let shown = its.filter(|i| {
                 matches!(i.status.as_str(), "delivered" | "running" | "draft")
                     || i.updated_ms >= fresh
             });

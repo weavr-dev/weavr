@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use weavr_client::question_ends;
 use weavr_policy::Capability;
 use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody, WorkBody};
 use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody};
@@ -21,6 +22,7 @@ use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::Local;
+use crate::remote_access::questions::Asked;
 use crate::remote_access::state::{self, Inside};
 use crate::remote_access::store::Browser;
 use crate::remote_access::stream::{self, Frames};
@@ -334,6 +336,28 @@ impl Local for DaemonHandler {
         let found = keys.find(|one| *one == key);
         let file = found.and_then(|key| self.icons.file(key));
         file.ok_or(RemoteError::NotFound)
+    }
+
+    fn questions(&self, account: &str) -> Vec<Asked> {
+        let views = self.conversations.questions_of(account);
+        if views.is_empty() {
+            return Vec::new();
+        }
+        let sessions = self.state().sessions;
+        let grants = crate::grants::local_copy_of(&self.paths, account).unwrap_or_default();
+        let asked = views.into_iter().map(|mut view| {
+            let session = sessions.iter().find(|s| s.id == view.session_id);
+            if let Some(session) = session {
+                // It may have another name since it was asked.
+                view.alias.clone_from(&session.name);
+            }
+            Asked {
+                agent: session.and_then(|s| Some(s.agent.as_ref()?.name.clone())),
+                ends_ms: question_ends(view.expires_ms, &view.grant_id, &grants),
+                view,
+            }
+        });
+        asked.collect()
     }
 }
 
