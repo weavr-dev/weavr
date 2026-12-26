@@ -609,7 +609,7 @@
   "remote.on": "Remote access is on: your paired browsers can reach this computer.",
   "remote.off": "Remote access is off: no browser can reach this computer.",
   "remote.turned_off": "Remote access is off. Browsers that were connected are cut.",
-  "remote.allows": "Whoever uses a paired browser can do on this computer what you can do: they see every terminal, type in it and can run any program. Forget a browser here when you no longer use it; after 90 days without use it is forgotten by itself.",
+  "remote.allows": "Whoever uses a paired browser can do on this computer what you can do: they see every terminal and what your agents run in the background, type into the terminals and can run any program. Forget a browser here when you no longer use it; after 90 days without use it is forgotten by itself.",
   "remote.on_next": "Pair a browser with: weavr remote pair",
   "remote.none_paired": "No browser is paired. Pair one with weavr remote pair.",
   "remote.browsers_header": "BROWSER\tID\tLAST USED",

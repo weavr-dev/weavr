@@ -26,7 +26,11 @@ fn list(value: &Value) -> &Vec<Value> {
 
 #[test]
 fn wr_code_13_every_remote_message_matches_the_contract() {
-    for name in ["remote-1/messages", "remote-2/messages"] {
+    for name in [
+        "remote-1/messages",
+        "remote-2/messages",
+        "remote-3/messages",
+    ] {
         every_message_matches(&contract(name));
     }
 }
