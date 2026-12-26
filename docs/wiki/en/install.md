@@ -181,7 +181,7 @@ The app comes from a repository of its own, so the last word is another one:
 gh attestation verify weavr-app-1.0.13-windows-x86_64.zip --repo weavr-dev/weavr-app
 ```
 
-Name the file as you downloaded it. "Verification succeeded" means that a workflow of that public repository built exactly this file. Any other end means that it is not proven, also when it only says `HTTP 404`.
+Name the file as you downloaded it. "Verification succeeded" means that exactly this file came out of a workflow of that public repository. Any other end means that it is not proven, also when it only says `HTTP 404`.
 
 This is not a signature for Windows, so Windows goes on asking.
 

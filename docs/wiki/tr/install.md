@@ -181,7 +181,7 @@ Uygulama ayrı bir depodan gelir, bu yüzden son sözcük değişir:
 gh attestation verify weavr-app-1.0.13-windows-x86_64.zip --repo weavr-dev/weavr-app
 ```
 
-Dosyayı indirdiğin adıyla yaz. "Verification succeeded" çıkarsa tam bu dosyayı herkese açık o depodaki bir iş akışı derlemiştir. Başka her sonuç, yalnızca `HTTP 404` yazsa bile, kanıtlanmadığı anlamına gelir.
+Dosyayı indirdiğin adıyla yaz. "Verification succeeded" çıkarsa tam bu dosya herkese açık o deponun bir iş akışından çıkmıştır. Başka her sonuç, yalnızca `HTTP 404` yazsa bile, kanıtlanmadığı anlamına gelir.
 
 Bu, Windows için bir imza değildir; Windows sormaya devam eder.
 
