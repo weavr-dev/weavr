@@ -143,6 +143,16 @@ Daha fazlası: [hesap](account.md), [terminallerin tarayıcıda](browser.md).
 | `weavr update --off` ◆ | Yeni sürümleri yalnızca sen isteyince kurar | `weavr update --off` |
 | `weavr update --on` ◆ | Yeni sürümler kendiliğinden gelir | `weavr update --on` |
 
+## Günlük sayım
+
+| Komut | Ne yapar | Örnek |
+| --- | --- | --- |
+| `weavr count` | Günlük sayımın açık olup olmadığını ve tam olarak ne gittiğini gösterir | `weavr count` |
+| `weavr count --on` ◆ | İzin verir | `weavr count --on` |
+| `weavr count --off` | Bitirir | `weavr count --off` |
+
+Evet demeden hiçbir şey gönderilmez. Daha fazlası: [sunucu ne görür](what-the-server-sees.md).
+
 ## Çıkış kodları
 
 | Kod | Anlamı |

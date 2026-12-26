@@ -98,6 +98,7 @@ Yazı tipi ve boyutu Weavr'da değil, terminal programında ayarlanır.
 | --- | --- |
 | `WEAVR_LANG` | `en` ya da `tr`: komutun ve terminal arayüzünün dili |
 | `WEAVR_HOME` | Weavr'ın tuttuğu her şey için başka bir klasör. Kendi klasörü olan bir Weavr'ın kendi servisi ve kendi terminalleri olur |
+| `WEAVR_NO_COUNT` | Değeri `1` ise, ne yanıt verilmiş olursa olsun [günlük sayım](what-the-server-sees.md) kapalı kalır. Yerel servis başlarken okunur |
 | `NO_COLOR` | Terminal arayüzü renk kullanmaz |
 
 ## Sırada

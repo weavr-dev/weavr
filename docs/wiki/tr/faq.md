@@ -31,7 +31,7 @@ Aynı terminalleri gösterirler. Uygulamada mesajlar, modlar, temalar ve Windows
 
 ### Weavr hesapsızken internete bağlanır mı?
 
-Günde bir kez weavr.dev'e yeni sürüm olup olmadığını sorar, GitHub'a da yalnızca varsa. Bu istekler seninle, terminallerinle ya da projelerinle ilgili hiçbir şey söylemez. `weavr update --off` onları kapatır; Weavr'ı [onlar olmadan da kurabilirsin](install.md). Uygulama galeriyi sen açınca alır. Listenin tamamı [sunucu ne görür](what-the-server-sees.md) sayfasındadır.
+Günde bir kez weavr.dev'e yeni sürüm olup olmadığını sorar, GitHub'a da yalnızca varsa. Bu istekler seninle, terminallerinle ya da projelerinle ilgili hiçbir şey söylemez. `weavr update --off` onları kapatır; Weavr'ı [onlar olmadan da kurabilirsin](install.md). Yalnızca günlük sayıma evet dediysen Weavr günde bir kez app.weavr.dev'e sürümünü, sistemini ve galeriden açık olan modları da bildirir. Uygulama galeriyi sen açınca alır. Listenin tamamı [sunucu ne görür](what-the-server-sees.md) sayfasındadır.
 
 ## Terminaller
 

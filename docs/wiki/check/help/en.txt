@@ -29,6 +29,7 @@ This computer and your account:
   status        Show whether you are logged in and connected to the server
   devices       List the computers of your account, rename or remove one
   remote        Use this computer's terminals from your own browser
+  count         Show whether this computer is counted once a day, and what is sent
   daemon        Stop the local service that keeps your terminals running
 Keeping Weavr current:
   update        Install the newest Weavr now; it never ends a terminal
@@ -847,6 +848,19 @@ Arguments:
   <BROWSER>  The browser's name or id, as weavr remote shows them
 
 Options:
+  -h, --help  Show this help
+
+##### weavr count
+Show whether this computer is counted once a day, and what is sent
+
+Nothing is sent unless you allow it. It has no name and no identifier in it.
+
+Usage: weavr count [OPTIONS]
+
+Options:
+      --on    Allow it
+      --off   End it
+      --json  Print the result as JSON, for scripts
   -h, --help  Show this help
 
 ##### weavr daemon

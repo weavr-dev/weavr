@@ -522,6 +522,10 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             let ask = crate::update::Ask::of(check, on, off);
             crate::update::run(&mut conn, m, ask, json).await
         }
+        Command::Count { on, off, json } => {
+            let answer = (on || off).then_some(on);
+            crate::count::run(&mut conn, m, answer, json).await
+        }
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => log_in(&paths, m, server, name, dev).await,
         Command::Logout { all: false } => logout(&mut conn, &paths, m).await,

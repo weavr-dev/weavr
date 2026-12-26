@@ -52,7 +52,14 @@ pub const PROTOCOL: u32 = 1;
 /// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
 ///
 /// 16: [`Request::RemoteApproval`]; `remote_approval` in a [`RemoteBrowser`].
-pub const CONTRACT: u32 = 16;
+///
+/// 17: [`Request::CountStatus`] and the three below it. A service that says 16 may know them, but
+/// takes no yes: a surface shows it neither the question nor a switch.
+pub const CONTRACT: u32 = 17;
+
+/// The number of the question about the daily count that this build's surfaces have the text of
+/// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
+pub const COUNT_QUESTION: u32 = 1;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

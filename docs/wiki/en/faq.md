@@ -31,7 +31,7 @@ Because the programs are not signed yet. The installer checks every download aga
 
 ### Does Weavr connect to the internet without an account?
 
-Once a day it asks weavr.dev for a new version, and GitHub only if there is one. The requests say nothing about you, your terminals or your projects. `weavr update --off` turns them off, and you can [install Weavr without them](install.md). The app gets the gallery when you open it. [What the server sees](what-the-server-sees.md) has the whole list.
+Once a day it asks weavr.dev for a new version, and GitHub only if there is one. The requests say nothing about you, your terminals or your projects. `weavr update --off` turns them off, and you can [install Weavr without them](install.md). Only if you said yes to the daily count, Weavr also tells app.weavr.dev once a day its version, your system and the mods from the gallery that are on. The app gets the gallery when you open it. [What the server sees](what-the-server-sees.md) has the whole list.
 
 ## Terminals
 

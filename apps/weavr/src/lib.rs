@@ -6,6 +6,7 @@ pub mod agents;
 pub mod attach;
 mod browsers;
 pub mod commands;
+mod count;
 mod help;
 mod inbox;
 mod language;
@@ -186,6 +187,14 @@ pub enum Command {
     Update {
         #[arg(long, conflicts_with_all = ["on", "off"])]
         check: bool,
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        #[arg(long)]
+        off: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    Count {
         #[arg(long, conflicts_with = "off")]
         on: bool,
         #[arg(long)]

@@ -16,9 +16,12 @@ Without an account no server stands between you and your terminals: they run on 
 | Once a day, by itself | weavr.dev, for the newest version | That a Weavr asks, and whether it has the app. When it gets a new version, also for which system |
 | Only if there is a newer version | GitHub, whether it names the same file | That a Weavr is about to go to this version. For the app also for which system |
 | When you open the gallery in the app | weavr.dev for the list and for the README of the entry you open, GitHub for what you install | At weavr.dev, that somebody opened the gallery, and which entries. At GitHub, what you install |
+| Once a day, only if you said yes to the daily count | Weavr's server, app.weavr.dev, also without an account | Which version you have and for which system; each mod from the gallery that is on, one at a time |
 | While you are logged in | Weavr's server, app.weavr.dev | What the next table says |
 
 As with every connection, the other side also sees your network address and the time. The two looks for a new version say nothing about your account, the name of your computer, your terminals or your projects, and not which version you have. `weavr update --off` [turns both off](update-and-uninstall.md).
+
+**The daily count.** Weavr counts this computer only if you allow it with `weavr count --on`. Without a yes nothing is sent. After a yes it goes to app.weavr.dev, because weavr.dev only hands out files. There is no name and no identifier in it, and nothing about your account, terminals or projects. If you have an account, your computer is connected to the same address, but the count comes over a connection of its own and is not brought together with your account. Your network address is not written down with it. Only sums for each day are kept, and they stand for computers whose user said yes. `weavr count` shows exactly what is sent, and `weavr count --off` ends it. Where `WEAVR_NO_COUNT` is `1`, nothing is counted.
 
 Two things in Weavr make connections of their own. A mod reaches only the addresses you [allowed it](mods-and-themes.md). Your AI tools connect to their providers.
 

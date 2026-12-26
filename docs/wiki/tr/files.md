@@ -39,6 +39,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `team-commands` | Ekip komutlarının yönergeleri, Weavr oluşturduysa |
 | `remote.json` | Uzaktan erişimin açık olup olmadığı ve eşleştirdiğin tarayıcılar |
 | `update.json`, `update-app.json` | Güncellemelerin kendiliğinden gelip gelmediği ve hangi sürümün hazır olduğu |
+| `count.json` | Günlük sayım için verdiğin yanıt ve bugün ne gittiği |
 | `mods`, `designs` | Kurduğun ya da yazdığın modlar ve temalar |
 | `mods-data`, `mods.json` | Modların sakladıkları ve onlara verdiğin izinler |
 | `agents` | Ajanlar için kendi şablonların |
