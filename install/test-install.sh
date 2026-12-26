@@ -162,5 +162,29 @@ out="$(install LC_ALL=tr_TR.UTF-8)"
 echo "$out" | grep -q "kuruldu"
 check "Turkish messages" $? "$out"
 
+# The line for the PATH has to name a file that the shell reads. This computer says it is a Mac.
+mkdir -p "$root/mac"
+printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; *) echo %s ;; esac\n' "$(uname -m)" > "$root/mac/uname"
+chmod +x "$root/mac/uname"
+here_target="$target"
+target="macos-${target#*-}"
+release 0.0.2 "" ""
+target="$here_target"
+on_a_mac() { install WEAVR_VERSION=0.0.2 PATH="$root/mac:$PATH" "$@"; }
+out="$(on_a_mac SHELL=/bin/zsh)"
+echo "$out" | grep -q "for example: .* >> ~/\.zprofile$"
+check "zsh on a Mac: ~/.zprofile" $? "$out"
+out="$(on_a_mac SHELL=/bin/zsh LC_ALL=tr_TR.UTF-8)"
+echo "$out" | grep -q "PATH'ine ekle.* >> ~/\.zprofile$"
+check "the same in Turkish" $? "$out"
+out="$(on_a_mac SHELL=/bin/bash)"
+echo "$out" | grep -q "for example: .* >> ~/\.profile$"
+check "another shell on a Mac: ~/.profile" $? "$out"
+if [ "${target%%-*}" = linux ]; then
+    out="$(install SHELL=/bin/zsh)"
+    echo "$out" | grep -q "for example: .* >> ~/\.profile$"
+    check "Linux: ~/.profile" $? "$out"
+fi
+
 if [ "$failures" -gt 0 ]; then echo "$failures failed"; exit 1; fi
 echo "all passed"
