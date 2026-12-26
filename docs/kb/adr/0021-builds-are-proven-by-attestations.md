@@ -1,6 +1,6 @@
 # ADR-0021: Builds are proven by attestations; Windows files stay unsigned for now
 
-- **Status:** Accepted
+- **Status:** Accepted · amended by: ADR-0023 (how an update checks what it downloads)
 - **Date:** 2026-12-26
 - **Decided by:** Founder
 - **Related:** supersedes ADR-0012 · ADR-0014, ADR-0017
