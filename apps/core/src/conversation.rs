@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use weavr_client::{QuestionView, now_ms};
+use weavr_client::{Decided, QuestionView, now_ms};
 use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
 use weavr_session::{IdSource, RandomIds, workspace_key};
 use weavr_types::shown_text;
@@ -51,7 +51,7 @@ pub struct Sent {
 }
 
 /// A question that came to one of this device's sessions.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Incoming {
     pub request_id: String,
     pub conversation_id: Option<String>,
@@ -83,9 +83,16 @@ pub struct Incoming {
     /// The agent open in the session has it.
     #[serde(default)]
     pub live: bool,
-    /// The draft was cut off by a stop of the service, and the relay has not heard of it yet.
+    /// The draft was cut off by a stop of the service, or the owner declined, and the relay has
+    /// not heard of it yet.
     #[serde(default)]
     pub failure_untold: bool,
+    /// Rises with everything that happens to it; only [`Conversations::update`] counts.
+    #[serde(default)]
+    pub rev: u64,
+    /// What its owner decided, the first one first (`conversation-6` A-3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decided: Vec<Decided>,
 }
 
 impl Incoming {
@@ -125,6 +132,104 @@ impl Incoming {
                 _ => None,
             },
             way,
+            rev: Some(self.rev),
+            decided: self.decided,
+        }
+    }
+}
+
+/// What can be decided about a question (`conversation-6` §5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    Accept,
+    Decline,
+    /// The draft as it is, or the owner's own words.
+    Send(Option<String>),
+    Discard,
+}
+
+/// The owner of a session, deciding.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Owner<'a> {
+    /// The browser they decide in, by its label; `None`: at this computer.
+    pub browser: Option<&'a str>,
+    /// [`Incoming::rev`] of what they saw, if their surface knows it.
+    pub saw: Option<u64>,
+}
+
+/// Why nothing was decided: a code, or `None` where the question itself says it.
+type Refused = Option<&'static str>;
+
+impl Choice {
+    fn word(&self) -> &'static str {
+        match self {
+            Choice::Accept => "accept",
+            Choice::Decline => "decline",
+            Choice::Send(_) => "send",
+            Choice::Discard => "discard",
+        }
+    }
+
+    /// What a surface hears that comes too late with it.
+    fn too_late(&self) -> &'static str {
+        match self {
+            Choice::Accept => "not_waiting",
+            Choice::Send(_) => "no_draft",
+            Choice::Decline | Choice::Discard => "already_ended",
+        }
+    }
+
+    /// Whether it can be decided on the question as it is. `queued`: its agent does not have it
+    /// yet.
+    fn fits(&self, item: &Incoming, queued: bool) -> Result<(), Refused> {
+        let fits = match (self, item.status.as_str()) {
+            // Its grant ended before the owner came to it.
+            (Choice::Accept, "revoked") => return Err(Some("revoked")),
+            (Choice::Send(_), "revoked") => return Err(None),
+            (Choice::Accept, status) => status == "delivered",
+            (Choice::Send(_), "draft" | "ready") => true,
+            // Written by the owner, without an agent or before it got the question.
+            (Choice::Send(own), "delivered") => own.is_some(),
+            (Choice::Send(own), "running") => own.is_some() && queued,
+            (Choice::Send(_), _) => false,
+            (Choice::Decline | Choice::Discard, status) => !final_incoming(status),
+        };
+        fits.then_some(()).ok_or(Some(self.too_late()))
+    }
+
+    /// Writes it into the question, with whose decision it was.
+    fn write(&self, item: &mut Incoming, owner: Option<Owner<'_>>) {
+        match self {
+            Choice::Accept => {
+                item.status = "running".into();
+                item.live = true;
+                item.detail = None;
+            }
+            Choice::Send(own) => {
+                if matches!(item.status.as_str(), "delivered" | "running") {
+                    // What is sent now is not the open agent's.
+                    item.live = false;
+                    item.source = Some("owner".into());
+                    item.detail = None;
+                }
+                if let Some(text) = own {
+                    item.draft = Some(text.clone());
+                }
+                item.status = "sending".into();
+            }
+            Choice::Decline | Choice::Discard => {
+                let discards = *self == Choice::Discard;
+                item.status = if discards { "discarded" } else { "declined" }.into();
+                item.failure_untold = true;
+            }
+        }
+        item.updated_ms = now_ms();
+        if let Some(owner) = owner {
+            item.decided.push(Decided {
+                what: self.word().into(),
+                at_ms: item.updated_ms,
+                browser: owner.browser.map(str::to_owned),
+            });
         }
     }
 }
@@ -202,6 +307,28 @@ impl Store {
         });
         others.push(std::mem::replace(self, its));
         self.others = others;
+    }
+
+    /// The questions of each account.
+    fn inboxes(&self) -> Vec<(String, Vec<Incoming>)> {
+        let all = std::iter::once(self).chain(&self.others);
+        all.map(|s| (s.account.clone(), s.inbox.clone())).collect()
+    }
+
+    /// Counts on for each question that is no longer as it was `before`, so that nobody decides
+    /// on a text they did not see (`conversation-6` AC-7): also for one whose account just left.
+    fn count(&mut self, before: &[(String, Vec<Incoming>)]) {
+        let its = before
+            .iter()
+            .filter(|(account, _)| *account == self.account);
+        let its: Vec<_> = its.flat_map(|(_, inbox)| inbox).collect();
+        for item in &mut self.inbox {
+            let was = its.iter().find(|i| i.request_id == item.request_id);
+            if let Some(was) = was.filter(|was| **was != item) {
+                item.rev = was.rev + 1;
+            }
+        }
+        self.others.iter_mut().for_each(|o| o.count(before));
     }
 
     /// Keeps what is open or untold, and of the rest the newest [`KEPT`].
@@ -318,7 +445,9 @@ impl Conversations {
             .store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = store.inboxes();
         let out = change(&mut store);
+        store.count(&before);
         store.drop_old();
         if let Ok(bytes) = serde_json::to_vec_pretty(&*store) {
             let _ = crate::files::write(&Self::file_of(&self.paths), &bytes);
@@ -365,9 +494,20 @@ impl Conversations {
         self.read(|s| s.inbox.iter().find(|i| i.request_id == id).cloned())
     }
 
+    /// The question `id` of `account`; `None` while another one is active, which may have a
+    /// question with the same id: the asker makes it.
+    fn incoming_of(&self, account: &str, id: &str) -> Option<Incoming> {
+        self.read(|s| {
+            let mut inbox = s.inbox.iter().filter(|_| s.account == account);
+            inbox.find(|i| i.request_id == id).cloned()
+        })
+    }
+
+    /// One that ended stays as it ended, also when its owner decided a moment ago.
     fn set_incoming(&self, id: &str, status: &str, detail: Option<&str>) {
         self.update(|s| {
-            if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
+            let mut inbox = s.inbox.iter_mut();
+            if let Some(i) = inbox.find(|i| i.request_id == id && !final_incoming(&i.status)) {
                 i.status = status.into();
                 if let Some(d) = detail {
                     i.detail = Some(d.into());
@@ -507,7 +647,11 @@ impl Conversations {
     }
 
     pub fn show_incoming(&self, id: &str) -> Response {
-        match self.incoming(id) {
+        self.show_of(&self.account(), id)
+    }
+
+    fn show_of(&self, account: &str, id: &str) -> Response {
+        match self.incoming_of(account, id) {
             Some(i) => Response::Json {
                 value: self.told(&i),
             },
@@ -518,6 +662,11 @@ impl Conversations {
     /// As the inbox gives it: while its agent does not have it yet, also what it `waits_for`.
     fn told(&self, item: &Incoming) -> Value {
         let mut told = json!(item);
+        // Kept, and shown by no command yet (`conversation-6` A-3).
+        if let Some(fields) = told.as_object_mut() {
+            fields.remove("rev");
+            fields.remove("decided");
+        }
         if let Some(wait) = self.waits_for(item) {
             told["waits_for"] = json!(wait);
         }
@@ -530,26 +679,6 @@ impl Conversations {
             Some(Step::Queued(wait)) if item.status == "running" => Some(*wait),
             _ => None,
         }
-    }
-
-    /// Takes a question back that its agent does not have yet; `false` when it is too late.
-    fn take_back(&self, id: &str) -> bool {
-        // Held meanwhile: the agent gets it only after its step was set, and only if it still
-        // runs then.
-        let stages = self.stages();
-        if !matches!(stages.get(id), Some(Step::Queued(_))) {
-            return false;
-        }
-        self.update(|s| {
-            let mut inbox = s.inbox.iter_mut();
-            let item = inbox.find(|i| i.request_id == id && i.status == "running");
-            let taken = item.map(|i| {
-                i.status = "delivered".into();
-                // What is sent now is not the open agent's.
-                i.live = false;
-            });
-            taken.is_some()
-        })
     }
 
     /// Ends the open questions whose grant is gone, however it ended: nobody can accept them
@@ -591,54 +720,136 @@ impl Conversations {
         self.send(&envelope(Kind::Decline, id, json!({"reason": reason})))
     }
 
+    /// The one way to decide about a question (WR-ARC-02): what its owner decides, and without
+    /// an `owner` what their share lets through by itself. What may take a moment is asked
+    /// first; then the decision is written down, in one step, and only then does anything leave.
+    /// `account`: whose question it is.
+    pub fn decide(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        choice: &Choice,
+        owner: Option<Owner<'_>>,
+    ) -> Response {
+        let Some(item) = self.incoming_of(account, id) else {
+            return Response::NotFound;
+        };
+        let settled = self.may_be_decided(account, &item, choice);
+        match settled.and_then(|()| self.settle(account, &item, choice, owner)) {
+            Ok(()) => self.carry_out(account, &item, choice),
+            Err(Some(code)) => refusal(code),
+            Err(None) => self.show_of(account, id),
+        }
+    }
+
+    /// What may take a moment: whether the share still stands, and an agent can answer.
+    fn may_be_decided(
+        &self,
+        account: &str,
+        item: &Incoming,
+        choice: &Choice,
+    ) -> Result<(), Refused> {
+        choice.fits(item, self.waits_for(item).is_some())?;
+        match (choice, item.status.as_str()) {
+            (Choice::Accept, _) => {
+                if !self.last_run_ended(&item.request_id) {
+                    return Err(Some(choice.too_late()));
+                }
+                self.still_allowed(account, item)?;
+                match self.panes.way(&item.session_id) {
+                    Way::None => Err(Some("no_agent")),
+                    Way::Yourself => Err(Some("cannot_answer")),
+                    Way::Live => Ok(()),
+                }
+            }
+            // The device's own copy first (K9 at the device): a grant gone here never sends.
+            (Choice::Send(_), "draft" | "ready") => match self.held_or_ended(account, item) {
+                Some(false) => Err(None),
+                _ => Ok(()),
+            },
+            (Choice::Send(_), _) => self.still_allowed(account, item).map_err(Some),
+            (Choice::Decline | Choice::Discard, _) => Ok(()),
+        }
+    }
+
+    /// Compares the question with what was `seen` of it and writes the decision down, in one
+    /// step: of two at once only the first one counts (`conversation-6` AC-7).
+    fn settle(
+        &self,
+        account: &str,
+        seen: &Incoming,
+        choice: &Choice,
+        owner: Option<Owner<'_>>,
+    ) -> Result<(), Refused> {
+        let barred = match choice {
+            // Its relay was asked a moment ago.
+            Choice::Accept => None,
+            _ if !self.link.stands(account) => Some("not_linked"),
+            Choice::Send(_) if self.still_held(account, seen).is_none() => Some("unverified"),
+            _ => None,
+        };
+        // Held meanwhile: the agent gets a question only after its step was set, and only if it
+        // still runs then.
+        let stages = self.stages();
+        let queued = matches!(stages.get(&seen.request_id), Some(Step::Queued(_)));
+        self.update(|s| {
+            // Another account may have come in between, whose question it is not.
+            if s.account != account {
+                return Err(Some("unverified"));
+            }
+            let mut inbox = s.inbox.iter_mut();
+            let item = inbox.find(|i| i.request_id == seen.request_id);
+            let item = item.ok_or(None)?;
+            choice.fits(item, queued)?;
+            match owner.and_then(|o| o.saw) {
+                Some(rev) if rev != item.rev => return Err(Some("changed")),
+                None if item.status != seen.status => return Err(Some(choice.too_late())),
+                _ => {}
+            }
+            if barred.is_some() {
+                // Nothing is decided, but what the owner wrote is not lost.
+                if let (Choice::Send(Some(text)), "draft") = (choice, item.status.as_str()) {
+                    item.draft = Some(text.clone());
+                }
+                return Err(barred);
+            }
+            choice.write(item, owner);
+            Ok(())
+        })
+    }
+
+    /// Lets go what waited for the decision. Should the link be gone by now, `retry_ready` does
+    /// it later.
+    fn carry_out(self: &Arc<Self>, account: &str, seen: &Incoming, choice: &Choice) -> Response {
+        let id = &seen.request_id;
+        let Some(item) = self.incoming_of(account, id) else {
+            return Response::NotFound;
+        };
+        match choice {
+            Choice::Accept => return self.put_to_agent(account, item),
+            Choice::Send(_) => self.send_or_end(account, &item),
+            Choice::Decline | Choice::Discard => self.tell_end(account, &item),
+        }
+        self.show_of(account, id)
+    }
+
     /// The intake gate: the owner lets the question reach the agent open in the session. A busy
     /// agent's work is not interrupted (AC-4): the question waits for it.
     /// A question whose request expired or whose grant is gone never reaches the agent, even
     /// if the grant was taken back elsewhere (WR-SEC-05).
     pub fn accept(self: &Arc<Self>, id: &str) -> Response {
-        let account = self.account();
-        let Some(item) = self.incoming(id) else {
-            return Response::NotFound;
-        };
-        match item.status.as_str() {
-            "delivered" => {}
-            // Its grant ended before the owner came to it.
-            "revoked" => return refusal("revoked"),
-            _ => return refusal("not_waiting"),
-        }
-        if !self.last_run_ended(id) {
-            return refusal("not_waiting");
-        }
-        if let Err(code) = self.still_allowed(&account, &item) {
-            return refusal(code);
-        }
-        match self.panes.way(&item.session_id) {
-            Way::None => return refusal("no_agent"),
-            Way::Yourself => return refusal("cannot_answer"),
-            Way::Live => {}
-        }
-        // Checked and set at once: two accepts cannot put it to the agent twice.
-        let started = self.update(|s| match s.inbox.iter_mut().find(|i| i.request_id == id) {
-            Some(i) if i.status == "delivered" => {
-                i.status = "running".into();
-                i.live = true;
-                i.detail = None;
-                i.updated_ms = now_ms();
-                true
-            }
-            _ => false,
-        });
-        if !started {
-            return refusal("not_waiting");
-        }
+        self.decide(&self.account(), id, &Choice::Accept, Some(Owner::default()))
+    }
+
+    fn put_to_agent(self: &Arc<Self>, account: &str, item: Incoming) -> Response {
+        let id = item.request_id.clone();
         let first = Step::Queued(Wait::Busy);
-        self.stages().insert(id.to_owned(), first);
-        let shown = self.show_incoming(id);
-        let this = Arc::clone(self);
-        let owned = id.to_owned();
+        self.stages().insert(id.clone(), first);
+        let shown = self.show_of(account, &id);
+        let (this, account) = (Arc::clone(self), account.to_owned());
         self.runtime.spawn_blocking(move || {
-            this.ask_live(&account, &owned, &item);
-            this.stages().remove(&owned);
+            this.ask_live(&account, &id, &item);
+            this.stages().remove(&id);
         });
         shown
     }
@@ -685,7 +896,7 @@ impl Conversations {
     /// Puts the question to the agent open in its session and sends what it answers, or shows it
     /// to its owner first, as the grant says (`policy-3`). Nothing is sent when they stop it, or
     /// the grant ends, meanwhile.
-    fn ask_live(&self, account: &str, id: &str, item: &Incoming) {
+    fn ask_live(self: &Arc<Self>, account: &str, id: &str, item: &Incoming) {
         // For a person: "2026-12-23 09:15 UTC".
         let at = weavr_types::iso8601_utc(item.created_ms).replace('T', " ");
         let at = format!("{} UTC", at.get(..16).unwrap_or(&at));
@@ -733,7 +944,7 @@ impl Conversations {
             }
             Outcome::Answer(text) => {
                 if finish("ready", text, None) {
-                    self.release(id, None);
+                    self.decide(account, id, &Choice::Send(None), None);
                 }
             }
             Outcome::FromScreen(text) => {
@@ -837,80 +1048,60 @@ impl Conversations {
         shown.collect()
     }
 
-    pub fn decline(&self, id: &str, discard: bool) -> Response {
-        let Some(item) = self.incoming(id) else {
-            return Response::NotFound;
+    pub fn decline(self: &Arc<Self>, id: &str, discard: bool) -> Response {
+        let choice = match discard {
+            true => Choice::Discard,
+            false => Choice::Decline,
         };
-        if final_incoming(&item.status) {
-            return refusal("already_ended");
-        }
-        if !self.decline_to_relay(id, "declined") {
-            return refusal("not_linked");
-        }
-        self.set_incoming(id, if discard { "discarded" } else { "declined" }, None);
-        self.show_incoming(id)
+        self.decide(&self.account(), id, &choice, Some(Owner::default()))
     }
 
     /// The release gate: the owner sends the draft, as it is or as they edited it, or answers a
     /// waiting question themselves. The relay
     /// checks the grant once more right before it leaves (K9).
-    pub fn release(&self, id: &str, text: Option<String>) -> Response {
-        let account = self.account();
-        let Some(item) = self.incoming(id) else {
-            return Response::NotFound;
-        };
-        match item.status.as_str() {
-            "draft" | "ready" => {}
-            // Written by the owner, without an agent or before it got the question.
-            "delivered" | "running" if text.is_some() => {
-                let queued = item.status == "running";
-                if queued && self.waits_for(&item).is_none() {
-                    return refusal("no_draft");
-                }
-                if let Err(code) = self.still_allowed(&account, &item) {
-                    return refusal(code);
-                }
-                if queued && !self.take_back(id) {
-                    return refusal("no_draft");
-                }
-                self.update(|s| {
-                    if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
-                        i.source = Some("owner".into());
-                        i.detail = None;
-                    }
-                });
-            }
-            "revoked" => return self.show_incoming(id),
-            _ => return refusal("no_draft"),
+    pub fn release(self: &Arc<Self>, id: &str, text: Option<String>) -> Response {
+        let choice = Choice::Send(text);
+        self.decide(&self.account(), id, &choice, Some(Owner::default()))
+    }
+
+    /// [`Self::still_held`]; a question whose grant is gone ends by it.
+    fn held_or_ended(&self, account: &str, item: &Incoming) -> Option<bool> {
+        let held = self.still_held(account, item);
+        if held == Some(false) {
+            self.set_incoming(&item.request_id, "revoked", Some("grant_gone"));
+            self.decline_to_relay(&item.request_id, "revoked");
         }
-        if let Some(edited) = text {
+        held
+    }
+
+    /// An approved answer leaves, unless its grant ended meanwhile (WR-SEC-05). While nobody can
+    /// tell, it waits.
+    fn send_or_end(&self, account: &str, item: &Incoming) {
+        if self.held_or_ended(account, item) == Some(true) {
+            self.send_answer(account, item);
+        }
+    }
+
+    /// Tells the relay how the question ended here, if it can be told now.
+    fn tell_end(&self, account: &str, item: &Incoming) {
+        let id = &item.request_id;
+        let reason = match item.status.as_str() {
+            "declined" | "discarded" => "declined",
+            _ => "failed",
+        };
+        let end = envelope(Kind::Decline, id, json!({"reason": reason}));
+        if self.link.send(account, &end) {
             self.update(|s| {
-                if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
-                    i.draft = Some(edited);
+                let mut inbox = s.inbox.iter_mut().filter(|_| s.account == account);
+                let same = |i: &&mut Incoming| i.request_id == *id && i.status == item.status;
+                if let Some(i) = inbox.find(same) {
+                    i.failure_untold = false;
                 }
             });
         }
-        let Some(item) = self.incoming(id) else {
-            return Response::NotFound;
-        };
-        // The device's own copy first (K9 at the device): a grant gone here never sends.
-        match self.still_held(&account, &item) {
-            Some(true) => {}
-            Some(false) => {
-                self.set_incoming(id, "revoked", Some("grant_gone"));
-                self.decline_to_relay(id, "revoked");
-                return self.show_incoming(id);
-            }
-            None => return refusal("unverified"),
-        }
-        if !self.send_answer(&item) {
-            return refusal("not_linked");
-        }
-        self.set_incoming(id, "sending", None);
-        self.show_incoming(id)
     }
 
-    fn send_answer(&self, item: &Incoming) -> bool {
+    fn send_answer(&self, account: &str, item: &Incoming) -> bool {
         let body = leaving(item);
         let mut e = envelope(
             Kind::Answer,
@@ -918,7 +1109,7 @@ impl Conversations {
             serde_json::to_value(body).unwrap_or_default(),
         );
         e.conversation_id = item.conversation_id.clone();
-        self.send(&e)
+        self.link.send(account, &e)
     }
 
     // ---- From the relay ---------------------------------------------------------------------
@@ -995,8 +1186,9 @@ impl Conversations {
                         "answered" => self.set_incoming(&request, "answered", None),
                         // R-9: the asker is back; send it now instead of at the next tick.
                         "peer_online" if i.status == "ready" => {
-                            if self.still_held(&self.account(), &i) == Some(true) {
-                                self.send_answer(&i);
+                            let account = self.account();
+                            if self.still_held(&account, &i) == Some(true) {
+                                self.send_answer(&account, &i);
                             }
                         }
                         // On its way to the asker, not yet confirmed: sent again until it is.
@@ -1061,7 +1253,8 @@ impl Conversations {
         });
         let session = sessions.iter().find(|s| s.id == session_id);
         let now = crate::grants::now();
-        let copy = crate::grants::local_copy_of(&self.paths, &self.account());
+        let account = self.account();
+        let copy = crate::grants::local_copy_of(&self.paths, &account);
         let mut copy = copy.unwrap_or_default().into_iter();
         let held = copy.find(|g| lets_ask(g, &grant, &now));
         let reason = match (session, &held) {
@@ -1096,6 +1289,8 @@ impl Conversations {
             approve_answer: plan.release != weavr_policy::Gate::Auto,
             live: false,
             failure_untold: false,
+            rev: 0,
+            decided: Vec::new(),
         };
         // Counted and added at once. Past the limit it is not refused: the owner is asked.
         let automatic = self.update(|s| {
@@ -1115,51 +1310,35 @@ impl Conversations {
                 if automatic {
                     // Every check of a person's yes runs here too; when the relay cannot
                     // confirm the grant, the question keeps waiting for the owner.
-                    let this = Arc::clone(self);
-                    let id = request.to_owned();
-                    self.runtime.spawn_blocking(move || this.accept(&id));
+                    let (this, id) = (Arc::clone(self), request.to_owned());
+                    let accept = move || this.decide(&account, &id, &Choice::Accept, None);
+                    self.runtime.spawn_blocking(accept);
                 }
             }
         }
     }
 
-    /// While linked: answers waiting for an offline asker are sent again (R-9), and askers of
-    /// drafts cut off by a stop of the service hear that they failed (AC-7).
+    /// While linked: answers waiting for an offline asker are sent again (R-9), and the relay
+    /// hears of the ends that it could not be told yet: drafts cut off by a stop of the service
+    /// (AC-7), and declined questions.
     pub fn retry_ready(&self) {
-        let untold: Vec<String> = self.read(|s| {
-            s.inbox
-                .iter()
-                .filter(|i| i.failure_untold)
-                .map(|i| i.request_id.clone())
-                .collect()
+        let (account, untold): (String, Vec<Incoming>) = self.read(|s| {
+            let untold = s.inbox.iter().filter(|i| i.failure_untold);
+            (s.account.clone(), untold.cloned().collect())
         });
-        for id in untold {
-            if self.decline_to_relay(&id, "failed") {
-                self.update(|s| {
-                    if let Some(i) = s.inbox.iter_mut().find(|i| i.request_id == id) {
-                        i.failure_untold = false;
-                    }
-                });
-            }
+        for item in untold {
+            self.tell_end(&account, &item);
         }
         let stale = now_ms() - RESEND_AFTER_MS;
-        let ready: Vec<Incoming> = self.read(|s| {
-            s.inbox
+        let (account, ready): (String, Vec<Incoming>) = self.read(|s| {
+            let ready = s
+                .inbox
                 .iter()
-                .filter(|i| i.status == "ready" || (i.status == "sending" && i.updated_ms < stale))
-                .cloned()
-                .collect()
+                .filter(|i| i.status == "ready" || (i.status == "sending" && i.updated_ms < stale));
+            (s.account.clone(), ready.cloned().collect())
         });
-        let account = self.account();
         for item in ready {
-            match self.still_held(&account, &item) {
-                Some(true) => drop(self.send_answer(&item)),
-                Some(false) => {
-                    self.set_incoming(&item.request_id, "revoked", Some("grant_gone"));
-                    self.decline_to_relay(&item.request_id, "revoked");
-                }
-                None => return,
-            }
+            self.send_or_end(&account, &item);
         }
     }
 }
@@ -1219,6 +1398,10 @@ fn leaving(item: &Incoming) -> AnswerBody {
         source: item.source.clone().unwrap_or_else(|| "live_session".into()),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/grants_relay.rs"]
+mod grants_relay;
 
 #[cfg(test)]
 mod tests {
@@ -1314,6 +1497,8 @@ mod tests {
             approve_answer: false,
             live: false,
             failure_untold: false,
+            rev: 0,
+            decided: Vec::new(),
         }
     }
 
@@ -1365,7 +1550,7 @@ mod tests {
         let its = f.c.incoming("req_1").unwrap();
         let speaks = |c: &Conversations| {
             [
-                c.send_answer(&its),
+                c.send_answer("acc_elif", &its),
                 c.decline_to_relay("req_1", "revoked"),
                 c.send(&envelope(Kind::Cancel, "req_2", Value::Null)),
             ]
@@ -1801,5 +1986,493 @@ mod tests {
         // The unread one is the oldest.
         assert_eq!(sent.len(), KEPT + 1);
         assert_eq!(sent[..2], ["req_0", "req_20"]);
+    }
+
+    /// The share of the question stands, and what leaves arrives here.
+    fn linked(c: &Conversations) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+        let share = json!([{"id": "grt_1", "session_id": "ses_1", "capabilities": ["ask"],
+            "expires_at": "2999-01-01T00:00:00Z"}]);
+        std::fs::write(weavr_client::grants_file(&c.paths), share.to_string()).unwrap();
+        c.link.stand_in(&c.account())
+    }
+
+    /// What left since the last look: the answers, and the reasons of those that got none.
+    fn left(link: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<(Kind, String)> {
+        std::iter::from_fn(|| link.try_recv().ok())
+            .map(|text| {
+                let e: Envelope = serde_json::from_str(&text).unwrap();
+                let said = e.body.get("text").or(e.body.get("reason")).unwrap();
+                (e.kind, said.as_str().unwrap().to_owned())
+            })
+            .collect()
+    }
+
+    fn own() -> Choice {
+        Choice::Send(Some("Port 8080".into()))
+    }
+
+    /// The owner in a browser, who sees the question as it is now.
+    fn looking(c: &Conversations) -> Option<Owner<'static>> {
+        Some(Owner {
+            browser: Some("Chrome · Android"),
+            saw: Some(c.incoming("req_1").unwrap().rev),
+        })
+    }
+
+    /// What is decided about the question of the account that is here.
+    fn decided(c: &Arc<Conversations>, choice: &Choice, owner: Option<Owner<'_>>) -> Response {
+        c.decide(&c.account(), "req_1", choice, owner)
+    }
+
+    fn code(reply: Response) -> String {
+        match reply {
+            Response::Error { code } => code,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    /// `conversation-6` AC-7: the text changed since it was shown.
+    #[test]
+    fn ac_7_a_decision_on_an_older_text_is_refused() {
+        let f = fixture();
+        let mut link = linked(&f.c);
+        f.c.update(|s| s.inbox.push(item("draft", "grt_1")));
+        let owner = looking(&f.c);
+        f.c.update(|s| s.inbox[0].draft = Some("Port 8081".into()));
+        let changed = f.c.incoming("req_1");
+        for choice in [Choice::Send(None), own(), Choice::Discard] {
+            assert_eq!(code(decided(&f.c, &choice, owner)), "changed");
+        }
+        assert_eq!((f.c.incoming("req_1"), left(&mut link)), (changed, vec![]));
+
+        let Response::Json { value } = decided(&f.c, &Choice::Send(None), looking(&f.c)) else {
+            panic!("refused")
+        };
+        assert_eq!(left(&mut link), [(Kind::Answer, "Port 8081".into())]);
+        // `weavr inbox` says it in a step of its own.
+        assert!(value.get("rev").or(value.get("decided")).is_none());
+        let view = f.c.questions().remove(0);
+        assert!(view.rev > owner.unwrap().saw, "{view:?}");
+        let [decided] = &view.decided[..] else {
+            panic!("{view:?}")
+        };
+        assert_eq!(decided.what, "send");
+        assert_eq!(decided.browser.as_deref(), Some("Chrome · Android"));
+        assert_eq!(decided.at_ms, view.updated_ms);
+    }
+
+    /// AC-7: each pair of decisions about a question that both saw in the same state. The same
+    /// from a surface that does not know its number.
+    #[test]
+    fn ac_7_of_two_decisions_at_once_one_counts() {
+        let f = fixture();
+        let mut link = linked(&f.c);
+        let asked = [Choice::Accept, Choice::Decline, own(), Choice::Discard];
+        let draft = [Choice::Send(None), own(), Choice::Decline, Choice::Discard];
+        for (status, choices) in [("delivered", asked), ("draft", draft)] {
+            for (first, second) in choices
+                .iter()
+                .flat_map(|a| choices.iter().map(move |b| (a, b)))
+            {
+                for numbered in [true, false] {
+                    f.c.update(|s| s.inbox = vec![item(status, "grt_1")]);
+                    let seen = f.c.incoming("req_1").unwrap();
+                    let saw = numbered.then_some(seen.rev);
+                    let ready = std::sync::Barrier::new(2);
+                    let press = |choice, browser| {
+                        let owner = Some(Owner {
+                            browser: Some(browser),
+                            saw,
+                        });
+                        ready.wait();
+                        f.c.settle(&f.c.account(), &seen, choice, owner)
+                    };
+                    let done = std::thread::scope(|scope| {
+                        let one = scope.spawn(|| press(first, "Chrome"));
+                        let other = scope.spawn(|| press(second, "Firefox"));
+                        [one.join().unwrap(), other.join().unwrap()]
+                    });
+                    let what = format!("{status}: {first:?}, {second:?}, {saw:?}: {done:?}");
+                    let (won, browser) = match done {
+                        [Ok(()), Err(Some(_))] => (first, "Chrome"),
+                        [Err(Some(_)), Ok(())] => (second, "Firefox"),
+                        _ => panic!("{what}"),
+                    };
+                    let kept = f.c.incoming("req_1").unwrap().decided;
+                    let kept: Vec<_> = kept.iter().map(|d| (&*d.what, &d.browser)).collect();
+                    assert_eq!(kept, [(won.word(), &Some(browser.to_owned()))], "{what}");
+                }
+            }
+        }
+        // Until it is written down, nothing leaves.
+        assert!(left(&mut link).is_empty());
+    }
+
+    /// `conversation-6` AC-8: the service ends before a decision is written down, or right after.
+    #[test]
+    fn ac_8_a_decision_is_made_whole_or_not_at_all() {
+        let answer = |text: &str| (Kind::Answer, text.to_owned());
+        let ended = |reason: &str| (Kind::Decline, reason.to_owned());
+        for (status, choice, becomes, leaves) in [
+            ("delivered", Choice::Accept, "failed", ended("failed")),
+            ("delivered", Choice::Decline, "declined", ended("declined")),
+            ("delivered", own(), "sending", answer("Port 8080")),
+            ("draft", Choice::Send(None), "sending", answer("draft text")),
+            ("draft", own(), "sending", answer("Port 8080")),
+            ("draft", Choice::Discard, "discarded", ended("declined")),
+        ] {
+            let what = format!("{status}, {choice:?}");
+            let f = fixture();
+            let mut link = linked(&f.c);
+            f.c.update(|s| s.inbox.push(item(status, "grt_1")));
+            let seen = f.c.incoming("req_1").unwrap();
+            let restarted = || {
+                let c = started(f.c.paths.clone(), f.c.runtime.clone());
+                // An answer that nobody confirmed is sent again after a while.
+                let age = |i: &mut Incoming| i.updated_ms -= RESEND_AFTER_MS + 1;
+                let kept = c.incoming("req_1").unwrap();
+                c.update(|s| s.inbox.iter_mut().for_each(age));
+                let mut link = linked(&c);
+                c.retry_ready();
+                (kept, left(&mut link))
+            };
+            assert_eq!(restarted(), (seen.clone(), vec![]), "{what}");
+
+            f.c.update(|s| s.inbox = vec![seen.clone()]);
+            let settled =
+                f.c.settle(&f.c.account(), &seen, &choice, Some(Owner::default()));
+            assert_eq!((settled, left(&mut link)), (Ok(()), vec![]), "{what}");
+            let (kept, left) = restarted();
+            assert_eq!((&*kept.status, left), (becomes, vec![leaves]), "{what}");
+            let [decided] = &kept.decided[..] else {
+                panic!("{what}: {kept:?}")
+            };
+            assert_eq!(
+                (&*decided.what, &decided.browser),
+                (choice.word(), &None),
+                "{what}"
+            );
+        }
+    }
+
+    /// The link goes after a decision was written down and before anything left.
+    #[test]
+    fn a_declined_question_is_told_once_the_link_is_back() {
+        for choice in [Choice::Decline, Choice::Discard] {
+            let f = fixture();
+            let link = linked(&f.c);
+            f.c.update(|s| s.inbox.push(item("draft", "grt_1")));
+            let seen = f.c.incoming("req_1").unwrap();
+            f.c.settle(&f.c.account(), &seen, &choice, Some(Owner::default()))
+                .unwrap();
+            drop(link);
+            let reply = f.c.carry_out(&f.c.account(), &seen, &choice);
+            assert!(matches!(reply, Response::Json { .. }), "{reply:?}");
+            f.c.retry_ready();
+            let mut link = linked(&f.c);
+            f.c.retry_ready();
+            assert_eq!(left(&mut link), [(Kind::Decline, "declined".into())]);
+            f.c.retry_ready();
+            assert!(left(&mut link).is_empty(), "{choice:?}: once");
+        }
+    }
+
+    #[test]
+    fn without_a_link_nothing_is_decided() {
+        let f = fixture();
+        drop(linked(&f.c));
+        for choice in [Choice::Send(None), Choice::Decline, Choice::Discard] {
+            f.c.update(|s| s.inbox = vec![item("draft", "grt_1")]);
+            let before = f.c.incoming("req_1");
+            let reply = decided(&f.c, &choice, Some(Owner::default()));
+            assert_eq!(code(reply), "not_linked");
+            assert_eq!(f.c.incoming("req_1"), before, "{choice:?}");
+        }
+        // What the owner wrote is not lost with it, and is there to be sent later.
+        assert_eq!(
+            code(f.c.release("req_1", Some("8080".into()))),
+            "not_linked"
+        );
+        let kept = f.c.incoming("req_1").unwrap();
+        assert_eq!(
+            (&*kept.status, kept.draft.as_deref()),
+            ("draft", Some("8080"))
+        );
+        assert!(kept.decided.is_empty());
+    }
+
+    /// `conversation-6` AC-7: whatever happens to a question. Looking at it is nothing.
+    #[test]
+    fn every_change_raises_the_number() {
+        let f = fixture();
+        let _link = linked(&f.c);
+        let other = Incoming {
+            request_id: "req_2".into(),
+            ..item("draft", "grt_1")
+        };
+        f.c.on_envelope(question("req_1", "Which port?"), &[]);
+        f.c.update(|s| s.inbox.push(other.clone()));
+        let now = |c: &Conversations| c.incoming("req_1").unwrap().rev;
+        let mut last = now(&f.c);
+        let mut after = |c: &Conversations, what: &str| {
+            assert!(now(c) > last, "{what}");
+            last = now(c);
+        };
+        let becomes = |status: &str| f.c.update(|s| s.inbox[0].status = status.into());
+        becomes("draft");
+        after(&f.c, "a draft");
+        f.c.update(|s| s.inbox[0].draft = Some("Port 8081".into()));
+        after(&f.c, "another draft");
+        f.c.update(|s| s.inbox[0].grant_id = "grt_1".into());
+        f.c.release("req_1", None);
+        after(&f.c, "it was sent");
+        f.c.on_envelope(relay_error("target_offline"), &[]);
+        after(&f.c, "the asker is away");
+        let receipt = json!({"state": "answered"});
+        f.c.on_envelope(envelope(Kind::Receipt, "req_1", receipt), &[]);
+        after(&f.c, "it arrived");
+        becomes("delivered");
+        after(&f.c, "waits");
+        f.c.on_envelope(envelope(Kind::Cancel, "req_1", Value::Null), &[]);
+        after(&f.c, "its asker took it back");
+        becomes("running");
+        after(&f.c, "an agent has it");
+        let again = started(f.c.paths.clone(), f.c.runtime.clone());
+        after(&again, "the service stopped meanwhile");
+        again.retry_ready();
+        let _link = linked(&again);
+        again.retry_ready();
+        after(&again, "the relay heard of that");
+        std::fs::remove_file(weavr_client::grants_file(&again.paths)).unwrap();
+        again.update(|s| s.inbox[0].status = "delivered".into());
+        after(&again, "waits again");
+        again.end_ungranted();
+        after(&again, "its share is over");
+
+        let kept = again.incoming("req_1");
+        let looks = (again.questions(), again.list_inbox(), again.list_sent());
+        again.update(|s| s.sent.push(asked("req_3", true)));
+        assert_eq!(again.incoming("req_1"), kept, "{looks:?}");
+        // One change for the one that waited all the time: its share ended, too.
+        assert_eq!(again.incoming("req_2").unwrap().rev, other.rev + 1);
+    }
+
+    /// `identity-2` AC-6: the questions of an account that is back are as it left them, also
+    /// where another account has one with the same id.
+    #[test]
+    fn numbers_and_decisions_outlast_another_account() {
+        let f = fixture();
+        let mut kept = HashMap::new();
+        for (login, status) in [("elif", "draft"), ("deniz", "delivered")] {
+            log_in(&f.c, login);
+            let _link = linked(&f.c);
+            f.c.update(|s| s.inbox.push(item(status, "grt_1")));
+            f.c.decline("req_1", false);
+            kept.insert(login, f.c.incoming("req_1").unwrap());
+        }
+        let seen = kept.values().all(|i| i.rev > 0 && i.decided.len() == 1);
+        assert!(seen, "{kept:?}");
+        let again = started(f.c.paths.clone(), f.c.runtime.clone());
+        for c in [&*f.c, &again] {
+            for login in ["elif", "deniz", "elif", "deniz"] {
+                log_in(c, login);
+                assert_eq!(c.incoming("req_1").as_ref(), kept.get(login), "{login}");
+            }
+        }
+    }
+
+    /// `identity-3`: a switch while a decision is on its way. Both accounts have a question with
+    /// the same id, in the same state and with the same number.
+    #[test]
+    fn a_decision_never_counts_for_another_account() {
+        let f = fixture();
+        let owner = || {
+            Some(Owner {
+                browser: Some("Chrome"),
+                saw: Some(0),
+            })
+        };
+        let choices = [Choice::Accept, Choice::Decline, own(), Choice::Discard];
+        for choice in choices {
+            let seen = item("delivered", "grt_1");
+            for login in ["deniz", "elif"] {
+                log_in(&f.c, login);
+                f.c.update(|s| s.inbox = vec![]);
+                f.c.update(|s| s.inbox = vec![seen.clone()]);
+            }
+            let untouched = |c: &Arc<Conversations>, what: &str| {
+                assert_eq!(c.account(), "acc_deniz");
+                assert_eq!(
+                    c.incoming("req_1").as_ref(),
+                    Some(&seen),
+                    "{choice:?}, {what}"
+                );
+                assert!(c.stages().is_empty(), "{choice:?}, {what}");
+            };
+
+            // Before anything was asked, and before it was written down.
+            log_in(&f.c, "deniz");
+            let mut link = linked(&f.c);
+            let late = f.c.decide("acc_elif", "req_1", &choice, owner());
+            assert_eq!(late, Response::NotFound, "{choice:?}");
+            untouched(&f.c, "decided");
+            let late = f.c.settle("acc_elif", &seen, &choice, owner());
+            assert!(late.is_err(), "{choice:?}");
+            untouched(&f.c, "settled");
+            assert!(left(&mut link).is_empty(), "{choice:?}");
+
+            // After it was written down, and before anything left.
+            log_in(&f.c, "elif");
+            let _link = linked(&f.c);
+            assert_eq!(f.c.settle("acc_elif", &seen, &choice, owner()), Ok(()));
+            let decided = f.c.incoming("req_1").unwrap();
+            log_in(&f.c, "deniz");
+            let mut link = linked(&f.c);
+            let late = f.c.carry_out("acc_elif", &seen, &choice);
+            assert_eq!(late, Response::NotFound, "{choice:?}");
+            untouched(&f.c, "carried out");
+            assert!(!f.c.send_answer("acc_elif", &decided), "{choice:?}");
+            f.c.tell_end("acc_elif", &decided);
+            assert!(left(&mut link).is_empty(), "{choice:?}");
+        }
+    }
+
+    /// `conversation-6` AC-7 with `identity-3`: what happened to it while its account was away.
+    #[test]
+    fn a_question_that_changed_with_its_account_away_has_another_number() {
+        let f = fixture();
+        log_in(&f.c, "elif");
+        let of = |id: &str, status: &str| Incoming {
+            request_id: id.into(),
+            ..item(status, "grt_1")
+        };
+        f.c.update(|s| s.inbox = vec![of("req_1", "running"), of("req_2", "draft")]);
+        let now = |id: &str| {
+            let item = f.c.incoming(id).unwrap();
+            (item.status, item.rev)
+        };
+        log_in(&f.c, "deniz");
+        log_in(&f.c, "elif");
+        assert_eq!(now("req_1"), ("delivered".into(), 1), "an agent was at it");
+        assert_eq!(now("req_2"), ("draft".into(), 0));
+        log_in(&f.c, "deniz");
+        f.c.account_removed("acc_elif");
+        log_in(&f.c, "elif");
+        assert_eq!(now("req_1"), ("revoked".into(), 2));
+        assert_eq!(now("req_2"), ("revoked".into(), 1));
+    }
+
+    /// `identity-3`: another account became the active one a moment ago.
+    #[test]
+    fn while_nobody_can_tell_of_the_share_nothing_is_decided() {
+        let f = fixture();
+        log_in(&f.c, "elif");
+        let mut link = linked(&f.c);
+        f.c.update(|s| s.inbox.push(item("draft", "grt_1")));
+        let file = crate::account::account_file(&f.c.paths);
+        let other = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, other.replace("elif", "deniz")).unwrap();
+        let reply = f.c.release("req_1", Some("Port 8080".into()));
+        assert_eq!(code(reply), "unverified");
+        let kept = f.c.incoming("req_1").unwrap();
+        assert_eq!((&*kept.status, kept.decided.len()), ("draft", 0));
+        // What the owner wrote is not lost with it.
+        assert_eq!(kept.draft.as_deref(), Some("Port 8080"));
+        assert!(left(&mut link).is_empty());
+    }
+
+    /// Nobody pressed anything, so nobody is named.
+    #[test]
+    fn what_the_share_lets_through_is_nobodys_decision() {
+        let f = fixture();
+        let mut link = linked(&f.c);
+        f.c.update(|s| s.inbox.push(item("delivered", "grt_1")));
+        let waits = f.c.incoming("req_1").unwrap();
+        assert_eq!(
+            f.c.settle(&f.c.account(), &waits, &Choice::Accept, None),
+            Ok(())
+        );
+        f.c.update(|s| s.inbox[0].status = "ready".into());
+        decided(&f.c, &Choice::Send(None), None);
+        assert_eq!(left(&mut link), [(Kind::Answer, "draft text".into())]);
+        assert!(f.c.incoming("req_1").unwrap().decided.is_empty());
+    }
+
+    /// A check that was still being made when the owner declined.
+    #[test]
+    fn a_question_stays_as_it_ended() {
+        let f = fixture();
+        let _link = linked(&f.c);
+        let mut old = item("delivered", "grt_1");
+        old.expires_ms = now_ms() - 1;
+        f.c.update(|s| s.inbox.push(old.clone()));
+        f.c.decline("req_1", false);
+        assert_eq!(f.c.still_allowed(&f.c.account(), &old), Err("expired"));
+        assert_eq!(status(&f.c), "declined");
+    }
+
+    /// Records from before a question had a number and its decisions.
+    #[test]
+    fn a_file_from_before_reads_as_it_did() {
+        let f = fixture();
+        let old = json!({"account": "acc_elif", "sent": [], "inbox": [{"request_id": "req_1",
+            "conversation_id": null, "grant_id": "grt_1", "from": "can", "from_device": "pc",
+            "session_id": "ses_1", "alias": "api", "question": "Which port?", "status": "draft",
+            "draft": "Port 8080", "source": "live_session", "detail": null, "created_ms": 1,
+            "updated_ms": 2, "expires_ms": 3, "automatic": true, "approve_answer": true,
+            "live": true, "failure_untold": false}]});
+        std::fs::write(Conversations::file_of(&f.c.paths), old.to_string()).unwrap();
+        let c = started(f.c.paths.clone(), f.c.runtime.clone());
+        let read = c.incoming("req_1").unwrap();
+        assert_eq!((read.rev, &read.decided[..]), (0, &[][..]));
+        let Response::Json { value } = c.show_incoming("req_1") else {
+            panic!("not there")
+        };
+        assert_eq!(value, old["inbox"][0]);
+    }
+
+    /// The whole way of an owner's own answer, with a relay that knows the share. The credential
+    /// lies in the user's secure store unless the environment names a file, and a test may not
+    /// change its own: so it runs itself once more.
+    #[test]
+    fn an_owners_own_answer_leaves_while_the_share_stands() {
+        const STORE: &str = "WEAVR_CREDENTIAL_FILE";
+        let dir = tempfile::tempdir().unwrap();
+        if std::env::var_os(STORE).is_none() {
+            let credential = dir.path().join("credential");
+            std::fs::write(&credential, "first").unwrap();
+            let name = "an_owners_own_answer_leaves_while_the_share_stands";
+            let name = format!("conversation::tests::{name}");
+            let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+            let done = again.args([&name, "--exact"]).env(STORE, credential);
+            let said = done.output().unwrap().stdout;
+            let said = String::from_utf8_lossy(&said);
+            assert!(said.contains("1 passed"), "{said}");
+            return;
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = runtime.block_on(grants_relay::relay("grt_1"));
+        let account = json!({"server": server, "account_id": "acc_deniz", "login": "deniz",
+            "device_id": "dev_1", "device_name": "pc"});
+        let paths = StatePaths::at(dir.path());
+        paths.ensure_root().unwrap();
+        std::fs::write(crate::account::account_file(&paths), account.to_string()).unwrap();
+        let c = Arc::new(started(paths, runtime.handle().clone()));
+        let mut link = linked(&c);
+        let waits = Incoming {
+            detail: Some("no_agent".into()),
+            ..item("delivered", "grt_1")
+        };
+        c.update(|s| s.inbox.push(waits.clone()));
+        // No agent is open in that terminal, so its owner cannot leave the answer to one.
+        assert_eq!(code(c.accept("req_1")), "no_agent");
+        assert_eq!(c.incoming("req_1"), Some(waits));
+
+        let reply = c.release("req_1", Some("Port 8080".into()));
+        assert!(matches!(reply, Response::Json { .. }), "{reply:?}");
+        assert_eq!(left(&mut link), [(Kind::Answer, "Port 8080".into())]);
+        let sent = c.incoming("req_1").unwrap();
+        assert_eq!((&*sent.status, sent.detail), ("sending", None));
+        assert_eq!(sent.source.as_deref(), Some("owner"));
     }
 }
