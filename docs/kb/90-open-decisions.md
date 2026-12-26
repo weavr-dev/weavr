@@ -1,6 +1,6 @@
 # 90 · Open decisions
 
-> Last updated: 2026-12-22 (v1.1)
+> Last updated: 2026-12-26 (v1.2)
 
 Topics that wait for a decision are kept here. Ids are not reused; a closed topic is not deleted, it stays as "Closed" with the place where the decision is written. Once the repository is public, new questions are better opened as GitHub issues (🟡); this file then stays as the index.
 
@@ -27,6 +27,7 @@ When a decision is made, the date, the options considered, the reason and the ac
 | OQ-22 | What does "read-only" cover in the ask capability: which files, network and external tools? Which adapter features are mandatory; is the adapter checked before the owner accepts; how does "answer with a chosen summary" work; does a grant go on if the agent or the folder changes in the same session? | Read-only: no writing, no commands, no network or external tools, reading only inside the workspace. For a question from someone else, `read_only` and `no_context_pollution` are mandatory | Provider experiments (K0 P1) | `adapter-1`, `conversation-1`; B2, B4 |
 | OQ-23 | Missing details of the decision order: a code and request state for each refusal, one table for delivery and request states, dependencies between capabilities, duration per capability, overlapping grants, the effect of a narrower policy, which team counts when there are several, whose clock counts, what triggers delivery of a waiting answer | One table in the next version of `policy-1` and `protocol-1` | Spec review | The second version of `policy-1` and `protocol-1`; the B4 plan |
 | OQ-24 | Can someone without a grant ask the session's owner for one? The texts say "ask for permission" but there is no command and no envelope for it | A request without content, open only to teammates; in its own slice | Use in the pilot | Its own slice; after B4 |
+| OQ-26 | What does the page about privacy have to say about the daily count (ADR-0024), who is named there as responsible, and does the question say enough for a yes to hold? | Ask first and send nothing without a yes (decided); show the page to a lawyer before the first release that can send | The answer of a lawyer, for the EU (GDPR, Article 5(3) of the ePrivacy Directive) and for Türkiye (KVKK) | The page about privacy |
 
 ## Decisions that block a module boundary
 

@@ -21,6 +21,6 @@ Option 2. A user without an account uses Weavr as a local terminal session manag
 ## Consequences
 
 - The local modules (`session`, `adapter`) know none of the modules that need an account; the path without an account compiles and is tested on its own (WR-TEST-11).
-- Without an account no connection to the server is opened. (ADR-0017 adds one exception: the update check, which can be turned off.)
+- Without an account no connection to the server is opened. (ADR-0017 adds one exception: the update check, which can be turned off. ADR-0024 adds a second one, only after a yes: the daily count, a few short messages a day to the address of the server, without an identifier.)
 - Whether the web client is offered without an account was open (OQ-02, closed since: a later slice).
 - Updated files: `00`, `10`, `11`, `13`, `14`.

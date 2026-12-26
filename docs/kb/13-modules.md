@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.17) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-26 (v1.18) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -17,6 +17,7 @@ This file holds three things: which module owns what, in which direction modules
 | `relay` | The link, finding the connected device, routing envelopes, receipts | Server, and the link client on the device | Yes |
 | `conversation` | Request life cycle, inbox, draft, running the intake and release gates, conversation history | Device; state information on the server | Yes |
 | `update` (🟡) | Looking for a newer release, checking it, putting its programs in place | Device | No |
+| `count` (🟡) | The daily count: the question to its user, the answer, what is sent after a yes, and when (ADR-0024) | Device; sums at the closed service | No |
 
 **Every module is a Rust package** (`51` WR-RS-02); allowed dependencies are enforced by the Cargo dependency list. The server sides of `identity`, `team` and `relay` are part of the closed service (ADR-0014). The relay is a separate, closed service; only its protocol is described here.
 
@@ -61,6 +62,7 @@ A module knows another one (calls its queries or commands) only if this table sa
 | `session` | — | The local core depends on nothing (WR-ARC-03) |
 | `identity` | — | Account and device stand on their own |
 | `update` (🟡) | — | Knows files and public lists at two places (ADR-0023), no session and no account; the local service calls it |
+| `count` (🟡) | — | Is given the version, the time and the names of mods; the local service calls it |
 | `adapter` | `session` | Finds the agent in a session |
 | `team` | `identity` | A member is an account |
 | `policy` | `identity`, `team` | A decision needs account, device and membership |
@@ -150,6 +152,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |
 | [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
 | [`update-3`](../specs/2026-12-26-update-3.md) | `update` | An update needs the same SHA-256 at weavr.dev and at GitHub (ADR-0023) | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval), implemented |
+| [`count-1`](../specs/2026-12-26-count-1.md) | `count` (🟡 new) | The daily count: after a yes, version, system and mods of the gallery, without an identifier (ADR-0024) | — | draft v1; goal and content decided by the founder (2026-12-26) |
 | [`mods-1`](../specs/2026-12-25-mods-1.md) | surface: desktop app | Mods and designs: what they are, what they may do, how one is brought in (ADR-0019) | — | ✅ v1 (2026-12-25, founder), implemented |
 | [`mods-2`](../specs/2026-12-26-mods-2.md) | surface: desktop app | A gallery that anybody fills, a page for each entry, updates | — | v1.1 (asked for by the founder, 2026-12-26; details under delegated approval), implemented |
 | [`mods-3`](../specs/2026-12-26-mods-3.md) | surface: desktop app | What a mod does without being seen first: lines for agents, and starting one | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval) |

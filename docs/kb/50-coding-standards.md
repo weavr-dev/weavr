@@ -1,6 +1,6 @@
 # 50 · Coding standards
 
-> Last updated: 2026-12-22 (v1.1) · Status: 🟡 Proposal · Independent of language; how the rules apply in Rust is in [`51`](51-rust.md)
+> Last updated: 2026-12-26 (v1.2) · Status: 🟡 Proposal · Independent of language; how the rules apply in Rust is in [`51`](51-rust.md)
 
 ## Basic principles
 
@@ -71,7 +71,7 @@ Shared rules for envelopes between devices, calls between the local service and 
 
 - Logs are structured and can be followed by a request id.
 - Logs, measurements and error reports **carry no content:** no question or answer text, terminal output, local file path or credential (WR-SEC-07). A test confirms this (WR-TEST-08).
-- Usage measurement is off by default; turning it on is the user's choice (🟡).
+- Usage measurement is off by default; turning it on is the user's choice (🟡). For the daily count this is a firm rule (✅ 2026-12-26, decided by: founder, ADR-0024).
 
 ## Dependencies
 

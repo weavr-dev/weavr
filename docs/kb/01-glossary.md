@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-26 (v1.13) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.14) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -85,6 +85,12 @@ A surface concept: the desktop app and the web client know it (🟡).
 | --- | --- | --- |
 | Column | `column` | The list of terminals at the left, with the ways to everything else |
 | Strip | `strip` | The column while it is small: the same rows without their words. A panel of a mod can have one too |
+
+## Counting
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Daily count | `count` | Once a day a computer whose user said yes says which version of Weavr it has, for which system, and which mods of the gallery are on. No identifier (ADR-0024). Not a measurement of what somebody does (🟡) | `count` (🟡) |
 
 ## Mods and designs
 
