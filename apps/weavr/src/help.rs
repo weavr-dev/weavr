@@ -428,6 +428,42 @@ mod tests {
         }
     }
 
+    /// Whoever reads "see weavr …" types it.
+    #[test]
+    fn every_command_that_a_text_names_exists() {
+        // What follows the name of the program in a sentence.
+        const PROSE: [&str; 5] = ["again", "does", "in", "bunu", "yazınca"];
+        let mut plain = Cli::command();
+        plain.build();
+        let mut checked = 0;
+        for m in LANGUAGES.map(Messages::for_language) {
+            for key in m.keys() {
+                let text = m.get(key);
+                for said in text.split("weavr ").skip(1) {
+                    let mut cmd = &plain;
+                    for word in said.split_whitespace() {
+                        // Without a full stop, and in Turkish without its ending.
+                        let mut parts = word.split(|c: char| !c.is_alphanumeric() && c != '-');
+                        let name = parts.next().unwrap_or_default();
+                        let Some(sub) = cmd.find_subcommand(name) else {
+                            // Behind `weavr remote` a sentence may go on, behind `weavr team` not.
+                            let first = cmd.get_name() == plain.get_name();
+                            let ends = !first && !cmd.is_subcommand_required_set();
+                            let prose = first && (PROSE.contains(&name) || word.starts_with('{'));
+                            assert!(ends || prose, "{key}: weavr {said}");
+                            break;
+                        };
+                        (cmd, checked) = (sub, checked + 1);
+                        if !word.ends_with(char::is_alphanumeric) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 100, "{checked}");
+    }
+
     /// Clap's own "[default: …]" is hidden: the text has to say it.
     #[test]
     fn a_default_value_is_said_in_the_text() {

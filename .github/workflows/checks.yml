@@ -102,7 +102,11 @@ jobs:
 
       - name: The wiki, its links and both languages (docs/wiki/check/check.py)
         if: ${{ !cancelled() }}
-        run: python3 docs/wiki/check/check.py
+        run: python3 docs/wiki/check/check.py && python3 docs/wiki/check/test-check.py
+
+      - name: The release with a number (ci/release.py)
+        if: ${{ !cancelled() }}
+        run: python3 ci/test-release.py
 
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit
@@ -299,10 +303,11 @@ jobs:
           fetch manifest.json manifest.json
           "$PYTHON" - "${{ matrix.target }}" > build.txt <<'PY'
           import json, sys
-          build = json.load(open("manifest.json"))["targets"].get(sys.argv[1])
-          print(*([build["file"], build["sha256"]] if build else []))
+          live = json.load(open("manifest.json"))
+          build = live["targets"].get(sys.argv[1])
+          print(*([build["file"], build["sha256"], live["version"]] if build else []))
           PY
-          read -r file sha < build.txt || true
+          read -r file sha live < build.txt || true
           if [ -z "$file" ]; then
             # Only a Mac may be missing, until the first release that holds builds for it.
             case "${{ matrix.target }}" in
@@ -310,7 +315,7 @@ jobs:
               *) echo "::error::The newest release holds no build for ${{ matrix.target }}."; exit 1 ;;
             esac
           fi
-          file=${file%$'\r'} sha=${sha%$'\r'}
+          live=${live%$'\r'}
           fetch "$file" "$file"
           "$PYTHON" -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' "$file" "$sha" || {
             echo "::error::$file is not what the list of the newest release says. That is not the fault of this change."
@@ -322,7 +327,10 @@ jobs:
           else
             new=new.tar.gz && tar -czf "$new" -C "$built" weavr weavr-core
           fi
-          "$PYTHON" ../install/test-update.py "$file" "$new" "${GITHUB_SHA:0:7}"
+          # Listed under the number that a release of it would get: this build has none of its own.
+          number=$(cd .. && "$PYTHON" install/version.py next "$live")
+          number=${number%$'\r'}
+          "$PYTHON" ../install/test-update.py "$file" "$new" "${GITHUB_SHA:0:7}" "$number"
 
   checks:
     name: checks

@@ -23,14 +23,28 @@ impl DaemonHandler {
             .unwrap_or_else(|refused| refused)
     }
 
-    /// The account in `account.json` changed: the link and remote access follow.
-    pub(super) fn account_changed(&self) {
+    /// Changes `account.json` by `change`, and everything follows. The link ends before that and
+    /// opens last: what arrives finds the account that it came for, with all that is its own.
+    async fn turn<T>(&self, change: impl FnOnce() -> T) -> T {
+        self.link.close().await;
+        let changed = change();
         self.drop_key(self.remote.account_changed());
-        self.link.reload();
         // Before those of another account take their place.
         self.conversations.end_ungranted();
         self.conversations.account_changed();
         self.talk.account_changed();
+        self.link.reload();
+        changed
+    }
+
+    /// A surface wants the link to begin anew.
+    pub(super) fn reload_account(&self) -> Response {
+        self.wait(async {
+            let _alone = self.logins.alone().await;
+            self.turn(|| ()).await;
+            let state = self.link.state();
+            Ok(Response::Link { state })
+        })
     }
 
     /// What only reads.
@@ -82,7 +96,7 @@ impl DaemonHandler {
                     if !weavr_client::is_safe_address(&server) {
                         return Err(refusal("server_insecure"));
                     }
-                    let replaces = self.make_room(replace_removed, change)?;
+                    let replaces = self.make_room(replace_removed, change).await?;
                     let dev = dev.as_deref();
                     Ok(self.logins.start(server, name, dev, replaces).await)
                 }
@@ -96,7 +110,8 @@ impl DaemonHandler {
                     if devices::remove(paths, &device).await?
                         && let Some(account) = account
                     {
-                        self.leave(&account);
+                        let _alone = self.logins.alone().await;
+                        self.leave(&account).await;
                     }
                     Ok(Response::Saved)
                 }
@@ -132,13 +147,18 @@ impl DaemonHandler {
 
     /// Before a login: an account that no longer works is forgotten, one that does is kept. To
     /// `change` it gives the id of the computer whose place the login takes once confirmed.
-    fn make_room(&self, replace_removed: bool, change: bool) -> Result<Option<String>, Response> {
+    async fn make_room(
+        &self,
+        replace_removed: bool,
+        change: bool,
+    ) -> Result<Option<String>, Response> {
+        let _alone = self.logins.alone().await;
         let Some(known) = account::load(&self.paths) else {
             return Ok(None);
         };
         let removed = replace_removed && self.link.state() == LinkState::Removed;
         if removed || credentials::credential(&known).is_none() {
-            self.leave(&known);
+            self.leave(&known).await;
             return Ok(None);
         }
         if change {
@@ -176,8 +196,8 @@ impl DaemonHandler {
             Some(here) => self.part_from(&here).await,
             None => None,
         };
-        credentials::log_in(&self.paths, &account, &credential).map_err(not_saved)?;
-        self.account_changed();
+        let log_in = || credentials::log_in(&self.paths, &account, &credential);
+        self.turn(log_in).await.map_err(not_saved)?;
         Ok(Response::LoggedIn {
             account: Box::new(account),
             same: false,
@@ -187,6 +207,7 @@ impl DaemonHandler {
 
     /// The relay is told if it can be; this computer leaves the account either way.
     async fn log_out(&self) -> Reply {
+        let _alone = self.logins.alone().await;
         let account = account::load(&self.paths).ok_or_else(|| refusal("not_logged_in"))?;
         let relay = self.part_from(&account).await;
         Ok(Response::LoggedOut { relay })
@@ -198,13 +219,13 @@ impl DaemonHandler {
             Some(credential) => end_at_relay(account, &credential).await,
             None => None,
         };
-        self.leave(account);
+        self.leave(account).await;
         relay
     }
 
-    fn leave(&self, account: &Account) {
-        credentials::log_out(&self.paths, account);
-        self.account_changed();
+    async fn leave(&self, account: &Account) {
+        let log_out = || credentials::log_out(&self.paths, account);
+        self.turn(log_out).await;
     }
 }
 

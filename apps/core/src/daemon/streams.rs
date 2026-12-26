@@ -47,7 +47,9 @@ impl DaemonHandler {
                 let stream_id = body.stream_id;
                 let refusal = RemoteRefuseBody { stream_id, reason };
                 let refusal = to_relay(Kind::RemoteRefuse, "msg_remote", &refusal);
-                self.link.send(&refusal);
+                if let Some(account) = crate::account::load(&self.paths) {
+                    self.link.send(&account.account_id, &refusal);
+                }
                 return;
             }
         };

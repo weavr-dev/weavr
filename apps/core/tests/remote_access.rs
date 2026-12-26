@@ -779,12 +779,12 @@ async fn pairing_shows_what_it_allows_and_a_code_and_waits_for_the_browser() {
     let (_, mut link) = relay.link().await;
     let mut pairing = Pairing::start(&home);
     let code = pairing.code();
-    assert!(
-        pairing
-            .said
-            .contains("can do on this computer what you can do"),
-        "before the code"
-    );
+    for told in [
+        "can do on this computer what you can do",
+        "comes from Weavr's server",
+    ] {
+        assert!(pairing.said.contains(told), "before the code");
+    }
     assert!(pairing.said.contains(&relay.server), "where to type it");
 
     call(&mut link, RELAY_ACCOUNT, STREAM).await;

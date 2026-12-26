@@ -95,6 +95,14 @@ def add(manifest, one):
     return {**with_later(manifest, build), "date": after(build["date"], manifest)}
 
 
+def complete(manifest, build):
+    """The list of the release with that number, with that build in it; None if it holds one. Its
+    date stays: it is older than that of every list `edge` had since, and the newest date wins."""
+    if (build["version"], build["commit"]) != (manifest["version"], manifest["commit"]):
+        sys.exit(f"{build['file']} ({build['commit']}) is no build of {manifest['version']} ({manifest['commit']})")
+    return None if LATER in manifest["targets"] else with_later(manifest, build)
+
+
 def carry(manifest, before):
     """The list of a release that takes the place of `before`. A run that is repeated after a newer
     release came out must not: its number was given again, or is lower."""

@@ -26,7 +26,7 @@ If a scanner calls a file malware, do not allow it. [Ask first](https://github.c
 
 ### "weavr" is not found after installing
 
-Open a **new** terminal: an open one does not know the new PATH yet. On Linux and macOS look at what the installer printed at the end: it says how to add `~/.local/bin`.
+Open a **new** terminal: an open one does not know the new PATH yet. On Linux and macOS look at what the installer printed at the end: it says how to add `~/.local/bin`. On a Mac the line belongs in `~/.zprofile`, see [install](install.md).
 
 ### `weavr-core` was not found, or "The Weavr service is not installed"
 
@@ -35,6 +35,36 @@ Open a **new** terminal: an open one does not know the new PATH yet. On Linux an
 ### It stays at an old version
 
 The new version is used after a restart of Weavr. "The local service is older than this app" means the same.
+
+If that is not it, let Weavr say why, in a terminal outside Weavr:
+
+```sh
+weavr update
+```
+
+The next three are answers to this. In all three nothing was installed and your terminals go on. If updates come by themselves, Weavr looks again within the hour. The desktop app may show only the word that stands with each of them.
+
+### "GitHub gave no answer about the new version"
+
+In the app: `update_github_unreachable`. Weavr installs a new version only if weavr.dev and GitHub name the same file, and GitHub could not be asked.
+
+Most often waiting is enough. If your network blocks GitHub for good, [install by hand](install.md).
+
+### "weavr.dev offers a new version that GitHub does not have yet"
+
+In the app: `update_not_at_github`. The two are not equally far. You do not have to do anything. Wait for the next look.
+
+### "weavr.dev and GitHub name different files for a new version"
+
+In the app: `update_sources_differ`. The terminal interface shows **! Update not installed** in its lowest line, and a `weavr` command that you type says it before its own answer.
+
+Take this one seriously. It can be a mistake of ours. It can also mean that somebody changed the file at one of the two places.
+
+1. Do not install Weavr by hand, and do not run the line that installs it, until this is cleared up.
+2. Look in the [issues on GitHub](https://github.com/weavr-dev/weavr/issues) whether it is known.
+3. If it is not, report it there, with the time and what `weavr --version` says.
+
+The message goes away by itself when a later look finds nothing wrong.
 
 ## Agents
 

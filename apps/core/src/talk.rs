@@ -39,8 +39,8 @@ const AT_ONCE: usize = 25;
 /// written now must have room beside them.
 const AT_A_TURN: usize = 10;
 
-/// Sends an envelope if there is a link; `false` otherwise.
-type Carry = Box<dyn Fn(&Envelope) -> bool + Send + Sync>;
+/// Sends an envelope of an account, by its id, if that one is linked; `false` otherwise.
+type Carry = Box<dyn Fn(&str, &Envelope) -> bool + Send + Sync>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Kept {
@@ -305,7 +305,7 @@ impl Talk {
             tried.collect()
         };
         for kept in these {
-            if !(self.carry)(&envelope(&kept.view, only)) {
+            if !(self.carry)(&account, &envelope(&kept.view, only)) {
                 return;
             }
         }
@@ -329,7 +329,8 @@ impl Talk {
             to: to.map(str::to_owned),
         });
         let (id, body) = (crate::conversation::new_id("msg"), body.unwrap_or_default());
-        (self.carry)(&from_here(Kind::TalkCommands, id, None, now_ms(), body));
+        let names = from_here(Kind::TalkCommands, id, None, now_ms(), body);
+        (self.carry)(&account, &names);
     }
 
     /// `account`, or everybody that is waited for, may have a computer on now: what waits for
@@ -443,12 +444,12 @@ impl Talk {
             // seconds: within the same one it stands last, or an answer would precede its question.
             let second = |ms: i64| ms.div_euclid(1000);
             let at = all.partition_point(|k| second(k.view.at_ms) <= second(view.at_ms));
-            all.insert(at, Kept::new(me.account_id, view));
+            all.insert(at, Kept::new(me.account_id.clone(), view));
             true
         });
         // Also for one that was here already: the word on it may have got lost.
         if !mine && *held(&self.confirmed) && self.is_written() {
-            (self.carry)(&word);
+            (self.carry)(&me.account_id, &word);
         }
     }
 
@@ -633,8 +634,9 @@ mod tests {
 
     fn open(dir: &tempfile::TempDir, sent: &Arc<Mutex<Vec<Envelope>>>) -> Talk {
         let paths = StatePaths::at(dir.path());
-        let sent = Arc::clone(sent);
-        let carry = move |e: &Envelope| {
+        let (sent, here) = (Arc::clone(sent), paths.clone());
+        let carry = move |account: &str, e: &Envelope| {
+            assert_eq!(account, crate::account::load(&here).unwrap().account_id);
             held(&sent).push(e.clone());
             true
         };

@@ -139,8 +139,11 @@ say "installed $installed at $dir/weavr" "$installed kuruldu: $dir/weavr"
 case ":$PATH:" in
     *":$dir:"*) ;;
     *)
-        say "add $dir to your PATH, for example: echo 'export PATH=\"$dir:\$PATH\"' >> ~/.profile" \
-            "$dir klasörünü PATH'ine ekle, örneğin: echo 'export PATH=\"$dir:\$PATH\"' >> ~/.profile"
+        # zsh, the usual shell of a Mac, does not read ~/.profile.
+        profile=".profile"
+        case "$system:${SHELL:-}" in macos:*/zsh) profile=".zprofile" ;; esac
+        say "add $dir to your PATH, for example: echo 'export PATH=\"$dir:\$PATH\"' >> ~/$profile" \
+            "$dir klasörünü PATH'ine ekle, örneğin: echo 'export PATH=\"$dir:\$PATH\"' >> ~/$profile"
         ;;
 esac
 first="$(command -v weavr 2>/dev/null || true)"

@@ -27,11 +27,11 @@ They show the same terminals. The app has messages, mods, themes and Windows not
 
 ### Why does Windows warn?
 
-Because the programs are not signed yet. The installer checks every download against its SHA-256 sum. See [when Windows warns](install.md), and [how to tell whether a download is genuine](https://weavr.dev/install.html#genuine).
+Because the programs are not signed yet. The installer checks every download against its SHA-256 sum. See [when Windows warns, and how to tell whether a download is genuine](install.md).
 
 ### Does Weavr connect to the internet without an account?
 
-Once a day it asks weavr.dev for a new version. The request says nothing about you, your terminals or your projects. `weavr update --off` turns it off, and you can [install Weavr without it](install.md). The app gets the gallery when you open it. [What Weavr sends, and when](https://weavr.dev/install.html#sends) has all of it.
+Once a day it asks weavr.dev for a new version, and GitHub only if there is one. The requests say nothing about you, your terminals or your projects. `weavr update --off` turns them off, and you can [install Weavr without them](install.md). The app gets the gallery when you open it. [What the server sees](what-the-server-sees.md) has the whole list.
 
 ## Terminals
 
@@ -53,7 +53,7 @@ weavr session start --name ps -- powershell
 
 ### How do I make the text larger?
 
-In the app: `Ctrl` and the mouse wheel, or **Text size in terminals** in the settings. In the terminal interface your terminal program decides.
+In the app: `Ctrl` with `+` or `-`, `Ctrl` and the mouse wheel, or **Text size in terminals** in the settings. In the terminal interface your terminal program decides.
 
 ### Can I change the keys?
 

@@ -194,7 +194,8 @@ mod live {
         /// The relay makes the grant under this id.
         fn made(&self, id: &str, asked: &NewGrant) -> Result<Made, Response> {
             let reply = json!({"id": id, "team_id": "team_1", "team": "Magaza"});
-            Ok(grants::keep_made(&self.handler.paths, asked, reply))
+            let owner = crate::account::load(&self.handler.paths).unwrap();
+            grants::keep_made(&self.handler.paths, &owner, asked, reply)
         }
 
         fn share(&self, id: &str, session: &str, capabilities: &[Capability]) -> Response {

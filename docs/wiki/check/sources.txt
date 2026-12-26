@@ -1,4 +1,4 @@
-@ weavr ee2636c (the programs are those of 1.0.36) and weavr-app 0e15a83 (those of 1.0.10)
+@ weavr aadaace (shortly after 1.0.39) and weavr-app 2c1b686 (those of 1.0.13)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -22,6 +22,15 @@ WEAVR_NO_AUTO_UPDATE on Linux and macOS, in the same line | w:install/install.sh
 It holds for the app too | a:packaging/windows/app.ps1 | WEAVR_NO_AUTO_UPDATE  1
 Inside Weavr it stays on, and the installer says so | w:install/install.ps1 | looking for new versions is still on
 What the SHA-256 shows and what not | w:README.md | It finds a damaged or mixed-up file.
+Each system may carry an older version than the newest | w:install/install.sh | A target may carry an older build than the release
+macOS: finished programs through install.sh | w:install/install.sh | system="macos"
+The installer prints the line for the PATH; which file zsh reads is of zsh, not of Weavr | w:install/install.sh | to your PATH, for example
+Every version stays, and `edge` holds the newest again | w:README.md | Every version stays on the
+How to install one certain version, and that it goes on to newer ones | w:ci/release.py | WEAVR_VERSION=
+The app always comes in its newest version | a:packaging/windows/app.ps1 | the app is always the latest
+Proof of origin | w:README.md | gh attestation verify <file>
+The same for the app, from its repository | a:.github/workflows/release.yml | gh attestation verify <file>
+The installer compares with weavr.dev only | w:docs/specs/2026-12-26-update-3.md | **The first installation.**
 
 # first-steps.md
 The welcome window | w:apps/weavr/messages/en.json | key:tui.welcome.title
@@ -33,7 +42,9 @@ Asking is a separate run that only reads | h:ask | separate read-only run
 Who can be asked | w:crates/adapter/src/features.rs | pub fn can_answer
 
 # update-and-uninstall.md
-Once a day, no terminal ends | w:apps/weavr/messages/en.json | key:tui.updates.about_automatic
+Once a day, only if GitHub names the same file, no terminal ends | w:apps/weavr/messages/en.json | key:tui.updates.about_automatic
+Both have to name the same file, for the app too | w:docs/specs/2026-12-26-update-3.md | AC-4 the same for the App alone
+Turned off, neither is asked | w:apps/core/src/updates.rs | !state.off && (soon
 Options of the command | h:update | --check
 Only from a person: update, on, off | w:apps/core/src/daemon/person.rs | Request::UpdateNow
 Looking is allowed from anywhere | w:apps/core/src/daemon/person.rs | Request::UpdateStatus { .. }
@@ -43,7 +54,10 @@ Only Claude Code goes on with its conversation | w:crates/adapter/src/lib.rs | c
 Programs with a window close too | a:locales/en.json | key:restart.about_older
 Uninstalling on Windows | s:install.html | -
 What the uninstaller of the app leaves | a:packaging/windows/uninstall.ps1 | workspaces
-Uninstalling on Linux and macOS: derived from what the installer writes | s:install.sh | -
+Uninstalling on Linux and macOS: derived from what the installer writes | w:install/install.sh | for name in weavr-core weavr; do
+Logging out deletes the keys from the secure store | w:apps/core/src/credentials.rs | fn log_out_in
+Stopping asks if terminals run | w:apps/weavr/messages/en.json | key:prompt.daemon_stop
+Most commands start the service | w:apps/weavr/src/commands.rs | let mut conn = match client::connect_or_start
 Taking the skill away | h:skill remove | Take the skill away
 
 # workspaces-tabs-panes.md
@@ -80,7 +94,7 @@ Copy, paste, new line | a:src/ui/keys.rs | pub fn press
 Shift+PageUp, menu key, Tab, Alt+Up | a:locales/en.json | key:keyboard.more
 Keys in the list | a:src/ui/column.rs | ("home", _)
 Ctrl and the wheel change the size of the text | a:src/ui/terminal.rs | TerminalEvent::TextSize
-Several lines are pasted at once in the app | a:src/ui/terminal.rs | pub fn paste
+Several lines into a shell: the app asks too | a:src/ui/pasting.rs | Paste::Asks
 Mouse in the terminal interface | w:apps/weavr/messages/en.json | key:tui.mouse.buttons
 10,000 lines | w:apps/weavr/src/tui/find.rs | HISTORY_LINES
 Several lines into a shell: a question | w:docs/specs/2026-12-23-session-7.md | P-4
@@ -171,6 +185,7 @@ The line that the agent gets | a:locales/en.json | key:talk.line
 
 # browser.md
 What a paired browser may do | w:apps/weavr/messages/en.json | key:remote.allows
+Its page comes from Weavr's server | a:locales/en.json | key:remote.page
 The code: once, five minutes | w:apps/weavr/messages/en.json | key:remote.pair_waits
 Browsers that are new enough | w:docs/specs/2026-12-22-remote-1.md | A browser without X25519
 90 days | w:docs/specs/2026-12-22-remote-1.md | D-6
@@ -195,6 +210,7 @@ The interface | a:docs/mods.md | ## Your first mod
 What a script finds | a:crates/mods/src/prelude.js | const weavr = {
 An unknown field is an error | a:crates/model/src/mods.rs | struct Written {
 The folder has the name of the id | a:src/mods/store.rs | the folder is called
+Another name of the folder is shown as a mistake | a:src/mods/store.rs | const NAME
 A new permission stops the mod | a:locales/en.json | key:mods.asks_more
 
 # mod-reference.md
@@ -235,7 +251,10 @@ An account that was taken over | w:docs/kb/60-security.md | The owner's own acco
 A gate, not a hard boundary | w:docs/kb/60-security.md | This is a gate, not a hard boundary
 Messages of the team | w:docs/specs/2026-12-25-conversation-4.md | S-1
 No connection without an account | w:apps/weavr/messages/en.json | key:status.local
-The look for a new version, once a day | w:README.md | once a day it asks weavr.dev
+The looks for a new version | w:README.md | once a day it asks weavr.dev
+What GitHub learns | w:docs/specs/2026-12-26-update-3.md | ## 5. What GitHub learns
+What two places do not protect | w:docs/specs/2026-12-26-update-3.md | ## 6. What this does not protect
+What mods reach | w:README.md | a mod reaches only the addresses
 What the server keeps | w:README.md | **What the server keeps:**
 What it knows while the computer is connected | w:README.md | **What it knows while you are connected:**
 What passes through it | w:README.md | **What passes through it:**
@@ -244,6 +263,7 @@ The gallery's address | a:crates/model/src/gallery.rs | pub const ADDRESS
 # files.md
 The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from
 Files of the service | w:crates/client/src/paths.rs | daemon.lock
+The socket on Linux and macOS | w:apps/core/src/ipc/transport.rs | weavr.sock
 account.json | w:crates/client/src/account.rs | account.json
 Messages: 2,000 | w:docs/specs/2026-12-25-conversation-4.md | S-1
 Mods and designs | a:src/mods/store.rs | const FOLDER
@@ -252,6 +272,12 @@ The last screen is never written down | w:docs/kb/60-security.md | never written
 # troubleshooting.md
 A blocked installation | s:install.ps1 | -
 weavr-core is missing | w:apps/weavr/messages/en.json | key:error.core_missing
+GitHub gave no answer | w:apps/weavr/messages/en.json | key:error.update_github_unreachable
+GitHub does not have it yet | w:apps/weavr/messages/en.json | key:error.update_not_at_github
+Two different files | w:apps/weavr/messages/en.json | key:error.update_sources_differ
+The line before typed commands | w:apps/weavr/messages/en.json | key:notice.update_differs
+After these it looks again within the hour | w:apps/core/src/updates.rs | const SOON
+The app shows the word only | a:src/ui/shell.rs | "refused.other"
 Where programs are looked for | w:crates/client/src/search.rs | pub fn search_path
 How an agent is read | h:agents explain | when the state shown for an agent is wrong
 An agent goes on only when it is certain | w:docs/specs/2026-12-24-adapter-13.md | G-2

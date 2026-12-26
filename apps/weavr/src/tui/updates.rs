@@ -143,9 +143,11 @@ impl App {
                     && old.checked_at_ms == view.checked_at_ms
                     && view.installed.is_none()
                 {
+                    // The service itself keeps this one, and says when it is over.
+                    let differed = crate::update::differs(&old);
                     view.available = old.available;
                     view.app_available = old.app_available;
-                    view.problem = view.problem.or(old.problem);
+                    view.problem = view.problem.or(old.problem.filter(|_| !differed));
                 }
                 self.updates.view = Some(view);
             }
@@ -159,6 +161,12 @@ impl App {
     pub(super) fn update_ready(&self) -> bool {
         let view = self.updates.view.as_ref();
         view.is_some_and(|view| view.installed.is_some())
+    }
+
+    /// weavr.dev and GitHub name different files for a newer version (`update-3`).
+    pub(super) fn update_differs(&self) -> bool {
+        let view = self.updates.view.as_ref();
+        view.is_some_and(crate::update::differs)
     }
 
     /// The rows of the settings; none while the service does not know updates.
@@ -438,6 +446,22 @@ mod tests {
         let mut old = App::new("C:/proje".into(), Layout::new(None), Vec::new());
         old.updates_told(UpdateAsk::See, Err("unsupported_request".into()));
         assert!(old.update_rows().is_empty() && !old.update_ready());
+    }
+
+    /// update-3 AC-3
+    #[test]
+    fn that_the_two_places_differ_stands_in_the_status_line() {
+        let mut app = app();
+        let line = |app: &App| app.status_bar(AREA).left.1;
+        let problem = Some("update_sources_differ".to_owned());
+        app.updates_told(UpdateAsk::See, Ok(UpdateView { problem, ..view() }));
+        let [_, _, about] = row(&mut app, "Check for");
+        assert!(about.contains("name different files"), "{about}");
+        app.overlay = None;
+        assert!(line(&app).contains("! Update not installed"));
+        // Another surface looked, and the two agree again.
+        app.updates_told(UpdateAsk::See, Ok(view()));
+        assert!(!line(&app).contains("! Update"));
     }
 
     #[test]

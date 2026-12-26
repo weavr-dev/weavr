@@ -1,7 +1,14 @@
 # On every push to main that changes weavr or its installers, builds a release, tests it and
-# puts it on GitHub Releases: the rolling pre-release `edge` becomes this build. A tag vX.Y.Z
-# makes a release of its own, with a SHA-256 list and notes. manifest.json in both says what each
-# build is; weavr.dev takes its builds from there, and nothing here uploads to it.
+# puts it on GitHub Releases twice: first as a release of its own that stays, v1.0.N, with a SHA-256
+# list and notes (ci/release.py), then the rolling pre-release `edge` takes its files from there. A
+# tag vX.Y.Z that somebody pushes makes a release that stays, too. manifest.json in both kinds says
+# what each build is; weavr.dev takes its builds from there, and nothing here uploads to it.
+#
+# INSTALLED COPIES DEPEND ON THE NAMES HERE: the tag v<number>, the file SHA256SUMS and the builds
+# weavr-<number>-<system>.zip or .tar.gz. From the version with update-3 on, one installs an update
+# only if that list has the SHA-256 that weavr.dev names. With another name no copy out there is
+# updated again, and a number that is built twice would look like an attack. ci/release.py says more.
+#
 # People keep downloading from weavr.dev, where the one-line install works without an account:
 #   powershell -c "irm https://weavr.dev/install.ps1 | iex"
 #   curl -fsSL https://weavr.dev/install.sh | sh
@@ -11,8 +18,13 @@
 # release or not. The builds do not wait for them, but nothing is published unless they passed.
 #
 # Every release has a number of its own, higher than the one before (install/version.py): that of
-# Cargo.toml if that was raised, else the last one plus one. It is written into the source for the
-# build only.
+# Cargo.toml if that was raised, else the last one plus one. A tag that somebody made counts as
+# one before. The number is written into the source for the build only.
+#
+# A run that broke off can be repeated. "Re-run failed jobs" goes on with the builds there are.
+# "Re-run all jobs" does nothing if all of it is out; else it builds the commit once more, under the
+# next number if this one has its tag. The numbered job makes the tag of its release, and that
+# starts no run: GitHub starts none for what a run does with the access it is given.
 #
 # weavr.exe is cross-compiled on Linux (cargo-xwin, MSVC target, cached), and Windows runs it
 # without having built it, as people's computers do. The Linux builds run in Debian bookworm, so
@@ -20,8 +32,9 @@
 # If one of these four builds fails, there is no release.
 #
 # Machines for Apple silicon are scarce, so a release of main does not wait for one: its list keeps
-# the last build there is, and apple-silicon.yml adds the new one afterwards. A tag holds all five
-# builds from the start; without a machine it is run again.
+# the last build there is, and apple-silicon.yml adds the new one afterwards, to the release with the
+# number as well. A tag that somebody pushed holds all five builds from the start; without a machine
+# it is run again.
 name: publish
 
 on:
@@ -88,6 +101,7 @@ jobs:
           else
             echo "the last release could not be read: run this again"; exit 1
           fi
+          THERE=$LAST
           if [ -n "$LAST" ]; then
             LAST=$(python3 ci/manifest.py last before.json $(gh release view edge --json assets --jq '.assets[].name'))
           fi
@@ -95,17 +109,29 @@ jobs:
              && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
             echo "$changed"
-            if ! echo "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/|apps/core/|apps/weavr/|install/install\.ps1|install/test-install\.ps1|install/install\.sh|install/test-install\.sh|install/test-update\.py|install/version\.py|\.github/workflows/publish\.yml)'; then
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$BEFORE"; then
+              # Run again: `edge` holds this commit or a later one. It is built once more only if
+              # the release with its number is gone, without which no copy is updated.
+              out=$(python3 ci/release.py out "$THERE")
+              if [ -n "$out" ] || [ "$(git rev-parse "$BEFORE^{commit}")" != "$GITHUB_SHA" ]; then
+                release=false
+              fi
+            elif ! echo "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/|apps/core/|apps/weavr/|install/install\.ps1|install/test-install\.ps1|install/install\.sh|install/test-install\.sh|install/test-update\.py|install/version\.py|\.github/workflows/publish\.yml)'; then
               release=false
             fi
           fi
           # File names never change once published, so caches never mix two builds; only the small
-          # manifest moves. A tag names a commit whose build main may have published under the
-          # same number, so the files of a tag are named by the tag.
+          # manifest moves. Main and a tag can build the same number at the same time: the release
+          # that is out first has it, and the other build goes nowhere (ci/release.py).
           case "$GITHUB_REF" in
-            refs/tags/v*) version=${GITHUB_REF#refs/tags/v} name=weavr-v$version ;;
-            *) version=$(python3 install/version.py next "$LAST") name=weavr-$version ;;
+            refs/tags/v*)
+              version=${GITHUB_REF#refs/tags/v}
+              # Made by this run before it was repeated, or by the one of main with this number.
+              out=$(python3 ci/release.py out "$version")
+              [ -z "$out" ] || release=false ;;
+            *) version=$(python3 install/version.py next "$LAST" $(git tag --list 'v*')) ;;
           esac
+          name=weavr-$version
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
@@ -474,7 +500,9 @@ jobs:
             python install/test-update.py "$before" out/files/*-windows-x86_64.zip "$(echo "$GITHUB_SHA" | cut -c1-7)"
           done
 
-  publish:
+  # The release that stays. Before `edge`: weavr.dev offers what that has, and installed copies take
+  # only what they find here under the same number.
+  numbered:
     needs: [checks, changes, test-unix, test-windows]
     # All of them have to succeed; without a new release the tests are skipped, and so is this.
     # Only main and release tags: a run by hand on another branch must not reach people.
@@ -484,8 +512,14 @@ jobs:
       && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # A tag that somebody pushed right after the merge can have the number that main gave.
+    concurrency:
+      group: release-v${{ needs.changes.outputs.version }}
+      cancel-in-progress: false
     permissions:
       contents: write
+      "id-token": write
+      "attestations": write
     env:
       GH_REPO: ${{ github.repository }}
     steps:
@@ -499,25 +533,59 @@ jobs:
           name: release
           path: out
 
+      # Anybody can check with it that this run built a file. If it fails, there is no release, and
+      # `edge` stays as it is.
+      - name: Attest where the builds come from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/files/*
+
       - name: Sign in
         env:
           GH_AUTH: ${{ github.token }}
         run: printf %s "$GH_AUTH" | gh auth login --with-token
 
-      - name: Release of this version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          tag=${GITHUB_REF#refs/tags/}
-          cd out
-          (cd files && sha256sum *) > SHA256SUMS
-          cat SHA256SUMS
-          # A version with a suffix (v0.2.0-rc.1) is a pre-release and never becomes "latest".
-          case "$tag" in *-*) pre=--prerelease ;; *) pre= ;; esac
-          gh release create "$tag" files/* SHA256SUMS manifest.json \
-            --verify-tag --title "weavr ${tag#v}" --generate-notes $pre
+      - name: The release with this number
+        run: python3 ci/release.py publish out
+
+  # `edge`, the newest build under one name. It gets what the release that stays holds. That is what
+  # this run built, but for one case: a tag whose run was quicker with this number.
+  publish:
+    needs: [changes, numbered]
+    # Only main: `edge` is no tag's.
+    if: ${{ !cancelled() && needs.numbered.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+
+      - name: Sign in
+        env:
+          GH_AUTH: ${{ github.token }}
+        run: printf %s "$GH_AUTH" | gh auth login --with-token
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # Without it the next step downloads them from the release.
+        continue-on-error: true
+        with:
+          name: release
+          path: out
+
+      # Compared by the hashes that GitHub shows. Only a file that differs is downloaded from there:
+      # GitHub counts our downloads with those of people.
+      - name: The files of the release with this number
+        env:
+          VERSION: ${{ needs.changes.outputs.version }}
+        run: python3 ci/release.py take "$VERSION" out
 
       - name: The rolling pre-release
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         env:
           VERSION: ${{ needs.changes.outputs.version }}
         run: |
@@ -551,10 +619,9 @@ jobs:
             if ! printf '%s\n' "$keep" | grep -qxF "$asset"; then gh release delete-asset edge "$asset" --yes; fi
           done
 
-      - name: What GitHub serves is what was built
+      - name: What GitHub serves is what that release holds
         run: |
-          case "$GITHUB_REF" in refs/tags/v*) tag=${GITHUB_REF#refs/tags/} ;; *) tag=edge ;; esac
           for file in out/manifest.json out/files/*; do
-            gh release download "$tag" --pattern "$(basename "$file")" --output - | cmp - "$file"
-            echo "$tag holds $(basename "$file")"
+            gh release download edge --pattern "$(basename "$file")" --output - | cmp - "$file"
+            echo "edge holds $(basename "$file")"
           done

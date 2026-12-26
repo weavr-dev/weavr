@@ -1,6 +1,6 @@
 # 10 · Architecture
 
-> Last updated: 2026-12-26 (v1.2) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0022 · Technology stack: ADR-0006
+> Last updated: 2026-12-26 (v1.3) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0022, ADR-0023 · Technology stack: ADR-0006
 
 ## Summary
 
@@ -59,7 +59,7 @@ CLI and core are installed together; App and core are installed together. A fix 
 | --- | --- | --- |
 | WR-ARC-01 | **The local service owns the processes.** Session processes survive when the interface closes. Ending a process is a separate command | 🟡 |
 | WR-ARC-02 | **A surface carries no rules.** CLI, TUI, web and MCP call the same command and pass the same decision point. What one surface refuses, no other surface can accept | 🟡 · for the interface processes ✅ (ADR-0014) |
-| WR-ARC-03 | **Local work does not depend on the network.** When the server cannot be reached, local sessions and local commands keep working. Without an account no connection to the server is opened | ✅ local commands work without an account (WR-PRD-01) · 🟡 no connection at all without an account; the update check of ADR-0017 is the one exception, and it can be turned off |
+| WR-ARC-03 | **Local work does not depend on the network.** When the server cannot be reached, local sessions and local commands keep working. Without an account no connection to the server is opened | ✅ local commands work without an account (WR-PRD-01) · 🟡 no connection at all without an account; the update check of ADR-0017 is the one exception, and it can be turned off. It asks weavr.dev, and GitHub only when weavr.dev lists something newer (ADR-0023) |
 | WR-ARC-04 | **The device opens the connection.** The local service does not listen for connections from an outside network. Every device connects out to the server | ✅ WR-PRD-07 |
 | WR-ARC-05 | **The relay carries, it does not execute.** The relay runs no commands of its own, makes nothing up and stores no content. It carries permitted, approved requests; execution happens on the target device | 🟡 |
 | WR-ARC-06 | **Checked twice.** The server checks permission before delivery; the target device checks before execution and before sending. Neither replaces the other | 🟡 |

@@ -23,7 +23,7 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
 pub(crate) fn save(paths: &StatePaths, account: &Account) -> io::Result<()> {
     paths.ensure_root()?;
     let text = serde_json::to_vec_pretty(account).map_err(io::Error::other)?;
-    std::fs::write(account_file(paths), text)
+    crate::ipc::transport::write_private_file(&account_file(paths), &text)
 }
 
 /// Stores a new login with its credential. What was still kept for an earlier one goes.
@@ -38,7 +38,7 @@ pub fn log_in(paths: &StatePaths, account: &Account, credential: &str) -> io::Re
 }
 
 /// Whether `now` is the login that `account` is of.
-fn same(now: &Account, account: &Account) -> bool {
+pub(crate) fn same(now: &Account, account: &Account) -> bool {
     now.server == account.server && now.device_id == account.device_id
 }
 
@@ -75,10 +75,16 @@ fn log_out_in(paths: &StatePaths, account: &Account, test: Option<PathBuf>) {
 ///
 /// `test`: a file of a test's own in place of the secure store.
 pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
-    crate::grants::forget_all(paths);
+    let account = load(paths);
+    {
+        // In one step for whoever changes the grants: they find both here, or neither.
+        let _one = crate::grants::one_at_a_time();
+        crate::grants::forget_all(paths);
+        let _ = std::fs::remove_file(account_file(paths));
+    }
     // `remote-1` §3.5. A leftover would be of no use: another login has another device id and
     // makes another key. So a failure is noted and does not stop the rest.
-    if let Some(account) = load(paths)
+    if let Some(account) = account
         && let Err(e) = Slot::remote_key(&account, test).delete()
     {
         tracing::warn!(kind = ?e.kind(), "the remote access key was not deleted");
@@ -86,7 +92,6 @@ pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
     if let Err(e) = remote_access::store::forget_all(paths) {
         tracing::warn!(kind = ?e.kind(), "the paired browsers were not deleted");
     }
-    let _ = std::fs::remove_file(account_file(paths));
 }
 
 /// Tests point this at a file of their own instead of the user's real secure store.
@@ -258,6 +263,43 @@ mod tests {
         };
         assert_eq!(credential, "https://weavr.example.org|dev_1");
         assert_eq!(key, "https://weavr.example.org|dev_1|remote");
+    }
+
+    /// `identity-3` AC-7: a stop on the way leaves the account that was here, and not half of one.
+    #[test]
+    fn the_account_is_replaced_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        save(&paths, &account()).unwrap();
+        let before = std::fs::read(account_file(&paths)).unwrap();
+        // The file of the first one, under a second name: it is not written into.
+        let kept = dir.path().join("kept");
+        std::fs::hard_link(account_file(&paths), &kept).unwrap();
+        let mut later = account();
+        later.login = "deniz".into();
+        save(&paths, &later).unwrap();
+        assert_eq!(load(&paths).unwrap().login, "deniz");
+        assert_eq!(std::fs::read(&kept).unwrap(), before);
+    }
+
+    /// `identity-3` AC-8: a change of the grants that has begun is finished first.
+    #[test]
+    fn an_account_leaves_together_with_its_grants_or_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        save(&paths, &account()).unwrap();
+        let grants = weavr_client::grants_file(&paths);
+        std::fs::write(&grants, "[]").unwrap();
+        let here = || (account_file(&paths).exists(), grants.exists());
+        std::thread::scope(|s| {
+            let writing = crate::grants::one_at_a_time();
+            let leaves = s.spawn(|| forget_in(&paths, Some(dir.path().join("credential"))));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(here(), (true, true));
+            drop(writing);
+            leaves.join().unwrap();
+        });
+        assert_eq!(here(), (false, false));
     }
 
     #[test]

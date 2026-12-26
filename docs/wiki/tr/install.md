@@ -1,6 +1,6 @@
 ---
 title: Weavr'ı kur
-summary: Windows, Linux ve macOS için ne var, hangi satır kurar, Windows uyarırsa ne yapılır.
+summary: Windows, Linux ve macOS için ne var, hangi satır kurar, Windows uyarırsa ne yapılır, indirdiğin dosyanın bizden olduğu nasıl anlaşılır.
 order: 2
 group: Başlangıç
 ---
@@ -17,7 +17,7 @@ Weavr tek satırla kurulur. Hesap da yönetici yetkisi de istemez. İndirilen do
 | Linux, x86_64 ve ARM64 | Var, önizleme | Henüz yok |
 | macOS, Intel ve Apple silicon | Var, yeni bir önizleme | Henüz yok |
 
-ARM işlemcili Windows'ta aynı kurulum x86_64 programlarını getirir. Apple silicon sürümü ötekilerden biraz sonra gelebilir.
+ARM işlemcili Windows'ta aynı kurulum x86_64 programlarını getirir. Apple silicon sürümü ötekilerden biraz sonra gelebilir; hemen ardından yenisi çıkan bir sürümde hiç olmayabilir. O zaman kurulum, Mac'in için var olan en yenisini getirir.
 
 ## Windows
 
@@ -57,7 +57,7 @@ Korumanı kapatma. Bunun yerine aşağıdaki gibi elle kur. Bir tarayıcı dosya
    certutil -hashfile file.zip SHA256
    ```
 
-   Bunun neyi kanıtladığı, neyi kanıtlamadığı: [indirdiğin dosya gerçekten bizden mi?](https://weavr.dev/kurulum.html#genuine)
+   Bunun ne gösterdiği ve dosyayı kimin derlediğinin nasıl denetleneceği aşağıda, "İndirdiğin dosya gerçekten bizden mi?" başlığındadır.
 
 3. Dosyaya sağ tıkla ve hepsini ayıkla.
 4. İki programı da, `weavr.exe` ve `weavr-core.exe`, `%LOCALAPPDATA%\Programs\weavr` klasörüne koy. İkisi birbirine aittir: biri olmadan öteki çalışmaz.
@@ -84,7 +84,15 @@ Linux'takiyle aynı satır:
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-Bu sürümler yenidir. Apple'ın onayından (notarization) geçmemişlerdir; tarayıcıyla indirdiğin bir kopyada macOS uyarabilir. [Weavr'ı kaynaktan derleyebilirsin](https://github.com/weavr-dev/weavr#build-from-source) de.
+Hem Intel hem Apple silicon Mac'ler için hazır programları getirir. Bir şey derlemen gerekmez.
+
+Bu sürümler yenidir; Apple geliştirici sertifikasıyla imzalı değildir ve Apple'ın onayından (notarization) geçmemiştir. Bu yüzden tarayıcıyla indirdiğin bir kopyada macOS uyarabilir. Onun yerine yukarıdaki satırı kullan. Weavr'ı kendin derlemek istersen: [kaynaktan](https://github.com/weavr-dev/weavr#build-from-source).
+
+Programlar Linux'taki gibi `~/.local/bin` klasörüne konur. Yeni bir terminal `weavr` komutunu bulamıyorsa bu klasörü PATH'ine ekle. Mac'in alışılmış kabuğu zsh `~/.zprofile` dosyasını okur, `~/.profile` dosyasını okumaz. zsh için satır şudur:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
 
 ## Kurulumun seçenekleri
 
@@ -92,7 +100,7 @@ Kurulumu çalıştırmadan önce şu değişkenlerden birini ayarla:
 
 | Değişken | Ne yapar |
 | --- | --- |
-| `WEAVR_VERSION` | En yenisini değil, bu sürümü kurar |
+| `WEAVR_VERSION` | En yenisini değil, bu sürümü kurar. Uygulama için geçerli değildir, o hep en yeni sürümüyle gelir |
 | `WEAVR_INSTALL_DIR` | Programları bu klasöre koyar |
 | `WEAVR_NO_MODIFY_PATH` | Değeri `1` olunca PATH'ine dokunmaz (Windows) |
 | `WEAVR_NO_AUTO_UPDATE` | Değeri `1` olunca [günde bir kez yeni sürüme bakmayı](update-and-uninstall.md) kapatır, uygulama için de |
@@ -110,6 +118,72 @@ curl -fsSL https://weavr.dev/install.sh | WEAVR_NO_AUTO_UPDATE=1 sh
 ```
 
 Weavr dışındaki bir terminalden kur. İçeride günlük bakış açık kalır, kurulum da bunu söyler.
+
+### Belli bir sürüm
+
+1.0.38'den başlayarak her sürüm, içinde ne değiştiğiyle birlikte [sürümler sayfasında](https://github.com/weavr-dev/weavr/releases) kalır. Oradaki `edge` girdisi en yeni sürümün aynısıdır.
+
+Birini kurmak için PowerShell'de:
+
+```powershell
+$env:WEAVR_VERSION = "1.0.38"
+irm https://weavr.dev/install.ps1 | iex
+```
+
+Linux ve macOS'ta:
+
+```sh
+curl -fsSL https://weavr.dev/install.sh | WEAVR_VERSION=1.0.38 sh
+```
+
+Yeni çıkan bir sürümü kurulumun bulması birkaç saat sürebilir.
+
+Weavr sonraki sürümlere kendiliğinden geçer. Bu sürümde kalsın istiyorsan bunu kapat:
+
+```sh
+weavr update --off
+```
+
+## İndirdiğin dosya gerçekten bizden mi?
+
+Kurulum SHA-256 özetini kendisi karşılaştırır. Sonraki bir güncelleme onu [iki yerde](update-and-uninstall.md) karşılaştırır. Elle indirdiğin bir dosyayı kendin denetle.
+
+**Yayımlandığı gibi mi geldi?** Dosyanın özetini yazdır. Windows'ta:
+
+```powershell
+certutil -hashfile file.zip SHA256
+```
+
+Linux'ta:
+
+```sh
+sha256sum file.tar.gz
+```
+
+macOS'ta:
+
+```sh
+shasum -a 256 file.tar.gz
+```
+
+GitHub'ın [sürümler sayfasında](https://github.com/weavr-dev/weavr/releases) dosyanın yanında gösterdiğiyle aynı olmalı; uygulamanınki [ayrı bir sayfadadır](https://github.com/weavr-dev/weavr-app/releases). Komutun Windows dosyasının özeti [kurulum sayfasında](https://weavr.dev/kurulum.html) da yazar; ikisi de aynı olmalı. Bir şey farklıysa dosyayı kullanma. Bu, bozulmuş ya da değiştirilmiş bir dosyayı ortaya çıkarır. Onu kimin derlediğini söylemez.
+
+**Weavr'ın kaynağından mı derlendi?** GitHub bunu komut ve servisi için 1.0.38'den, masaüstü uygulaması için 1.0.13'ten beri kaydeder. Kaydı GitHub'ın komut satırı programı `gh` denetler. Ayrı bir programdır ve GitHub'a bir kez giriş yapmanı ister:
+
+```sh
+gh auth login
+gh attestation verify weavr-1.0.38-linux-x86_64.tar.gz --repo weavr-dev/weavr
+```
+
+Uygulama ayrı bir depodan gelir, bu yüzden son sözcük değişir:
+
+```powershell
+gh attestation verify weavr-app-1.0.13-windows-x86_64.zip --repo weavr-dev/weavr-app
+```
+
+Dosyayı indirdiğin adıyla yaz. "Verification succeeded" çıkarsa tam bu dosya herkese açık o deponun bir iş akışından çıkmıştır. Başka her sonuç, yalnızca `HTTP 404` yazsa bile, kanıtlanmadığı anlamına gelir.
+
+Bu, Windows için bir imza değildir; Windows sormaya devam eder.
 
 ## Sırada
 
