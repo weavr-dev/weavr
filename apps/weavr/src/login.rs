@@ -15,7 +15,7 @@ use crate::paths::StatePaths;
 /// Where an account lives unless another relay is named (session-4 D-1).
 const DEFAULT_SERVER: &str = "https://app.weavr.dev";
 
-/// `WEAVR_SERVER`, for people who run their own relay, or else Weavr's.
+/// `WEAVR_SERVER`, for whoever develops Weavr, or else Weavr's own.
 pub(crate) fn default_server() -> String {
     std::env::var("WEAVR_SERVER")
         .ok()
@@ -225,6 +225,18 @@ mod tests {
             assert!(text.contains("weavr devices remove"), "{text}");
             assert!(!text.contains("weavr login"), "{text}");
             assert!(not_completed(&m, "expired").contains("(expired)"));
+        }
+    }
+
+    /// There is one server, and it is Weavr's (ADR-0014).
+    #[test]
+    fn a_server_of_ones_own_is_not_promised() {
+        for lang in ["en", "tr"] {
+            let m = Messages::for_language(lang);
+            for key in ["help.arg.login.server", "tui.input.server_hint"] {
+                let text = m.get(key);
+                assert!(text.contains(DEFAULT_SERVER), "{key}: {text}");
+            }
         }
     }
 
