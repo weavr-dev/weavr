@@ -402,8 +402,9 @@ async fn a_window_counts_while_it_is_open_and_not_after() {
     drop(second);
 }
 
-/// `remote-2` R-15, AC-6, over the real channel of each system: a window counts for as long as its
-/// program goes on asking who is there, and no longer when it does not, though its connection stays.
+/// `remote-2` R-15, AC-6; for the other systems it is in `person_unix.rs`: a window counts for as
+/// long as its program goes on asking who is there, and no longer when it does not, though its
+/// connection stays.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_counts_while_its_program_asks_who_is_there() {
     let home = TestHome::new();
