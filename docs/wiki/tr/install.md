@@ -88,7 +88,7 @@ Hem Intel hem Apple silicon Mac'ler için hazır programları getirir. Bir şey 
 
 Bu sürümler yenidir; Apple geliştirici sertifikasıyla imzalı değildir ve Apple'ın onayından (notarization) geçmemiştir. Bu yüzden tarayıcıyla indirdiğin bir kopyada macOS uyarabilir. Onun yerine yukarıdaki satırı kullan. Weavr'ı kendin derlemek istersen: [kaynaktan](https://github.com/weavr-dev/weavr#build-from-source).
 
-Programlar Linux'taki gibi `~/.local/bin` klasörüne konur. Yeni bir terminal `weavr` komutunu bulamıyorsa bu klasörü PATH'ine ekle. Mac'in alışılmış kabuğu zsh, kurulumun söylediği `~/.profile` dosyasını okumaz. zsh için satır şudur:
+Programlar Linux'taki gibi `~/.local/bin` klasörüne konur. Yeni bir terminal `weavr` komutunu bulamıyorsa bu klasörü PATH'ine ekle. Mac'in alışılmış kabuğu zsh `~/.zprofile` dosyasını okur, `~/.profile` dosyasını okumaz. zsh için satır şudur:
 
 ```sh
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile

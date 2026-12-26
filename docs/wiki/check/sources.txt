@@ -24,7 +24,7 @@ Inside Weavr it stays on, and the installer says so | w:install/install.ps1 | lo
 What the SHA-256 shows and what not | w:README.md | It finds a damaged or mixed-up file.
 Each system may carry an older version than the newest | w:install/install.sh | A target may carry an older build than the release
 macOS: finished programs through install.sh | w:install/install.sh | system="macos"
-The line that the installer names for the PATH; that zsh reads another file is of zsh, not of Weavr | w:install/install.sh | >> ~/.profile
+The installer prints the line for the PATH; which file zsh reads is of zsh, not of Weavr | w:install/install.sh | to your PATH, for example
 Every version stays, and `edge` holds the newest again | w:README.md | Every version stays on the
 How to install one certain version, and that it goes on to newer ones | w:ci/release.py | WEAVR_VERSION=
 The app always comes in its newest version | a:packaging/windows/app.ps1 | the app is always the latest

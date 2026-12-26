@@ -88,7 +88,7 @@ It brings finished programs, for Intel Macs and for Apple silicon. You do not ha
 
 These builds are new, and they are not signed with an Apple developer certificate and not notarized by Apple. So macOS may warn about a copy that you downloaded with a browser. Use the line above instead. If you prefer to build Weavr yourself: [from source](https://github.com/weavr-dev/weavr#build-from-source).
 
-The programs go into `~/.local/bin`, as on Linux. If a new terminal does not find `weavr`, add that folder to your PATH. The usual shell of a Mac, zsh, does not read the file `~/.profile` that the installer names. For zsh it is this line:
+The programs go into `~/.local/bin`, as on Linux. If a new terminal does not find `weavr`, add that folder to your PATH. The usual shell of a Mac, zsh, reads `~/.zprofile` and not `~/.profile`. For zsh it is this line:
 
 ```sh
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile

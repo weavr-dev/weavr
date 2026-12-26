@@ -33,7 +33,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr aa
 | What the SHA-256 shows and what not | weavr `README.md:122` (`It finds a damaged or mixed-up file.`) |
 | Each system may carry an older version than the newest | weavr `install/install.sh:95` (`A target may carry an older build than the release`) |
 | macOS: finished programs through install.sh | weavr `install/install.sh:43` (`system="macos"`) |
-| The line that the installer names for the PATH; that zsh reads another file is of zsh, not of Weavr | weavr `install/install.sh:142` (`>> ~/.profile`) |
+| The installer prints the line for the PATH; which file zsh reads is of zsh, not of Weavr | weavr `install/install.sh:142` (`to your PATH, for example`) |
 | Every version stays, and `edge` holds the newest again | weavr `README.md:50` (`Every version stays on the`) |
 | How to install one certain version, and that it goes on to newer ones | weavr `ci/release.py:157` (`WEAVR_VERSION=`) |
 | The app always comes in its newest version | weavr-app `packaging/windows/app.ps1:12` (`the app is always the latest`) |

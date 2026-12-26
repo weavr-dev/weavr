@@ -26,7 +26,7 @@ If a scanner calls a file malware, do not allow it. [Ask first](https://github.c
 
 ### "weavr" is not found after installing
 
-Open a **new** terminal: an open one does not know the new PATH yet. On Linux and macOS look at what the installer printed at the end: it says how to add `~/.local/bin`. On a Mac the line has to go into another file, see [install](install.md).
+Open a **new** terminal: an open one does not know the new PATH yet. On Linux and macOS look at what the installer printed at the end: it says how to add `~/.local/bin`. On a Mac the line belongs in `~/.zprofile`, see [install](install.md).
 
 ### `weavr-core` was not found, or "The Weavr service is not installed"
 
