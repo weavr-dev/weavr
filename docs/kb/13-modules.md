@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.18) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-27 (v1.19) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -16,6 +16,7 @@ This file holds three things: which module owns what, in which direction modules
 | `protocol` | Versioned message envelopes, field validation, error codes | Shared core | Yes |
 | `relay` | The link, finding the connected device, routing envelopes, receipts | Server, and the link client on the device | Yes |
 | `conversation` | Request life cycle, inbox, draft, running the intake and release gates, conversation history | Device; state information on the server | Yes |
+| `remote` (🟡) | Reaching a terminal from a browser: turning it on, pairing browsers, the encrypted stream, what a browser may ask for (ADR-0025) | Device; the page is part of the closed service | Yes |
 | `update` (🟡) | Looking for a newer release, checking it, putting its programs in place | Device | No |
 | `count` (🟡) | The daily count: the question to its user, the answer, what is sent after a yes, and when (ADR-0024) | Device; sums at the closed service | No |
 
@@ -23,7 +24,7 @@ This file holds three things: which module owns what, in which direction modules
 
 **Surfaces are not modules.** `cli`, `tui`, `web`, `mcp`, and later `desktop` and `mobile`, only call module commands and show the result. Each module spec defines its own commands and screens; the shared shell of a surface (navigation, responsive frame) comes with its own surface spec.
 
-**Not modules yet.** Reading audit records, notifications and usage-limit reports are candidates once there is a need. Until then `policy` writes the decision record and `relay` the delivery record. The `remote-1` spec proposes a new module, `remote` (🟡); it still needs an ADR.
+**Not modules yet.** Reading audit records, notifications and usage-limit reports are candidates once there is a need. Until then `policy` writes the decision record and `relay` the delivery record.
 
 ## Who owns a concept
 
@@ -68,6 +69,7 @@ A module knows another one (calls its queries or commands) only if this table sa
 | `policy` | `identity`, `team` | A decision needs account, device and membership |
 | `relay` | `protocol`, `identity`, `policy` | Validates the envelope, knows who is connected, asks for a decision before delivery |
 | `conversation` | `protocol`, `policy`, `session`, `adapter`, `relay` | Runs the request: checks the target session, applies the gates, gets the draft from the adapter, sends the answer |
+| `remote` (🟡) | `protocol`, `identity`, `policy`, `session`, `adapter`, `relay`, `conversation` | Runs the stream of a browser: checks whose it is, asks for a decision, reads terminals and agents and passes on what is typed; hands the owner's decision on a question to the gates of `conversation` |
 
 ```mermaid
 flowchart BT
@@ -83,9 +85,16 @@ flowchart BT
   conversation --> session
   conversation --> adapter
   conversation --> relay
+  remote --> protocol
+  remote --> identity
+  remote --> policy
+  remote --> session
+  remote --> adapter
+  remote --> relay
+  remote --> conversation
 ```
 
-`relay` hands an incoming envelope to `conversation` through an extension point; it does not know `conversation`. `session` and `adapter` know none of the modules that need an account, so use without an account compiles and runs on its own.
+`relay` hands an incoming envelope to `conversation` through an extension point; it does not know `conversation`. The same holds for a stream that a browser opens and `remote`. No module knows `remote`. `session` and `adapter` know none of the modules that need an account, so use without an account compiles and runs on its own.
 
 ## Designing a module boundary
 
