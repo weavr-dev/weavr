@@ -117,6 +117,9 @@ What each choice means: [sharing](sharing.md). How a question goes: [questions a
 | --- | --- | --- |
 | `weavr login` ◆ | Logs this computer in | `weavr login --name office` |
 | `weavr logout` ◆ | Takes this computer out of the account; its terminals go on | `weavr logout` |
+| `weavr logout --all` ◆ | The same for every account kept here | `weavr logout --all` |
+| `weavr accounts` ◆ | Lists the accounts on this computer | `weavr accounts` |
+| `weavr account use` ◆ | Changes to another one that is kept here | `weavr account use deniz` |
 | `weavr whoami` | Shows the account | `weavr whoami` |
 | `weavr status` | Shows whether you are logged in and connected | `weavr status` |
 | `weavr devices` | Lists the computers of your account | `weavr devices` |

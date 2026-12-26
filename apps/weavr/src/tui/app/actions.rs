@@ -184,17 +184,16 @@ impl App {
                 server: self.team.server.clone(),
             }),
             Action::CancelLogin => effects.push(Effect::CancelLogin),
-            Action::ChangeUser => {
-                if let Some((_, server)) = self.team.account.clone() {
-                    effects.push(Effect::ChangeUser { server });
-                    self.open_page(Page::Team, effects);
-                }
-            }
+            Action::AddAccount
+            | Action::UseAccount(_)
+            | Action::EndLiveAndUse(_)
+            | Action::AskRemoveAccount(_)
+            | Action::RemoveAccount(_) => self.account_action(action, effects),
             Action::AskServer => {
                 let server = self.team.server.clone();
                 self.ask_text("server", Purpose::Server, &server);
             }
-            Action::LoadTeam => effects.push(Effect::LoadTeam),
+            Action::LoadTeam => effects.extend([Effect::LoadAccounts, Effect::LoadTeam]),
             Action::UseTeam(id) => self.ask_change(Change::Use(id), effects),
             Action::AskTeamName => self.ask_text("team", Purpose::TeamName, ""),
             Action::AskJoinCode => self.ask_text("join", Purpose::JoinCode, ""),

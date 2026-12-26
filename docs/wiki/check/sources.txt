@@ -133,9 +133,10 @@ Names | w:apps/weavr/messages/en.json | key:error.invalid_alias
 # account.md
 Logging in with GitHub | w:apps/weavr/messages/en.json | key:tui.team.github
 What logging out ends | a:locales/en.json | key:team.log_out_what
-Changing the user: what ends, what stays | w:docs/specs/2026-12-26-identity-2.md | ### 3.1 What ends, and what stays
-Nothing ends before the other account is confirmed | a:locales/en.json | key:team.change_about
-Two accounts at GitHub | a:locales/en.json | key:team.change_github
+Several accounts: what waits, what ends | w:docs/specs/2026-12-26-identity-3.md | ### 3.1 What becomes of the account that is left
+Five accounts at most | w:apps/core/src/kept.rs | const MOST
+Changing the user in the app: what ends | w:docs/specs/2026-12-26-identity-2.md | ### 3.1 What ends, and what stays
+Two accounts at GitHub | w:apps/weavr/messages/en.json | key:tui.accounts.github
 Computers of the account | h:devices | rename or remove one
 
 # teams.md

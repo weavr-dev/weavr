@@ -1,6 +1,6 @@
 ---
 title: Account and login
-summary: What an account is for, how to log in and out, how to change the user, and how to manage your computers.
+summary: What an account is for, how to log in and out, how to use several accounts, and how to manage your computers.
 order: 12
 group: Together
 ---
@@ -50,23 +50,39 @@ If the connection breaks, only the team is out of reach. Your terminals are not 
 
 This computer leaves the account. Everything you share from it ends, and so does remote access with the browsers you paired. Your terminals go on.
 
-## Change the user
+If other accounts are kept on this computer, they stay. `weavr logout --all` logs out of all of them.
 
-Do you use two GitHub accounts, or does another person take over the computer? Choose **Change user…** on the **Team** page of the app, or in the team window of the terminal interface.
+## Several accounts on one computer
 
-The account that is logged in stays until the other one is confirmed. If you stop on the way, nothing has changed.
+Do you use two GitHub accounts? Both can stay on this computer, up to five in all. One of them is active. You go from one to the other without GitHub and without a code.
 
-| Ends on this computer | Stays |
-| --- | --- |
-| Everything you share with teammates | Terminals and agents |
-| Open questions, theirs and the answers to yours | Workspaces and settings |
-| Remote access, with the browsers you paired | Team commands, messages and earlier questions |
+1. Open the team window of the terminal interface: `Ctrl+B`, then `t`.
+2. Choose **Add another account…** and confirm the login. The new account is active then, and the first one stays.
+3. From then on, choose **Go on as @deniz**, and later **Go on as @elif**.
 
-Messages and earlier questions belong to the account they came with. They are shown again when that account is logged in here again.
+Or with commands, in a terminal outside Weavr:
 
-GitHub confirms with the account that your browser is logged in with. If that is the wrong one, first go to github.com, click your picture, then "Switch account" and "Add account". Or open the page in a private window.
+```sh
+weavr accounts
+weavr account use deniz
+```
 
-With the command it takes two steps: `weavr logout`, then `weavr login`.
+While another account is active, your computer is offline for the teammates of the first one:
+
+| Waits until you are back | Goes on | Ends |
+| --- | --- | --- |
+| What you share, though its time runs on | Terminals and agents | A terminal that you share live |
+| Open questions and messages | Workspaces and settings | The connection of a browser |
+
+Remote access goes off with every change and does not come back by itself. The browsers you paired are remembered, so turning it on again is enough.
+
+If a browser is connected or a terminal is shared live, Weavr asks before it ends that. If the server no longer accepts this computer for an account, for example because you removed it there, Weavr leads you to the login.
+
+To take an account off this computer, choose **Remove @deniz from this computer…**. What you shared with it from here ends. The account itself stays.
+
+GitHub confirms a login with the account that your browser is logged in with. If that is the wrong one, first go to github.com, click your picture, then "Switch account" and "Add account". Or open the page in a private window.
+
+**In the app** there is no list of accounts yet. **Change user…** on its **Team** page logs the present account out: what you share, open questions and paired browsers end then. Does another person take over the computer? Then log out instead.
 
 ## Your computers
 

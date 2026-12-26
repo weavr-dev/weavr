@@ -32,6 +32,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `settings.json` | Terminal arayüzünün ayarları |
 | `app.json` | Masaüstü uygulamasının ayarları, sabitlenmiş terminaller, ekip komutları |
 | `account.json` | Bu bilgisayarda hangi hesap ve hangi ad olduğu. Parola ve anahtar yoktur |
+| `accounts` | Burada duran öteki hesaplar; her birinin paylaştıkları ve eşleştirilen tarayıcıları. Parola ve anahtar yoktur |
 | `grants.json` | Paylaştıkların |
 | `conversations.json` | Ekip arkadaşlarınla sorular ve yanıtlar |
 | `talk.json` | Ekip mesajları, en yeni 2.000 tanesi |
@@ -61,7 +62,7 @@ Bu bilgisayarın anahtarları o klasörde değildir. Sisteminin güvenli deposun
 
 Bu, çalışma alanlarını, ayarlarını, modlarını, mesajlarını ve eşleşmelerini siler. Proje klasörlerine dokunulmaz.
 
-1. Hesabın varsa çıkış yap: `weavr logout`.
+1. Hesabın varsa bütün hesaplardan çık: `weavr logout --all`.
 2. Servisi durdur. Bütün terminaller biter: `weavr daemon stop`.
 3. Çalışma alanlarının ve ayarlarının olduğu klasörü sil.
 

@@ -1,6 +1,6 @@
 //! Accounts that stay, and switching between them (`identity-3`), with the relay of
-//! `support/relay.rs`; without one the tests are skipped, and say so. No command switches yet, so
-//! the service is asked as the desktop app asks it.
+//! `support/relay.rs`; without one the tests are skipped, and say so. Adding one
+//! takes a browser, so the service is asked for that as the desktop app asks it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "support/cli.rs"]
@@ -269,4 +269,42 @@ async fn two_accounts_take_turns_on_one_computer() {
     assert_eq!(both.accounts().await, [elif(false)]);
     let left = std::fs::read_dir(both.0.path().join("credentials")).unwrap();
     assert_eq!(left.count(), 1);
+}
+
+/// AC-16, AC-9: the same with the commands.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_commands_list_switch_and_log_out_of_all() {
+    let Some(server) = relay::fresh().await else {
+        return;
+    };
+    let both = Home::new();
+    assert!(both.ok(&["accounts"]).contains("Local use"));
+    both.logs_in(&server, "elif");
+    both.adds(&server, "deniz").await;
+    let listed = || -> Vec<(String, bool)> {
+        let list = both.json(&["accounts", "--json"]);
+        let all = list.as_array().unwrap().iter();
+        all.map(|a| (a["login"].as_str().unwrap().to_owned(), a["active"] == true))
+            .collect()
+    };
+    let (deniz, elif) = ("deniz".to_owned(), "elif".to_owned());
+    assert_eq!(listed(), [(deniz.clone(), true), (elif.clone(), false)]);
+    let said = both.ok(&["account", "use", "@elif"]);
+    assert!(said.contains("@elif"), "{said}");
+    assert_eq!(listed(), [(elif, true), (deniz.clone(), false)]);
+    assert!(both.ok(&["whoami"]).contains("elif"));
+
+    // Logging out leaves the other one, and says so.
+    let said = both.ok(&["logout"]);
+    assert!(said.contains("@deniz"), "{said}");
+    assert_eq!(listed(), [(deniz, false)]);
+    both.ok(&["account", "use", "deniz"]);
+    both.adds(&server, "elif").await;
+    let out = both.weavr(&["logout", "--all"]);
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains("@deniz") && said.contains("@elif"), "{said}");
+    assert!(out.stderr.is_empty(), "the relay was told of both");
+    assert!(listed().is_empty());
+    let left = std::fs::read_dir(both.0.path().join("credentials")).unwrap();
+    assert_eq!(left.count(), 0);
 }

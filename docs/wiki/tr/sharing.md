@@ -103,7 +103,7 @@ Uygulamada: **Ayarlar** → **Ekip** → paylaşımın yanındaki **Bitir**.
 
 Hemen geçerli olur. Gönderilmiş yanıtlar geri alınamaz.
 
-Şunlar da paylaşımları bitirir: çıkış yapmak, kullanıcı değiştirmek, ekipten ayrılmak.
+Şunlar da paylaşımları bitirir: çıkış yapmak, ekipten ayrılmak. Bu bilgisayarda [başka bir hesap](account.md) etkinken paylaşımlar durur.
 
 ## Sırada
 

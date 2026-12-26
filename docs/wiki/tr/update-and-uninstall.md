@@ -60,10 +60,10 @@ Weavr hâlâ kuruluyken, Weavr dışındaki bir terminalde bu ikisiyle başla:
 
 ```sh
 weavr skill remove
-weavr logout
+weavr logout --all
 ```
 
-İlki Weavr'ın [becerisini](coding-agents.md) ajanlarından kaldırır. İkincisi, hesabın varsa bu bilgisayarı hesabından çıkarır ve paylaşımlarını bitirir. Bu bilgisayarın anahtarlarını da sisteminin güvenli deposundan siler. Weavr gittikten sonra bunu senin yerine kimse yapmaz.
+İlki Weavr'ın [becerisini](coding-agents.md) ajanlarından kaldırır. İkincisi, hesabın varsa bu bilgisayarı üzerinde duran bütün hesaplardan çıkarır ve paylaşımlarını bitirir. Birini sunucuya bildiremezse o hesabın adını söyler: bilgisayarı orada çıkar. Bu bilgisayarın anahtarlarını da sisteminin güvenli deposundan siler. Weavr gittikten sonra bunu senin yerine kimse yapmaz.
 
 Bir ajana [Weavr'ın araçlarını](coding-agents.md) kendin verdiysen o girdiyi ajanın ayarlarından çıkar.
 

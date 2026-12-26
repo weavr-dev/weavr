@@ -24,6 +24,8 @@ Bu bilgisayar ve hesabın:
   login         Giriş yap: ekip ve uzaktan erişim için; yerel kullanım hesap istemez
   logout        Bu bilgisayarı hesaptan çıkar; terminalleri çalışmaya devam eder
   whoami        Bu bilgisayarda hangi hesaba giriş yapıldığını göster
+  accounts      Bu bilgisayardaki hesapları listele; etkin olan işaretlidir
+  account       Bu bilgisayarda duran başka bir hesaba geç
   status        Giriş yapıldı mı, sunucuya bağlı mı, göster
   devices       Hesabındaki bilgisayarları listele, birini adlandır ya da çıkar
   remote        Bu bilgisayarın terminallerini kendi tarayıcından kullan
@@ -697,9 +699,10 @@ Seçenekler:
 ##### weavr logout
 Bu bilgisayarı hesaptan çıkar; terminalleri çalışmaya devam eder
 
-Kullanım: weavr logout
+Kullanım: weavr logout [SEÇENEKLER]
 
 Seçenekler:
+      --all   Bu bilgisayarda duran bütün hesaplardan çık
   -h, --help  Bu yardımı göster
 
 ##### weavr whoami
@@ -708,6 +711,41 @@ Bu bilgisayarda hangi hesaba giriş yapıldığını göster
 Kullanım: weavr whoami
 
 Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr accounts
+Bu bilgisayardaki hesapları listele; etkin olan işaretlidir
+
+Kullanım: weavr accounts [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
+
+##### weavr account
+Bu bilgisayarda duran başka bir hesaba geç
+
+Kullanım: weavr account <KOMUT>
+
+Komutlar:
+  use   Bu hesapla sürdür; yeniden giriş gerekmez
+  help  Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr account use
+Bu hesapla sürdür; yeniden giriş gerekmez
+
+Şu anki hesapla paylaştıkların sen dönene kadar durur, uzaktan erişim kapanır.
+
+Kullanım: weavr account use [SEÇENEKLER] <@KULLANICI>
+
+Argümanlar:
+  <@KULLANICI>  Hesabın weavr accounts'taki @kullanıcı adı ya da --json'daki kimliği
+
+Seçenekler:
+      --yes   Şu an canlı olanı sormadan bitir: bağlı tarayıcılar, canlı paylaşılan terminaller
   -h, --help  Bu yardımı göster
 
 ##### weavr status

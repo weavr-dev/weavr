@@ -45,7 +45,8 @@ const GROUPS: [(&str, &[&str]); 5] = [
     (
         "help.group.computer",
         &[
-            "login", "logout", "whoami", "status", "devices", "remote", "daemon",
+            "login", "logout", "whoami", "accounts", "account", "status", "devices", "remote",
+            "daemon",
         ],
     ),
     ("help.group.current", &["update"]),
@@ -512,7 +513,7 @@ mod tests {
             let m = Messages::for_language(language);
             let cmd = command(&m);
             let page = cmd.clone().render_help().to_string();
-            assert!(page.lines().count() <= 40, "{}", page.lines().count());
+            assert!(page.lines().count() <= 41, "{}", page.lines().count());
             for sub in cmd.get_subcommands().filter(|s| s.get_name() != "help") {
                 let name = format!("  {} ", sub.get_name());
                 let rows = page.lines().filter(|l| l.starts_with(&name)).count();

@@ -1,6 +1,6 @@
 ---
 title: Hesap ve giriş
-summary: Hesap ne işe yarar, nasıl giriş ve çıkış yapılır, kullanıcı nasıl değiştirilir, bilgisayarların nasıl yönetilir.
+summary: Hesap ne işe yarar, nasıl giriş ve çıkış yapılır, birkaç hesap nasıl kullanılır, bilgisayarların nasıl yönetilir.
 order: 12
 group: Birlikte
 ---
@@ -50,23 +50,39 @@ Bağlantı koparsa yalnızca ekibe ulaşamazsın. Terminallerin etkilenmez.
 
 Bu bilgisayar hesaptan çıkar. Buradan paylaştığın her şey biter; eşleştirdiğin tarayıcılarla birlikte uzaktan erişim de. Terminallerin sürer.
 
-## Kullanıcı değiştir
+Bu bilgisayarda başka hesaplar da duruyorsa onlar kalır. `weavr logout --all` hepsinden çıkar.
 
-İki GitHub hesabı mı kullanıyorsun, ya da bilgisayarı başka biri mi devralıyor? Uygulamanın **Ekip** sayfasında ya da terminal arayüzünün ekip penceresinde **Kullanıcı değiştir…** seçeneğine bas.
+## Bir bilgisayarda birkaç hesap
 
-Öteki hesap onaylanana kadar şu anki hesap açık kalır. Yarıda bırakırsan hiçbir şey değişmemiş olur.
+İki GitHub hesabı mı kullanıyorsun? İkisi de bu bilgisayarda durabilir, toplam en çok beş hesap. Bunlardan biri etkindir. Birinden ötekine GitHub'a uğramadan ve kod yazmadan geçersin.
 
-| Bu bilgisayarda biter | Kalır |
-| --- | --- |
-| Ekip arkadaşlarınla bütün paylaşımların | Terminaller ve ajanlar |
-| Açık kalan sorular: onların soruları ve seninkilerin yanıtları | Çalışma alanları ve ayarlar |
-| Eşleştirdiğin tarayıcılarla birlikte uzaktan erişim | Ekip komutları, mesajlar ve eski sorular |
+1. Terminal arayüzünün ekip penceresini aç: `Ctrl+B`, sonra `t`.
+2. **Başka bir hesap ekle…** seç ve girişi onayla. Artık yeni hesap etkindir, ilki de durur.
+3. Bundan sonra **@deniz olarak sürdür**, dönerken de **@elif olarak sürdür** seç.
 
-Mesajlar ve eski sorular, geldikleri hesaba aittir. O hesapla burada yeniden giriş yapılınca yeniden gösterilirler.
+Ya da komutla, Weavr dışındaki bir terminalde:
 
-GitHub, tarayıcında hangi hesap açıksa onunla onaylar. O yanlış hesapsa önce github.com'a git, resmine, sonra "Switch account" ve "Add account" seçeneklerine bas. Ya da sayfayı gizli pencerede aç.
+```sh
+weavr accounts
+weavr account use deniz
+```
 
-Komutla iki adım sürer: `weavr logout`, sonra `weavr login`.
+Başka bir hesap etkinken bilgisayarın, ilk hesabın ekip arkadaşları için çevrimdışıdır:
+
+| Sen dönene kadar bekler | Sürer | Biter |
+| --- | --- | --- |
+| Paylaştıkların; süreleri işlemeye devam eder | Terminaller ve ajanlar | Canlı paylaştığın terminal |
+| Açık sorular ve mesajlar | Çalışma alanları ve ayarlar | Tarayıcının bağlantısı |
+
+Uzaktan erişim her geçişte kapanır ve kendiliğinden açılmaz. Eşleştirdiğin tarayıcılar unutulmaz; yeniden açman yeter.
+
+Bir tarayıcı bağlıysa ya da bir terminal canlı paylaşılıyorsa Weavr bunu bitirmeden önce sorar. Sunucu bu bilgisayarı bir hesap için artık kabul etmiyorsa, örneğin onu orada çıkardıysan, Weavr seni girişe götürür.
+
+Bir hesabı bu bilgisayardan kaldırmak için **@deniz hesabını bu bilgisayardan çıkar…** seç. Onunla buradan paylaştıkların biter. Hesabın kendisi kalır.
+
+GitHub, girişi tarayıcında hangi hesap açıksa onunla onaylar. O yanlış hesapsa önce github.com'a git, resmine, sonra "Switch account" ve "Add account" seçeneklerine bas. Ya da sayfayı gizli pencerede aç.
+
+**Uygulamada** henüz hesap listesi yok. **Ekip** sayfasındaki **Kullanıcı değiştir…** şu anki hesaptan çıkar: paylaştıkların, açık sorular ve eşleştirdiğin tarayıcılar o zaman biter. Bilgisayarı başka biri mi devralıyor? O zaman bunun yerine çıkış yap.
 
 ## Bilgisayarların
 

@@ -24,6 +24,8 @@ This computer and your account:
   login         Log in, for teams and remote access; local use needs no account
   logout        Remove this computer from the account; its terminals keep running
   whoami        Show the account this computer is logged in to, if any
+  accounts      List the accounts on this computer; the active one is marked
+  account       Change to another account that is kept on this computer
   status        Show whether you are logged in and connected to the server
   devices       List the computers of your account, rename or remove one
   remote        Use this computer's terminals from your own browser
@@ -697,9 +699,10 @@ Options:
 ##### weavr logout
 Remove this computer from the account; its terminals keep running
 
-Usage: weavr logout
+Usage: weavr logout [OPTIONS]
 
 Options:
+      --all   Log out of every account that is kept on this computer
   -h, --help  Show this help
 
 ##### weavr whoami
@@ -708,6 +711,41 @@ Show the account this computer is logged in to, if any
 Usage: weavr whoami
 
 Options:
+  -h, --help  Show this help
+
+##### weavr accounts
+List the accounts on this computer; the active one is marked
+
+Usage: weavr accounts [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr account
+Change to another account that is kept on this computer
+
+Usage: weavr account <COMMAND>
+
+Commands:
+  use   Go on with this account, without logging in again
+  help  Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr account use
+Go on with this account, without logging in again
+
+What you share with the present account pauses until you are back, and remote access goes off.
+
+Usage: weavr account use [OPTIONS] <@LOGIN>
+
+Arguments:
+  <@LOGIN>  The account's @login as weavr accounts shows it, or its id from --json
+
+Options:
+      --yes   End what is live now without asking: connected browsers, terminals shared live
   -h, --help  Show this help
 
 ##### weavr status

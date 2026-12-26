@@ -1,11 +1,15 @@
 //! Logging in and out, the devices of the account, and `weavr status`.
 
 use super::{
-    Failure, Outcome, account_failure, account_here, browser_url, call, confirm, open_browser,
-    print_json, printable, remote_failure, text_field, unexpected,
+    EXIT_REFUSED, Failure, Outcome, account_failure, account_here, browser_url, call, confirm,
+    failure, open_browser, print_json, printable, remote_failure, text_field, unexpected,
 };
+use crate::accounts::{self, Switch, called};
+use crate::ipc::AccountView;
 use crate::ipc::{Connection, Request, Response};
+use crate::login::Finished;
 use crate::messages::Messages;
+use crate::output::aligned;
 use crate::output::iso8601_utc;
 use crate::paths::StatePaths;
 use crate::{account, login};
@@ -30,27 +34,132 @@ pub(super) async fn log_in(
         return Ok(());
     };
     if dev.is_none() {
-        let (url, code) = (
-            printable(&pending.start.verification_uri),
-            printable(&pending.start.user_code),
-        );
-        println!(
-            "{}",
-            m.fmt(
-                "login.open",
-                &[("url", url.as_str()), ("code", code.as_str())]
-            )
-        );
-        if let Some(safe) = browser_url(&pending.start.verification_uri) {
-            open_browser(safe);
-        }
+        show_code(m, &pending);
     }
-    let new = pending.finish(m, paths).await?.account;
+    let new = match pending.finish(m, paths).await? {
+        Finished::In(done) => done.account,
+        Finished::Live(..) => return Err(failure(EXIT_REFUSED, m.get("error.live_now"))),
+    };
     let args = [
         ("login", new.login.as_str()),
         ("name", new.device_name.as_str()),
     ];
     println!("{}", m.fmt("login.done", &args));
+    Ok(())
+}
+
+fn show_code(m: &Messages, pending: &login::Pending) {
+    let (url, code) = (
+        printable(&pending.start.verification_uri),
+        printable(&pending.start.user_code),
+    );
+    let args = [("url", url.as_str()), ("code", code.as_str())];
+    println!("{}", m.fmt("login.open", &args));
+    if let Some(safe) = browser_url(&pending.start.verification_uri) {
+        open_browser(safe);
+    }
+}
+
+pub(super) async fn accounts_list(conn: &mut Connection, m: &Messages, json: bool) -> Outcome {
+    let all = accounts::list(conn, m).await?;
+    if json {
+        return print_json(&all, m);
+    }
+    if all.is_empty() {
+        println!("{}", m.get("whoami.local"));
+        return Ok(());
+    }
+    let mut lines = vec![m.get("accounts.header")];
+    for account in &all {
+        let (mark, state) = match (account.active, account.login_needed) {
+            (true, false) => ("*", "accounts.active"),
+            (true, true) => ("*", "accounts.active_login_needed"),
+            (false, true) => (" ", "accounts.login_needed"),
+            (false, false) => (" ", "accounts.kept"),
+        };
+        let (login, server) = (called(account), printable(&account.server));
+        lines.push(format!("{mark} {login}\t{server}\t{}", m.get(state)));
+    }
+    println!("{}", aligned(&lines.join("\n")));
+    Ok(())
+}
+
+/// Goes on with an account that is kept here, without a browser as long as the relay accepts it
+/// (`identity-3` A-3, A-4).
+pub(super) async fn account_use(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    wanted: &str,
+    yes: bool,
+) -> Outcome {
+    let all = accounts::list(conn, m).await?;
+    let to = accounts::named(m, &all, wanted)?.clone();
+    let now = match switched(conn, m, &to, yes).await? {
+        Some(now) => now,
+        None => {
+            let login = printable(&to.login);
+            println!("{}", m.fmt("accounts.refused", &[("login", &login)]));
+            let pending = login::begin_adding(paths, m, to.server.clone()).await?;
+            show_code(m, &pending);
+            match pending.finish(m, paths).await? {
+                Finished::In(done) => {
+                    println!("{}", done.told(m));
+                    return Ok(());
+                }
+                Finished::Live(came, _) => {
+                    let came = came.unwrap_or(to);
+                    let refused = || failure(EXIT_REFUSED, m.get("error.live_now"));
+                    switched(conn, m, &came, yes).await?.ok_or_else(refused)?
+                }
+            }
+        }
+    };
+    let login = printable(&now.login);
+    println!("{}", m.fmt("accounts.done", &[("login", &login)]));
+    Ok(())
+}
+
+/// Switches, and asks before something live ends. `None`: it needs a login.
+async fn switched(
+    conn: &mut Connection,
+    m: &Messages,
+    to: &AccountView,
+    yes: bool,
+) -> Result<Option<account::Account>, Failure> {
+    let mut end_live = yes;
+    loop {
+        match accounts::switch(conn, m, to, end_live).await? {
+            Switch::Done(account) => return Ok(Some(account)),
+            Switch::NeedsLogin => return Ok(None),
+            Switch::Live(ends) => {
+                let login = printable(&to.login);
+                eprintln!("{}", m.fmt("accounts.ends", &[("login", &login)]));
+                ends.iter().for_each(|one| eprintln!("  - {one}"));
+                confirm(m, false, ("error.confirm_switch", "prompt.switch"), &[])?;
+                end_live = true;
+            }
+        }
+    }
+}
+
+/// Every account leaves this computer, whether the relay can be told or not (`identity-3` 5).
+pub(super) async fn logout_all(conn: &mut Connection, m: &Messages) -> Outcome {
+    let all = accounts::list(conn, m).await?;
+    if all.is_empty() {
+        println!("{}", m.get("whoami.local"));
+        return Ok(());
+    }
+    for account in &all {
+        if !accounts::remove(conn, m, account).await? {
+            let (login, server) = (printable(&account.login), printable(&account.server));
+            let args = [("login", login.as_str()), ("server", server.as_str())];
+            eprintln!("{}", m.fmt("accounts.removed_untold", &args));
+        }
+    }
+    let names: Vec<String> = all.iter().map(called).collect();
+    let names = names.join(", ");
+    println!("{}", m.fmt("login.logged_out_all", &[("accounts", &names)]));
     Ok(())
 }
 
@@ -80,6 +189,14 @@ pub(super) async fn logout(conn: &mut Connection, paths: &StatePaths, m: &Messag
         eprintln!("{}", remote_failure(m, &current.server, e).message);
     }
     println!("{}", m.get("login.logged_out"));
+    // A service from before accounts stayed has none to name.
+    if let Ok(Response::Accounts { accounts }) = conn.call(Request::Accounts).await
+        && !accounts.is_empty()
+    {
+        let names: Vec<String> = accounts.iter().map(called).collect();
+        let names = names.join(", ");
+        println!("{}", m.fmt("login.still_kept", &[("accounts", &names)]));
+    }
     Ok(())
 }
 
