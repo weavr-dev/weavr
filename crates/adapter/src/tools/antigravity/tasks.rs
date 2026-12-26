@@ -62,16 +62,18 @@ impl Tasks for AntigravityTasks {
 
     fn look(&self, id: &str) -> Option<Work> {
         let begun = self.known.iter().find(|b| b.id == id)?;
-        let rows = match begun.kind {
+        let (rows, more) = match begun.kind {
             Kind::Subagent => work::steps(&begun.kept, step),
             _ => work::output(&begun.kept),
         };
+        let (about, long) = work::shown_about(begun.about.as_deref());
         Some(Work {
             kind: begun.kind,
             name: Some(begun.name.clone()),
-            about: begun.about.clone(),
+            about,
             rows,
             running: self.children.iter().any(|c| c.id.as_deref() == Some(id)),
+            cut: more || long,
         })
     }
 

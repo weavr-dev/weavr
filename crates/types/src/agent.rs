@@ -112,6 +112,9 @@ pub struct Work {
     /// The end of its output, or the steps of a subagent.
     pub rows: Vec<String>,
     pub running: bool,
+    /// `about` or `rows` is not all there was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// What an agent is doing, as lists and teammates see it.

@@ -15,7 +15,8 @@ use tokio::time::{Instant, sleep_until, timeout};
 use weavr_policy::Operation;
 use weavr_protocol::remote::{
     ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, Record,
-    RemoteError, SizeOwner, StateBody, ToBrowser, control_records, from_browser, prologue,
+    RemoteError, SizeOwner, StateBody, ToBrowser, WorkBody, control_records, from_browser,
+    prologue,
 };
 use weavr_session::{Change, Owner};
 
@@ -27,6 +28,7 @@ use super::state;
 use super::timers::{Due, Timers};
 use super::typist::Typist;
 use super::view::{ForTeammate, Gauge, Shown, show};
+use super::work;
 use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
@@ -67,6 +69,11 @@ pub enum Event {
     Done {
         id: u32,
         result: Result<Option<String>, RemoteError>,
+    },
+    /// What a `look` found.
+    Looked {
+        id: u32,
+        result: Result<WorkBody, RemoteError>,
     },
     State(StateBody),
 }
@@ -340,6 +347,8 @@ struct Talk<'a, F> {
     views: HashMap<u16, View>,
     events: mpsc::Sender<Event>,
     ops: mpsc::Sender<(u32, Op)>,
+    /// The `look` that is not answered yet.
+    looking: Option<JoinSet<()>>,
     state: Option<StateBody>,
     /// Has another owner for every thread that types for this stream.
     typists: Arc<()>,
@@ -364,6 +373,7 @@ async fn talk<F: Frames>(
         views: HashMap::new(),
         events: events.clone(),
         ops,
+        looking: None,
         state: None,
         typists: Arc::default(),
     };
@@ -459,9 +469,10 @@ fn needs(message: &FromBrowser) -> Option<Operation> {
             Some(Operation::Watch)
         }
         FromBrowser::Resize { .. } | FromBrowser::Release { .. } => Some(Operation::Type),
-        FromBrowser::Start { .. } | FromBrowser::Rename { .. } | FromBrowser::Terminate { .. } => {
-            Some(Operation::Other)
-        }
+        FromBrowser::Start { .. }
+        | FromBrowser::Rename { .. }
+        | FromBrowser::Terminate { .. }
+        | FromBrowser::Look { .. } => Some(Operation::Other),
     }
 }
 
@@ -539,6 +550,13 @@ impl<F: Frames> Talk<'_, F> {
                 Ok(session_id) => self.wire.tell(&ToBrowser::Ok { id, session_id }).await,
                 Err(code) => self.refuse(code, Some(id), None).await,
             },
+            Event::Looked { id, result } => {
+                self.looking = None;
+                match result {
+                    Ok(work) => self.wire.tell(&ToBrowser::Work { id, work }).await,
+                    Err(code) => self.refuse(code, Some(id), None).await,
+                }
+            }
             Event::State(state) => self.state(state).await,
         }
     }
@@ -696,7 +714,42 @@ impl<F: Frames> Talk<'_, F> {
             FromBrowser::Terminate { id, session_id } => {
                 self.request(id, Ok(Op::Terminate { session_id })).await
             }
+            FromBrowser::Look { id, work_id } => match self.look(id, work_id) {
+                Ok(()) => Ok(()),
+                Err(code) => self.refuse(code, Some(id), None).await,
+            },
         }
+    }
+
+    /// Reads a piece of background work beside the other requests: neither waits for the other.
+    /// One at a time (`remote-3` C-2).
+    fn look(&mut self, id: u32, work_id: String) -> Result<(), RemoteError> {
+        if !self.ids.insert(id) {
+            return Err(RemoteError::InvalidRequest);
+        }
+        if self.looking.is_some() {
+            return Err(RemoteError::LimitExceeded);
+        }
+        if !work::is_id(&work_id) {
+            return Err(RemoteError::NotFound);
+        }
+        let (gate, local) = (self.ticket.gate(), Arc::clone(self.local));
+        let events = self.events.clone();
+        let look = move || {
+            // Again: waiting for a thread can take a while.
+            let asked = gate.allows(Operation::Other);
+            asked.then(|| local.look(&work_id))
+        };
+        self.looking.insert(JoinSet::new()).spawn(async move {
+            let result = match tokio::task::spawn_blocking(look).await {
+                Ok(Some(result)) => result,
+                // The stream ends for the same reason.
+                Ok(None) => return,
+                Err(_) => Err(RemoteError::Internal),
+            };
+            let _ = events.send(Event::Looked { id, result }).await;
+        });
+        Ok(())
     }
 
     async fn request(&mut self, id: u32, op: Result<Op, RemoteError>) -> Result<(), End> {
