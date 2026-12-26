@@ -249,7 +249,7 @@
   "error.grant_team_required": "{login} ile birden fazla ekiptesin. --team <ad> ekle.",
   "error.revoke_ambiguous": "{login} ile {alias} adlı birden fazla terminal paylaşıyorsun. Hiçbir şey geri alınmadı. Ad yerine şu kimliklerden biriyle yeniden çalıştır:",
   "error.grant_unavailable": "Bu yetenek bu sürümde yok. Keşif, durum ve soru var.",
-  "error.grant_team_policy": "Ekibinin politikası bu yeteneğe izin vermiyor. Bkz. weavr team policy.",
+  "error.grant_team_policy": "Ekibin bu tür paylaşıma izin vermiyor; hiçbir şey paylaşılmadı. Daha azını seç ya da ekibin sahibine veya bir yöneticisine sor: kim olduklarını weavr team members gösterir.",
   "error.grant_duration": "Bu süre izin verilenden uzun: en çok 365 gün, ekibin daha kısa bir sınır koyduysa o kadar. Sınır koyan ekipte süresiz yetki verilemez.",
   "error.live_duration": "Bir terminal canlı olarak en çok bir saat, ekibin daha kısa bir sınır koyduysa o kadar paylaşılır; süresiz paylaşılmaz.",
   "error.grant_not_found": "Böyle bir yetki vermemişsin. Bkz. weavr grants.",
