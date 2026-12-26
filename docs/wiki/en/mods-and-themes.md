@@ -35,6 +35,9 @@ The same list is on [weavr.dev/mods.html](https://weavr.dev/mods.html).
 | Sentences | What you tell agents again and again, one press away |
 | Left behind | What is not committed or not pushed yet, in every workspace |
 | The day | How long each agent worked today, and how long it waited for you |
+| Pull requests | Your open pull requests on GitHub with their checks, by repository. Merge from the panel |
+| Waiting on GitHub | Reviews, issues and failing branches that wait for you |
+| Triggers | Rules you make yourself: when something happens to a pull request or an agent, do this |
 | Harbour, Paper, Control room | Themes: deep blue with room between the panes; light like paper; a view for many agents at once |
 
 ### Not from the gallery
@@ -65,6 +68,15 @@ A mod runs in a sandbox. It cannot open files or use the network by itself. What
 A mod can **never** read what is written in your terminals, share something, end a program or answer a question.
 
 If a newer version asks for more, the mod stays off until you agree again.
+
+### Lines that nobody shows you first
+
+**Lines for agents without asking** is a switch in the settings of one mod, and it is off at first. Think before you turn it on: an agent then works without you, and what it reads can be written by anybody. Since version 1.0.15 of the app these limits hold also then, and no mod can change them:
+
+- A line is shown to you first where a teammate can see the terminal, or where Weavr cannot tell.
+- At most 20 lines an hour go without being shown, from all your mods together.
+- **What this mod did**, on its page, lists its last lines and whether you saw them first. The list stays on this computer.
+- **Mods may act without asking** ends it for all mods at once when you turn it off.
 
 ### Who has looked at it?
 

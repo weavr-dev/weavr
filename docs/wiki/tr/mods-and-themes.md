@@ -35,6 +35,9 @@ Aynı liste [weavr.dev/modlar.html](https://weavr.dev/modlar.html) sayfasındad�
 | Hazır cümleler | Ajanlara tekrar tekrar söylediklerin, bir tık uzağında |
 | Ortada kalanlar | Her çalışma alanında henüz commit edilmeyen ya da gönderilmeyenler |
 | Günün özeti | Her ajan bugün ne kadar çalıştı, seni ne kadar bekledi |
+| Pull request'ler | GitHub'daki açık pull request'lerin, kontrolleriyle ve depolara göre. Panelden birleştirirsin |
+| GitHub'da bekleyenler | Seni bekleyen incelemeler, kayıtlar ve kontrolleri kalan dallar |
+| Tetikler | Kendi yazdığın kurallar: bir pull request'te ya da ajanda bir şey olunca şunu yap |
 | Liman, Kâğıt, Kontrol odası | Temalar: paneller arasında boşlukla koyu mavi; kâğıt gibi açık; aynı anda çok ajan için bir görünüm |
 
 ### Galeride olmayanlar
@@ -65,6 +68,15 @@ Mod kapalı bir alanda çalışır. Kendi başına dosya açamaz, ağa çıkamaz
 Bir mod terminallerinde yazanları **asla** okuyamaz; hiçbir şeyi paylaşamaz, bir programı bitiremez, bir soruyu yanıtlayamaz.
 
 Yeni sürüm daha fazlasını isterse sen yeniden kabul edene kadar kapalı kalır.
+
+### Önce sana gösterilmeyen satırlar
+
+**Ajanlara sormadan yazsın**, tek bir modun ayarlarındaki bir anahtardır ve başta kapalıdır. Açmadan önce düşün: ajan o zaman sensiz çalışır, okuduğu şeyi de herkes yazmış olabilir. Uygulamanın 1.0.15 sürümünden beri şu sınırlar o zaman da geçerlidir ve hiçbir mod bunları değiştiremez:
+
+- Terminali bir ekip arkadaşın görebiliyorsa ya da Weavr bunu bilemiyorsa satır önce sana gösterilir.
+- Bütün modlarından birlikte, saatte en çok 20 satır gösterilmeden gider.
+- Modun sayfasındaki **Bu mod ne yaptı**, son satırlarını ve onları önce görüp görmediğini listeler. Liste bu bilgisayarda kalır.
+- **Modlar sormadan iş yapabilsin** kapatılınca bu, bütün modlar için birden biter.
 
 ### Ona kim baktı?
 
