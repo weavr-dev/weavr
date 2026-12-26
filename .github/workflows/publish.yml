@@ -548,8 +548,8 @@ jobs:
       - name: The release with this number
         run: python3 ci/release.py publish out
 
-  # `edge`, the newest build under one name. It gets the files of the release that stays, not those of this
-  # run: they are the same but for one case, a tag whose run was quicker with this number.
+  # `edge`, the newest build under one name. It gets what the release that stays holds. That is what
+  # this run built, but for one case: a tag whose run was quicker with this number.
   publish:
     needs: [changes, numbered]
     # Only main: `edge` is no tag's.
@@ -571,6 +571,15 @@ jobs:
           GH_AUTH: ${{ github.token }}
         run: printf %s "$GH_AUTH" | gh auth login --with-token
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # Without it the next step downloads them from the release.
+        continue-on-error: true
+        with:
+          name: release
+          path: out
+
+      # Compared by the hashes that GitHub shows. Only a file that differs is downloaded from there:
+      # GitHub counts our downloads with those of people.
       - name: The files of the release with this number
         env:
           VERSION: ${{ needs.changes.outputs.version }}

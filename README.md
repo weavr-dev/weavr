@@ -37,19 +37,21 @@ With the desktop app, an early version for Windows 10 and 11 (x86_64) that shows
 powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-Linux (x86_64 and ARM64, preview):
+Linux (x86_64 and ARM64) and macOS (Intel and Apple silicon), both as a preview:
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-No administrator rights. The download is checked against its SHA-256 before anything changes, and `weavr` is added to your PATH; open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. To install without it, set the environment variable `WEAVR_NO_AUTO_UPDATE` to `1` first. The programs are not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
+No administrator rights. The download is checked against its SHA-256 before anything changes, and on Windows `weavr` is added to your PATH; on Linux and macOS the installer prints the line that does it, if it is needed. Open a new terminal afterwards. New versions come by themselves and never end a terminal; `weavr update --off` turns that off, and `weavr update` looks at once. To install without it, set the environment variable `WEAVR_NO_AUTO_UPDATE` to `1` first. The programs are not signed yet, so Microsoft Defender may block commands that download and run something: [install by hand](https://weavr.dev/install.html#windows) then.
+
+For macOS there are finished programs as well, so nothing has to be built. They are new, not signed with an Apple developer certificate and not notarized. The build for Apple silicon comes somewhat later than the others, and a version that was soon followed by the next can be without it.
 
 Every version stays on the [releases page](https://github.com/weavr-dev/weavr/releases), with what changed in it, how to install exactly that one and how to check a download. weavr.dev takes new versions from there. The pre-release `edge` holds the newest one again; it is replaced with each of them.
 
 ### Build from source
 
-To try a change, or for macOS. The releases on GitHub hold a build for Intel Macs and one for Apple silicon as well; they are new. The one for Apple silicon comes somewhat later than the others, and a version that was soon followed by the next can be without it. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
+To try a change. Install Rust with [rustup](https://rustup.rs); [rust-toolchain.toml](rust-toolchain.toml) selects the toolchain. macOS also needs the Xcode Command Line Tools (`xcode-select --install`). Then, in the repository root:
 
 ```sh
 cargo build --release --locked -p weavr-cli -p weavr-core

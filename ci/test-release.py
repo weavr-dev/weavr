@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests ci/release.py against a GitHub that lives in memory."""
 
+import collections
 import copy
 import hashlib
 import io
@@ -8,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -35,6 +37,8 @@ class GitHub:
         self.last_id, self.latest, self.seen, self.calls = 0, None, {}, 0
         self.fail_at = self.fail_how = None
         self.slow = 0
+        # What people's downloads are counted by: how often each file was fetched. And what GitHub shows no hash of.
+        self.fetched, self.unhashed = collections.Counter(), set()
 
     # What the tests put there and look at.
 
@@ -123,7 +127,8 @@ class GitHub:
         late = self.slow > 0 and bool(found["assets"])
         self.slow -= late
         assets = [{"id": i, "name": a["name"], "state": a["state"],
-                   "digest": "sha256:" + sha(a["content"]) if a["state"] == "uploaded" and not late else None}
+                   "digest": "sha256:" + sha(a["content"])
+                   if a["state"] == "uploaded" and not late and a["name"] not in self.unhashed else None}
                   for i, a in found["assets"].items()]
         return json.dumps({"id": release_id, "tag": found["tag"], "draft": found["draft"],
                            "author": found["author"], "assets": assets}) + "\n"
@@ -135,6 +140,12 @@ class GitHub:
         if method == "GET" and (found := re.fullmatch(r"releases/(\d+)", path)):
             assert jq == release.FIELDS, jq
             return self.described(int(found[1]))
+        if method == "GET" and (found := re.fullmatch(r"releases/tags/(.+)", path)):
+            assert jq == release.FIELDS, jq
+            for number, one in self.releases.items():
+                if one is self.out(found[1]):
+                    return self.described(number)
+            raise SystemExit("gh: Not Found (HTTP 404)")
         if method == "GET" and (found := re.fullmatch(r"commits/tags/(.+)", path)):
             return self.tags[found[1]] + "\n"
         if method == "GET" and (found := re.fullmatch(r"commits/([0-9a-f]{7,40})", path)):
@@ -205,6 +216,7 @@ class GitHub:
         there = {n: c for n, c in self.files(tag).items() if options.get("--pattern", n) == n} if self.out(tag) else {}
         if not there:
             raise SystemExit("gh: no assets match the file pattern")
+        self.fetched.update((tag, name) for name in there)
         for name, content in there.items():
             with open(pathlib.Path(options["--dir"]) / name, "xb") as file:
                 file.write(content)
@@ -283,6 +295,31 @@ class Publish(Case):
                     self.assertEqual(self.github.files("v1.0.37"), want)
                     self.assertEqual(self.github.latest, "v1.0.37")
                     self.assertEqual(len(self.github.releases), 1, "a draft was left")
+
+    def test_nothing_is_fetched_only_to_compare_it(self):
+        """The founder wants to know how often people download it, and GitHub counts us, too."""
+        folder = self.build("1.0.37", "aaaaaaa")
+        release.publish(folder)
+        release.publish(folder)
+        self.assertEqual(self.github.fetched, {})
+        release.publish(self.build("1.0.37", "aaaaaaa", made="again"))
+        self.assertEqual(self.github.fetched, {("v1.0.37", "manifest.json"): 1})
+
+    def test_a_file_without_a_hash_is_an_error(self):
+        folder = self.build("1.0.37", "aaaaaaa")
+        for name in ("weavr-1.0.37-linux-x86_64.tar.gz", "SHA256SUMS", "manifest.json"):
+            with self.subTest(name):
+                self.github = GitHub()
+                self.commit("aaaaaaa")
+                self.github.unhashed.add(name)
+                with self.assertRaises(SystemExit):
+                    release.publish(folder)
+                self.assertIsNone(self.github.out("v1.0.37"))
+                self.github.unhashed.clear()
+                release.publish(folder)
+                self.github.unhashed.add(name)
+                with self.assertRaisesRegex(SystemExit, re.escape(name)):
+                    release.publish(folder)
 
     def test_a_hash_that_github_shows_a_moment_later_is_waited_for(self):
         self.github.slow = 2
@@ -416,25 +453,117 @@ class Notes(Case):
 
 
 class Take(Case):
-    def test_edge_gets_the_very_files_of_the_release(self):
-        """Also when the run of a tag with this number was quicker than that of main."""
-        first = self.build("1.1.0", "aaaaaaa", (*UNIX, "windows-x86_64", ARM), made="the run of the tag")
-        release.publish(first)
-        release.publish(self.build("1.1.0", "aaaaaaa", made="the run of main"))
-        release.take("1.1.0", self.folder / "out")
+    def out(self, made=None):
+        """The folder of the job, with what the run built, or empty."""
+        folder = pathlib.Path(tempfile.mkdtemp(dir=self.folder)) / "out"
+        if made:
+            shutil.copytree(made, folder)
+        return folder
+
+    def taken(self, folder, first):
         for name in ("manifest.json", *(f"files/{file.name}" for file in (first / "files").iterdir())):
-            self.assertEqual((self.folder / "out" / name).read_bytes(), (first / name).read_bytes(), name)
-        self.assertEqual(len(list((self.folder / "out" / "files").iterdir())), 5)
+            self.assertEqual((folder / name).read_bytes(), (first / name).read_bytes(), name)
+        self.assertEqual(len(list((folder / "files").iterdir())), 5)
+
+    def test_edge_gets_what_this_run_built_without_fetching_it(self):
+        first = self.build("1.1.0", "aaaaaaa", (*UNIX, "windows-x86_64", ARM))
+        release.publish(first)
+        folder = self.out(first)
+        release.take("1.1.0", folder)
+        self.taken(folder, first)
+        self.assertEqual(self.github.fetched, {})
+
+    def test_edge_gets_the_very_files_of_the_release(self):
+        """Also when the run of a tag with this number was quicker than that of main, and without an artifact."""
+        first = self.build("1.1.0", "aaaaaaa", (*UNIX, "windows-x86_64", ARM), made="the run of the tag")
+        ours = self.build("1.1.0", "aaaaaaa", made="the run of main")
+        release.publish(first)
+        release.publish(ours)
+        for made in (ours, None):
+            with self.subTest(made):
+                self.github.fetched.clear()
+                folder = self.out(made)
+                release.take("1.1.0", folder)
+                self.taken(folder, first)
+                self.assertEqual(max(self.github.fetched.values()), 1)
+                self.assertNotIn(("v1.1.0", "SHA256SUMS"), self.github.fetched)
+
+    def test_only_what_differs_is_fetched(self):
+        first = self.build("1.1.0", "aaaaaaa")
+        release.publish(first)
+        folder = self.out(first)
+        (folder / "files" / "weavr-1.1.0-linux-x86_64.tar.gz").write_bytes(b"broken off")
+        (folder / "files" / "weavr-1.1.0-macos-x86_64.tar.gz").unlink()
+        (folder / "files" / "left-over").write_bytes(b"")
+        release.take("1.1.0", folder)
+        self.assertEqual({f.name: f.read_bytes() for f in (folder / "files").iterdir()},
+                         {f.name: f.read_bytes() for f in (first / "files").iterdir()})
+        self.assertEqual(self.github.fetched, {("v1.1.0", "weavr-1.1.0-linux-x86_64.tar.gz"): 1,
+                                               ("v1.1.0", "weavr-1.1.0-macos-x86_64.tar.gz"): 1})
+
+    def test_the_build_of_one_system(self):
+        first = self.build("1.1.0", "aaaaaaa", (*UNIX, "windows-x86_64", ARM))
+        release.publish(first)
+        name = f"weavr-1.1.0-{ARM}.tar.gz"
+        for content, fetched in ((None, 1), (b"of another run", 1), ((first / "files" / name).read_bytes(), 0)):
+            with self.subTest(content):
+                self.github.fetched.clear()
+                folder = self.out()
+                if content:
+                    (folder / "files").mkdir(parents=True)
+                    (folder / "files" / name).write_bytes(content)
+                release.take("1.1.0", folder, ARM)
+                self.assertEqual({f.name: f.read_bytes() for f in (folder / "files").iterdir()},
+                                 {name: (first / "files" / name).read_bytes()})
+                self.assertEqual(self.github.fetched.pop(("v1.1.0", "manifest.json")), 1)
+                self.assertEqual(sum(self.github.fetched.values()), fetched)
+        release.publish(self.build("1.1.1", "aaaaaaa"))
+        with self.assertRaisesRegex(SystemExit, ARM):
+            release.take("1.1.1", self.out(), ARM)
 
     def test_a_release_that_is_not_there_or_not_whole_gives_nothing(self):
+        first = self.build("1.0.37", "aaaaaaa")
         with self.assertRaises(SystemExit):
-            release.take("1.0.37", self.folder / "none")
-        release.publish(self.build("1.0.37", "aaaaaaa"))
+            release.take("1.0.37", self.out(first))
+        release.publish(first)
         self.github.look = lambda: None
-        next(a for a in self.github.out("v1.0.37")["assets"].values() if a["name"].endswith(".zip"))["content"] = b"other"
-        with self.assertRaises(SystemExit):
-            release.take("1.0.37", self.folder / "changed")
-        self.assertFalse((self.folder / "changed" / "manifest.json").exists())
+        there = self.github.out("v1.0.37")["assets"]
+        kept = copy.deepcopy(there)
+        for name in ("weavr-1.0.37-windows-x86_64.zip", "SHA256SUMS", "manifest.json"):
+            for how in ("other", "away", "without a hash"):
+                with self.subTest(name, how=how):
+                    number = next(i for i, asset in there.items() if asset["name"] == name)
+                    if how == "other":
+                        there[number]["content"] = there[number]["content"].replace(b"1.0.37", b"1.0.36")
+                    elif how == "away":
+                        del there[number]
+                    else:
+                        self.github.unhashed.add(name)
+                    for folder in (self.out(first), self.out()):
+                        with self.assertRaises(SystemExit):
+                            release.take("1.0.37", folder)
+                    self.github.unhashed.clear()
+                    there.clear()
+                    there.update(copy.deepcopy(kept))
+        release.take("1.0.37", self.out(first))
+
+    def test_a_download_is_compared_with_the_list(self):
+        first = self.build("1.0.37", "aaaaaaa")
+        release.publish(first)
+        real = self.github.download
+
+        def broken(args):
+            real(args)
+            for file in pathlib.Path(args[args.index("--dir") + 1]).iterdir():
+                file.write_bytes(file.read_bytes() + b"\n")
+
+        self.github.download = broken
+        with self.assertRaisesRegex(SystemExit, "manifest.json"):
+            release.take("1.0.37", self.out())
+        folder = self.out(first)
+        (folder / "files" / "weavr-1.0.37-linux-x86_64.tar.gz").unlink()
+        with self.assertRaisesRegex(SystemExit, "linux-x86_64"):
+            release.take("1.0.37", folder)
 
 
 class Later(Case):
@@ -499,6 +628,13 @@ class Later(Case):
                         self.assertIn(f"{sha(there[self.file])}  {self.file}\n", there["SHA256SUMS"].decode())
                         self.assertIn(ARM, json.loads(there["manifest.json"])["targets"])
                         self.assertIn(there[self.file], [self.archives[m].read_bytes() for m in ("first", made)])
+
+    def test_only_the_list_is_fetched(self):
+        """Not SHA256SUMS either: it is what installed copies ask for."""
+        self.start()
+        self.later()
+        self.later("second")
+        self.assertEqual(self.github.fetched, {("v1.0.37", "manifest.json"): 2})
 
     def test_what_broke_off_is_ended_without_a_new_build(self):
         """Without SHA256SUMS nobody is updated, on no system, and a machine for a build can take hours."""

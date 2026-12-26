@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-26 (v1.6) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2026-12-26 (v1.7) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -70,6 +70,7 @@ Transport is protected with WSS. As long as the server handles plain messages it
 | 15 | **An agent in a session approves for itself.** The local service accepts commands from every process of the same user; an agent in a session can run approval, grant or settings commands | The local service refuses these commands from processes that descend from its own sessions (ADR-0010). This is a gate, not a hard boundary; it is reviewed again before the task capability opens | OQ-19 |
 | 16 | **The owner's own account is taken over.** The attacker gives grants from a browser in the owner's name, removes devices or, if remote approval is on, approves | Remote approval is off by default; reaching your own device needs a browser paired at that device (`remote-1`). Since ADR-0016 a connected browser is visible only in an open Weavr interface and in the remote status. Whether a grant given on the web needs approval on the device is an open decision | OQ-13, OQ-20 |
 | 17 | **A server that was taken over changes the page.** The teammate gets a page that passes on what it shows, so the attacker sees a terminal while it is shared | Accepted for watching (✅ 2026-12-26, decided by: founder); see "A risk that is accepted for watching". The owner's computer refuses input for a terminal that is shared to watch, so nobody types through such a page. Typing stays closed | Permission matrix (WR-TEST-07) for the refusal of input. Nothing confirms the page itself |
+| 18 | **The place that updates come from is taken over.** Installed programs would fetch and start whatever it offers | An update needs the same SHA-256 at weavr.dev and in the release at GitHub, at an address that the program makes itself; if they differ, nothing is installed and every surface says so (ADR-0023). It does not cover a first installation, somebody who can publish at GitHub in our name, or new versions that are held back | Acceptance tests of the `update` module |
 
 ## Open security topics
 
@@ -77,7 +78,7 @@ Transport is protected with WSS. As long as the server handles plain messages it
 - **Trust in an approval given on the web (OQ-13).** When approval is given in a browser, the target device relies on the server that it really came from the owner. For high-risk capabilities, approval only at the device, or with a signature the device can check, is being considered.
 - **Tying a decision to a person (OQ-19).** ADR-0010 refuses approval and grant commands from inside a session; a malicious program under the same user account is still not covered.
 - **The source of a grant (OQ-20).** As long as the source is on the server, the target device's check is not independent of the server.
-- **Where a download comes from (ADR-0021).** The files for Windows are not signed for now. An attestation is to let anybody check which workflow built a file, and from which commit. The installers and the update go on comparing the SHA-256 only, with the limits that ADR-0017 names (🟡).
+- **Where a download comes from (ADR-0021).** The files for Windows are not signed for now. An attestation is to let anybody check which workflow built a file, and from which commit. The installers compare the SHA-256 that weavr.dev names, with the limits that ADR-0017 tells. An update needs GitHub to name the same one (ADR-0023). Neither checks an attestation (🟡).
 - **Retention (OQ-09).** How long decision records and de-duplication records are kept is chosen before the pilot.
 
 [Documentation index](../README.md) · [Open decisions](90-open-decisions.md)
