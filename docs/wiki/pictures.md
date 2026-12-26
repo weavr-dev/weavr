@@ -19,12 +19,3 @@ For all of them:
 | Text, Turkish | Telefonda bir terminal, klavyenin üstünde tuş sırası |
 | Take, English | app.weavr.dev on a phone, terminal api with an agent that waits for an answer |
 | Take, Turkish | telefonda app.weavr.dev, api terminalinde yanıt bekleyen bir ajan |
-
-## 15. Mods and themes (`mods-and-themes.md`)
-
-| | |
-| --- | --- |
-| Text, English | The gallery in the settings with three entries, one of them open with its permissions |
-| Text, Turkish | Ayarlarda galeri: üç kayıt, biri izinleriyle birlikte açık |
-| Take, English | Settings, Mods and themes, Browse, with the mod "Agent board" open |
-| Take, Turkish | Ayarlar, Modlar ve temalar, Keşfet; "Ajan panosu" modu açık |

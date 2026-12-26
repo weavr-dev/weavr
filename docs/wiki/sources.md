@@ -1,6 +1,6 @@
 # Where each page comes from
 
-Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 639628f (shortly after 1.0.43) and weavr-app 59d0185 (those of 1.0.21).
+Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c88594 (shortly after 1.0.43) and weavr-app 78b72ee (those of 1.0.22).
 
 
 ## what-is-weavr.md
@@ -29,11 +29,11 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | WEAVR_NO_AUTO_UPDATE on Windows | weavr `install/install.ps1:15` (`WEAVR_NO_AUTO_UPDATE  1`) |
 | WEAVR_NO_AUTO_UPDATE on Linux and macOS, in the same line | weavr `install/install.sh:14` (`WEAVR_NO_AUTO_UPDATE=1 sh`) |
 | It holds for the app too | weavr-app `packaging/windows/app.ps1:15` (`WEAVR_NO_AUTO_UPDATE  1`) |
-| Inside Weavr it stays on, and the installer says so | weavr `install/install.ps1:233` (`looking for new versions is still on`) |
+| Inside Weavr it stays on, and the installer says so | weavr `install/install.ps1:241` (`looking for new versions is still on`) |
 | What the SHA-256 shows and what not | weavr `README.md:122` (`It finds a damaged or mixed-up file.`) |
 | Each system may carry an older version than the newest | weavr `install/install.sh:95` (`A target may carry an older build than the release`) |
 | macOS: finished programs through install.sh | weavr `install/install.sh:43` (`system="macos"`) |
-| The installer prints the line for the PATH; which file zsh reads is of zsh, not of Weavr | weavr `install/install.sh:145` (`to your PATH, for example`) |
+| The installer prints the line for the PATH; which file zsh reads is of zsh, not of Weavr | weavr `install/install.sh:152` (`to your PATH, for example`) |
 | Every version stays, and `edge` holds the newest again | weavr `README.md:50` (`Every version stays on the`) |
 | How to install one certain version, and that it goes on to newer ones | weavr `ci/release.py:163` (`WEAVR_VERSION=`) |
 | The app always comes in its newest version | weavr-app `packaging/windows/app.ps1:12` (`the app is always the latest`) |
@@ -61,15 +61,15 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | Both have to name the same file, for the app too | weavr `docs/specs/2026-12-26-update-3.md:71` (`AC-4 the same for the App alone`) |
 | Turned off, neither is asked | weavr `apps/core/src/updates.rs:255` (`!state.off && (soon`) |
 | Options of the command | `weavr update --help`: --check |
-| Only from a person: update, on, off | weavr `apps/core/src/daemon/person.rs:47` (`Request::UpdateNow`) |
-| Looking is allowed from anywhere | weavr `apps/core/src/daemon/person.rs:101` (`Request::UpdateStatus { .. }`) |
+| Only from a person: update, on, off | weavr `apps/core/src/daemon/person.rs:48` (`Request::UpdateNow`) |
+| Looking is allowed from anywhere | weavr `apps/core/src/daemon/person.rs:103` (`Request::UpdateStatus { .. }`) |
 | Hand-built and package-managed copies | weavr `apps/weavr/messages/en.json:823` (`key:error.update_not_a_release`) |
 | What a restart ends | weavr-app `locales/en.json:460` (`key:restart.about`) |
 | Only Claude Code goes on with its conversation | weavr `crates/adapter/src/lib.rs:31` (`claude_open_since`) |
 | Programs with a window close too | weavr-app `locales/en.json:461` (`key:restart.about_older`) |
 | Uninstalling on Windows | https://weavr.dev/install.html |
 | What the uninstaller of the app leaves | weavr-app `packaging/windows/uninstall.ps1:45` (`workspaces`) |
-| Uninstalling on Linux and macOS: derived from what the installer writes | weavr `install/install.sh:128` (`for name in weavr-core weavr; do`) |
+| Uninstalling on Linux and macOS: derived from what the installer writes | weavr `install/install.sh:135` (`for name in weavr-core weavr; do`) |
 | Logging out deletes the keys from the secure store | weavr `apps/core/src/credentials.rs:147` (`fn log_out_in`) |
 | Stopping asks if terminals run | weavr `apps/weavr/messages/en.json:21` (`key:prompt.daemon_stop`) |
 | Most commands start the service | weavr `apps/weavr/src/commands.rs:378` (`let mut conn = match client::connect_or_start`) |
@@ -128,6 +128,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | What the page says | Source |
 | --- | --- |
 | What the app starts with | weavr-app `crates/model/src/settings.rs:81` (`impl Default for Settings`) |
+| What the left column is while it is small | weavr-app `crates/model/src/settings.rs:26` (`pub enum Strip`) |
 | Text size 9 to 28 | weavr-app `crates/model/src/settings.rs:11` (`LARGEST_TEXT`) |
 | Settings of the terminal interface | weavr `apps/weavr/src/settings.rs:12` (`pub struct Settings`) |
 | Texts of the terminal interface | weavr `apps/weavr/messages/en.json:1049` (`key:tui.settings.about_going_on`) |
@@ -141,6 +142,12 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | What the page says | Source |
 | --- | --- |
 | The field at the top left opens the command list | weavr-app `src/ui/column.rs:325` (`this.run(Command::Commands, window, cx)`) |
+| The strip still has every terminal | weavr-app `src/ui/strip.rs:83` (`pub fn draw_strip`) |
+| Pointing at it opens the column, and no terminal changes its size | weavr-app `src/ui/peek.rs:2` (`No terminal gets another size by it`) |
+| The bar through what went by, and none where a program fills the screen | weavr-app `src/ui/history_bar.rs:27` (`or the program fills the screen`) |
+| Which agents have marks for earlier prompts | weavr-app `src/earlier.rs:53` (`Provider::OpenCode \| Provider::Codex => None`) |
+| Up to 20 marks | weavr-app `crates/model/src/marks.rs:5` (`pub const MOST`) |
+| The list of earlier prompts | weavr-app `src/ui/marks.rs:260` (`pub fn open_prompts`) |
 | What the app is | weavr-app `README.md:3` (`# Weavr App`) |
 | Words that the command list knows | weavr-app `locales/en.json:743` (`key:words.alone`) |
 | Messages and notifications | weavr-app `locales/en.json:41` (`key:alerts.never`) |
@@ -218,6 +225,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | The computer is not connected | weavr-app `locales/en.json:71` (`key:asked.offline`) |
 | No reason is given for a no | `weavr inbox decline --help`: not told why |
 | Yes, No, Later | weavr-app `locales/en.json:383` (`key:questions.way_live`) |
+| Write the answer | weavr-app `locales/en.json:387` (`key:questions.write`) |
 | It waits for a free agent and an empty row | weavr-app `locales/en.json:368` (`key:questions.queued`) |
 | Who can be given a question: the templates with an input row | weavr `crates/adapter/templates/antigravity.json:6` (`"input"`) |
 | Writing the answer oneself | `weavr inbox release --help`: --text |
@@ -242,13 +250,14 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | What a paired browser may do | weavr `apps/weavr/messages/en.json:658` (`key:remote.allows`) |
 | Its page comes from Weavr's server | weavr-app `locales/en.json:448` (`key:remote.page`) |
 | The code: once, five minutes | weavr `apps/weavr/messages/en.json:666` (`key:remote.pair_waits`) |
+| The app shows the picture too, where it fits | weavr-app `src/ui/pair_picture.rs:14` (`pub fn fits_in`) |
 | Browsers that are new enough | weavr `docs/specs/2026-12-22-remote-1.md:117` (`A browser without X25519`) |
 | 90 days | weavr `docs/specs/2026-12-22-remote-1.md:124` (`D-6`) |
 | Size, phone, narrow screens | weavr `docs/specs/2026-12-22-remote-1.md:155` (`"Fit to this screen"`) |
 | Keys that the browser keeps, F6 | weavr `docs/specs/2026-12-22-remote-1.md:393` (`Keys the browser keeps`) |
 | Cutting off turns it off | weavr `docs/specs/2026-12-22-remote-1.md:74` (`Cutting off means turning off.`) |
 | Background work in the browser | weavr `docs/specs/2026-12-26-remote-3.md:10` (`what it started`) |
-| Turning on and pairing only by a person | weavr `apps/core/src/daemon/person.rs:24` (`Request::RemotePair`) |
+| Turning on and pairing only by a person | weavr `apps/core/src/daemon/person.rs:25` (`Request::RemotePair`) |
 | What was typed may still run | weavr `apps/weavr/messages/en.json:699` (`key:remote.may_go_on`) |
 
 ## mods-and-themes.md
@@ -256,6 +265,12 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | What the page says | Source |
 | --- | --- |
 | What a permission says | weavr-app `locales/en.json:872` (`key:mods.may_terminals`) |
+| Starting agents, seen first or not | weavr-app `locales/en.json:900` (`key:mods.starts_unasked_hint`) |
+| How many lines and agents go unseen | weavr-app `docs/mods.md:125` (`six agents start unseen in an hour`) |
+| An entry opens as a page of its own | weavr-app `src/ui/gallery_view.rs:252` (`pub fn draw_entry`) |
+| Its README | weavr-app `src/ui/readme_view.rs:172` (`pub fn draw_readme`) |
+| Mods in the left column | weavr-app `src/ui/mods_list.rs:36` (`pub fn draw_mods_part`) |
+| A small panel at the left or right | weavr-app `src/ui/mods.rs:500` (`pub fn shrink_panel`) |
 | What a mod can never do | weavr-app `locales/en.json:876` (`key:mods.may_not`) |
 | Whether somebody has looked | weavr-app `locales/en.json:806` (`key:mods.not_looked_at`) |
 | Where a mod or theme may come from | weavr-app `locales/en.json:823` (`key:mods.from_hint`) |
@@ -334,6 +349,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 | What it knows while the computer is connected | weavr `README.md:134` (`**What it knows while you are connected:**`) |
 | What passes through it | weavr `README.md:135` (`**What passes through it:**`) |
 | The gallery's address | weavr-app `crates/model/src/gallery.rs:12` (`pub const ADDRESS`) |
+| The README of an entry comes from weavr.dev | weavr-app `crates/model/src/readme.rs:13` (`pub const SITE`) |
 
 ## files.md
 
@@ -375,7 +391,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 63
 
 | What the page says | Source |
 | --- | --- |
-| Licence | weavr `Cargo.toml:19` (`license =`) |
+| Licence | weavr `Cargo.toml:20` (`license =`) |
 | The shell without a choice | weavr `crates/session/src/pty.rs:132` (`new_default_prog`) |
 | An agent that answers asks nobody | weavr `docs/specs/2026-12-24-policy-3.md:30` (`A-8`) |
 | The server is closed | weavr `docs/kb/01-glossary.md:64` (`Its server side is closed source`) |

@@ -15,7 +15,7 @@ An update never ends a terminal: what runs goes on with the version it has. If n
 
 The new version is used after a restart of Weavr. Weavr offers the restart and waits for your yes.
 
-![The band in the app that says a new version is installed, with the button to restart](../pictures/new-version-en.png)
+![The band in the app that says a new version is installed, with the buttons Later and Reopen Weavr](../pictures/new-version-en.png)
 
 ### Look now, or turn it off
 

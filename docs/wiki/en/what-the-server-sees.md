@@ -15,7 +15,7 @@ Without an account no server stands between you and your terminals: they run on 
 | --- | --- | --- |
 | Once a day, by itself | weavr.dev, for the newest version | That a Weavr asks, and whether it has the app. When it gets a new version, also for which system |
 | Only if there is a newer version | GitHub, whether it names the same file | That a Weavr is about to go to this version. For the app also for which system |
-| When you open the gallery in the app | weavr.dev for the list, GitHub for what you install | At weavr.dev, that somebody opened the gallery. At GitHub, what you install |
+| When you open the gallery in the app | weavr.dev for the list and for the README of the entry you open, GitHub for what you install | At weavr.dev, that somebody opened the gallery, and which entries. At GitHub, what you install |
 | While you are logged in | Weavr's server, app.weavr.dev | What the next table says |
 
 As with every connection, the other side also sees your network address and the time. The two looks for a new version say nothing about your account, the name of your computer, your terminals or your projects, and not which version you have. `weavr update --off` [turns both off](update-and-uninstall.md).

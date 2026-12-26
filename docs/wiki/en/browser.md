@@ -39,13 +39,13 @@ weavr remote pair
 
 ### With a phone
 
-The command and the terminal interface show a picture (a QR code) with the code.
+The app, the command and the terminal interface show a picture (a QR code) with the code.
 
 1. Point your phone's camera at the picture and open the address it finds.
 2. Log in with **the same account** if you are asked to. The code waits for you, but its five minutes go on.
 3. The code is filled in. Read what the browser will be able to do, then press **Pair**.
 
-Opening the address alone pairs nothing. If you see no picture, make the terminal larger: it needs at least 90 columns and 28 rows in the terminal interface. You can also type the code.
+Opening the address alone pairs nothing. If you see no picture, make the window or the terminal larger: the terminal interface needs at least 90 columns and 28 rows. You can also type the code.
 
 You pair a browser once. After that logging in at app.weavr.dev is enough. A browser that you have not used for 90 days is forgotten.
 

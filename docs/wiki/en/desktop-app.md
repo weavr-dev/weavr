@@ -13,10 +13,17 @@ The app is for Windows 10 and 11. It is an early version. It shows the same work
 
 ## The parts of the window
 
-- **The list on the left** has every workspace with its terminals, and pinned terminals at the top. A sign and a word say what each agent does. What teammates share with you stands below.
-- **Tabs** stand above the panes. `Ctrl+1` to `Ctrl+9` go to them.
-- **Panes** show the terminals. The head of a pane has the name of the terminal and a menu.
-- **Search or run a command** at the top left opens the command list, as `F1` does.
+1. **The left column** has every workspace with its terminals, and pinned terminals at the top. A sign and a word say what each agent does.
+2. **Tabs** stand above the panes. `Ctrl+1` to `Ctrl+9` go to them.
+3. **Panes** show the terminals. The head of a pane has the name of the terminal and a menu.
+4. **Search or run a command** opens the command list, as `F1` does.
+5. **Team shares** has what teammates share with you.
+
+### More room for the terminals
+
+`Ctrl+Shift+B` or the button at the top of the left column makes the column small. A strip stays, with a sign for every terminal, so you still see who waits for you. Point at it, and the whole column opens over the terminals; none of them changes its size. The pin at its top, **Keep it open**, gives it its own room again.
+
+In the [settings](settings.md) you choose whether the strip shows icons or names, or whether nothing stays.
 
 ## The command list
 
@@ -29,6 +36,10 @@ You need not know the exact word. "zoom" finds showing a pane alone, "kill" find
 A right click on a terminal, in the list or in its pane, opens the menu with everything you can do with it: rename it, say what it is for, pin it, share it, find text, put it in the background, close it.
 
 **Find:** `Ctrl+Shift+F` looks in what the terminal wrote, also in what went by.
+
+**Go back:** turn the wheel, or drag the bar at the right edge of the terminal. The bar is there once something went by. A program that fills the whole screen leaves nothing to go back to, so it has no bar.
+
+**Earlier prompts:** with Claude Code and Antigravity, your last prompts have small marks on that bar, up to 20 of them. Point at a mark to read how the prompt begins, and click to go there. **Earlier prompts…** in the menu of the terminal lists the same ones. There are no marks with OpenCode and Codex, nor while Claude Code fills the whole screen.
 
 **Select and copy:** drag over the text, then `Ctrl+C`. If the program uses the mouse itself, hold `Shift` while you drag.
 

@@ -56,11 +56,12 @@ Her yanıtın yanında nereden geldiği yazar: o terminalde çalışan ajandan y
 
 Biri sorunca kişinin, terminalin ve sorunun tamamının olduğu bir kart belirir.
 
-![Ekranın üstünde elif'ten gelen soru; Evet, Hayır ve Sonra düğmeleriyle](../pictures/question-tr.png)
+![Ekranın üstünde elif'ten gelen soru; Evet, Yanıtı yaz, Hayır ve Sonra düğmeleriyle](../pictures/question-tr.png)
 
 | | Ne olur |
 | --- | --- |
 | **Evet** | Soru, o terminaldeki ajanına gider |
+| **Yanıtı yaz** | Kendin yanıtlarsın. Ajanına sorulmaz |
 | **Hayır** | Elif hayır dediğini görür, nedenini görmez |
 | **Sonra** | Soru bekler. **Sorular** altında yeniden bulursun |
 

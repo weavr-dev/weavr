@@ -15,13 +15,15 @@ They are only in the desktop app, not in the terminal interface.
 
 1. Open **Settings** → **Mods and themes** → **Browse**.
 2. Look for a name, an owner or what it does.
-3. Choose one and read what it may do. **Open on GitHub** shows its files.
+3. Choose one. Its page opens in place of the list: read what it may do and its README. **Open on GitHub** shows its files, **Back** goes to the list.
 4. Press **Install**.
 5. A mod: press **Turn on**, read the list once more and agree. A theme: press **Use**.
 
 Nothing runs before you turn it on.
 
-<!-- picture: The gallery in the settings with three entries, one of them open with its permissions -->
+![The gallery in the settings: a mod, a theme and another mod, each with its owner](../pictures/gallery-en.png)
+
+![The page of one mod: who wrote it, what it may do, and its README](../pictures/gallery-entry-en.png)
 
 The same list is on [weavr.dev/mods.html](https://weavr.dev/mods.html).
 
@@ -62,6 +64,7 @@ A mod runs in a sandbox. It cannot open files or use the network by itself. What
 | See where your workspaces are on this computer | Paths can contain your name |
 | Show you notices | Always with the name of the mod |
 | Give a line to an agent | You see every line first, unless you turn **Lines for agents without asking** on |
+| Start agents and give them a task | You see each one first, unless you turn **Starts agents without asking** on. They work on your own plan |
 | Talk to certain addresses | What the mod knows can go there |
 | Start certain programs | **These programs can do everything you can.** Agree only if you trust the author |
 
@@ -71,11 +74,11 @@ If a newer version asks for more, the mod stays off until you agree again.
 
 ### Lines that nobody shows you first
 
-**Lines for agents without asking** is a switch in the settings of one mod, and it is off at first. Think before you turn it on: an agent then works without you, and what it reads can be written by anybody. Since version 1.0.15 of the app these limits hold also then, and no mod can change them:
+**Lines for agents without asking** and **Starts agents without asking** are switches in the settings of one mod, and they are off at first. Think before you turn it on: an agent then works without you, and what it reads can be written by anybody. These limits hold also then, and no mod can change them:
 
-- A line is shown to you first where a teammate can see the terminal, or where Weavr cannot tell.
-- At most 20 lines an hour go without being shown, from all your mods together.
-- **What this mod did**, on its page, lists its last lines and whether you saw them first. The list stays on this computer.
+- A line or a new agent is shown to you first where a teammate could see the terminal, or where Weavr cannot tell.
+- From all your mods together, at most 20 lines and 6 new agents an hour go without being shown. At most three agents that mods started are open at the same time.
+- **What this mod did**, on its page, lists its last lines and the agents it started, and whether you saw them first. The list stays on this computer.
 - **Mods may act without asking** ends it for all mods at once when you turn it off.
 
 ### Who has looked at it?
@@ -84,7 +87,9 @@ Anybody can publish. The app writes on each entry whether somebody at Weavr has 
 
 ## Look after them
 
-Under **Installed**:
+Every mod that is on and has a panel stands under **Mods** in the left column. A press shows its panel or hides it. **Make it small**, in the head of a panel at the left or right, leaves only two letters of its name at that side: point at them, and the panel opens over the terminals.
+
+In the settings, under **Installed**:
 
 - **Settings of this mod**, and **Where it stands**: left, right, top, bottom or as a window. You can also drag the edge of its panel.
 - **Details** shows what it wrote and its errors.

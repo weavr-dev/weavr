@@ -15,7 +15,7 @@ Hesapsızken terminallerinle arana giren bir sunucu yoktur: bilgisayarında çal
 | --- | --- | --- |
 | Günde bir kez, kendiliğinden | weavr.dev, en yeni sürüm için | Bir Weavr'ın sorduğu ve uygulamanın kurulu olup olmadığı. Yeni sürümü alırken hangi sistem için olduğu da |
 | Yalnızca yeni bir sürüm varsa | GitHub, aynı dosyayı mı gösteriyor diye | Bir Weavr'ın bu sürüme geçmek üzere olduğu. Uygulamada hangi sistem için olduğu da |
-| Uygulamada galeriyi açınca | Liste için weavr.dev, kurduğun şey için GitHub | weavr.dev'de birinin galeriyi açtığı. GitHub'da ne kurduğun |
+| Uygulamada galeriyi açınca | Liste ve açtığın kaydın README'si için weavr.dev, kurduğun şey için GitHub | weavr.dev'de birinin galeriyi ve hangi kayıtları açtığı. GitHub'da ne kurduğun |
 | Giriş yapmış olduğun sürece | Weavr'ın sunucusu, app.weavr.dev | Sonraki tabloda yazanlar |
 
 Her bağlantıda olduğu gibi karşı taraf ağ adresini ve saati de görür. Yeni sürüm için yapılan iki bakış hesabın, bilgisayarının adı, terminallerin ya da projelerin hakkında hiçbir şey söylemez; hangi sürümün sende olduğunu da söylemez. `weavr update --off` [ikisini de kapatır](update-and-uninstall.md).

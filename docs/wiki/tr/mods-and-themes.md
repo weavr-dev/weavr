@@ -15,13 +15,15 @@ Yalnızca masaüstü uygulamasındadırlar, terminal arayüzünde yokturlar.
 
 1. **Ayarlar** → **Modlar ve temalar** → **Keşfet** sayfasını aç.
 2. Bir adla, sahibiyle ya da ne yaptığıyla ara.
-3. Birini seç ve neler yapabildiğini oku. **GitHub'da aç** dosyalarını gösterir.
+3. Birini seç. Listenin yerine onun sayfası açılır: neler yapabildiğini ve README'sini oku. **GitHub'da aç** dosyalarını gösterir, **Geri** listeye döner.
 4. **Kur** düğmesine bas.
 5. Mod için: **Aç** düğmesine bas, listeyi bir kez daha oku ve kabul et. Tema için: **Kullan** düğmesine bas.
 
 Sen açana kadar hiçbir şey çalışmaz.
 
-<!-- picture: Ayarlarda galeri: üç kayıt, biri izinleriyle birlikte açık -->
+![Ayarlarda galeri: bir mod, bir tema ve bir mod daha, her biri sahibiyle](../pictures/gallery-tr.png)
+
+![Bir modun sayfası: kimin yazdığı, neler yapabildiği ve README'si](../pictures/gallery-entry-tr.png)
 
 Aynı liste [weavr.dev/modlar.html](https://weavr.dev/modlar.html) sayfasındadır.
 
@@ -62,6 +64,7 @@ Mod kapalı bir alanda çalışır. Kendi başına dosya açamaz, ağa çıkamaz
 | Çalışma alanlarının bu bilgisayarda nerede olduğunu görmek | Yolda adın geçebilir |
 | Bildirim göstermek | Her zaman modun adıyla |
 | Bir ajana satır yazmak | Her satırı önce sen görürsün; **Ajanlara sormadan yazsın** ayarını açarsan görmezsin |
+| Ajan başlatmak ve ona iş vermek | Her birini önce sen görürsün; **Sormadan ajan başlatsın** ayarını açarsan görmezsin. Senin kendi planınla çalışırlar |
 | Belli adreslerle konuşmak | Modun bildikleri oraya gidebilir |
 | Belli programları başlatmak | **Bu programlar senin yapabildiğin her şeyi yapabilir.** Yalnızca yazana güveniyorsan kabul et |
 
@@ -71,11 +74,11 @@ Yeni sürüm daha fazlasını isterse sen yeniden kabul edene kadar kapalı kal�
 
 ### Önce sana gösterilmeyen satırlar
 
-**Ajanlara sormadan yazsın**, tek bir modun ayarlarındaki bir anahtardır ve başta kapalıdır. Açmadan önce düşün: ajan o zaman sensiz çalışır, okuduğu şeyi de herkes yazmış olabilir. Uygulamanın 1.0.15 sürümünden beri şu sınırlar o zaman da geçerlidir ve hiçbir mod bunları değiştiremez:
+**Ajanlara sormadan yazsın** ve **Sormadan ajan başlatsın**, tek bir modun ayarlarındaki anahtarlardır ve başta kapalıdır. Açmadan önce düşün: ajan o zaman sensiz çalışır, okuduğu şeyi de herkes yazmış olabilir. Şu sınırlar o zaman da geçerlidir ve hiçbir mod bunları değiştiremez:
 
-- Terminali bir ekip arkadaşın görebiliyorsa ya da Weavr bunu bilemiyorsa satır önce sana gösterilir.
-- Bütün modlarından birlikte, saatte en çok 20 satır gösterilmeden gider.
-- Modun sayfasındaki **Bu mod ne yaptı**, son satırlarını ve onları önce görüp görmediğini listeler. Liste bu bilgisayarda kalır.
+- Terminali bir ekip arkadaşın görebilecekse ya da Weavr bunu bilemiyorsa satır da yeni ajan da önce sana gösterilir.
+- Bütün modlarından birlikte, saatte en çok 20 satır ve 6 yeni ajan gösterilmeden gider. Modların başlattığı ajanlardan aynı anda en çok üçü açık olabilir.
+- Modun sayfasındaki **Bu mod ne yaptı**, son satırlarını, başlattığı ajanları ve onları önce görüp görmediğini listeler. Liste bu bilgisayarda kalır.
 - **Modlar sormadan iş yapabilsin** kapatılınca bu, bütün modlar için birden biter.
 
 ### Ona kim baktı?
@@ -84,7 +87,9 @@ Herkes yayımlayabilir. Uygulama her kaydın yanında, Weavr'dan birinin bu sür
 
 ## Kurduklarınla ilgilen
 
-**Kurulu** altında:
+Açık olan ve paneli bulunan her mod sol sütunda **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Soldaki ya da sağdaki bir panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel terminallerin üstüne açılır.
+
+Ayarlarda, **Kurulu** altında:
 
 - **Bu modun ayarları** ve **Nerede dursun**: solda, sağda, üstte, altta ya da pencere olarak. Panelinin kenarını da sürükleyebilirsin.
 - **Ayrıntılar** ne yazdığını ve hatalarını gösterir.

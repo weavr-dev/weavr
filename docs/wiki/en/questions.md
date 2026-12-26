@@ -56,11 +56,12 @@ With every answer stands where it came from: from the agent that works in that t
 
 When somebody asks, a card appears with the person, the terminal and the whole question.
 
-![A question from elif on top of the screen, with the buttons Yes, No and Later](../pictures/question-en.png)
+![A question from elif on top of the screen, with the buttons Yes, Write the answer, No and Later](../pictures/question-en.png)
 
 | | What happens |
 | --- | --- |
 | **Yes** | The question goes to your agent in that terminal |
+| **Write the answer** | You answer yourself. Your agent is not asked |
 | **No** | Elif sees that you said no, without a reason |
 | **Later** | The question waits. You find it again under **Questions** |
 
