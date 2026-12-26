@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-26 (v1.8) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2026-12-26 (v1.9) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -43,6 +43,7 @@ This file holds the security and authorization principles, the data classes and 
 | Live stream | The terminal picture being viewed, control input | Only the two ends | No (WR-SEC-13); for a server that was taken over, see threat 17 |
 | Account data | Account, device, team membership, grant records | Server | Yes |
 | Operating data | Message id, times, delivery state, decision records | Server and device | Yes; no content |
+| Daily count | Version, system, the name of one mod of the gallery; never two mods in one message; only after a yes (ADR-0024) | Sent to app.weavr.dev; there only sums by day (🟡) | Yes, and the network address while the message arrives; the address is not written down with it (🟡, checked on the real way before the first release that can send) |
 | Confidential values | Device credential, login sessions | The operating system's secure store | Only validates what it issued itself |
 
 The last screen of a session that ended by itself stays in the memory of the local service until the service stops, so that its owner can still read why it ended (🟡). It is local private: never written to disk, and not shown to teammates or browsers. A session that its owner ends leaves none.
@@ -72,6 +73,8 @@ Transport is protected with WSS. As long as the server handles plain messages it
 | 17 | **A server that was taken over changes the page.** The teammate gets a page that passes on what it shows, so the attacker sees a terminal while it is shared | Accepted for watching (✅ 2026-12-26, decided by: founder); see "A risk that is accepted for watching". The owner's computer refuses input for a terminal that is shared to watch, so nobody types through such a page. Typing stays closed | Permission matrix (WR-TEST-07) for the refusal of input. Nothing confirms the page itself |
 | 18 | **The place that updates come from is taken over.** Installed programs would fetch and start whatever it offers | An update needs the same SHA-256 at weavr.dev and in the release at GitHub, at an address that the program makes itself; if they differ, nothing is installed and every surface says so (ADR-0023). It does not cover a first installation, somebody who can publish at GitHub in our name, or new versions that are held back | Acceptance tests of the `update` module |
 | 19 | **Words of strangers lead an agent through a mod.** A mod gives an agent a line or a task when something happens elsewhere, and what the agent then reads can be written by anybody. The agent has the rights of its owner | A mod shows each line and each start first until its owner chooses otherwise, for that mod (WR-SEC-03). What goes unseen has the limits, the exceptions and the list of `mods-3`; the facts are looked at again at the last moment (WR-SEC-04). The tool's own questions before it changes something stay on, and no mod can answer them (WR-SEC-10). It does not cover an agent that its owner lets work without such questions; the words beside the switch say so | Acceptance tests of `mods-3` |
+| 20 | **The daily count tells who somebody is.** A set of mods that comes every day, or a mod that one person uses, can be as good as a name | Nothing without a yes; no identifier; each mod goes alone and at a time of its own; only mods of the public gallery; a mod with a small number loses its name when the day is over (🟡, ADR-0024). The request has nothing in common with the link of an account. It does not cover a dishonest or taken over server that writes down addresses while messages arrive; it could also compare them with those of the computers that are linked to an account, because both come to app.weavr.dev: whoever does not accept that says no | Acceptance tests of `count-1` |
+| 21 | **False numbers.** Anybody can send messages of the daily count | Accepted: without an identifier it can only be limited. No words of a sender are kept, messages from one address have a limit, and the sums are called estimates, of computers whose user said yes (🟡). Nothing in Weavr is decided by these numbers | Acceptance tests of `count-1` |
 
 ## Open security topics
 

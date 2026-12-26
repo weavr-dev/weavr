@@ -1,6 +1,6 @@
 # 11 · Platforms and distribution
 
-> Last updated: 2026-12-26 (v1.4) · Related: ADR-0001, ADR-0002, ADR-0014, ADR-0017, ADR-0021, ADR-0023
+> Last updated: 2026-12-26 (v1.5) · Related: ADR-0001, ADR-0002, ADR-0014, ADR-0017, ADR-0021, ADR-0023, ADR-0024
 
 ## Surfaces and their order (✅ WR-PRD-05)
 
@@ -25,7 +25,7 @@ Rules:
 
 | Model | For whom? | What does it take? |
 | --- | --- | --- |
-| **Local** | Users without an account | Only the installation. No connection to the relay. Model providers keep their own connection needs |
+| **Local** | Users without an account | Only the installation. No connection to the relay; the daily count goes to the same address, app.weavr.dev, and only after a yes (ADR-0024). Model providers keep their own connection needs |
 | ~~**On your own server**~~ | ~~A team that runs its own server~~ | **Not offered. Superseded by ADR-0014** (✅ 2026-12-22, decided by: founder): the relay and the web client are closed source |
 | **Weavr service** | Users with an account, and teams | The user installs the program and logs in. Weavr runs the service. Pricing is open |
 
@@ -42,8 +42,8 @@ Rules:
 
 | Address | Purpose |
 | --- | --- |
-| weavr.dev | Product pages, installation, releases |
-| app.weavr.dev | Web client and the service that devices connect to |
+| weavr.dev | Product pages, installation, releases, the gallery. Only files: it takes nothing |
+| app.weavr.dev | Web client and the service that devices connect to; on a path of its own it takes the daily count of those who said yes, also without an account (🟡, ADR-0024) |
 
 The relay is a separate, closed service; only its protocol is described here.
 
@@ -52,6 +52,7 @@ The relay is a separate, closed service; only its protocol is described here.
 - After a service restart, clients reconnect without losing local work and do not act on old grants.
 - A device that was removed cannot connect again until it is authorized again, whatever happens on the server's side (WR-TEST-12).
 - If versions do not match, the client gets a clear error.
+- The daily count comes only from computers whose user said yes. Only sums by day are kept of it. The network address is not written down with a message, and neither a message nor a sum is brought together with an account, its computers or their links (🟡, ADR-0024).
 - The service measures connections, delivery delays, disconnects, approval waits and error kinds without recording content (WR-SEC-07).
 
 [Documentation index](../README.md) · [Roadmap](14-roadmap.md) · [Open decisions](90-open-decisions.md)
