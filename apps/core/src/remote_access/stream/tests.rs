@@ -610,6 +610,13 @@ async fn ac_13_requests_are_carried_out_once_each_and_checked() {
         let message = json!({"type": unknown, "id": 7, "on": true});
         assert_eq!(answer(message).await, error("unsupported", 7));
     }
+    // Known, and closed until a browser may answer (`conversation-6`): it hears no other word.
+    for closed in [
+        json!({"type": "open", "id": 7, "request_id": "req_1"}),
+        json!({"type": "decide", "id": 7, "request_id": "req_1", "rev": 1, "decision": "accept"}),
+    ] {
+        assert_eq!(answer(closed).await, error("unsupported", 7));
+    }
     let hello = json!({"type": "hello", "id": 8, "client": "x"});
     assert_eq!(answer(hello).await, error("invalid_request", 8));
     let attach = json!({"type": "attach", "id": 9, "view": 4, "session_id": "ses_yok"});

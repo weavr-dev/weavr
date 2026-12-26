@@ -41,6 +41,11 @@ pub const MAX_ROW: usize = 500;
 pub const MAX_WORK_ANSWER: usize = 32_768;
 /// The file of an icon (`remote-3` C-5).
 pub const MAX_PICTURE: usize = 32_768;
+/// What a computer lists in `welcome` when its owner can read and decide on questions in the
+/// browser (`conversation-6`). No released program does yet: it waits for a review (WR-SEC-13).
+pub const QUESTIONS_FEATURE: &str = "questions.1";
+/// Questions listed at once.
+pub const MAX_QUESTIONS: usize = 50;
 /// Terminals one stream may show, and streams one device accepts.
 pub const MAX_VIEWS: usize = 8;
 pub const MAX_STREAMS: usize = 4;
@@ -222,6 +227,22 @@ pub enum FromBrowser {
         id: u32,
         key: String,
     },
+    /// For the text and the draft of a question (`conversation-6`).
+    Open {
+        id: u32,
+        request_id: String,
+    },
+    /// What the owner decided on a question.
+    Decide {
+        id: u32,
+        request_id: String,
+        /// The `rev` of what they saw. A question that changed since is not decided on.
+        rev: u64,
+        decision: OwnerDecision,
+        /// With `send`: what the owner wrote or edited. Without it the draft goes as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     Pong,
     Bye,
 }
@@ -236,6 +257,9 @@ pub enum ToBrowser {
         id: u32,
         device_name: String,
         version: String,
+        /// What this computer can do beyond the first version, such as [`QUESTIONS_FEATURE`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     State(StateBody),
     Ok {
@@ -245,6 +269,10 @@ pub enum ToBrowser {
     },
     Error {
         code: RemoteError,
+        /// With `refused`: `not_allowed`, `changed`, or the code that the computer's own surfaces
+        /// get.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +305,19 @@ pub enum ToBrowser {
     Picture {
         id: u32,
         data: String,
+    },
+    /// Comes after `state`, and whenever something in it changed (`conversation-6`).
+    Questions(QuestionsBody),
+    /// The answer to `open`.
+    Question {
+        id: u32,
+        request_id: String,
+        rev: u64,
+        text: String,
+        /// The answer that waits to be sent.
+        draft: Option<String>,
+        /// The draft was read from the agent's screen.
+        from_screen: bool,
     },
     Ping,
     Bye {
@@ -408,6 +449,77 @@ pub enum WorkKind {
     Task,
 }
 
+/// The questions of teammates; always all of them, never a difference.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionsBody {
+    /// Whether this browser may decide. If not, `items` is empty.
+    pub allowed: bool,
+    /// At most [`MAX_QUESTIONS`], the oldest first. One that ended stays for a minute.
+    pub items: Vec<QuestionItem>,
+}
+
+/// How a question stands, without its text and its draft: those come only when it is opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionItem {
+    pub request_id: String,
+    /// Rises with everything that happens to the question.
+    pub rev: u64,
+    pub session_id: String,
+    /// The terminal's.
+    pub name: String,
+    /// Login and computer of who asks.
+    pub from: String,
+    pub from_device: String,
+    /// The agent of the terminal.
+    pub agent: Option<String>,
+    /// How it would be answered, while it waits to be accepted.
+    pub way: Option<AnswerWay>,
+    /// The agent's answer is shown to its owner before it goes.
+    pub approve_answer: bool,
+    /// In the words of the computer's own surfaces: `delivered`, `running`, `draft` and so on.
+    pub status: String,
+    /// UTC, ISO 8601 (WR-CODE-16), like every time here.
+    pub created_at: String,
+    /// The earlier end of the question and its share.
+    pub expires_at: String,
+    /// Its owner's last decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<DecidedBy>,
+}
+
+/// When and where a question was decided on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecidedBy {
+    pub at: String,
+    /// The browser, by the label it had then; `None`: at the computer.
+    pub browser: Option<String>,
+}
+
+/// Whether an agent can answer a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerWay {
+    /// The one that is open in the terminal.
+    Live,
+    /// None is open there.
+    None,
+    /// Not the one that is open there: the owner can write the answer. Also a later computer's
+    /// word.
+    #[serde(other)]
+    Yourself,
+}
+
+/// What an owner can decide on a question. A word that is not here ends the stream: nothing is
+/// done that was not understood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnerDecision {
+    Accept,
+    Decline,
+    Send,
+    Discard,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentState {
     pub name: String,
@@ -444,6 +556,8 @@ pub enum RemoteError {
     LimitExceeded,
     StartFailed,
     Unsupported,
+    /// A question was not decided on; `reason` says why (`conversation-6`).
+    Refused,
     Internal,
 }
 
@@ -585,7 +699,7 @@ pub fn control_records(json: &[u8]) -> Vec<Record> {
 }
 
 /// Every `type` [`FromBrowser`] knows.
-const FROM_BROWSER: [&str; 13] = [
+const FROM_BROWSER: [&str; 15] = [
     "hello",
     "attach",
     "detach",
@@ -597,6 +711,8 @@ const FROM_BROWSER: [&str; 13] = [
     "terminate",
     "look",
     "icon",
+    "open",
+    "decide",
     "pong",
     "bye",
 ];
