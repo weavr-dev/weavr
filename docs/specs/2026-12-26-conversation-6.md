@@ -1,9 +1,9 @@
 # Spec: Answering a teammate's question from one's own browser (`conversation-6`)
 
-> Version: v1 · Slice: 6/? · Date: 2026-12-26 · Status: 🟡 Draft, waiting for the founder · Module: `conversation` (with `policy`, `remote`; every surface)
+> Version: v1 · Slice: 6/? · Date: 2026-12-26 · Status: ✅ Approved (2026-12-26, decided by: founder) · Module: `conversation` (with `policy`, `remote`; every surface)
 > Based on: WR-ARC-02, WR-SEC-03 – WR-SEC-08, WR-SEC-13, WR-SEC-15, WR-UI-03, WR-UI-04, WR-UI-06, WR-UI-09, WR-UI-11, ADR-0010, ADR-0013, ADR-0018
 
-Every rule here is a 🟡 proposal. The relay and the web client are a closed service; only their protocol is described.
+The recommendations in section 7 were approved as they stand (✅ 2026-12-26, decided by: founder). The relay and the web client are a closed service; only their protocol is described.
 
 ## 1. Problem and goal
 
