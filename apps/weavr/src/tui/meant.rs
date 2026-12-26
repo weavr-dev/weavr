@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use ratatui::layout::Rect;
 
 use super::app::App;
+use super::count::CountAsk;
 use super::hits::{Target, contains};
 use super::keys::{KeyInput, TuiCommand};
 use super::overlay::{Action, Key, Outcome, Overlay, Purpose};
@@ -97,6 +98,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::EndLiveAndUse(_)
         | Action::RemoveAccount(_)
         | Action::Update(UpdateAsk::Install)
+        | Action::Count(CountAsk::Answer(true))
         | Action::Paste(_)
         | Action::PasteLines(..)
         | Action::ClosePane(_)
@@ -146,6 +148,7 @@ fn does_harm(action: &Action) -> bool {
             | UpdateAsk::Automatic(_)
             | UpdateAsk::Restart,
         )
+        | Action::Count(CountAsk::See | CountAsk::Question | CountAsk::Answer(false))
         | Action::CopyPairCode
         | Action::CopyLiveCode
         | Action::AskForgetBrowser { .. }
@@ -175,6 +178,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::ToggleF1
         | Action::ToggleSkillOffer
         | Action::ShowUpdates
+        | Action::ShowCount
         | Action::MouseHelp
         | Action::FontHelp
         | Action::OpenWorkspace(_)

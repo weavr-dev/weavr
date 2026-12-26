@@ -7,6 +7,7 @@ mod begun;
 pub mod browsers;
 pub mod clipboard;
 pub mod closing;
+pub mod count;
 pub mod ended;
 pub mod field;
 pub mod find;
@@ -110,6 +111,9 @@ const UNSEEN: u32 = 9;
 /// D-1): a computer that has just started is not loaded with every agent at once.
 const NEXT_GOES_ON_AFTER: Duration = Duration::from_secs(1);
 
+/// The service's contract from which it counts (`count-1`).
+const COUNTS: u32 = 17;
+
 /// How often the interface checks the terminal size (K-11).
 const TICK: Duration = Duration::from_millis(250);
 /// While keys or output wait, they are taken in first; a frame is put off at most this long.
@@ -186,6 +190,17 @@ async fn go_on_elsewhere(
     };
     let _ = round.await;
     let _ = reports.send(Report::WentOn(done));
+}
+
+/// One request on a connection of its own, so that nothing else waits for it; the code of a
+/// refusal, or why nobody answered.
+async fn ask_beside(paths: &StatePaths, request: Request) -> Result<Response, String> {
+    let failed = |e: ipc::ConnectError| e.to_string();
+    let mut conn = ipc::connect(paths).await.map_err(failed)?;
+    match conn.call(request).await.map_err(failed)? {
+        Response::Error { code } => Err(code),
+        reply => Ok(reply),
+    }
 }
 
 /// In which of `sessions` something goes on; `None` when the service does not say.
@@ -502,6 +517,7 @@ async fn event_loop(
         let mut fitted = std::mem::take(&mut app.soon);
         fitted.extend(app.closings_due(std::time::Instant::now()));
         fitted.extend(app.arrive());
+        fitted.extend(app.count_due(area, std::time::Instant::now()));
         fitted.extend(app.fit_sessions(area));
         if service.apply(app, fitted).await? {
             return Ok(());
@@ -731,6 +747,8 @@ enum Report {
     NoBrowsers,
     /// How it stands with Weavr's own updates, or the code of a refusal.
     Update(updates::UpdateAsk, Result<weavr_client::UpdateView, String>),
+    /// The same for the daily count.
+    Count(count::CountAsk, Result<weavr_client::CountView, String>),
     /// What came of a change to remote access, and how it is since.
     BrowsersChanged(Result<Response, String>, Option<RemoteStatus>),
     /// A session was asked to end; the reason when it did not.
@@ -937,16 +955,28 @@ impl Service<'_> {
     fn ask_updates(&self, ask: updates::UpdateAsk) {
         let (paths, reports) = (self.paths.clone(), self.reports.clone());
         tokio::spawn(async move {
-            let failed = |e: ipc::ConnectError| e.to_string();
-            let work = async {
-                let mut conn = ipc::connect(&paths).await.map_err(failed)?;
-                match conn.call(ask.request()).await.map_err(failed)? {
-                    Response::Update(view) => Ok(*view),
-                    Response::Error { code } => Err(code),
-                    other => Err(format!("{other:?}")),
-                }
+            let told = match ask_beside(&paths, ask.request()).await {
+                Ok(Response::Update(view)) => Ok(*view),
+                Ok(other) => Err(format!("{other:?}")),
+                Err(code) => Err(code),
             };
-            let _ = reports.send(Report::Update(ask, work.await));
+            let _ = reports.send(Report::Update(ask, told));
+        });
+    }
+
+    /// The same about the daily count, of a service that knows it.
+    fn ask_count(&self, ask: count::CountAsk) {
+        if self.conn.contract < COUNTS {
+            return;
+        }
+        let (paths, reports) = (self.paths.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let told = match ask_beside(&paths, ask.request()).await {
+                Ok(Response::Count(view)) => Ok(*view),
+                Ok(other) => Err(format!("{other:?}")),
+                Err(code) => Err(code),
+            };
+            let _ = reports.send(Report::Count(ask, told));
         });
     }
 
@@ -1285,6 +1315,7 @@ impl Service<'_> {
                 }
             }
             Report::Update(ask, answer) => app.updates_told(ask, answer),
+            Report::Count(ask, answer) => app.count_told(ask, answer),
             Report::NoBrowsers => app.browsers.old_service = true,
             Report::BrowsersChanged(reply, status) => {
                 if status.is_some() && app.browsers_told(status) {
@@ -1371,6 +1402,9 @@ impl Service<'_> {
         self.load_team_shares(app);
         if app.updates_due(std::time::Instant::now()) {
             self.ask_updates(updates::UpdateAsk::See);
+        }
+        if app.count_look_due(std::time::Instant::now()) {
+            self.ask_count(count::CountAsk::See);
         }
         app.refresh_page();
     }
@@ -2039,6 +2073,7 @@ impl Service<'_> {
                     });
                 }
                 Effect::Update(ask) => self.ask_updates(ask),
+                Effect::Count(ask) => self.ask_count(ask),
                 Effect::TurnBrowsersOn => {
                     self.change_browsers(app, Request::RemoteSet { on: true });
                 }

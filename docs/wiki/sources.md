@@ -45,7 +45,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 77
 
 | What the page says | Source |
 | --- | --- |
-| The welcome window | weavr `apps/weavr/messages/en.json:980` (`key:tui.welcome.title`) |
+| The welcome window | weavr `apps/weavr/messages/en.json:987` (`key:tui.welcome.title`) |
 | F1 opens the command list | weavr-app `crates/model/src/keymap.rs:138` (`Command::Commands, &["F1"`) |
 | Open a workspace: Ctrl+Shift+O | weavr-app `crates/model/src/keymap.rs:104` (`Command::OpenProject, &[`) |
 | New terminal: Ctrl+Shift+N | weavr-app `crates/model/src/keymap.rs:92` (`Command::NewTerminal, &[`) |
@@ -57,7 +57,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 77
 
 | What the page says | Source |
 | --- | --- |
-| Once a day, only if GitHub names the same file, no terminal ends | weavr `apps/weavr/messages/en.json:1081` (`key:tui.updates.about_automatic`) |
+| Once a day, only if GitHub names the same file, no terminal ends | weavr `apps/weavr/messages/en.json:1088` (`key:tui.updates.about_automatic`) |
 | Both have to name the same file, for the app too | weavr `docs/specs/2026-12-26-update-3.md:71` (`AC-4 the same for the App alone`) |
 | Turned off, neither is asked | weavr `apps/core/src/updates.rs:260` (`!state.off && (soon`) |
 | Options of the command | `weavr update --help`: --check |
@@ -84,10 +84,10 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 77
 | Taking a workspace off the list | weavr-app `locales/en.json:329` (`key:project.forget_what`) |
 | Pinning | weavr-app `locales/en.json:275` (`key:menu.pin`) |
 | A description: 160 characters, only from a person | weavr `apps/weavr/messages/en.json:29` (`key:error.describe_from_session`) |
-| The signs | weavr `apps/weavr/messages/en.json:1092` (`key:tui.signs`) |
+| The signs | weavr `apps/weavr/messages/en.json:1099` (`key:tui.signs`) |
 | Closing: what is idle ends, else a question | weavr-app `locales/en.json:639` (`key:terminals.closing_hint`) |
 | Undo closing: 8 seconds in the app | weavr-app `src/ui/closing.rs:20` (`TAKE_BACK`) |
-| The last screen of an ended program | weavr `apps/weavr/messages/en.json:1318` (`key:tui.ended.no_screen`) |
+| The last screen of an ended program | weavr `apps/weavr/messages/en.json:1325` (`key:tui.ended.no_screen`) |
 | A helper leaves 30 seconds after its end | weavr `docs/specs/2026-12-24-session-10.md:22` (`H-9`) |
 
 ## coding-agents.md
@@ -119,7 +119,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 77
 | Keys in the list | weavr-app `src/ui/column.rs:758` (`("home", _)`) |
 | Ctrl and the wheel change the size of the text | weavr-app `src/ui/terminal.rs:580` (`TerminalEvent::TextSize`) |
 | Several lines into a shell: the app asks too | weavr-app `src/ui/pasting.rs:76` (`Paste::Asks`) |
-| Mouse in the terminal interface | weavr `apps/weavr/messages/en.json:878` (`key:tui.mouse.buttons`) |
+| Mouse in the terminal interface | weavr `apps/weavr/messages/en.json:885` (`key:tui.mouse.buttons`) |
 | 10,000 lines | weavr `apps/weavr/src/tui/find.rs:19` (`HISTORY_LINES`) |
 | Several lines into a shell: a question | weavr `docs/specs/2026-12-23-session-7.md:19` (`P-4`) |
 
@@ -131,10 +131,11 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 77
 | What the left column is while it is small | weavr-app `crates/model/src/settings.rs:26` (`pub enum Strip`) |
 | Text size 9 to 28 | weavr-app `crates/model/src/settings.rs:11` (`LARGEST_TEXT`) |
 | Settings of the terminal interface | weavr `apps/weavr/src/settings.rs:12` (`pub struct Settings`) |
-| Texts of the terminal interface | weavr `apps/weavr/messages/en.json:1067` (`key:tui.settings.about_going_on`) |
+| Texts of the terminal interface | weavr `apps/weavr/messages/en.json:1074` (`key:tui.settings.about_going_on`) |
 | Notifications only while the window is not in front | weavr-app `locales/en.json:46` (`key:alerts.when`) |
 | WEAVR_LANG | weavr `apps/weavr/src/messages.rs:1` (`WEAVR_LANG`) |
 | WEAVR_HOME | weavr `crates/client/src/paths.rs:1` (`WEAVR_HOME`) |
+| Daily count and What is sent | weavr `apps/weavr/src/tui/count.rs:147` (`pub(super) fn count_rows`) |
 | WEAVR_NO_COUNT | weavr `apps/core/src/count.rs:46` (`WEAVR_NO_COUNT`) |
 | NO_COLOR | weavr `apps/weavr/src/tui/theme.rs:137` (`var("NO_COLOR")`) |
 
@@ -346,6 +347,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 77
 | What the daily count sends, and only after a yes | weavr `docs/specs/2026-12-26-count-1.md:72` (`### 3.2 What is sent`) |
 | Its connection is apart from the account | weavr `docs/specs/2026-12-26-count-1.md:203` (`AC-15`) |
 | What is kept of it | weavr `docs/specs/2026-12-26-count-1.md:127` (`### 3.5 At the other end`) |
+| The terminal interface asks once | weavr `apps/weavr/src/tui/count.rs:103` (`pub fn count_due`) |
 | The looks for a new version | weavr `README.md:130` (`once a day it asks weavr.dev`) |
 | What GitHub learns | weavr `docs/specs/2026-12-26-update-3.md:48` (`## 5. What GitHub learns`) |
 | What two places do not protect | weavr `docs/specs/2026-12-26-update-3.md:52` (`## 6. What this does not protect`) |

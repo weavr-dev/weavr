@@ -141,8 +141,7 @@ impl App {
         if self.overlay.is_some() || self.help || panes.height < 3 {
             return None;
         }
-        // One line at a time: conversations first, they were open a moment ago.
-        let ways = self.ways_to_go_on().or_else(|| self.teaching_line())?;
+        let ways = self.ways()?;
         let long = |parts: &[Part]| parts.iter().map(|(text, _)| width(text)).sum::<u16>();
         let room = panes.width.saturating_sub(2);
         let parts = ways.into_iter().find(|parts| long(parts) <= room)?;
@@ -164,6 +163,15 @@ impl App {
             pieces.push((rect, text, does));
         }
         Some(Offer { row, pieces })
+    }
+
+    /// One line at a time: conversations first, they were open a moment ago.
+    fn ways(&self) -> Option<Vec<Vec<Part>>> {
+        self.ways_to_go_on().or_else(|| self.teaching_line())
+    }
+
+    pub(super) fn offers_something(&self) -> bool {
+        self.ways().is_some()
     }
 
     /// The parts of the line that offers to go on, if there is something to go on with.

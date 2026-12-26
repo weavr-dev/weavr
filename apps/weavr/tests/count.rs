@@ -32,6 +32,15 @@ fn service(contract: u32, question: u32, off_because: &'static str) -> (Arc<Test
     (home, asked)
 }
 
+/// A real service that counts: other tests have it turned off.
+fn counting() -> TestHome {
+    let home = TestHome::new();
+    let mut first = home.command(&["sessions"]);
+    let started = first.env_remove("WEAVR_NO_COUNT").output().unwrap();
+    assert!(started.status.success(), "{}", text(&started.stderr));
+    home
+}
+
 fn answers(asked: &Asked) -> Vec<Value> {
     let asked = asked.lock().unwrap();
     let answers = asked.iter().filter(|r| r["type"] == "CountAnswer");
@@ -40,7 +49,7 @@ fn answers(asked: &Asked) -> Vec<Value> {
 
 #[test]
 fn ac_13_the_command_shows_why_it_is_off_and_what_would_be_sent() {
-    let home = TestHome::new();
+    let home = counting();
     let said = json(&home, &["count", "--json"]);
     let messages = said["messages"].as_array().unwrap();
     let shown = ok(&home, &["count"]);
@@ -68,7 +77,7 @@ fn ac_13_the_command_shows_why_it_is_off_and_what_would_be_sent() {
 
 #[test]
 fn ac_9_a_program_in_a_session_cannot_say_yes() {
-    let home = TestHome::new();
+    let home = counting();
     let exe = env!("CARGO_BIN_EXE_weavr");
     ok(
         &home,
@@ -86,7 +95,7 @@ fn ac_9_a_program_in_a_session_cannot_say_yes() {
 /// Refused where this test itself runs in a terminal of Weavr.
 #[test]
 fn ac_10_a_yes_and_a_no_by_command() {
-    let home = TestHome::new();
+    let home = counting();
     ok(&home, &["count", "--on"]);
     assert_eq!(json(&home, &["count", "--json"])["on"], true);
     ok(&home, &["count", "--off"]);
@@ -104,7 +113,7 @@ async fn a_yes_shows_first_what_it_is_about() {
             .unwrap_or_else(|| panic!("no {part}: {said}"))
     };
     assert!(at(ASKED) < at(LINE) && at(LINE) < at("Thank you"), "{said}");
-    assert!(said.contains("weavr count --off"), "{said}");
+    assert!(said.contains("in the settings"), "{said}");
     let yes = json!({"type": "CountAnswer", "question": 1, "yes": true});
     assert_eq!(answers(&asked), [yes]);
     // For a script the text stands beside the JSON.

@@ -174,6 +174,7 @@ impl App {
             Action::ForgetWorkspace(path) => effects.push(Effect::ForgetWorkspace { path }),
             Action::OpenPage(page) => self.open_page(page, effects),
             Action::ShowUpdates => self.open_updates(effects),
+            Action::ShowCount => self.open_count(effects),
             Action::Copy(text) => {
                 self.notice = Some(Notice::Copied(text.chars().count()));
                 effects.push(Effect::Copy { text });
@@ -241,6 +242,7 @@ impl App {
             Action::CopyLiveCode => self.copy_code(effects),
             Action::Skill { install } => effects.push(Effect::Skill { install }),
             Action::Update(ask) => self.ask_updates(ask, effects),
+            Action::Count(ask) => self.ask_count(ask, effects),
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);

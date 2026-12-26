@@ -172,6 +172,8 @@ pub enum Page {
     Connected,
     /// The code of a terminal just shared live.
     LiveCode,
+    /// What the daily count sends.
+    Count,
 }
 
 /// What a chosen menu item does.
@@ -234,6 +236,8 @@ pub enum Action {
     TurnBrowsersOn,
     /// Something about Weavr's own updates.
     Update(super::updates::UpdateAsk),
+    /// Something about the daily count.
+    Count(super::count::CountAsk),
     TurnBrowsersOff,
     PairBrowser,
     CopyPairCode,
@@ -301,6 +305,8 @@ pub enum Action {
     ToggleSkillOffer,
     /// Weavr's own version, in the settings.
     ShowUpdates,
+    /// The switch of the daily count, there as well.
+    ShowCount,
     /// What the mouse does, in the help.
     MouseHelp,
     /// Who decides how the text looks.

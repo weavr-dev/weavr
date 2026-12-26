@@ -108,6 +108,7 @@ Texts of the terminal interface | w:apps/weavr/messages/en.json | key:tui.settin
 Notifications only while the window is not in front | a:locales/en.json | key:alerts.when
 WEAVR_LANG | w:apps/weavr/src/messages.rs | WEAVR_LANG
 WEAVR_HOME | w:crates/client/src/paths.rs | WEAVR_HOME
+Daily count and What is sent | w:apps/weavr/src/tui/count.rs | pub(super) fn count_rows
 WEAVR_NO_COUNT | w:apps/core/src/count.rs | WEAVR_NO_COUNT
 NO_COLOR | w:apps/weavr/src/tui/theme.rs | var("NO_COLOR")
 
@@ -274,6 +275,7 @@ No connection without an account | w:apps/weavr/messages/en.json | key:status.lo
 What the daily count sends, and only after a yes | w:docs/specs/2026-12-26-count-1.md | ### 3.2 What is sent
 Its connection is apart from the account | w:docs/specs/2026-12-26-count-1.md | AC-15
 What is kept of it | w:docs/specs/2026-12-26-count-1.md | ### 3.5 At the other end
+The terminal interface asks once | w:apps/weavr/src/tui/count.rs | pub fn count_due
 The looks for a new version | w:README.md | once a day it asks weavr.dev
 What GitHub learns | w:docs/specs/2026-12-26-update-3.md | ## 5. What GitHub learns
 What two places do not protect | w:docs/specs/2026-12-26-update-3.md | ## 6. What this does not protect

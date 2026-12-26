@@ -537,6 +537,16 @@ impl App {
                 ..entry(Section::Open, text, Action::ShowUpdates)
             });
         }
+        if self.count.view.is_some() {
+            all.push(Entry {
+                words: self.words("count"),
+                ..entry(
+                    Section::Open,
+                    self.texts.get("count.switch"),
+                    Action::ShowCount,
+                )
+            });
+        }
         for address in self.links_in_focus(area) {
             // Not "Open …": who types that means something of Weavr's.
             let text = self
@@ -1078,6 +1088,7 @@ mod tests {
                     | Action::MouseHelp
                     | Action::FontHelp
                     | Action::ShowUpdates
+                    | Action::ShowCount
             );
             assert!(harmless, "{entry:?}");
         }

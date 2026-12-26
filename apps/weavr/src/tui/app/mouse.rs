@@ -243,7 +243,8 @@ impl App {
             }
             return;
         }
-        if (button == MouseButton::Left && self.press_on_offer(area, (col, row), effects))
+        if self.press_on_count(button, area, (col, row), effects)
+            || (button == MouseButton::Left && self.press_on_offer(area, (col, row), effects))
             || self.press_on_toast(button, area, (col, row), effects)
             || self.press_on_welcome(button, area, (col, row), effects)
         {

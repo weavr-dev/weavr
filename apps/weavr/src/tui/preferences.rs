@@ -177,6 +177,7 @@ impl App {
             opens("remote", remote, Page::Browsers),
         ];
         rows.extend(self.update_rows());
+        rows.extend(self.count_rows());
         rows.push(Row::new(
             texts.get("tui.question.close"),
             String::new(),
