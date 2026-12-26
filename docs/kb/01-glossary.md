@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-26 (v1.7) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.8) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -18,6 +18,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | Pin | `pin` | A terminal that its owner keeps at the top of the list (🟡) | `session` |
 | Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
+| Background work | `background` | A command, a monitor or a sub-agent that an agent's tool runs inside the agent's own terminal. Not a helper: that is a session of its own (🟡) | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
 | Adapter | `adapter` | The component that exchanges questions, work and answers with one provider | `adapter` |
 | Adapter feature | `adapter_feature` | Something the adapter reports it can do with that provider (find a session, run read-only, and so on) | `adapter` |
