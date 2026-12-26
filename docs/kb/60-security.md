@@ -78,7 +78,7 @@ Transport is protected with WSS. As long as the server handles plain messages it
 - **Trust in an approval given on the web (OQ-13).** When approval is given in a browser, the target device relies on the server that it really came from the owner. For high-risk capabilities, approval only at the device, or with a signature the device can check, is being considered.
 - **Tying a decision to a person (OQ-19).** ADR-0010 refuses approval and grant commands from inside a session; a malicious program under the same user account is still not covered.
 - **The source of a grant (OQ-20).** As long as the source is on the server, the target device's check is not independent of the server.
-- **Where a download comes from (ADR-0021).** The files for Windows are not signed for now. An attestation is to let anybody check which workflow built a file, and from which commit. The installers compare the SHA-256 that weavr.dev names, with the limits that ADR-0017 tells. An update needs GitHub to name the same one (ADR-0023). Neither checks an attestation (🟡).
+- **Where a download comes from (ADR-0021).** The files for Windows are not signed for now. An attestation lets anybody check which workflow built a file, and from which commit. The installers compare the SHA-256 that weavr.dev names, with the limits that ADR-0017 tells. An update needs GitHub to name the same one (ADR-0023). Neither checks an attestation (🟡).
 - **Retention (OQ-09).** How long decision records and de-duplication records are kept is chosen before the pilot.
 
 [Documentation index](../README.md) · [Open decisions](90-open-decisions.md)

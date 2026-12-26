@@ -30,6 +30,8 @@ Option 3.
 | That a file with exactly this content was built by a named workflow, in a named repository, from a named commit | That the source or the program is harmless. It says where a file comes from, not what it does |
 | The same for a copy from anywhere, since it depends on the content of the file and not on where it was downloaded | Anything to Windows, or to anybody who does not check it |
 
+Note of 2026-12-26: the commit it names is the one on which the run began. For the build for Apple silicon, which comes later than the others, that can be a later commit of `main` than the source of the build. `manifest.json` in the release names the right one.
+
 ## Consequences
 
 - **The warning stays.** Windows goes on asking about an unknown publisher, and an antivirus program may block the installer. The way to install by hand stays, and so do the sentences that say why.
