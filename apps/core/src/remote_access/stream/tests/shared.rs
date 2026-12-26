@@ -116,7 +116,8 @@ impl Shared {
     }
 }
 
-/// What the owner sees of this computer: two terminals, in a folder with a telling name.
+/// What the owner sees of this computer: two terminals, in a folder with a telling name, and what
+/// belongs to each (`remote-3`).
 fn everything() -> StateBody {
     let path = "/projeler/gizli-magaza";
     let agent = json!({"name": "example-agent", "stage": "waiting"});
@@ -128,7 +129,12 @@ fn everything() -> StateBody {
             {"id": OTHER, "name": "gizli-api", "workspace": path,
                 "started_at": "2027-01-01T09:00:00Z", "agent": agent},
             {"id": SESSION, "name": "frontend", "workspace": path,
-                "started_at": "2027-01-01T09:30:00Z", "agent": agent},
+                "started_at": "2027-01-01T09:30:00Z", "agent": agent,
+                "started_by": OTHER, "home": "/projeler/gizli-ev", "background_more": 4,
+                "background": [
+                    {"kind": "shell", "name": "gizli-derleme", "waits_for": OTHER},
+                    {"kind": "subagent", "name": "gizli-iş"},
+                ]},
         ],
         "truncated": true,
     }))
@@ -286,6 +292,7 @@ async fn ac_1_each_row_of_what_the_computer_accepts() {
             json!({"type": "terminate", "id": 9, "session_id": SESSION}),
             never,
         ),
+        (json!({"type": "look", "id": 9, "work_id": "task/1"}), never),
     ];
     for (choice, capabilities) in [VIEW, BOTH].into_iter().enumerate() {
         let shared = shared(capabilities);
@@ -339,6 +346,10 @@ async fn ac_7_no_folder_leaves_the_computer() {
         assert!(page.heard.contains(said), "{said}");
     }
     assert!(!page.heard.contains("gizli"), "{}", page.heard);
+    // `remote-3` AC-6: nor that there is something it does not get.
+    for field in ["started_by", "home", "background", "waits_for"] {
+        assert!(!page.heard.contains(field), "{field}: {}", page.heard);
+    }
 }
 
 /// AC-7: nor by a program that tells the terminal what it does not draw, as shells with their

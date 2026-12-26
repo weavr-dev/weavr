@@ -35,3 +35,4 @@ pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, Work, claude_dir,
 };
+pub use work::plain_text;

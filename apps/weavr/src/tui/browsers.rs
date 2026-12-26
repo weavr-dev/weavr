@@ -759,7 +759,8 @@ mod tests {
         // What the browser may do comes before the code.
         assert!(click(&mut app, "Tarayıcı eşleştir").is_empty());
         for part in [
-            "onlara yazar",
+            "ajanlarının arka planda çalıştırdıklarını görür",
+            "terminallere yazar",
             "90 gün",
             "senin yapabildiğin her şeyi yapabilir",
             "kendi tarayıcına",

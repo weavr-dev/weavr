@@ -1,0 +1,22 @@
+{
+ "from_browser": [
+  {"type": "look", "id": 7, "work_id": "conv-1/task_2"}
+ ],
+ "to_browser": [
+  {"type": "state", "workspaces": [{"path": "C:\\projects\\shop", "name": "shop", "active_tab": 0, "tabs": [{"name": "1", "title": null, "root": {"pane": 1, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"}}]}, {"path": "C:\\projects\\docs", "name": "docs", "active_tab": 0, "tabs": []}], "sessions": [
+   {"id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "frontend", "workspace": "C:\\projects\\shop", "started_at": "2027-01-01T09:30:00Z", "agent": {"name": "example-agent", "stage": "idle"}, "background": [
+    {"kind": "subagent", "name": "Check the cart", "id": "conv-1/task_2"},
+    {"kind": "shell", "name": "npm run build", "id": "b1"},
+    {"kind": "monitor", "name": "Errors in the log"},
+    {"kind": "shell", "name": "Wait for review-1", "id": "b2", "waits_for": "ses_4e5f60714e5f60714e5f60714e5f6071"},
+    {"kind": "task", "name": null}
+   ], "background_more": 2},
+   {"id": "ses_4e5f60714e5f60714e5f60714e5f6071", "name": "review-1", "workspace": "C:\\projects\\docs", "started_at": "2027-01-01T09:31:00Z", "agent": {"name": "example-agent", "stage": "working"}, "started_by": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "home": "C:\\projects\\shop", "background": []},
+   {"id": "ses_5e6f70815e6f70815e6f70815e6f7081", "name": "shell", "workspace": null, "started_at": "2027-01-01T09:32:00Z", "agent": null}
+  ], "truncated": false},
+  {"type": "work", "id": 7, "kind": "subagent", "name": "Check the cart", "about": "Read cart.rs and say\nwhat is missing.", "rows": ["▸ Read: cart.rs", "  8 rows", "", "One total is wrong."], "running": true, "cut": false},
+  {"type": "work", "id": 8, "kind": "shell", "name": null, "about": null, "rows": [], "running": false, "cut": true},
+  {"type": "error", "code": "not_found", "id": 9}
+ ],
+ "envelope_bodies": []
+}

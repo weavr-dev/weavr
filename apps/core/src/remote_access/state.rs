@@ -1,24 +1,35 @@
-//! What a browser lists (`remote-1` §3.8, `state`), made from what the service knows. Only the
-//! fields of the contract: nothing else about a session or an agent goes out.
+//! What a browser lists (`remote-1` §3.8 and `remote-3`, `state`), made from what the service
+//! knows. Only the fields of the contract: nothing else about a session or an agent goes out.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use weavr_adapter::{Child, Kind, plain_text};
 use weavr_protocol::remote::{
-    AgentState, MAX_CONTROL_DOWN, PaneState, SessionState, SplitWay, StateBody, TabState,
-    WorkspaceState,
+    AgentState, MAX_CONTROL_DOWN, MAX_WORK, MAX_WORK_NAME, PaneState, SessionState, SplitWay,
+    StateBody, TabState, WorkKind, WorkState, WorkspaceState,
 };
 use weavr_session::{Layout, PaneNode, SessionInfo, SplitDir, workspace_key};
+
+use super::work;
 
 const MAX_WORKSPACES: usize = 200;
 const MAX_SESSIONS: usize = 500;
 
+/// What runs in a session.
+#[derive(Debug, Clone, Default)]
+pub struct Inside {
+    pub agent: Option<AgentState>,
+    /// What the agent runs in the background; `None` where that cannot be told.
+    pub background: Option<Vec<Child>>,
+}
+
 /// `workspaces` last used first, with the place its owner gave it; `sessions` the running ones,
-/// each with its agent.
+/// each with what is in it.
 pub fn body(
     workspaces: Vec<(PathBuf, Layout, Option<u32>)>,
-    sessions: Vec<(SessionInfo, Option<AgentState>)>,
+    sessions: Vec<(SessionInfo, Inside)>,
 ) -> StateBody {
     let truncated = workspaces.len() > MAX_WORKSPACES || sessions.len() > MAX_SESSIONS;
     let running: HashSet<&str> = sessions.iter().map(|(s, _)| s.id.as_str()).collect();
@@ -47,15 +58,30 @@ pub fn body(
             }
         })
         .collect();
+    let path_of = |folder: &Path| keys.get(&workspace_key(folder)).cloned();
+    let sessions = &sessions[..sessions.len().min(MAX_SESSIONS)];
+    let listed: HashSet<&str> = sessions.iter().map(|(s, _)| s.id.as_str()).collect();
     let sessions = sessions
         .iter()
-        .take(MAX_SESSIONS)
-        .map(|(info, agent)| SessionState {
-            id: info.id.to_string(),
-            name: info.alias.to_string(),
-            workspace: keys.get(&workspace_key(&info.workspace)).cloned(),
-            started_at: weavr_types::iso8601_utc(info.started_at_ms),
-            agent: agent.clone(),
+        .map(|(info, inside)| {
+            let workspace = path_of(&info.workspace);
+            let home = info.home.as_deref().and_then(path_of);
+            let starter = info.started_by.as_ref().map(ToString::to_string);
+            let work = inside.background.as_deref();
+            SessionState {
+                id: info.id.to_string(),
+                name: info.alias.to_string(),
+                home: home.filter(|home| workspace.as_ref() != Some(home)),
+                workspace,
+                started_at: weavr_types::iso8601_utc(info.started_at_ms),
+                agent: inside.agent.clone(),
+                started_by: starter.filter(|id| listed.contains(id.as_str())),
+                background: work.map(|work| {
+                    let first = work.iter().take(MAX_WORK);
+                    first.map(|child| piece(child, &listed)).collect()
+                }),
+                background_more: work.and_then(|work| number(work.len().checked_sub(MAX_WORK)?)),
+            }
         })
         .collect();
     let body = StateBody {
@@ -64,6 +90,40 @@ pub fn body(
         truncated,
     };
     fit(body, MAX_CONTROL_DOWN)
+}
+
+/// So many, if there are any.
+fn number(many: usize) -> Option<u32> {
+    u32::try_from(many).ok().filter(|many| *many > 0)
+}
+
+/// Field by field: what a subagent does now changes all the time and stays here (`remote-3` C-4).
+fn piece(child: &Child, listed: &HashSet<&str>) -> WorkState {
+    let waits_for = child.waits_for.clone();
+    WorkState {
+        kind: kind(child.kind),
+        name: child.name.as_deref().and_then(title),
+        id: child.id.clone().filter(|id| work::is_id(id)),
+        waits_for: waits_for.filter(|id| listed.contains(id.as_str())),
+    }
+}
+
+pub(super) fn kind(kind: Kind) -> WorkKind {
+    match kind {
+        Kind::Subagent => WorkKind::Subagent,
+        Kind::Shell => WorkKind::Shell,
+        Kind::Monitor => WorkKind::Monitor,
+        Kind::Task => WorkKind::Task,
+    }
+}
+
+/// A title on one row, without what cannot be seen (`remote-3` P-3). Programs write titles, and
+/// here they leave the computer.
+pub(super) fn title(text: &str) -> Option<String> {
+    let text = plain_text(text).replace('\t', " ");
+    let row = text.trim().lines().next()?.trim_end();
+    let row: String = row.chars().take(MAX_WORK_NAME).collect();
+    (!row.is_empty()).then_some(row)
 }
 
 /// What a teammate gets of it (`remote-2` R-5): the terminal that is shared, and not the folder
@@ -78,6 +138,11 @@ pub fn alone(all: StateBody, session_id: &str) -> StateBody {
             workspace: _,
             started_at,
             agent,
+            // `remote-3` P-1: only for the owner's own browser.
+            started_by: _,
+            home: _,
+            background: _,
+            background_more: _,
         } = session;
         SessionState {
             id,
@@ -85,6 +150,10 @@ pub fn alone(all: StateBody, session_id: &str) -> StateBody {
             workspace: None,
             started_at,
             agent,
+            started_by: None,
+            home: None,
+            background: None,
+            background_more: None,
         }
     });
     StateBody {
@@ -120,9 +189,22 @@ fn pane(node: &PaneNode, running: &HashSet<&str>) -> PaneState {
     }
 }
 
-/// Leaves out what does not fit in one message: the workspaces used longest ago, and if that
-/// is not enough the sessions started last.
+/// Leaves out what does not fit in one message: background work first (`remote-3` C-3), then the
+/// workspaces used longest ago, and if that is not enough the sessions started last.
 fn fit(mut body: StateBody, most: usize) -> StateBody {
+    lighten(&mut body, most, |session| {
+        // Its owner still learns how much runs.
+        let left_out = session.background.as_mut().map_or(0, |work| {
+            let left_out = work.len();
+            work.clear();
+            left_out
+        });
+        let before = session.background_more.unwrap_or(0) as usize;
+        session.background_more = number(before + left_out);
+    });
+    lighten(&mut body, most, |session| {
+        (session.background, session.background_more) = (None, None);
+    });
     loop {
         let over = length(&body).saturating_add(TYPE).saturating_sub(most);
         if over == 0 {
@@ -133,23 +215,44 @@ fn fit(mut body: StateBody, most: usize) -> StateBody {
         while freed < over {
             freed += match (body.workspaces.pop(), body.sessions.is_empty()) {
                 (Some(left_out), _) => {
-                    let at = |s: &&mut SessionState| s.workspace.as_ref() == Some(&left_out.path);
-                    for session in body.sessions.iter_mut().filter(at) {
-                        session.workspace = None;
+                    for session in &mut body.sessions {
+                        let not_there = |path: &mut String| *path == left_out.path;
+                        session.workspace.take_if(not_there);
+                        session.home.take_if(not_there);
                     }
                     length(&left_out)
                 }
-                (None, false) => body.sessions.pop().map_or(0, |s| length(&s)),
+                (None, false) => body.sessions.pop().map_or(0, |left_out| {
+                    for session in &mut body.sessions {
+                        session.started_by.take_if(|id| *id == left_out.id);
+                    }
+                    length(&left_out)
+                }),
                 (None, true) => return body,
             };
         }
     }
 }
 
+/// Takes from the sessions with `less`, from the last one on, until the message fits.
+fn lighten(body: &mut StateBody, most: usize, less: impl Fn(&mut SessionState)) {
+    let mut over = length(body).saturating_add(TYPE).saturating_sub(most);
+    for session in body.sessions.iter_mut().rev() {
+        if over == 0 {
+            return;
+        }
+        let before = length(session);
+        less(session);
+        let freed = before.saturating_sub(length(session));
+        over = over.saturating_sub(freed);
+        body.truncated |= freed > 0;
+    }
+}
+
 /// What the message's `type` adds to its body.
 const TYPE: usize = r#""type":"state","#.len();
 
-fn length(part: &impl Serialize) -> usize {
+pub(super) fn length(part: &impl Serialize) -> usize {
     serde_json::to_vec(part).map_or(usize::MAX, |json| json.len())
 }
 
@@ -168,8 +271,36 @@ mod tests {
         workspaces: Vec<(PathBuf, Layout)>,
         sessions: Vec<(SessionInfo, Option<AgentState>)>,
     ) -> StateBody {
+        let inside = |agent| Inside {
+            agent,
+            ..Inside::default()
+        };
+        let sessions = sessions.into_iter().map(|(s, agent)| (s, inside(agent)));
+        with_work(workspaces, sessions.collect())
+    }
+
+    fn with_work(
+        workspaces: Vec<(PathBuf, Layout)>,
+        sessions: Vec<(SessionInfo, Inside)>,
+    ) -> StateBody {
         let workspaces = workspaces.into_iter().map(|(p, l)| (p, l, None));
         super::body(workspaces.collect(), sessions)
+    }
+
+    /// An idle agent that left this running.
+    fn leaves(work: Vec<Child>) -> Inside {
+        let agent = AgentState {
+            name: "example-agent".into(),
+            stage: Some(AgentStage::Idle),
+        };
+        Inside {
+            agent: Some(agent),
+            background: Some(work),
+        }
+    }
+
+    fn shell(name: &str) -> Child {
+        Child::new(Kind::Shell, Some(name.into()))
     }
 
     fn session(digit: char, name: &str, workspace: &Path) -> SessionInfo {
@@ -354,6 +485,193 @@ mod tests {
         assert!(none.sessions.is_empty() && none.workspaces.is_empty());
         for most in [1_000, 10_000, 100_000] {
             assert!(length(&fit(state.clone(), most)) <= most, "{most}");
+        }
+    }
+
+    /// `remote-3` AC-12: from what the service knows to the example both sides read.
+    #[test]
+    fn ac_12_helpers_and_background_work_are_told_as_in_the_example() {
+        let [shop, docs] = ["C:\\projects\\shop", "C:\\projects\\docs"].map(PathBuf::from);
+        let example: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../crates/protocol/contract/remote-3/messages.json"
+        ))
+        .unwrap();
+        let example = &example["to_browser"][0];
+        let id = |n: usize| {
+            let id = example["sessions"][n]["id"].as_str().unwrap();
+            SessionId::parse(id).unwrap()
+        };
+        let mut starter = session('a', "frontend", &shop);
+        let mut helper = session('b', "review-1", &docs);
+        (starter.id, helper.id) = (id(0), id(1));
+        helper.started_at_ms += 60_000;
+        (helper.started_by, helper.home) = (Some(id(0)), Some(shop.clone()));
+        let mut asks = Child::new(Kind::Subagent, Some("Check the cart".into()));
+        asks.id = Some("conv-1/task_2".into());
+        // It changes every few seconds, and the state is always sent whole (C-4).
+        asks.doing = Some("Read: cart.rs".into());
+        let mut build = shell("npm run build");
+        build.id = Some("b1".into());
+        let mut watches = Child::new(Kind::Monitor, Some("Errors in the log".into()));
+        // The page could not ask for it.
+        watches.id = Some("not an id".into());
+        let mut waits = shell("Wait for review-1");
+        waits.id = Some("b2".into());
+        waits.waits_for = Some(id(1).to_string());
+        let work = vec![asks, build, watches, waits, Child::new(Kind::Task, None)];
+        let mut works = leaves(vec![]);
+        works.agent.as_mut().unwrap().stage = Some(AgentStage::Working);
+        let layout = Layout::new(Some(id(0)));
+        let sessions = vec![(starter, leaves(work)), (helper, works)];
+        let said = sent(with_work(vec![(shop, layout.clone())], sessions.clone()));
+        for (n, session) in example["sessions"].as_array().unwrap()[..2]
+            .iter()
+            .enumerate()
+        {
+            let mut told = session.clone();
+            told.as_object_mut().unwrap().remove("background_more");
+            if n == 1 {
+                // The workspace of its own folder is not in this list.
+                told["workspace"] = json!(null);
+            }
+            assert_eq!(said["sessions"][n], told);
+        }
+
+        // The home is told only where it is another one that is listed.
+        let homes = |listed: &[&Path]| {
+            let listed = listed.iter().map(|p| (p.to_path_buf(), layout.clone()));
+            let mut sessions = sessions.clone();
+            sessions[0].0.home = Some(sessions[0].0.workspace.clone());
+            let said = with_work(listed.collect(), sessions);
+            said.sessions
+                .into_iter()
+                .map(|s| s.home)
+                .collect::<Vec<_>>()
+        };
+        let [shop, docs] = [&sessions[0].0.workspace, &sessions[1].0.workspace];
+        let there = Some(shop.to_string_lossy().into_owned());
+        assert_eq!(homes(&[shop, docs]), [None, there]);
+        assert_eq!(homes(&[docs]), [None, None]);
+    }
+
+    /// `remote-3` AC-1: the page may rely on it that whoever is named is in the list.
+    #[test]
+    fn a_session_that_is_not_listed_is_not_named() {
+        let work = PathBuf::from("/is/shop");
+        let gone = session('9', "gone", &work).id;
+        let mut helper = session('b', "review-1", &work);
+        helper.started_by = Some(gone.clone());
+        let mut waits = shell("Wait for gone");
+        waits.waits_for = Some(gone.to_string());
+        let state = with_work(vec![], vec![(helper, leaves(vec![waits]))]);
+        let told = &state.sessions[0];
+        assert_eq!(told.started_by, None);
+        assert_eq!(told.background.as_ref().unwrap()[0].waits_for, None);
+    }
+
+    /// `remote-3` AC-8: at the limit and one above.
+    #[test]
+    fn twenty_pieces_are_told_and_the_others_counted() {
+        for (runs, told, more) in [(0, 0, None), (20, 20, None), (21, 20, Some(1))] {
+            let work = (0..runs).map(|n| shell(&format!("job {n}"))).collect();
+            let state = with_work(
+                vec![],
+                vec![(session('a', "x", Path::new("/is")), leaves(work))],
+            );
+            let said = &state.sessions[0];
+            assert_eq!(said.background.as_ref().unwrap().len(), told);
+            assert_eq!(said.background_more, more);
+            assert!(!state.truncated);
+        }
+        let agent = session('a', "x", Path::new("/is"));
+        let state = with_work(vec![], vec![(agent, Inside::default())]);
+        assert_eq!(state.sessions[0].background, None, "it cannot be told");
+    }
+
+    /// `remote-3` AC-7, AC-8: whatever a program calls its work.
+    #[test]
+    fn a_title_is_one_plain_row_of_80_characters() {
+        let colours = "\u{1b}[31mBuild\u{1b}[0m\t\u{202e}the\u{200b} shop\u{7}\r\nand more";
+        assert_eq!(title(colours).as_deref(), Some("Build the shop"));
+        let link = "\u{1b}]8;;https://shop.example\u{7}Deploy\u{1b}]8;;\u{7}";
+        assert_eq!(title(link).as_deref(), Some("Deploy"));
+        let markup = "<img src=x onerror=alert(1)>";
+        assert_eq!(title(markup).as_deref(), Some(markup), "it is text");
+        assert_eq!(title(" \u{1b}[0m\u{200b} "), None);
+        for (long, kept) in [(80, 80), (81, 80)] {
+            assert_eq!(title(&"ş".repeat(long)).unwrap().chars().count(), kept);
+        }
+    }
+
+    /// `remote-3` C-3, AC-8.
+    #[test]
+    fn background_work_goes_before_any_workspace_or_terminal() {
+        let work = PathBuf::from("/is/shop");
+        let many = || {
+            (0..20)
+                .map(|n| shell(&format!("{n} {}", "ş".repeat(70))))
+                .collect()
+        };
+        let sessions: Vec<_> = (0..MAX_SESSIONS)
+            .map(|_| (session('a', "x", &work), leaves(many())))
+            .collect();
+        let state = with_work(vec![(work.clone(), Layout::new(None))], sessions);
+        let length = |s: &StateBody| {
+            let message = ToBrowser::State(s.clone());
+            serde_json::to_vec(&message).unwrap().len()
+        };
+        assert!(length(&state) <= MAX_CONTROL_DOWN);
+        assert!(state.truncated);
+        let there = (state.workspaces.len(), state.sessions.len());
+        assert_eq!(there, (1, MAX_SESSIONS));
+        // Those further up keep theirs, and of the others is said how many there are.
+        let first = &state.sessions[0];
+        assert_eq!(first.background.as_ref().unwrap().len(), 20);
+        let last = &state.sessions[MAX_SESSIONS - 1];
+        assert_eq!(last.background.as_deref(), Some(&[][..]));
+        assert_eq!(last.background_more, Some(20));
+
+        // The numbers go too before anything else does, and nothing more than has to.
+        let bare = |s: &StateBody| {
+            let mut bare = s.clone();
+            for session in &mut bare.sessions {
+                (session.background, session.background_more) = (None, None);
+            }
+            bare
+        };
+        let least = length(&bare(&state));
+        for (most, whole) in [(least, true), (least - 1, false)] {
+            let state = fit(state.clone(), most);
+            assert!(length(&state) <= most);
+            assert_eq!(state.sessions.len(), MAX_SESSIONS);
+            assert_eq!(state.workspaces.len(), usize::from(whole), "{most}");
+        }
+    }
+
+    /// What is left out is not named by what stays.
+    #[test]
+    fn a_state_that_is_cut_names_nothing_that_is_not_in_it() {
+        let [shop, docs] = ["/is/shop", "/is/docs"].map(PathBuf::from);
+        let starter = session('a', "x", &docs);
+        let mut helper = session('b', "y", &docs);
+        (helper.started_by, helper.home) = (Some(starter.id.clone()), Some(shop.clone()));
+        let sessions = vec![(helper, Inside::default()), (starter, Inside::default())];
+        let state = with_work(vec![(shop, Layout::new(None))], sessions);
+        assert!(state.sessions[0].home.is_some() && state.sessions[0].started_by.is_some());
+        let whole = |s: &StateBody| s.sessions.len();
+        let mut most = 1_000;
+        let mut seen = HashSet::new();
+        while most > 100 {
+            let state = fit(state.clone(), most);
+            seen.insert((state.workspaces.len(), whole(&state)));
+            for session in &state.sessions {
+                assert!(session.home.is_none() || !state.workspaces.is_empty());
+                assert!(session.started_by.is_none() || whole(&state) == 2);
+            }
+            most -= 10;
+        }
+        for cut in [(1, 2), (0, 2), (0, 1), (0, 0)] {
+            assert!(seen.contains(&cut), "{cut:?}");
         }
     }
 }

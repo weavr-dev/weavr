@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-25 (v1.4) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03 and what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2026-12-26 (v1.5) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -20,9 +20,18 @@ This file holds the security and authorization principles, the data classes and 
 | WR-SEC-10 | **Execution stays inside the owner's limits.** The target agent runs on the owner's device with the owner's agent permissions. The requester cannot approve the use of a tool on the target device | 🟡 |
 | WR-SEC-11 | **Provider keys are not collected.** The Weavr server does not ask for, store or carry users' keys for the agent provider | 🟡 |
 | WR-SEC-12 | **The local channel is private to the user.** The local service accepts connections only from processes of the same user and does not listen on an outside network | 🟡 |
-| WR-SEC-13 | **A live terminal does not pass the server in the clear.** View, control and remote access to your own device do not open before a protection that keeps terminal content unreadable to the server is designed and reviewed. For sharing with a teammate, somebody independent reviews the design and the code before it opens to everyone, and the computer recognises a teammate's browser by a code that works once and that the owner passes on themselves, for watching and typing alike | 🟡 (OQ-07) · ✅ the independent review and the code, for sharing with a teammate (2026-12-25, decided by: founder) |
+| WR-SEC-13 | **A live terminal does not pass the server in the clear.** View, control and remote access to your own device do not open before a protection that keeps terminal content unreadable to the server is designed and reviewed. For sharing with a teammate, somebody independent reviews the design and the code before it opens to everyone, and the computer recognises a teammate's browser by a code that works once and that the owner passes on themselves, for watching and typing alike. Watching opens first; typing stays closed until it is decided on its own | 🟡 (OQ-07) · ✅ the independent review and the code, for sharing with a teammate (2026-12-25, decided by: founder) · ✅ only watching opens, with the risk below (2026-12-26, decided by: founder) |
 | WR-SEC-14 | **One request, one answer.** Automatic chains between agents are off. Limits on concurrent requests and on frequency, per user and per session, are configurable | 🟡 |
 | WR-SEC-15 | **It is clear who pays.** If an answer needs a model call, the approval screen shows the provider and who bears the cost. No second model call starts without the user's decision | 🟡 |
+
+### A risk that is accepted for watching
+
+✅ 2026-12-26, decided by: founder. The page in which a teammate watches a terminal comes from the server. The server that only carries the stream cannot read it, but one that was taken over could send the teammate a changed page, and see through it what that page shows: the terminal, for as long as it is shared. The code does not protect against this.
+
+- **It is accepted for watching only.** Such a page cannot type, because the owner's computer refuses input for a terminal that is shared to watch, whatever the page sends.
+- **What limits it:** one terminal, for one person, for an hour at most, begun by its owner at their own computer, with the sign on their screen while somebody is connected.
+- **It is not accepted for typing,** which stays closed. Opening that is a decision of its own.
+- **The lasting way out** is a client that does not come from the server.
 
 ## Data classes
 
@@ -31,7 +40,7 @@ This file holds the security and authorization principles, the data classes and 
 | Local private | Terminal output, project path, environment variables, files; drafts while remote approval is off | Only the device | No |
 | The owner's own preview | The question and the unapproved draft shown on the owner's own client while remote approval is on | Target device and the owner's client; temporary in transit | In transit yes (until there is end-to-end encryption); not stored. That is why the setting is off by default (OQ-13) |
 | Shared content | Question text, approved answer, job description and result summary | Sender and target device; temporary in transit | In transit yes (until there is end-to-end encryption); not stored |
-| Live stream | The terminal picture being viewed, control input | Only the two ends | No (WR-SEC-13) |
+| Live stream | The terminal picture being viewed, control input | Only the two ends | No (WR-SEC-13); for a server that was taken over, see threat 17 |
 | Account data | Account, device, team membership, grant records | Server | Yes |
 | Operating data | Message id, times, delivery state, decision records | Server and device | Yes; no content |
 | Confidential values | Device credential, login sessions | The operating system's secure store | Only validates what it issued itself |
@@ -60,6 +69,7 @@ Transport is protected with WSS. As long as the server handles plain messages it
 | 14 | **A hidden session's existence leaks.** An error message reveals that the session exists | "Not permitted" and "does not exist" give the same answer (WR-CODE-17, WR-UI-05) | T03 |
 | 15 | **An agent in a session approves for itself.** The local service accepts commands from every process of the same user; an agent in a session can run approval, grant or settings commands | The local service refuses these commands from processes that descend from its own sessions (ADR-0010). This is a gate, not a hard boundary; it is reviewed again before the task capability opens | OQ-19 |
 | 16 | **The owner's own account is taken over.** The attacker gives grants from a browser in the owner's name, removes devices or, if remote approval is on, approves | Remote approval is off by default; reaching your own device needs a browser paired at that device (`remote-1`). Since ADR-0016 a connected browser is visible only in an open Weavr interface and in the remote status. Whether a grant given on the web needs approval on the device is an open decision | OQ-13, OQ-20 |
+| 17 | **A server that was taken over changes the page.** The teammate gets a page that passes on what it shows, so the attacker sees a terminal while it is shared | Accepted for watching (✅ 2026-12-26, decided by: founder); see "A risk that is accepted for watching". The owner's computer refuses input for a terminal that is shared to watch, so nobody types through such a page. Typing stays closed | Permission matrix (WR-TEST-07) for the refusal of input. Nothing confirms the page itself |
 
 ## Open security topics
 

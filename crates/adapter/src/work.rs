@@ -19,16 +19,24 @@ const STEPS: u64 = 4 * 1024 * 1024;
 const RESULT_ROWS: usize = 8;
 const ABOUT: usize = 4000;
 
-/// The whole command or task, without what cannot be seen.
+/// The whole command or task, without what cannot be seen. One character more than is shown says
+/// that it went on.
 pub(crate) fn about(text: &str) -> Option<String> {
-    let text: String = shown_text(text).chars().take(ABOUT).collect();
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    let text = shown_text(text);
+    let text: String = text.trim().chars().take(ABOUT + 1).collect();
+    (!text.is_empty()).then_some(text)
+}
+
+/// What is shown of what [`about`] kept, and whether something is missing.
+pub(crate) fn shown_about(about: Option<&str>) -> (Option<String>, bool) {
+    let shown: Option<String> = about.map(|text| text.chars().take(ABOUT).collect());
+    let cut = shown.as_deref() != about;
+    (shown, cut)
 }
 
 /// What [`about`] kept, without a last word that may be cut.
 pub(crate) fn whole_words(about: &str) -> &str {
-    if about.chars().count() < ABOUT {
+    if about.chars().count() <= ABOUT {
         return about;
     }
     about
@@ -36,18 +44,21 @@ pub(crate) fn whole_words(about: &str) -> &str {
         .map_or("", |(kept, _)| kept)
 }
 
+/// Rows from the end, and whether there were more before them.
+pub(crate) type End = (Vec<String>, bool);
+
 /// The end of the output in `file`; nothing while there is none.
-pub(crate) fn output(file: &Path) -> Vec<String> {
-    let bytes = end_of(file, OUTPUT).unwrap_or_default();
-    last(plain(&String::from_utf8_lossy(&bytes)))
+pub(crate) fn output(file: &Path) -> End {
+    let (bytes, cut) = end_of(file, OUTPUT).unwrap_or_default();
+    last(plain(&String::from_utf8_lossy(&bytes)), cut)
 }
 
 /// The end of the conversation in `file`, one JSON value on each line, as `step` shows it.
-pub(crate) fn steps(file: &Path, step: fn(&Value) -> Vec<String>) -> Vec<String> {
-    let bytes = end_of(file, STEPS).unwrap_or_default();
+pub(crate) fn steps(file: &Path, step: fn(&Value) -> Vec<String>) -> End {
+    let (bytes, cut) = end_of(file, STEPS).unwrap_or_default();
     let lines = bytes.split(|b| *b == b'\n');
     let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
-    last(lines.flat_map(|l| step(&l)).collect())
+    last(lines.flat_map(|l| step(&l)).collect(), cut)
 }
 
 /// What an agent wrote.
@@ -84,7 +95,7 @@ pub(crate) fn used(tool: &str, input: &Value) -> Vec<String> {
 /// the name of the file, or of the program of a command. The list is always in view, so it gets
 /// neither the path nor the command.
 pub(crate) fn doing(tool: &str, input: &Value) -> Option<String> {
-    let plain = |text: &str| plain_name(&shown_text(&without_sequences(text)));
+    let plain = |text: &str| plain_name(&plain_text(text));
     // What a tool of another server is given has a meaning of its own there.
     let other = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__"));
     if let Some((server, tool)) = other {
@@ -142,21 +153,21 @@ pub(crate) fn came_back(text: &str) -> Vec<String> {
     shown
 }
 
-/// The last `most` bytes of `file`, from the start of a line.
-fn end_of(file: &Path, most: u64) -> Option<Vec<u8>> {
+/// The last `most` bytes of `file`, from the start of a line, and whether it has more.
+fn end_of(file: &Path, most: u64) -> Option<(Vec<u8>, bool)> {
     let from = std::fs::metadata(file).ok()?.len().saturating_sub(most);
     let mut bytes = read_from(file, from)?;
     if from > 0 {
         let whole = bytes.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
         bytes.drain(..whole);
     }
-    Some(bytes)
+    Some((bytes, from > 0))
 }
 
-fn last(mut rows: Vec<String>) -> Vec<String> {
+fn last(mut rows: Vec<String>, cut: bool) -> End {
     let from = rows.len().saturating_sub(ROWS);
     rows.drain(..from);
-    rows
+    (rows, cut || from > 0)
 }
 
 /// `text` as a terminal would leave it standing, one string for each row.
@@ -169,6 +180,12 @@ fn plain(text: &str) -> Vec<String> {
         shown_text(line).replace('\t', "    ").trim_end().to_owned()
     };
     text.lines().map(row).collect()
+}
+
+/// `text` of a program as anybody may be shown it: without sequences for the terminal and without
+/// what cannot be seen.
+pub fn plain_text(text: &str) -> String {
+    shown_text(&without_sequences(text))
 }
 
 /// Without colours, titles and movements of the cursor.
@@ -219,11 +236,12 @@ mod tests {
     fn an_output_is_plain_rows_in_their_last_state() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("task.output");
-        assert_eq!(output(&file), [""; 0], "nothing was written yet");
+        assert_eq!(output(&file).0, [""; 0], "nothing was written yet");
         let text = "\u{1b}[32mok\u{1b}[0m a.rs\r\n 10%\r 50%\r100%\n\u{1b}]0;title\u{7}\tdone \
             \u{202e}x\n\u{1b}[31";
         std::fs::write(&file, text).unwrap();
-        assert_eq!(output(&file), ["ok a.rs", "100%", "    done x"]);
+        let rows = ["ok a.rs", "100%", "    done x"].map(String::from);
+        assert_eq!(output(&file), (rows.to_vec(), false));
     }
 
     #[test]
@@ -233,10 +251,48 @@ mod tests {
         let text: String = (0..60_000).map(|n| format!("row {n}\n")).collect();
         assert!(text.len() as u64 > OUTPUT);
         std::fs::write(&file, text).unwrap();
-        let rows = output(&file);
+        let (rows, cut) = output(&file);
         assert_eq!(rows.len(), ROWS);
         assert_eq!(rows.last().unwrap(), "row 59999");
         assert_eq!(rows[0], "row 59700");
+        assert!(cut);
+    }
+
+    /// `remote-3` AC-8: at each limit nothing is missing, one above it something is, and that is
+    /// said.
+    #[test]
+    fn what_was_cut_is_told() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("task.output");
+        let rows = |number: usize| "x\n".repeat(number);
+        // One row fills the file up, so that its number stays below the other limit.
+        let long = |bytes: u64| {
+            format!(
+                "first\n{}\n",
+                "x".repeat(usize::try_from(bytes).unwrap() - 7)
+            )
+        };
+        for (text, cut) in [
+            (rows(ROWS), false),
+            (rows(ROWS + 1), true),
+            (long(OUTPUT), false),
+            (long(OUTPUT + 1), true),
+        ] {
+            std::fs::write(&file, &text).unwrap();
+            assert_eq!(output(&file).1, cut, "{} bytes", text.len());
+        }
+        let line = |n: usize| json!(n).to_string() + "\n";
+        for (number, cut) in [(ROWS, false), (ROWS + 1, true)] {
+            std::fs::write(&file, (0..number).map(line).collect::<String>()).unwrap();
+            assert_eq!(steps(&file, |v| vec![v.to_string()]).1, cut);
+        }
+        for (length, cut) in [(ABOUT, false), (ABOUT + 1, true), (3 * ABOUT, true)] {
+            let kept = about(&format!(" {} ", "ş".repeat(length)));
+            let (shown, missing) = shown_about(kept.as_deref());
+            assert_eq!(shown.unwrap().chars().count(), ABOUT);
+            assert_eq!(missing, cut, "{length}");
+        }
+        assert_eq!(shown_about(None), (None, false));
     }
 
     /// AC-6: the words of a step, whatever system its paths are from.

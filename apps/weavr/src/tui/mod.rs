@@ -639,6 +639,13 @@ impl Stored {
 /// it may ask up to three times for one change.
 const RELAY_WAIT: Duration = weavr_client::RELAY_LIMIT.saturating_mul(4);
 
+/// What came of a login that was to change the user; empty after any other.
+#[derive(Default)]
+struct Changed {
+    told: Option<String>,
+    same: bool,
+}
+
 /// News from work that runs beside the interface. Nothing that waits for the network runs in
 /// the event loop, so drawing and typing go on (W-10).
 enum Report {
@@ -649,9 +656,14 @@ enum Report {
     },
     LoginEnded {
         round: u64,
-        result: Result<(), String>,
+        result: Result<Changed, String>,
     },
     Team(Result<Overview, String>),
+    /// An answer to what was asked for this account.
+    For {
+        account: Option<(String, String)>,
+        report: Box<Report>,
+    },
     Agents(Vec<Sample>),
     /// What a piece of background work did so far; `None` when the service does not know it.
     Work(String, Option<weavr_types::Work>),
@@ -722,6 +734,24 @@ enum Report {
     Changed(Result<(Option<String>, Option<String>), String>),
 }
 
+impl Report {
+    /// Unless it is the answer to an account that is no longer here.
+    fn still_meant(self, now: Option<&(String, String)>) -> Option<Report> {
+        match self {
+            Report::For { account, report } => (account.as_ref() == now).then_some(*report),
+            report => Some(report),
+        }
+    }
+
+    fn started(round: u64, pending: &login::Pending) -> Report {
+        Report::LoginStarted {
+            round,
+            url: printable(&pending.start.verification_uri),
+            code: printable(&pending.start.user_code),
+        }
+    }
+}
+
 /// What the owner is told about a question they decided. The name comes with the reply: an
 /// answer that arrived at once has already left the list of open questions.
 fn decision_said(texts: &Messages, item: &Value) -> Option<String> {
@@ -788,6 +818,7 @@ impl Service<'_> {
         work: impl Future<Output = Result<T, Failure>> + Send + 'static,
         report: fn(Result<T, String>) -> Report,
     ) {
+        let account = app.team.account.clone();
         let reports = self.reports.clone();
         let texts = app.texts.clone();
         let server = app.team.account.clone().map(|(_, s)| s).unwrap_or_default();
@@ -797,7 +828,8 @@ impl Service<'_> {
                 let late = RemoteError::Unreachable("timeout".to_owned());
                 Err(remote_failure(&texts, &server, late))
             });
-            let _ = reports.send(report(result.map_err(|f| f.message)));
+            let report = Box::new(report(result.map_err(|f| f.message)));
+            let _ = reports.send(Report::For { account, report });
         });
     }
 
@@ -1005,14 +1037,35 @@ impl Service<'_> {
                 let Some(pending) = login::begin_again(&paths, &texts, server).await? else {
                     return Ok(());
                 };
-                let _ = reports.send(Report::LoginStarted {
-                    round,
-                    url: printable(&pending.start.verification_uri),
-                    code: printable(&pending.start.user_code),
-                });
-                pending.finish(&texts, &paths).await.map(|_| ())
+                let _ = reports.send(Report::started(round, &pending));
+                pending.finish(&texts, &paths).await.map(drop)
             };
             let result = work.await.map_err(|f: Failure| f.message);
+            let result = result.map(|()| Changed::default());
+            let _ = reports.send(Report::LoginEnded { round, result });
+        }));
+    }
+
+    /// The account that is here stays, and so does what is known of its team, until the other one
+    /// is confirmed (`identity-2` U-1).
+    async fn change_user(&mut self, app: &mut App, server: String) {
+        self.cancel_login(app).await;
+        app.team.login = Some(Login::Starting);
+        app.team.server.clone_from(&server);
+        (app.team.note, app.team.error, app.team.same) = (None, None, false);
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        let round = self.round;
+        self.login = Some(tokio::spawn(async move {
+            let work = async {
+                let pending = login::begin_change(&paths, &texts, server).await?;
+                let _ = reports.send(Report::started(round, &pending));
+                pending.finish(&texts, &paths).await
+            };
+            let result = work.await.map_err(|f: Failure| f.message);
+            let result = result.map(|done| Changed {
+                told: Some(printable(&done.told(&texts))),
+                same: done.same,
+            });
             let _ = reports.send(Report::LoginEnded { round, result });
         }));
     }
@@ -1024,6 +1077,9 @@ impl Service<'_> {
     }
 
     async fn on_report(&mut self, app: &mut App, report: Report) {
+        let Some(report) = report.still_meant(app.team.account.as_ref()) else {
+            return;
+        };
         match report {
             Report::LoginStarted { round, url, code } if round == self.round => {
                 if let Some(safe) = browser_url(&url) {
@@ -1032,10 +1088,17 @@ impl Service<'_> {
                 app.team.login = Some(Login::Waiting { url, code });
             }
             // Confirmed and stored, even if it was cancelled in the same moment.
-            Report::LoginEnded { result: Ok(()), .. } => {
+            Report::LoginEnded {
+                result: Ok(changed),
+                ..
+            } => {
                 app.team.login = None;
-                let _ = self.conn.call(Request::ReloadAccount).await;
+                // Nothing changed otherwise, and the link stands.
+                if !changed.same {
+                    let _ = self.conn.call(Request::ReloadAccount).await;
+                }
                 self.refresh(app).await;
+                (app.team.note, app.team.same) = (changed.told, changed.same);
             }
             Report::LoginEnded {
                 round,
@@ -1044,7 +1107,7 @@ impl Service<'_> {
                 app.team.login = None;
                 app.team.error = Some(reason);
             }
-            Report::LoginStarted { .. } | Report::LoginEnded { .. } => {}
+            Report::LoginStarted { .. } | Report::LoginEnded { .. } | Report::For { .. } => {}
             Report::Agents(samples) => {
                 let news = app.agents_seen(samples, std::time::Instant::now());
                 app.refresh_share();
@@ -1186,12 +1249,9 @@ impl Service<'_> {
     /// with `weavr login`. Without an account nothing here reaches the network (WR-PRD-01).
     async fn refresh_team(&mut self, app: &mut App) {
         let account = account::load(self.paths).map(|a| (printable(&a.login), a.server));
-        if account != app.team.account {
-            app.team.overview = None;
-            app.team.invite = None;
-            app.team.note = None;
-            app.team.error = None;
-            app.team.account = account;
+        if app.team.turn_to(account) {
+            app.team_shares.clear();
+            (self.asking_shares, self.shares_asked) = (false, None);
         }
         self.read_link(app).await;
         let team = &app.team;
@@ -1767,6 +1827,10 @@ impl Service<'_> {
                     self.connect(app, server).await;
                     app.refresh_page();
                 }
+                Effect::ChangeUser { server } => {
+                    self.change_user(app, server).await;
+                    app.refresh_page();
+                }
                 Effect::CancelLogin => {
                     self.cancel_login(app).await;
                     app.refresh_page();
@@ -1979,6 +2043,23 @@ mod tests {
         let item = serde_json::json!({"from": "elif", "status": "answered"});
         let said = super::decision_said(&texts, &item);
         assert_eq!(said.as_deref(), Some("Sent to @elif."));
+    }
+
+    /// `identity-2` AC-6: the relay may answer after the user changed.
+    #[test]
+    fn a_late_answer_to_the_account_before_is_dropped() {
+        let of = |login: &str| Some((login.to_owned(), "https://ornek.test".to_owned()));
+        let late = || Report::For {
+            account: of("elif"),
+            report: Box::new(Report::TeamShares(Ok(Vec::new()))),
+        };
+        assert!(late().still_meant(of("deniz").as_ref()).is_none());
+        let meant = late().still_meant(of("elif").as_ref());
+        assert!(matches!(meant, Some(Report::TeamShares(Ok(_)))));
+        assert!(matches!(
+            Report::NoBrowsers.still_meant(None),
+            Some(Report::NoBrowsers)
+        ));
     }
 
     #[test]

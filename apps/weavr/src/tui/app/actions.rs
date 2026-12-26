@@ -184,6 +184,12 @@ impl App {
                 server: self.team.server.clone(),
             }),
             Action::CancelLogin => effects.push(Effect::CancelLogin),
+            Action::ChangeUser => {
+                if let Some((_, server)) = self.team.account.clone() {
+                    effects.push(Effect::ChangeUser { server });
+                    self.open_page(Page::Team, effects);
+                }
+            }
             Action::AskServer => {
                 let server = self.team.server.clone();
                 self.ask_text("server", Purpose::Server, &server);

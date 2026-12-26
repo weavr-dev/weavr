@@ -15,6 +15,7 @@ pub(crate) mod testing;
 pub mod timers;
 mod typist;
 pub mod view;
+pub mod work;
 
 /// Limits that may change without changing the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

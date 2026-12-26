@@ -222,12 +222,15 @@ impl Tasks for ClaudeTasks {
             Kept::Conversation(record) => work::steps(&record.file, step),
             Kept::Output(file) => work::output(file),
         });
+        let (rows, more) = rows.unwrap_or_default();
+        let (about, long) = work::shown_about(task.about.as_deref());
         Some(Work {
             kind: task.kind,
             name: task.name.clone(),
-            about: task.about.clone(),
-            rows: rows.unwrap_or_default(),
+            about,
+            rows,
             running: running.is_some(),
+            cut: more || long,
         })
     }
 

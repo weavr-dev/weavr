@@ -29,6 +29,16 @@ pub const INPUT_CHUNK: usize = 16_384;
 pub const VIEW_WINDOW: usize = 262_144;
 pub const VIEW_RESUME: usize = 131_072;
 pub const ACK_EVERY: usize = 65_536;
+/// Pieces of background work listed for one agent, and the characters of a title (`remote-3`).
+pub const MAX_WORK: usize = 20;
+pub const MAX_WORK_NAME: usize = 80;
+/// The id of a piece that can be looked into, and what such a look gives at most: characters of
+/// the command or task, rows and their characters, and the bytes of the whole answer.
+pub const MAX_WORK_ID: usize = 128;
+pub const MAX_ABOUT: usize = 4_000;
+pub const MAX_ROWS: usize = 300;
+pub const MAX_ROW: usize = 500;
+pub const MAX_WORK_ANSWER: usize = 32_768;
 /// Terminals one stream may show, and streams one device accepts.
 pub const MAX_VIEWS: usize = 8;
 pub const MAX_STREAMS: usize = 4;
@@ -200,6 +210,11 @@ pub enum FromBrowser {
         id: u32,
         session_id: String,
     },
+    /// Into a piece of background work (`remote-3`).
+    Look {
+        id: u32,
+        work_id: String,
+    },
     Pong,
     Bye,
 }
@@ -245,6 +260,11 @@ pub enum ToBrowser {
     Ended {
         view: u16,
         exit_code: Option<i64>,
+    },
+    Work {
+        id: u32,
+        #[serde(flatten)]
+        work: WorkBody,
     },
     Ping,
     Bye {
@@ -315,6 +335,61 @@ pub struct SessionState {
     /// UTC, ISO 8601 (WR-CODE-16).
     pub started_at: String,
     pub agent: Option<AgentState>,
+    /// The session of the list from inside which it was started (`remote-3`). This and what
+    /// follows is for the owner's own browser. It stands beside `agent`, not in it: a teammate
+    /// gets `agent` as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
+    /// The `path` of the workspace that lists it, if that is not `workspace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    /// What its agent runs in the background, at most [`MAX_WORK`] pieces. Empty: nothing.
+    /// `None`: it cannot be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Vec<WorkState>>,
+    /// How many pieces were left out of `background`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_more: Option<u32>,
+}
+
+/// A piece of background work in the list (`remote-3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkState {
+    pub kind: WorkKind,
+    /// One row of at most [`MAX_WORK_NAME`] characters.
+    pub name: Option<String>,
+    /// Names it for a `look`, if it can be looked into: at most [`MAX_WORK_ID`] letters, digits
+    /// and the signs `-`, `_` and `/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The session of the list that this command only waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
+}
+
+/// What a piece of background work was started for and what it did so far.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkBody {
+    pub kind: WorkKind,
+    pub name: Option<String>,
+    /// The whole command, or the task of a subagent.
+    pub about: Option<String>,
+    /// The end of its output, or its last steps.
+    pub rows: Vec<String>,
+    pub running: bool,
+    /// Something was left out of `about` or `rows`.
+    pub cut: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkKind {
+    Subagent,
+    Shell,
+    Monitor,
+    /// Not known, or a later computer's word.
+    #[serde(other)]
+    Task,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,7 +569,7 @@ pub fn control_records(json: &[u8]) -> Vec<Record> {
 }
 
 /// Every `type` [`FromBrowser`] knows.
-const FROM_BROWSER: [&str; 11] = [
+const FROM_BROWSER: [&str; 12] = [
     "hello",
     "attach",
     "detach",
@@ -504,6 +579,7 @@ const FROM_BROWSER: [&str; 11] = [
     "start",
     "rename",
     "terminate",
+    "look",
     "pong",
     "bye",
 ];
