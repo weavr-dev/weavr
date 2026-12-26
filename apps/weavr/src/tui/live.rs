@@ -331,7 +331,7 @@ mod tests {
 
     /// What this build opens of the two choices.
     const OFFERED: [(May, &str, bool); 2] = [
-        (May::Watch, "watch only", cfg!(feature = "share-to-watch")),
+        (May::Watch, "watch only", true),
         (May::Type, "watch and type", cfg!(feature = "share-to-type")),
     ];
 
@@ -387,7 +387,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "share-to-watch")]
     mod trial {
         use std::time::Duration;
 

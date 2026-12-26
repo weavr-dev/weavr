@@ -292,3 +292,29 @@ async fn a_window_counts_while_it_is_open_and_a_program_in_a_session_is_none() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// `remote-2` R-15, AC-6 on these systems; on Windows it is in `interface.rs`: a window counts for
+/// as long as its program goes on asking who is there, and no longer when it does not, though its
+/// connection stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_counts_while_its_program_asks_who_is_there() {
+    let home = Home(tempfile::tempdir().unwrap());
+    assert!(home.weavr(&["sessions"]).status.success());
+    let (_window, reply) = window(home.0.path()).await;
+    assert_eq!(reply, Response::Counted { windows: 1 });
+    let paths = StatePaths::at(home.0.path());
+    let mut asks = weavr_client::connect(&paths).await.unwrap();
+    // Longer than a window counts by itself.
+    for _ in 0..8 {
+        let told = asks.call(Request::RemoteStatus {}).await.unwrap();
+        assert!(matches!(told, Response::Remote(_)), "{told:?}");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    // Only a new window hears the number, and it counts itself.
+    let (next, reply) = window(home.0.path()).await;
+    assert_eq!(reply, Response::Counted { windows: 2 });
+    drop(next);
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    let (_next, reply) = window(home.0.path()).await;
+    assert_eq!(reply, Response::Counted { windows: 1 });
+}

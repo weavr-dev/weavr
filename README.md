@@ -95,7 +95,9 @@ Every command has `--help`.
   <img src="assets/screens/question-light.svg" alt="A question from a teammate on top of the screen, with the buttons Yes, No and Later">
 </picture>
 
-A grant names a person or your team, what is shared, and until when. It lets them see the name and state of a terminal and ask its agent. It does not let them type, watch the screen or read your files themselves.
+A grant names a person or your team, what is shared, and until when. It lets them see the name and state of a terminal and ask its agent. It does not let them type or read your files themselves.
+
+One person can also watch one terminal live in their browser: `weavr grant @elif frontend --view`. They see everything that is on that screen until it ends, after an hour at most, and cannot type. You pass on a code yourself, a red sign shows you who is there, and one key ends it. The page they watch in comes from our server; [the security document](docs/kb/60-security.md) says what that means.
 
 Questions go to the agent open in that terminal, with the rights that agent has there. You choose what you approve: each question (the default), each answer, both, or nothing (`--approve`). Think twice before you choose `answers` or `nothing`: a question then reaches your agent before you have read it, and can lead it to use a tool.
 
@@ -103,7 +105,7 @@ A program running inside a Weavr terminal is not meant to give permission in you
 
 ## Not there yet
 
-Handing work to a teammate's agent, watching or driving a teammate's terminal, the desktop app on macOS and Linux, and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
+Handing work to a teammate's agent, typing in a teammate's terminal, the desktop app on macOS and Linux, and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
 
 ## License
 

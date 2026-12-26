@@ -698,7 +698,7 @@ mod tests {
         let mut app = app();
         assert!(app.on_keys(b"\x02k", AREA).is_empty());
         assert!(
-            said(&app).contains("Şu an bağlı tarayıcı yok"),
+            said(&app).contains("canlı paylaşılan terminal de yok"),
             "{}",
             said(&app)
         );

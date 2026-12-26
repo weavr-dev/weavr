@@ -402,6 +402,32 @@ async fn a_window_counts_while_it_is_open_and_not_after() {
     drop(second);
 }
 
+/// `remote-2` R-15, AC-6; for the other systems it is in `person_unix.rs`: a window counts for as
+/// long as its program goes on asking who is there, and no longer when it does not, though its
+/// connection stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_counts_while_its_program_asks_who_is_there() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    let (mut window, _) = plain_connection(home.path()).await;
+    assert_eq!(said(&mut window, &shows_sign()).await, counted(1));
+    let (mut asks, _) = plain_connection(home.path()).await;
+    // Longer than a window counts by itself.
+    for _ in 0..8 {
+        let told = said(&mut asks, &serde_json::json!({"type": "RemoteStatus"})).await;
+        assert_eq!(told["type"], "Remote", "{told}");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    // Only a new window hears the number, and it counts itself.
+    let (mut next, _) = plain_connection(home.path()).await;
+    assert_eq!(said(&mut next, &shows_sign()).await, counted(2));
+    drop(next);
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    let (mut next, _) = plain_connection(home.path()).await;
+    assert_eq!(said(&mut next, &shows_sign()).await, counted(1));
+    drop(window);
+}
+
 /// Not a test of its own: the test below runs it inside a session. It says that it shows the
 /// sign, writes down the answer and stays, as a window would.
 #[tokio::test]

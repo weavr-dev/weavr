@@ -9,8 +9,7 @@ publish = false
 
 [features]
 # See `weavr-types`.
-share-to-watch = ["weavr-types/share-to-watch"]
-share-to-type = ["share-to-watch", "weavr-types/share-to-type"]
+share-to-type = ["weavr-types/share-to-type"]
 
 [dependencies]
 serde = { workspace = true }

@@ -214,34 +214,29 @@ jobs:
           kill "$shown"
           exit "$result"
 
-      # No release may hold a way to share a live terminal (remote-2, D-2): neither watching it nor
-      # typing in it, which are opened apart. First that nothing switches one on for the two programs
-      # of a release, then the tests of each. One machine is enough: what differs between systems is
-      # tested without them. Only the libraries of the two programs, which stay those of a release for
-      # the steps below.
-      - name: Sharing a terminal is tested, and in no release
+      # A teammate may watch a shared terminal; no release may let them type in it (remote-2, D-8).
+      # First that nothing switches typing on for the two programs of a release, then its own tests
+      # with it. One machine is enough: what differs between systems is tested without it. Only the
+      # libraries of the two programs, which stay those of a release for the steps below.
+      - name: Typing in a shared terminal is tested, and in no release
         if: ${{ !cancelled() && matrix.target == 'linux-x86_64' }}
         run: |
           cargo tree --locked -e features --target all -p weavr-cli -p weavr-core > release.txt
-          if grep -E 'share-to-(watch|type)' release.txt; then
-            echo "::error::The programs of a release would be built with a way to share a live terminal."
+          if grep share-to-type release.txt; then
+            echo "::error::The programs of a release would be built with 'share-to-type'."
             exit 1
           fi
-          for way in share-to-watch share-to-type; do
-            programs="-p weavr-core -p weavr-cli --features weavr-core/$way,weavr-cli/$way"
-            cargo clippy --locked -p weavr-types -p weavr-policy $programs --all-targets -- -D warnings
-            cargo test --locked -p weavr-types -p weavr-policy --features $way
-            cargo test --locked $programs --lib
-          done
+          programs="-p weavr-core -p weavr-cli --features weavr-core/share-to-type,weavr-cli/share-to-type"
+          cargo clippy --locked -p weavr-types -p weavr-policy $programs --all-targets -- -D warnings
+          cargo test --locked -p weavr-types -p weavr-policy --features share-to-type
+          cargo test --locked $programs --lib
 
       # The warning and the question of the command are read in a real terminal, and those tests are
       # for Windows. On the machine that installs nothing below: this leaves a `weavr` there that no
       # release is.
       - name: The command that shares a terminal is tested
         if: ${{ !cancelled() && matrix.part == 1 && steps.build.outcome == 'success' }}
-        run: |
-          cargo test --locked -p weavr-cli --test sharing_live --features share-to-watch
-          cargo test --locked -p weavr-cli --test sharing_live --features share-to-type
+        run: cargo test --locked -p weavr-cli --test sharing_live --features share-to-type
 
       # Tests of two accounts need the relay, a closed service: here they look at nothing and
       # pass. A maintainer has to know which ones, and runs them by hand.
