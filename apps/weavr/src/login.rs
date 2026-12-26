@@ -39,6 +39,8 @@ pub(crate) struct LoginStart {
 pub(crate) struct Pending {
     server: String,
     login: String,
+    /// An account is here and stays until this one is confirmed.
+    changes: bool,
     pub start: LoginStart,
 }
 
@@ -56,7 +58,8 @@ pub(crate) async fn begin(
     name: String,
     dev: Option<&str>,
 ) -> Result<Option<Pending>, Failure> {
-    start(paths, m, server, name, dev, false).await
+    let as_whom = AsWhom::First;
+    start(paths, m, server, name, dev, as_whom).await
 }
 
 /// The same from the interface, which also offers it when the relay has removed this computer:
@@ -66,7 +69,30 @@ pub(crate) async fn begin_again(
     m: &Messages,
     server: String,
 ) -> Result<Option<Pending>, Failure> {
-    start(paths, m, server, computer_name(), None, true).await
+    start(paths, m, server, computer_name(), None, AsWhom::Again).await
+}
+
+/// For another account, which takes the place of the one that is here once it is confirmed
+/// (`identity-2`).
+pub(crate) async fn begin_change(
+    paths: &StatePaths,
+    m: &Messages,
+    server: String,
+) -> Result<Pending, Failure> {
+    let started = start(paths, m, server, computer_name(), None, AsWhom::Other).await?;
+    // The running service is from before this, and did nothing.
+    started.ok_or_else(|| failure(EXIT_REFUSED, m.get("error.older_service")))
+}
+
+/// What becomes of an account that is here already.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AsWhom {
+    /// It stays, and nobody else is logged in.
+    First,
+    /// It goes if the relay no longer lets it in.
+    Again,
+    /// It goes once the other one is confirmed.
+    Other,
 }
 
 async fn start(
@@ -75,14 +101,15 @@ async fn start(
     server: String,
     name: String,
     dev: Option<&str>,
-    replace_removed: bool,
+    as_whom: AsWhom,
 ) -> Result<Option<Pending>, Failure> {
+    let changes = as_whom == AsWhom::Other;
     let request = Request::LoginStart {
         server: server.clone(),
         name,
         dev: dev.map(str::to_owned),
-        replace_removed,
-        change: false,
+        replace_removed: as_whom != AsWhom::First,
+        change: changes,
     };
     match call(&mut connected(paths, m).await?, m, request).await? {
         Response::LoginStarted {
@@ -92,6 +119,7 @@ async fn start(
         } => Ok(Some(Pending {
             server,
             login,
+            changes,
             start: LoginStart {
                 user_code,
                 verification_uri,
@@ -105,7 +133,7 @@ async fn start(
 impl Pending {
     /// Waits for the confirmation. The service then has the account and links; when this stops
     /// waiting, nothing comes of the login.
-    pub async fn finish(self, m: &Messages, paths: &StatePaths) -> Result<Account, Failure> {
+    pub async fn finish(self, m: &Messages, paths: &StatePaths) -> Result<Done, Failure> {
         let mut conn = connected(paths, m).await?;
         loop {
             let login = self.login.clone();
@@ -113,9 +141,24 @@ impl Pending {
                 Response::LoginWaiting { again_in_ms } => {
                     tokio::time::sleep(Duration::from_millis(again_in_ms)).await;
                 }
-                Response::LoggedIn { account, .. } => return Ok(*account),
+                Response::LoggedIn {
+                    account,
+                    same,
+                    relay,
+                } => {
+                    let untold = relay.is_some();
+                    let account = *account;
+                    return Ok(Done {
+                        account,
+                        same,
+                        untold,
+                    });
+                }
                 Response::LoginRefused { reason } => {
-                    return Err(failure(EXIT_REFUSED, not_completed(m, &reason)));
+                    return Err(failure(EXIT_REFUSED, self.not_completed(m, &reason)));
+                }
+                Response::Error { code } if self.changes && code == "login_expired" => {
+                    return Err(failure(EXIT_REFUSED, self.not_completed(m, "expired")));
                 }
                 other @ (Response::Error { .. } | Response::RelayRefused { .. }) => {
                     let server = &self.server;
@@ -124,6 +167,41 @@ impl Pending {
                 other => return Err(unexpected(m, format!("{other:?}"))),
             }
         }
+    }
+
+    fn not_completed(&self, m: &Messages, reason: &str) -> String {
+        match reason {
+            // The advice for a first login would end in "already logged in".
+            reason if self.changes && reason != "too_many_devices" => {
+                m.fmt("tui.change_user.failed", &[("reason", reason)])
+            }
+            _ => not_completed(m, reason),
+        }
+    }
+}
+
+/// What came of a confirmed login.
+#[derive(Debug)]
+pub(crate) struct Done {
+    pub account: Account,
+    /// It was the account that is here already.
+    pub same: bool,
+    /// The relay could not be told that the earlier account left.
+    pub untold: bool,
+}
+
+impl Done {
+    /// For whoever changed the user.
+    pub fn told(&self, m: &Messages) -> String {
+        let login = [("login", self.account.login.as_str())];
+        if self.same {
+            return m.fmt("tui.change_user.same", &login);
+        }
+        let mut told = m.fmt("tui.change_user.done", &login);
+        if self.untold {
+            told = format!("{told} {}", m.get("tui.change_user.untold"));
+        }
+        told
     }
 }
 
@@ -147,6 +225,37 @@ mod tests {
             assert!(text.contains("weavr devices remove"), "{text}");
             assert!(!text.contains("weavr login"), "{text}");
             assert!(not_completed(&m, "expired").contains("(expired)"));
+        }
+    }
+
+    /// `identity-2` AC-8, AC-3.
+    #[test]
+    fn who_changed_the_user_hears_whose_account_is_here() {
+        for lang in ["en", "tr"] {
+            let m = Messages::for_language(lang);
+            let told = |login: &str, same, untold| {
+                let account = Account {
+                    server: "https://ornek.test".into(),
+                    account_id: "acc_1".into(),
+                    login: login.into(),
+                    device_id: "dev_1".into(),
+                    device_name: "Masaustu".into(),
+                    team: None,
+                };
+                let done = Done {
+                    account,
+                    same,
+                    untold,
+                };
+                done.told(&m)
+            };
+            let changed = told("deniz", false, false);
+            assert!(changed.contains("@deniz"), "{changed}");
+            let untold = told("deniz", false, true);
+            let more = untold.strip_prefix(&changed);
+            assert!(more.is_some_and(|more| !more.trim().is_empty()), "{untold}");
+            let same = told("elif", true, false);
+            assert!(same.contains("@elif") && same != told("elif", false, false));
         }
     }
 }
