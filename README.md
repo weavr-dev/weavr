@@ -119,7 +119,7 @@ certutil -hashfile file.zip SHA256
 
 On Linux it is `sha256sum file.tar.gz`, on macOS `shasum -a 256 file.tar.gz`. The value has to be the one that GitHub shows beside the file in the [releases](https://github.com/weavr-dev/weavr/releases). It finds a damaged or mixed-up file. It does not prove who built it.
 
-**Proof of origin.** GitHub attests every build in a release that has a number: with the [GitHub CLI](https://cli.github.com), `gh attestation verify <file> --repo weavr-dev/weavr` tells whether a workflow of this repository built that file. It is not a signature for Windows, so Windows goes on asking.
+**Proof of origin.** GitHub attests every build in a release that has a number: with the [GitHub CLI](https://cli.github.com), `gh attestation verify <file> --repo weavr-dev/weavr` tells whether a workflow of this repository built that file. It wants you to log in to GitHub once, with `gh auth login`. It is not a signature for Windows, so Windows goes on asking.
 
 **Who releases.** The [workflows](.github/workflows) of this repository build, test and publish every release from the source in it. A change gets into `main` only through a pull request that a maintainer merges. Responsible for releases: [@AquaReqia](https://github.com/AquaReqia).
 
