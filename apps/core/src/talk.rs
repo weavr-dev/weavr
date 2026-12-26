@@ -211,6 +211,11 @@ impl Talk {
         Response::Saved
     }
 
+    /// Another account may be here now: what a surface has is not to be shown as this one's.
+    pub fn account_changed(&self) {
+        held(&self.store).revision += 1;
+    }
+
     pub fn read(&self, room: &str) -> Response {
         let account = self.account().map(|a| a.account_id);
         self.update(|all| {
@@ -683,8 +688,17 @@ mod tests {
             json!({"text": "private", "to_all": false, "to": ["acc_deniz"]}),
         );
         assert_eq!(d.sent().len(), 1, "that it is here");
+        let Response::Talk(before) = d.talk.list(None) else {
+            panic!("no list");
+        };
         log_in(&d.dir, "mert");
         assert!(d.views().is_empty());
+        // `identity-2` AC-6: nor does a surface that has the messages of the one before.
+        d.talk.account_changed();
+        let Response::Talk(now) = d.talk.list(Some(before.revision)) else {
+            panic!("no list");
+        };
+        assert_eq!(now.messages, Some(Vec::new()));
         d.talk.linked(&named(&[TALK]));
         assert!(d.sent().is_empty());
     }

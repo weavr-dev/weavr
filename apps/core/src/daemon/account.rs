@@ -6,11 +6,10 @@ use std::future::Future;
 use super::DaemonHandler;
 use crate::account::{self, Account};
 use crate::credentials;
-use crate::desk::Desk;
 use crate::devices::{self, not_saved};
 use crate::ipc::{LinkState, RelayError, Request, Response, refusal};
 use crate::logins::Step;
-use crate::relay::Method;
+use crate::relay::{Method, Relay};
 use crate::teams;
 
 /// The answer, or the refusal in its place.
@@ -28,7 +27,10 @@ impl DaemonHandler {
     pub(super) fn account_changed(&self) {
         self.drop_key(self.remote.account_changed());
         self.link.reload();
+        // Before those of another account take their place.
         self.conversations.end_ungranted();
+        self.conversations.account_changed();
+        self.talk.account_changed();
     }
 
     /// What only reads.
@@ -74,13 +76,15 @@ impl DaemonHandler {
                     name,
                     dev,
                     replace_removed,
+                    change,
                 } => {
                     // The credential goes with every request to it.
                     if !weavr_client::is_safe_address(&server) {
                         return Err(refusal("server_insecure"));
                     }
-                    self.make_room(replace_removed)?;
-                    Ok(self.logins.start(server, name, dev.as_deref()).await)
+                    let replaces = self.make_room(replace_removed, change)?;
+                    let dev = dev.as_deref();
+                    Ok(self.logins.start(server, name, dev, replaces).await)
                 }
                 Request::LoginWait { login } => self.login_step(&login).await,
                 Request::Logout => self.log_out().await,
@@ -126,49 +130,76 @@ impl DaemonHandler {
         })
     }
 
-    /// Before a login: an account that no longer works is forgotten, one that does is kept.
-    fn make_room(&self, replace_removed: bool) -> Result<(), Response> {
+    /// Before a login: an account that no longer works is forgotten, one that does is kept. To
+    /// `change` it gives the id of the computer whose place the login takes once confirmed.
+    fn make_room(&self, replace_removed: bool, change: bool) -> Result<Option<String>, Response> {
         let Some(known) = account::load(&self.paths) else {
-            return Ok(());
+            return Ok(None);
         };
         let removed = replace_removed && self.link.state() == LinkState::Removed;
-        if !removed && credentials::credential(&known).is_some() {
-            return Err(refusal("already_logged_in"));
+        if removed || credentials::credential(&known).is_none() {
+            self.leave(&known);
+            return Ok(None);
         }
-        self.leave(&known);
-        Ok(())
+        if change {
+            Ok(Some(known.device_id))
+        } else {
+            Err(refusal("already_logged_in"))
+        }
     }
 
     /// One at a time, so that of two logins confirmed together the second finds the first.
     async fn login_step(&self, login: &str) -> Reply {
         let _alone = self.logins.alone().await;
+        let here = account::load(&self.paths);
+        let here = here.filter(|a| credentials::credential(a).is_some());
         // Before the relay is asked: once it has said yes, this computer is a device there.
-        let works = |a: Account| credentials::credential(&a).is_some();
-        if self.logins.waits(login) && account::load(&self.paths).is_some_and(works) {
+        let barred = |here: &Account| self.logins.is_barred_by(login, here);
+        if here.as_ref().is_some_and(barred) {
             return Err(refusal("already_logged_in"));
         }
         let (account, credential) = match self.logins.step(login).await {
             Step::Reply(reply) => return Ok(reply),
             Step::Done(account, credential) => (account, credential),
         };
+        let relay = match here {
+            Some(here) if is_same(&here, &account) => {
+                // Not the credential in use: this login made this computer a device once more.
+                let relay = end_at_relay(&account, &credential).await;
+                let account = Box::new(here);
+                return Ok(Response::LoggedIn {
+                    account,
+                    same: true,
+                    relay,
+                });
+            }
+            Some(here) => self.part_from(&here).await,
+            None => None,
+        };
         credentials::log_in(&self.paths, &account, &credential).map_err(not_saved)?;
         self.account_changed();
         Ok(Response::LoggedIn {
             account: Box::new(account),
+            same: false,
+            relay,
         })
     }
 
     /// The relay is told if it can be; this computer leaves the account either way.
     async fn log_out(&self) -> Reply {
         let account = account::load(&self.paths).ok_or_else(|| refusal("not_logged_in"))?;
-        let mut relay = None;
-        if let Ok(desk) = Desk::open(&self.paths) {
-            let told = desk.try_call(Method::POST, "/api/logout", serde_json::Value::Null);
-            // One the relay no longer knows is logged out there already.
-            relay = told.await.err().filter(|e| *e != RelayError::Unauthorized);
-        }
-        self.leave(&account);
+        let relay = self.part_from(&account).await;
         Ok(Response::LoggedOut { relay })
+    }
+
+    /// Tells the relay and leaves `account`; gives why the relay could not be told.
+    async fn part_from(&self, account: &Account) -> Option<RelayError> {
+        let relay = match credentials::credential(account) {
+            Some(credential) => end_at_relay(account, &credential).await,
+            None => None,
+        };
+        self.leave(account);
+        relay
     }
 
     fn leave(&self, account: &Account) {
@@ -176,3 +207,21 @@ impl DaemonHandler {
         self.account_changed();
     }
 }
+
+/// Whether both are the same person's account; each login makes another device of it.
+fn is_same(one: &Account, other: &Account) -> bool {
+    let server = |a: &Account| a.server.trim_end_matches('/').to_owned();
+    one.account_id == other.account_id && server(one) == server(other)
+}
+
+/// Gives a credential back; what went wrong if the relay may still take it.
+async fn end_at_relay(account: &Account, credential: &str) -> Option<RelayError> {
+    let relay = Relay::new(&account.server);
+    let none = serde_json::Value::Null;
+    let told = relay.api(Method::POST, "/api/logout", credential, none);
+    // One the relay no longer knows is logged out there already.
+    told.await.err().filter(|e| *e != RelayError::Unauthorized)
+}
+
+#[cfg(test)]
+mod tests;

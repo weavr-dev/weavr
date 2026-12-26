@@ -32,6 +32,7 @@ fn changes() -> Vec<Request> {
             name: text("pc"),
             dev: None,
             replace_removed: true,
+            change: true,
         },
         Request::LoginWait { login: text("x") },
         Request::Logout,
@@ -331,6 +332,7 @@ async fn a_login_over_the_pipe_never_shows_the_credential() {
         name: "Masaustu".into(),
         dev: Some("elif".into()),
         replace_removed: false,
+        change: false,
     };
     // Two surfaces start one at the same time; the first to be confirmed counts.
     let Response::LoginStarted { login: second, .. } = conn.call(start()).await.unwrap() else {
@@ -349,7 +351,7 @@ async fn a_login_over_the_pipe_never_shows_the_credential() {
         let reply = conn.call(wait).await.unwrap();
         told.push(format!("{reply:?}"));
         match reply {
-            Response::LoggedIn { account } => break account,
+            Response::LoggedIn { account, .. } => break account,
             Response::LoginWaiting { again_in_ms } => {
                 tokio::time::sleep(Duration::from_millis(again_in_ms)).await;
             }

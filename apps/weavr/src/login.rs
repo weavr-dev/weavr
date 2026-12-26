@@ -82,6 +82,7 @@ async fn start(
         name,
         dev: dev.map(str::to_owned),
         replace_removed,
+        change: false,
     };
     match call(&mut connected(paths, m).await?, m, request).await? {
         Response::LoginStarted {
@@ -112,7 +113,7 @@ impl Pending {
                 Response::LoginWaiting { again_in_ms } => {
                     tokio::time::sleep(Duration::from_millis(again_in_ms)).await;
                 }
-                Response::LoggedIn { account } => return Ok(*account),
+                Response::LoggedIn { account, .. } => return Ok(*account),
                 Response::LoginRefused { reason } => {
                     return Err(failure(EXIT_REFUSED, not_completed(m, &reason)));
                 }
