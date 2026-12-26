@@ -145,17 +145,23 @@ fn granted(asked: &Asked) -> Option<Value> {
     asked.iter().find(|r| r["type"] == "Grant").cloned()
 }
 
-/// AC-12: also when the service would do it.
-#[cfg(not(feature = "share-terminal"))]
+/// AC-12: also when the service would do it, and however it is written.
+#[cfg(not(feature = "share-to-type"))]
 #[tokio::test(flavor = "multi_thread")]
-async fn ac_12_a_released_program_refuses_both_choices() {
+async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
     let (home, asked) = service(weavr_client::CONTRACT, a_person());
-    for choice in [
-        &["--view"][..],
-        &["--control"],
-        &["--capability", "view", "--yes"],
+    let watching = [&["--view"][..], &["--capability", "view", "--yes"]];
+    let typing = [
+        &["--control"][..],
+        &["--capability", "control", "--yes"],
+        &["--view", "--capability", "control"],
         &["--ask", "--capability", "control", "--yes"],
-    ] {
+    ];
+    let closed = match cfg!(feature = "share-to-watch") {
+        true => typing.to_vec(),
+        false => [&watching[..], &typing].concat(),
+    };
+    for choice in closed {
         let out = run(&home, &[&["grant", "@deniz", "api"], choice].concat()).await;
         let said = text(&out.stderr);
         assert_eq!(out.status.code(), Some(3), "{choice:?}: {said}");
@@ -366,7 +372,7 @@ async fn ac_6_a_window_counts_only_where_it_is_told_who_is_there() {
     }
 }
 
-#[cfg(feature = "share-terminal")]
+#[cfg(feature = "share-to-watch")]
 mod trial {
     use super::*;
     use weavr_client::CONTRACT;
@@ -375,6 +381,8 @@ mod trial {
                         and private files";
     const LASTS: &str = "What they have seen cannot be taken back.";
     const CANNOT: &str = "They cannot type.";
+    /// Whether this build opens typing too.
+    const TYPES: bool = cfg!(feature = "share-to-type");
     const CAN: &str = "They can do everything you can do in this terminal: run commands";
 
     /// A service of `contract` with one terminal, `api`, and deniz on the team. It would share
@@ -481,8 +489,12 @@ mod trial {
         for (choice, answer, warns, other, holds) in [
             ("--view", "y\r", CANNOT, CAN, &watch),
             ("--control", "y\r", CAN, CANNOT, &types),
+            ("--view", "\r", CANNOT, CAN, &watch),
             ("--control", "\r", CAN, CANNOT, &types),
         ] {
+            if choice == "--control" && !TYPES {
+                continue;
+            }
             let (home, asked) = service(CONTRACT, a_person());
             let heard = Arc::clone(&asked);
             let shown = move || {
@@ -532,9 +544,13 @@ mod trial {
         for choice in [
             &["--view"][..],
             &["--view", "--yes"],
-            &["--control", "--yes", "--json"],
+            &["--view", "--yes", "--json"],
             &["--capability", "view", "--yes"],
+            &["--control", "--yes", "--json"],
         ] {
+            if choice.contains(&"--control") && !TYPES {
+                continue;
+            }
             let args = [&["grant", "@deniz", "api"], choice].concat();
             let out = run(&home, &args).await;
             let said = text(&out.stderr);
@@ -564,7 +580,7 @@ mod trial {
         for (args, says) in [
             (&["everyone", "api", "--view"][..], alone),
             (&["@deniz", "--workspace", "--view"], alone),
-            (&["@deniz", "--everything", "--control"], alone),
+            (&["@deniz", "--everything", "--view"], alone),
             (&["@deniz", "api", "--view", "--ask"], alone),
             (&["@deniz", "api", "--view", "--capability", "task"], alone),
             (&["@deniz", "api", "--view", "--approve", "nothing"], alone),

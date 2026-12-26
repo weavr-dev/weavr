@@ -56,13 +56,14 @@ mod work;
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::MissedTickBehavior;
 use weavr_types::{Layout, PaneId, SessionId, SessionState};
 
@@ -308,7 +309,9 @@ pub(crate) async fn run(
         stored,
     };
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
-    let marker = tokio::spawn(watch_browsers(paths.clone(), service.reports.clone()));
+    let drawn = Arc::new(Notify::new());
+    let watches = watch_browsers(paths.clone(), service.reports.clone(), Arc::clone(&drawn));
+    let marker = tokio::spawn(watches);
     service.attach_all(&mut app, &sessions).await;
     let everywhere = !app.settings.stay_stopped && service.conn.contract >= UNSEEN;
     let went_on = (app.workspace.clone(), went_on);
@@ -328,7 +331,7 @@ pub(crate) async fn run(
         if app.asks_background() {
             tell_terminal(keys::ASK_BACKGROUND);
         }
-        let result = event_loop(&mut app, &mut service, events, reports).await;
+        let result = event_loop(&mut app, &mut service, events, reports, &drawn).await;
         tell_terminal(REPORTS_OFF);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
         result
@@ -373,8 +376,12 @@ const BROWSERS_POLL: Duration = Duration::from_secs(1);
 const BROWSERS_WAIT: Duration = Duration::from_secs(5);
 
 /// Asks the service who is connected, on a connection of its own: nothing else may hold it up.
-/// Only as long as it is told, this window counts as one that shows it (`remote-2` R-7).
-async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report>) {
+/// Only as long as it is told and draws, this window counts as one that shows it (`remote-2` R-7).
+async fn watch_browsers(
+    paths: StatePaths,
+    reports: mpsc::UnboundedSender<Report>,
+    drawn: Arc<Notify>,
+) {
     let mut open = None;
     // The connection that counts, or that it was refused, for as long as `open` lives.
     let mut counts: Option<Option<Connection>> = None;
@@ -408,6 +415,19 @@ async fn watch_browsers(paths: StatePaths, reports: mpsc::UnboundedSender<Report
             _ => counts = None,
         }
         tokio::time::sleep(BROWSERS_POLL).await;
+        drawn_again(&drawn, &mut counts).await;
+    }
+}
+
+/// Waits until the window was drawn since the last look. One that hangs, or whose terminal takes
+/// nothing more, shows nobody who is there: it asks no further and counts no longer.
+async fn drawn_again<T>(drawn: &Notify, counts: &mut Option<T>) {
+    if tokio::time::timeout(BROWSERS_WAIT, drawn.notified())
+        .await
+        .is_err()
+    {
+        *counts = None;
+        drawn.notified().await;
     }
 }
 
@@ -447,6 +467,7 @@ async fn event_loop(
     service: &mut Service<'_>,
     mut events: mpsc::Receiver<(SessionId, Option<AttachEvent>)>,
     mut reports: mpsc::UnboundedReceiver<Report>,
+    on_screen: &Notify,
 ) -> std::io::Result<()> {
     let mut page = Page::new(std::io::stdout());
     let mut area = whole();
@@ -497,6 +518,7 @@ async fn event_loop(
             }
             terminal.draw(|frame| view::render(app, frame))?;
             page.send()?;
+            on_screen.notify_one();
             app.was_drawn(area);
             drawn = Some(std::time::Instant::now());
         }
@@ -1922,6 +1944,34 @@ impl Service<'_> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    /// R-7: a window that hangs shows nobody who is there. It asks no further, so the service does
+    /// not count it either.
+    #[tokio::test(start_paused = true)]
+    async fn r_7_a_window_that_does_not_draw_does_not_count() {
+        let drawn = Arc::new(Notify::new());
+        let mut counts = Some(());
+        drawn.notify_one();
+        drawn_again(&drawn, &mut counts).await;
+        assert_eq!(counts, Some(()), "drawn since the last look");
+
+        let waits = Arc::clone(&drawn);
+        let hangs = tokio::spawn(async move {
+            drawn_again(&waits, &mut counts).await;
+            counts
+        });
+        tokio::time::sleep(BROWSERS_WAIT * 20).await;
+        assert!(!hangs.is_finished(), "nothing is asked meanwhile");
+        drawn.notify_one();
+        assert_eq!(hangs.await.unwrap(), None, "it has to say so again");
+        let mut slow = Some(());
+        let draws = async {
+            tokio::time::sleep(BROWSERS_WAIT / 2).await;
+            drawn.notify_one();
+        };
+        tokio::join!(drawn_again(&drawn, &mut slow), draws);
+        assert_eq!(slow, Some(()));
+    }
 
     #[test]
     fn the_asker_is_named_by_the_reply_not_by_the_list() {

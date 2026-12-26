@@ -352,7 +352,7 @@ async fn handle_connection<S>(
             Ok(Request::ShowsSign) => {
                 let (asked, from) = (Arc::clone(&handler), caller.clone());
                 match run_blocking(move || asked.sign_window(&from)).await {
-                    Some(Ok(window)) => {
+                    Some(Ok(mut window)) => {
                         let windows = window.among();
                         let counted = Response::Counted { windows };
                         if send_control(&mut stream, &counted).await.is_ok() {
@@ -360,6 +360,7 @@ async fn handle_connection<S>(
                             tokio::select! {
                                 _ = frame::read_frame(&mut stream) => {}
                                 () = caller.ended() => {}
+                                () = window.follow() => {}
                             }
                         }
                         return;

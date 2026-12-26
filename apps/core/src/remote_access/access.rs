@@ -1102,7 +1102,7 @@ pub(crate) mod tests {
         }
 
         /// Nothing is shared any more, and nobody cuts the streams.
-        #[cfg(feature = "share-terminal")]
+        #[cfg(feature = "share-to-watch")]
         pub fn loses_shares(&self) {
             self.access.inner().shares.clear();
         }

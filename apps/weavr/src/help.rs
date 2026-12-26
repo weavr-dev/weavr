@@ -163,8 +163,9 @@ fn page(cmd: &clap::Command, m: &Messages, name: &str) -> String {
     let heading = |key: &str| format!("{style}{}:{style:#}", m.get(key));
     let mut parts = vec![m.get(&format!("help.cmd.{name}"))];
     let more = match name {
-        // A build to try it does what the other text says that nobody can (`remote-2` D-2).
-        "grant" if Capability::View.is_open() => "help.more.grant_live".to_owned(),
+        // Each says what nobody can do, as far as this build does not open it (`remote-2` D-2).
+        "grant" if Capability::Control.is_open() => "help.more.grant_type".to_owned(),
+        "grant" if Capability::View.is_open() => "help.more.grant_watch".to_owned(),
         _ => format!("help.more.{name}"),
     };
     parts.extend(m.find(&more).map(str::to_owned));
@@ -540,14 +541,15 @@ Seçenekler:
         assert!(page("tr", "").contains("Yalın `weavr` bu klasörde arayüzü açar."));
     }
 
-    /// `remote-2` AC-12: what a released program does not do it does not speak of either, not
-    /// even to somebody who mistyped it.
+    /// `remote-2` AC-12: what a program does not open it does not speak of either, not even to
+    /// somebody who mistyped it.
     #[test]
-    fn ac_12_only_a_build_to_try_it_offers_to_share_a_terminal_live() {
-        let offered = cfg!(feature = "share-terminal");
+    fn ac_12_the_help_offers_only_the_live_sharing_that_this_build_opens() {
+        let watch = cfg!(feature = "share-to-watch");
+        let types = cfg!(feature = "share-to-type");
         for language in LANGUAGES {
             let m = Messages::for_language(language);
-            for option in ["--view", "--control"] {
+            for (option, offered) in [("--view", watch), ("--control", types)] {
                 for (path, page) in pages(&m) {
                     let here = offered && path == "grant";
                     assert_eq!(page.contains(option), here, "{path}: {page}");
@@ -557,8 +559,14 @@ Seçenekler:
                 assert_eq!(said.contains(&format!("'{option}'")), offered, "{said}");
             }
             let (_, page) = pages(&m).into_iter().find(|(p, _)| p == "grant").unwrap();
-            let nobody_can = m.get("help.more.grant");
-            assert_eq!(page.contains(&nobody_can), !offered, "{page}");
+            let texts = [
+                ("help.more.grant", !watch),
+                ("help.more.grant_watch", watch && !types),
+                ("help.more.grant_type", types),
+            ];
+            for (key, said) in texts {
+                assert_eq!(page.contains(&m.get(key)), said, "{key}: {page}");
+            }
         }
     }
 

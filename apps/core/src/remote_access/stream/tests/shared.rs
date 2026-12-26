@@ -8,7 +8,13 @@ use super::*;
 use crate::ipc::SignWindow;
 
 const VIEW: &[Capability] = &[Capability::View];
-const BOTH: &[Capability] = &[Capability::View, Capability::Control];
+/// Whether this build opens typing too.
+const TYPES: bool = cfg!(feature = "share-to-type");
+/// The widest choice of this build.
+const BOTH: &[Capability] = match TYPES {
+    true => &[Capability::View, Capability::Control],
+    false => VIEW,
+};
 
 struct Shared {
     home: Home,
@@ -302,7 +308,7 @@ async fn ac_1_each_row_of_what_the_computer_accepts() {
             }
             page.say(&json!({"type": "attach", "id": 99, "view": 99, "session_id": "ses_yok"}));
             let what = format!("{row} {capabilities:?}");
-            if accepts[choice] {
+            if accepts[usize::from(TYPES && choice == 1)] {
                 while page.until("error").await["id"] != 99 {}
             } else {
                 assert_eq!(page.end().await.1, Some(CloseCode::Invalid), "{what}");
@@ -320,10 +326,15 @@ async fn ac_1_each_row_of_what_the_computer_accepts() {
 async fn ac_7_no_folder_leaves_the_computer() {
     let shared = shared(BOTH);
     let (mut page, _) = shared.watches().await;
-    page.typed(1, b"echo gor^undu\r");
-    page.until_shown(1, "gorundu").await;
-    page.say(&json!({"type": "resize", "view": 1, "cols": 60, "rows": 20}));
-    page.until("size").await;
+    if TYPES {
+        page.typed(1, b"echo gor^undu\r");
+        page.until_shown(1, "gorundu").await;
+        page.say(&json!({"type": "resize", "view": 1, "cols": 60, "rows": 20}));
+        page.until("size").await;
+    } else {
+        shared.shows("echo gor^undu\r", "gorundu").await;
+        page.until_shown(1, "gorundu").await;
+    }
     page.say(&json!({"type": "attach", "id": 3, "view": 3, "session_id": OTHER}));
     page.until("error").await;
     let renamed = |state: &mut StateBody| state.sessions[1].name = "arayuz".into();
@@ -386,6 +397,7 @@ async fn ac_7_what_a_program_does_not_draw_stays_here() {
 
 /// Whoever types into a program that reads nothing holds up nobody but themselves: neither the
 /// owner's own browser nor, the other way round, a teammate.
+#[cfg(feature = "share-to-type")]
 #[tokio::test]
 async fn threads_that_type_for_a_teammate_are_counted_apart() {
     let most = RemoteLimits::default().max_views * RemoteLimits::default().max_streams;
@@ -427,6 +439,7 @@ async fn ac_7_the_state_follows_the_shared_terminal_and_no_other() {
 }
 
 /// AC-5: taken back while the teammate types, and while nothing gets through.
+#[cfg(feature = "share-to-type")]
 #[tokio::test]
 async fn ac_5_taking_it_back_closes_the_stream_and_stops_the_keys() {
     for stuck in [false, true] {
@@ -462,7 +475,9 @@ async fn ac_5_ac_6_the_end_of_the_time_and_the_last_window_close_a_quiet_stream(
     let (mut page, _) = shared.watches().await;
     drop(shared.window.take());
     let _later = shared.home.windows.open();
-    page.typed(1, b"echo son^ra\r");
+    if TYPES {
+        page.typed(1, b"echo son^ra\r");
+    }
     let (said, code) = rest(&mut page).await;
     assert_eq!(code, Some(CloseCode::NoSign));
     assert!(said.contains("no_sign"), "{said}");
