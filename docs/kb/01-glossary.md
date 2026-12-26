@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-26 (v1.11) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.12) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -28,6 +28,8 @@ Code, file, message-field and command names are in English, and so are the docum
 | Term | Code name | Meaning | Owning module |
 | --- | --- | --- | --- |
 | Account | `account` | The identity of a logged-in user | `identity` |
+| Active account | `active_account` | The account in use on this computer; at most one (🟡) | `identity` |
+| Kept account | `kept_account` | An account that is logged in on this computer and not in use. Nothing of it is in force until its owner switches to it (🟡) | `identity` |
 | Device | `device` | A computer registered to an account that runs the local service | `identity` |
 | Device registration | `device_registration` | Adding a device to an account and giving it a credential | `identity` |
 | Team | `team` | A group of accounts that can grant each other access | `team` |
