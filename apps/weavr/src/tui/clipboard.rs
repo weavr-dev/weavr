@@ -16,29 +16,8 @@ pub fn utf16(text: &str) -> Vec<u8> {
 /// `ESC ] 52 ; c ; <base64> ESC \`: asks the terminal to set its clipboard.
 pub fn osc52(text: &str) -> Vec<u8> {
     let mut out = b"\x1b]52;c;".to_vec();
-    out.extend(base64(text.as_bytes()).into_bytes());
+    out.extend(weavr_types::base64(text.as_bytes()).into_bytes());
     out.extend_from_slice(b"\x1b\\");
-    out
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(TABLE[(n >> (18 - 6 * i)) as usize & 63]));
-            } else {
-                out.push('=');
-            }
-        }
-    }
     out
 }
 
@@ -145,9 +124,6 @@ mod tests {
     #[test]
     fn osc52_carries_base64_text() {
         assert_eq!(osc52("hi"), b"\x1b]52;c;aGk=\x1b\\".to_vec());
-        assert_eq!(base64(b"Man"), "TWFu");
-        assert_eq!(base64(b"Ma"), "TWE=");
-        assert_eq!(base64("çğ".as_bytes()), "w6fEnw==");
     }
 
     /// Writes the real clipboard, so it runs only on request:

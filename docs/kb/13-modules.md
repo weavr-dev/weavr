@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.10) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-26 (v1.12) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -141,10 +141,14 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-3`](../specs/2026-12-22-conversation-3.md) | `conversation` | The question goes to the open agent | B4 | v1, implemented |
 | [`conversation-4`](../specs/2026-12-25-conversation-4.md) | `conversation` | People of a team write to each other, and a word such as `/review` reaches an agent | B4 | ✅ v1 (2026-12-25, founder), v1.1 (🟡, a message waits until its reader's computer has it); details under delegated approval |
 | [`conversation-5`](../specs/2026-12-26-conversation-5.md) | `conversation` | While writing to the team: names, commands and emojis to pick from, and messages that are easier to read | B4 | v1 (🟡, asked for by the founder 2026-12-26); details under delegated approval |
+| [`conversation-6`](../specs/2026-12-26-conversation-6.md) | `conversation`, `policy`, `remote` | The owner answers a teammate's question from their own phone or browser | B4 | ✅ v1 (2026-12-26, founder), not implemented yet |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
-| [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | approved v3 |
+| [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | ✅ v3 (2026-12-25, founder), v6 (🟡); watching may open with a risk that is accepted ([`60`](60-security.md)), typing stays closed (✅ 2026-12-26, founder) |
+| [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |
 | [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
+| [`mods-1`](../specs/2026-12-25-mods-1.md) | surface: desktop app | Mods and designs: what they are, what they may do, how one is brought in (ADR-0019) | — | ✅ v1 (2026-12-25, founder), implemented |
+| [`mods-2`](../specs/2026-12-26-mods-2.md) | surface: desktop app | A gallery that anybody fills, a page for each entry, updates | — | v1.1 (asked for by the founder, 2026-12-26; details under delegated approval), implemented |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.

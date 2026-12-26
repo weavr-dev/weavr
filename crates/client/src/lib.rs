@@ -56,6 +56,7 @@ mod grants;
 pub mod messages;
 mod paths;
 mod platform;
+mod program_icon;
 mod search;
 mod start;
 pub mod transport;
@@ -76,6 +77,7 @@ pub use messages::{
     ShareWhat, ShownCommands, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 pub use paths::StatePaths;
+pub use program_icon::program_icon;
 pub use search::{find, installed, search_path};
 pub use start::{
     UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service, update_alone,

@@ -18,6 +18,8 @@ pub trait Local: Send + Sync + 'static {
     fn terminate(&self, session_id: &str) -> Result<(), RemoteError>;
     /// What a piece of background work of an agent here did so far. Only read.
     fn look(&self, work_id: &str) -> Result<WorkBody, RemoteError>;
+    /// The icon that has this key in the list as it is now.
+    fn icon(&self, key: &str) -> Result<Vec<u8>, RemoteError>;
 }
 
 /// A request that takes a while.

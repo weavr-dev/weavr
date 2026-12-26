@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-26 (v1.7) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.9) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -18,6 +18,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | Pin | `pin` | A terminal that its owner keeps at the top of the list (🟡) | `session` |
 | Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
+| Background work | `background` | A command, a monitor or a sub-agent that an agent's tool runs inside the agent's own terminal. Not a helper: that is a session of its own (🟡) | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
 | Adapter | `adapter` | The component that exchanges questions, work and answers with one provider | `adapter` |
 | Adapter feature | `adapter_feature` | Something the adapter reports it can do with that provider (find a session, run read-only, and so on) | `adapter` |
@@ -81,7 +82,7 @@ A surface concept: only the desktop app knows them (ADR-0019, 🟡).
 | Mod | `mod` (in Rust `mods`) | A folder with a manifest and a script that adds a panel, commands or notices to the app |
 | Design | `design` | How the whole window looks and which mods stand where. Data only. Not a `layout`: that is the tree of tabs and panes and belongs to `session` |
 | Permission | `permission` | Something a mod may do beyond drawing, agreed to by its owner. Not a `grant`: that is between people |
-| Gallery | `gallery` | The public list of mods and designs |
+| Gallery | `gallery` | The public list of mods and designs that people publish in repositories of their own. Being in it is no promise |
 
 ## Surfaces
 
@@ -108,6 +109,7 @@ The desktop app and the web client speak of these concepts in everyday words, th
 | Grant | share; to share, to take back | ✅ 2026-12-25, decided by: founder |
 | Request that asks an agent | question | 🟡 |
 | Capability | what somebody may do, in a sentence: "May ask the agent" | 🟡 |
+| Design | theme | 🟡 |
 
 ## Identifier prefixes
 

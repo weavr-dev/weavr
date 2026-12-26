@@ -23,6 +23,7 @@ compile_error!("share-to-type is for trying it out: no release may hold it (remo
 
 mod agent;
 mod alias;
+mod base64;
 mod capability;
 mod description;
 mod env;
@@ -37,6 +38,7 @@ mod time;
 
 pub use agent::{AgentState, AnswerSource, Child, Kind, Said, Stage, Work};
 pub use alias::{Alias, AliasError, default_name, is_shown, shown_text};
+pub use base64::base64;
 pub use capability::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };

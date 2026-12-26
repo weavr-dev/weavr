@@ -15,8 +15,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use weavr_policy::Operation;
 use weavr_protocol::remote::{
     ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, Record,
-    RemoteError, SizeOwner, StateBody, ToBrowser, WorkBody, control_records, from_browser,
-    prologue,
+    RemoteError, SizeOwner, StateBody, ToBrowser, control_records, from_browser, prologue,
 };
 use weavr_session::{Change, Owner};
 
@@ -70,12 +69,20 @@ pub enum Event {
         id: u32,
         result: Result<Option<String>, RemoteError>,
     },
-    /// What a `look` found.
-    Looked {
+    /// What was read for a request.
+    Read {
+        what: Reading,
         id: u32,
-        result: Result<WorkBody, RemoteError>,
+        result: Result<ToBrowser, RemoteError>,
     },
     State(StateBody),
+}
+
+/// What a browser can have read, beside the requests that change something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reading {
+    Work,
+    Icon,
 }
 
 /// Why a stream ends.
@@ -347,8 +354,8 @@ struct Talk<'a, F> {
     views: HashMap<u16, View>,
     events: mpsc::Sender<Event>,
     ops: mpsc::Sender<(u32, Op)>,
-    /// The `look` that is not answered yet.
-    looking: Option<JoinSet<()>>,
+    /// What is being read and not answered yet: one of each kind.
+    reading: HashMap<Reading, JoinSet<()>>,
     state: Option<StateBody>,
     /// Has another owner for every thread that types for this stream.
     typists: Arc<()>,
@@ -373,7 +380,7 @@ async fn talk<F: Frames>(
         views: HashMap::new(),
         events: events.clone(),
         ops,
-        looking: None,
+        reading: HashMap::new(),
         state: None,
         typists: Arc::default(),
     };
@@ -472,7 +479,8 @@ fn needs(message: &FromBrowser) -> Option<Operation> {
         FromBrowser::Start { .. }
         | FromBrowser::Rename { .. }
         | FromBrowser::Terminate { .. }
-        | FromBrowser::Look { .. } => Some(Operation::Other),
+        | FromBrowser::Look { .. }
+        | FromBrowser::Icon { .. } => Some(Operation::Other),
     }
 }
 
@@ -550,10 +558,10 @@ impl<F: Frames> Talk<'_, F> {
                 Ok(session_id) => self.wire.tell(&ToBrowser::Ok { id, session_id }).await,
                 Err(code) => self.refuse(code, Some(id), None).await,
             },
-            Event::Looked { id, result } => {
-                self.looking = None;
+            Event::Read { what, id, result } => {
+                self.reading.remove(&what);
                 match result {
-                    Ok(work) => self.wire.tell(&ToBrowser::Work { id, work }).await,
+                    Ok(answer) => self.wire.tell(&answer).await,
                     Err(code) => self.refuse(code, Some(id), None).await,
                 }
             }
@@ -714,40 +722,58 @@ impl<F: Frames> Talk<'_, F> {
             FromBrowser::Terminate { id, session_id } => {
                 self.request(id, Ok(Op::Terminate { session_id })).await
             }
-            FromBrowser::Look { id, work_id } => match self.look(id, work_id) {
-                Ok(()) => Ok(()),
-                Err(code) => self.refuse(code, Some(id), None).await,
-            },
+            FromBrowser::Look { id, work_id } => {
+                let valid = work::is_id(&work_id);
+                let read = move |local: &dyn Local| {
+                    let work = local.look(&work_id)?;
+                    Ok(ToBrowser::Work { id, work })
+                };
+                self.read(Reading::Work, id, valid, read).await
+            }
+            FromBrowser::Icon { id, key } => {
+                let read = move |local: &dyn Local| {
+                    let data = weavr_types::base64(&local.icon(&key)?);
+                    Ok(ToBrowser::Picture { id, data })
+                };
+                self.read(Reading::Icon, id, true, read).await
+            }
         }
     }
 
-    /// Reads a piece of background work beside the other requests: neither waits for the other.
-    /// One at a time (`remote-3` C-2).
-    fn look(&mut self, id: u32, work_id: String) -> Result<(), RemoteError> {
-        if !self.ids.insert(id) {
-            return Err(RemoteError::InvalidRequest);
-        }
-        if self.looking.is_some() {
-            return Err(RemoteError::LimitExceeded);
-        }
-        if !work::is_id(&work_id) {
-            return Err(RemoteError::NotFound);
+    /// Reads something beside the other requests: neither waits for the other. One of each kind at
+    /// a time (`remote-3` C-2, C-6). `valid`: what was asked for can be there.
+    async fn read(
+        &mut self,
+        what: Reading,
+        id: u32,
+        valid: bool,
+        read: impl FnOnce(&dyn Local) -> Result<ToBrowser, RemoteError> + Send + 'static,
+    ) -> Result<(), End> {
+        let refused = if !self.ids.insert(id) {
+            Some(RemoteError::InvalidRequest)
+        } else if self.reading.contains_key(&what) {
+            Some(RemoteError::LimitExceeded)
+        } else {
+            (!valid).then_some(RemoteError::NotFound)
+        };
+        if let Some(code) = refused {
+            return self.refuse(code, Some(id), None).await;
         }
         let (gate, local) = (self.ticket.gate(), Arc::clone(self.local));
         let events = self.events.clone();
-        let look = move || {
+        let read = move || {
             // Again: waiting for a thread can take a while.
             let asked = gate.allows(Operation::Other);
-            asked.then(|| local.look(&work_id))
+            asked.then(|| read(&*local))
         };
-        self.looking.insert(JoinSet::new()).spawn(async move {
-            let result = match tokio::task::spawn_blocking(look).await {
+        self.reading.entry(what).or_default().spawn(async move {
+            let result = match tokio::task::spawn_blocking(read).await {
                 Ok(Some(result)) => result,
                 // The stream ends for the same reason.
                 Ok(None) => return,
                 Err(_) => Err(RemoteError::Internal),
             };
-            let _ = events.send(Event::Looked { id, result }).await;
+            let _ = events.send(Event::Read { what, id, result }).await;
         });
         Ok(())
     }

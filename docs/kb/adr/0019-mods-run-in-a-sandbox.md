@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-25
 - **Decided by:** Founder, for the goal ("people should be able to build their own things here and bring them into the app", translated) and, on 2026-12-25, for bringing it in with its new dependency; the way under delegated approval
-- **Related:** ADR-0006, ADR-0014, WR-ARC-02, WR-SEC-03, WR-SEC-06, WR-SEC-07, `mods-1`
+- **Related:** ADR-0006, ADR-0014, WR-ARC-02, WR-SEC-03, WR-SEC-06, WR-SEC-07, `mods-1`, `mods-2`
 
 ## Context
 
@@ -33,4 +33,5 @@ Option 3.
 - One new dependency. It is C code, compiled into the app; `unsafe_code = "forbid"` still holds for ours. A flaw in the engine is a flaw in the app, so its versions are followed.
 - What mods can do is an interface with a version (`format`), and is kept as carefully as the local channel.
 - The local service and the terminal interface know nothing of mods. Whoever wants something that runs without the app needs another slice.
+- **The gallery is open to everybody** (✅ 2026-12-26, decided by: founder; the way under delegated approval): it lists what people publish in repositories of their own, and nobody at Weavr has to look at it first. So the list protects nobody. What protects is the sandbox and the window in which the owner reads what a mod may do.
 - The other way remains open: a program of its own can still be given a narrow channel later, with a plain warning.
