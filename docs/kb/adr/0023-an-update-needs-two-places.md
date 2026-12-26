@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-26
 - **Decided by:** Founder; the points marked 🟡 under delegated approval
-- **Related:** amends ADR-0017 · WR-PRD-01, WR-ARC-03, `update-3`
+- **Related:** amends ADR-0017, and ADR-0021 where it says that the update goes on as it is · WR-PRD-01, WR-ARC-03, `update-3`
 
 ## Context
 
@@ -37,5 +37,6 @@ Option 3. An update is installed only if the release at GitHub names the same SH
 - **The addresses are a promise to every installed copy:** the repositories `weavr-dev/weavr` and `weavr-dev/weavr-app`, the tags `v<number>` and `app-<number>`, and the names of the files with the SHA-256. If one of them changes, those copies stop updating and have to be installed by hand.
 - **A release has to be at GitHub under its own number.** One that is offered at weavr.dev only is not installed. A number is never given to two builds.
 - GitHub learns that a Weavr at that network address is about to go to that version, and for the desktop app also the system. It is told no account, no name of the computer and no version that runs there. WR-ARC-03 names GitHub from now on.
+- The update still does not check an attestation (ADR-0021). Whoever wants to know which workflow built a file checks it by hand.
 - Installed programs do not know the check yet. They install the first release that has it as before; from then on it holds.
-- Updated files: `00`, `10`, `11`, `13`, `60`, `adr/README.md`, a note in ADR-0017.
+- Updated files: `00`, `10`, `11`, `13`, `60`, `adr/README.md`, a note in ADR-0017 and in ADR-0021.

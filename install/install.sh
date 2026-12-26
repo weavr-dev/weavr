@@ -10,6 +10,8 @@
 #
 #   WEAVR_VERSION        a release (default: latest)
 #   WEAVR_INSTALL_DIR    where the two programs go
+#   WEAVR_NO_AUTO_UPDATE 1 turns off the daily look for a new version (weavr update --off):
+#                        curl -fsSL https://weavr.dev/install.sh | WEAVR_NO_AUTO_UPDATE=1 sh
 #   WEAVR_RELEASES_URL   where releases come from (tests)
 
 set -eu
@@ -103,6 +105,11 @@ case "$url" in
 esac
 
 say "installing weavr $release_version ($target)..." "weavr $release_version kuruluyor ($target)..."
+# Before anything changes, so that whoever does not want it can stop here.
+if [ "${WEAVR_NO_AUTO_UPDATE:-}" != 1 ]; then
+    say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" \
+        "sen kapatmadıkça Weavr günde bir kez weavr.dev'de yeni sürüme bakar ve onu kurar. Kapatmak için: weavr update --off"
+fi
 fetch "$url" "$tmp/weavr.tar.gz" || fail "cannot download $url" "$url indirilemedi"
 actual="$(sha256 "$tmp/weavr.tar.gz")"
 if [ "$actual" != "$expected" ]; then
@@ -140,5 +147,12 @@ first="$(command -v weavr 2>/dev/null || true)"
 if [ -n "$first" ] && [ "$first" != "$dir/weavr" ]; then
     say "note: another weavr comes first on your PATH and was not changed: $first" \
         "not: PATH'te önce başka bir weavr var ve değiştirilmedi: $first"
+fi
+if [ "${WEAVR_NO_AUTO_UPDATE:-}" = 1 ]; then
+    # The command asks the service, which alone may change this, and says that it is done. Its
+    # input is not this script.
+    "$dir/weavr" update --off </dev/null \
+        || say "looking for new versions is still on. To turn it off, in a terminal outside Weavr: weavr update --off" \
+            "yeni sürümlere bakma hâlâ açık. Kapatmak için Weavr'ın dışındaki bir terminalde: weavr update --off"
 fi
 say "done. Run: weavr" "tamam. Çalıştır: weavr"

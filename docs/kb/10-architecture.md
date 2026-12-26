@@ -1,6 +1,6 @@
 # 10 · Architecture
 
-> Last updated: 2026-12-26 (v1.2) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0023 · Technology stack: ADR-0006
+> Last updated: 2026-12-26 (v1.3) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0022, ADR-0023 · Technology stack: ADR-0006
 
 ## Summary
 
@@ -40,14 +40,16 @@ Arrows show which side opens the connection. Without an account only the device 
 
 The web client is served by the same service, after login; a local web interface without an account is left to a later slice (OQ-02, closed).
 
-## Repositories (✅ ADR-0014)
+## Repositories (✅ ADR-0014, ADR-0022)
 
 | Repository | Holds | Public? |
 | --- | --- | --- |
-| `weavr` | The core: local service, sessions, adapters, policy, protocol, client library; this documentation | Yes |
-| `weavr-cli` | Command line and terminal interface | Yes |
+| `weavr` | The core: local service, sessions, adapters, policy, protocol, client library; the command line and terminal interface; this documentation | Yes |
+| ~~`weavr-cli`~~ | ~~Command line and terminal interface~~: archived, superseded by ADR-0022 | Yes |
 | `weavr-app` | Desktop app, Windows first | Yes |
 | `weavr-site` | weavr.dev, the relay, the web client | No |
+
+The boundary between the command line and the core stays, though both are in one repository (ADR-0022).
 
 CLI and core are installed together; App and core are installed together. A fix in the core needs no change in the CLI or the App, and the other way round.
 
