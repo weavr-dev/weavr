@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.11) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-26 (v1.12) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -147,6 +147,8 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |
 | [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
+| [`mods-1`](../specs/2026-12-25-mods-1.md) | surface: desktop app | Mods and designs: what they are, what they may do, how one is brought in (ADR-0019) | — | ✅ v1 (2026-12-25, founder), implemented |
+| [`mods-2`](../specs/2026-12-26-mods-2.md) | surface: desktop app | A gallery that anybody fills, a page for each entry, updates | — | v1.1 (asked for by the founder, 2026-12-26; details under delegated approval), implemented |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.
