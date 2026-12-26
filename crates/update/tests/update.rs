@@ -16,7 +16,30 @@ const TARGET: &str = if cfg!(windows) {
     "linux-x86_64"
 };
 
-type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+/// Where GitHub's half lies on this computer, and the name of this system's file there (`update-3`).
+const AT_GITHUB: &str = "/github/weavr-dev/weavr/releases/download/v0.1.0/SHA256SUMS";
+const BUILD: &str = if cfg!(windows) {
+    "weavr-0.1.0-windows-x86_64.zip"
+} else {
+    "weavr-0.1.0-linux-x86_64.tar.gz"
+};
+
+#[derive(Default)]
+struct Served {
+    files: HashMap<String, Vec<u8>>,
+    /// Every path that was asked for.
+    asked: Vec<String>,
+    /// GitHub's half answers with an error.
+    github_down: bool,
+}
+
+impl Served {
+    fn asked_for(&self, part: &str) -> usize {
+        self.asked.iter().filter(|path| path.contains(part)).count()
+    }
+}
+
+type Files = Arc<Mutex<Served>>;
 
 /// Answers GET requests from `files`.
 async fn serve() -> (String, Files) {
@@ -36,8 +59,17 @@ async fn serve() -> (String, Files) {
             let asked = String::from_utf8_lossy(&asked).into_owned();
             let path = asked.split_whitespace().nth(1).unwrap_or_default();
             let path = path.split('?').next().unwrap_or_default().to_owned();
-            let found = shared.lock().unwrap().get(&path).cloned();
-            let (status, body) = found.map_or(("404 Not Found", Vec::new()), |b| ("200 OK", b));
+            let (status, body) = {
+                let mut served = shared.lock().unwrap();
+                served.asked.push(path.clone());
+                match served.files.get(&path) {
+                    _ if served.github_down && path.starts_with("/github/") => {
+                        ("503 Service Unavailable", Vec::new())
+                    }
+                    Some(body) => ("200 OK", body.clone()),
+                    None => ("404 Not Found", Vec::new()),
+                }
+            };
             let head = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
@@ -98,14 +130,38 @@ fn hash(bytes: &[u8]) -> String {
     sum.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Both places name `sha` for the build.
 fn offer(files: &Files, base: &str, commit: &str, date: &str, archive: Vec<u8>, sha: &str) {
     let list = serde_json::json!({
         "version": "0.1.0", "commit": commit, "date": date,
         "targets": {TARGET: {"url": format!("{base}/files/{commit}"), "sha256": sha}},
     });
-    let mut files = files.lock().unwrap();
+    let files = &mut files.lock().unwrap().files;
     files.insert("/latest.json".into(), list.to_string().into_bytes());
     files.insert(format!("/files/{commit}"), archive);
+    files.insert(AT_GITHUB.into(), sums(sha, BUILD));
+}
+
+/// As `sha256sum` writes it, between the builds of two other systems.
+fn sums(sha: &str, file: &str) -> Vec<u8> {
+    let other = "0".repeat(64);
+    format!("{other}  a-first.zip\n{sha}  {file}\n{other}  z-last.zip\n").into_bytes()
+}
+
+/// A release that works here, offered by both places. Its SHA-256.
+fn offer_working(files: &Files, base: &str) -> String {
+    let program = std::fs::read(working_program()).unwrap();
+    let archive = pack(&[("weavr-core", program.clone()), ("weavr", program)]);
+    let sha = hash(&archive);
+    offer(
+        files,
+        base,
+        "bbbbbbb",
+        "2026-12-23T10:00:00Z",
+        archive,
+        &sha,
+    );
+    sha
 }
 
 /// One test at a time. On Linux and macOS an update locks the folder it has open, and a program that
@@ -180,8 +236,129 @@ async fn a_new_release_is_installed_once() {
     assert!(state.checked_at_ms > 0);
 
     // The old program still runs; it does not install the same release again.
+    let asked = files.lock().unwrap().asked_for("/github/");
     let again = update(&source, &home.store, &home.place).await.unwrap();
     assert_eq!(again, Outcome::UpToDate);
+    // update-3 AC-7
+    let still = files.lock().unwrap().asked_for("/github/");
+    assert_eq!(
+        (asked, still),
+        (2, 2),
+        "without something newer GitHub is not asked"
+    );
+}
+
+/// update-3 AC-3: whoever changed only one of the two places gets nothing installed.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_hash_at_github_installs_nothing_and_is_not_forgotten() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let sha = offer_working(&files, &base);
+    let other = sums(&hash(b"another file"), BUILD);
+    files.lock().unwrap().files.insert(AT_GITHUB.into(), other);
+
+    // Whoever only looks learns it too, and every surface after them.
+    let looked = look(&source, &home.store, &home.place).await.unwrap_err();
+    assert_eq!(looked.code(), "update_sources_differ");
+    assert!(home.store.load().sources_differ());
+    let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+    assert_eq!(failed.code(), "update_sources_differ");
+    assert_eq!(installed(&home, "weavr"), b"old");
+    assert_eq!(files_in(&home.place.folder), 2);
+    assert_eq!(
+        files.lock().unwrap().asked_for("/files/"),
+        0,
+        "not even downloaded"
+    );
+
+    // A look that fails for another reason is no all-clear.
+    files.lock().unwrap().github_down = true;
+    let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+    assert_eq!(failed.code(), "update_github_unreachable");
+    assert!(home.store.load().sources_differ());
+
+    files.lock().unwrap().github_down = false;
+    let right = sums(&sha.to_uppercase(), BUILD);
+    files.lock().unwrap().files.insert(AT_GITHUB.into(), right);
+    assert!(
+        look(&source, &home.store, &home.place)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(home.store.load().problem, None);
+}
+
+/// update-3 AC-2
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_word_from_github_nothing_is_installed() {
+    let (base, files) = serve().await;
+    let home = home("0.1.0+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    let sha = offer_working(&files, &base);
+    let other_system = Some(sums(&sha, "weavr-0.1.0-plan9-mips.zip"));
+    let too_long = Some(sums(&sha, BUILD).repeat(2000));
+    for (at_github, down, code) in [
+        (None, false, "update_not_at_github"),
+        (other_system, false, "update_not_at_github"),
+        (
+            Some(b"<!doctype html>".to_vec()),
+            false,
+            "update_not_at_github",
+        ),
+        (too_long, false, "update_github_unreachable"),
+        (Some(sums(&sha, BUILD)), true, "update_github_unreachable"),
+    ] {
+        {
+            let mut served = files.lock().unwrap();
+            served.files.remove(AT_GITHUB);
+            let there = at_github.map(|text| (AT_GITHUB.to_owned(), text));
+            served.files.extend(there);
+            served.github_down = down;
+        }
+        let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+        assert_eq!(failed.code(), code);
+        assert_eq!(home.store.load().problem.as_deref(), Some(code));
+        assert_eq!(installed(&home, "weavr"), b"old");
+    }
+    assert_eq!(files.lock().unwrap().asked_for("/files/"), 0);
+}
+
+/// update-3 AC-5 and AC-6: the number is all that the list says about where to ask, and GitHub
+/// keeps the old releases too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_cannot_choose_who_confirms_it_or_bring_an_old_release_back() {
+    let (base, files) = serve().await;
+    let home = home("0.1.1+aaaaaaa");
+    let source = Source::new(&base, TARGET).unwrap();
+    offer_working(&files, &base);
+    let found = look(&source, &home.store, &home.place).await.unwrap();
+    assert_eq!(found, None, "0.1.0 is older than 0.1.1, whatever its date");
+
+    let list = files.lock().unwrap().files["/latest.json"].clone();
+    let list = String::from_utf8(list).unwrap();
+    for number in [
+        "0.1.2/../../x",
+        "0.1.2%2f..",
+        "../0.1.2",
+        "0.1.2-a",
+        "0.1",
+        "+1.0.0",
+        "",
+    ] {
+        let changed = list.replace("\"0.1.0\"", &format!("\"{number}\""));
+        assert_ne!(changed, list);
+        let changed = changed.into_bytes();
+        files
+            .lock()
+            .unwrap()
+            .files
+            .insert("/latest.json".into(), changed);
+        let failed = update(&source, &home.store, &home.place).await.unwrap_err();
+        assert_eq!(failed.code(), "update_list_unreadable", "{number}");
+    }
+    assert_eq!(files.lock().unwrap().asked_for("/github/"), 0);
 }
 
 /// The programs come from different repositories, so the commit of a release need not be the one
@@ -198,7 +375,7 @@ async fn a_release_of_two_commits_is_installed_once() {
         let archive = pack(&[("weavr-core", core.clone()), ("weavr", weavr.to_vec())]);
         let sha = hash(&archive);
         offer(&files, &base, commit, date, archive, &sha);
-        let mut files = files.lock().unwrap();
+        let files = &mut files.lock().unwrap().files;
         let list = files.get_mut("/latest.json").unwrap();
         let mut said: serde_json::Value = serde_json::from_slice(list).unwrap();
         said["targets"][TARGET]["programs"] =
@@ -301,11 +478,16 @@ async fn a_part_is_updated_by_itself() {
         archive,
         &sha,
     );
-    let list = files.lock().unwrap().remove("/latest.json").unwrap();
-    files
-        .lock()
-        .unwrap()
-        .insert("/app/latest.json".into(), list);
+    let app = format!("weavr-app-{}", BUILD.strip_prefix("weavr-").unwrap());
+    let at_github = format!("/github/weavr-dev/weavr-app/releases/download/app-0.1.0/{app}.sha256");
+    {
+        let files = &mut files.lock().unwrap().files;
+        let list = files.remove("/latest.json").unwrap();
+        files.insert("/app/latest.json".into(), list);
+        files.remove(AT_GITHUB);
+        // The app's workflow writes it with the other sign that `sha256sum` knows.
+        files.insert(at_github, format!("{sha} *{app}\n").into_bytes());
+    }
     let store = Store::beside(&home.dir.path().join("state"), "app");
     let place = Place {
         programs: vec!["weavr-app".into()],
