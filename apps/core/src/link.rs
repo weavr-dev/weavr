@@ -513,6 +513,9 @@ mod tests {
             {
                 panic!("asked")
             }
+            fn icon(&self, _: &str) -> Result<Vec<u8>, weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
         }
 
         let limits = RemoteLimits::default();
