@@ -21,6 +21,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TalkRead { .. }
         | Request::TalkCommands { .. }
         | Request::RemoteSet { on: true }
+        | Request::RemoteApproval { on: true, .. }
         | Request::RemotePair
         | Request::ShowsSign
         | Request::LoginStart { .. }
@@ -82,6 +83,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::RemoteStatus {}
         | Request::RemoteSet { on: false }
         | Request::RemoteForget { .. }
+        | Request::RemoteApproval { on: false, .. }
         | Request::AccountCheck
         | Request::Devices
         | Request::DeviceFind { .. }

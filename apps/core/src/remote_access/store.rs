@@ -23,6 +23,9 @@ pub struct Browser {
     pub label: String,
     pub paired_at: i64,
     pub last_used_at: i64,
+    /// Whether its owner may decide on questions there (`conversation-6` S-1).
+    #[serde(default)]
+    pub remote_approval: bool,
 }
 
 impl Browser {
@@ -36,6 +39,7 @@ impl Browser {
             label: label.to_owned(),
             paired_at: now,
             last_used_at: now,
+            remote_approval: false,
         })
     }
 
@@ -71,6 +75,15 @@ struct Kept {
     browsers: Vec<Browser>,
 }
 
+impl Kept {
+    /// The switches end with remote access and do not come back with it (`conversation-6` S-4).
+    fn no_approval(&mut self) {
+        for browser in &mut self.browsers {
+            browser.remote_approval = false;
+        }
+    }
+}
+
 fn file(paths: &StatePaths) -> PathBuf {
     paths.root.join("remote.json")
 }
@@ -90,7 +103,11 @@ pub(crate) fn owner_in(file: &Path) -> io::Result<Option<Owner>> {
 pub(crate) fn turn_off_in(file: &Path) -> io::Result<()> {
     let kept = serde_json::from_slice::<Kept>(&std::fs::read(file)?).ok();
     match kept.filter(|kept| kept.on) {
-        Some(kept) => write(file, &Kept { on: false, ..kept }),
+        Some(mut kept) => {
+            kept.on = false;
+            kept.no_approval();
+            write(file, &kept)
+        }
         None => Ok(()),
     }
 }
@@ -148,10 +165,14 @@ impl Store {
     }
 
     pub fn set_on(&mut self, on: bool) -> io::Result<()> {
+        if !(on && self.kept.on) {
+            self.kept.no_approval();
+        }
         self.kept.on = on;
         let saved = self.save();
         if saved.is_err() {
             self.kept.on = false;
+            self.kept.no_approval();
         }
         saved
     }
@@ -189,6 +210,36 @@ impl Store {
         let browser = self.kept.browsers.remove(at);
         self.save()?;
         Ok(Some(browser))
+    }
+
+    /// Lets the owner decide on questions in one browser; `false` if there is none with this id.
+    pub fn allow_approval(&mut self, id: &str) -> io::Result<bool> {
+        let before = self.kept.browsers.clone();
+        let Some(browser) = self.kept.browsers.iter_mut().find(|b| b.id == id) else {
+            return Ok(false);
+        };
+        browser.remote_approval = true;
+        if let Err(e) = self.save() {
+            self.kept.browsers = before;
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    /// Takes that back from one browser, or from all.
+    pub fn end_approval(&mut self, id: Option<&str>) -> io::Result<bool> {
+        match id {
+            None => self.kept.no_approval(),
+            Some(id) => {
+                let Some(browser) = self.kept.browsers.iter_mut().find(|b| b.id == id) else {
+                    return Ok(false);
+                };
+                browser.remote_approval = false;
+            }
+        }
+        // Also if nothing changed: the last time it may not have been saved.
+        self.save()?;
+        Ok(true)
     }
 
     pub fn find(&self, key: &[u8; 32]) -> Option<&Browser> {
@@ -316,6 +367,34 @@ mod tests {
             store.drop_unused(NOW + unused).unwrap();
             assert_eq!(store.find(&[1; 32]).is_some(), kept, "{unused}");
         }
+    }
+
+    /// `conversation-6`: a pairing from before the switch goes on without it, and remote access
+    /// that is turned on brings back none that a file still has.
+    #[test]
+    fn a_missing_switch_is_off_and_an_old_one_does_not_come_back() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        store.add([1; 32], "Chrome", NOW).unwrap();
+        store.set_on(true).unwrap();
+        let text = std::fs::read(file(&paths)).unwrap();
+        let mut kept: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        let mut read = |on: bool, switch: Option<bool>| {
+            kept["on"] = on.into();
+            let browser = kept["browsers"][0].as_object_mut().unwrap();
+            browser.remove("remote_approval");
+            browser.extend(switch.map(|on| ("remote_approval".to_owned(), on.into())));
+            std::fs::write(file(&paths), kept.to_string()).unwrap();
+            let store = load(&paths, NOW);
+            assert_eq!(store.browsers().len(), 1);
+            store
+        };
+        assert!(!read(true, None).browsers()[0].remote_approval);
+        assert!(read(true, Some(true)).browsers()[0].remote_approval);
+        let mut store = read(false, Some(true));
+        store.set_on(true).unwrap();
+        assert!(!store.browsers()[0].remote_approval);
+        assert!(!load(&paths, NOW).browsers()[0].remote_approval);
     }
 
     #[test]

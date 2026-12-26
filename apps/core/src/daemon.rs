@@ -1057,6 +1057,7 @@ impl DaemonHandler {
             Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
             Request::TalkRead { room } => self.talk.read(&room),
             Request::TalkCommands { names } => self.talk.show_commands(names),
+            Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
             Request::RemotePair => self.remote_pair(),
             Request::Describe {
                 target,
@@ -1147,6 +1148,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::CancelRequest { .. }
         | Request::RemoteSet { .. }
         | Request::RemoteForget { .. }
+        | Request::RemoteApproval { .. }
         | Request::Conversation { .. }
         | Request::Conversations
         | Request::Questions
@@ -1318,6 +1320,7 @@ impl Handler for DaemonHandler {
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
+            Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
             // Refused in `handle_from` when it may not.
             Request::MayAsk => Response::Json {
                 value: serde_json::Value::Null,
@@ -1567,6 +1570,9 @@ mod tests {
         assert_eq!(least(Request::StopDaemon), Some(Answers::Perhaps));
         assert_eq!(least(Request::Inbox), Some(Answers::Yes));
         assert_eq!(least(Request::RemoteSet { on: false }), Some(Answers::Yes));
+        let (on, browser) = (false, None);
+        let approval = Request::RemoteApproval { on, browser };
+        assert_eq!(least(approval), Some(Answers::Yes));
         assert_eq!(least(Request::ListSessions), None);
         assert!(Answers::No < Answers::Perhaps && Answers::Perhaps < Answers::Yes);
     }
