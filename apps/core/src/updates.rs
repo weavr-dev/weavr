@@ -16,6 +16,14 @@ pub(crate) const TURN: Duration = Duration::from_secs(60 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// A service that does not start is started again and again; not each time a look.
 const CURE_MS: i64 = 10 * 60 * 1000;
+/// After these the next turn looks again, not the next day: a connection comes back, GitHub gets
+/// the release, or somebody repairs what differed (`update-3`).
+const SOON: [&str; 4] = [
+    "update_unreachable",
+    "update_github_unreachable",
+    "update_not_at_github",
+    "update_sources_differ",
+];
 
 /// In the order they are replaced; those that are not here stay away.
 const PROGRAMS: [&str; 2] = ["weavr-core", "weavr"];
@@ -60,7 +68,7 @@ impl Updates {
     }
 
     /// The app cannot do it itself: it is often closed. What goes wrong here is no reason to
-    /// say that Weavr is not current. Returns the build it installed.
+    /// say that Weavr is not current; only `differs` is said. Returns the build it installed.
     async fn renew_app(&self) -> Option<String> {
         let app = self.app_place().await?;
         let done = match Source::from_env() {
@@ -124,23 +132,22 @@ impl Updates {
     }
 
     pub(crate) async fn status(&self, look: bool) -> Response {
-        let mut view = self.view();
-        if look {
-            let found = self.look().await;
-            view.problem = found.as_ref().err().map(|e| e.code().to_owned());
-            view.available = found.ok().flatten().map(|r| build(&r));
-            view.app_available = self.look_for_app().await;
+        if !look {
+            return Response::Update(Box::new(self.view()));
         }
+        let found = self.look().await;
+        let app_available = self.look_for_app().await;
+        let mut view = self.view_after(found.as_ref().err());
+        view.available = found.ok().flatten().map(|r| build(&r));
+        view.app_available = app_available;
         Response::Update(Box::new(view))
     }
 
     pub(crate) async fn now(&self) -> Response {
         let done = self.install().await;
         let app = self.renew_app().await;
-        let mut view = self.view();
+        let mut view = self.view_after(done.as_ref().err());
         view.app = app;
-        // Also what is not written down: that this copy never updates itself.
-        view.problem = done.err().map(|e| e.code().to_owned());
         Response::Update(Box::new(view))
     }
 
@@ -154,6 +161,25 @@ impl Updates {
         }
     }
 
+    /// What came of something the person asked for, also what is not written down: that this
+    /// copy never updates itself.
+    fn view_after(&self, failed: Option<&UpdateError>) -> UpdateView {
+        let failed = failed.map(|e| e.code().to_owned());
+        UpdateView {
+            problem: self.differs().or(failed),
+            ..self.view()
+        }
+    }
+
+    /// The code for weavr.dev and GitHub naming different files, for Weavr or for the app. Every
+    /// surface says it before any other problem, until a look ends well (`update-3`).
+    fn differs(&self) -> Option<String> {
+        let app = self.place().is_ok_and(|ours| is_here(&ours.folder, APP.1));
+        let stores = [Some(&self.store), app.then_some(&self.app)];
+        let mut states = stores.into_iter().flatten().map(Store::load);
+        states.find(State::sources_differ)?.problem
+    }
+
     fn view(&self) -> UpdateView {
         let state = self.store.load();
         let installed = state.installed.filter(|_| state.waiting);
@@ -164,7 +190,7 @@ impl Updates {
             available: None,
             app_available: None,
             checked_at_ms: state.checked_at_ms,
-            problem: state.problem,
+            problem: self.differs().or(state.problem),
             app: None,
         }
     }
@@ -199,18 +225,19 @@ fn cure_due(state: &State, now_ms: i64) -> bool {
     !state.off && !(0..CURE_MS).contains(&since)
 }
 
+fn is_here(folder: &Path, program: &str) -> bool {
+    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    folder.join(file).is_file()
+}
+
 fn place(folder: &Path) -> Place {
-    let here = |name: &&str| {
-        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-        folder.join(file).is_file()
-    };
     Place {
         build: BUILD.to_owned(),
         built_at: weavr_client::built_at(),
         folder: folder.to_owned(),
         programs: PROGRAMS
             .iter()
-            .filter(|n| here(n))
+            .filter(|n| is_here(folder, n))
             .map(|n| (*n).to_owned())
             .collect(),
     }
@@ -220,12 +247,12 @@ fn build(release: &Release) -> String {
     format!("{}+{}", release.version, release.commit)
 }
 
-/// Once a day; without a connection the next turn tries again. A clock that was set back does
-/// not put it off.
+/// Once a day, and after a problem in `SOON` the next turn. A clock that was set back does not
+/// put it off.
 fn due(state: &State, now_ms: i64) -> bool {
     let since = now_ms.saturating_sub(state.checked_at_ms);
-    let unreached = state.problem.as_deref() == Some("update_unreachable");
-    !state.off && (unreached || !(0..DAY_MS).contains(&since))
+    let soon = (state.problem.as_deref()).is_some_and(|problem| SOON.contains(&problem));
+    !state.off && (soon || !(0..DAY_MS).contains(&since))
 }
 
 #[cfg(test)]
@@ -250,7 +277,15 @@ mod tests {
         assert!(!day(State::default(), DAY_MS - 1));
         assert!(day(State::default(), DAY_MS));
         assert!(day(State::default(), -5), "the clock was set back");
-        assert!(day(failed("update_unreachable"), 1));
+        // update-3 AC-2: what GitHub did not confirm is asked again, like what was not reached.
+        for code in [
+            "update_unreachable",
+            "update_github_unreachable",
+            "update_not_at_github",
+            "update_sources_differ",
+        ] {
+            assert!(day(failed(code), 1), "{code}");
+        }
         assert!(!day(failed("update_checksum"), 1));
         let off = State {
             off: true,
@@ -270,6 +305,34 @@ mod tests {
         assert!(!cure_due(&checked(false), 1_000_000 + CURE_MS - 1));
         assert!(cure_due(&checked(false), 1_000_000 + CURE_MS));
         assert!(!cure_due(&checked(true), 1_000_000 + DAY_MS));
+    }
+
+    /// update-3 AC-4: the app's other failures are only logged, this one is said everywhere.
+    #[test]
+    fn that_the_two_places_differ_is_said_for_the_app_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let updates = Updates {
+            store: Store::new(dir.path()),
+            app: Store::beside(dir.path(), APP.0),
+            place: Some(place(dir.path())),
+        };
+        let app_failed = |code: &str| {
+            let state = format!(r#"{{"problem":"{code}"}}"#);
+            std::fs::write(dir.path().join("update-app.json"), state).unwrap();
+        };
+        let problems = || {
+            let after = updates.view_after(Some(&UpdateError::Busy)).problem;
+            [updates.view().problem, after]
+        };
+        let differ = Some("update_sources_differ".to_owned());
+        let busy = Some("update_busy".to_owned());
+        app_failed("update_sources_differ");
+        assert_eq!(problems(), [None, busy.clone()], "there is no app here");
+        let app = format!("{}{}", APP.1, std::env::consts::EXE_SUFFIX);
+        std::fs::write(dir.path().join(app), "").unwrap();
+        assert_eq!(problems(), [differ.clone(), differ]);
+        app_failed("update_checksum");
+        assert_eq!(problems(), [None, busy]);
     }
 
     #[test]
