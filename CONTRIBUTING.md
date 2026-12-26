@@ -47,6 +47,18 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 
 Most tests that drive a real terminal are written for Windows and run only there; you need not have one: the checks run them, on two machines that share the work ([ci/part.py](ci/part.py)). The summary of the run names the tests with two accounts that were skipped. Rust is held at one version by [rust-toolchain.toml](rust-toolchain.toml), so a new compiler never turns your pull request red.
 
+## What a merge releases
+
+A merge into `main` that changes the program or its installers is a release; there is nothing to prepare. The workflow [`publish`](.github/workflows/publish.yml) builds it, tests it and puts it out twice: as a release of its own that stays, `v1.0.N`, with notes, `SHA256SUMS` and `manifest.json`, and then on the rolling pre-release `edge`, from which weavr.dev takes new versions. The build for Apple silicon is [added later](.github/workflows/apple-silicon.yml), in the same order.
+
+- **The number** counts up by itself. For a new feature or a break, raise `version` in `Cargo.toml` in the same pull request: the merge then gets that number.
+- **The list of changes** is made of the titles of the pull requests since the numbered release before, so a title is also a line that people read.
+- **A tag** `vX.Y.Z` that a maintainer pushes makes a release, too, with all five builds at once; it has to match `Cargo.toml` in that commit. One with a suffix (`v1.1.0-rc.1`) becomes a pre-release and belongs on a branch: `main` never carries a suffix. The merge after a tag gets a higher number than that tag.
+- **A run that broke off** goes on with "Re-run failed jobs". Installed copies wait until it is repaired.
+- **Names and builds never change.** From the version with `update-3` on, installed copies look for `v<number>`, `SHA256SUMS` and `weavr-<number>-<system>.zip` or `.tar.gz`, and compare the SHA-256 there with that of weavr.dev. One number has one build for each system.
+
+The rules are in [ci/release.py](ci/release.py), [ci/manifest.py](ci/manifest.py) and [install/version.py](install/version.py), with their tests beside them: `python ci/test-release.py`, `python ci/test-manifest.py`, `python install/test-version.py`.
+
 ## Branches and commits
 
 - Branch from `main`: `feature/<github-user>/<short-description>` or `fix/<github-user>/<short-description>`. Lowercase, ASCII, hyphens.
