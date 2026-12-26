@@ -9,7 +9,9 @@ group: Başlangıç
 
 ## Güncellemeler kendiliğinden gelir
 
-Weavr günde bir kez weavr.dev adresinde yeni sürüm arar ve onu kurar. Güncelleme hiçbir terminali bitirmez: çalışanlar eldeki sürümle sürer.
+Weavr günde bir kez weavr.dev adresinde yeni sürüm arar. Varsa GitHub'a da sorar ve yeni sürümü ancak ikisi de aynı dosyayı gösteriyorsa kurar. İki yerden yalnızca birini değiştiren biri sana bu yolla başka bir program getiremez. Uygulama da aynı şekilde güncellenir.
+
+Güncelleme hiçbir terminali bitirmez: çalışanlar eldeki sürümle sürer. Bir şey kurulamadıysa eldeki sürüm kalır. Hangi iletinin ne anlama geldiğini [sorun giderme](troubleshooting.md) sayfası söyler.
 
 Yeni sürüm, Weavr yeniden başladıktan sonra kullanılır. Weavr yeniden başlatmayı önerir ve senin evetini bekler.
 
@@ -24,7 +26,7 @@ Yeni sürüm, Weavr yeniden başladıktan sonra kullanılır. Weavr yeniden baş
 | Yalnızca sen isteyince kur | **Kendiliğinden güncelle** ayarını kapat | `weavr update --off` |
 | Yeniden kendiliğinden | **Kendiliğinden güncelle** ayarını aç | `weavr update --on` |
 
-Terminal arayüzünde aynısı **Ayarlar** → **Weavr** altındadır. Komutları Weavr dışındaki bir terminalde ver: Weavr'ın içinde `weavr update --check` dışındakiler reddedilir.
+Kapalıyken Weavr kendiliğinden ne weavr.dev'e ne GitHub'a sorar. Terminal arayüzünde aynısı **Ayarlar** → **Weavr** altındadır. Komutları Weavr dışındaki bir terminalde ver: Weavr'ın içinde `weavr update --check` dışındakiler reddedilir.
 
 Weavr'ı en baştan günlük bakış olmadan kurmak için önce `WEAVR_NO_AUTO_UPDATE` değişkenini `1` yap: bkz. [kurulumun seçenekleri](install.md).
 
@@ -54,14 +56,16 @@ Weavr hiçbir şey bitmeden önce neyin süreceğini, neyin sürmeyeceğini söy
 
 ## Kaldır
 
-Önce bunların da gidip gitmeyeceğine karar ver:
+Weavr hâlâ kuruluyken, Weavr dışındaki bir terminalde bu ikisiyle başla:
 
 ```sh
 weavr skill remove
 weavr logout
 ```
 
-İlki Weavr'ın [becerisini](coding-agents.md) ajanlarından kaldırır. İkincisi, hesabın varsa bu bilgisayarı hesabından çıkarır. İkisini de Weavr hâlâ kuruluyken, Weavr dışındaki bir terminalde yap.
+İlki Weavr'ın [becerisini](coding-agents.md) ajanlarından kaldırır. İkincisi, hesabın varsa bu bilgisayarı hesabından çıkarır ve paylaşımlarını bitirir. Bu bilgisayarın anahtarlarını da sisteminin güvenli deposundan siler. Weavr gittikten sonra bunu senin yerine kimse yapmaz.
+
+Bir ajana [Weavr'ın araçlarını](coding-agents.md) kendin verdiysen o girdiyi ajanın ayarlarından çıkar.
 
 ### Windows, uygulamayla
 
@@ -83,17 +87,26 @@ Uygulama, komut ve servis gider. Çalışma alanların ve ayarların kalır.
 
 ### Linux ve macOS
 
-1. Servisi durdur. Bu, Weavr'daki bütün terminalleri bitirir:
+Bir kaldırma programı yoktur. Elle birkaç adım sürer:
+
+1. Yukarıdaki gibi beceriyi kaldır ve çıkış yap.
+2. Servisi durdur. Bu, Weavr'daki bütün terminalleri bitirir. Çalışan varsa Weavr önce sorar:
 
    ```sh
    weavr daemon stop
    ```
 
-2. Kurulumun oraya koyduğu iki programı sil:
+   Bundan sonra başka bir `weavr` komutu verme: çoğu servisi yeniden başlatır.
+
+3. Kurulumun oraya koyduğu iki programı sil. `WEAVR_INSTALL_DIR` ile başka bir klasör seçtiysen oradadırlar:
 
    ```sh
    rm ~/.local/bin/weavr ~/.local/bin/weavr-core
    ```
+
+4. PATH'ine `~/.local/bin` için yalnızca Weavr yüzünden bir satır eklediysen onu çıkar: `~/.profile` dosyasından, Mac'te `~/.zprofile` dosyasından. Başka programların da ona ihtiyacı olabilir.
+
+Weavr sistemle birlikte başlamaz, yani orada kapatacağın bir şey yoktur. Çalışma alanların ve ayarların kalır.
 
 ### Çalışma alanlarını ve ayarlarını da kaldır
 
