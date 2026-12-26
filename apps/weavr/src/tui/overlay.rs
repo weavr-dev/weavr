@@ -244,6 +244,13 @@ pub enum Action {
         name: String,
     },
     ForgetBrowser(String),
+    /// Whether questions may be answered in this browser. On asks first, with what that means.
+    AskLetAnswer {
+        id: String,
+        name: String,
+    },
+    LetAnswer(String),
+    EndAnswering(String),
     Paste(SessionId),
     /// Pastes this text, which has line breaks; asked before.
     PasteLines(SessionId, Pasted),

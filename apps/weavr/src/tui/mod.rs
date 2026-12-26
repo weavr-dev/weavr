@@ -409,10 +409,17 @@ async fn watch_browsers(
         if reports.send(Report::Browsers(said)).is_err() {
             return;
         }
-        match &open {
+        match &mut open {
             Some(conn) if told && conn.contract >= teammates::SAYS_WHO => {
                 if counts.is_none() {
-                    counts = Some(count_window(&paths).await);
+                    let counted = count_window(&paths).await;
+                    // From now on what a browser decides is seen here; this is from before.
+                    if counted.is_some()
+                        && let Some(news) = decided_without_a_window(conn).await
+                    {
+                        let _ = reports.send(news);
+                    }
+                    counts = Some(counted);
                 }
             }
             _ => counts = None,
@@ -440,6 +447,37 @@ async fn count_window(paths: &StatePaths) -> Option<Connection> {
     let mut conn = ipc::connect(paths).await.ok()?;
     let counted = conn.call(Request::ShowsSign).await;
     matches!(counted, Ok(Response::Counted { .. })).then_some(conn)
+}
+
+/// From this contract on the service keeps what was decided while no window counted.
+const KEEPS_DECISIONS: u32 = 17;
+
+/// What was decided in a browser while no window was open, which the service tells once
+/// (`conversation-6` A-2); `None` if there is nothing.
+async fn decided_without_a_window(conn: &mut Connection) -> Option<Report> {
+    if conn.contract < KEEPS_DECISIONS {
+        return None;
+    }
+    let asked = async {
+        let Ok(Response::DecidedInBrowser { request_ids }) =
+            conn.call(Request::DecidedInBrowser).await
+        else {
+            return None;
+        };
+        // How many is said also where the inbox does not say which.
+        let mut list = match conn.call(Request::Inbox).await {
+            Ok(Response::Json {
+                value: Value::Array(list),
+            }) if !request_ids.is_empty() => list,
+            _ => Vec::new(),
+        };
+        let id = |item: &Value| item["request_id"].as_str().map(str::to_owned);
+        list.retain(|item| id(item).is_some_and(|id| request_ids.contains(&id)));
+        let count = request_ids.len();
+        (count > 0).then_some(Report::DecidedWithoutAWindow { count, list })
+    };
+    let answered = tokio::time::timeout(BROWSERS_WAIT, asked).await;
+    answered.ok().flatten()
 }
 
 /// Rings the terminal's bell; most terminals also flash their window or taskbar button.
@@ -725,6 +763,11 @@ enum Report {
         result: Result<Option<live::LiveCode>, String>,
     },
     TeamShares(Result<Vec<TeamShare>, String>),
+    /// The questions that were decided in a browser while no window was open.
+    DecidedWithoutAWindow {
+        count: usize,
+        list: Vec<Value>,
+    },
     /// Remote access as it is now; `None` when the service did not say.
     Browsers(Option<RemoteStatus>),
     /// The running service is from before remote access.
@@ -1278,6 +1321,9 @@ impl Service<'_> {
             Report::Shared { about, result } => {
                 app.shared(&about, result);
                 self.refresh(app).await;
+            }
+            Report::DecidedWithoutAWindow { count, list } => {
+                app.decided_without_a_window(count, &list);
             }
             Report::Browsers(status) => {
                 if app.browsers_told(status) {
@@ -2046,6 +2092,10 @@ impl Service<'_> {
                     self.change_browsers(app, Request::RemoteSet { on: false });
                 }
                 Effect::PairBrowser => self.change_browsers(app, Request::RemotePair),
+                Effect::Answering { id, on } => {
+                    let browser = Some(id);
+                    self.change_browsers(app, Request::RemoteApproval { on, browser });
+                }
                 Effect::ForgetBrowser { id } => {
                     self.change_browsers(app, Request::RemoteForget { browser: id });
                 }

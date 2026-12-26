@@ -395,6 +395,17 @@ pub(crate) fn wait_text(m: &Messages, wait: Option<QuestionWait>) -> String {
     m.get(&format!("inbox.waits.{}", wait.code()))
 }
 
+/// A question with its owner's last decision, in one line.
+pub(crate) fn decided_line(m: &Messages, item: &Value) -> String {
+    let args = [
+        ("login", printable(&text_field(item, "from"))),
+        ("alias", printable(&text_field(item, "alias"))),
+        ("question", printable(&text_field(item, "question"))),
+        ("decided", decisions(m, item).pop().unwrap_or_default()),
+    ];
+    crate::team::fmt_owned(m, "decided.line", &args)
+}
+
 fn state_text(m: &Messages, item: &Value) -> String {
     match waits_for(item) {
         Some(_) => m.get("inbox_state.queued"),

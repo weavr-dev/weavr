@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::{Block, Clear, Paragraph};
+use serde_json::Value;
+use weavr_types::Capability;
 
 use super::app::{App, Effect, Notice};
 use super::hits::{self, width};
@@ -12,8 +14,10 @@ use super::overlay::{Action, Input, Item, Overlay, Page, Panel, Picture, wrap};
 use super::shown::NAMES_FROM;
 use super::teammates::Sharings;
 use super::theme::Theme;
-use crate::browsers::{Arrivals, before_pairing, lasted, shown};
-use crate::ipc::{PairCode, PairPicture, PairState, RemoteConnected, RemoteStatus};
+use super::toasts::Opens;
+use crate::browsers::{Arrivals, before_answering, before_pairing, lasted, shown};
+use crate::inbox::decided_line;
+use crate::ipc::{PairCode, PairPicture, PairState, RemoteBrowser, RemoteConnected, RemoteStatus};
 use crate::output::iso8601_utc;
 use crate::output::now_ms;
 
@@ -381,12 +385,45 @@ impl App {
                 let id = b.id.clone();
                 Item::new(label, Action::AskForgetBrowser { id, name })
             }));
+            let open = Capability::Ask.may_be_approved_in_browser();
+            let browsers = status.browsers.iter().filter(|_| open);
+            items.extend(browsers.filter_map(|b| self.answers_item(b)));
             items.push(self.item("tui.browsers.turn_off", Action::TurnBrowsersOff));
         } else if self.browsers.status.is_some() {
             items.push(self.item("tui.browsers.turn_on", Action::TurnBrowsersOn));
         }
         items.push(self.item("tui.menu.back", Action::OpenPage(Page::Settings)));
         items
+    }
+
+    /// The switch "May answer questions" of one browser; none from a service that does not offer
+    /// it (`conversation-6` S-1).
+    fn answers_item(&self, browser: &RemoteBrowser) -> Option<Item> {
+        let on = browser.remote_approval?;
+        let (id, name) = (browser.id.clone(), shown(&browser.label, &browser.id));
+        let state = self.texts.get(match on {
+            true => "tui.browsers.on",
+            false => "tui.browsers.off",
+        });
+        let args = [("browser", name.as_str()), ("state", &state)];
+        let label = self.texts.fmt("tui.browsers.may_answer", &args);
+        let action = match on {
+            true => Action::EndAnswering(id),
+            false => Action::AskLetAnswer { id, name },
+        };
+        Some(Item::new(label, action))
+    }
+
+    /// Says what was decided in a browser while no window was open, and shows it on a click
+    /// (`conversation-6` A-2). `list` are those questions as the inbox has them.
+    pub fn decided_without_a_window(&mut self, count: usize, list: &[Value]) {
+        let count = count.to_string();
+        let said = self
+            .texts
+            .fmt("tui.toast.decided_in_browser", &[("count", &count)]);
+        let lines = list.iter().map(|item| decided_line(&self.texts, item));
+        let all: Vec<String> = std::iter::once(said.clone()).chain(lines).collect();
+        self.say_to_open(Opens::Text(all.join("\n")), said);
     }
 
     /// What a paired browser may do comes before the code; then the code and where it goes;
@@ -502,6 +539,24 @@ impl App {
                     ..Panel::default()
                 }));
             }
+            Action::AskLetAnswer { id, name } => {
+                let said = before_answering(&self.texts, &name);
+                let lines = said.into_iter().flat_map(|text| [text, String::new()]);
+                self.overlay = Some(Overlay::Panel(Panel {
+                    title: self.texts.get("tui.browsers.ask_answer_title"),
+                    lines: lines.collect(),
+                    items: vec![
+                        self.item("tui.menu.back", Action::OpenPage(Page::Browsers)),
+                        self.item("tui.browsers.let_answer", Action::LetAnswer(id)),
+                    ],
+                    ..Panel::default()
+                }));
+            }
+            Action::LetAnswer(id) => {
+                effects.push(Effect::Answering { id, on: true });
+                self.open_page(Page::Browsers, effects);
+            }
+            Action::EndAnswering(id) => effects.push(Effect::Answering { id, on: false }),
             Action::ForgetBrowser(id) => {
                 let mut known = self.browsers.status.iter().flat_map(|s| &s.browsers);
                 let name = known.find(|b| b.id == id).map(|b| shown(&b.label, &b.id));
@@ -518,6 +573,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use crate::tui::keys::{MouseButton, MouseEvent, MouseKind};
     use crate::tui::testing;
     use crate::tui::testing::sid;
 
@@ -527,7 +583,6 @@ mod tests {
     use weavr_types::{Layout, SplitDir};
 
     use super::*;
-    use crate::ipc::RemoteBrowser;
     use crate::messages::Messages;
 
     const AREA: Rect = Rect {
@@ -836,6 +891,123 @@ mod tests {
         app.refresh_page();
         assert!(said(&app).contains("Unutuldu: Chrome"), "{}", said(&app));
         assert_eq!(click(&mut app, "Kapat ve bağlı"), CUT);
+    }
+
+    const PHONE: &str = "rbr_1112131415161718191a1b1c";
+
+    /// The page of remote access with one paired browser; `may` as the service says it.
+    fn paired(may: Option<bool>) -> App {
+        let mut app = app();
+        let mut now = status(&[]);
+        now.browsers = vec![RemoteBrowser {
+            id: PHONE.into(),
+            label: "Chrome · Android".into(),
+            paired_at_ms: 1_766_400_000_000,
+            last_used_at_ms: 1_766_400_000_000,
+            remote_approval: may,
+        }];
+        let _ = app.browsers_told(Some(now));
+        app.open_page(Page::Browsers, &mut Vec::new());
+        app
+    }
+
+    /// `conversation-6` S-3: the whole text stands there first, and Enter alone changes nothing.
+    #[cfg(feature = "answer-in-browser")]
+    #[test]
+    fn ac_1_a_browser_may_not_answer_before_its_text_was_shown() {
+        let mut app = paired(Some(false));
+        let row = "Soru yanıtlanabilir: Chrome · Android (kapalı)";
+        assert!(click(&mut app, row).is_empty(), "asks first");
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no text")
+        };
+        let lines = panel.lines.join(" ");
+        for part in [
+            "sorularını ve gitmeden önce yanıtları okuyabilecek",
+            "kabul edip reddedebilecek",
+            "senin adına yanıt yazıp gönderebileceksin",
+            "Paylaşmak, iş vermek ve ayar değiştirmek buna dahil değil",
+            "o tarayıcıyı eline alan herkes",
+            "bu bilgisayardaki bir tarayıcı için açma",
+        ] {
+            assert!(lines.contains(part), "{part}: {lines}");
+        }
+        // Whole, also in a small window.
+        for part in [
+            "Chrome · Android tarayıcısında ekip",
+            "çalışan bir ajan",
+            "Geri",
+        ] {
+            assert!(said(&app).contains(part), "{part}: {}", said(&app));
+        }
+        app.a_while_later(AREA);
+        assert!(app.on_keys(b"\r", AREA).is_empty());
+        assert_eq!(app.overlay_page(), Some(Page::Browsers), "back");
+        click(&mut app, row);
+        let id = || PHONE.to_owned();
+        let on = Effect::Answering { id: id(), on: true };
+        assert_eq!(click(&mut app, "Yanıtlanabilsin"), [on]);
+        assert_eq!(app.overlay_page(), Some(Page::Browsers));
+
+        // Taking it back asks nothing.
+        let mut app = paired(Some(true));
+        let row = "Soru yanıtlanabilir: Chrome · Android (açık)";
+        let off = Effect::Answering {
+            id: id(),
+            on: false,
+        };
+        assert_eq!(click(&mut app, row), [off]);
+    }
+
+    /// WR-SEC-13, and a service from before it.
+    #[test]
+    fn a_window_offers_no_switch_that_the_service_or_this_build_does_not_have() {
+        let open = cfg!(feature = "answer-in-browser");
+        for (may, offered) in [(None, false), (Some(false), open), (Some(true), open)] {
+            let app = paired(may);
+            let there = said(&app).contains("yanıtlanabilir");
+            assert_eq!(there, offered, "{may:?}: {}", said(&app));
+        }
+    }
+
+    /// `conversation-6` A-2: how many, and a click leads to them.
+    #[test]
+    fn ac_10_a_window_says_what_was_decided_without_one() {
+        let mut app = app();
+        let item = |id: &str, question: &str, what: &str| {
+            serde_json::json!({"request_id": id, "from": "deniz", "alias": "api",
+                "question": question, "decided": [
+                    {"what": what, "at_ms": 1_800_000_000_000_i64, "browser": "Chrome · Android"}]})
+        };
+        let list = [
+            item("r1", "Hangi port?", "send"),
+            item("r2", "Ya adres?", "decline"),
+        ];
+        app.decided_without_a_window(2, &list);
+        let news = "Tarayıcıdan karar verilen soru: 2 (pencere yoktu)";
+        assert!(said(&app).contains(news), "{}", said(&app));
+        // Not at once: a message that just came takes no press.
+        let all = rows(&app, AREA);
+        let row = all.iter().position(|r| r.contains("karar verilen"));
+        let event = MouseEvent {
+            kind: MouseKind::Press(MouseButton::Left),
+            col: 40,
+            row: u16::try_from(row.unwrap()).unwrap(),
+            mods: 0,
+        };
+        app.on_mouse_at(event, AREA, Instant::now() + Duration::from_secs(5));
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("{}", said(&app))
+        };
+        let lines = panel.lines.join(" ");
+        for part in [
+            "@deniz · api: Hangi port?",
+            "Chrome · Android tarayıcısından gönderildi (2027-01-15T08:00:00Z)",
+            "@deniz · api: Ya adres?",
+            "Chrome · Android tarayıcısından reddedildi",
+        ] {
+            assert!(lines.contains(part), "{part}: {lines}");
+        }
     }
 
     fn account() -> crate::account::Account {
