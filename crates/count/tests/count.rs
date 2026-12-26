@@ -439,6 +439,24 @@ fn ac_10_a_no_while_messages_wait_stops_them_and_a_new_yes_waits_anew() {
     assert_eq!(run(&mut state, noon, MIDNIGHT + DAY, SHORT).len(), 2);
 }
 
+#[test]
+fn which_mods_are_on_is_not_written_down_without_a_yes() {
+    let mut state = State::default();
+    open_app(&mut state, &["weavr-dev/mod-to-do"], MIDNIGHT);
+    let written = |state: &State| serde_json::to_string(&state.kept(&here())).unwrap();
+    assert!(!written(&state).contains("mod-to-do"));
+    state.answer(QUESTION, true).unwrap();
+    assert!(written(&state).contains("mod-to-do"));
+    // What went stays known after a no, so that it does not go again on that day.
+    turn(&mut state, MIDNIGHT, SHORT);
+    assert!(turn(&mut state, MIDNIGHT + MINUTE, SHORT).is_some());
+    state.answer(QUESTION, false).unwrap();
+    let mut state = restart(&state.kept(&here()), MIDNIGHT + MINUTE);
+    state.answer(QUESTION, true).unwrap();
+    let gone = run(&mut state, MIDNIGHT + MINUTE, MIDNIGHT + DAY, SHORT);
+    assert_eq!(gone, []);
+}
+
 /// What a program with another question left behind.
 fn left_by(question: u32, yes: bool) -> State {
     let file = format!(

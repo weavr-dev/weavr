@@ -131,6 +131,11 @@ impl Updates {
         weavr_update::look(&Source::from_env()?, &self.store, place).await
     }
 
+    /// Whether they do not come by themselves.
+    pub(crate) fn off(&self) -> bool {
+        self.store.load().off
+    }
+
     pub(crate) async fn status(&self, look: bool) -> Response {
         if !look {
             return Response::Update(Box::new(self.view()));

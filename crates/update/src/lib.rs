@@ -14,7 +14,7 @@ mod time;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use release::{Release, Source};
+pub use release::{Release, Source, on_this_computer};
 pub use store::{Installed, State, Store};
 
 /// Why there is no new version now. The surfaces word it by [`UpdateError::code`].

@@ -20,6 +20,7 @@ pub(super) fn start(handler: &Arc<DaemonHandler>) {
     handler.look_at_shares();
     handler.compare_shares_again();
     handler.follow_releases();
+    handler.count_daily();
     #[cfg(target_os = "linux")]
     handler.collect_orphans();
     // Links only while this computer is logged in (WR-ARC-03).
@@ -41,6 +42,18 @@ impl DaemonHandler {
                 updates.turn().await;
                 drop(updates);
                 tokio::time::sleep(crate::updates::TURN).await;
+            }
+        });
+    }
+
+    /// The daily count (`count-1`), which sends nothing without a yes.
+    fn count_daily(&self) {
+        let count = Arc::downgrade(&self.count);
+        self.runtime.spawn(async move {
+            while let Some(count) = count.upgrade() {
+                count.turn().await;
+                drop(count);
+                tokio::time::sleep(crate::count::TURN).await;
             }
         });
     }

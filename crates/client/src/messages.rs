@@ -349,6 +349,23 @@ pub enum Request {
     UpdateAutomatic {
         on: bool,
     },
+    /// The daily count (`count-1`); [`Response::Count`], as for the three below. Sends nothing.
+    CountStatus,
+    /// A window in front would show the question now. `ask` in the answer is true for the first
+    /// one only, so a surface whose question has another number than `question` in a
+    /// [`CountView`] does not send this. A person's.
+    CountAsk,
+    /// The answer to the question with this number. A yes is a person's, a no anybody's.
+    CountAnswer {
+        question: u32,
+        yes: bool,
+    },
+    /// The app is open now, in this version and with these mods of the gallery on:
+    /// `owner/repository`, at most 50. A person's.
+    CountApp {
+        version: String,
+        mods: Vec<String>,
+    },
     /// Starts logging this computer in; [`Response::LoginStarted`] has what to show. A person's,
     /// like everything that changes the account, its devices and its teams (OQ-19).
     LoginStart {
@@ -781,6 +798,7 @@ pub enum Response {
     },
     Remote(Box<RemoteStatus>),
     Update(Box<UpdateView>),
+    Count(Box<CountView>),
     RemoteCode {
         code: PairCode,
         /// [`RemoteStatus::offer`] while the status is about this code.
@@ -972,6 +990,24 @@ pub struct UpdateView {
     /// The build of the desktop app that this request installed.
     #[serde(default)]
     pub app: Option<String>,
+}
+
+/// The daily count (`count-1`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountView {
+    pub on: bool,
+    /// `not_a_release`, `other_folder`, `environment`, `said_no` or `not_answered`: the first
+    /// that holds.
+    pub off_because: Option<String>,
+    /// The number of the question that is asked now.
+    pub question: u32,
+    /// The question is to be shown now: only ever in the answer to a [`Request::CountAsk`].
+    #[serde(default)]
+    pub ask: bool,
+    /// Exactly what belongs to today, or would if it were on.
+    pub messages: Vec<String>,
+    /// The last day in UTC on which something was sent, `YYYY-MM-DD`.
+    pub last_day: Option<String>,
 }
 
 /// Remote access as this computer's surfaces show it.

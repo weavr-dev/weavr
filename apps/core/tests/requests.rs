@@ -114,6 +114,21 @@ fn updates() -> Vec<Request> {
     ]
 }
 
+/// `count-1` AC-9: a program cannot allow the daily count, use up its question or name mods.
+fn counted() -> Vec<Request> {
+    vec![
+        Request::CountAnswer {
+            question: 1,
+            yes: true,
+        },
+        Request::CountAsk,
+        Request::CountApp {
+            version: "1.0.24".into(),
+            mods: vec!["weavr-dev/mod-to-do".into()],
+        },
+    ]
+}
+
 fn reads() -> Vec<Request> {
     let team = || "team_1".to_owned();
     vec![
@@ -142,8 +157,18 @@ async fn speaks_from_inside_a_session() {
     let home = std::env::var_os("WEAVR_HOME").unwrap();
     let mut conn = connected(Path::new(&home)).await;
     let mut said = Vec::new();
-    for request in changes().into_iter().chain(updates()).chain(reads()) {
+    let refused = changes().into_iter().chain(updates()).chain(counted());
+    for request in refused.chain(reads()) {
         said.push(code(&conn.call(request).await.unwrap()).to_owned());
+    }
+    // A no is anybody's.
+    let no = Request::CountAnswer {
+        question: 1,
+        yes: false,
+    };
+    match conn.call(no).await.unwrap() {
+        Response::Count(view) => said.push(view.off_because.unwrap()),
+        other => panic!("{other:?}"),
     }
     let file = Path::new(&home).join("said.txt");
     std::fs::write(file.with_extension("part"), said.join("\n")).unwrap();
@@ -168,13 +193,14 @@ fn a_program_in_a_session_changes_nothing_over_the_pipe() {
     assert!(wait_until(Duration::from_secs(60), || file.exists()));
     let said = std::fs::read_to_string(&file).unwrap();
     let mut said = said.lines();
-    for request in changes().into_iter().chain(updates()) {
+    for request in changes().into_iter().chain(updates()).chain(counted()) {
         assert_eq!(said.next(), Some("refused_from_session"), "{request:?}");
     }
     // Reading stays open; here there is only nothing to read.
     for request in reads() {
         assert_eq!(said.next(), Some("not_logged_in"), "{request:?}");
     }
+    assert_eq!(said.next(), Some("said_no"));
 }
 
 /// Not a test of its own: asks whether it counts as a person and writes down the answer.

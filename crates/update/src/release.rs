@@ -186,6 +186,13 @@ fn base(named: Option<String>) -> Result<String, UpdateError> {
     }
 }
 
+/// The address on this computer that `WEAVR_RELEASES_URL` names, as in tests.
+pub fn on_this_computer() -> Option<String> {
+    let base = base(std::env::var("WEAVR_RELEASES_URL").ok()).ok()?;
+    let local = reqwest::Url::parse(&base).is_ok_and(|url| is_local(&url));
+    local.then(|| base.trim_end_matches('/').to_owned())
+}
+
 impl Source {
     /// weavr.dev, for the system this program was built for; `WEAVR_RELEASES_URL` may name this
     /// computer instead.
