@@ -59,9 +59,9 @@ dir="${dir%/}"
 
 fetch() {
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$1" -o "$2"
+        curl -fsSL --connect-timeout 20 "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then
-        wget -q "$1" -O "$2"
+        wget -q -T 20 -t 3 "$1" -O "$2"
     else
         fail "needs curl or wget" "curl ya da wget gerekli"
     fi
@@ -110,7 +110,14 @@ if [ "${WEAVR_NO_AUTO_UPDATE:-}" != 1 ]; then
     say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" \
         "sen kapatmadıkça Weavr günde bir kez weavr.dev'de yeni sürüme bakar ve onu kurar. Kapatmak için: weavr update --off"
 fi
-fetch "$url" "$tmp/weavr.tar.gz" || fail "cannot download $url" "$url indirilemedi"
+# The file may be at GitHub, which some networks block. A copy is beside the list, and is compared
+# like the file itself.
+copy="$releases/files/${url##*/}"
+if ! fetch "$url" "$tmp/weavr.tar.gz"; then
+    [ "$url" != "$copy" ] || fail "cannot download $url" "$url indirilemedi"
+    say "cannot download $url; taking the copy at $copy" "$url indirilemedi; $copy adresindeki kopyası alınıyor"
+    fetch "$copy" "$tmp/weavr.tar.gz" || fail "cannot download $copy" "$copy indirilemedi"
+fi
 actual="$(sha256 "$tmp/weavr.tar.gz")"
 if [ "$actual" != "$expected" ]; then
     fail "the download is damaged or was changed (checksum mismatch); nothing was installed" \

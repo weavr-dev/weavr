@@ -63,7 +63,7 @@ function Get-Url($url, $file) {
     # Windows' own curl.exe when there is one (Windows 10 1803 or newer); PowerShell otherwise.
     $curl = Join-Path $env:SystemRoot "System32\curl.exe"
     if (Test-Path $curl) {
-        & $curl -fsSL $url -o $file
+        & $curl -fsSL --connect-timeout 20 $url -o $file
         if ($LASTEXITCODE) { Fail "cannot download {0}" "{0} indirilemedi" $url }
     } else {
         try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file }
@@ -133,7 +133,15 @@ try {
     if ($env:WEAVR_NO_AUTO_UPDATE -ne "1") {
         Say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" "sen kapatmad\u0131k\u00e7a Weavr g\u00fcnde bir kez weavr.dev'de yeni s\u00fcr\u00fcme bakar ve onu kurar. Kapatmak i\u00e7in: weavr update --off"
     }
-    Get-Url $t.url "$tmp\weavr.zip"
+    # The file may be at GitHub, which some networks block. A copy is beside the list, and is
+    # compared like the file itself.
+    $copy = "$releases/files/" + $t.url.Substring($t.url.LastIndexOf("/") + 1)
+    try { Get-Url $t.url "$tmp\weavr.zip" }
+    catch {
+        if ($t.url -eq $copy) { throw }
+        Say "cannot download {0}; taking the copy at {1}" "{0} indirilemedi; {1} adresindeki kopyas\u0131 al\u0131n\u0131yor" @($t.url, $copy)
+        Get-Url $copy "$tmp\weavr.zip"
+    }
     # .NET, not Get-FileHash or Expand-Archive: those fail when PowerShell 7 starts 5.1.
     $stream = [IO.File]::OpenRead("$tmp\weavr.zip")
     try { $got = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) } finally { $stream.Close() }
