@@ -1,0 +1,848 @@
+##### weavr 
+Terminals for coding agents, alone or as a team. Plain `weavr` opens the interface in this folder.
+
+Usage: weavr [COMMAND]
+
+Start and look:
+  sessions      List the terminals on this computer: name, state, folder and id
+  session       Start, show, rename, describe or end one terminal
+  workspace     Open a project folder in the interface, or list the ones you opened
+Agents:
+  agents        List the agents in your terminals and whether one waits for you
+  ask           Ask an agent a question: one here, or one a teammate shares with you
+  skill         Teach your agents to find who knows something and ask them
+  mcp           Give an agent Weavr's own tools (MCP); the agent starts this, not you
+Team and sharing:
+  grant         Share a terminal, a workspace or everything here with your team
+  grants        List what you share and what is shared with you
+  revoke        Stop sharing: with one person, or with everyone
+  inbox         List the questions teammates sent to your agents; accept or decline them
+  conversation  Look up a question you asked a teammate, or cancel it
+  teams         List your teams; the active one is marked
+  team          Create a team, invite people, manage members, see what they share
+This computer and your account:
+  login         Log in, for teams and remote access; local use needs no account
+  logout        Remove this computer from the account; its terminals keep running
+  whoami        Show the account this computer is logged in to, if any
+  status        Show whether you are logged in and connected to the server
+  devices       List the computers of your account, rename or remove one
+  remote        Use this computer's terminals from your own browser
+  daemon        Stop the local service that keeps your terminals running
+Keeping Weavr current:
+  update        Install the newest Weavr now; it never ends a terminal
+
+Examples:
+  weavr session start -- claude               Start an agent in a new terminal
+  weavr ask api "Where are the migrations?"   Ask the agent in the terminal named api
+  weavr grant @deniz api --ask --duration 2h  Let Deniz ask that agent for two hours
+
+  -h, --help     Show this help
+  -V, --version  Show which version this is; with --verbose also the commit it was made from
+
+##### weavr sessions
+List the terminals on this computer: name, state, folder and id
+
+Usage: weavr sessions [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr session
+Start, show, rename, describe or end one terminal
+
+Usage: weavr session <COMMAND>
+
+Commands:
+  start      Start a program in a new terminal; your shell if you name none
+  terminate  End a terminal: its program stops
+  attach     Show a terminal in this window; Ctrl+B, then d leaves it running
+  rename     Give a terminal a new name; its id stays the same
+  describe   Say in one line what a terminal is for
+  help       Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr session start
+Start a program in a new terminal; your shell if you name none
+
+It runs in the background. To see it: weavr session attach <name>
+
+Usage: weavr session start [OPTIONS] [-- <COMMAND>...]
+
+Arguments:
+  [COMMAND]...  The program and its arguments, after --
+
+Options:
+      --name <NAME>   What to call it; the program's name if you leave it out
+      --cwd <FOLDER>  The folder it starts in; this one if you leave it out
+      --json          Print the result as JSON, for scripts
+  -h, --help          Show this help
+
+##### weavr session terminate
+End a terminal: its program stops
+
+Usage: weavr session terminate [OPTIONS] <TERMINAL>
+
+Arguments:
+  <TERMINAL>  The terminal's name or id, as weavr sessions shows them
+
+Options:
+      --yes   Do it without asking first
+  -h, --help  Show this help
+
+##### weavr session attach
+Show a terminal in this window; Ctrl+B, then d leaves it running
+
+Usage: weavr session attach <TERMINAL>
+
+Arguments:
+  <TERMINAL>  The terminal's name or id, as weavr sessions shows them
+
+Options:
+  -h, --help  Show this help
+
+##### weavr session rename
+Give a terminal a new name; its id stays the same
+
+Usage: weavr session rename <TERMINAL> <NAME>
+
+Arguments:
+  <TERMINAL>  The terminal's name or id, as weavr sessions shows them
+  <NAME>      Its new name, without spaces, @ or /
+
+Options:
+  -h, --help  Show this help
+
+##### weavr session describe
+Say in one line what a terminal is for
+
+Agents, and teammates who see its name, read this to know whom to ask.
+
+Usage: weavr session describe [OPTIONS] <TERMINAL> [TEXT]
+
+Arguments:
+  <TERMINAL>  The terminal's name or id, as weavr sessions shows them
+  [TEXT]      What it is for, at most 160 characters
+
+Options:
+      --clear  Remove the description
+  -h, --help   Show this help
+
+##### weavr workspace
+Open a project folder in the interface, or list the ones you opened
+
+Usage: weavr workspace <COMMAND>
+
+Commands:
+  open  Open a folder as a workspace in the interface
+  list  List your workspaces, the one used last first
+  help  Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr workspace open
+Open a folder as a workspace in the interface
+
+Usage: weavr workspace open [FOLDER]
+
+Arguments:
+  [FOLDER]  The project folder; this one if you leave it out
+
+Options:
+  -h, --help  Show this help
+
+##### weavr workspace list
+List your workspaces, the one used last first
+
+Usage: weavr workspace list [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr agents
+List the agents in your terminals and whether one waits for you
+
+Usage: weavr agents [OPTIONS] [COMMAND]
+
+Commands:
+  start     Start an agent in a terminal of its own
+  wait      Wait until an agent is done or asks something
+  features  Show what Weavr can do with the agent in a terminal
+  explain   Show how Weavr reads the screen of the agent in a terminal
+  template  Print the template Weavr reads a tool's screen with
+  help      Show this help, or the help of a command
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr agents start
+Start an agent in a terminal of its own
+
+An open interface shows it as a new tab. It has your permissions and asks for its own.
+Which models there are is up to the tool.
+
+Usage: weavr agents start [OPTIONS] <TOOL> [TASK]
+
+Arguments:
+  <TOOL>  The tool: claude-code, codex, opencode, qwen… A wrong name lists all of them
+  [TASK]  What it begins with, in quotes
+
+Options:
+      --model <MODEL>  The model, as the tool calls it; for opencode provider/model
+      --name <NAME>    What to call it; the tool's name if you leave it out
+      --cwd <FOLDER>   The folder it starts in; this one if you leave it out
+      --json           Print the result as JSON, for scripts
+  -h, --help           Show this help
+
+##### weavr agents wait
+Wait until an agent is done or asks something
+
+It goes on waiting while subagents work.
+A command in the background may never end, so it is named but not waited for.
+
+Usage: weavr agents wait [OPTIONS] <TERMINAL>
+
+Arguments:
+  <TERMINAL>  The terminal's name or id, as weavr sessions shows them
+
+Options:
+      --json               Print the result as JSON, for scripts
+      --timeout <SECONDS>  How many seconds to wait at most; 300 if you leave it out
+  -h, --help               Show this help
+
+##### weavr agents features
+Show what Weavr can do with the agent in a terminal
+
+Usage: weavr agents features [OPTIONS] <TERMINAL>
+
+Arguments:
+  <TERMINAL>  The terminal's name or id, as weavr sessions shows them
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr agents explain
+Show how Weavr reads the screen of the agent in a terminal
+
+Use this when the state shown for an agent is wrong, or to write a template for another tool.
+
+Usage: weavr agents explain [OPTIONS] <TERMINAL>
+
+Arguments:
+  <TERMINAL>  The terminal's name or id, as weavr sessions shows them
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr agents template
+Print the template Weavr reads a tool's screen with
+
+Usage: weavr agents template <TOOL>
+
+Arguments:
+  <TOOL>  The tool: claude-code, codex, opencode, antigravity, qwen, …
+
+Options:
+  -h, --help  Show this help
+
+##### weavr ask
+Ask an agent a question: one here, or one a teammate shares with you
+
+An agent on this computer is asked in a separate read-only run; its own work goes on.
+A teammate's agent answers once its owner accepts the question.
+
+Usage: weavr ask [OPTIONS] <TERMINAL> <QUESTION>
+
+Arguments:
+  <TERMINAL>  A terminal here by name or id, or a teammate's, like @deniz/frontend
+  <QUESTION>  What you want to know, in quotes
+
+Options:
+      --json               Print the result as JSON, for scripts
+      --timeout <SECONDS>  How long to wait for the answer; 300 if you leave it out
+  -h, --help               Show this help
+
+##### weavr skill
+Teach your agents to find who knows something and ask them
+
+Without a command, shows where the Weavr skill is installed.
+
+Usage: weavr skill [OPTIONS] [COMMAND]
+
+Commands:
+  install  Put the skill where your agents look for it, or bring it up to date
+  remove   Take the skill away from your agents
+  help     Show this help, or the help of a command
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr skill install
+Put the skill where your agents look for it, or bring it up to date
+
+Usage: weavr skill install [OPTIONS]
+
+Options:
+      --force  Also replace a copy that was changed by hand
+  -h, --help   Show this help
+
+##### weavr skill remove
+Take the skill away from your agents
+
+Usage: weavr skill remove [OPTIONS]
+
+Options:
+      --force  Also remove a copy that was changed by hand
+  -h, --help   Show this help
+
+##### weavr mcp
+Give an agent Weavr's own tools (MCP); the agent starts this, not you
+
+Usage: weavr mcp
+
+Options:
+  -h, --help  Show this help
+
+##### weavr grant
+Share a terminal, a workspace or everything here with your team
+
+You choose whether they see its name, its state, or may also ask its agent. Nobody can watch the
+terminal or type into it. Before anything is shared, you see what they can and cannot do.
+
+Usage: weavr grant [OPTIONS] <WHO> <TERMINAL|--workspace [<FOLDER>]|--everything>
+
+Arguments:
+  <WHO>       A teammate, @login, or everyone for the whole team
+  [TERMINAL]  The terminal's name or id
+
+Options:
+      --workspace [<FOLDER>]  Every terminal of a workspace, later ones too; without a folder,
+                              of this one
+      --everything            Every terminal on this computer, later ones too
+      --ask                   They see it and its state and may ask its agent; you accept each
+                              question, and the agent's answer goes back by itself
+      --capability <WHAT>     Only one thing instead of --ask: discover, status or ask;
+                              repeat it for more
+      --duration <TIME>       For how long: 30m, 4h, 7d or unlimited; 1h if you leave it out
+      --approve <WHAT>        What you are asked about: both (each question and each answer),
+                              questions (the default), answers, or nothing
+      --team <TEAM>           The team you share in, if you have several with that person
+      --yes                   Do it without asking first
+      --json                  Print the result as JSON, for scripts
+  -h, --help                  Show this help
+
+##### weavr grants
+List what you share and what is shared with you
+
+Usage: weavr grants [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr revoke
+Stop sharing: with one person, or with everyone
+
+Usage: weavr revoke [OPTIONS] <@LOGIN> <TERMINAL|--workspace [<FOLDER>]|--everything>
+       weavr revoke [OPTIONS] --all <TERMINAL|--workspace [<FOLDER>]|--everything>
+
+Arguments:
+  [@LOGIN TERMINAL]...  The person and the terminal; with --all, --workspace or --everything
+                        only the one that is left
+
+Options:
+      --workspace [<FOLDER>]  What you shared as a workspace; without a folder, this one
+      --everything            What you shared as everything on this computer
+      --capability <WHAT>     Take back only this: discover, status or ask
+      --all                   From everyone you share it with
+  -h, --help                  Show this help
+
+##### weavr inbox
+List the questions teammates sent to your agents; accept or decline them
+
+Usage: weavr inbox [OPTIONS] [COMMAND]
+
+Commands:
+  show     Show a question, who asks, and the draft answer if there is one
+  accept   Give the question to the agent in that terminal; its answer goes back by itself
+  decline  Turn the question down; the asker is not told why
+  release  Send the draft answer, or your own with --text; it cannot be taken back
+  discard  Throw the draft away; the asker sees the question declined
+  help     Show this help, or the help of a command
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr inbox show
+Show a question, who asks, and the draft answer if there is one
+
+Usage: weavr inbox show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The question's id, as weavr inbox shows it
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr inbox accept
+Give the question to the agent in that terminal; its answer goes back by itself
+
+Usage: weavr inbox accept <ID>
+
+Arguments:
+  <ID>  The question's id, as weavr inbox shows it
+
+Options:
+  -h, --help  Show this help
+
+##### weavr inbox decline
+Turn the question down; the asker is not told why
+
+Usage: weavr inbox decline <ID>
+
+Arguments:
+  <ID>  The question's id, as weavr inbox shows it
+
+Options:
+  -h, --help  Show this help
+
+##### weavr inbox release
+Send the draft answer, or your own with --text; it cannot be taken back
+
+Usage: weavr inbox release [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The question's id, as weavr inbox shows it
+
+Options:
+      --text <TEXT>  Send this text; also answers a question no agent has answered
+      --yes          Do it without asking first
+  -h, --help         Show this help
+
+##### weavr inbox discard
+Throw the draft away; the asker sees the question declined
+
+Usage: weavr inbox discard <ID>
+
+Arguments:
+  <ID>  The question's id, as weavr inbox shows it
+
+Options:
+  -h, --help  Show this help
+
+##### weavr conversation
+Look up a question you asked a teammate, or cancel it
+
+Usage: weavr conversation <COMMAND>
+
+Commands:
+  list    List the questions you asked, the newest first
+  show    Show how the question stands and, once it came, the answer
+  cancel  Cancel a question that still waits; an answer that came stays
+  help    Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr conversation list
+List the questions you asked, the newest first
+
+Usage: weavr conversation list [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr conversation show
+Show how the question stands and, once it came, the answer
+
+Usage: weavr conversation show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The question's id, as weavr ask printed it
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr conversation cancel
+Cancel a question that still waits; an answer that came stays
+
+Usage: weavr conversation cancel <ID>
+
+Arguments:
+  <ID>  The question's id, as weavr ask printed it
+
+Options:
+  -h, --help  Show this help
+
+##### weavr teams
+List your teams; the active one is marked
+
+Usage: weavr teams [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr team
+Create a team, invite people, manage members, see what they share
+
+These act on the active team, or on the one named with --team.
+weavr team use changes the active one.
+
+Usage: weavr team <COMMAND>
+
+Commands:
+  create    Create a team; you become its owner
+  use       Choose the active team, the one commands act on
+  sessions  List the terminals teammates share with you, and their state
+  members   List the team's members and their roles
+  invite    Invite one person, or with --open whoever uses the code first
+  invites   List the invites nobody has used yet
+  uninvite  Cancel an invite nobody has used yet
+  join      Join a team you were invited to
+  role      Change what a member may do in the team
+  remove    Remove a member from the team
+  leave     Leave the team
+  transfer  Make another member the owner; you stay on as admin
+  rename    Give the team a new name
+  delete    Delete the team for everyone; asks you to type its name
+  help      Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr team create
+Create a team; you become its owner
+
+Usage: weavr team create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  What to call the team
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr team use
+Choose the active team, the one commands act on
+
+Usage: weavr team use <TEAM>
+
+Arguments:
+  <TEAM>  The team's name or id, as weavr teams shows them
+
+Options:
+  -h, --help  Show this help
+
+##### weavr team sessions
+List the terminals teammates share with you, and their state
+
+Usage: weavr team sessions [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr team members
+List the team's members and their roles
+
+Usage: weavr team members [OPTIONS]
+
+Options:
+      --team <TEAM>  Another team than the active one, by name or id
+      --json         Print the result as JSON, for scripts
+  -h, --help         Show this help
+
+##### weavr team invite
+Invite one person, or with --open whoever uses the code first
+
+Usage: weavr team invite [OPTIONS] [@LOGIN]
+
+Arguments:
+  [@LOGIN]  Whom to invite, @login; only they can use the invite
+
+Options:
+      --open            Anyone who has the code can use the invite, once
+      --expires <TIME>  How long the invite works, for example 24h or 7d
+      --team <TEAM>     Another team than the active one, by name or id
+      --json            Print the result as JSON, for scripts
+  -h, --help            Show this help
+
+##### weavr team invites
+List the invites nobody has used yet
+
+Usage: weavr team invites [OPTIONS]
+
+Options:
+      --team <TEAM>  Another team than the active one, by name or id
+      --json         Print the result as JSON, for scripts
+  -h, --help         Show this help
+
+##### weavr team uninvite
+Cancel an invite nobody has used yet
+
+Usage: weavr team uninvite [OPTIONS] <INVITE>
+
+Arguments:
+  <INVITE>  The invite's id, as weavr team invites shows it
+
+Options:
+      --team <TEAM>  Another team than the active one, by name or id
+  -h, --help         Show this help
+
+##### weavr team join
+Join a team you were invited to
+
+Usage: weavr team join <CODE>
+
+Arguments:
+  <CODE>  The invite's code or link
+
+Options:
+  -h, --help  Show this help
+
+##### weavr team role
+Change what a member may do in the team
+
+Usage: weavr team role [OPTIONS] <@LOGIN> <ROLE>
+
+Arguments:
+  <@LOGIN>  The teammate, @login
+  <ROLE>    admin manages members, member does not
+
+Options:
+      --team <TEAM>  Another team than the active one, by name or id
+  -h, --help         Show this help
+
+##### weavr team remove
+Remove a member from the team
+
+Usage: weavr team remove [OPTIONS] <@LOGIN>
+
+Arguments:
+  <@LOGIN>  The teammate, @login
+
+Options:
+      --yes          Do it without asking first
+      --team <TEAM>  Another team than the active one, by name or id
+  -h, --help         Show this help
+
+##### weavr team leave
+Leave the team
+
+Usage: weavr team leave [OPTIONS]
+
+Options:
+      --yes          Do it without asking first
+      --team <TEAM>  Another team than the active one, by name or id
+  -h, --help         Show this help
+
+##### weavr team transfer
+Make another member the owner; you stay on as admin
+
+Usage: weavr team transfer [OPTIONS] <@LOGIN>
+
+Arguments:
+  <@LOGIN>  The teammate, @login
+
+Options:
+      --yes          Do it without asking first
+      --team <TEAM>  Another team than the active one, by name or id
+  -h, --help         Show this help
+
+##### weavr team rename
+Give the team a new name
+
+Usage: weavr team rename [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Its new name
+
+Options:
+      --team <TEAM>  Another team than the active one, by name or id
+  -h, --help         Show this help
+
+##### weavr team delete
+Delete the team for everyone; asks you to type its name
+
+Usage: weavr team delete [OPTIONS]
+
+Options:
+      --confirm <NAME>  The team's name, so that you are not asked for it
+      --team <TEAM>     Another team than the active one, by name or id
+  -h, --help            Show this help
+
+##### weavr login
+Log in, for teams and remote access; local use needs no account
+
+Usage: weavr login [OPTIONS]
+
+Options:
+      --server <ADDRESS>  Your own Weavr server, for example https://weavr.example.org
+      --name <NAME>       This computer's name in the account; its own name if you leave it out
+  -h, --help              Show this help
+
+##### weavr logout
+Remove this computer from the account; its terminals keep running
+
+Usage: weavr logout
+
+Options:
+  -h, --help  Show this help
+
+##### weavr whoami
+Show the account this computer is logged in to, if any
+
+Usage: weavr whoami
+
+Options:
+  -h, --help  Show this help
+
+##### weavr status
+Show whether you are logged in and connected to the server
+
+Usage: weavr status [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr devices
+List the computers of your account, rename or remove one
+
+Usage: weavr devices [OPTIONS] [COMMAND]
+
+Commands:
+  rename  Give a computer a new name in the account
+  remove  Remove a computer from the account; it is disconnected at once
+  help    Show this help, or the help of a command
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr devices rename
+Give a computer a new name in the account
+
+Usage: weavr devices rename <COMPUTER> <NAME>
+
+Arguments:
+  <COMPUTER>  The computer's name, as weavr devices shows it, or its id
+  <NAME>      Its new name
+
+Options:
+  -h, --help  Show this help
+
+##### weavr devices remove
+Remove a computer from the account; it is disconnected at once
+
+Usage: weavr devices remove [OPTIONS] <COMPUTER>
+
+Arguments:
+  <COMPUTER>  The computer's name, as weavr devices shows it, or its id
+
+Options:
+      --yes   Do it without asking first
+  -h, --help  Show this help
+
+##### weavr remote
+Use this computer's terminals from your own browser
+
+Off until you turn it on; needs an account. Without a command, shows whether it is on and which
+browsers are connected and paired.
+
+Usage: weavr remote [OPTIONS] [COMMAND]
+
+Commands:
+  on      Let the browsers you paired reach this computer
+  off     Cut connected browsers and let none in
+  pair    Show a code to type in your browser, and wait for it
+  forget  Forget a paired browser; it can no longer connect
+  help    Show this help, or the help of a command
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
+
+##### weavr remote on
+Let the browsers you paired reach this computer
+
+Usage: weavr remote on
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote off
+Cut connected browsers and let none in
+
+Usage: weavr remote off
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote pair
+Show a code to type in your browser, and wait for it
+
+Usage: weavr remote pair
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote forget
+Forget a paired browser; it can no longer connect
+
+Usage: weavr remote forget <BROWSER>
+
+Arguments:
+  <BROWSER>  The browser's name or id, as weavr remote shows them
+
+Options:
+  -h, --help  Show this help
+
+##### weavr daemon
+Stop the local service that keeps your terminals running
+
+Usage: weavr daemon <COMMAND>
+
+Commands:
+  stop  Stop the local service; every terminal it runs ends
+  help  Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr daemon stop
+Stop the local service; every terminal it runs ends
+
+Usage: weavr daemon stop [OPTIONS]
+
+Options:
+      --yes   Do it without asking first
+  -h, --help  Show this help
+
+##### weavr update
+Install the newest Weavr now; it never ends a terminal
+
+New versions also come by themselves, unless you turn that off.
+
+Usage: weavr update [OPTIONS]
+
+Options:
+      --check  Only say whether there is a newer one
+      --on     Let new versions come by themselves
+      --off    Install new versions only when you ask
+      --json   Print the result as JSON, for scripts
+  -h, --help   Show this help
+

@@ -1,0 +1,119 @@
+---
+title: Questions people ask
+summary: Short answers about cost, accounts, privacy, agents, systems and mods.
+order: 27
+group: Safety and help
+---
+
+# Questions people ask
+
+## Before you begin
+
+### What does it cost?
+
+Weavr is free and open source under the Apache License 2.0. Your AI tools cost what their makers ask for; Weavr adds nothing to that and takes no share.
+
+### Do I need an account?
+
+No. An account is only for working with a team and for your terminals in the browser. See [account](account.md).
+
+### Which systems does it run on?
+
+The command: Windows, and as previews Linux and macOS. The desktop app: only Windows today. See [install](install.md).
+
+### Is the app better than the command?
+
+They show the same terminals. The app has messages, mods, themes and Windows notifications. The command also runs over SSH and in any terminal. Use both if you like.
+
+### Why does Windows warn?
+
+Because the programs are not signed yet. The installer checks every download against its SHA-256 sum. See [when Windows warns](install.md), and [how to tell whether a download is genuine](https://weavr.dev/install.html#genuine).
+
+### Does Weavr connect to the internet without an account?
+
+Once a day it asks weavr.dev for a new version. The request says nothing about you, your terminals or your projects. `weavr update --off` turns it off, and you can [install Weavr without it](install.md). The app gets the gallery when you open it. [What Weavr sends, and when](https://weavr.dev/install.html#sends) has all of it.
+
+## Terminals
+
+### Do my programs end when I close the window?
+
+No. They run in the local service. They end when you end them, when you restart Weavr or the computer, or with `weavr daemon stop`.
+
+### What comes back after I restarted the computer?
+
+Workspaces, tabs, panes, shells and agents. Claude Code goes on with its conversation. A command that ran in a shell is not started again.
+
+### Can I use another shell?
+
+Yes. Without a choice Weavr takes the Command Prompt on Windows and your usual shell elsewhere. Name another one:
+
+```sh
+weavr session start --name ps -- powershell
+```
+
+### How do I make the text larger?
+
+In the app: `Ctrl` and the mouse wheel, or **Text size in terminals** in the settings. In the terminal interface your terminal program decides.
+
+### Can I change the keys?
+
+Not yet. You can give `F1` back to the programs: turn **F1 opens the command list** off.
+
+## Agents
+
+### Does Weavr bring an agent?
+
+No. It works with those you installed, with your account and your settings there.
+
+### Does it read what my agent writes?
+
+It reads the agent's screen on your computer to know whether the agent works or waits. This does not leave your computer.
+
+### Does `weavr ask` cost something?
+
+The agent uses its model to answer, as for any other question. It goes to your account with its provider. When a teammate asks your agent, it uses **your** account.
+
+### Can agents ask each other without me?
+
+On your own computer yes, with the [skill](coding-agents.md): the answer comes from a run that only reads. An agent that is answering a question cannot ask further. A teammate's agent answers only if its owner shared the terminal and, unless they chose otherwise, says yes.
+
+## Team and safety
+
+### What can my teammates see?
+
+Only what you shared. At first that is nothing. See [sharing](sharing.md).
+
+### Can a teammate watch my screen or type in my terminal?
+
+No. This does not exist today.
+
+### If Weavr's server is broken into, can somebody get into my terminals?
+
+If remote access is off, the server has no way for a browser into your terminals, and what is in them is not on the server. If remote access is on and you have a paired browser open, a server that was taken over could misuse that page. It could also read or invent questions to your agents. [What the server sees](what-the-server-sees.md) says it in full.
+
+### Can I answer questions of teammates on my phone?
+
+Not today. In the browser you have your own terminals, not the questions.
+
+### Can I run the server myself?
+
+Its program is not public, so no. Without an account you do not need it.
+
+## Mods
+
+### Is a mod safe?
+
+It can do only what you agreed to, and it can never read your terminals. A mod that may start programs can do everything you can, so look at who wrote it. See [mods and themes](mods-and-themes.md).
+
+### Do mods work in the terminal interface?
+
+No, only in the desktop app.
+
+### How do I get my mod into the gallery?
+
+A public repository with `mod.json` at its root and the topic `weavr-mod`. See [publish](publish.md).
+
+## Next
+
+- [Troubleshooting](troubleshooting.md)
+- [Words](words.md)

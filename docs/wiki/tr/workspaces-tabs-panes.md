@@ -1,0 +1,103 @@
+---
+title: Çalışma alanları, sekmeler ve paneller
+summary: Weavr terminallerini nasıl düzenler, onları nasıl yerleştirirsin ve birini kapatınca ne olur.
+order: 5
+group: Kullanım
+---
+
+# Çalışma alanları, sekmeler ve paneller
+
+| Sözcük | Nedir |
+| --- | --- |
+| **Çalışma alanı** | Sekmeleriyle birlikte bir proje klasörü |
+| **Sekme** | Bir iş için birlikte kullandığın paneller |
+| **Panel** | Pencerenin tek bir terminali gösteren bölümü |
+| **Terminal** | Çalışan bir program; örneğin bir kabuk ya da ajan. Hiçbir panel göstermese de sürer |
+
+Aşağıdaki tuşlar masaüstü uygulamasının ve terminal arayüzünündür. Hepsi [klavye ve fare](keyboard-and-mouse.md) sayfasında.
+
+## Çalışma alanları
+
+Bir klasörü çalışma alanı olarak aç:
+
+- uygulamada: `Ctrl+Shift+O`
+- terminal arayüzünde: `Ctrl+B`, sonra `N`
+- bir kabuktan:
+
+  ```sh
+  weavr workspace open shop
+  ```
+
+Sol sütun çalışma alanlarını ve her birindeki terminalleri listeler. Sıra hiçbir zaman kendiliğinden değişmez, bu yüzden neyin nerede olduğunu öğrenirsin. Başka bir yerde dursun istersen bir çalışma alanını ya da sekmeyi oraya sürükle.
+
+Uygulamada çalışma alanına sağ tıklayınca **Listeden çıkar** seçeneği gelir. Weavr o zaman sekmelerini unutur. Klasör ve içindekiler kalır.
+
+<!-- picture: İki çalışma alanı, sabitlenmiş bir terminal ve altında arka plan işi olan bir ajanla sol sütun -->
+
+### Bir terminali sabitle
+
+Uygulamada bir terminali, hangi çalışma alanında olursa olsun, listenin en üstünde tutabilirsin: sağ tıkla, **En üste sabitle**.
+
+### Terminalin ne için olduğunu yaz
+
+Tek satır; sen, ajanların ve ekip arkadaşların kime soracağını bilir:
+
+```sh
+weavr session describe api "Mağazanın sunucusu ve veritabanı"
+```
+
+Bu komutu Weavr dışındaki bir terminalde ver. Ya da terminale sağ tıkla ve **Ne için olduğunu yaz…** seçeneğine bas. En çok 160 karakter.
+
+## Sekmeler ve paneller
+
+| Bunu yapmak için | Uygulama | Terminal arayüzü: `Ctrl+B`, sonra |
+| --- | --- | --- |
+| Yeni terminal, hangisi olduğunu seç | `Ctrl+Shift+N` | `C` |
+| Kabukla yeni sekme | `Ctrl+Shift+T` | `c` |
+| Yan yana böl | `Ctrl+Shift+D` | `%` |
+| Alt alta böl | `Ctrl+Shift+E` | `"` |
+| Tek paneli göster, geri dön | `Ctrl+Shift+Z` | `z` |
+| Başka bir panele geç | `Ctrl+Alt+` ok | ok |
+| Numarasıyla bir sekmeye git | `Ctrl+1` ile `Ctrl+9` arası | `1` ile `9` arası |
+
+Boyutlarını değiştirmek için iki panel arasındaki kenarı sürükle.
+
+## İşaretler ne demek
+
+Terminal arayüzü bu işaretleri kullanır; uygulama aynısını kendi simgeleri ve sözcükleriyle gösterir.
+
+| İşaret | Anlamı |
+| --- | --- |
+| `!` | Seni bekliyor |
+| `✓` | Bitirdi |
+| `✗` | Hatayla ya da hayırla bitti |
+| `–` | Bitti |
+| `…` | Çalışıyor |
+| `&` | Arka planda iş |
+| `·` | Yeni bir şey yok |
+| `●` | Bir ekip arkadaşın ulaşabilir |
+
+## Kapat, arka plana al, bitir
+
+Bunlar üç ayrı şeydir.
+
+- **Paneli kapat** (`Ctrl+Shift+W`, ya da `Ctrl+B` ve `x`). Hiçbir şey yapmayan kabuk ya da ajan biter. İçinde süren bir iş varsa Weavr sorar: bitsin mi, arka planda çalışmaya devam mı etsin.
+- **Arka plana al** (panelin menüsünde, ya da `Ctrl+B` ve büyük `B`). Panel gider, program sürer. Onu sol sütunda yeniden bulursun.
+- **Programı bitir** (`Ctrl+Shift+X`, ya da `Ctrl+B` ve `X`). Program durur.
+
+Yanlışlıkla mı kapattın? Hemen **Kapatmayı geri al**: `Ctrl+B` ve `u`, ya da beliren kısa ileti. Uygulamada yaklaşık 8 saniyen var.
+
+Uygulamada kapatma için **Hep sor** seçebilirsin: **Ayarlar** → **Terminaller**. Terminal arayüzünde: **Ayarlar** → **Terminaller** → **Kapatmadan önce hep sor**.
+
+## Bir program bitince
+
+Paneli kalır; son ekranı, nasıl bittiğini ve **Yeniden başlat** düğmesini gösterir. Claude Code için **Devam et** de vardır, aynı konuşmayı sürdürür. Son ekran yalnızca yerel servis çalıştığı sürece saklanır.
+
+## Yardımcı terminaller
+
+Bir ajan başka terminaller başlatabilir, örneğin ikinci bir ajan. Böyle bir yardımcı, onu başlatan terminalin altında durur. Hatasız bittikten yaklaşık 30 saniye sonra listeden kendiliğinden çıkar.
+
+## Sırada
+
+- [Ajanlar](coding-agents.md)
+- [Ayarlar](settings.md)
