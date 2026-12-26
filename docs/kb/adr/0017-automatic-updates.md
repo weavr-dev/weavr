@@ -1,6 +1,6 @@
 # ADR-0017: Automatic updates
 
-- **Status:** Accepted
+- **Status:** Accepted · amended by: ADR-0023 (point 2 of the decision, and what the SHA-256 protects against)
 - **Date:** 2026-12-22
 - **Decided by:** Founder
 - **Related:** WR-PRD-01, WR-ARC-01, WR-ARC-03, ADR-0012, ADR-0014
