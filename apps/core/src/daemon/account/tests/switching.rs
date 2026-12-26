@@ -302,6 +302,8 @@ async fn ac_7_an_error_at_any_write_leaves_one_complete_account() {
             let its = all_of(active);
             assert!(now.shares.iter().all(|id| its.shares.contains(id)), "{at}");
             if trouble == Trouble::At(n) {
+                // What came to nothing was put back at once.
+                assert!(active != "elif" || now == its, "{at}: {now:?}");
                 pc.handler.finish_switch();
                 assert_eq!(pc.has(), its, "{at}");
             }
