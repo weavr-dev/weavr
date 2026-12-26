@@ -46,7 +46,7 @@ Uygulamada **Ayarlar** → **Modlar ve temalar** → **Kurulu** → **Klasörü 
 
 Şimdi ayarlar sayfasında temanın yanındaki **Kullan** düğmesine bas. Dosyada bir rengi değiştir ve kaydet, pencere hemen uyar.
 
-![Bu sayfadaki temayla pencere: sıcak kahverengi, paneller arasında boşluk](../pictures/evening-shop-tr.png)
+![Bu sayfadaki temayla pencere: sıcak kahverengi ve turuncu](../pictures/evening-shop-tr.png)
 
 ## 2. Alanlar
 
@@ -59,7 +59,7 @@ Yalnızca `format`, `id` ve `name` zorunludur. Yazmadığın, Weavr'daki gibi ka
 | `look` | `dark` ya da `light`. Yazmazsan Windows'a uyar |
 | `colours` | Bir grup `dark`, bir grup `light` için |
 | `font` | Terminallerin yazı tipi, bilgisayarda kuruluysa |
-| `column` | Sol sütun: `width` ve `true` ya da `false` olarak `shown` |
+| `column` | Sol sütun: `width` ve `shown`; `true` açık, `false` küçük |
 | `panes` | Panellerin arasındaki `gap`, en çok 32; köşelerinin `radius` değeri, en çok 24 |
 | `panels` | Hangi modun nerede duracağı: `{"mod", "side", "size"}` listesi |
 

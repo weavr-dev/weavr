@@ -49,11 +49,11 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+,` | Ayarlar |
 | `Ctrl++`, `Ctrl+=` | Yazıyı büyüt |
 | `Ctrl+-` | Yazıyı küçült |
-| `Ctrl+Shift+B` | Sol sütunu gizle ya da göster |
+| `Ctrl+Shift+B` | Sol sütunu küçült ya da aç |
 | `Ctrl+Shift+L` | Klavyeyi terminal listesine geçir |
 | `Ctrl+Shift+K` | Herkesi kes, uzaktan erişimi kapat |
 
-Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, sekmeyi yeniden adlandırmak ya da kapatmak, kapatmayı geri almak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak.
+Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, sekmeyi yeniden adlandırmak ya da kapatmak, kapatmayı geri almak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak, önceki ya da sonraki isteğe gitmek.
 
 ### Bir terminalde
 
@@ -94,6 +94,9 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | Panelin başlığına çift tıkla | Tek başına gösterir, geri döner |
 | Sekmeyi, çalışma alanını ya da sabitlenmiş terminali sürükle | Taşır |
 | Panellerin arasındaki kenarı ya da sol sütunun kenarını sürükle | Boyutu değiştirir; sütunun kenarına çift tıklamak eski hâline getirir |
+| Küçükken sol sütunun üzerine gel | Terminallerin üstüne açar |
+| Terminalin sağındaki çubuğu sürükle | Geçmişi okur |
+| O çubuktaki bir işarete tıkla | O önceki isteğe gider |
 | Metnin üzerinde sürükle | Seçer |
 | Çift tıkla, üç kez tıkla | Sözcüğü, satırı seçer |
 | Web adresine `Ctrl+` tık | Açar |

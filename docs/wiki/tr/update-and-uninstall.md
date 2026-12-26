@@ -15,7 +15,7 @@ Güncelleme hiçbir terminali bitirmez: çalışanlar eldeki sürümle sürer. B
 
 Yeni sürüm, Weavr yeniden başladıktan sonra kullanılır. Weavr yeniden başlatmayı önerir ve senin evetini bekler.
 
-![Uygulamada yeni sürümün kurulduğunu söyleyen şerit ve yeniden açma düğmesi](../pictures/new-version-tr.png)
+![Uygulamada yeni sürümün kurulduğunu söyleyen şerit; Sonra ve Weavr'ı yeniden aç düğmeleriyle](../pictures/new-version-tr.png)
 
 ### Şimdi bak ya da kapat
 

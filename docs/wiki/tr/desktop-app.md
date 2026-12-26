@@ -13,10 +13,17 @@ Uygulama Windows 10 ve 11 içindir ve erken bir sürümdür. `weavr` komutuyla a
 
 ## Pencerenin bölümleri
 
-- **Soldaki listede** bütün çalışma alanları ve terminalleri, en üstte de sabitlenmiş terminaller durur. Her ajanın ne yaptığını bir işaret ve bir sözcük söyler. Ekip arkadaşlarının seninle paylaştıkları altta durur.
-- **Sekmeler** panellerin üstündedir. `Ctrl+1` ile `Ctrl+9` arası onlara götürür.
-- **Paneller** terminalleri gösterir. Panelin başlığında terminalin adı ve bir menü vardır.
-- Sol üstteki **Ara ya da komut çalıştır**, `F1` gibi komut listesini açar.
+1. **Sol sütunda** bütün çalışma alanları ve terminalleri, en üstte de sabitlenmiş terminaller durur. Her ajanın ne yaptığını bir işaret ve bir sözcük söyler.
+2. **Sekmeler** panellerin üstündedir. `Ctrl+1` ile `Ctrl+9` arası onlara götürür.
+3. **Paneller** terminalleri gösterir. Panelin başlığında terminalin adı ve bir menü vardır.
+4. **Ara ya da komut çalıştır**, `F1` gibi komut listesini açar.
+5. **Ekip paylaşımları**, ekip arkadaşlarının seninle paylaştıklarıdır.
+
+### Terminallere daha çok yer
+
+`Ctrl+Shift+B` ya da sol sütunun üstündeki düğme sütunu küçültür. Geriye her terminal için bir işaretin durduğu bir şerit kalır; kimin seni beklediğini yine görürsün. Üzerine gelince bütün sütun terminallerin üstüne açılır, hiçbirinin boyutu değişmez. Üstündeki **Açık kalsın** düğmesi ona yeniden kendi yerini verir.
+
+Şeridin simge mi yazı mı göstereceğini ya da hiçbir şeyin kalmamasını [ayarlarda](settings.md) seçersin.
 
 ## Komut listesi
 
@@ -29,6 +36,10 @@ Sözcüğü tam bilmen gerekmez. "zoom" bir paneli tek göstermeyi, "öldür" pr
 Listedeki ya da panelindeki terminale sağ tıklayınca onunla yapabileceğin her şeyin olduğu menü açılır: yeniden adlandır, ne için olduğunu yaz, sabitle, paylaş, metin bul, arka plana al, kapat.
 
 **Bul:** `Ctrl+Shift+F` terminalin yazdıklarında arar, yukarıda kalanlarda da.
+
+**Geri git:** tekerleği çevir ya da terminalin sağ kenarındaki çubuğu sürükle. Çubuk, yukarıda kalan bir şey olunca belirir. Bütün ekranı kaplayan bir program geriye bir şey bırakmaz, onda çubuk yoktur.
+
+**Önceki istekler:** Claude Code ve Antigravity'de son isteklerinin bu çubukta küçük işaretleri olur, en çok 20 tane. İsteğin nasıl başladığını okumak için işaretin üzerine gel, oraya gitmek için tıkla. Terminalin menüsündeki **Önceki istekler…** aynılarını listeler. OpenCode ve Codex'te, bir de Claude Code bütün ekranı kaplarken işaret yoktur.
 
 **Seç ve kopyala:** metnin üzerinde sürükle, sonra `Ctrl+C`. Program fareyi kendi kullanıyorsa sürüklerken `Shift` tuşunu basılı tut.
 

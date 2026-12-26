@@ -1,4 +1,4 @@
-@ weavr 639628f (shortly after 1.0.43) and weavr-app 59d0185 (those of 1.0.21)
+@ weavr 2c88594 (shortly after 1.0.43) and weavr-app 78b72ee (those of 1.0.22)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -101,6 +101,7 @@ Several lines into a shell: a question | w:docs/specs/2026-12-23-session-7.md | 
 
 # settings.md
 What the app starts with | a:crates/model/src/settings.rs | impl Default for Settings
+What the left column is while it is small | a:crates/model/src/settings.rs | pub enum Strip
 Text size 9 to 28 | a:crates/model/src/settings.rs | LARGEST_TEXT
 Settings of the terminal interface | w:apps/weavr/src/settings.rs | pub struct Settings
 Texts of the terminal interface | w:apps/weavr/messages/en.json | key:tui.settings.about_going_on
@@ -111,6 +112,12 @@ NO_COLOR | w:apps/weavr/src/tui/theme.rs | var("NO_COLOR")
 
 # desktop-app.md
 The field at the top left opens the command list | a:src/ui/column.rs | this.run(Command::Commands, window, cx)
+The strip still has every terminal | a:src/ui/strip.rs | pub fn draw_strip
+Pointing at it opens the column, and no terminal changes its size | a:src/ui/peek.rs | No terminal gets another size by it
+The bar through what went by, and none where a program fills the screen | a:src/ui/history_bar.rs | or the program fills the screen
+Which agents have marks for earlier prompts | a:src/earlier.rs | Provider::OpenCode | Provider::Codex => None
+Up to 20 marks | a:crates/model/src/marks.rs | pub const MOST
+The list of earlier prompts | a:src/ui/marks.rs | pub fn open_prompts
 What the app is | a:README.md | # Weavr App
 Words that the command list knows | a:locales/en.json | key:words.alone
 Messages and notifications | a:locales/en.json | key:alerts.never
@@ -170,6 +177,7 @@ A question lives 24 hours | w:apps/core/src/conversation.rs | REQUEST_TTL_MS
 The computer is not connected | a:locales/en.json | key:asked.offline
 No reason is given for a no | h:inbox decline | not told why
 Yes, No, Later | a:locales/en.json | key:questions.way_live
+Write the answer | a:locales/en.json | key:questions.write
 It waits for a free agent and an empty row | a:locales/en.json | key:questions.queued
 Who can be given a question: the templates with an input row | w:crates/adapter/templates/antigravity.json | "input"
 Writing the answer oneself | h:inbox release | --text
@@ -188,6 +196,7 @@ The line that the agent gets | a:locales/en.json | key:talk.line
 What a paired browser may do | w:apps/weavr/messages/en.json | key:remote.allows
 Its page comes from Weavr's server | a:locales/en.json | key:remote.page
 The code: once, five minutes | w:apps/weavr/messages/en.json | key:remote.pair_waits
+The app shows the picture too, where it fits | a:src/ui/pair_picture.rs | pub fn fits_in
 Browsers that are new enough | w:docs/specs/2026-12-22-remote-1.md | A browser without X25519
 90 days | w:docs/specs/2026-12-22-remote-1.md | D-6
 Size, phone, narrow screens | w:docs/specs/2026-12-22-remote-1.md | "Fit to this screen"
@@ -199,6 +208,12 @@ What was typed may still run | w:apps/weavr/messages/en.json | key:remote.may_go
 
 # mods-and-themes.md
 What a permission says | a:locales/en.json | key:mods.may_terminals
+Starting agents, seen first or not | a:locales/en.json | key:mods.starts_unasked_hint
+How many lines and agents go unseen | a:docs/mods.md | six agents start unseen in an hour
+An entry opens as a page of its own | a:src/ui/gallery_view.rs | pub fn draw_entry
+Its README | a:src/ui/readme_view.rs | pub fn draw_readme
+Mods in the left column | a:src/ui/mods_list.rs | pub fn draw_mods_part
+A small panel at the left or right | a:src/ui/mods.rs | pub fn shrink_panel
 What a mod can never do | a:locales/en.json | key:mods.may_not
 Whether somebody has looked | a:locales/en.json | key:mods.not_looked_at
 Where a mod or theme may come from | a:locales/en.json | key:mods.from_hint
@@ -262,6 +277,7 @@ What the server keeps | w:README.md | **What the server keeps:**
 What it knows while the computer is connected | w:README.md | **What it knows while you are connected:**
 What passes through it | w:README.md | **What passes through it:**
 The gallery's address | a:crates/model/src/gallery.rs | pub const ADDRESS
+The README of an entry comes from weavr.dev | a:crates/model/src/readme.rs | pub const SITE
 
 # files.md
 The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from

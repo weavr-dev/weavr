@@ -46,7 +46,7 @@ The `id` has to be the name of the folder.
 
 Now press **Use** at the theme on the settings page. Change a colour in the file and save, and the window follows.
 
-![The window with the theme of this page: warm brown, with room between the panes](../pictures/evening-shop-en.png)
+![The window with the theme of this page: warm brown with orange](../pictures/evening-shop-en.png)
 
 ## 2. The fields
 
@@ -59,7 +59,7 @@ Only `format`, `id` and `name` have to be there. What you leave out stays as it 
 | `look` | `dark` or `light`. Left out, it follows Windows |
 | `colours` | One group for `dark`, one for `light` |
 | `font` | The font of the terminals, if it is installed |
-| `column` | The left column: `width`, and `shown` as `true` or `false` |
+| `column` | The left column: `width`, and `shown`: `true` is open, `false` is small |
 | `panes` | `gap` between panes, up to 32; `radius` of their corners, up to 24 |
 | `panels` | Which mods stand where: a list of `{"mod", "side", "size"}` |
 

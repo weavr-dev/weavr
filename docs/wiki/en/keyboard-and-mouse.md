@@ -49,11 +49,11 @@ These keys work wherever the keyboard is. All other keys go to the program in th
 | `Ctrl+,` | Settings |
 | `Ctrl++`, `Ctrl+=` | Larger text |
 | `Ctrl+-` | Smaller text |
-| `Ctrl+Shift+B` | Hide or show the left column |
+| `Ctrl+Shift+B` | Make the left column small or open |
 | `Ctrl+Shift+L` | Move the keyboard to the list of terminals |
 | `Ctrl+Shift+K` | Cut off everyone, turn remote access off |
 
-These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, rename or close a tab, undo closing, close the tabs that ended, continue the agents that were open, move a workspace up or down.
+These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, rename or close a tab, undo closing, close the tabs that ended, continue the agents that were open, move a workspace up or down, go to the earlier or the later prompt.
 
 ### In a terminal
 
@@ -94,6 +94,9 @@ If you paste text with a line break into a shell that would run each line at onc
 | Double click on the head of a pane | Shows it alone, and back |
 | Drag a tab, a workspace or a pinned terminal | Moves it |
 | Drag the border between panes, or the edge of the left column | Changes the size; a double click on the edge of the column sets it back |
+| Point at the left column while it is small | Opens it over the terminals |
+| Drag the bar at the right of a terminal | Reads what went by |
+| Click on a mark on that bar | Goes to that earlier prompt |
 | Drag over text | Selects it |
 | Double click, triple click | Selects a word, a line |
 | `Ctrl+` click on a web address | Opens it |

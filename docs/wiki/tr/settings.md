@@ -22,10 +22,11 @@ Uygulama ve terminal arayüzü kendi ayarlarını ayrı ayrı tutar. İkisini de
 | **Renkler** | Windows gibi, Koyu, Açık | Windows gibi |
 | **Dil** | Windows gibi, English, Türkçe | Windows gibi |
 | **Terminallerdeki yazı boyutu** | 9 ile 28 arası | 13 |
-| **Sol sütun** | Açık, kapalı | Açık |
+| **Sol sütun** | Açık, kapalı. Kapalıyken küçüktür | Açık |
+| **Sol sütun küçükken** | Simge, Yalnız yazı, Tamamen gizli | Simge |
 | **F1 komut listesini açar** | Açık, kapalı | Açık |
 
-Bir [tema](mods-and-themes.md) kendi renklerini getirebilir.
+Küçük sütunun ne yaptığı [masaüstü uygulaması](desktop-app.md) sayfasındadır. Bir [tema](mods-and-themes.md) kendi renklerini getirebilir.
 
 ### Terminaller
 
