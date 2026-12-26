@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use weavr_types::{ApprovalMode, Capability, Scope};
 
+use crate::account::{Account, Owner, load_account};
 use crate::paths::StatePaths;
 
 /// Where the service keeps them.
@@ -89,22 +90,87 @@ pub fn question_ends(expires_ms: i64, grant_id: &str, grants: &[Held]) -> i64 {
     }
 }
 
-/// The device's copy of the grants it made (D-8). An entry it cannot read grants nothing.
+/// An entry of the copy: a grant, and whose it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldBy {
+    #[serde(flatten)]
+    pub held: Held,
+    /// Missing where a version from before `identity-3` wrote it, which knows only the account in
+    /// `account.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Owner>,
+}
+
+impl HeldBy {
+    /// Whether it is in force while `active` is the account of this computer.
+    pub fn counts_for(&self, active: Option<&Account>) -> bool {
+        let owner = self.owner.as_ref();
+        owner.is_none_or(|owner| active.map(Owner::of).as_ref() == Some(owner))
+    }
+}
+
+/// The device's copy of the grants it made (D-8), as far as they are the active account's. An
+/// entry it cannot read grants nothing.
 pub fn held_grants(paths: &StatePaths) -> Vec<Held> {
     let entries: Vec<Value> = std::fs::read(grants_file(paths))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    entries
-        .into_iter()
-        .filter_map(|e| serde_json::from_value(e).ok())
-        .collect()
+    let active = load_account(paths);
+    let entries = entries.into_iter();
+    let entries = entries.filter_map(|e| serde_json::from_value::<HeldBy>(e).ok());
+    let its = entries.filter(|entry| entry.counts_for(active.as_ref()));
+    its.map(|entry| entry.held).collect()
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    /// `identity-3` AC-12: the shares of one account beside the record of another.
+    #[test]
+    fn ac_12_only_the_grants_of_the_active_account_are_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        let account = |login: &str, device: &str| Account {
+            server: "https://weavr.example.org".into(),
+            account_id: format!("acc_{login}"),
+            login: login.into(),
+            device_id: device.into(),
+            device_name: "pc".into(),
+            team: None,
+        };
+        let elif = account("elif", "dev_1");
+        let entry = |id: &str, owner: Option<Owner>| {
+            let mut entry = serde_json::json!({"id": id, "session_id": "ses_1",
+                "unlimited": true, "capabilities": ["ask"]});
+            if let Some(owner) = owner {
+                entry["owner"] = serde_json::json!(owner);
+            }
+            entry
+        };
+        let all = serde_json::json!([
+            entry("elifs", Some(Owner::of(&elif))),
+            entry("from_before", None)
+        ]);
+        std::fs::write(grants_file(&paths), all.to_string()).unwrap();
+        let shown = |here: Option<&Account>| {
+            let file = crate::account_file(&paths);
+            match here {
+                Some(here) => std::fs::write(file, serde_json::json!(here).to_string()).unwrap(),
+                None => drop(std::fs::remove_file(file)),
+            }
+            let held = held_grants(&paths).into_iter();
+            held.map(|g| g.id).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(Some(&elif)), ["elifs", "from_before"]);
+        // Another account, the same one after another login, and none.
+        for here in [account("deniz", "dev_1"), account("elif", "dev_2")] {
+            assert_eq!(shown(Some(&here)), ["from_before"], "{here:?}");
+        }
+        assert_eq!(shown(None), ["from_before"]);
+    }
 
     #[test]
     fn a_question_ends_with_its_grant_or_before() {

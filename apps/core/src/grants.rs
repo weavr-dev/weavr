@@ -1,20 +1,23 @@
 //! Grants at the device that owns the sessions (`policy-1`, R-2): the local service makes and
 //! takes back grants for its own sessions and keeps a copy of them (D-8), which it checks before
-//! it runs anything for someone else (K6).
+//! it runs anything for someone else (K6). Each account of this computer has a copy of its own;
+//! only the active one's is in force (`identity-3`).
 //!
 //! Only a person may do this (OQ-19, R-3): a request from a process descended from one of the
 //! service's own sessions (an agent in a pane, say) is refused, whatever it claims.
+
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use weavr_policy::{ApprovalMode, Capability, Length, Scope};
 
 use crate::account::{self, Account};
-use crate::credentials;
 use crate::ipc::{Caller, RelayError, Response, refusal};
 use crate::paths::StatePaths;
 use crate::relay::{Method, Relay};
-use weavr_client::grants_file;
+use crate::{credentials, kept};
 pub use weavr_client::{Held, held_grants as local_copy};
+use weavr_client::{HeldBy, Owner, grants_file};
 
 /// Why the caller may not change grants or pass gates.
 pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'static str> {
@@ -114,42 +117,74 @@ pub fn now() -> String {
     weavr_types::iso8601_utc(weavr_client::now_ms())
 }
 
-/// Drops the copies of grants for sessions that ended, once the relay was told: their grants
-/// are void there and never come back (WR-SEC-02). Wider grants do not end with a session.
-pub fn forget_sessions(paths: &StatePaths, ended: &[String]) {
+/// Drops the copies of the grants of `owner` for sessions that ended, once its relay was told:
+/// they are void there and never come back (WR-SEC-02). Wider grants do not end with a session.
+pub fn forget_sessions(paths: &StatePaths, owner: &Account, ended: &[String]) {
     if ended.is_empty() {
         return;
     }
-    keep(
-        paths,
-        |g| !matches!(g.scope(), Some(Scope::Session(id)) if ended.contains(&id)),
-    );
+    let over = |e: &HeldBy| {
+        let session = matches!(e.held.scope(), Some(Scope::Session(id)) if ended.contains(&id));
+        session && e.counts_for(Some(owner))
+    };
+    take_away(paths, |copy| copy.retain(|e| !over(e)));
 }
 
-/// Drops every copy: this computer left its account, and its grants ended there.
+/// Drops the active account's copy: this computer left it, and its grants ended there.
 pub fn forget_all(paths: &StatePaths) {
-    let _ = std::fs::remove_file(grants_file(paths));
+    let _ = crate::files::remove(&grants_file(paths));
 }
 
-fn keep(paths: &StatePaths, wanted: impl Fn(&Held) -> bool) {
-    change_copy(paths, |copy| copy.retain(|g| wanted(g)));
-}
-
+/// Held by whoever changes a file that belongs to an account, or which account is active: a
+/// switch moves several files, and nobody is to find half of them.
 pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The copy, for whoever acts on a grant that is not in it: `None` when it cannot be read,
-/// which says nothing about any grant. No file means no grants.
+/// The copy, for whoever acts on a grant that is not in it: `None` when it cannot be read or is
+/// not in place yet, which says nothing about any grant. No file means no grants.
 pub fn whole_copy(paths: &StatePaths) -> Option<Vec<Held>> {
     let _one = one_at_a_time();
-    match std::fs::read(grants_file(paths)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).ok(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
-        Err(_) => None,
+    whole(paths)
+}
+
+fn whole(paths: &StatePaths) -> Option<Vec<Held>> {
+    if kept::grants_wait(paths) {
+        return None;
     }
+    let entries: Vec<HeldBy> = match std::fs::read(grants_file(paths)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return None,
+    };
+    let active = account::load(paths);
+    let its = entries
+        .into_iter()
+        .filter(|e| e.counts_for(active.as_ref()));
+    Some(its.map(|entry| entry.held).collect())
+}
+
+/// Whether nothing can be said about the grants of the account with this id: another one is
+/// active, or they are not in place yet.
+fn stand_still(paths: &StatePaths, account_id: &str) -> bool {
+    let other = account::load(paths).is_some_and(|a| a.account_id != account_id);
+    other || kept::grants_wait(paths)
+}
+
+/// [`whole_copy`] of the account with this id; `None` also while its grants stand still.
+pub fn whole_copy_of(paths: &StatePaths, account_id: &str) -> Option<Vec<Held>> {
+    let _one = one_at_a_time();
+    let still = stand_still(paths, account_id);
+    if still { None } else { whole(paths) }
+}
+
+/// [`local_copy`] of the account with this id; `None` while its grants stand still.
+pub fn local_copy_of(paths: &StatePaths, account_id: &str) -> Option<Vec<Held>> {
+    let _one = one_at_a_time();
+    let still = stand_still(paths, account_id);
+    (!still).then(|| local_copy(paths))
 }
 
 /// What the device shares, for its surfaces. How it is approved is not part of this answer: an
@@ -163,14 +198,65 @@ pub fn for_surfaces(shares: Vec<Held>) -> Vec<Held> {
     shares.into_iter().map(known).collect()
 }
 
-/// Reads, changes and writes the copy as one step: requests are handled side by side.
-fn change_copy(paths: &StatePaths, change: impl FnOnce(&mut Vec<Held>)) {
+/// The copy of `owner`, wherever it is now; without a file that is there it holds nothing.
+fn copy_in(file: &Path, owner: &Account) -> Vec<Held> {
+    let entries = entries(file).into_iter();
+    let its = entries.filter(|e| e.counts_for(Some(owner)));
+    its.map(|entry| entry.held).collect()
+}
+
+/// The entries of a copy that can be read.
+fn entries(file: &Path) -> Vec<HeldBy> {
+    let read = std::fs::read(file).ok();
+    let all: Option<Vec<Value>> = read.and_then(|text| serde_json::from_slice(&text).ok());
+    let all = all.unwrap_or_default().into_iter();
+    all.filter_map(|e| serde_json::from_value(e).ok()).collect()
+}
+
+/// Takes something out of the copies, wherever they lie: also out of one that could not be moved
+/// into place yet, or what was taken back would return with it (WR-TEST-12).
+fn take_away(paths: &StatePaths, change: impl Fn(&mut Vec<HeldBy>)) {
     let _one = one_at_a_time();
-    let mut copy = local_copy(paths);
-    change(&mut copy);
-    if let Ok(bytes) = serde_json::to_vec_pretty(&copy) {
-        let _ = crate::ipc::transport::write_private_file(&grants_file(paths), &bytes);
+    for place in kept::places(paths) {
+        let file = place.join(kept::GRANTS);
+        let before = entries(&file);
+        let mut copy = before.clone();
+        change(&mut copy);
+        if copy != before {
+            write_entries(&file, &copy);
+        }
     }
+}
+
+fn write_entries(file: &Path, entries: &[HeldBy]) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(entries) {
+        let _ = crate::files::write(file, &bytes);
+    }
+}
+
+/// Where the copy of `owner` is written; `None` if that login is not here any more, or if its
+/// copy is not in place yet.
+fn copy_of(paths: &StatePaths, owner: &Account) -> Option<PathBuf> {
+    let place = kept::place(paths, owner)?;
+    let waits = place == paths.root && kept::grants_wait(paths);
+    (!waits).then(|| place.join(kept::GRANTS))
+}
+
+/// Reads, changes and writes the copy of `owner` as one step, whether it is active or not:
+/// requests are handled side by side. `false`: it has no copy here any more.
+fn change_copy(paths: &StatePaths, owner: &Account, change: impl FnOnce(&mut Vec<Held>)) -> bool {
+    let _one = one_at_a_time();
+    let Some(file) = copy_of(paths, owner) else {
+        return false;
+    };
+    let mut copy = copy_in(&file, owner);
+    change(&mut copy);
+    let named = |held| HeldBy {
+        held,
+        owner: Some(Owner::of(owner)),
+    };
+    write_entries(&file, &copy.into_iter().map(named).collect::<Vec<_>>());
+    true
 }
 
 fn relay_error(e: RelayError) -> Response {
@@ -184,11 +270,29 @@ fn relay_error(e: RelayError) -> Response {
 
 /// The logged-in account's relay and credential.
 fn relay(paths: &StatePaths) -> Result<(Account, Relay, String), Response> {
-    let current = account::load(paths).ok_or_else(|| refusal("not_logged_in"))?;
+    relay_of(account::load(paths))
+}
+
+fn relay_of(account: Option<Account>) -> Result<(Account, Relay, String), Response> {
+    let account = account.ok_or_else(|| refusal("not_logged_in"))?;
     let credential =
-        credentials::credential(&current).ok_or_else(|| refusal("credential_missing"))?;
-    let relay = Relay::new(&current.server);
-    Ok((current, relay, credential))
+        credentials::credential(&account).ok_or_else(|| refusal("credential_missing"))?;
+    let relay = Relay::new(&account.server);
+    Ok((account, relay, credential))
+}
+
+/// The account whose grant this is; the active one if none here has it. It may have been changed
+/// away from in this moment, and its relay is to hear of it all the same.
+fn holder(paths: &StatePaths, grant_id: &str) -> Option<Account> {
+    let _one = one_at_a_time();
+    let active = account::load(paths);
+    let kept = kept::list(paths).into_iter().map(|k| k.account);
+    let mut all = active.clone().into_iter().chain(kept);
+    let has = |account: &Account| {
+        let file = copy_of(paths, account);
+        file.is_some_and(|file| copy_in(&file, account).iter().any(|g| g.id == grant_id))
+    };
+    all.find(has).or(active)
 }
 
 /// A grant that the relay made.
@@ -315,7 +419,9 @@ pub fn make(
     // What was said last holds: an earlier grant for the same people and place that allows
     // more does not stay beside it.
     let now = now();
-    let earlier: Vec<String> = local_copy(paths)
+    let copy = copy_of(paths, &owner).map(|file| copy_in(&file, &owner));
+    let earlier: Vec<String> = copy
+        .unwrap_or_default()
         .into_iter()
         .filter(|old| old.holds(&now) && replaces(held, old))
         .map(|old| old.id)
@@ -332,9 +438,9 @@ pub fn make(
     Ok(made)
 }
 
-/// Writes the grant that the relay made for `owner` into the copy, as it was confirmed here. If
-/// that computer has left its account meanwhile, the grant ended with it, and whoever is here now
-/// does not get it.
+/// Writes the grant that the relay made for `owner` into that account's copy, as it was confirmed
+/// here, also if another one is active by now. If this computer has left it meanwhile, the grant
+/// ended with that, and whoever is here now does not get it.
 pub(crate) fn keep_made(
     paths: &StatePaths,
     owner: &Account,
@@ -342,14 +448,7 @@ pub(crate) fn keep_made(
     mut reply: Value,
 ) -> Result<Made, Response> {
     let held = g.held(&reply);
-    let mut its = false;
-    change_copy(paths, |copy| {
-        its = account::load(paths).is_some_and(|now| credentials::same(&now, owner));
-        if its {
-            copy.push(held.clone());
-        }
-    });
-    if !its {
+    if !change_copy(paths, owner, |copy| copy.push(held.clone())) {
         return Err(relay_error(RelayError::Unauthorized));
     }
     if let (Some(shown), Value::Object(said)) = (reply.as_object_mut(), json!(held)) {
@@ -362,9 +461,10 @@ pub(crate) fn keep_made(
     })
 }
 
-/// Drops the copy of this grant: whatever the relay says, it allows nothing here.
+/// Drops the copy of this grant, whichever account made it: whatever the relay says, it allows
+/// nothing here.
 pub fn forget(paths: &StatePaths, grant_id: &str) {
-    keep(paths, |g| g.id != grant_id);
+    take_away(paths, |copy| copy.retain(|e| e.held.id != grant_id));
 }
 
 pub fn revoke(
@@ -380,7 +480,7 @@ pub fn revoke(
     if !well_formed {
         return Response::NotFound;
     }
-    let (_, remote, credential) = match relay(paths) {
+    let (_, remote, credential) = match relay_of(holder(paths, grant_id)) {
         Ok(r) => r,
         Err(reply) => return reply,
     };
@@ -389,18 +489,19 @@ pub fn revoke(
     match runtime.block_on(remote.api(Method::DELETE, &path, &credential, body)) {
         Ok(_) => {
             let taken = capability.and_then(Capability::parse);
-            change_copy(paths, |copy| {
-                for g in copy.iter_mut().filter(|g| g.id == grant_id) {
-                    g.capabilities.retain(|c| taken.is_some_and(|t| *c != t));
+            take_away(paths, |copy| {
+                for e in copy.iter_mut().filter(|e| e.held.id == grant_id) {
+                    let capabilities = &mut e.held.capabilities;
+                    capabilities.retain(|c| taken.is_some_and(|t| *c != t));
                 }
-                copy.retain(|g| !g.capabilities.is_empty());
+                copy.retain(|e| !e.held.capabilities.is_empty());
             });
             Response::Json { value: Value::Null }
         }
         Err(e) => {
             // It ended there already (its time, the team's policy): not in force here either.
             if matches!(&e, RelayError::Failed(404, code) if code == "not_found") {
-                keep(paths, |g| g.id != grant_id);
+                forget(paths, grant_id);
             }
             relay_error(e)
         }
@@ -412,17 +513,14 @@ pub fn revoke_session(
     runtime: &tokio::runtime::Handle,
     session_id: &str,
 ) -> Response {
-    let (_, remote, credential) = match relay(paths) {
+    let (owner, remote, credential) = match relay(paths) {
         Ok(r) => r,
         Err(reply) => return reply,
     };
     let body = json!({"session_id": session_id});
     match runtime.block_on(remote.api(Method::POST, "/api/grants/revoke", &credential, body)) {
         Ok(_) => {
-            keep(
-                paths,
-                |g| !matches!(g.scope(), Some(Scope::Session(id)) if id == session_id),
-            );
+            forget_sessions(paths, &owner, &[session_id.to_owned()]);
             Response::Json { value: Value::Null }
         }
         Err(e) => relay_error(e),
@@ -471,8 +569,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = StatePaths::at(dir.path());
         paths.ensure_root().unwrap();
+        let elif = Account {
+            server: "https://weavr.example.org".into(),
+            account_id: "acc_elif".into(),
+            login: "elif".into(),
+            device_id: "dev_1".into(),
+            device_name: "pc".into(),
+            team: None,
+        };
+        credentials::save(&paths, &elif).unwrap();
         let make = |id: &str, scope| new_grant(scope, Length::Secs(60)).held(&json!({ "id": id }));
-        change_copy(&paths, |copy| {
+        change_copy(&paths, &elif, |copy| {
             copy.extend([
                 make("grt_1", Scope::Session("ses_a".into())),
                 make("grt_2", Scope::Session("ses_b".into())),
@@ -480,7 +587,7 @@ mod tests {
                 make("grt_4", Scope::Device),
             ]);
         });
-        forget_sessions(&paths, &["ses_a".to_owned()]);
+        forget_sessions(&paths, &elif, &["ses_a".to_owned()]);
         let left: Vec<String> = local_copy(&paths).into_iter().map(|g| g.id).collect();
         // A wider grant does not end with a session.
         assert_eq!(left, ["grt_2", "grt_3", "grt_4"]);

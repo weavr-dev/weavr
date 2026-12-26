@@ -1,19 +1,31 @@
-//! What a person does with their account, its devices and its teams. Every surface asks here;
-//! the relay is only ever asked by the service, which alone has the credential.
+//! What a person does with their accounts, their devices and their teams. Every surface asks here;
+//! the relay is only ever asked by the service, which alone has the credentials.
 
 use std::future::Future;
 
 use super::DaemonHandler;
 use crate::account::{self, Account};
 use crate::credentials;
+use crate::desk::relay_refused;
 use crate::devices::{self, not_saved};
-use crate::ipc::{LinkState, RelayError, Request, Response, refusal};
-use crate::logins::Step;
+use crate::ipc::{AccountView, LinkState, RelayError, Request, Response, refusal};
+use crate::kept::{self, Kept};
+use crate::logins::{Active, Step};
+use crate::paths::StatePaths;
 use crate::relay::{Method, Relay};
 use crate::teams;
 
 /// The answer, or the refusal in its place.
 type Reply = Result<Response, Response>;
+
+/// At the start of the service: finishes a switch that a stop interrupted, or takes it back, and
+/// drops what an earlier version left of a login that was made anew.
+pub(super) fn put_in_order(paths: &StatePaths, runtime: &tokio::runtime::Handle) {
+    if let Some((account, credential)) = credentials::drop_earlier(paths) {
+        runtime.spawn(async move { end_at_relay(&account, &credential).await });
+    }
+    credentials::settle(paths);
+}
 
 impl DaemonHandler {
     /// Waits for a call to the relay (requests run on threads that may wait).
@@ -41,7 +53,8 @@ impl DaemonHandler {
     pub(super) fn reload_account(&self) -> Response {
         self.wait(async {
             let _alone = self.logins.alone().await;
-            self.turn(|| ()).await;
+            // Whoever wrote it knows nothing of the files beside it.
+            self.turn(|| put_in_order(&self.paths, &self.runtime)).await;
             let state = self.link.state();
             Ok(Response::Link { state })
         })
@@ -96,12 +109,28 @@ impl DaemonHandler {
                     if !weavr_client::is_safe_address(&server) {
                         return Err(refusal("server_insecure"));
                     }
-                    let replaces = self.make_room(replace_removed, change).await?;
-                    let dev = dev.as_deref();
-                    Ok(self.logins.start(server, name, dev, replaces).await)
+                    let leaves = self.make_room(replace_removed, change).await?;
+                    self.has_room(leaves.is_some())?;
+                    let (dev, leaves) = (dev.as_deref(), Active::Leaves(leaves));
+                    Ok(self.logins.start(server, name, dev, leaves).await)
+                }
+                Request::AccountAdd { server, name, dev } => {
+                    if !weavr_client::is_safe_address(&server) {
+                        return Err(refusal("server_insecure"));
+                    }
+                    self.has_room(false)?;
+                    let started = self
+                        .logins
+                        .start(server, name, dev.as_deref(), Active::Stays);
+                    Ok(started.await)
                 }
                 Request::LoginWait { login } => self.login_step(&login).await,
                 Request::Logout => self.log_out().await,
+                Request::Accounts => Ok(self.accounts()),
+                Request::AccountUse { account, end_live } => {
+                    self.use_account(&account, end_live).await
+                }
+                Request::AccountRemove { account } => self.remove_account(&account).await,
                 Request::DeviceRename { device, name } => {
                     devices::rename(paths, &device, &name).await
                 }
@@ -168,41 +197,238 @@ impl DaemonHandler {
         }
     }
 
-    /// One at a time, so that of two logins confirmed together the second finds the first.
+    /// One at a time, so that of two logins confirmed together the second finds the first. Whom
+    /// it confirms decides what becomes of it (`identity-3` 3.3).
     async fn login_step(&self, login: &str) -> Reply {
         let _alone = self.logins.alone().await;
         let here = account::load(&self.paths);
-        let here = here.filter(|a| credentials::credential(a).is_some());
+        let has = here.clone();
+        let has = has.filter(|a| credentials::credential(a).is_some());
         // Before the relay is asked: once it has said yes, this computer is a device there.
         let barred = |here: &Account| self.logins.is_barred_by(login, here);
-        if here.as_ref().is_some_and(barred) {
+        if has.as_ref().is_some_and(barred) {
             return Err(refusal("already_logged_in"));
         }
-        let (account, credential) = match self.logins.step(login).await {
+        let (account, credential, active) = match self.logins.step(login).await {
             Step::Reply(reply) => return Ok(reply),
-            Step::Done(account, credential) => (account, credential),
+            Step::Done(account, credential, active) => (account, credential, active),
         };
-        let relay = match here {
-            Some(here) if is_same(&here, &account) => {
-                // Not the credential in use: this login made this computer a device once more.
-                let relay = end_at_relay(&account, &credential).await;
-                let account = Box::new(here);
-                return Ok(Response::LoggedIn {
-                    account,
-                    same: true,
-                    relay,
-                });
+        let works = has.filter(|_| !self.active_needs_login());
+        if let Some(here) = works.filter(|here| is_same(here, &account)) {
+            // Not the credential in use: this login made this computer a device once more.
+            let relay = end_at_relay(&account, &credential).await;
+            let account = Box::new(here);
+            return Ok(Response::LoggedIn {
+                account,
+                same: true,
+                relay,
+            });
+        }
+        let stays = active == Active::Stays;
+        let leaves = here.filter(|here| !stays || is_same(here, &account));
+        let known = match self.known(&account, leaves.is_some()).await {
+            Ok(known) => known,
+            Err(refused) => {
+                end_at_relay(&account, &credential).await;
+                return Err(refused);
             }
+        };
+        let left = match leaves {
             Some(here) => self.part_from(&here).await,
             None => None,
         };
-        let log_in = || credentials::log_in(&self.paths, &account, &credential);
-        self.turn(log_in).await.map_err(not_saved)?;
+        let (to, unused) = match known {
+            // All that it has here belongs to the login it was kept with.
+            Some(kept) => (kept, end_at_relay(&account, &credential).await),
+            None => {
+                if let Err(e) = credentials::keep(&self.paths, &account, &credential) {
+                    end_at_relay(&account, &credential).await;
+                    return Err(not_saved(e));
+                }
+                (account, None)
+            }
+        };
+        let account = Box::new(self.switch(&to, false).await?);
         Ok(Response::LoggedIn {
-            account: Box::new(account),
+            account,
             same: false,
-            relay,
+            relay: left.or(unused),
         })
+    }
+
+    /// The kept account that a login confirmed, if the relay still accepts it as it is here;
+    /// `None` if that login is to be written down. An error if it is not to be used at all.
+    async fn known(&self, account: &Account, leaves: bool) -> Result<Option<Account>, Response> {
+        let (here, kept) = credentials::accounts(&self.paths);
+        let Some(its) = kept.iter().find(|k| is_same(&k.account, account)) else {
+            let there = kept.len() + usize::from(here.is_some() && !leaves);
+            return match there < kept::MOST {
+                true => Ok(None),
+                false => Err(refusal("too_many_accounts")),
+            };
+        };
+        match self.still_accepted(its).await {
+            Ok(()) => Ok(Some(its.account.clone())),
+            Err(Refused::NeedsLogin) => Ok(None),
+            Err(Refused::Unknown(why)) => Err(why),
+        }
+    }
+
+    /// Refuses a login that could only confirm one account too many; one that needs a login may
+    /// still get it. `leaves`: the active account goes with it.
+    fn has_room(&self, leaves: bool) -> Result<(), Response> {
+        let (here, kept) = credentials::accounts(&self.paths);
+        let here = here.filter(|_| !leaves);
+        let there = kept.len() + usize::from(here.is_some());
+        let waits =
+            kept.iter().any(|k| k.needs_login) || here.is_some() && self.active_needs_login();
+        match there < kept::MOST || waits {
+            true => Ok(()),
+            false => Err(refusal("too_many_accounts")),
+        }
+    }
+
+    fn active_needs_login(&self) -> bool {
+        let state = self.link.state();
+        matches!(state, LinkState::Removed | LinkState::CredentialMissing)
+    }
+
+    /// For their person alone: nobody is asked, neither the relay nor the secure store.
+    fn accounts(&self) -> Response {
+        let view = |account: &Account, active: bool, login_needed: bool| AccountView {
+            id: kept::id(account),
+            login: account.login.clone(),
+            server: account.server.clone(),
+            active,
+            login_needed,
+        };
+        let (here, kept) = credentials::accounts(&self.paths);
+        let here = here.map(|a| view(&a, true, self.active_needs_login()));
+        let kept = kept.iter().map(|k| view(&k.account, false, k.needs_login));
+        Response::Accounts {
+            accounts: here.into_iter().chain(kept).collect(),
+        }
+    }
+
+    async fn use_account(&self, wanted: &str, end_live: bool) -> Reply {
+        let _alone = self.logins.alone().await;
+        let (here, kept) = credentials::accounts(&self.paths);
+        if let Some(here) = here.filter(|a| kept::id(a) == wanted) {
+            let account = Box::new(here);
+            return Ok(Response::LoggedIn {
+                account,
+                same: true,
+                relay: None,
+            });
+        }
+        let its = kept.iter().find(|k| kept::id(&k.account) == wanted);
+        let its = its.ok_or_else(|| refusal("account_not_found"))?;
+        self.still_accepted(its).await.map_err(|no| match no {
+            Refused::NeedsLogin => refusal("login_needed"),
+            Refused::Unknown(why) => why,
+        })?;
+        let account = Box::new(self.switch(&its.account, end_live).await?);
+        Ok(Response::LoggedIn {
+            account,
+            same: false,
+            relay: None,
+        })
+    }
+
+    /// Whether the relay still accepts this computer for a kept account. That it does not is
+    /// noted; whoever cannot say changes nothing.
+    async fn still_accepted(&self, kept: &Kept) -> Result<(), Refused> {
+        let account = &kept.account;
+        let stored = credentials::stored_credential(account).map_err(|e| {
+            tracing::warn!(kind = ?e.kind(), "the secure store could not be read");
+            Refused::Unknown(refusal("credential_unreadable"))
+        })?;
+        let accepts = match stored {
+            Some(credential) => {
+                let relay = Relay::new(&account.server);
+                let none = serde_json::Value::Null;
+                match relay.api(Method::GET, "/api/me", &credential, none).await {
+                    Ok(me) if me["account_id"].is_string() => {
+                        me["account_id"] == account.account_id
+                            && me["device_id"] == account.device_id
+                    }
+                    Err(RelayError::Unauthorized) => false,
+                    Ok(_) => {
+                        let what = "it did not say whose computer this is".to_owned();
+                        return Err(Refused::Unknown(relay_refused(RelayError::Unreachable(
+                            what,
+                        ))));
+                    }
+                    Err(e) => return Err(Refused::Unknown(relay_refused(e))),
+                }
+            }
+            None => false,
+        };
+        if kept.needs_login == accepts {
+            credentials::mark(&self.paths, account, !accepts);
+        }
+        accepts.then_some(()).ok_or(Refused::NeedsLogin)
+    }
+
+    /// Makes the kept account `to` the active one (`identity-3` 3.2). The relay was asked before:
+    /// a refusal is to end nothing here.
+    async fn switch(&self, to: &Account, end_live: bool) -> Result<Account, Response> {
+        if self.remote.is_live() && !end_live {
+            return Err(refusal("live_now"));
+        }
+        let failed = |e: std::io::Error| {
+            tracing::warn!(kind = ?e.kind(), "the account was not switched");
+            refusal(&format!("switch_failed: {e}"))
+        };
+        // What the account that leaves is told and what is taken back needs its credential, so
+        // it comes first.
+        let ended = self.remote.keep_shares(|_| false);
+        if let Some(this) = self.me.upgrade().filter(|_| !ended.is_empty()) {
+            let take_back = move || ended.iter().for_each(|id| this.take_back(id));
+            let _ = tokio::task::spawn_blocking(take_back).await;
+        }
+        if self.remote.is_on() {
+            self.remote.turn_off().1.map_err(failed)?;
+        }
+        let needs_login = self.active_needs_login();
+        self.link.close().await;
+        let wanted = kept::id(to);
+        let switch = || credentials::switch(&self.paths, &wanted, needs_login);
+        let turned = self.remote.change_place(switch);
+        self.conversations.account_changed();
+        self.conversations.end_ungranted();
+        self.talk.account_changed();
+        *self
+            .told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.link.reload();
+        turned.map_err(failed)
+    }
+
+    /// What a switch could not move into place is tried again.
+    pub(super) fn finish_switch(&self) {
+        if kept::grants_wait(&self.paths) || kept::pairings_wait(&self.paths) {
+            self.remote
+                .change_place(|| credentials::settle(&self.paths));
+        }
+    }
+
+    /// As [`Self::log_out`], for any account of this computer.
+    async fn remove_account(&self, wanted: &str) -> Reply {
+        let _alone = self.logins.alone().await;
+        let (here, kept) = credentials::accounts(&self.paths);
+        if let Some(here) = here.filter(|a| kept::id(a) == wanted) {
+            let relay = self.part_from(&here).await;
+            return Ok(Response::LoggedOut { relay });
+        }
+        let its = kept.into_iter().map(|k| k.account);
+        let its = { its }.find(|a| kept::id(a) == wanted);
+        let its = its.ok_or_else(|| refusal("account_not_found"))?;
+        let relay = tell_the_end(&its).await;
+        credentials::remove(&self.paths, &its);
+        self.conversations.account_removed(&its.account_id);
+        Ok(Response::LoggedOut { relay })
     }
 
     /// The relay is told if it can be; this computer leaves the account either way.
@@ -215,10 +441,7 @@ impl DaemonHandler {
 
     /// Tells the relay and leaves `account`; gives why the relay could not be told.
     async fn part_from(&self, account: &Account) -> Option<RelayError> {
-        let relay = match credentials::credential(account) {
-            Some(credential) => end_at_relay(account, &credential).await,
-            None => None,
-        };
+        let relay = tell_the_end(account).await;
         self.leave(account).await;
         relay
     }
@@ -229,10 +452,28 @@ impl DaemonHandler {
     }
 }
 
+/// Why a kept account cannot become the active one now.
+enum Refused {
+    /// The relay does not accept this computer for it any more.
+    NeedsLogin,
+    /// Nobody could say; this is the answer.
+    Unknown(Response),
+}
+
 /// Whether both are the same person's account; each login makes another device of it.
 fn is_same(one: &Account, other: &Account) -> bool {
-    let server = |a: &Account| a.server.trim_end_matches('/').to_owned();
-    one.account_id == other.account_id && server(one) == server(other)
+    kept::id(one) == kept::id(other)
+}
+
+/// Gives the credential of an account back that leaves; what went wrong if the relay may still
+/// take it.
+async fn tell_the_end(account: &Account) -> Option<RelayError> {
+    match credentials::stored_credential(account) {
+        Ok(Some(credential)) => end_at_relay(account, &credential).await,
+        // Nothing to tell it with, and nobody here who could use it.
+        Ok(None) => None,
+        Err(e) => Some(RelayError::Unreachable(format!("secure store: {e}"))),
+    }
 }
 
 /// Gives a credential back; what went wrong if the relay may still take it.

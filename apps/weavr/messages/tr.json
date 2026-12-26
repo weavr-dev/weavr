@@ -528,6 +528,7 @@
   "tui.question.answer_sent": "Ajanın yanıtladı; yanıt @{login} kişisine gitti.",
   "inbox.why.agent_gone": "ajan kapandı",
   "inbox.why.interrupted": "ajan yanıtlamadan durduruldu",
+  "inbox.why.account_changed": "başka bir hesap kullanılıyordu",
   "inbox.why.no_agent": "terminalde açık ajan yok",
   "inbox.why.no_answer": "ajanın yanıtı okunamadı",
   "inbox.why.not_taken": "ajan soruyu almadı",

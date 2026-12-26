@@ -1,9 +1,10 @@
 //! A relay that knows logins and links and nothing else, for the unit tests of the service.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{any, post};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -12,6 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 use weavr_protocol::{Kind, TALK, TALK_KEPT, from_relay, stamp_sender};
 
 /// What the relay will say, and what it was told.
+#[derive(Default)]
 pub struct Said {
     /// To whoever asks whether a login was confirmed.
     pub confirmed: Value,
@@ -21,6 +23,19 @@ pub struct Said {
     pub left: Vec<String>,
     /// Of each link in turn: its credential, and `opens`, `ends` or the kind of what came over it.
     pub links: Vec<(String, String)>,
+    /// The credentials that it takes, each with the account and the computer that it is of.
+    pub knows: HashMap<String, Value>,
+    /// Instead of whose computer it is that asks.
+    pub silent: Option<StatusCode>,
+    /// What else it was asked, and with which credential. But for whose computer it is that asks,
+    /// it answers that it cannot, or that it did if `does_all`.
+    pub rest: Vec<(String, String)>,
+    pub does_all: bool,
+}
+
+fn bearer(headers: &HeaderMap) -> String {
+    let bearer = headers.get("authorization").and_then(|v| v.to_str().ok());
+    bearer.unwrap_or_default().replace("Bearer ", "")
 }
 
 /// The request at the start of `stream`, which stays there to be read.
@@ -74,6 +89,7 @@ async fn link(stream: TcpStream, credential: String, said: Arc<Mutex<Said>>) {
 /// Its address.
 pub async fn relay(said: &Arc<Mutex<Said>>) -> String {
     let (polled, told) = (Arc::clone(said), Arc::clone(said));
+    let (known, other) = (Arc::clone(said), Arc::clone(said));
     let start = || async {
         Json(
             json!({"login_id": "l", "user_code": "AB-12", "interval": 0, "expires_in": 600,
@@ -87,15 +103,38 @@ pub async fn relay(said: &Arc<Mutex<Said>>) -> String {
     };
     let logout = move |headers: HeaderMap| async move {
         let mut said = told.lock().unwrap();
-        let bearer = headers["authorization"].to_str().unwrap();
-        said.left.push(bearer.replace("Bearer ", ""));
+        let credential = bearer(&headers);
+        if said.logout.is_success() {
+            said.knows.remove(&credential);
+        }
+        said.left.push(credential);
         said.logout
+    };
+    let me = move |headers: HeaderMap| async move {
+        let mut said = known.lock().unwrap();
+        let whose = said.knows.get(&bearer(&headers)).cloned();
+        said.rest.push((bearer(&headers), "GET /api/me".to_owned()));
+        match (said.silent, whose) {
+            (Some(code), _) => Err(code),
+            (None, Some(whose)) => Ok(Json(whose)),
+            (None, None) => Err(StatusCode::UNAUTHORIZED),
+        }
+    };
+    let rest = move |method: Method, uri: Uri, headers: HeaderMap| async move {
+        let what = format!("{method} {}", uri.path());
+        let mut said = other.lock().unwrap();
+        said.rest.push((bearer(&headers), what));
+        match said.does_all {
+            true => StatusCode::NO_CONTENT,
+            false => StatusCode::SERVICE_UNAVAILABLE,
+        }
     };
     let routes = Router::new()
         .route("/api/login/start", post(start))
         .route("/api/login/poll", post(poll))
         .route("/api/logout", post(logout))
-        .fallback(any(|| async { StatusCode::SERVICE_UNAVAILABLE }));
+        .route("/api/me", get(me))
+        .fallback(any(rest));
     let rest = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let behind = rest.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(rest, routes).await });

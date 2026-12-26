@@ -36,6 +36,20 @@ fn changes() -> Vec<Request> {
         },
         Request::LoginWait { login: text("x") },
         Request::Logout,
+        // Which other accounts are here is a person's to know as well (`identity-3` AC-11).
+        Request::Accounts,
+        Request::AccountUse {
+            account: text("0a1b2c3d4e5f0a1b2c3d4e5f"),
+            end_live: true,
+        },
+        Request::AccountAdd {
+            server: text("http://127.0.0.1:9"),
+            name: text("pc"),
+            dev: None,
+        },
+        Request::AccountRemove {
+            account: text("0a1b2c3d4e5f0a1b2c3d4e5f"),
+        },
         Request::DeviceRename {
             device: text("dev_1"),
             name: text("pc"),
@@ -306,10 +320,17 @@ async fn without_an_account_every_request_says_so_and_nothing_is_written() {
     for request in changes().into_iter().chain(reads()) {
         let expected = match &request {
             // The relay named there does not answer; no login waits.
-            Request::LoginStart { .. } => continue,
+            Request::LoginStart { .. } | Request::AccountAdd { .. } => continue,
             // It has no answer of its own: the link is as it was.
             Request::ReloadAccount => continue,
             Request::LoginWait { .. } => "login_expired",
+            Request::AccountUse { .. } | Request::AccountRemove { .. } => "account_not_found",
+            // There may be some that wait to be used.
+            Request::Accounts => {
+                let reply = conn.call(request).await.unwrap();
+                assert_eq!(reply, Response::Accounts { accounts: vec![] });
+                continue;
+            }
             _ => "not_logged_in",
         };
         let asked = format!("{request:?}");

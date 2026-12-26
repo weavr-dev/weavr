@@ -76,6 +76,7 @@ impl DaemonHandler {
                 // A share also ends by itself, with its time or its session.
                 let this = Arc::clone(&h);
                 let _ = tokio::task::spawn_blocking(move || {
+                    this.finish_switch();
                     this.end_unshared();
                     this.conversations.end_ungranted();
                 })

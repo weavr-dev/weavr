@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use weavr_client::StatePaths;
-use weavr_session::{RandomIds, SessionRegistry, Store, SystemClock};
+use weavr_session::{CommandSpec, RandomIds, SessionRegistry, Store, SystemClock, TermSize};
 
 use super::super::background;
 use super::*;
@@ -17,6 +17,8 @@ use super::*;
 #[path = "../../../tests/support/login_relay.rs"]
 mod login_relay;
 use login_relay::{Said, relay};
+
+mod switching;
 
 const STORE: &str = "WEAVR_CREDENTIAL_FILE";
 const GRANT: &str = "grt_4142434445464748494a4b4c";
@@ -28,37 +30,67 @@ struct Computer {
 }
 
 /// The credential lies in the user's own secure store unless the environment names a file, and
-/// a test may not change its own. So it runs itself once more; `None`: here, and it passed.
-async fn elifs_computer(name: &str) -> Option<Computer> {
-    let Some(store) = std::env::var_os(STORE).map(PathBuf::from) else {
-        let dir = tempfile::tempdir().unwrap();
-        let mut again = tokio::process::Command::new(std::env::current_exe().unwrap());
-        again.args([&format!("daemon::account::tests::{name}"), "--exact"]);
-        let done = again.env(STORE, dir.path().join("credential"));
-        let done = done.output().await.unwrap();
-        let said = String::from_utf8_lossy(&done.stdout);
-        assert!(done.status.success(), "{said}");
-        assert!(said.contains("1 passed"), "{said}");
-        return None;
-    };
+/// a test may not change its own. So it runs itself once more, and gets the name of that file;
+/// `None`: here, and it passed.
+async fn alone(name: &str) -> Option<PathBuf> {
+    if let Some(store) = std::env::var_os(STORE) {
+        return Some(store.into());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut again = tokio::process::Command::new(std::env::current_exe().unwrap());
+    again.args([&format!("daemon::account::tests::{name}"), "--exact"]);
+    let done = again.env(STORE, dir.path().join("credential"));
+    let done = done.output().await.unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    let why = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}{why}");
+    assert!(said.contains("1 passed"), "{said}");
+    None
+}
+
+/// A relay that knows elif's computer, and its address.
+async fn elifs_relay() -> (Arc<Mutex<Said>>, String) {
+    let elif = json!({"account_id": "acc_elif", "device_id": "dev_1"});
     let said = Arc::new(Mutex::new(Said {
         confirmed: json!({"status": "pending"}),
         logout: StatusCode::NO_CONTENT,
-        asked: 0,
-        left: Vec::new(),
-        links: Vec::new(),
+        knows: [("first of elif".to_owned(), elif)].into(),
+        ..Said::default()
     }));
     let server = relay(&said).await;
-    let dir = tempfile::tempdir().unwrap();
-    let paths = StatePaths::at(dir.path());
-    let elif = Account {
-        server,
-        account_id: "acc_elif".into(),
-        login: "elif".into(),
-        device_id: "dev_1".into(),
+    (said, server)
+}
+
+fn account_of(login: &str, device: &str, server: &str) -> Account {
+    Account {
+        server: server.into(),
+        account_id: format!("acc_{login}"),
+        login: login.into(),
+        device_id: device.into(),
         device_name: "Masaustu".into(),
         team: Some("team_1".into()),
-    };
+    }
+}
+
+/// The service's own handler on what is in this folder.
+fn started(paths: &StatePaths) -> Arc<DaemonHandler> {
+    let runtime = tokio::runtime::Handle::current();
+    let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
+    let registry = SessionRegistry::new(
+        Store::open_in_memory().unwrap(),
+        Arc::new(RandomIds),
+        Arc::new(SystemClock),
+        "test".into(),
+    );
+    DaemonHandler::new(paths, registry, Arc::default(), &link, runtime)
+}
+
+async fn elifs_computer(name: &str) -> Option<Computer> {
+    let store = alone(name).await?;
+    let (said, server) = elifs_relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = StatePaths::at(dir.path());
+    let elif = account_of("elif", "dev_1", &server);
     std::fs::write(&store, "first of elif").unwrap();
     credentials::save(&paths, &elif).unwrap();
     let shares = json!([{"id": GRANT, "grantee": "can", "session_id": "ses_1",
@@ -70,15 +102,7 @@ async fn elifs_computer(name: &str) -> Option<Computer> {
         "source": null, "detail": null, "created_ms": 1, "updated_ms": 1}]});
     std::fs::write(paths.root.join("conversations.json"), asked.to_string()).unwrap();
 
-    let runtime = tokio::runtime::Handle::current();
-    let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
-    let registry = SessionRegistry::new(
-        Store::open_in_memory().unwrap(),
-        Arc::new(RandomIds),
-        Arc::new(SystemClock),
-        "test".into(),
-    );
-    let handler = DaemonHandler::new(&paths, registry, Arc::default(), &link, runtime);
+    let handler = started(&paths);
     assert_eq!(handler.remote_set(true), Response::Saved);
     Some(Computer { handler, said, dir })
 }
@@ -117,9 +141,13 @@ impl Computer {
     }
 
     fn confirms(&self, login: &str, device: &str) {
-        self.said.lock().unwrap().confirmed = json!({"status": "done", "login": login,
-            "account_id": format!("acc_{login}"), "device_id": device,
-            "credential": format!("{device} of {login}")});
+        let account = format!("acc_{login}");
+        let credential = format!("{device} of {login}");
+        let mut said = self.said.lock().unwrap();
+        said.confirmed = json!({"status": "done", "login": login, "account_id": account,
+            "device_id": device, "credential": credential});
+        let whose = json!({"account_id": account, "device_id": device});
+        said.knows.insert(credential, whose);
     }
 
     fn left(&self) -> Vec<String> {

@@ -18,6 +18,16 @@ const MOST: usize = 8;
 
 const SHORTEST_WAIT: Duration = Duration::from_millis(200);
 
+/// What becomes of the account that is active once a login is confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Active {
+    /// It is kept (`identity-3`).
+    Stays,
+    /// It leaves, if it is still the one with this computer id (`identity-2`); `None`: there was
+    /// none when the login began, and none is replaced.
+    Leaves(Option<String>),
+}
+
 /// A login waiting for its person to confirm the code in a browser.
 struct Waiting {
     server: String,
@@ -28,8 +38,7 @@ struct Waiting {
     /// Not asked for again before.
     next: Instant,
     ends: Instant,
-    /// The computer id of the account that leaves once this one is confirmed (`identity-2`).
-    replaces: Option<String>,
+    active: Active,
 }
 
 /// What asking once led to.
@@ -37,7 +46,7 @@ pub enum Step {
     /// The answer for the surface.
     Reply(Response),
     /// Confirmed: to be stored, together with its credential.
-    Done(Account, String),
+    Done(Account, String, Active),
 }
 
 #[derive(Default)]
@@ -71,14 +80,12 @@ impl Logins {
         all.insert(login, one);
     }
 
-    /// `replaces`: the computer id of an account that works here and that this login is to take
-    /// the place of.
     pub async fn start(
         &self,
         server: String,
         device_name: String,
         dev: Option<&str>,
-        replaces: Option<String>,
+        active: Active,
     ) -> Response {
         let relay = Relay::new(&server);
         let started = relay
@@ -102,7 +109,7 @@ impl Logins {
             ends: now
                 .checked_add(ends)
                 .unwrap_or(now + Duration::from_secs(3600)),
-            replaces,
+            active,
         };
         self.keep(login.clone(), one);
         Response::LoginStarted {
@@ -116,8 +123,10 @@ impl Logins {
     /// without the wish to, or when another account was here.
     pub fn is_barred_by(&self, login: &str, here: &Account) -> bool {
         let waiting = self.waiting();
-        let one = waiting.get(login);
-        one.is_some_and(|one| one.replaces.as_ref() != Some(&here.device_id))
+        waiting.get(login).is_some_and(|one| match &one.active {
+            Active::Stays => false,
+            Active::Leaves(one) => one.as_ref() != Some(&here.device_id),
+        })
     }
 
     /// Asks the relay once whether the person confirmed `login`.
@@ -138,8 +147,9 @@ impl Logins {
         };
         match reply["status"].as_str() {
             Some("done") => {
+                let active = one.active.clone();
                 let (account, credential) = confirmed(one, &reply);
-                return Step::Done(account, credential);
+                return Step::Done(account, credential, active);
             }
             Some("pending") => {}
             Some("slow_down") => one.interval += Duration::from_secs(5),
@@ -188,7 +198,7 @@ mod tests {
             interval: Duration::from_secs(5),
             next: now + Duration::from_secs(5),
             ends: now + Duration::from_secs(ends_in),
-            replaces: None,
+            active: Active::Leaves(None),
         }
     }
 
