@@ -100,6 +100,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 ci/test-manifest.py
 
+      - name: The wiki, its links and both languages (docs/wiki/check/check.py)
+        if: ${{ !cancelled() }}
+        run: python3 docs/wiki/check/check.py
+
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}

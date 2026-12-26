@@ -36,6 +36,7 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 | What | On | The same on your computer |
 | --- | --- | --- |
 | Format | Linux | `cargo fmt --all --check` (`cargo fmt --all` repairs it) |
+| The wiki: headers, links, both languages, commands and options | Linux | `python docs/wiki/check/check.py` |
 | The title is a Conventional Commit, and no commit message carries an attribution line (`Co-authored-by:`, `Generated with`) | Linux | `git log main..` |
 | Licences, known vulnerabilities, where packages come from | Linux | `cargo deny check` ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny), with [deny.toml](deny.toml)) |
 | Lints | every system | `cargo clippy --workspace --all-targets -- -D warnings` |
