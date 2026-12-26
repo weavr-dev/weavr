@@ -6,27 +6,19 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{any, post};
-use axum::{Json, Router};
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use weavr_client::StatePaths;
 use weavr_session::{RandomIds, SessionRegistry, Store, SystemClock};
 
 use super::*;
 
+#[path = "../../../tests/support/login_relay.rs"]
+mod login_relay;
+use login_relay::{Said, relay};
+
 const STORE: &str = "WEAVR_CREDENTIAL_FILE";
 const GRANT: &str = "grt_4142434445464748494a4b4c";
-
-/// What the relay will say, and what it was told.
-struct Said {
-    /// To whoever asks whether a login was confirmed.
-    confirmed: Value,
-    logout: StatusCode,
-    asked: usize,
-    /// The credentials that logged out.
-    left: Vec<String>,
-}
 
 struct Computer {
     handler: Arc<DaemonHandler>,
@@ -87,37 +79,6 @@ async fn elifs_computer(name: &str) -> Option<Computer> {
     let handler = DaemonHandler::new(&paths, registry, Arc::default(), &link, runtime);
     assert_eq!(handler.remote_set(true), Response::Saved);
     Some(Computer { handler, said, dir })
-}
-
-async fn relay(said: &Arc<Mutex<Said>>) -> String {
-    let (polled, told) = (Arc::clone(said), Arc::clone(said));
-    let start = || async {
-        Json(
-            json!({"login_id": "l", "user_code": "AB-12", "interval": 0, "expires_in": 600,
-            "verification_uri": "https://github.com/login/device"}),
-        )
-    };
-    let poll = move || async move {
-        let mut said = polled.lock().unwrap();
-        said.asked += 1;
-        Json(said.confirmed.clone())
-    };
-    let logout = move |headers: HeaderMap| async move {
-        let mut said = told.lock().unwrap();
-        let bearer = headers["authorization"].to_str().unwrap();
-        said.left.push(bearer.replace("Bearer ", ""));
-        said.logout
-    };
-    let routes = Router::new()
-        .route("/api/login/start", post(start))
-        .route("/api/login/poll", post(poll))
-        .route("/api/logout", post(logout))
-        // No link comes about.
-        .fallback(any(|| async { StatusCode::SERVICE_UNAVAILABLE }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, routes).await });
-    address
 }
 
 impl Computer {
