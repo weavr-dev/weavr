@@ -1,0 +1,90 @@
+---
+title: Mods and themes
+summary: What mods and themes add to the app, how to find and install them, and what a permission means.
+order: 18
+group: Make it yours
+---
+
+# Mods and themes
+
+A **mod** adds something to the desktop app: a panel, commands or notices. A **theme** changes how the whole window looks. People write them and publish them on GitHub; you install them inside the app.
+
+They are only in the desktop app, not in the terminal interface.
+
+## Find and install
+
+1. Open **Settings** → **Mods and themes** → **Browse**.
+2. Look for a name, an owner or what it does.
+3. Choose one and read what it may do. **Open on GitHub** shows its files.
+4. Press **Install**.
+5. A mod: press **Turn on**, read the list once more and agree. A theme: press **Use**.
+
+Nothing runs before you turn it on.
+
+<!-- picture: The gallery in the settings with three entries, one of them open with its permissions -->
+
+The same list is on [weavr.dev/mods.html](https://weavr.dev/mods.html).
+
+### Some to begin with
+
+| Name | What you get |
+| --- | --- |
+| Agent board | A panel with a card for every agent. Who needs you stands first; a click goes there |
+| Status line | One line below the terminals: how many agents wait, work and are done, and the time |
+| To do | A list for each workspace. One press gives an item to the agent in front |
+| Sentences | What you tell agents again and again, one press away |
+| Left behind | What is not committed or not pushed yet, in every workspace |
+| The day | How long each agent worked today, and how long it waited for you |
+| Harbour, Paper, Control room | Themes: deep blue with room between the panes; light like paper; a view for many agents at once |
+
+### Not from the gallery
+
+At the end of **Installed** you can write where a mod or theme is:
+
+- a public repository on GitHub: `owner/repository`
+- a folder in it: `owner/repository/folder`
+- a certain tag or branch: `owner/repository@v1.2`
+- a folder on this computer, with its whole path
+
+A private repository does not work. Copy its folder to your computer and give the path.
+
+## What a permission means
+
+A mod runs in a sandbox. It cannot open files or use the network by itself. What it wants beyond drawing its panel, it has to say, and you see it in words before you turn it on.
+
+| It may | Think of |
+| --- | --- |
+| Nothing besides drawing its panel and keeping its own notes | The safest kind |
+| See the names of your workspaces and terminals and what the agents there are doing | Names can say something about your work |
+| See where your workspaces are on this computer | Paths can contain your name |
+| Show you notices | Always with the name of the mod |
+| Give a line to an agent | You see every line first, unless you turn **Lines for agents without asking** on |
+| Talk to certain addresses | What the mod knows can go there |
+| Start certain programs | **These programs can do everything you can.** Agree only if you trust the author |
+
+A mod can **never** read what is written in your terminals, share something, end a program or answer a question.
+
+If a newer version asks for more, the mod stays off until you agree again.
+
+### Who has looked at it?
+
+Anybody can publish. The app writes on each entry whether somebody at Weavr has looked at this version. At Weavr's own mods and themes somebody has; at those of other people usually nobody has. Even if somebody has, that is no promise that it is safe. Look at the files, the owner and the list of what it may do.
+
+## Look after them
+
+Under **Installed**:
+
+- **Settings of this mod**, and **Where it stands**: left, right, top, bottom or as a window. You can also drag the edge of its panel.
+- **Details** shows what it wrote and its errors.
+- **Update** appears when there is a newer version. Nothing is replaced before you press.
+- **Remove** takes its folder and everything it kept away.
+
+A mod that is too slow, uses too much memory or fails three times in a row is stopped. Your terminals notice nothing. **Start again** tries once more.
+
+To go back to the usual look, press **Use** at the first theme, "Weavr".
+
+## Next
+
+- [Write your first mod](write-a-mod.md)
+- [Make a theme](make-a-theme.md)
+- [Publish it](publish.md)

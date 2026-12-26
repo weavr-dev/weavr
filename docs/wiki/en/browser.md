@@ -1,0 +1,95 @@
+---
+title: Your terminals in the browser
+summary: Reach your own computer from your own browser or phone. How to turn it on, pair, use it, and turn it off.
+order: 17
+group: From elsewhere
+---
+
+# Your terminals in the browser
+
+You can open the terminals of your computer in your own browser, for example on your phone. This is **off until you turn it on**. It is for you alone: teammates cannot use it.
+
+> **Know what it is.** Whoever uses a paired browser that is logged in can do on this computer what you can do: see every terminal, type, and start any program. Pair only browsers that are yours.
+
+You need:
+
+- an [account](account.md) on this computer
+- a computer that is on and connected
+- a current browser: Chrome or Edge 133, Firefox 130, Safari 17, or newer
+
+## Turn it on and pair a browser
+
+1. On your computer, open **Settings** → **Remote access** and turn it on. In the terminal interface: `Ctrl+B`, `s`, **Remote access…**.
+2. Choose **New code for a browser**. You see a code.
+3. On the other device open **app.weavr.dev** and log in with **the same account**.
+4. Choose your computer and type the code.
+
+The code works once and for five minutes. Type it only into your own browser, and give it to nobody.
+
+<!-- picture: The code for a browser, on the page Remote access -->
+
+As commands, in a terminal outside Weavr:
+
+```sh
+weavr remote on
+weavr remote pair
+```
+
+You pair a browser once. After that logging in at app.weavr.dev is enough. A browser that you have not used for 90 days is forgotten.
+
+## What you can do there
+
+| You can | You cannot |
+| --- | --- |
+| See all your workspaces and terminals, and what agents do in the background | Share a terminal |
+| Type into terminals and answer your own agents | Answer questions from teammates |
+| Open a new shell in a workspace | Change settings or the account |
+| Rename and end terminals | |
+
+What is on the screen travels encrypted between your computer and your browser, and the server that passes it on cannot read it. This has a limit, because the page itself comes from that server: see [what the server sees](what-the-server-sees.md).
+
+### On a phone
+
+One terminal fills the screen, at a size that fits. The button at the top opens the list. Above the keyboard is a row with `Esc`, `Tab`, `Ctrl`, the arrows and `Enter`.
+
+<!-- picture: A terminal on a phone, with the row of keys above the keyboard -->
+
+### In a browser on a computer
+
+- The size of a terminal follows your computer. **Fit to this screen** gives it to the browser.
+- Some keys belong to the browser, such as `Ctrl+W` and `Ctrl+T`. Send them from the menu **Send key**.
+- `F6` takes the keyboard out of the terminal and back.
+
+## See that somebody is connected
+
+While a browser is connected, the computer says so: the app in its window, the terminal interface with a red `● REC` at the bottom right.
+
+If no Weavr window is open, there is no sign on the screen. This shows it at any time:
+
+```sh
+weavr remote
+```
+
+## Cut it off, turn it off
+
+| To do this | How |
+| --- | --- |
+| Cut every browser off at once | `Ctrl+Shift+K` in the app; `Ctrl+B`, then `k` in the terminal interface |
+| Turn it off | `weavr remote off` |
+| Remove one browser | **Remove** on the page **Remote access**, or `weavr remote forget phone` |
+
+Cutting off also **turns remote access off**. Otherwise the browser would be back within seconds.
+
+What was typed in the browser may still run. Weavr names the terminals; look at them, and end what you do not know.
+
+**Did you lose the phone?** Remove its browser here, or turn remote access off. That shuts it out of your terminals: a login alone does not reach them. If somebody used the connection meanwhile, treat the computer as if they had sat at it.
+
+Logging out of the account on this computer, and changing the user, also ends every pairing.
+
+## If it does not connect
+
+See [troubleshooting](troubleshooting.md).
+
+## Next
+
+- [What the server sees](what-the-server-sees.md)

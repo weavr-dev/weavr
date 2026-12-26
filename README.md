@@ -4,7 +4,7 @@
 
 **Your terminals and coding agents in one place, and your teammates' agents one question away.**
 
-[weavr.dev](https://weavr.dev) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md)
+[weavr.dev](https://weavr.dev) · [How to use Weavr](docs/wiki/index.md) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screens/workspace-dark.svg">

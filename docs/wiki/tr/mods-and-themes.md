@@ -1,0 +1,90 @@
+---
+title: Modlar ve temalar
+summary: Modlar ve temalar uygulamaya ne katar, nasıl bulunur ve kurulur, bir izin ne demektir.
+order: 18
+group: Kendine göre
+---
+
+# Modlar ve temalar
+
+**Mod**, masaüstü uygulamasına bir şey ekler: panel, komut ya da bildirim. **Tema**, bütün pencerenin görünümünü değiştirir. İnsanlar onları yazar ve GitHub'da yayımlar, sen uygulamanın içinden kurarsın.
+
+Yalnızca masaüstü uygulamasındadırlar, terminal arayüzünde yokturlar.
+
+## Bul ve kur
+
+1. **Ayarlar** → **Modlar ve temalar** → **Keşfet** sayfasını aç.
+2. Bir adla, sahibiyle ya da ne yaptığıyla ara.
+3. Birini seç ve neler yapabildiğini oku. **GitHub'da aç** dosyalarını gösterir.
+4. **Kur** düğmesine bas.
+5. Mod için: **Aç** düğmesine bas, listeyi bir kez daha oku ve kabul et. Tema için: **Kullan** düğmesine bas.
+
+Sen açana kadar hiçbir şey çalışmaz.
+
+<!-- picture: Ayarlarda galeri: üç kayıt, biri izinleriyle birlikte açık -->
+
+Aynı liste [weavr.dev/modlar.html](https://weavr.dev/modlar.html) sayfasındadır.
+
+### Başlangıç için birkaçı
+
+| Ad | Ne gelir |
+| --- | --- |
+| Ajan panosu | Her ajan için bir kart olan panel. Sana ihtiyacı olan en üsttedir; tıklayınca oraya gider |
+| Durum çizgisi | Terminallerin altında tek satır: kaç ajan bekliyor, çalışıyor ve bitirdi, bir de saat |
+| Yapılacaklar | Her çalışma alanı için bir liste. Tek tıkla bir madde öndeki ajana verilir |
+| Hazır cümleler | Ajanlara tekrar tekrar söylediklerin, bir tık uzağında |
+| Ortada kalanlar | Her çalışma alanında henüz commit edilmeyen ya da gönderilmeyenler |
+| Günün özeti | Her ajan bugün ne kadar çalıştı, seni ne kadar bekledi |
+| Liman, Kâğıt, Kontrol odası | Temalar: paneller arasında boşlukla koyu mavi; kâğıt gibi açık; aynı anda çok ajan için bir görünüm |
+
+### Galeride olmayanlar
+
+**Kurulu** sayfasının sonuna bir modun ya da temanın yerini yazabilirsin:
+
+- GitHub'da herkese açık bir depo: `owner/repository`
+- içindeki bir klasör: `owner/repository/folder`
+- belli bir etiket ya da dal: `owner/repository@v1.2`
+- bu bilgisayardaki bir klasör, tam yoluyla
+
+Özel depo çalışmaz. Klasörünü bilgisayarına kopyala ve yolunu yaz.
+
+## Bir izin ne demektir
+
+Mod kapalı bir alanda çalışır. Kendi başına dosya açamaz, ağa çıkamaz. Panelini çizmekten fazlasını istiyorsa bunu söylemek zorundadır; sen de açmadan önce yazıyla görürsün.
+
+| Yapabildiği | Şunu düşün |
+| --- | --- |
+| Panelini çizmek ve kendi notlarını saklamak dışında hiçbir şey | En güvenli tür |
+| Çalışma alanlarının ve terminallerinin adlarını, oradaki ajanların ne yaptığını görmek | Adlar işin hakkında bir şey söyleyebilir |
+| Çalışma alanlarının bu bilgisayarda nerede olduğunu görmek | Yolda adın geçebilir |
+| Bildirim göstermek | Her zaman modun adıyla |
+| Bir ajana satır yazmak | Her satırı önce sen görürsün; **Ajanlara sormadan yazsın** ayarını açarsan görmezsin |
+| Belli adreslerle konuşmak | Modun bildikleri oraya gidebilir |
+| Belli programları başlatmak | **Bu programlar senin yapabildiğin her şeyi yapabilir.** Yalnızca yazana güveniyorsan kabul et |
+
+Bir mod terminallerinde yazanları **asla** okuyamaz; hiçbir şeyi paylaşamaz, bir programı bitiremez, bir soruyu yanıtlayamaz.
+
+Yeni sürüm daha fazlasını isterse sen yeniden kabul edene kadar kapalı kalır.
+
+### Ona kim baktı?
+
+Herkes yayımlayabilir. Uygulama her kaydın yanında, Weavr'dan birinin bu sürüme bakıp bakmadığını yazar. Weavr'ın kendi modlarına ve temalarına bakılmıştır; başkalarınınkine genellikle kimse bakmamıştır. Bakılmış olması da güvenli olduğuna söz vermez. Dosyalarına, sahibine ve neler yapabildiğine bak.
+
+## Kurduklarınla ilgilen
+
+**Kurulu** altında:
+
+- **Bu modun ayarları** ve **Nerede dursun**: solda, sağda, üstte, altta ya da pencere olarak. Panelinin kenarını da sürükleyebilirsin.
+- **Ayrıntılar** ne yazdığını ve hatalarını gösterir.
+- **Güncelle**, yeni sürüm olunca belirir. Sen basmadan hiçbir şey değişmez.
+- **Kaldır**, klasörünü ve sakladığı her şeyi siler.
+
+Çok yavaş kalan, çok fazla bellek kullanan ya da art arda üç kez hata veren mod durdurulur. Terminallerin bundan etkilenmez. **Yeniden başlat** bir kez daha dener.
+
+Alışılmış görünüme dönmek için ilk temada, "Weavr"da **Kullan** düğmesine bas.
+
+## Sırada
+
+- [İlk modunu yaz](write-a-mod.md)
+- [Tema yap](make-a-theme.md)
+- [Yayımla](publish.md)

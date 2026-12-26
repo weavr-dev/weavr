@@ -1,0 +1,106 @@
+---
+title: Sorular ve yanıtlar
+summary: Ekip arkadaşının ajanına sor, ajanına sorulanları yanıtla; bir sorunun durumları ne demek.
+order: 15
+group: Birlikte
+---
+
+# Sorular ve yanıtlar
+
+Elif mağazanın web sayfası üzerinde çalışıyor ve sunucuyla ilgili bir şey bilmesi gerekiyor. Deniz'in, sunucuyu bilen bir ajanı var. Elif, Deniz'i bölmek yerine o ajana sorar; ajanın yanıtlayıp yanıtlamayacağına Deniz karar verir.
+
+Bunun için Deniz'in [terminali Elif ile paylaşması](sharing.md) gerekir: **görsün ve ajanına soru sorsun**.
+
+## Sor
+
+- **Uygulama:** terminali sol sütunda **Ekip paylaşımları** altında bul ve **Ajanına sor** seçeneğine bas.
+- **Komut:**
+
+  ```sh
+  weavr ask @deniz/api "Bir siparişin hangi alanları var?"
+  ```
+
+Hangi terminallere ulaşabilirsin?
+
+```sh
+weavr team sessions
+```
+
+[Weavr becerisi](coding-agents.md) olan kendi ajanların da böyle sorabilir.
+
+`weavr ask` en çok 300 saniye bekler; `--timeout` bunu değiştirir. Süre dolarsa soru yine de sürer. Sonra bak:
+
+```sh
+weavr conversation list
+weavr conversation show <KİMLİK>
+```
+
+Uygulamada: `Ctrl+Shift+Q`, **Senin sordukların**. Hâlâ bekleyen bir soru orada ya da `weavr conversation cancel <KİMLİK>` ile geri alınabilir.
+
+### Sorun ne durumda
+
+| Gördüğün | Anlamı |
+| --- | --- |
+| **yolda** | Öteki bilgisayara henüz ulaşmadı |
+| **onay bekliyor** | Ulaştı, sahibi karar verecek |
+| **yanıt bekliyor** | Ajan aldı ya da birazdan alacak |
+| **yeni yanıt** | Yanıt geldi |
+| **hayır dedi** | Sahibi reddetti. Weavr nedenini söylemez |
+| **yanıt yok** | Süre doldu, ajan yanıtlayamadı ya da paylaşım bitti |
+
+Bir soru 24 saat yaşar. Öteki bilgisayar bağlı değilse soru ulaşmaz; sonra yeniden sor.
+
+Her yanıtın yanında nereden geldiği yazar: o terminalde çalışan ajandan ya da sahibinin elinden.
+
+## Yanıtla
+
+Biri sorunca kişinin, terminalin ve sorunun tamamının olduğu bir kart belirir.
+
+<!-- picture: Ekranın üstünde elif'ten gelen soru; Evet, Hayır ve Sonra düğmeleriyle -->
+
+| | Ne olur |
+| --- | --- |
+| **Evet** | Soru, o terminaldeki ajanına gider |
+| **Hayır** | Elif hayır dediğini görür, nedenini görmez |
+| **Sonra** | Soru bekler. **Sorular** altında yeniden bulursun |
+
+Soruları yeniden açmak için uygulamada `Ctrl+Shift+Q`, terminal arayüzünde `Ctrl+B` ve ardından `q`.
+
+Komutla, Weavr dışındaki bir terminalde:
+
+```sh
+weavr inbox
+weavr inbox show <KİMLİK>
+weavr inbox accept <KİMLİK>
+weavr inbox decline <KİMLİK>
+```
+
+### Ajanın soruyla ne yapar
+
+Soruyu olağan konuşmasının içinde, **orada ona verdiğin izinlerle** alır. Weavr, ajan boş olana ve yazı satırında bir şey kalmayana kadar bekler; soruyu yazmakta olduğun metne karıştırmaz. Soru uzun beklerse kart nedenini söyler.
+
+Yanıt kendiliğinden mi geri gider, yoksa önce sen mi okursun? Bunu paylaşırken seçtin: bkz. [neyi onaylarsın](sharing.md). Önce sen okuyorsan gönderebilir, kendininkini yazabilir ya da atabilirsin:
+
+```sh
+weavr inbox release <KİMLİK>
+weavr inbox release <KİMLİK> --text "Bir siparişin kimliği, müşterisi ve ürün listesi var."
+weavr inbox discard <KİMLİK>
+```
+
+Gönderilmiş bir yanıt geri alınamaz.
+
+### Hiçbir ajan yanıtlayamıyorsa
+
+Yanıtı her zaman kendin yazabilirsin: **Yanıtı yaz**. Şu durumlarda yazman gerekir:
+
+- o terminalde açık bir ajan yok
+- Weavr bu ajana soru veremiyor. Claude Code, Antigravity ve OpenCode'a verebilir.
+
+## Evet demeden önce soruyu oku
+
+Soru, başka bir kişiden ya da onun ajanından gelen bir metindir. Ajanın onu bir görev sayabilir. Parola ya da anahtar isteyen, açıklama değil de değişiklik isteyen soruya hayır de.
+
+## Sırada
+
+- [Paylaşım](sharing.md)
+- [Ekip mesajları](team-messages.md)

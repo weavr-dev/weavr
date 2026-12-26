@@ -1,0 +1,69 @@
+---
+title: Ekip mesajları
+summary: Uygulamada ekip arkadaşlarına yaz; /review gibi bir sözcük, sen evet deyince ajanına iş getirsin.
+order: 16
+group: Birlikte
+---
+
+# Ekip mesajları
+
+Masaüstü uygulamasında ekip arkadaşlarına yazabilirsin. Mesaj insanlar içindir: okuyan istemedikçe hiçbir ajan onu almaz.
+
+`Ctrl+Shift+M` ile açılır. Bir [ekip](teams.md) gerekir.
+
+<!-- picture: Sağda mesajlar: üstte odalar, altta elif ile konuşma -->
+
+## Yaz
+
+**Herkesin** odasını ya da tek bir kişiyi seç. Sonra yaz.
+
+| Bunu yaz | Ne olur |
+| --- | --- |
+| `Enter` | Gönderir |
+| `Shift+Enter` | Yeni satır |
+| `@` | Adını anabileceğin kişilerin listesi |
+| `/` | Ekip arkadaşlarının gösterdiği komutların listesi |
+| `:` ve iki harf | Emoji listesi |
+
+Dosya ve resim yoktur; gönderilmiş bir mesaj değiştirilemez ya da silinemez.
+
+## Mesajlar nerede durur
+
+Weavr'ın sunucusundan geçerler ama **orada saklanmazlar**. Yazanların ve okuyanların bilgisayarlarında dururlar, en yeni 2.000 tanesi.
+
+- Ekip arkadaşının bilgisayarı kapalıysa mesaj seninkinde bekler, ikisi de açık olunca gider. Kimi beklediğini görürsün. 14 gün sonra vazgeçilir ve sana söylenir.
+- Öteki bilgisayarların da mesajlarını alır.
+- Sonradan katılan biri, önceden yazılanları görmez.
+
+Windows bildirimi kişinin adını söyler, metni asla.
+
+## Mesajı ajanına ver
+
+Mesaja sağ tıkla ya da yanındaki düğmeyi kullan:
+
+- Öndeki terminale **Sor** ya da **Başka bir terminale sor…**
+- İçindeki **Bağlantıyı aç**
+- **Kopyala**
+
+Ajan tek bir satır alır. Satır, bunu bir ekip arkadaşının yazdığını söyler ve metni tırnak içine koyar.
+
+## Ekip komutları
+
+Bir sözcüğü, ajanının başkaları için yaptığı bir işe bağlayabilirsin, örneğin `/review`:
+
+1. Mesaj panelinde **Ekip komutları**, sonra **Yeni komut** seçeneğini aç.
+2. Bir ad ver: a'dan z'ye harfler, rakamlar ve `-`.
+3. Yönerge dosyasını seç, `.md` ya da `.txt`. Boş bırakırsan Weavr bir tane oluşturur ve açar.
+4. Hangi terminale gideceğini seç: **O an öndeki terminal** ya da belli bir terminal.
+5. Başkaları `/` yazınca bulsun istersen **Ekip arkadaşların adını görür** ayarını aç.
+
+Şimdi Elif sana yazıyor: "/review sipariş sayfasına bakar mısın?". Ajanının alacağı satırın tamamını gösteren bir kart görürsün ve karar verirsin: **Ajana ver** ya da **Şimdi değil**. **Sen basmadan ajana hiçbir şey gitmez.**
+
+Herkesin odasında Elif'in senin adını da anması gerekir: "@deniz /review sipariş sayfası".
+
+Ekip arkadaşların komutun yalnızca adını görür; dosyasını ve terminalini görmez.
+
+## Sırada
+
+- [Sorular ve yanıtlar](questions.md)
+- [Sunucu ne görür](what-the-server-sees.md)
