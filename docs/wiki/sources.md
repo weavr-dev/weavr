@@ -283,6 +283,8 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr aa
 | Calls | weavr-app `crates/mods/src/prelude.js:38` (`const weavr = {`) |
 | What each call needs | weavr-app `crates/model/src/calls.rs:139` (`pub fn read(`) |
 | Commands a mod may run | weavr-app `crates/model/src/calls.rs:14` (`pub const COMMANDS`) |
+| Starting an agent | weavr-app `docs/mods.md:129` (`**Starting an agent.**`) |
+| Six an hour, three at a time | weavr-app `docs/mods.md:125` (`six agents start unseen in an hour`) |
 | A press holds 3 seconds | weavr-app `src/ui/mods.rs:35` (`const PRESSED`) |
 | 3 seconds between notices | weavr-app `src/ui/mods.rs:40` (`const BETWEEN_NOTICES`) |
 | 64 calls, timers of a second | weavr-app `crates/mods/src/prelude.js:6` (`const MOST_CALLS`) |
