@@ -174,7 +174,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr aa
 | What logging out ends | weavr-app `locales/en.json:563` (`key:team.log_out_what`) |
 | Several accounts: what waits, what ends | weavr `docs/specs/2026-12-26-identity-3.md:39` (`### 3.1 What becomes of the account that is left`) |
 | Five accounts at most | weavr `apps/core/src/kept.rs:23` (`const MOST`) |
-| Changing the user in the app: what ends | weavr `docs/specs/2026-12-26-identity-2.md:31` (`### 3.1 What ends, and what stays`) |
+| Switching on the Team page | weavr-app `locales/en.json:9` (`key:accounts.about`) |
 | Two accounts at GitHub | weavr `apps/weavr/messages/en.json:505` (`key:tui.accounts.github`) |
 | Computers of the account | `weavr devices --help`: rename or remove one |
 
