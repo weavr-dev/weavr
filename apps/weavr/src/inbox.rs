@@ -120,6 +120,12 @@ pub(crate) async fn shared_session(
     }
 }
 
+/// The state of a question this computer sent, in words; one without words has `failed`.
+pub(crate) fn sent_state(m: &Messages, status: &str) -> String {
+    let words = m.find(&format!("request_state.{status}"));
+    words.map_or_else(|| m.get("request_state.failed"), str::to_owned)
+}
+
 /// What an ended request means for the asker, with its exit code.
 pub(crate) fn ending(m: &Messages, status: &str) -> Option<Failure> {
     let (exit, key) = match status {
@@ -131,8 +137,8 @@ pub(crate) fn ending(m: &Messages, status: &str) -> Option<Failure> {
         "capability_unavailable" => (EXIT_REFUSED, "ask.capability_unavailable"),
         "offline" => (EXIT_UNREACHABLE, "ask.offline"),
         "cancelled" => (EXIT_USAGE, "ask.cancelled"),
-        "failed" => (EXIT_UNEXPECTED, "ask.failed"),
-        _ => return None,
+        open if waiting(open) => return None,
+        _ => (EXIT_UNEXPECTED, "ask.failed"),
     };
     Some(failure(exit, m.get(key)))
 }
@@ -232,10 +238,7 @@ pub async fn conversation(
                                 printable(&text_field(&sent, "alias"))
                             )
                         ),
-                        (
-                            "status",
-                            &m.get(&format!("request_state.{}", text_field(&sent, "status")))
-                        ),
+                        ("status", &sent_state(m, &text_field(&sent, "status"))),
                     ]
                 )
             );

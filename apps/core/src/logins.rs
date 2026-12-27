@@ -154,7 +154,7 @@ impl Logins {
             Some("pending") => {}
             Some("slow_down") => one.interval += Duration::from_secs(5),
             _ => {
-                let reason = text(&reply, "reason");
+                let reason = reason(&reply);
                 return Step::Reply(Response::LoginRefused { reason });
             }
         }
@@ -163,6 +163,23 @@ impl Logins {
         self.keep(login.to_owned(), one);
         Step::Reply(waiting(wait))
     }
+}
+
+/// Why a login ends without an account: the words of the relay and of GitHub behind it.
+const REASONS: [&str; 6] = [
+    "access_denied",
+    "device_flow_disabled",
+    "expired_or_used",
+    "expired_token",
+    "incorrect_device_code",
+    "too_many_devices",
+];
+
+/// One of [`REASONS`], or `failed` (WR-SEC-06).
+fn reason(reply: &Value) -> String {
+    let said = reply["reason"].as_str().unwrap_or_default();
+    let known = REASONS.into_iter().find(|known| *known == said);
+    known.unwrap_or("failed").to_owned()
 }
 
 fn waiting(again: Duration) -> Response {
@@ -217,6 +234,17 @@ mod tests {
             logins.step("lgn_2").await,
             Step::Reply(Response::Error { code }) if code == "login_expired"
         ));
+    }
+
+    #[test]
+    fn a_login_is_refused_for_a_reason_that_surfaces_know() {
+        for known in REASONS {
+            assert_eq!(reason(&serde_json::json!({"reason": known})), known);
+        }
+        for other in ["", "unexpected reply", "one\u{1b}[2Jtwo"] {
+            assert_eq!(reason(&serde_json::json!({"reason": other})), "failed");
+        }
+        assert_eq!(reason(&Value::Null), "failed");
     }
 
     #[test]

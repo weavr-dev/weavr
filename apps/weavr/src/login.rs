@@ -6,8 +6,8 @@ use std::time::Duration;
 use crate::account::Account;
 use crate::accounts;
 use crate::commands::{
-    EXIT_REFUSED, Failure, account_failure, call, connect_failure, failure, remote_failure,
-    unexpected,
+    EXIT_REFUSED, Failure, account_failure, call, connect_failure, failure, printable,
+    remote_failure, unexpected,
 };
 use crate::ipc::{self, AccountView, Connection, Request, Response};
 use crate::messages::Messages;
@@ -195,7 +195,7 @@ impl Pending {
         match reason {
             // The advice for a first login would end in "already logged in".
             reason if self.before.is_some() && reason != "too_many_devices" => {
-                m.fmt("accounts.not_added", &[("reason", reason)])
+                m.fmt("accounts.not_added", &[("reason", &printable(reason))])
             }
             _ => not_completed(m, reason),
         }
@@ -240,7 +240,7 @@ impl Done {
 fn not_completed(m: &Messages, reason: &str) -> String {
     match reason {
         "too_many_devices" => m.get("error.too_many_devices"),
-        _ => m.fmt("error.login_failed", &[("reason", reason)]),
+        _ => m.fmt("error.login_failed", &[("reason", &printable(reason))]),
     }
 }
 
@@ -256,6 +256,7 @@ mod tests {
             assert!(text.contains("weavr devices remove"), "{text}");
             assert!(!text.contains("weavr login"), "{text}");
             assert!(not_completed(&m, "expired").contains("(expired)"));
+            assert!(not_completed(&m, "a\u{1b}[2J\nb").contains("(a[2Jb)"));
         }
     }
 
