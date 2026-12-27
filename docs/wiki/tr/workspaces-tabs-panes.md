@@ -62,6 +62,32 @@ weavr session describe api "Mağazanın sunucusu ve veritabanı"
 
 Boyutlarını değiştirmek için iki panel arasındaki kenarı sürükle.
 
+### Bir paneli ya da sekmeyi taşı
+
+Uygulamada bir terminali başka birinin yanına koyabilir ya da ona kendi sekmesini verebilirsin. Programı bu sırada sürer.
+
+<!-- picture: Taşınan bir panel: alacağı yer başka bir panelin yanında boyalı -->
+
+Bir paneli başlığından, bir sekmeyi adından tutup sürükle. Alacağı yer boyanır, imlecin yanındaki yazı da ne olacağını söyler.
+
+| Buraya bırak | Ne olur |
+| --- | --- |
+| Bir panelin üzerine | O panelin yanına gider: soluna, sağına, üstüne ya da altına, en yakın olan yana |
+| Birkaç paneli olan bir sekmede en dış kenara | Hepsinin yanına gider |
+| Sekme sırasında çizginin olduğu yere | Panel kendi sekmesi olur, sekme o sıraya geçer |
+
+- Başka bir sekmenin içine koymak için onun üzerinde biraz bekle. Öne gelir, sen de panellerine doğru sürüklemeye devam edersin.
+- Sekme bütün panellerini yanında götürür. Öndeki sekme kendi panellerinin arasına giremez: önce başka bir sekmenin üzerinde bekle.
+- Bırakmadan önce `Esc`: her şey olduğu yerde kalır.
+- Bir panel çok küçülecekse **Burada yeterli yer yok** yazar ve hiçbir şey değişmez. Başka çalışma alanına bir şey taşınmaz, tek başına gösterilen bir panelin yanına da bir şey konmaz.
+- Programlar yeni boyutlarını ancak sen bırakınca alır.
+
+**Fare olmadan:** `Ctrl+Shift+Y` paneli eline alır, terminalin menüsündeki **Taşı…** da öyle. Bütün bir sekme için sekmenin menüsündeki **Taşı…** seçeneğini kullan. Oklar yeri seçer, `PageUp` ve `PageDown` başka bir sekmeyi gösterir, `Enter` oraya bırakır, `Esc` olduğu yerde bırakır.
+
+Terminalin menüsünde kısa yollar da vardır, bir şeyi değiştirecek olanlar görünür: **Kendi sekmesine al**, **Sola taşı**, **Sağa taşı**, **Yukarı taşı** ve **Aşağı taşı**.
+
+**Yanlışlıkla mı taşıdın?** Kısa bir ileti nereye gittiğini söyler ve yaklaşık 8 saniye boyunca **Geri al** düğmesini gösterir. Sonrasında komut listesindeki **Son taşımayı ya da kapatmayı geri al** onu yine eski yerine koyar; ta ki bir panel açılana, kapanana, taşınana ya da boyutu değişene, ya da sen başka bir çalışma alanına geçene kadar.
+
 ### Bir sekmeyi sabitle
 
 Terminal arayüzünde hep gereken bir sekmeyi sabitleyebilirsin: üzerine sağ tıkla, **Sekmeyi sabitle**, ya da `Ctrl+B` ve büyük `P`. Aynı tuş ya da menüsündeki **Sabitlemeyi kaldır** bunu geri alır.

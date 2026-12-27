@@ -28,6 +28,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+Shift+Z` | Bu paneli tek göster, geri dön |
 | `Ctrl+Shift+R` | Bu terminali yeniden adlandır |
 | `Ctrl+Shift+S` | Bu terminali paylaş |
+| `Ctrl+Shift+Y` | Paneli oklarla taşı |
 | `Ctrl+Shift+W` | Paneli kapat |
 | `Ctrl+Shift+X` | Programı bitir |
 | `Ctrl+Shift+O` | Çalışma alanı aç |
@@ -53,7 +54,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+Shift+L` | Klavyeyi terminal listesine geçir |
 | `Ctrl+Shift+K` | Herkesi kes, uzaktan erişimi kapat |
 
-Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, sekmeyi yeniden adlandırmak ya da kapatmak, kapatmayı geri almak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak, önceki ya da sonraki isteğe gitmek.
+Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, paneli kendi sekmesine almak ya da bir yana taşımak, sekmeyi oklarla taşımak, sekmeyi yeniden adlandırmak ya da kapatmak, son taşımayı ya da kapatmayı geri almak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak, önceki ya da sonraki isteğe gitmek.
 
 ### Bir terminalde
 
@@ -83,6 +84,17 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 
 `Up` ve `Down` ya da `1` ile `9` arası programı seçer, `Left` ve `Right` nerede açılacağını seçer, `Enter` başlatır.
 
+### Bir paneli ya da sekmeyi tuşlarla taşırken
+
+| Tuş | Ne yapar |
+| --- | --- |
+| `Left`, `Right`, `Up`, `Down` | Yeri seçer, yukarıda sekme sırasını da (oklar) |
+| `PageUp`, `PageDown` | Başka bir sekmeyi gösterir |
+| `Enter` | Oraya bırakır |
+| `Esc` | Olduğu yerde bırakır |
+
+Nereye gidebileceği [çalışma alanları, sekmeler ve paneller](workspaces-tabs-panes.md) sayfasında.
+
 ### Fare
 
 | Bunu yap | Ne olur |
@@ -92,7 +104,8 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | Sekmeye çift tıkla | Yeniden adlandırır |
 | Sekmeye orta tuşla tıkla | Kapatır |
 | Panelin başlığına çift tıkla | Tek başına gösterir, geri döner |
-| Sekmeyi, çalışma alanını ya da sabitlenmiş terminali sürükle | Taşır |
+| Panelin başlığını ya da bir sekmeyi sürükle | Başka bir panelin yanına ya da sekme sırasına taşır; bir sekmenin içine girmek için üzerinde biraz bekle |
+| Listedeki çalışma alanını, sekmeyi ya da sabitlenmiş terminali sürükle | Yukarı ya da aşağı taşır |
 | Panellerin arasındaki kenarı ya da sol sütunun kenarını sürükle | Boyutu değiştirir; sütunun kenarına çift tıklamak eski hâline getirir |
 | Küçükken sol sütunun üzerine gel | Terminallerin üstüne açar |
 | Terminalin sağındaki çubuğu sürükle | Geçmişi okur |
