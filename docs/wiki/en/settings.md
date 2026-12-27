@@ -24,9 +24,12 @@ Open them with `Ctrl+,`. Every change works at once.
 | **Text size in terminals** | 9 to 28 | 13 |
 | **List of terminals** | On, off. Off, it is small | On |
 | **List of terminals when it is small** | Icons, Names, Hidden | Icons |
+| **Only agents in the list** | On, off. Other terminals are in the tabs | On |
+| **Only titles in the list** | On, off. On, each terminal has one line | Off |
+| **Background work in one row** | From how many pieces on, 1 to 20, or Never | More than 3 |
 | **F1 opens the command list** | On, off | On |
 
-[The desktop app](desktop-app.md) says what the small list does. A [theme](mods-and-themes.md) can bring its own colours.
+[The desktop app](desktop-app.md) says what the list shows and what the small one does. A [theme](mods-and-themes.md) can bring its own colours.
 
 ### Terminals
 

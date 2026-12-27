@@ -24,9 +24,12 @@ Uygulama ve terminal arayüzü kendi ayarlarını ayrı ayrı tutar. İkisini de
 | **Terminallerdeki yazı boyutu** | 9 ile 28 arası | 13 |
 | **Terminal listesi** | Açık, kapalı. Kapalıyken küçüktür | Açık |
 | **Terminal listesi küçükken** | Simge, Yalnız yazı, Tamamen gizli | Simge |
+| **Listede yalnız ajanlar** | Açık, kapalı. Diğer terminaller sekmelerdedir | Açık |
+| **Listede yalnız başlıklar** | Açık, kapalı. Açıkken her terminale tek satır | Kapalı |
+| **Arka plan işleri tek satırda** | Kaç işten fazlasında, 1 ile 20 arası, ya da Hiçbir zaman | 3'ten fazlasında |
 | **F1 komut listesini açar** | Açık, kapalı | Açık |
 
-Küçük listenin ne yaptığı [masaüstü uygulaması](desktop-app.md) sayfasındadır. Bir [tema](mods-and-themes.md) kendi renklerini getirebilir.
+Listenin ne gösterdiği ve küçükken ne yaptığı [masaüstü uygulaması](desktop-app.md) sayfasındadır. Bir [tema](mods-and-themes.md) kendi renklerini getirebilir.
 
 ### Terminaller
 

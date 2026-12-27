@@ -17,11 +17,19 @@ Linux için henüz uygulama yok. Orada Weavr terminalde çalışır: bkz. [termi
 
 ## Pencerenin bölümleri
 
-1. **Terminal listesinde** bütün çalışma alanları ve terminalleri, en üstte de sabitlenmiş terminaller durur. Her ajanın ne yaptığını bir işaret ve bir sözcük söyler.
+1. **Terminal listesinde** bütün çalışma alanları ve ajanları, en üstte de sabitlenmiş terminaller durur. Her ajanın ne yaptığını ve işini ne kadar önce bitirdiğini bir işaret ve bir sözcük söyler.
 2. **Sekmeler** panellerin üstündedir. `Ctrl+1` ile `Ctrl+9` arası onlara götürür.
 3. **Paneller** terminalleri gösterir. Panelin başlığında terminalin adı ve bir menü vardır.
 4. **Ara ya da komut çalıştır**, `F1` gibi komut listesini açar.
 5. **Ekip paylaşımları**, ekip arkadaşlarının seninle paylaştıklarıdır.
+
+### Liste neyi gösterir
+
+Başlangıçta listede yalnızca ajanlar vardır. Kabuklar ve öteki programlar sekmelerdedir; sabitlediklerin ve sekmesi olmayanlar listede de durur. Bütün terminalleri orada görmek için [ayarlarda](settings.md) **Listede yalnız ajanlar** seçeneğini kapat.
+
+**Listede yalnız başlıklar** her terminale tek satır bırakır: işareti, simgesi ve adı. Kalanı üzerine gelince görünür.
+
+Bir ajan aynı anda üçten çok komut, izleyici ya da alt ajan yürütüyorsa bunlar, hangisinden kaç tane olduğunu söyleyen tek satırda toplanır. Tek tek görmek için satıra bas, kapatmak için bir daha bas. Sayı ayarlardadır.
 
 ### Terminallere daha çok yer
 
