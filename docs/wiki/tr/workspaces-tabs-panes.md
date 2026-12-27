@@ -62,6 +62,16 @@ weavr session describe api "Mağazanın sunucusu ve veritabanı"
 
 Boyutlarını değiştirmek için iki panel arasındaki kenarı sürükle.
 
+### Bir sekmeyi sabitle
+
+Terminal arayüzünde hep gereken bir sekmeyi sabitleyebilirsin: üzerine sağ tıkla, **Sekmeyi sabitle**, ya da `Ctrl+B` ve büyük `P`. Aynı tuş ya da menüsündeki **Sabitlemeyi kaldır** bunu geri alır.
+
+- Sabitlenmiş sekmeler bütün öbürlerinden önce durur ve adlarının önünde bir işaret vardır.
+- Sabitlenmiş bir sekme kapanmaz: ne bir tuşla ya da tıklamayla, ne arka plana alınarak, ne biten öbür sekmelerle birlikte, ne de içindeki bir yardımcı bittiği için. Kapatmayı denersen Weavr sabitlenmiş olduğunu söyler.
+- Birkaç paneli varsa sonuncusuna kadar kapatabilirsin.
+- Programı bitebilir ya da onu sen bitirirsin. Sekme kalır ve bunu gösterir. İçinde hiç terminal kalmadıysa çalışma alanı yeniden açılınca gider.
+- Başka bir sekmeyi iki sabitlenmiş sekmenin arasına sürüklersen o da sabitlenir. Sabitlenmiş birini sabitlenmemiş bir sekmenin ötesine sürüklersen artık sabitlenmiş değildir.
+
 ## İşaretler ne demek
 
 Terminal arayüzü bu işaretleri kullanır; uygulama aynısını kendi simgeleri ve sözcükleriyle gösterir.
@@ -76,6 +86,7 @@ Terminal arayüzü bu işaretleri kullanır; uygulama aynısını kendi simgeler
 | `&` | Arka planda iş |
 | `·` | Yeni bir şey yok |
 | `●` | Bir ekip arkadaşın ulaşabilir |
+| `▲` ya da `^` | Sabitlenmiş sekme, terminal arayüzünde |
 
 ## Kapat, arka plana al, bitir
 

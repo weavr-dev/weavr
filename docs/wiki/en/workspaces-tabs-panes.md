@@ -62,6 +62,16 @@ weavr session describe api "The server of the shop, with its database"
 
 Drag the border between two panes to change their size.
 
+### Pin a tab
+
+In the terminal interface a tab that you always need can be pinned: right click on it, **Pin the tab**, or `Ctrl+B` and a capital `P`. The same key, or **Unpin the tab** in its menu, takes the pin away.
+
+- Pinned tabs stand before all others and have a sign before their name.
+- A pinned tab is not closed: not by a key or a click, not by putting it in the background, not together with other ended tabs, and not because a helper in it finished. If you try, Weavr says that it is pinned.
+- If it has several panes, you can close them down to the last one.
+- Its program can end, or you end it. The tab stays and shows that. Once no terminal is left in it, it goes when the workspace is opened again.
+- Drag another tab between two pinned ones and it is pinned too. Drag a pinned one past a tab that is not pinned, and it no longer is.
+
 ## What the signs mean
 
 The terminal interface uses these signs; the app shows the same with its own icons and words.
@@ -76,6 +86,7 @@ The terminal interface uses these signs; the app shows the same with its own ico
 | `&` | Background work |
 | `·` | Nothing new |
 | `●` | A teammate can reach it |
+| `▲` or `^` | A pinned tab, in the terminal interface |
 
 ## Close, background, end
 

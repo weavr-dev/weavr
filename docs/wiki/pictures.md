@@ -19,3 +19,14 @@ For all of them:
 | Text, Turkish | Telefonda bir terminal, klavyenin üstünde tuş sırası |
 | Take, English | app.weavr.dev on a phone, terminal api with an agent that waits for an answer |
 | Take, Turkish | telefonda app.weavr.dev, api terminalinde yanıt bekleyen bir ajan |
+
+## 15. The sheet with all keys (`keyboard-and-mouse.md`)
+
+There is a picture, from before `P`. Take it anew under the same file names, `key-sheet-en.png` and `key-sheet-tr.png`.
+
+| | |
+| --- | --- |
+| Text, English | The sheet with all keys that appears after Ctrl+B |
+| Text, Turkish | Ctrl+B tuşlarından sonra beliren, bütün tuşların olduğu sayfa |
+| Take, English | The terminal interface in the project shop, a moment after Ctrl+B |
+| Take, Turkish | shop projesinde terminal arayüzü, Ctrl+B tuşlarından biraz sonra |

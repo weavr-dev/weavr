@@ -141,6 +141,7 @@ Press `Ctrl+B`, let go, then press one of these. Capital letters need `Shift`. I
 | `1` to `9` | Go to the tab with this number |
 | `n`, `p` | Next tab, previous tab |
 | `<`, `>` | Move the tab to the left, to the right |
+| `P` | Pin the tab, or unpin it |
 | `,` | Rename the tab |
 | `&` | Close the tab |
 
