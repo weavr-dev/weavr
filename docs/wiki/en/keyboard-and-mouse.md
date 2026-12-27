@@ -50,11 +50,11 @@ These keys work wherever the keyboard is. All other keys go to the program in th
 | `Ctrl+,` | Settings |
 | `Ctrl++`, `Ctrl+=` | Larger text |
 | `Ctrl+-` | Smaller text |
-| `Ctrl+Shift+B` | Make the left column small or open |
+| `Ctrl+Shift+B` | Make the list of terminals small or open |
 | `Ctrl+Shift+L` | Move the keyboard to the list of terminals |
 | `Ctrl+Shift+K` | Cut off everyone, turn remote access off |
 
-These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, give the pane a tab of its own or move it to one side, move the tab with the arrows, rename or close a tab, undo the last move or closing, close the tabs that ended, continue the agents that were open, move a workspace up or down, go to the earlier or the later prompt.
+These have no key and stand in the command list: say what a terminal is for, pin it to the top of the list, put it in the background, pin or unpin the tab, give the pane a tab of its own or move it to one side, move the tab with the arrows, rename or close a tab, undo the last move or closing, move the list, a panel or the messages to another side, put the sides back as usual, close the tabs that ended, continue the agents that were open, move a workspace up or down, go to the earlier or the later prompt.
 
 ### In a terminal
 
@@ -69,7 +69,7 @@ These have no key and stand in the command list: say what a terminal is for, pin
 
 If you paste text with a line break into a shell that would run each line at once, Weavr shows the first lines and asks. An agent, or a shell that takes a paste as a whole, gets the text without a question.
 
-### In the list on the left
+### In the list of terminals
 
 | Key | What it does |
 | --- | --- |
@@ -95,19 +95,22 @@ If you paste text with a line break into a shell that would run each line at onc
 
 [Workspaces, tabs and panes](workspaces-tabs-panes.md) says where it can go.
 
+The list of terminals, a panel or the team messages move in the same way after **Move…** in their menu. Then `Left`, `Right` and, for a panel, `Down` choose the side. [The desktop app](desktop-app.md) says more.
+
 ### Mouse
 
 | Do this | What happens |
 | --- | --- |
 | Click | Goes to a pane, a tab or a terminal in the list |
-| Right click | Opens the menu of a terminal, a tab or a workspace |
+| Right click | Opens the menu of a terminal, a tab, a workspace, or a part at a side of the window |
 | Double click on a tab | Renames it |
 | Middle click on a tab | Closes it |
 | Double click on the head of a pane | Shows it alone, and back |
 | Drag the head of a pane, or a tab | Moves it beside another pane or into the row of tabs; hold still over a tab to get into it |
 | Drag a workspace, a tab or a pinned terminal in the list | Moves it up or down |
-| Drag the border between panes, or the edge of the left column | Changes the size; a double click on the edge of the column sets it back |
-| Point at the left column while it is small | Opens it over the terminals |
+| Drag the border between panes, or the edge of the list, of a panel or of the messages | Changes the size; a double click on the edge of one of these sets it back |
+| Drag the list by its sign and name, or a panel or the messages by their name | Puts it at another side of the window |
+| Point at the list, a panel or the messages while they are small | Opens it over the terminals |
 | Drag the bar at the right of a terminal | Reads what went by |
 | Click on a mark on that bar | Goes to that earlier prompt |
 | Drag over text | Selects it |

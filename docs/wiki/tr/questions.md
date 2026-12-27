@@ -13,7 +13,7 @@ Bunun için Deniz'in [terminali Elif ile paylaşması](sharing.md) gerekir: **g�
 
 ## Sor
 
-- **Uygulama:** terminali sol sütunda **Ekip paylaşımları** altında bul ve **Ajanına sor** seçeneğine bas.
+- **Uygulama:** terminali, terminal listesinde **Ekip paylaşımları** altında bul ve **Ajanına sor** seçeneğine bas.
 - **Komut:**
 
   ```sh

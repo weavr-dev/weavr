@@ -15,7 +15,7 @@ There is no app for Linux and macOS yet. There Weavr runs in the terminal: see [
 
 ## The parts of the window
 
-1. **The left column** has every workspace with its terminals, and pinned terminals at the top. A sign and a word say what each agent does.
+1. **The list of terminals** has every workspace with its terminals, and pinned terminals at the top. A sign and a word say what each agent does.
 2. **Tabs** stand above the panes. `Ctrl+1` to `Ctrl+9` go to them.
 3. **Panes** show the terminals. The head of a pane has the name of the terminal and a menu.
 4. **Search or run a command** opens the command list, as `F1` does.
@@ -23,9 +23,44 @@ There is no app for Linux and macOS yet. There Weavr runs in the terminal: see [
 
 ### More room for the terminals
 
-`Ctrl+Shift+B` or the button at the top of the left column makes the column small. A strip stays, with a sign for every terminal, so you still see who waits for you. Point at it, and the whole column opens over the terminals; none of them changes its size. The pin at its top, **Keep it open**, gives it its own room again.
+`Ctrl+Shift+B` or the button at the top of the list of terminals makes the list small. A strip stays, with a sign for every terminal, so you still see who waits for you. Point at it, and the whole list opens over the terminals; none of them changes its size. The pin at its top, **Keep it open**, gives it its own room again.
 
 In the [settings](settings.md) you choose whether the strip shows icons or names, or whether nothing stays.
+
+### Put the parts of the window where you want them
+
+What stands beside your terminals can stand at another side. Your terminals and their tabs stay as they are.
+
+| Part | Where it can stand |
+| --- | --- |
+| The list of terminals | Left or right |
+| The panel of a [mod](mods-and-themes.md) | Left, right or at the bottom |
+| The [team messages](team-messages.md) | Left or right, or over the terminals, as at first |
+
+**With the mouse:** drag the part near a side of the window. Take the list by the sign and the name at its top, the messages by their title, a panel by its name. A small part is taken by what is left of it. The place it will take is painted, and words beside the pointer say what will happen. Let it go somewhere else, or press `Esc` before you let go, and nothing changes. The programs get their new size only when you let go.
+
+A panel at the bottom shows no name. Drag it by its button with the three dots, or by the empty place below its buttons.
+
+**With its menu:** press the three dots at the top of the part, or right click there or on what is left of a small one.
+
+| Choose this | What happens |
+| --- | --- |
+| **Move…** | The arrows choose the side, `Enter` puts it there, `Esc` leaves it where it was |
+| **Put it at the left**, **Put it at the right** | It goes to that side at once |
+| **Put it at the bottom** | The same, for the panel of a mod |
+| **Put them over the terminals** | The messages open over the terminals again |
+| **Make it small** | A strip of signs stays of the list, two letters of a panel, a sign with the number of new ones of the messages |
+| **Keep it open** | A small part gets its own room again |
+| **Hide it** | The panel or the messages go. A panel comes back from **Mods** in the list, the messages with `Ctrl+Shift+M`, both where they were |
+| **Put the sides back as usual** | See below |
+
+Point at a small part, or press it, and it opens over the terminals. Where the window has no room for a part, the part is small by itself until there is room again.
+
+**Without the mouse:** the command list has the same. Type the name of the part, such as "team messages".
+
+**Moved by mistake?** A short message says where the part went, with **Undo** for about 8 seconds. After that, **Undo the last move or closing** in the command list still puts it back, until you change something at the sides again.
+
+**Put the sides back as usual** is in each of these menus and in the command list. The list stands at the left again, open unless your theme makes it small, the messages open over the terminals, and each panel stands where your theme or its mod wants it, also one that you had hidden. This too can be undone.
 
 ## The command list
 
@@ -37,7 +72,7 @@ You need not know the exact word. "zoom" finds showing a pane alone, "kill" find
 
 **Open one:** the **+** to the left of the tabs, or `Ctrl+Shift+N`. Choose a shell or an agent, and where it opens.
 
-A right click on a terminal, in the list or in its pane, opens the menu with everything you can do with it: rename it, say what it is for, pin it, share it, find text, put it in the background, close it.
+A right click on a terminal, in the list or in its pane, opens the menu with everything you can do with it: rename it, say what it is for, pin it, share it or end the sharing, find text, put it in the background, close it.
 
 **Move:** drag a pane by its head beside another one, or into the row of tabs. `Ctrl+Shift+Y` does it with the arrows. [Workspaces, tabs and panes](workspaces-tabs-panes.md) says where a pane or a tab can go.
 

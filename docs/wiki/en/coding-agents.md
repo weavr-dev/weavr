@@ -72,13 +72,13 @@ You also get a short message, and in the app a Windows notification while its wi
 
 ## Background work and sub-agents
 
-An agent can start a command, a monitor or a sub-agent that goes on beside its own work. These stand below the agent in the left column.
+An agent can start a command, a monitor or a sub-agent that goes on beside its own work. These stand below the agent in the list of terminals.
 
 A click on such a row shows what it does, if the tool keeps a record that Weavr can read. Today these are Claude Code and Antigravity. For other tools the click takes you to the agent's terminal.
 
 ## List and wait
 
-In the app the left column lists every agent with its state. As commands:
+In the app the list of terminals shows every agent with its state. As commands:
 
 ```sh
 weavr agents

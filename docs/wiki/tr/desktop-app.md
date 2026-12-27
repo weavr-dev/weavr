@@ -15,7 +15,7 @@ Linux ve macOS için henüz uygulama yok. Orada Weavr terminalde çalışır: bk
 
 ## Pencerenin bölümleri
 
-1. **Sol sütunda** bütün çalışma alanları ve terminalleri, en üstte de sabitlenmiş terminaller durur. Her ajanın ne yaptığını bir işaret ve bir sözcük söyler.
+1. **Terminal listesinde** bütün çalışma alanları ve terminalleri, en üstte de sabitlenmiş terminaller durur. Her ajanın ne yaptığını bir işaret ve bir sözcük söyler.
 2. **Sekmeler** panellerin üstündedir. `Ctrl+1` ile `Ctrl+9` arası onlara götürür.
 3. **Paneller** terminalleri gösterir. Panelin başlığında terminalin adı ve bir menü vardır.
 4. **Ara ya da komut çalıştır**, `F1` gibi komut listesini açar.
@@ -23,9 +23,44 @@ Linux ve macOS için henüz uygulama yok. Orada Weavr terminalde çalışır: bk
 
 ### Terminallere daha çok yer
 
-`Ctrl+Shift+B` ya da sol sütunun üstündeki düğme sütunu küçültür. Geriye her terminal için bir işaretin durduğu bir şerit kalır; kimin seni beklediğini yine görürsün. Üzerine gelince bütün sütun terminallerin üstüne açılır, hiçbirinin boyutu değişmez. Üstündeki **Açık kalsın** düğmesi ona yeniden kendi yerini verir.
+`Ctrl+Shift+B` ya da terminal listesinin üstündeki düğme listeyi küçültür. Geriye her terminal için bir işaretin durduğu bir şerit kalır; kimin seni beklediğini yine görürsün. Üzerine gelince bütün liste terminallerin üstüne açılır, hiçbirinin boyutu değişmez. Üstündeki **Açık kalsın** düğmesi ona yeniden kendi yerini verir.
 
 Şeridin simge mi yazı mı göstereceğini ya da hiçbir şeyin kalmamasını [ayarlarda](settings.md) seçersin.
+
+### Pencerenin bölümlerini istediğin yere koy
+
+Terminallerinin yanında duranlar başka bir kenarda da durabilir. Terminallerin ve sekmeleri olduğu gibi kalır.
+
+| Bölüm | Nerede durabilir |
+| --- | --- |
+| Terminal listesi | Solda ya da sağda |
+| Bir [modun](mods-and-themes.md) paneli | Solda, sağda ya da altta |
+| [Ekip mesajları](team-messages.md) | Solda ya da sağda, ya da baştaki gibi terminallerin önünde |
+
+**Fareyle:** bölümü pencerenin bir kenarına doğru sürükle. Listeyi üstündeki işaretten ve addan, mesajları başlığından, bir paneli adından tut. Küçük duran bölüm, ondan geriye kalandan tutulur. Alacağı yer boyanır, imlecin yanındaki yazı da ne olacağını söyler. Başka bir yere bırakırsan ya da bırakmadan önce `Esc` tuşuna basarsan hiçbir şey değişmez. Programlar yeni boyutlarını ancak sen bırakınca alır.
+
+Alttaki bir panelde ad yazmaz. Onu üç noktalı düğmesinden ya da düğmelerinin altındaki boş yerden sürükle.
+
+**Menüsüyle:** bölümün üstündeki üç noktaya bas, ya da oraya veya küçük duran bölümden geriye kalana sağ tıkla.
+
+| Bunu seç | Ne olur |
+| --- | --- |
+| **Taşı…** | Oklar kenarı seçer, `Enter` oraya bırakır, `Esc` olduğu yerde bırakır |
+| **Sola koy**, **Sağa koy** | Hemen o kenara geçer |
+| **Alta koy** | Aynısı, bir modun paneli için |
+| **Terminallerin önüne koy** | Mesajlar yine terminallerin önünde açılır |
+| **Küçült** | Listeden bir işaret şeridi, panelden iki harf, mesajlardan yeni mesaj sayısını gösteren bir işaret kalır |
+| **Açık kalsın** | Küçük duran bölüm yeniden kendi yerini alır |
+| **Gizle** | Panel ya da mesajlar gider. Panel listedeki **Modlar** altından, mesajlar `Ctrl+Shift+M` ile eski yerine geri gelir |
+| **Kenarları alışılmış yerlerine koy** | Aşağıda anlatılıyor |
+
+Küçük duran bir bölümün üzerine gelince ya da ona basınca terminallerin üstüne açılır. Pencerede bir bölüm için yer yoksa, yer açılana kadar kendiliğinden küçük durur.
+
+**Fare olmadan:** komut listesinde aynıları vardır. Bölümün adını yaz, örneğin "ekip mesajları".
+
+**Yanlışlıkla mı taşıdın?** Kısa bir ileti bölümün nereye gittiğini söyler ve yaklaşık 8 saniye boyunca **Geri al** düğmesini gösterir. Sonrasında komut listesindeki **Son taşımayı ya da kapatmayı geri al** onu yine eski yerine koyar; ta ki kenarlarda başka bir şey değiştirene kadar.
+
+**Kenarları alışılmış yerlerine koy** bu menülerin her birinde ve komut listesinde vardır. Liste yeniden solda durur, teman onu küçültmüyorsa açık olarak; mesajlar terminallerin önünde açılır, her panel de temanın ya da modunun istediği yere geçer; gizlediklerin de geri gelir. Bu da geri alınabilir.
 
 ## Komut listesi
 
@@ -37,7 +72,7 @@ Sözcüğü tam bilmen gerekmez. "zoom" bir paneli tek göstermeyi, "öldür" pr
 
 **Yenisini aç:** sekmelerin solundaki **+** ya da `Ctrl+Shift+N`. Bir kabuk ya da ajan, bir de nerede açılacağını seç.
 
-Listedeki ya da panelindeki terminale sağ tıklayınca onunla yapabileceğin her şeyin olduğu menü açılır: yeniden adlandır, ne için olduğunu yaz, sabitle, paylaş, metin bul, arka plana al, kapat.
+Listedeki ya da panelindeki terminale sağ tıklayınca onunla yapabileceğin her şeyin olduğu menü açılır: yeniden adlandır, ne için olduğunu yaz, sabitle, paylaş ya da paylaşımı bitir, metin bul, arka plana al, kapat.
 
 **Taşı:** bir paneli başlığından tutup başka birinin yanına ya da sekme sırasına sürükle. `Ctrl+Shift+Y` aynısını oklarla yapar. Bir panelin ya da sekmenin nereye gidebileceği [çalışma alanları, sekmeler ve paneller](workspaces-tabs-panes.md) sayfasında.
 
