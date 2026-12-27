@@ -394,6 +394,23 @@ mod tests {
         );
     }
 
+    /// `session-11` AC-11: that a tab is pinned leaves the computer neither to a teammate nor, for
+    /// now, to a browser of the owner.
+    #[test]
+    fn ac_11_a_pin_is_told_to_nobody() {
+        let shop = PathBuf::from("/projeler/magaza");
+        let a = session('a', "server", &shop);
+        let said = |pinned: bool| {
+            let mut layout = Layout::new(Some(a.id.clone()));
+            let pane = layout.active().unwrap().focus;
+            assert_eq!(layout.pin_tab(pane, pinned), pinned);
+            let all = body(vec![(shop.clone(), layout)], vec![(a.clone(), None)]);
+            (sent(all.clone()), sent(alone(all, a.id.as_str())))
+        };
+        assert_eq!(said(true), said(false));
+        assert!(!said(true).1.to_string().contains("magaza"));
+    }
+
     /// Whoever runs a program decides when it ends. That must not move anything in the list: a
     /// browser would otherwise show, and type into, another terminal in its place.
     #[test]
