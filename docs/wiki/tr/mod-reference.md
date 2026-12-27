@@ -62,6 +62,8 @@ Bir ayarın ya da komutun `id` değeri modda yalnızca bir kez kullanılabilir.
 | `"net": ["api.example.com"]` | Bu sunuculara HTTPS ile istek. Yalın adlar, `https://` olmadan |
 | `"run": ["git"]` | Bu programları başlatmak. Yalın adlar, yol olmadan |
 
+Çalışan bir modun izinleri, başladığında `mod.json` dosyasında yazan ve sahibinin kabul ettiği izinlerdir. Sonraki bir sürüm bir izni istemezse artık o izni yoktur.
+
 ## Betik
 
 Kendi kapalı alanında çalışan JavaScript. Dosya, ağ, `require` ve web sayfası yoktur. Olanlar: `weavr`, `ui`, `console`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval` ve dilin kendisi. Zamanlayıcı en erken bir saniye sonra çalışır.
@@ -125,13 +127,13 @@ Her biri bir promise döndürür. Modun buna izni yoksa nedenini söyleyerek hat
 | `weavr.fetch(address, {method, headers, body})` | `net` | `{status, ok, headers, text, json()}` verir. Başka bir adrese yönlenmez |
 | `weavr.exec(program, [arguments], {input, folder})` | `run` | `{code, out, err}` verir. `folder` çalışma alanlarından biri olmalıdır; yazmazsan modun klasörüdür |
 
-**Bir basış**, kişinin son 3 saniye içinde modunda bir şeye bastığı ya da komutlarından birini çalıştırdığı anlamına gelir.
+**Bir basış**, kişinin son 3 saniye içinde modunda bir şeye bastığı ya da komutlarından birini çalıştırdığı anlamına gelir. Modunun yeni bir sürümü yüklenirken basış, hâlâ çalışan sürüme gider; yeni sürüme ayrıca basılması gerekir.
 
 `weavr.run` şunları alır: `next-waiting`, `next-tab`, `previous-tab`, `commands`, `new-terminal`, `open-project`, `questions`, `settings`, `find`, `toggle-column`, `alone`, `larger-text`, `smaller-text`.
 
 `weavr.fetch` şunları bilir: `GET`, `POST`, `PUT`, `PATCH` ve `DELETE`.
 
-`weavr.send` ile gelen satır, ajan boşken ve orada kimse yazmıyorken yazılır. On dakika içinde bu olmazsa vazgeçilir. İnsanlar bir moda **Ajanlara sormadan yazsın** iznini verebilir. O zaman da terminali bir ekip arkadaşı görebiliyorsa satır önce gösterilir. Bütün modlardan birlikte saatte en çok 20 satır gösterilmeden gider; sonraki, nedenini söyleyerek hata verir. Aynı anda en çok 8 satır bekler.
+`weavr.send` ile gelen satır, ajan boşken ve orada kimse yazmıyorken yazılır. On dakika içinde bu olmazsa vazgeçilir. İnsanlar bir moda **Ajanlara sormadan yazsın** iznini verebilir. O zaman da terminali bir ekip arkadaşı görebiliyorsa satır önce gösterilir. Bütün modlardan birlikte saatte en çok 20 satır gösterilmeden gider; sonraki, nedenini söyleyerek hata verir. Aynı anda en çok 8 satır bekler. Modunun yeni sürümü devraldığında hâlâ bekleyen bir satır önce gösterilir.
 
 ### Ajan başlatmak
 

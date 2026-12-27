@@ -54,7 +54,7 @@ These keys work wherever the keyboard is. All other keys go to the program in th
 | `Ctrl+Shift+L` | Move the keyboard to the list of terminals |
 | `Ctrl+Shift+K` | Cut off everyone, turn remote access off |
 
-These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, give the pane a tab of its own or move it to one side, move the tab with the arrows, rename or close a tab, undo the last move or closing, move the list, a panel or the messages to another side, put the sides back as usual, close the tabs that ended, continue the agents that were open, move a workspace up or down, go to the earlier or the later prompt.
+These have no key and stand in the command list: say what a terminal is for, pin it to the top of the list, put it in the background, pin or unpin the tab, give the pane a tab of its own or move it to one side, move the tab with the arrows, rename or close a tab, undo the last move or closing, move the list, a panel or the messages to another side, put the sides back as usual, close the tabs that ended, continue the agents that were open, move a workspace up or down, go to the earlier or the later prompt.
 
 ### In a terminal
 
