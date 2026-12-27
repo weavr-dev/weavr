@@ -101,6 +101,7 @@ fn changes() -> Vec<Request> {
             on: true,
             browser: Some(text("rbr_1")),
         },
+        Request::DecidedInBrowser,
         Request::ReloadAccount,
     ]
 }
@@ -359,6 +360,13 @@ async fn without_an_account_every_request_says_so_and_nothing_is_written() {
             Request::Accounts => {
                 let reply = conn.call(request).await.unwrap();
                 assert_eq!(reply, Response::Accounts { accounts: vec![] });
+                continue;
+            }
+            // Nobody decided on anything.
+            Request::DecidedInBrowser => {
+                let request_ids = Vec::new();
+                let reply = conn.call(request).await.unwrap();
+                assert_eq!(reply, Response::DecidedInBrowser { request_ids });
                 continue;
             }
             _ => "not_logged_in",

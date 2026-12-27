@@ -15,13 +15,14 @@ use weavr_session::{
 
 use super::{DaemonHandler, SeenAgent, to_relay};
 use crate::account::{self, Account};
+use crate::conversation::Owner;
 use crate::credentials;
 use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
-use crate::remote_access::ops::Local;
+use crate::remote_access::ops::{Local, No, Press};
 use crate::remote_access::questions::Asked;
 use crate::remote_access::state::{self, Inside};
 use crate::remote_access::store::Browser;
@@ -359,6 +360,23 @@ impl Local for DaemonHandler {
         });
         asked.collect()
     }
+
+    fn decide(&self, press: &Press, owner: Owner<'_>) -> Result<(), No> {
+        let owner = Owner {
+            // Whoever has one open sees it there.
+            unseen: self.windows.count() == 0,
+            ..owner
+        };
+        let Press {
+            account,
+            request_id,
+            choice,
+            ..
+        } = press;
+        let inbox = &self.conversations;
+        let decided = inbox.decide_in_browser(account, request_id, choice, owner);
+        decided.map_err(|code| code.map_or(RemoteError::NotFound.into(), No::refused))
+    }
 }
 
 fn reply(result: Result<SessionInfo, SessionError>) -> Result<(), RemoteError> {
@@ -651,6 +669,8 @@ mod tests {
             Request::RemoteSet { on: true },
             Request::RemotePair,
             approval(true, "rbr_1"),
+            // It is told once, so a program would keep it from its owner.
+            Request::DecidedInBrowser,
         ];
         for request in more {
             let refused = |caller| service.handler.handle_from(request.clone(), caller);

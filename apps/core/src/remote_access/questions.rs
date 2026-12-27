@@ -53,6 +53,14 @@ pub fn opened(id: u32, request_id: &str, asked: Vec<Asked>) -> Result<ToBrowser,
     }
 }
 
+/// Whether all is known that its owner must see before saying yes (WR-UI-03). That its time is
+/// up is not asked here: the decision says so itself.
+pub fn complete(asked: &Asked) -> bool {
+    let view = &asked.view;
+    let named = [&view.from, &view.from_device, &view.alias];
+    asked.ends_ms != 0 && named.iter().all(|name| !shown_text(name).trim().is_empty())
+}
+
 fn fits(message: &ToBrowser) -> bool {
     serde_json::to_vec(message).is_ok_and(|json| json.len() <= MAX_CONTROL_DOWN)
 }

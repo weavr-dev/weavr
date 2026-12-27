@@ -536,7 +536,7 @@ mod tests {
 
         use crate::remote_access::access::tests::{call, home_with};
         use crate::remote_access::noise::DeviceKey;
-        use crate::remote_access::ops::Local;
+        use crate::remote_access::ops::{Local, No, Press};
         use crate::remote_access::questions::Asked;
         use crate::remote_access::{RemoteLimits, stream};
 
@@ -577,6 +577,9 @@ mod tests {
                 panic!("asked")
             }
             fn questions(&self, _: &str) -> Vec<Asked> {
+                panic!("asked")
+            }
+            fn decide(&self, _: &Press, _: crate::conversation::Owner<'_>) -> Result<(), No> {
                 panic!("asked")
             }
         }
