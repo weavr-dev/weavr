@@ -254,6 +254,7 @@ impl App {
     }
 
     /// Takes back what was closed last, or else the helper that left last.
+    /// No terminal gets a second pane: one that is shown already just comes to the front.
     pub(super) fn take_back(&mut self, effects: &mut Vec<Effect>) {
         let Some(closed) = self.closings.closed.pop() else {
             if !self.helper_comes_back(effects) {
@@ -273,8 +274,15 @@ impl App {
                 }
                 effects.push(Effect::SaveLayout);
             }
+            // The tabs from elsewhere may still show some of them.
             None => {
-                for id in closed.sessions {
+                let shown = |id: &SessionId| self.pane_of(id).is_some();
+                let (there, missing): (Vec<_>, Vec<_>) =
+                    closed.sessions.into_iter().partition(shown);
+                if let (Some(first), true) = (there.first(), missing.is_empty()) {
+                    self.show_here(first, effects);
+                }
+                for id in missing {
                     self.bring_back(id, effects);
                 }
             }
@@ -407,6 +415,45 @@ mod tests {
         let mut shown = app.layout.sessions();
         shown.sort_by_key(ToString::to_string);
         assert_eq!(shown, [sid('a'), sid('b'), sid('c')]);
+    }
+
+    /// `session-11` M-8. The layout without the tab was refused: another window had stored one.
+    #[test]
+    fn what_the_tabs_from_elsewhere_still_have_comes_to_the_front_and_not_twice() {
+        let mut app = app();
+        let theirs = app.layout.clone();
+        close_tab(&mut app, 1, Some(vec![]));
+        app.follow(theirs.clone());
+        assert_eq!(app.terminal_in_focus(), Some(&sid('b')));
+        assert_eq!(app.on_keys(b"\x02u", AREA), [Effect::SaveLayout]);
+        assert_eq!(app.layout.sessions(), ['a', 'b', 'c'].map(sid));
+        assert_eq!(app.terminal_in_focus(), Some(&sid('c')));
+        assert!(!rows(&app, SIZE).concat().contains("Click to undo"));
+        let due = app.closings_due(Instant::now() + TAKE_BACK);
+        assert!(due.is_empty(), "and it does not end: {due:?}");
+        // It is in front already: there is nothing to store.
+        app.add_session(sid('c'), "log".into(), 80, 24);
+        close_tab(&mut app, 1, Some(vec![]));
+        let mut in_front = theirs;
+        in_front.active_tab = 1;
+        app.follow(in_front.clone());
+        app.layout.active_tab = 1;
+        assert_eq!(app.on_keys(b"\x02u", AREA), []);
+        assert_eq!(app.layout, in_front);
+    }
+
+    /// Of two that were closed together, the other window still shows one.
+    #[test]
+    fn only_the_one_that_is_missing_gets_a_tab() {
+        let mut app = app();
+        let mut theirs = app.layout.clone();
+        close_tab(&mut app, 0, Some(vec![]));
+        let web = theirs.tabs[0].root.pane_of(&sid('b')).unwrap();
+        theirs.close(web);
+        app.follow(theirs);
+        app.act(Action::TakeBackClosed, AREA, &mut Vec::new());
+        assert_eq!(app.layout.sessions(), ['a', 'c', 'b'].map(sid));
+        assert_eq!(app.terminal_in_focus(), Some(&sid('b')));
     }
 
     #[test]
