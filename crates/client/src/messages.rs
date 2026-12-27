@@ -54,7 +54,10 @@ pub const PROTOCOL: u32 = 1;
 /// 16: [`Request::RemoteApproval`]; `remote_approval` in a [`RemoteBrowser`].
 ///
 /// 17: [`Request::DecidedInBrowser`].
-pub const CONTRACT: u32 = 17;
+///
+/// 18: pinned tabs: `knows_pins` in [`Request::SaveLayout`]. A service from before drops the pins
+/// of a layout, so a surface offers none with it.
+pub const CONTRACT: u32 = 18;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +205,10 @@ pub enum Request {
         /// by now. `None`: the last one wins, and the reply is [`Response::Saved`].
         #[serde(default)]
         revision: Option<u64>,
+        /// The surface knows pinned tabs, so that a tab without a pin was unpinned by a person.
+        /// Otherwise the service keeps the pins it has stored, and puts those tabs first.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        knows_pins: bool,
     },
     /// Gives a teammate capabilities on one of this computer's sessions (`policy-1`). Refused
     /// when it comes from inside a session (OQ-19).
@@ -782,7 +789,8 @@ pub enum Response {
         workspaces: Vec<WorkspaceView>,
     },
     Saved,
-    /// The layout is stored; `revision` is the one to name next time.
+    /// The layout is stored; `revision` is the one to name next time. It is that of the layout as
+    /// it is stored, which can have pins that the one sent did not.
     LayoutSaved {
         revision: u64,
     },

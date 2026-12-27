@@ -98,6 +98,7 @@ fn ac8_layout_restored_after_daemon_restart_with_empty_panes() {
                 path: work.clone(),
                 layout,
                 revision: None,
+                knows_pins: true,
             })
             .await
             .unwrap(),
@@ -179,6 +180,7 @@ fn a_layout_that_is_out_of_date_is_refused() {
             path: work.clone(),
             layout: layout.clone(),
             revision,
+            knows_pins: true,
         };
         let (first, seen) = open_empty(&mut conn, &work).await;
         // Opening it again changes nothing.

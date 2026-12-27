@@ -1486,12 +1486,16 @@ impl Handler for DaemonHandler {
                 path,
                 layout,
                 revision,
-            } => match self.registry.save_layout(&path, &layout, revision) {
-                Ok(true) if revision.is_some() => Response::LayoutSaved {
-                    revision: weavr_session::revision(&layout),
+                knows_pins,
+            } => match self
+                .registry
+                .save_layout(&path, layout, revision, knows_pins)
+            {
+                Ok(Some(stored)) if revision.is_some() => Response::LayoutSaved {
+                    revision: weavr_session::revision(&stored),
                 },
-                Ok(true) => Response::Saved,
-                Ok(false) => refusal("layout_changed"),
+                Ok(Some(_)) => Response::Saved,
+                Ok(None) => refusal("layout_changed"),
                 Err(e) => refusal(&format!("save_layout_failed: {e}")),
             },
             Request::StopDaemon => {

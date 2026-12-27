@@ -487,25 +487,33 @@ impl SessionRegistry {
         Ok((path.to_path_buf(), layout))
     }
 
-    /// Stores the layout of the workspace of `path`. With a `revision` only if that is the
-    /// stored one: `false` when it is not, or nothing is stored.
+    /// Stores the layout of the workspace of `path`, and gives it as it was stored. With a
+    /// `revision` only if that is the stored one: `None` when it is not, or nothing is stored.
+    /// From a program that does not know pins, the pins stay as they are stored.
     pub fn save_layout(
         &self,
         path: &Path,
-        layout: &Layout,
+        mut layout: Layout,
         revision: Option<u64>,
-    ) -> Result<bool, SessionError> {
+        knows_pins: bool,
+    ) -> Result<Option<Layout>, SessionError> {
         let _alone = lock(&self.inner.layouts);
-        let store = &self.inner.store;
         let key = workspace_key(path);
-        if let Some(expected) = revision {
-            let stored = store.load_layout(&key)?;
-            if stored.is_none_or(|(_, layout)| crate::revision(&layout) != expected) {
-                return Ok(false);
+        if revision.is_some() || !knows_pins {
+            let stored = self
+                .inner
+                .store
+                .load_layout(&key)?
+                .map(|(_, stored)| stored);
+            if revision.is_some() && revision != stored.as_ref().map(crate::revision) {
+                return Ok(None);
+            }
+            if let Some(stored) = stored.filter(|_| !knows_pins) {
+                layout.keep_pins_of(&stored);
             }
         }
-        self.store_layout(&key, path, layout)?;
-        Ok(true)
+        self.store_layout(&key, path, &layout)?;
+        Ok(Some(layout))
     }
 
     /// Puts sessions in the panes of others in the stored layout of `path`, each second one in

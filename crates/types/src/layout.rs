@@ -92,6 +92,10 @@ pub struct Tab {
     pub title: Option<String>,
     pub root: PaneNode,
     pub focus: PaneId,
+    /// It stands before the ones that are not, and is not closed (`session-11`). The pin belongs
+    /// to the workspace, so every surface shows it. Set by [`Layout::pin_tab`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 impl Tab {
@@ -335,6 +339,7 @@ impl Layout {
                 title: None,
                 root: PaneNode::Leaf { pane, session },
                 focus: pane,
+                pinned: false,
             }],
             active_tab: 0,
             next_pane: 1,
@@ -374,7 +379,8 @@ impl Layout {
         Some(fresh)
     }
 
-    /// Removes `pane`; its sibling takes the space. A tab without panes is removed.
+    /// Removes `pane`; its sibling takes the space. A tab without panes is removed, and so the
+    /// last pane of a pinned tab stays.
     pub fn close(&mut self, pane: PaneId) {
         let Some(index) = self.tab_of(pane) else {
             return;
@@ -393,11 +399,14 @@ impl Layout {
         tab.lose(pane);
     }
 
-    /// Removes the tab at `index`; the sessions its panes show keep running.
+    /// Removes the tab at `index`, unless it is pinned; the sessions its panes show keep running.
     pub fn close_tab(&mut self, index: usize) {
-        if index >= self.tabs.len() {
-            return;
+        if self.tabs.get(index).is_some_and(|tab| !tab.pinned) {
+            self.remove_tab(index);
         }
+    }
+
+    fn remove_tab(&mut self, index: usize) {
         let mut tab = self.tabs.remove(index);
         let background = &mut self.background;
         for_each_leaf(&mut tab.root, &mut |_, session| {
@@ -411,7 +420,8 @@ impl Layout {
     /// Puts back a tab as it was before it, or a pane of it, was closed: to its place, in front.
     /// A pane of it that stayed shows what it shows by now. Where its panes are in several tabs
     /// by now, or in one with others, or one of its sessions is shown in another pane, only the
-    /// panes that are missing come back, in one tab of their own. No session is there twice.
+    /// panes that are missing come back, in one tab of their own. No session is there twice. A
+    /// tab of which something stayed is pinned as it is by now.
     pub fn put_back(&mut self, index: usize, mut tab: Tab) {
         let closed = tab.root.clone();
         let of_it = |(pane, session): (PaneId, Option<&SessionId>)| {
@@ -425,14 +435,20 @@ impl Layout {
         let mut rests = (0..self.tabs.len()).filter(|at| holds(&self.tabs[*at]));
         match (rests.next(), rests.next()) {
             (None, _) => {
-                let at = index.min(self.tabs.len());
+                let (at, border) = (index.min(self.tabs.len()), self.border());
+                let at = if tab.pinned {
+                    at.min(border)
+                } else {
+                    at.max(border)
+                };
                 self.tabs.insert(at, tab);
                 self.active_tab = at;
             }
             (Some(at), None) if self.tabs[at].root.leaves().into_iter().all(in_place) => {
-                let rest = std::mem::replace(&mut self.tabs[at], tab).root;
+                let rest = std::mem::replace(&mut self.tabs[at], tab);
+                self.tabs[at].pinned = rest.pinned;
                 for_each_leaf(&mut self.tabs[at].root, &mut |pane, slot| {
-                    if let Some(session) = rest.leaf(pane) {
+                    if let Some(session) = rest.root.leaf(pane) {
                         *slot = session.cloned();
                     }
                 });
@@ -454,6 +470,7 @@ impl Layout {
                 self.tabs.push(Tab {
                     name: (self.tabs.len() + 1).to_string(),
                     title: None,
+                    pinned: false,
                     ..tab
                 });
                 self.active_tab = self.tabs.len() - 1;
@@ -463,11 +480,75 @@ impl Layout {
         self.background.retain(|s| !shown.contains(s));
     }
 
-    /// Moves the tab at `from` to the place `to`; the tab in front stays in front.
+    /// How many tabs are pinned: they are the first ones.
+    fn border(&self) -> usize {
+        self.tabs.iter().take_while(|tab| tab.pinned).count()
+    }
+
+    /// Pins the tab that has `pane`, behind the last pinned one, or takes its pin away, which
+    /// puts it before the first that has none. The tab in front stays in front. `false`: it is so
+    /// already, or the pane is not here.
+    pub fn pin_tab(&mut self, pane: PaneId, pinned: bool) -> bool {
+        self.change(|layout| {
+            let (from, border) = (layout.tab_of(pane)?, layout.border());
+            if layout.tabs[from].pinned == pinned {
+                return None;
+            }
+            layout.tabs[from].pinned = pinned;
+            layout.place_tab(
+                from,
+                if pinned {
+                    border
+                } else {
+                    border.saturating_sub(1)
+                },
+            );
+            Some(())
+        })
+    }
+
+    /// Whether closing `what` leaves it as it is, because it is all of a pinned tab. A surface
+    /// asks this before it ends the programs in it.
+    pub fn keeps(&self, what: Panes) -> bool {
+        self.tab_of(what.pane())
+            .is_some_and(|at| self.tabs[at].pinned && self.is_whole_tab(what, at))
+    }
+
+    /// For tabs from a program that knows no pins: one that holds a pane of a tab pinned in
+    /// `stored` is pinned, no other is, and the pinned ones are put first. The tab in front stays
+    /// in front.
+    pub fn keep_pins_of(&mut self, stored: &Layout) {
+        let is_pinned = |pane| {
+            let mut pinned = stored.tabs.iter().filter(|tab| tab.pinned);
+            pinned.any(|tab| contains(&tab.root, pane))
+        };
+        for tab in &mut self.tabs {
+            tab.pinned = tab.root.leaves().iter().any(|(pane, _)| is_pinned(*pane));
+        }
+        let front = self.active().map(|tab| tab.focus);
+        self.tabs.sort_by_key(|tab| !tab.pinned);
+        if let Some(at) = front.and_then(|pane| self.tab_of(pane)) {
+            self.active_tab = at;
+        }
+    }
+
+    /// Moves the tab at `from` to the place `to`; the tab in front stays in front. It stays among
+    /// the pinned tabs, or among the others: a place beyond the border is the last one before it.
     pub fn move_tab(&mut self, from: usize, to: usize) {
-        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+        if from >= self.tabs.len() || to >= self.tabs.len() {
             return;
         }
+        let border = self.border();
+        let to = if from < border {
+            to.min(border - 1)
+        } else {
+            to.max(border)
+        };
+        self.place_tab(from, to);
+    }
+
+    /// Moves the tab at `from` to the place `to`, wherever the border is.
+    fn place_tab(&mut self, from: usize, to: usize) {
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
         let front = self.active_tab;
@@ -521,6 +602,9 @@ impl Layout {
     /// any whole tab it goes there with its name, and the tab in front stays in front. Every
     /// pane keeps its number and its session, and none goes to the background.
     ///
+    /// Before a pinned tab it is pinned, and behind the first that is not pinned it is not. At
+    /// the border between them a tab is what it was, and a pane that gets its own is not pinned.
+    ///
     /// `true`: it was moved. `false`: the layout is exactly as it was, because the tab stands
     /// there already, or the pane or the gap is not here.
     pub fn move_to_row(&mut self, what: Panes, gap: usize) -> bool {
@@ -529,10 +613,14 @@ impl Layout {
             if gap > layout.tabs.len() {
                 return None;
             }
+            let border = layout.border();
             if layout.is_whole_tab(what, from) {
-                layout.move_tab(from, if from < gap { gap - 1 } else { gap });
+                let tab = &mut layout.tabs[from];
+                tab.pinned = gap < border || (gap == border && tab.pinned);
+                layout.place_tab(from, if from < gap { gap - 1 } else { gap });
             } else {
-                let tab = layout.take_out(what, from);
+                let mut tab = layout.take_out(what, from);
+                tab.pinned = gap < border;
                 layout.tabs.insert(gap, tab);
                 layout.active_tab = gap;
             }
@@ -540,10 +628,12 @@ impl Layout {
         })
     }
 
-    /// Makes a change only if the panes stand differently after it; whether they do.
+    /// Makes a change only if the panes stand differently after it, or other tabs are pinned;
+    /// whether that is so.
     fn change(&mut self, change: impl FnOnce(&mut Layout) -> Option<()>) -> bool {
-        let standing = |layout: &Layout| -> Vec<Standing> {
-            layout.tabs.iter().map(|tab| standing(&tab.root)).collect()
+        let standing = |layout: &Layout| -> Vec<(bool, Standing)> {
+            let tabs = layout.tabs.iter();
+            tabs.map(|tab| (tab.pinned, standing(&tab.root))).collect()
         };
         let mut after = self.clone();
         let changed = change(&mut after).is_some() && standing(&after) != standing(self);
@@ -571,6 +661,7 @@ impl Layout {
             title: None,
             root: PaneNode::Leaf { pane, session },
             focus: pane,
+            pinned: false,
         }
     }
 
@@ -628,6 +719,7 @@ impl Layout {
                 session: None,
             },
             focus: pane,
+            pinned: false,
         });
         self.active_tab = self.tabs.len() - 1;
         pane
@@ -677,12 +769,12 @@ impl Layout {
         }
     }
 
-    /// Takes away the tabs in which no pane has a session. The tab in front stays in front, or
-    /// the one before it comes there.
+    /// Takes away the tabs in which no pane has a session, also pinned ones. The tab in front
+    /// stays in front, or the one before it comes there.
     pub fn drop_empty_tabs(&mut self) {
         for index in (0..self.tabs.len()).rev() {
             if self.tabs[index].root.sessions().is_empty() {
-                self.close_tab(index);
+                self.remove_tab(index);
             }
         }
     }
@@ -1222,8 +1314,8 @@ mod tests {
     }
 
     /// A layout from its picture. `(a|b)` are side by side and `(a/b)` one above the other, in
-    /// halves; in `(a|7b)` the first has 70 %. `*` stands before the tab in front, and the
-    /// chosen pane of a tab is a capital letter.
+    /// halves; in `(a|7b)` the first has 70 %. `*` stands before the tab in front, `!` before a
+    /// pinned one, and the chosen pane of a tab is a capital letter.
     fn drawn(picture: &str) -> Layout {
         fn node(rest: &mut std::iter::Peekable<std::str::Chars>, chosen: &mut PaneId) -> PaneNode {
             let c = rest.next().unwrap();
@@ -1261,13 +1353,14 @@ mod tests {
                 layout.active_tab = at;
             }
             let mut focus = PaneId(u32::MAX);
-            let mut rest = tab.trim_start_matches('*').chars().peekable();
+            let mut rest = tab.trim_start_matches(['*', '!']).chars().peekable();
             let root = node(&mut rest, &mut focus);
             layout.tabs.push(Tab {
                 name: (at + 1).to_string(),
                 title: None,
                 root,
                 focus,
+                pinned: tab.contains('!'),
             });
         }
         layout
@@ -1307,7 +1400,8 @@ mod tests {
         }
         let tabs = layout.tabs.iter().enumerate().map(|(at, tab)| {
             let front = if at == layout.active_tab { "*" } else { "" };
-            format!("{front}{}", node(&tab.root, tab.focus))
+            let pin = if tab.pinned { "!" } else { "" };
+            format!("{front}{pin}{}", node(&tab.root, tab.focus))
         });
         tabs.collect::<Vec<_>>().join(" ")
     }
@@ -1599,6 +1693,211 @@ mod tests {
         assert_eq!(layout.sessions(), [sid('b')]);
     }
 
+    /// The picture of a layout after a change to the one of `before`.
+    fn after(before: &str, change: impl FnOnce(&mut Layout)) -> String {
+        let mut layout = drawn(before);
+        change(&mut layout);
+        picture(&layout)
+    }
+
+    #[test]
+    fn ac_5_pinning_puts_a_tab_behind_the_last_pinned_one() {
+        for (before, c, pinned, wanted) in [
+            ("A *B C", 'c', true, "!C A *B"),
+            ("A *B C", 'b', true, "*!B A C"),
+            ("!A B *C D", 'd', true, "!A !D B *C"),
+            // Where it stands already.
+            ("!A *B C", 'b', true, "!A *!B C"),
+            ("!A !B *!C D", 'a', false, "!B *!C A D"),
+            ("*!A !B C", 'b', false, "*!A B C"),
+            ("*!A !B", 'a', false, "!B *A"),
+            // Any pane names its tab.
+            ("A *(b|C)", 'b', true, "*!(b|C) A"),
+        ] {
+            let mut layout = drawn(before);
+            assert!(layout.pin_tab(pane(c), pinned), "{before}: {c}");
+            assert_eq!(picture(&layout), wanted, "{before}: {c}");
+        }
+        // It is so already, or it is not here.
+        for (c, pinned) in [('a', true), ('b', false), ('z', true), ('z', false)] {
+            let mut layout = drawn("!A *B");
+            assert!(!layout.pin_tab(pane(c), pinned), "{c}");
+            assert_eq!(layout, drawn("!A *B"));
+        }
+    }
+
+    #[test]
+    fn ac_5_one_step_stays_inside_its_part() {
+        for (from, to, wanted) in [
+            (0, 1, "!B !A *C D"),
+            (1, 0, "!B !A *C D"),
+            (2, 3, "!A !B D *C"),
+            (3, 2, "!A !B D *C"),
+            // At the border, and farther than the part goes.
+            (1, 2, "!A !B *C D"),
+            (2, 1, "!A !B *C D"),
+            (0, 3, "!B !A *C D"),
+            (3, 0, "!A !B D *C"),
+        ] {
+            let after = after("!A !B *C D", |l| l.move_tab(from, to));
+            assert_eq!(after, wanted, "{from} to {to}");
+        }
+    }
+
+    #[test]
+    fn ac_5_a_gap_among_the_pinned_ones_pins_and_one_behind_the_others_unpins() {
+        let before = "!A !(b|C) *D E";
+        for (what, gap, wanted) in [
+            // One that is not pinned, before each pinned one, and at the border.
+            (tab('e'), 0, "!E !A !(b|C) *D"),
+            (tab('d'), 1, "!A *!D !(b|C) E"),
+            (one('d'), 1, "!A *!D !(b|C) E"),
+            (tab('e'), 2, "!A !(b|C) E *D"),
+            // A pinned one: inside, at the border, and behind the first of the others.
+            (tab('b'), 0, "!(b|C) !A *D E"),
+            (tab('a'), 2, "!(b|C) !A *D E"),
+            (tab('a'), 3, "!(b|C) *D A E"),
+            (one('a'), 4, "!(b|C) *D E A"),
+            (tab('b'), 3, "!A *D (b|C) E"),
+            // A pane that gets a tab of its own; the one it leaves stays pinned (P-4).
+            (one('c'), 0, "*!C !A !B D E"),
+            (one('c'), 1, "!A *!C !B D E"),
+            (one('c'), 2, "!A !B *C D E"),
+            (one('c'), 4, "!A !B D E *C"),
+        ] {
+            let mut layout = drawn(before);
+            assert!(layout.move_to_row(what, gap), "{what:?} {gap}");
+            assert_eq!(picture(&layout), wanted, "{what:?} {gap}");
+        }
+        // Where it stands already. A tab beside the border is not pinned by staying there.
+        for (what, gap) in [
+            (tab('a'), 0),
+            (tab('a'), 1),
+            (tab('b'), 1),
+            (tab('b'), 2),
+            (tab('d'), 2),
+            (tab('d'), 3),
+        ] {
+            let mut layout = drawn(before);
+            assert!(!layout.move_to_row(what, gap), "{what:?} {gap}");
+            assert_eq!(layout, drawn(before));
+        }
+    }
+
+    #[test]
+    fn ac_5_what_goes_into_another_tab_has_the_pin_of_that_one() {
+        use Direction::Right;
+        for (before, what, of, wanted) in [
+            // P-6.
+            ("!A !B *C", tab('a'), one('c'), "!B *(c|A)"),
+            ("!A !B *C", tab('a'), tab('b'), "*!(b|A) C"),
+            ("!A *C D", tab('d'), one('a'), "*!(a|D) C"),
+            // P-4.
+            ("!(a|B) *C", one('b'), one('c'), "!A *(c|B)"),
+        ] {
+            assert_eq!(beside(before, what, Right, of), wanted, "{before}");
+        }
+    }
+
+    #[test]
+    fn ac_7_a_pinned_tab_is_not_closed() {
+        let before = "!A *!(b|C) (d|E) F";
+        let tab_at = |index: usize| move |l: &mut Layout| l.close_tab(index);
+        let pane_of = |c: char| move |l: &mut Layout| l.close(pane(c));
+        assert_eq!(after(before, tab_at(0)), before);
+        assert_eq!(after(before, tab_at(1)), before);
+        assert_eq!(after(before, pane_of('a')), before);
+        // P-4: one of several goes, and then the last one stays.
+        let less = after(before, pane_of('c'));
+        assert_eq!(less, "!A *!B (d|E) F");
+        assert_eq!(after(&less, pane_of('b')), less);
+        // The others as before.
+        assert_eq!(after(before, tab_at(2)), "!A *!(b|C) F");
+        assert_eq!(after(before, pane_of('f')), "!A *!(b|C) (d|E)");
+
+        // What a surface asks before it ends the programs in it.
+        let layout = drawn(before);
+        for (what, kept) in [
+            (one('a'), true),
+            (tab('a'), true),
+            (one('b'), false),
+            (tab('b'), true),
+            (one('d'), false),
+            (tab('d'), false),
+            (tab('z'), false),
+        ] {
+            assert_eq!(layout.keeps(what), kept, "{what:?}");
+        }
+    }
+
+    #[test]
+    fn ac_7_a_pinned_tab_goes_when_no_pane_of_it_has_a_terminal() {
+        let mut layout = drawn("!A !(b|C) !D *E");
+        layout.clear_sessions_not_in(&[sid('c'), sid('d')]);
+        // P-5: until the workspace is opened again it stays.
+        assert_eq!(layout.tabs.len(), 4);
+        layout.drop_empty_tabs();
+        let left: Vec<_> = layout.tabs.iter().map(|t| (t.focus, t.pinned)).collect();
+        assert_eq!(left, [(pane('c'), true), (pane('d'), true)]);
+    }
+
+    #[test]
+    fn ac_7_what_is_taken_back_stands_in_its_part() {
+        // A pane of a pinned tab, which is pinned as it is by now.
+        let closed = drawn("*!(a|B) C").tabs[0].clone();
+        let mut layout = drawn("*!A C");
+        layout.background.push(sid('b'));
+        layout.put_back(0, closed.clone());
+        assert_eq!(picture(&layout), "*!(a|B) C");
+        layout.close(pane('b'));
+        layout.pin_tab(pane('a'), false);
+        layout.put_back(0, closed.clone());
+        assert_eq!(picture(&layout), "*(a|B) C");
+        // The rest of it is in two tabs: what is missing gets one that is not pinned.
+        let closed = drawn("*!(a|(b|C)) D").tabs[0].clone();
+        let mut layout = drawn("!A !B *D");
+        layout.put_back(0, closed.clone());
+        assert_eq!(picture(&layout), "!A !B D *C");
+        // Others were pinned, or unpinned, since the whole tab was closed.
+        let whole = drawn("A").tabs[0].clone();
+        assert_eq!(after("!B !C *D", |l| l.put_back(0, whole)), "!B !C *A D");
+        assert_eq!(after("*D", |l| l.put_back(1, closed)), "*!(a|(b|C)) D");
+    }
+
+    /// An older program saved it: its tabs have no pins, and stand as it put them.
+    #[test]
+    fn ac_8_the_pins_of_the_stored_layout_are_kept() {
+        let stored = "!A !(b|C) *D E";
+        for (sent, wanted) in [
+            ("A (b|C) *D E", "!A !(b|C) *D E"),
+            ("D *E A (b|C)", "!A !(b|C) D *E"),
+            ("*(b|C) D A E", "*!(b|C) !A D E"),
+            // It closed one of them, closed a pane, and opened something new.
+            ("*B D E F", "*!B D E F"),
+            // It put a pinned one into another, or a pane of one into a tab of its own.
+            ("(d|A) *(b|C) E", "!(d|A) *!(b|C) E"),
+            ("*C D B E A", "*!C !B !A D E"),
+        ] {
+            let kept = after(sent, |l| l.keep_pins_of(&drawn(stored)));
+            assert_eq!(kept, wanted, "{sent}");
+        }
+        // Nothing was pinned: it is stored as it came.
+        assert_eq!(after("B *A", |l| l.keep_pins_of(&drawn("*A B"))), "B *A");
+        // Who does not know pins cannot set one.
+        assert_eq!(after("!B *A", |l| l.keep_pins_of(&drawn("*A B"))), "B *A");
+    }
+
+    #[test]
+    fn ac_6_a_pin_is_written_only_where_there_is_one() {
+        let json = |picture: &str| serde_json::to_string(&drawn(picture)).unwrap();
+        assert!(!json("*A B").contains("pinned"));
+        assert_eq!(json("*!A B").matches(r#""pinned":true"#).count(), 1);
+        for picture in ["*A B", "!A *!(b|C) D"] {
+            let read: Layout = serde_json::from_str(&json(picture)).unwrap();
+            assert_eq!(read, drawn(picture));
+        }
+    }
+
     /// Always the same numbers, so that a failure can be repeated.
     struct Numbers(u64);
 
@@ -1647,11 +1946,11 @@ mod tests {
         })
     }
 
-    /// `session-11` M-1, M-2, M-3, M-5 and M-8, over many layouts.
+    /// `session-11` M-1, M-2, M-3, M-5, M-8 and P-1, over many layouts.
     #[test]
     fn whatever_is_moved_every_session_is_there_once_with_its_pane() {
         let ids = |root: &PaneNode| -> Vec<PaneId> { root.leaves().iter().map(|l| l.0).collect() };
-        let (mut moved, mut stayed, mut back) = (0, 0, 0);
+        let (mut moved, mut stayed, mut back, mut pins) = (0, 0, 0, 0);
         for seed in 1..=400 {
             let mut by = Numbers(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed));
             let mut layout = drawn("*A");
@@ -1676,7 +1975,7 @@ mod tests {
                     home.push((id, session.clone()));
                     session
                 };
-                match by.below(8) {
+                match by.below(9) {
                     0 | 1 if all.len() < 12 => {
                         let dir = [SplitDir::SideBySide, SplitDir::Stacked][by.below(2)];
                         let fresh = match layout.split(a, dir) {
@@ -1708,6 +2007,16 @@ mod tests {
                             layout.put_back(at, tab);
                             back += 1;
                         }
+                    }
+                    8 => {
+                        let pinned = by.below(3) > 0;
+                        let changed = layout.pin_tab(a, pinned);
+                        assert_eq!(changed, layout != before, "{case}: {a:?} {pinned}");
+                        let now = layout.tab_of(a).map(|at| layout.tabs[at].pinned);
+                        assert!(now.is_none_or(|now| now == pinned), "{case}");
+                        let front = |l: &Layout| l.active().map(|tab| tab.focus);
+                        assert_eq!(front(&layout), front(&before), "{case}");
+                        pins += usize::from(changed);
                     }
                     5 => {
                         let gap = by.below(layout.tabs.len() + 2);
@@ -1784,6 +2093,8 @@ mod tests {
                     layout.tabs.is_empty() || layout.active().is_some(),
                     "{case}"
                 );
+                let first = |tab: &Tab| !tab.pinned;
+                assert!(layout.tabs.iter().is_sorted_by_key(first), "{case}");
                 for tab in &layout.tabs {
                     assert!(valid_sizes(&tab.root), "{case}");
                     assert!(contains(&tab.root, tab.focus), "{case}");
@@ -1792,8 +2103,8 @@ mod tests {
         }
         // It looked at enough of each.
         assert!(
-            moved > 3000 && stayed > 1000 && back > 500,
-            "{moved} {stayed} {back}"
+            moved > 3000 && stayed > 1000 && back > 500 && pins > 1000,
+            "{moved} {stayed} {back} {pins}"
         );
     }
 }

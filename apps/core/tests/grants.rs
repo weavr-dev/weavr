@@ -479,7 +479,7 @@ async fn a_new_name_and_an_end_reach_teammates_at_once() {
 
 /// `session-11` AC-11: where a pane stands decides nothing about who sees it (WR-SEC-03).
 #[tokio::test(flavor = "multi_thread")]
-async fn ac_11_moving_panes_changes_no_share_and_nothing_a_teammate_finds() {
+async fn ac_11_moving_panes_and_pinning_change_no_share_and_nothing_a_teammate_finds() {
     let Some(server) = test_relay().await else {
         return;
     };
@@ -507,6 +507,7 @@ async fn ac_11_moving_panes_changes_no_share_and_nothing_a_teammate_finds() {
             path: work.clone(),
             layout: layout.clone(),
             revision: None,
+            knows_pins: true,
         };
         assert_eq!(service.call(request).await.unwrap(), Response::Saved);
         service.call(Request::SharesHere).await.unwrap()
@@ -519,8 +520,9 @@ async fn ac_11_moving_panes_changes_no_share_and_nothing_a_teammate_finds() {
     let before = shares();
     assert_eq!(before.1.len(), 1);
 
-    // The unshared one goes beside the shared one, and that one gets a tab of its own.
-    let moves: [fn(&mut Layout, PaneId) -> bool; 3] = [
+    // The tab of the shared one is pinned. The unshared one goes beside the shared one, and that one gets a tab of its own.
+    let moves: [fn(&mut Layout, PaneId) -> bool; 4] = [
+        |l, _| l.pin_tab(PaneId(0), true),
         |l, notes| l.move_beside(Panes::Tab(notes), Direction::Right, Panes::One(PaneId(0))),
         |l, _| l.move_to_row(Panes::One(PaneId(0)), 0),
         |l, notes| l.move_beside(Panes::One(PaneId(0)), Direction::Up, Panes::Tab(notes)),

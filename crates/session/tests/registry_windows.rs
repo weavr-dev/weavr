@@ -262,9 +262,17 @@ fn a_session_that_ended_before_any_layout_had_it_is_told_apart() {
     );
     let pane = layout.new_tab("2");
     layout.assign(pane, short.clone());
-    assert!(reg.save_layout(&work, &layout, None).unwrap());
+    assert!(
+        reg.save_layout(&work, layout.clone(), None, true)
+            .unwrap()
+            .is_some()
+    );
     assert!(reg.unplaced().is_empty());
-    assert!(reg.save_layout(&work, &Layout::new(None), None).unwrap());
+    assert!(
+        reg.save_layout(&work, Layout::new(None), None, true)
+            .unwrap()
+            .is_some()
+    );
     assert!(reg.unplaced().is_empty(), "its pane was closed");
 }
 
@@ -319,7 +327,9 @@ fn a_pane_keeps_what_ended_with_the_service() {
         let pane = layout.new_tab("x");
         layout.assign(pane, id.clone());
     }
-    before.save_layout(&work, &layout, None).unwrap();
+    before
+        .save_layout(&work, layout.clone(), None, true)
+        .unwrap();
     assert!(before.remembered(&crashed).is_none(), "it runs");
     assert_eq!(before.stop(&stopped).unwrap().exit_code, None);
     before.terminate(&ended).unwrap();
@@ -400,7 +410,9 @@ fn ac8_restart_keeps_layout_and_empties_panes() {
         )
         .unwrap();
     layout.assign(second, other.id.clone());
-    before.save_layout(&path, &layout, None).unwrap();
+    before
+        .save_layout(&path, layout.clone(), None, true)
+        .unwrap();
 
     let after = registry(&dir, "after");
     assert_eq!(after.mark_lost_from_previous_instances().unwrap().len(), 2);
@@ -453,7 +465,11 @@ fn a_command_line_is_kept_only_while_something_can_show_it() {
     }
     let save = |folder, id: Option<&SessionId>| {
         let layout = Layout::new(id.cloned());
-        assert!(reg.save_layout(folder, &layout, None).unwrap());
+        assert!(
+            reg.save_layout(folder, layout, None, true)
+                .unwrap()
+                .is_some()
+        );
     };
     let kept = || ["zebra-17", "otter-29", "heron-31", "lemur-43"].map(|w| on_disk(&dir, w));
     save(&web, Some(&elsewhere));
@@ -593,7 +609,8 @@ fn a_tab_without_any_terminal_goes_when_its_workspace_is_opened() {
         .split(beside, weavr_session::SplitDir::SideBySide)
         .unwrap();
     layout.active_tab = 3;
-    reg.save_layout(dir.path(), &layout, None).unwrap();
+    reg.save_layout(dir.path(), layout.clone(), None, true)
+        .unwrap();
     reg.terminate(&closed).unwrap();
 
     let (_, opened) = reg.open_workspace(dir.path(), None, true).unwrap();
@@ -658,7 +675,7 @@ fn a_helper_stands_where_its_starter_does() {
     let left = reg.find(&helper.id).unwrap();
     assert_eq!(left.home.as_deref(), Some(shop.as_path()), "it stays there");
     let layout = Layout::new(Some(helper.id.clone()));
-    reg.save_layout(&shop, &layout, None).unwrap();
+    reg.save_layout(&shop, layout.clone(), None, true).unwrap();
     assert_eq!(reg.forget_workspace(&shop).unwrap(), 2);
 
     // Also for a later service.

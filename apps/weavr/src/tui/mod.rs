@@ -1461,6 +1461,7 @@ impl Service<'_> {
                 path: app.workspace.clone(),
                 layout: app.layout.clone(),
                 revision: self.stored.revision,
+                knows_pins: true,
             };
             match self.conn.call(request).await.map_err(failed)? {
                 Response::LayoutSaved { revision } => {
