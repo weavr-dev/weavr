@@ -30,3 +30,12 @@ There is a picture, from before `P`. Take it anew under the same file names, `ke
 | Text, Turkish | Ctrl+B tuşlarından sonra beliren, bütün tuşların olduğu sayfa |
 | Take, English | The terminal interface in the project shop, a moment after Ctrl+B |
 | Take, Turkish | shop projesinde terminal arayüzü, Ctrl+B tuşlarından biraz sonra |
+
+## 16. Moving a pane (`workspaces-tabs-panes.md`)
+
+| | |
+| --- | --- |
+| Text, English | A pane on its way: the place it will take is painted beside another pane |
+| Text, Turkish | Taşınan bir panel: alacağı yer başka bir panelin yanında boyalı |
+| Take, English | The app in the project shop with the panes api, web and tests in one tab, tests held by its head over the left half of web |
+| Take, Turkish | shop projesinde uygulama; bir sekmede api, web ve tests panelleri, tests başlığından tutulmuş, web panelinin sol yarısının üzerinde |

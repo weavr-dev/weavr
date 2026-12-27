@@ -62,6 +62,32 @@ weavr session describe api "The server of the shop, with its database"
 
 Drag the border between two panes to change their size.
 
+### Move a pane or a tab
+
+In the app you can put a terminal beside another one, or give it a tab of its own. Its program goes on meanwhile.
+
+<!-- picture: A pane on its way: the place it will take is painted beside another pane -->
+
+Drag a pane by its head, or a tab by its name. The place it will take is painted, and words beside the pointer say what will happen.
+
+| Let it go here | What happens |
+| --- | --- |
+| Over a pane | It goes beside that pane: left, right, above or below, whichever side is nearest |
+| At the outer edge, where a tab has several panes | It goes beside all of them |
+| In the row of tabs, where the line is | A pane becomes a tab of its own, a tab goes to that place |
+
+- To get into another tab, hold still over it for a moment. It comes to the front, and you go on to its panes.
+- A tab takes all its panes along. The tab in front cannot go into its own panes: hold still over another tab first.
+- `Esc` before you let go: everything stays where it was.
+- Where a pane would become too small, you read **Not enough room here** and nothing changes. Nothing goes to another workspace, and nothing goes beside a pane that is shown alone.
+- The programs get their new size only when you let go.
+
+**Without the mouse:** `Ctrl+Shift+Y` takes the pane in hand, and so does **Move…** in the menu of a terminal. For a whole tab, use **Move…** in the menu of the tab. The arrows choose the place, `PageUp` and `PageDown` show another tab, `Enter` puts it there, `Esc` leaves it where it was.
+
+The menu of a terminal also has the short ways, as far as they would change something: **Give it a tab of its own**, **Move to the left**, **Move to the right**, **Move up** and **Move down**.
+
+**Moved by mistake?** A short message says where it went, with **Undo** for about 8 seconds. After that, **Undo the last move or closing** in the command list still puts it back, until a pane is opened, closed, moved or given another size, or you go to another workspace.
+
 ### Pin a tab
 
 In the terminal interface a tab that you always need can be pinned: right click on it, **Pin the tab**, or `Ctrl+B` and a capital `P`. The same key, or **Unpin the tab** in its menu, takes the pin away.

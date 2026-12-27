@@ -39,6 +39,8 @@ Sözcüğü tam bilmen gerekmez. "zoom" bir paneli tek göstermeyi, "öldür" pr
 
 Listedeki ya da panelindeki terminale sağ tıklayınca onunla yapabileceğin her şeyin olduğu menü açılır: yeniden adlandır, ne için olduğunu yaz, sabitle, paylaş, metin bul, arka plana al, kapat.
 
+**Taşı:** bir paneli başlığından tutup başka birinin yanına ya da sekme sırasına sürükle. `Ctrl+Shift+Y` aynısını oklarla yapar. Bir panelin ya da sekmenin nereye gidebileceği [çalışma alanları, sekmeler ve paneller](workspaces-tabs-panes.md) sayfasında.
+
 **Bul:** `Ctrl+Shift+F` terminalin yazdıklarında arar, yukarıda kalanlarda da.
 
 **Geri git:** tekerleği çevir ya da terminalin sağ kenarındaki çubuğu sürükle. Çubuk, yukarıda kalan bir şey olunca belirir. Bütün ekranı kaplayan bir program geriye bir şey bırakmaz, onda çubuk yoktur.

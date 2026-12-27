@@ -39,6 +39,8 @@ You need not know the exact word. "zoom" finds showing a pane alone, "kill" find
 
 A right click on a terminal, in the list or in its pane, opens the menu with everything you can do with it: rename it, say what it is for, pin it, share it, find text, put it in the background, close it.
 
+**Move:** drag a pane by its head beside another one, or into the row of tabs. `Ctrl+Shift+Y` does it with the arrows. [Workspaces, tabs and panes](workspaces-tabs-panes.md) says where a pane or a tab can go.
+
 **Find:** `Ctrl+Shift+F` looks in what the terminal wrote, also in what went by.
 
 **Go back:** turn the wheel, or drag the bar at the right edge of the terminal. The bar is there once something went by. A program that fills the whole screen leaves nothing to go back to, so it has no bar.
