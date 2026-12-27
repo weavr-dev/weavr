@@ -652,6 +652,7 @@
   "tui.sharing_stopped": "Paylaşım bitti: {about}.",
   "error.inbox_gone": "Bu soru artık yanıtlanamaz: süresi doldu ya da izni geri alındı.",
   "error.inbox_unverified": "Weavr izni sunucudan doğrulayamadı. Soru beklemeye devam ediyor; yeniden dene.",
+  "error.inbox_not_saved": "Bu kaydedilemedi; bu yüzden hiçbir karar verilmedi. Boş disk alanını kontrol edip yeniden dene.",
   "remote.on": "Uzaktan erişim açık: eşleştirdiğin tarayıcılar bu bilgisayara ulaşabilir.",
   "remote.off": "Uzaktan erişim kapalı: hiçbir tarayıcı bu bilgisayara ulaşamaz.",
   "remote.turned_off": "Uzaktan erişim kapatıldı. Bağlı tarayıcılar kesildi.",

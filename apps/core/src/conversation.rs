@@ -4,6 +4,7 @@
 //! (ADR-0013, ADR-0018). Kept in `conversations.json`, readable only by its user.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -87,7 +88,7 @@ pub struct Incoming {
     /// not heard of it yet.
     #[serde(default)]
     pub failure_untold: bool,
-    /// Rises with everything that happens to it; only [`Conversations::update`] counts.
+    /// Rises with everything that happens to it; only [`Conversations::write`] counts.
     #[serde(default)]
     pub rev: u64,
     /// What its owner decided, the first one first (`conversation-6` A-3).
@@ -251,7 +252,7 @@ const KEPT: usize = 300;
 /// A send not confirmed by the relay within this time is tried again.
 const RESEND_AFTER_MS: i64 = 30_000;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Store {
     /// The account these belong to; empty until the first one is found.
     #[serde(default)]
@@ -440,19 +441,49 @@ impl Conversations {
         look(&store)
     }
 
+    /// What cannot be written counts until the service ends.
     fn update<T>(&self, change: impl FnOnce(&mut Store) -> T) -> T {
         let mut store = self
             .store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (out, _) = self.write(&mut store, change);
+        out
+    }
+
+    /// [`Self::update`] for what counts only once it is written down: otherwise nothing changed.
+    fn update_or_refuse(
+        &self,
+        change: impl FnOnce(&mut Store) -> Result<(), Refused>,
+    ) -> Result<(), Refused> {
+        let mut store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = store.clone();
+        match self.write(&mut store, change) {
+            (Ok(()), Err(e)) => {
+                tracing::warn!(kind = ?e.kind(), "a decision could not be saved");
+                *store = before;
+                Err(Some("not_saved"))
+            }
+            (out, _) => out,
+        }
+    }
+
+    /// Changes the store and writes it.
+    fn write<T>(
+        &self,
+        store: &mut Store,
+        change: impl FnOnce(&mut Store) -> T,
+    ) -> (T, io::Result<()>) {
         let before = store.inboxes();
-        let out = change(&mut store);
+        let out = change(store);
         store.count(&before);
         store.drop_old();
-        if let Ok(bytes) = serde_json::to_vec_pretty(&*store) {
-            let _ = crate::files::write(&Self::file_of(&self.paths), &bytes);
-        }
-        out
+        let bytes = serde_json::to_vec_pretty(store).map_err(io::Error::other);
+        let written = bytes.and_then(|b| crate::files::write(&Self::file_of(&self.paths), &b));
+        (out, written)
     }
 
     /// Another account may be here now; without one, those of the last stay.
@@ -792,7 +823,7 @@ impl Conversations {
         // still runs then.
         let stages = self.stages();
         let queued = matches!(stages.get(&seen.request_id), Some(Step::Queued(_)));
-        self.update(|s| {
+        self.update_or_refuse(|s| {
             // Another account may have come in between, whose question it is not.
             if s.account != account {
                 return Err(Some("unverified"));
@@ -2158,6 +2189,40 @@ mod tests {
                 (choice.word(), &None),
                 "{what}"
             );
+        }
+    }
+
+    /// A decision that is not in the file would be forgotten by the next start of the service,
+    /// after its answer left or an agent had begun.
+    #[test]
+    fn a_decision_that_cannot_be_written_down_is_not_made() {
+        for (status, choice) in [
+            ("delivered", Choice::Accept),
+            ("delivered", Choice::Decline),
+            ("delivered", own()),
+            ("draft", Choice::Send(None)),
+            ("draft", own()),
+            ("draft", Choice::Discard),
+        ] {
+            let what = format!("{status}, {choice:?}");
+            let f = fixture();
+            let mut link = linked(&f.c);
+            f.c.update(|s| s.inbox.push(item(status, "grt_1")));
+            let seen = f.c.incoming("req_1").unwrap();
+            let settles = || {
+                let owner = Some(Owner::default());
+                f.c.settle(&f.c.account(), &seen, &choice, owner)
+            };
+            // No file can take the place of a folder that is not empty.
+            let file = Conversations::file_of(&f.c.paths);
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir_all(file.join("x")).unwrap();
+            assert_eq!(settles(), Err(Some("not_saved")), "{what}");
+            assert_eq!(f.c.incoming("req_1").as_ref(), Some(&seen), "{what}");
+
+            std::fs::remove_dir_all(&file).unwrap();
+            assert_eq!(settles(), Ok(()), "{what}");
+            assert!(left(&mut link).is_empty(), "{what}");
         }
     }
 

@@ -652,6 +652,7 @@
   "tui.sharing_stopped": "Sharing ended: {about}.",
   "error.inbox_gone": "The question can no longer be answered: it expired, or its permission was taken back.",
   "error.inbox_unverified": "Weavr could not check the permission with the server. The question keeps waiting; try again.",
+  "error.inbox_not_saved": "That could not be saved, so nothing was decided. Check the free disk space and try again.",
   "remote.on": "Remote access is on: your paired browsers can reach this computer.",
   "remote.off": "Remote access is off: no browser can reach this computer.",
   "remote.turned_off": "Remote access is off. Browsers that were connected are cut.",
