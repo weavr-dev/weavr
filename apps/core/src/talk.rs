@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use weavr_client::{TalkList, TalkState, TalkView, now_ms};
 use weavr_protocol::{
-    Envelope, Kind, LONGEST_TALK, PresentBody, RELAY_ACCOUNT, ReceiptBody, STATE_KEPT, TALK,
-    TALK_COMMANDS, TALK_KEPT, TalkBody, TalkCommandsBody, are_command_names, is_id,
+    Envelope, ErrorCode, Kind, LONGEST_TALK, PresentBody, RELAY_ACCOUNT, ReceiptBody, STATE_KEPT,
+    TALK, TALK_COMMANDS, TALK_KEPT, TalkBody, TalkCommandsBody, are_command_names, is_id,
 };
 use weavr_types::{iso8601_utc, ms_of_iso8601, shown_text};
 
@@ -486,14 +486,17 @@ impl Talk {
         }
         let known = |k: &&mut Kept| k.view.mine && k.view.id == id;
         if e.kind == Kind::Error {
-            let code = e.body["code"].as_str().unwrap_or("failed").to_owned();
+            let is_code = |v: &Value| serde_json::from_value::<ErrorCode>(v.clone()).is_ok();
+            let code = Some(&e.body["code"]).filter(|v| is_code(v));
+            let code = code.and_then(Value::as_str);
+            let code = code.unwrap_or("failed");
             // Too many at once: it goes at a later turn.
             let later = code == "limit_exceeded" || code == "internal";
             let is_message = self.update(|all| {
                 let kept = all.iter_mut().find(known);
                 kept.is_some_and(|kept| {
                     if !later {
-                        kept.view.state = TalkState::Refused(shown_text(&code));
+                        kept.view.state = TalkState::Refused(code.into());
                         kept.view.waits_for.clear();
                     }
                     true
@@ -850,6 +853,14 @@ mod tests {
         assert_eq!(
             d.views()[0].state,
             TalkState::Refused("not_available".into())
+        );
+        d.talk.send("team_1", None, "And now?");
+        let last = d.views().last().unwrap().id.clone();
+        refuse(&last, "one\u{1b}[2Jtwo");
+        assert_eq!(
+            d.views().last().unwrap().state,
+            TalkState::Refused("failed".into()),
+            "a code this version does not know"
         );
         assert_eq!(d.talk.send("team_1", None, " \n"), refusal("empty_message"));
         let long = "x".repeat(LONGEST_TALK + 1);

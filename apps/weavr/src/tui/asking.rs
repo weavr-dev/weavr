@@ -10,7 +10,7 @@ use super::hits::{clip, width};
 use super::overlay::{Action, Item, Page, Purpose};
 use super::unsent::AllUnsent;
 use crate::commands::{printable, text_field};
-use crate::inbox::{ending, printable_text, source_label, waiting};
+use crate::inbox::{ending, printable_text, sent_state, source_label, waiting};
 use crate::ipc::Request;
 use crate::output::{ago, now_ms};
 use crate::team::TeamShare;
@@ -409,7 +409,7 @@ impl App {
                 status if waiting(status) => '?',
                 _ => ' ',
             };
-            let state = self.texts.get(&format!("request_state.{}", a.status));
+            let state = sent_state(&self.texts, &a.status);
             let question = a.question.split_whitespace().collect::<Vec<_>>().join(" ");
             let label = format!("{sign} {} · {state} · {question}", self.asked_name(a));
             Item::new(label, Action::ReadAnswer(a.id.clone()))
@@ -438,7 +438,7 @@ impl App {
             let text = text.replace('\t', "    ");
             text.lines().map(str::to_owned).collect()
         };
-        let state = texts.get(&format!("request_state.{}", asked.status));
+        let state = sent_state(texts, &asked.status);
         let mut lines = vec![format!("{state} · {}", ago(texts, asked.at_ms, now_ms))];
         lines.push(String::new());
         lines.extend(shown(&asked.question).into_iter().map(|l| format!("> {l}")));

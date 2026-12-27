@@ -148,9 +148,10 @@ pub(crate) fn confirm(
 }
 
 pub(crate) fn unexpected(m: &Messages, detail: impl std::fmt::Display) -> Failure {
+    let detail = weavr_types::shown_text(&detail.to_string());
     failure(
         EXIT_UNEXPECTED,
-        m.fmt("error.unexpected", &[("detail", &detail.to_string())]),
+        m.fmt("error.unexpected", &[("detail", &detail)]),
     )
 }
 
@@ -942,6 +943,26 @@ mod safety_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WR-SEC-06: what the relay says about a failure stands in it.
+    #[test]
+    fn an_unexpected_failure_steers_no_terminal() {
+        let m = Messages::for_language("en");
+        let failed = RemoteError::Failed(500, "one\u{1b}[2J\u{202e}two".into());
+        let said = remote_failure(&m, "https://relay.example", failed).message;
+        assert!(said.contains("500 one[2Jtwo"), "{said:?}");
+    }
+
+    /// An end that this version does not know is no answer.
+    #[test]
+    fn a_question_that_ended_in_an_unknown_way_has_failed() {
+        let m = Messages::for_language("en");
+        let ending = |status: &str| crate::inbox::ending(&m, status).map(|f| f.message);
+        assert_eq!(ending("later"), Some(m.get("ask.failed")));
+        for open in ["answered", "sending", "delivered", "pending_approval"] {
+            assert_eq!(ending(open), None, "{open}");
+        }
+    }
 
     /// The two programs come from different repositories: that their builds differ says nothing.
     #[test]

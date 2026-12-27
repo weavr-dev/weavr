@@ -418,6 +418,22 @@ fn final_incoming(status: &str) -> bool {
     )
 }
 
+/// The state of a question that the other side ended without an answer, from its word for that.
+/// One that no surface knows is `failed` (WR-SEC-06).
+fn ended_as(word: &str) -> &'static str {
+    match word {
+        "declined" => "declined",
+        "cancelled" => "cancelled",
+        "expired" => "expired",
+        "revoked" => "revoked",
+        "target_offline" => "offline",
+        "not_available" => "not_available",
+        "limit_exceeded" => "limit_exceeded",
+        "capability_unavailable" => "capability_unavailable",
+        _ => "failed",
+    }
+}
+
 fn final_sent(status: &str) -> bool {
     !matches!(status, "sending" | "delivered" | "pending_approval")
 }
@@ -1270,15 +1286,11 @@ impl Conversations {
                 }
             }
             Kind::Decline => {
-                let status = e
-                    .body
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("declined")
-                    .to_owned();
+                let status = e.body.get("status").and_then(Value::as_str);
+                let status = ended_as(status.unwrap_or("declined"));
                 self.set_sent(&request, |x| {
                     if !final_sent(&x.status) {
-                        x.status = status;
+                        x.status = status.into();
                     }
                 });
             }
@@ -1321,18 +1333,11 @@ impl Conversations {
                 }
             }
             Kind::Error => {
-                let code = e
-                    .body
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .unwrap_or("failed")
-                    .to_owned();
+                let code = e.body.get("code").and_then(Value::as_str);
+                let ended = ended_as(code.unwrap_or("failed"));
                 let was_sent = self.set_sent(&request, |x| {
                     if !final_sent(&x.status) {
-                        x.status = match code.as_str() {
-                            "target_offline" => "offline".into(),
-                            other => other.into(),
-                        };
+                        x.status = ended.into();
                     }
                 });
                 // Only an answer the owner already released moves on this: an
@@ -1341,11 +1346,11 @@ impl Conversations {
                     && let Some(i) = self.incoming_of(&account, &request)
                     && matches!(i.status.as_str(), "sending" | "ready")
                 {
-                    match code.as_str() {
+                    match ended {
                         // R-9: the asker is offline; the answer waits here and is sent again.
-                        "target_offline" => self.set_incoming(&account, &request, "ready", None),
+                        "offline" => self.set_incoming(&account, &request, "ready", None),
                         "expired" => self.set_incoming(&account, &request, "expired", None),
-                        _ => self.set_incoming(&account, &request, "revoked", Some(&code)),
+                        _ => self.set_incoming(&account, &request, "revoked", Some(ended)),
                     }
                 }
             }
@@ -2028,6 +2033,53 @@ pub(crate) mod tests {
 
     fn relay_error(code: &str) -> Envelope {
         envelope(Kind::Error, "req_1", json!({"code": code}))
+    }
+
+    /// A word that this version does not know, or that is no end, counts as `failed`.
+    #[test]
+    fn a_question_ends_in_a_state_that_surfaces_know() {
+        let f = fixture();
+        let ends = |kind: Kind, body: Value| {
+            f.c.update(|s| s.sent = vec![asked("req_1", true)]);
+            f.c.on_envelope(envelope(kind, "req_1", body), &[]);
+            f.c.update(|s| s.sent[0].status.clone())
+        };
+        let known = [
+            "declined",
+            "cancelled",
+            "expired",
+            "revoked",
+            "failed",
+            "not_available",
+            "limit_exceeded",
+            "capability_unavailable",
+        ];
+        for word in known {
+            assert_eq!(ends(Kind::Decline, json!({"status": word})), word);
+            assert_eq!(ends(Kind::Error, json!({"code": word})), word);
+        }
+        let offline = ends(Kind::Error, json!({"code": "target_offline"}));
+        assert_eq!(offline, "offline");
+        for word in ["", "answered", "sending", "internal", "one\u{1b}[2Jtwo"] {
+            assert_eq!(ends(Kind::Decline, json!({"status": word})), "failed");
+            assert_eq!(ends(Kind::Error, json!({"code": word})), "failed");
+        }
+        assert_eq!(ends(Kind::Decline, json!({})), "declined");
+        assert_eq!(ends(Kind::Error, json!({})), "failed");
+    }
+
+    #[test]
+    fn why_an_answer_was_not_taken_is_a_reason_that_surfaces_know() {
+        let f = fixture();
+        for (code, why) in [("not_available", "not_available"), ("a\u{1b}b", "failed")] {
+            f.c.update(|s| s.inbox = vec![item("ready", "grt_1")]);
+            f.c.on_envelope(relay_error(code), &[]);
+            let item = f.c.incoming("req_1").unwrap();
+            assert_eq!(
+                (&*item.status, item.detail.as_deref()),
+                ("revoked", Some(why))
+            );
+        }
     }
 
     #[test]

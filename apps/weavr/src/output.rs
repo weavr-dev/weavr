@@ -127,7 +127,7 @@ pub fn asked_table(sent: &[serde_json::Value], m: &Messages, now_ms: i64) -> Str
             field("request_id"),
             field("owner"),
             field("alias"),
-            m.get(&format!("request_state.{}", field("status"))),
+            crate::inbox::sent_state(m, &text_field(s, "status")),
             ago(m, s["created_ms"].as_i64().unwrap_or(now_ms), now_ms),
             printable(&words).chars().take(60).collect::<String>(),
         )
@@ -203,6 +203,13 @@ mod tests {
         assert!(!table.contains(['\t', '\u{1b}']));
         assert_eq!(lines[1].find("@deniz"), lines[2].find("@deniz"));
         assert_eq!(asked_table(&[], &m, 0), m.get("conversation.none"));
+        let mut unknown = sent("req_9", "x");
+        unknown["status"] = "later".into();
+        let table = asked_table(&[unknown], &m, 0);
+        assert!(
+            table.contains("failed") && !table.contains("later"),
+            "{table}"
+        );
     }
 
     #[test]
