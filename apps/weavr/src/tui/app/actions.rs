@@ -84,6 +84,7 @@ impl App {
                 }
             }
             Action::MoveTab(from, to) => self.move_tab(from, to, effects),
+            Action::PinTab(pane, pinned) => self.pin_tab(pane, pinned, effects),
             Action::MoveWorkspace(path, to) => {
                 self.move_workspace(&path, to, effects);
             }

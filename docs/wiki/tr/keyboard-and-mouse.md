@@ -141,6 +141,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `1` ile `9` arası | Bu numaralı sekmeye git |
 | `n`, `p` | Sonraki sekme, önceki sekme |
 | `<`, `>` | Sekmeyi sola, sağa taşı |
+| `P` | Sekmeyi sabitle ya da sabitlemeyi kaldır |
 | `,` | Sekmeyi yeniden adlandır |
 | `&` | Sekmeyi kapat |
 

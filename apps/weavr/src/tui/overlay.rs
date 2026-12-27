@@ -288,6 +288,8 @@ pub enum Action {
     CloseTab(usize),
     /// Puts the tab at the first place at the second.
     MoveTab(usize, usize),
+    /// Pins the tab that has the pane, or takes its pin away.
+    PinTab(PaneId, bool),
     MoveWorkspace(PathBuf, usize),
     ShowSession(SessionId),
     RenameSession(SessionId),

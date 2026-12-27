@@ -412,6 +412,7 @@ impl App {
             Needs::Pane => self.focused_pane().is_some(),
             Needs::Running => self.running_session_in_focus().is_some(),
             Needs::Question => self.questions.waiting() > 0,
+            Needs::Pins => self.keeps_pins && self.layout.active().is_some(),
         }
     }
 
@@ -439,10 +440,12 @@ impl App {
                     && self.possible(c.needs)
             });
             mine.map(move |c| {
-                let ended = c.id == TuiCommand::ClosePane && !self.possible(Needs::Running);
-                let text = match ended {
-                    true => "tui.menu.close_ended".to_owned(),
-                    false => format!("tui.cmd.{}", c.name),
+                let running = self.possible(Needs::Running);
+                let pinned = self.layout.active().is_some_and(|tab| tab.pinned);
+                let text = match c.id {
+                    TuiCommand::ClosePane if !running => "tui.menu.close_ended".to_owned(),
+                    TuiCommand::PinTab if pinned => "tui.menu.unpin_tab".to_owned(),
+                    _ => format!("tui.cmd.{}", c.name),
                 };
                 Entry {
                     words: self.words(match c.id {

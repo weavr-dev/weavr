@@ -3,9 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use weavr_types::{PaneId, SessionId, Stage, Tab};
+use weavr_types::{PaneId, Panes, SessionId, Stage, Tab};
 
 use super::app::{App, Effect, Notice};
+use super::hits::{TAB_WIDTH, clip};
 use super::overlay::{Action, Overlay, Panel};
 use crate::ipc::GoingOnView;
 
@@ -17,6 +18,15 @@ pub(super) const TAKE_BACK: Duration = Duration::from_secs(8);
 pub enum Closing {
     Pane(PaneId),
     Tab(PaneId),
+}
+
+impl Closing {
+    fn panes(self) -> Panes {
+        match self {
+            Closing::Pane(pane) => Panes::One(pane),
+            Closing::Tab(pane) => Panes::Tab(pane),
+        }
+    }
 }
 
 /// Why it is asked what goes on.
@@ -83,6 +93,45 @@ impl App {
         Some(Closing::Tab(pane))
     }
 
+    /// Whether it is all of a pinned tab, which is not closed (`session-11` P-3); then the person
+    /// is told. To be asked before anything ends, also after a question: it may be pinned since.
+    fn stays(&mut self, what: Closing) -> bool {
+        let keeps = self.layout.keeps(what.panes());
+        if let Some((index, _)) = self.closes(what).filter(|_| keeps) {
+            // How to unpin it is behind the name and must be seen.
+            let name = clip(&self.tab_label(index), TAB_WIDTH);
+            let unpin = self.texts.get("tui.menu.unpin_tab");
+            let values = [("name", &*name), ("unpin", &*unpin)];
+            let text = self.texts.fmt("tui.closing.pinned", &values);
+            self.notice = Some(Notice::Text(text));
+        }
+        keeps
+    }
+
+    pub(super) fn is_pinned(&self, id: &SessionId) -> bool {
+        let tab = self.pane_of(id).map(|(tab, _)| &self.layout.tabs[tab]);
+        tab.is_some_and(|tab| tab.pinned)
+    }
+
+    /// What is in a pinned tab after all does not end: the layout came from another window.
+    pub(super) fn spare_the_pinned(&mut self) {
+        let mut closed = std::mem::take(&mut self.closings.closed);
+        let sessions = closed.iter().flat_map(|c| &c.sessions);
+        let spared = sessions.filter(|id| self.is_pinned(id)).cloned();
+        let spared: Vec<SessionId> = spared.collect();
+        for one in &mut closed {
+            one.sessions.retain(|id| !spared.contains(id));
+        }
+        closed.retain(|one| !one.sessions.is_empty());
+        self.closings.closed = closed;
+        if !spared.is_empty() {
+            self.forget_closed_toast();
+        }
+        for id in &spared {
+            self.endings.unwanted(id);
+        }
+    }
+
     fn take_away(&mut self, what: Closing, effects: &mut Vec<Effect>) {
         match (what, self.closes(what)) {
             (Closing::Pane(pane), _) => self.layout.close(pane),
@@ -94,6 +143,9 @@ impl App {
 
     /// The person closes it: with something running, the service says first what goes on.
     pub(super) fn close(&mut self, what: Closing, effects: &mut Vec<Effect>) {
+        if self.stays(what) {
+            return;
+        }
         match self.closes(what) {
             None => {}
             Some((_, sessions)) if sessions.is_empty() => self.take_away(what, effects),
@@ -120,7 +172,7 @@ impl App {
         };
         // The person went on to something else.
         let changed = self.closes(what).is_none_or(|(_, now)| now != sessions);
-        if changed || self.overlay.is_some() {
+        if changed || self.overlay.is_some() || self.stays(what) {
             return;
         }
         let ask = self.settings.ask_before_closing;
@@ -200,15 +252,17 @@ impl App {
         asked: &[SessionId],
         effects: &mut Vec<Effect>,
     ) {
-        if self.closes(what).is_none_or(|(_, now)| now != asked) {
+        if self.closes(what).is_none_or(|(_, now)| now != asked) || self.stays(what) {
             return;
         }
-        for session in asked.iter().cloned() {
-            self.line_is_given_up(&session);
-            self.endings.wanted(&session);
-            effects.push(Effect::Terminate { session });
+        for session in asked {
+            self.line_is_given_up(session);
+            self.endings.wanted(session);
         }
+        // The layout first: if another window pinned the tab, nothing in it ends.
         self.take_away(what, effects);
+        let end = |session| Effect::Terminate { session };
+        effects.extend(asked.iter().cloned().map(end));
     }
 
     /// Closes it and ends nothing.
@@ -216,6 +270,9 @@ impl App {
         let Some((_, sessions)) = self.closes(what) else {
             return;
         };
+        if self.stays(what) {
+            return;
+        }
         self.take_away(what, effects);
         for id in sessions {
             self.say_goes_on(id);
@@ -492,7 +549,8 @@ mod tests {
         let mut effects = Vec::new();
         app.act(end, AREA, &mut effects);
         let ended = [sid('a'), sid('b')].map(|session| Effect::Terminate { session });
-        assert_eq!(effects[..2], ended);
+        assert_eq!(effects[0], Effect::SaveLayout, "first: it may be refused");
+        assert_eq!(effects[1..], ended);
         assert_eq!(app.layout.tabs.len(), 1);
     }
 
@@ -517,6 +575,143 @@ mod tests {
         app.settings.ask_before_closing = true;
         close_tab(&mut app, 1, Some(vec![]));
         assert_eq!(panel(&app).items.len(), 3);
+    }
+
+    /// Nothing was closed, nothing ends later either, and `said` is on the screen.
+    fn stays(app: &mut App, before: &Layout, effects: &[Effect], said: &str) {
+        assert_eq!(effects, [], "{said}");
+        assert_eq!(&app.layout, before);
+        assert!(app.overlay.is_none());
+        let shown = rows(app, SIZE).concat();
+        assert!(shown.contains(said), "{said}:\n{shown}");
+        assert_eq!(app.closings_due(Instant::now() + TAKE_BACK), []);
+        app.notice = None;
+    }
+
+    /// `session-11` P-3. `log` is alone in its pinned tab, which is the first one then.
+    #[test]
+    fn ac_9_a_pinned_tab_is_not_closed_and_that_is_said() {
+        for (language, said) in [
+            (
+                "en",
+                "log is pinned and was not closed. In its menu: Unpin the tab.",
+            ),
+            (
+                "tr",
+                "log sabitlenmiş, kapatılmadı. Menüsünde: Sabitlemeyi kaldır.",
+            ),
+        ] {
+            let mut app = app();
+            app.speak(Messages::for_language(language));
+            let (_, log) = app.pane_of(&sid('c')).unwrap();
+            assert!(app.layout.pin_tab(log, true));
+            app.layout.active_tab = 0;
+            let before = app.layout.clone();
+            for keys in [&b"\x02x"[..], b"\x02&", b"\x02B"] {
+                let effects = app.on_keys(keys, AREA);
+                stays(&mut app, &before, &effects, said);
+            }
+            for action in [
+                Action::CloseTab(0),
+                Action::ClosePane(log),
+                Action::ToBackground(Closing::Tab(log)),
+                Action::ToBackground(Closing::Pane(log)),
+            ] {
+                let mut effects = Vec::new();
+                app.act(action, AREA, &mut effects);
+                stays(&mut app, &before, &effects, said);
+            }
+            // Nothing runs in it any more: it still stays.
+            app.on_ended(&sid('c'), Some(0));
+            for keys in [&b"\x02x"[..], b"\x02&"] {
+                let effects = app.on_keys(keys, AREA);
+                stays(&mut app, &before, &effects, said);
+            }
+        }
+    }
+
+    /// How to unpin it is said whole, however long its name is.
+    #[test]
+    fn what_is_said_of_a_pinned_tab_fits_into_80_columns() {
+        for (language, end) in [("en", "Unpin the tab."), ("tr", "Sabitlemeyi kaldır.")] {
+            let mut app = app();
+            app.speak(Messages::for_language(language));
+            app.layout.tabs[1].title = Some("the server of the shop and its log".into());
+            let (_, log) = app.pane_of(&sid('c')).unwrap();
+            app.layout.pin_tab(log, true);
+            app.act(Action::CloseTab(0), AREA, &mut Vec::new());
+            let last = rows(&app, (80, 24)).pop().unwrap();
+            assert!(
+                last.contains("the server of the") && last.contains(end),
+                "{last}"
+            );
+        }
+    }
+
+    /// Between the question and its answer.
+    #[test]
+    fn a_tab_that_is_pinned_meanwhile_stays_and_nothing_in_it_ends() {
+        // Its tab is called by the pane in use.
+        const SAID: &str = "web is pinned and was not closed";
+        let mut app = app();
+        let (_, api) = app.pane_of(&sid('a')).unwrap();
+        let mut effects = Vec::new();
+        app.act(Action::CloseTab(0), AREA, &mut effects);
+        let (sessions, why) = whys(&effects);
+        app.layout.pin_tab(api, true);
+        let before = app.layout.clone();
+        for going in [Some(vec![]), None] {
+            let (why, mut effects) = (why.clone(), Vec::new());
+            app.told_what_goes_on(why, &sessions, going, Instant::now(), &mut effects);
+            stays(&mut app, &before, &effects, SAID);
+        }
+        app.layout.pin_tab(api, false);
+        close_tab(&mut app, 0, None);
+        let items = [0, 1].map(|at| panel(&app).items[at].action.clone());
+        app.layout.pin_tab(api, true);
+        app.overlay = None;
+        for action in items {
+            let mut effects = Vec::new();
+            app.act(action, AREA, &mut effects);
+            stays(&mut app, &before, &effects, SAID);
+        }
+    }
+
+    /// The layout without the tab was refused: another window had pinned it.
+    #[test]
+    fn what_another_window_pinned_does_not_end_later() {
+        let mut app = app();
+        let mut theirs = app.layout.clone();
+        let (_, log) = app.pane_of(&sid('c')).unwrap();
+        theirs.pin_tab(log, true);
+        close_tab(&mut app, 0, Some(vec![]));
+        close_tab(&mut app, 0, Some(vec![]));
+        app.follow(theirs);
+        assert!(!rows(&app, SIZE).concat().contains("Click to undo"));
+        let sessions = ['a', 'b'].map(sid).to_vec();
+        let due = app.closings_due(Instant::now() + TAKE_BACK);
+        assert_eq!(due, [Effect::EndIdle { sessions }], "the others do");
+    }
+
+    /// `session-11` P-4 and P-5.
+    #[test]
+    fn a_pane_of_a_pinned_tab_closes_and_a_program_in_it_ends() {
+        let mut app = app();
+        let (_, api) = app.pane_of(&sid('a')).unwrap();
+        app.layout.pin_tab(api, true);
+        let (sessions, why) = whys(&app.on_keys(b"\x02x", AREA));
+        let mut effects = Vec::new();
+        app.told_what_goes_on(why, &sessions, Some(vec![]), Instant::now(), &mut effects);
+        assert_eq!(effects, [Effect::SaveLayout]);
+        assert_eq!(app.layout.sessions(), ['a', 'c'].map(sid));
+        assert!(app.layout.tabs[0].pinned);
+        let before = app.layout.clone();
+        let mut effects = Vec::new();
+        app.act(Action::Terminate(sid('a')), AREA, &mut effects);
+        assert_eq!(effects, [Effect::Terminate { session: sid('a') }]);
+        app.on_ended(&sid('a'), Some(0));
+        assert_eq!(app.layout, before);
+        assert!(rows(&app, SIZE).concat().contains("Ended"));
     }
 
     #[test]
