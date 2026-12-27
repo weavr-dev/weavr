@@ -106,6 +106,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::ToggleGoingOn
             | Action::ToggleAskClosing
             | Action::Update(_)
+            | Action::Count(_)
             | Action::Do(TuiCommand::Column)
             | Action::Choose(_)
             | Action::ShareNow
@@ -167,6 +168,9 @@ impl App {
                 effects.push(Effect::AskBackground);
             }
             _ => {}
+        }
+        if matches!(page, Page::Settings | Page::Count) && self.count.view.is_some() {
+            effects.push(Effect::Count(super::count::CountAsk::See));
         }
         if page != Page::Team {
             self.team.to_share = None;
@@ -348,6 +352,7 @@ impl App {
                     ..Panel::default()
                 };
             }
+            Page::Count => ("count.what", self.count_lines(), self.count_items()),
             Page::Integrations => {
                 let copy = self.item(
                     "tui.integrations.copy",

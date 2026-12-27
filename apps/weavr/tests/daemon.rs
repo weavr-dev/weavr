@@ -504,6 +504,7 @@ fn without_the_services_program_the_command_says_so() {
         let out = std::process::Command::new(&alone)
             .args(args)
             .env("WEAVR_HOME", home.path().join("home"))
+            .env("WEAVR_NO_COUNT", "1")
             .env("WEAVR_LANG", "en")
             .env_remove("WEAVR_CORE")
             .output()

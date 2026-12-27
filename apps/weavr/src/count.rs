@@ -10,7 +10,7 @@ use crate::ipc::{Connection, CountView, Request, Response};
 use crate::messages::Messages;
 
 /// From this contract on the service counts.
-const COUNTS: u32 = 19;
+pub(crate) const COUNTS: u32 = 19;
 
 /// `answer`: what a person says to the question, if they say something.
 pub(crate) async fn run(
@@ -53,7 +53,7 @@ async fn ask(conn: &mut Connection, m: &Messages, request: Request) -> Result<Co
     }
 }
 
-fn why_not(m: &Messages, code: &str) -> Failure {
+pub(crate) fn why_not(m: &Messages, code: &str) -> Failure {
     let exit = match code {
         "refused_from_session" | "caller_unverified" | "count_other_question" => EXIT_REFUSED,
         "count_not_saved" => EXIT_UNEXPECTED,
@@ -74,17 +74,16 @@ fn as_json(view: &CountView) -> serde_json::Value {
 
 /// The question with what it is about.
 fn about(m: &Messages, view: &CountView) -> String {
-    [
-        m.get("count.title"),
-        m.get("count.question"),
-        String::new(),
-        lines(m, view),
-    ]
-    .join("\n")
+    let question = ["count.title", "count.question"].map(|key| m.get(key));
+    format!(
+        "{}\n\n{}",
+        question.join("\n"),
+        messages(m, view).join("\n")
+    )
 }
 
-/// The messages of today, and what becomes of them.
-fn lines(m: &Messages, view: &CountView) -> String {
+/// The messages of today, each in a line, and what becomes of them.
+pub(crate) fn messages(m: &Messages, view: &CountView) -> Vec<String> {
     let head = if view.on {
         "count.today"
     } else {
@@ -93,24 +92,37 @@ fn lines(m: &Messages, view: &CountView) -> String {
     let mut lines = vec![m.get(head)];
     lines.extend(view.messages.iter().map(|text| format!("  {text}")));
     lines.extend([String::new(), m.get("count.sent")]);
-    lines.join("\n")
+    lines
 }
 
-fn said(m: &Messages, answer: Option<bool>, view: &CountView) -> String {
+/// Whether it is on, or why not, and when something was last sent.
+pub(crate) fn state(m: &Messages, view: &CountView) -> String {
     let state = match &view.off_because {
         Some(why) => m.get(&format!("count.off.{why}")),
         None => m.get("count.on"),
     };
-    match answer {
-        Some(true) if view.on => m.get("count.yes"),
-        Some(true) => format!("{} {state}", m.get("count.kept")),
-        Some(false) => m.get("count.no"),
-        None => {
-            let last = match &view.last_day {
-                Some(day) => m.fmt("count.last", &[("day", day)]),
-                None => m.get("count.never"),
-            };
-            format!("{state} {last}\n\n{}", lines(m, view))
+    let last = match &view.last_day {
+        Some(day) => m.fmt("count.last", &[("day", day)]),
+        None => m.get("count.never"),
+    };
+    format!("{state} {last}")
+}
+
+fn said(m: &Messages, answer: Option<bool>, view: &CountView) -> String {
+    match (answer, &view.off_because) {
+        (Some(true), None) => m.get("count.yes"),
+        (Some(true), Some(why)) => {
+            format!(
+                "{} {}",
+                m.get("count.kept"),
+                m.get(&format!("count.off.{why}"))
+            )
+        }
+        (Some(false), _) => m.get("count.no"),
+        (None, _) => {
+            let state = format!("{}: {}", m.get("count.switch"), state(m, view));
+            let messages = messages(m, view).join("\n");
+            [state, m.get("count.command"), String::new(), messages].join("\n")
         }
     }
 }

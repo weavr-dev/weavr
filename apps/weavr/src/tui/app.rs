@@ -233,6 +233,8 @@ pub enum Effect {
     TurnBrowsersOn,
     /// Weavr's own updates.
     Update(super::updates::UpdateAsk),
+    /// The daily count.
+    Count(super::count::CountAsk),
     /// Cut off every browser and turn remote access off.
     CutBrowsers,
     /// Ask for a code that pairs a browser.
@@ -338,7 +340,7 @@ pub(super) enum Drag {
 }
 
 /// After a key, how long the person counts as typing.
-const TYPING: std::time::Duration = std::time::Duration::from_secs(5);
+pub(super) const TYPING: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct App {
     pub workspace: PathBuf,
@@ -363,6 +365,7 @@ pub struct App {
     /// The list of people of the share window is open.
     pub(super) share_list: bool,
     pub updates: super::updates::Updates,
+    pub count: super::count::Count,
     /// AI tools found on this computer, once looked for.
     pub installed: Option<Vec<weavr_types::Provider>>,
     /// Those on this computer that only a template describes.
@@ -524,6 +527,7 @@ impl App {
             agents: Watch::default(),
             share_list: false,
             updates: super::updates::Updates::default(),
+            count: super::count::Count::default(),
             installed: None,
             other_tools: Vec::new(),
             answering: None,
@@ -1111,6 +1115,13 @@ impl App {
 
     /// Where the panes are now.
     pub fn panes(&self, area: Rect) -> Rect {
+        let mut panes = self.panes_with_band(area);
+        panes.height -= self.count_rows_taken(area);
+        panes
+    }
+
+    /// The same with the rows of the question about the daily count, while that is asked.
+    pub(super) fn panes_with_band(&self, area: Rect) -> Rect {
         let panes = panes_area(area, !self.lost.is_empty());
         match self.settings.no_column {
             true => Rect::new(area.x, panes.y, area.width, panes.height),

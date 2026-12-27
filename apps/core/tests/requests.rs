@@ -189,7 +189,10 @@ fn a_program_in_a_session_changes_nothing_over_the_pipe() {
         "--exact",
         "--ignored",
     ];
-    ok(&home, &inside);
+    // Otherwise the daily count is off for all tests, and that is what it would name.
+    let mut command = home.command(&inside);
+    let out = command.env_remove("WEAVR_NO_COUNT").output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
     let file = home.path().join("said.txt");
     assert!(wait_until(Duration::from_secs(60), || file.exists()));
     let said = std::fs::read_to_string(&file).unwrap();

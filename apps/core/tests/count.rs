@@ -59,11 +59,19 @@ fn server(answer: Option<&'static str>) -> Server {
 
 const COUNTED: &str = "HTTP/1.1 204 No Content\r\n\r\n";
 
+/// Starts the service of `home`: other tests have the count turned off.
+fn start_counting(home: &TestHome) {
+    let mut command = home.command(&["sessions"]);
+    let out = command.env_remove("WEAVR_NO_COUNT").output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
 impl Server {
     /// Starts the service of `home`, which would send to this server.
     fn start(&self, home: &TestHome, more: &[(&str, &str)]) {
         let mut command = home.command(&["sessions"]);
         command.env("WEAVR_RELEASES_URL", format!("{}/releases", self.base));
+        command.env_remove("WEAVR_NO_COUNT");
         let out = command.envs(more.iter().copied()).output().unwrap();
         assert!(out.status.success(), "{}", text(&out.stderr));
     }
@@ -232,6 +240,7 @@ async fn ac_15_beside_an_open_link_the_bytes_are_the_same_and_name_no_account() 
     let home = with_an_account();
     let mut command = home.command(&["sessions"]);
     command.env("WEAVR_RELEASES_URL", &relay);
+    command.env_remove("WEAVR_NO_COUNT");
     assert!(command.output().unwrap().status.success());
     let count = || {
         let rest = said.lock().unwrap().rest.clone();
@@ -264,7 +273,7 @@ fn ac_12_without_a_connection_it_is_tried_again_an_hour_later() {
     write_state(&home, yes(), &[entry(weavr_message(), false)]);
     let before = ipc::now_ms();
     // Nothing listens where the tests' homes send to.
-    assert!(home.weavr(&["sessions"]).status.success());
+    start_counting(&home);
     let kept = || state(&home)["day"]["entries"][0].clone();
     let tried = || kept()["not_before"].as_i64() > Some(0);
     assert!(wait_until(Duration::from_secs(20), tried), "{}", kept());
@@ -282,7 +291,7 @@ fn ac_12_a_server_that_never_answers_holds_nothing_up() {
     server.start(&home, &[]);
     let began = Instant::now();
     for _ in 0..3 {
-        assert!(home.weavr(&["sessions"]).status.success());
+        start_counting(&home);
     }
     assert!(began.elapsed() < Duration::from_secs(8), "{began:?}");
     server.wait_for_one();

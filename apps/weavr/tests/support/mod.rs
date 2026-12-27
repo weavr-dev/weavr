@@ -55,6 +55,8 @@ impl TestHome {
             .env("WEAVR_CREDENTIAL_FILE", self.path().join("credential.test"))
             // No test looks for releases on the internet, or replaces the programs under test.
             .env("WEAVR_RELEASES_URL", "http://127.0.0.1:9")
+            // Nor is anybody asked about the daily count while a test looks at the screen.
+            .env("WEAVR_NO_COUNT", "1")
             // A test's service opens no window on the screen of who runs it.
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

@@ -40,7 +40,8 @@ impl Home {
             .env("WEAVR_CORE", cli::CORE)
             .env("WEAVR_LANG", "en")
             .env("WEAVR_LINK_TICK_SECS", "1")
-            .env("WEAVR_RELEASES_URL", "http://127.0.0.1:9");
+            .env("WEAVR_RELEASES_URL", "http://127.0.0.1:9")
+            .env("WEAVR_NO_COUNT", "1");
         command.output().unwrap()
     }
 

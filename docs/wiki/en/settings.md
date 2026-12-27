@@ -89,6 +89,7 @@ Open them with `Ctrl+B`, then `s`.
 | | **Always ask before closing** | Off: only when something still goes on | Off |
 | Team and remote access | **Team…**, **Remote access…** | Your account, your teammates, your browser | |
 | Weavr | **Update automatically**, **Check for updates…** | See [update and uninstall](update-and-uninstall.md) | On |
+| | **Daily count**, **What is sent** | Whether Weavr may [count this computer](what-the-server-sees.md), and the exact messages | Off |
 
 The text and its size are set in your terminal program, not in Weavr.
 
@@ -98,7 +99,7 @@ The text and its size are set in your terminal program, not in Weavr.
 | --- | --- |
 | `WEAVR_LANG` | `en` or `tr`: the language of the command and the terminal interface |
 | `WEAVR_HOME` | Another folder for everything that Weavr keeps. A Weavr with its own folder has its own service and its own terminals |
-| `WEAVR_NO_COUNT` | With the value `1`, the [daily count](what-the-server-sees.md) stays off, whatever was answered. It is read when the local service starts |
+| `WEAVR_NO_COUNT` | With the value `1`, the [daily count](what-the-server-sees.md) stays off, whatever was answered, and Weavr does not ask. It is read when the local service starts |
 | `NO_COLOR` | The terminal interface uses no colours |
 
 ## Next

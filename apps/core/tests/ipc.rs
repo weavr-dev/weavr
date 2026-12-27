@@ -215,6 +215,7 @@ async fn a_request_an_older_service_does_not_know_names_the_older_service() {
         std::process::Command::new(cli())
             .args(["workspace", "list"])
             .env("WEAVR_HOME", home)
+            .env("WEAVR_NO_COUNT", "1")
             .env("WEAVR_LANG", "en")
             .output()
             .unwrap()
