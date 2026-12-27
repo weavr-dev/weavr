@@ -13,7 +13,7 @@ You need an [account](account.md) and a [team](teams.md).
 
 ## Share a terminal
 
-- **App:** go to the terminal, `Ctrl+Shift+S`.
+- **App:** right click the terminal and choose **Share…**, or press `Ctrl+Shift+S` in it.
 - **Terminal interface:** `Ctrl+B`, then `S`.
 - **Command**, in a terminal outside Weavr:
 

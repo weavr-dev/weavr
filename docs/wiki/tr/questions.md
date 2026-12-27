@@ -81,7 +81,7 @@ weavr inbox decline <KİMLİK>
 
 Soruyu olağan konuşmasının içinde, **orada ona verdiğin izinlerle** alır. Weavr, ajan boş olana ve yazı satırında bir şey kalmayana kadar bekler; soruyu yazmakta olduğun metne karıştırmaz. Soru uzun beklerse kart nedenini söyler.
 
-Yanıt kendiliğinden mi geri gider, yoksa önce sen mi okursun? Bunu paylaşırken seçtin: bkz. [neyi onaylarsın](sharing.md). Önce sen okuyorsan gönderebilir, kendininkini yazabilir ya da atabilirsin:
+Yanıt kendiliğinden mi geri gider, yoksa önce sen mi okursun? Bunu paylaşırken seçtin: bkz. [neyi onaylarsın](sharing.md). Önce sen okuyorsan onu uygulamada `Ctrl+Shift+Q` ile aç: **Yanıtı gönder**, kendininki için **Yanıtı yaz** ya da **Yanıtı at**. Komutla:
 
 ```sh
 weavr inbox release <KİMLİK>

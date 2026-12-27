@@ -8,9 +8,9 @@ The number is the place of a page in the list; it stands in the header of the pa
 
 | | English | Türkçe | What it says |
 | --- | --- | --- | --- |
-| 1 | [What Weavr is](en/what-is-weavr.md) | [Weavr nedir](tr/what-is-weavr.md) | Weavr keeps your terminals and coding agents running in one place and shows which one needs you. |
-| 2 | [Install Weavr](en/install.md) | [Weavr'ı kur](tr/install.md) | What there is for Windows, Linux and macOS, the line that installs it, what to do when Windows warns, and how to tell whether a download is genuine. |
-| 3 | [Your first ten minutes](en/first-steps.md) | [İlk on dakika](tr/first-steps.md) | Open a project, start an agent beside your terminal, leave, and come back to everything still running. |
+| 1 | [What Weavr is](en/what-is-weavr.md) | [Weavr nedir](tr/what-is-weavr.md) | A Windows app that keeps your terminals and coding agents running and shows which one needs you. On Linux and macOS it runs in the terminal. |
+| 2 | [Install Weavr](en/install.md) | [Weavr'ı kur](tr/install.md) | The line that installs the app on Windows, the one for Linux and macOS, what to do when Windows warns, and how to tell whether a download is genuine. |
+| 3 | [Your first ten minutes](en/first-steps.md) | [İlk on dakika](tr/first-steps.md) | Open the app and a project, start an agent beside your terminal, leave, and come back to everything still running. |
 | 4 | [Update and uninstall](en/update-and-uninstall.md) | [Güncelle ve kaldır](tr/update-and-uninstall.md) | How new versions arrive, how to turn that off, what a restart ends, and how to remove Weavr. |
 
 ## Use · Kullanım

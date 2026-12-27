@@ -1,6 +1,6 @@
 ---
 title: Weavr'ı kur
-summary: Windows, Linux ve macOS için ne var, hangi satır kurar, Windows uyarırsa ne yapılır, indirdiğin dosyanın bizden olduğu nasıl anlaşılır.
+summary: Windows'ta uygulamayı kuran satır, Linux ve macOS için olanı, Windows uyarırsa ne yapılır, indirdiğin dosyanın bizden olduğu nasıl anlaşılır.
 order: 2
 group: Başlangıç
 ---
@@ -64,7 +64,7 @@ Korumanı kapatma. Bunun yerine aşağıdaki gibi elle kur. Bir tarayıcı dosya
 
 3. Dosyaya sağ tıkla ve hepsini ayıkla.
 4. İki programı da, `weavr.exe` ve `weavr-core.exe`, `%LOCALAPPDATA%\Programs\weavr` klasörüne koy. İkisi birbirine aittir: biri olmadan öteki çalışmaz.
-5. Uygulama için onun zip dosyasını da [uygulamanın sürümlerinden](https://github.com/weavr-dev/weavr-app/releases) indir ve aynı şekilde doğrula. `weavr-app.exe` programını aynı klasöre koy ve oradan aç. Başlat menüsündeki girdi yalnızca yukarıdaki satırla gelir.
+5. Uygulama için onun zip dosyasını da [uygulamanın sürümlerinden](https://github.com/weavr-dev/weavr-app/releases) indir. Özeti yanındaki `.sha256` dosyasındadır; aynı şekilde doğrula. `weavr-app.exe` programını aynı klasöre koy ve oradan aç. Başlat menüsündeki girdi yalnızca yukarıdaki satırla gelir.
 6. Komut için Başlat menüsünde "Hesabınız için ortam değişkenlerini düzenleyin"i aç, bu klasörü `Path` değişkenine ekle.
 7. Yeni bir terminal aç ve dene:
 

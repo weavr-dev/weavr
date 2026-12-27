@@ -13,7 +13,7 @@ Bir [hesap](account.md) ve bir [ekip](teams.md) gerekir.
 
 ## Terminal paylaş
 
-- **Uygulama:** terminale git, `Ctrl+Shift+S`.
+- **Uygulama:** terminale sağ tıkla ve **Paylaş…** seç, ya da içindeyken `Ctrl+Shift+S` tuşlarına bas.
 - **Terminal arayüzü:** `Ctrl+B`, sonra `S`.
 - **Komut**, Weavr dışındaki bir terminalde:
 

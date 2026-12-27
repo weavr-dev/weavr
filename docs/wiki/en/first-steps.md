@@ -1,6 +1,6 @@
 ---
 title: Your first ten minutes
-summary: Open a project, start an agent beside your terminal, leave, and come back to everything still running.
+summary: Open the app and a project, start an agent beside your terminal, leave, and come back to everything still running.
 order: 3
 group: Start
 ---
@@ -47,7 +47,7 @@ Close the window. Everything goes on running. Open Weavr again from the Start me
 
 ## 6. Ask an agent without disturbing it
 
-The agent in the terminal `api` knows the project. Ask it from any other terminal, for example from a new tab with a shell (`Ctrl+Shift+T`):
+Suppose the agent in a terminal named `api` knows the project; the name is the one in its row on the left. Ask it from any other terminal, for example from a new tab with a shell (`Ctrl+Shift+T`):
 
 ```sh
 weavr ask api "Which port does this service use?"

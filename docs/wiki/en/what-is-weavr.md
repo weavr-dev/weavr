@@ -1,6 +1,6 @@
 ---
 title: What Weavr is
-summary: Weavr keeps your terminals and coding agents running in one place and shows which one needs you.
+summary: A Windows app that keeps your terminals and coding agents running and shows which one needs you. On Linux and macOS it runs in the terminal.
 order: 1
 group: Start
 ---

@@ -81,7 +81,7 @@ weavr inbox decline <ID>
 
 It gets the question in its normal conversation, **with the permissions you gave it there**. Weavr waits until it is free and nothing stands in its input row; it does not mix a question into what you are typing. If the question waits long, the card says why.
 
-Does the answer go back by itself, or do you read it first? You chose that when you shared: see [what you approve](sharing.md). If you read it first, you can send it, write your own, or discard it:
+Does the answer go back by itself, or do you read it first? You chose that when you shared: see [what you approve](sharing.md). If you read it first, open it with `Ctrl+Shift+Q` in the app: **Send the answer**, **Write the answer** for one of your own, or **Discard it**. As commands:
 
 ```sh
 weavr inbox release <ID>

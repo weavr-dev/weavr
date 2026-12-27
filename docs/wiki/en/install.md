@@ -1,6 +1,6 @@
 ---
 title: Install Weavr
-summary: What there is for Windows, Linux and macOS, the line that installs it, what to do when Windows warns, and how to tell whether a download is genuine.
+summary: The line that installs the app on Windows, the one for Linux and macOS, what to do when Windows warns, and how to tell whether a download is genuine.
 order: 2
 group: Start
 ---
@@ -64,7 +64,7 @@ Do not turn your protection off. Install by hand instead, as described below. If
 
 3. Right-click the file and extract all of it.
 4. Put both programs, `weavr.exe` and `weavr-core.exe`, into the folder `%LOCALAPPDATA%\Programs\weavr`. They belong together: one does not work without the other.
-5. For the app download its zip file too, from [the app's releases](https://github.com/weavr-dev/weavr-app/releases), and check it in the same way. Put `weavr-app.exe` into the same folder and open it there. The entry in the Start menu comes only with the line above.
+5. For the app download its zip file too, from [the app's releases](https://github.com/weavr-dev/weavr-app/releases). Its sum is in the `.sha256` file beside it; check it in the same way. Put `weavr-app.exe` into the same folder and open it there. The entry in the Start menu comes only with the line above.
 6. For the command, open "Edit environment variables for your account" in the Start menu and add this folder to `Path`.
 7. Open a new terminal and check it:
 

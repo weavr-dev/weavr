@@ -39,6 +39,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 | The app always comes in its newest version | weavr-app `packaging/windows/app.ps1:12` (`the app is always the latest`) |
 | Its zip file holds only weavr-app.exe | weavr-app `README.md:61` (`a zip that holds only weavr-app.exe`) |
 | Only its installer makes the entry in the Start menu | weavr-app `packaging/windows/app.ps1:171` (`$menu "Weavr.lnk"`) |
+| The sum of the zip file is beside it | weavr-app `.github/workflows/build.yml:275` (`sha256sum "$name" > "$name.sha256"`) |
 | Proof of origin | weavr `README.md:124` (`gh attestation verify <file>`) |
 | The same for the app, from its repository | weavr-app `.github/workflows/release.yml:111` (`gh attestation verify <file>`) |
 | The installer compares with weavr.dev only | weavr `docs/specs/2026-12-26-update-3.md:54` (`**The first installation.**`) |
@@ -216,6 +217,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 
 | What the page says | Source |
 | --- | --- |
+| Share, in the menu of a right click | weavr-app `locales/en.json:279` (`key:menu.share`) |
 | What they may do | weavr-app `locales/en.json:517` (`key:share.may_ask`) |
 | What they cannot do | weavr-app `locales/en.json:530` (`key:share.not_watch`) |
 | The agent has the permissions given there | weavr-app `locales/en.json:497` (`key:share.can_ask`) |
@@ -232,6 +234,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 
 | What the page says | Source |
 | --- | --- |
+| What one does with an answer before it goes | weavr-app `src/ui/questions_view.rs:325` (`"questions.send"`) |
 | Asking, 300 seconds | `weavr ask --help`: 300 |
 | What becomes of a question | weavr-app `locales/en.json:89` (`key:asked.waits_for_owner`) |
 | A question lives 24 hours | weavr `apps/core/src/conversation.rs:133` (`REQUEST_TTL_MS`) |

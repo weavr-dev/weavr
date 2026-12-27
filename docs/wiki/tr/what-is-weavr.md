@@ -1,6 +1,6 @@
 ---
 title: Weavr nedir
-summary: Weavr terminallerini ve kodlama ajanlarını tek yerde çalışır tutar, hangisinin seni beklediğini gösterir.
+summary: Terminallerini ve kodlama ajanlarını çalışır tutan, hangisinin seni beklediğini gösteren bir Windows uygulaması. Linux ve macOS'ta terminalde çalışır.
 order: 1
 group: Başlangıç
 ---

@@ -1,6 +1,6 @@
 ---
 title: İlk on dakika
-summary: Bir proje aç, terminalinin yanına bir ajan başlat, çık; dönünce hepsi hâlâ çalışıyor olsun.
+summary: Uygulamayı ve projeni aç, terminalinin yanına bir ajan başlat, çık; dönünce hepsi hâlâ çalışıyor olsun.
 order: 3
 group: Başlangıç
 ---
@@ -47,7 +47,7 @@ Pencereyi kapat. Her şey çalışmaya devam eder. Başlat menüsünden Weavr'ı
 
 ## 6. Bir ajana, işini bölmeden sor
 
-`api` terminalindeki ajan projeyi biliyor. Ona başka herhangi bir terminalden sor, örneğin kabukla açtığın yeni bir sekmeden (`Ctrl+Shift+T`):
+Diyelim ki adı `api` olan terminaldeki ajan projeyi biliyor; ad, soldaki satırında yazandır. Ona başka herhangi bir terminalden sor, örneğin kabukla açtığın yeni bir sekmeden (`Ctrl+Shift+T`):
 
 ```sh
 weavr ask api "Bu servis hangi portu kullanıyor?"
