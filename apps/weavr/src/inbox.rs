@@ -5,7 +5,7 @@ use std::io::IsTerminal;
 use std::time::Duration;
 
 use serde_json::Value;
-use weavr_client::QuestionWait;
+use weavr_client::{Decided, QuestionWait};
 
 use crate::commands::{
     EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
@@ -14,6 +14,7 @@ use crate::commands::{
 };
 use crate::ipc::{Connection, Request, Response};
 use crate::messages::Messages;
+use crate::output::iso8601_utc;
 use crate::paths::StatePaths;
 use crate::{ConversationAction, InboxAction};
 
@@ -287,12 +288,14 @@ pub async fn inbox(
                 .chars()
                 .take(60)
                 .collect();
+            let mut state = vec![state_text(m, i)];
+            state.extend(decisions(m, i).pop());
             println!(
                 "{}\t@{}\t{}\t{}\t{}",
                 printable(&text_field(i, "request_id")),
                 printable(&text_field(i, "from")),
                 printable(&text_field(i, "alias")),
-                state_text(m, i),
+                state.join(" · "),
                 question
             );
         }
@@ -399,6 +402,32 @@ fn state_text(m: &Messages, item: &Value) -> String {
     }
 }
 
+/// What the owner decided, and where: "Accepted from Chrome · Android" (`conversation-6` A-1).
+/// `None` for a word this program does not know.
+pub(crate) fn decided_text(m: &Messages, decided: &Decided) -> Option<String> {
+    let (place, browser) = match &decided.browser {
+        Some(label) => ("browser", printable(label)),
+        None => ("here", String::new()),
+    };
+    let key = format!("decided.{}.{place}", decided.what);
+    m.find(&key)?;
+    Some(m.fmt(&key, &[("browser", &browser)]))
+}
+
+/// Every decision on a question with its time, the oldest first; none from a service that keeps
+/// none (`conversation-6` A-3).
+fn decisions(m: &Messages, item: &Value) -> Vec<String> {
+    let decided: Vec<Decided> = serde_json::from_value(item["decided"].clone()).unwrap_or_default();
+    let said = decided.iter().filter_map(|d| {
+        let args = [
+            ("what", decided_text(m, d)?),
+            ("time", iso8601_utc(d.at_ms)),
+        ];
+        Some(crate::team::fmt_owned(m, "decided.when", &args))
+    });
+    said.collect()
+}
+
 /// The approval card (WR-UI-03): who, from where, which capability, which session, what they
 /// ask, and what leaves if approved.
 fn print_card(m: &Messages, item: &Value) {
@@ -410,6 +439,9 @@ fn print_card(m: &Messages, item: &Value) {
     ];
     println!("{}", crate::team::fmt_owned(m, "inbox.card", &args));
     println!("? {}", printable_text(&text_field(item, "question")));
+    for decision in decisions(m, item) {
+        println!("{decision}");
+    }
     match text_field(item, "status").as_str() {
         "delivered" => {
             let why = text_field(item, "detail");

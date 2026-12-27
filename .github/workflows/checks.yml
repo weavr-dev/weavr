@@ -255,7 +255,9 @@ jobs:
       # As above: a build that no release is, and tests that are for Windows.
       - name: Answering a question in a browser is tested
         if: ${{ !cancelled() && matrix.part == 1 && steps.build.outcome == 'success' }}
-        run: cargo test --locked -p weavr-core --test answer_in_browser --features answer-in-browser
+        run: |
+          cargo test --locked -p weavr-core --test answer_in_browser --features answer-in-browser
+          cargo test --locked -p weavr-cli --test remote_approval --features answer-in-browser
 
       # Tests of two accounts need the relay, a closed service: here they look at nothing and
       # pass. A maintainer has to know which ones, and runs them by hand.

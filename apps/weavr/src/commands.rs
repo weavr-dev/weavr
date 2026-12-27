@@ -30,8 +30,8 @@ use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::{
-    AccountAction, AgentsAction, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
-    WorkspaceAction,
+    AccountAction, AgentsAction, ApprovalAction, Command, DaemonAction, DevicesAction,
+    RemoteAction, SessionAction, WorkspaceAction,
 };
 
 /// Exit codes (`30` CLI rule 4).
@@ -510,6 +510,14 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             RemoteAction::Pair => crate::browsers::pair(&mut conn, &paths, m).await,
             RemoteAction::Forget { browser } => {
                 crate::browsers::forget(&mut conn, &paths, m, &browser).await
+            }
+        },
+        Command::RemoteApproval { action } => match action {
+            ApprovalAction::On { browser } => {
+                crate::browsers::let_answer(&mut conn, &paths, m, &browser).await
+            }
+            ApprovalAction::Off { browser } => {
+                crate::browsers::end_answering(&mut conn, &paths, m, browser.as_deref()).await
             }
         },
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
