@@ -91,7 +91,12 @@ A share without an end is easy to forget. Look at your list from time to time.
 
 A terminal that a teammate can reach has a sign: `●` in the terminal interface, and the word "shared" in the app.
 
-In the app everything you share stands under **Settings** → **Team**. Press **End it** beside a share to take it back. As commands:
+In the app, right click the terminal, in the list or in its pane, and choose **End sharing**, below **Share…**. It ends every share of that one terminal at once, without a question. The menu of a tab has it too. If the tab has several terminals, there is a row for each shared one, with its name.
+
+- **A wider share still reaches it** in that row: you also share its workspace or the whole computer. That goes on.
+- No such row: the terminal is not shared by itself.
+
+Everything you share stands under **Settings** → **Team**. Press **End it** beside a share to take it back. As commands:
 
 ```sh
 weavr grants

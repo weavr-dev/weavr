@@ -87,7 +87,7 @@ Herkes yayımlayabilir. Uygulama her kaydın yanında, Weavr'dan birinin bu sür
 
 ## Kurduklarınla ilgilen
 
-Açık olan ve paneli bulunan her mod sol sütunda **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Soldaki ya da sağdaki bir panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel terminallerin üstüne açılır.
+Açık olan ve paneli bulunan her mod terminal listesinde **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Bir paneli adından tutup pencerenin başka bir kenarına sürükle, ya da üstündeki üç noktayı kullan: nasıl olduğu [masaüstü uygulaması](desktop-app.md) sayfasında. Oradaki ya da panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel terminallerin üstüne açılır.
 
 Ayarlarda, **Kurulu** altında:
 

@@ -59,7 +59,7 @@ Only `format`, `id` and `name` have to be there. What you leave out stays as it 
 | `look` | `dark` or `light`. Left out, it follows Windows |
 | `colours` | One group for `dark`, one for `light` |
 | `font` | The font of the terminals, if it is installed |
-| `column` | The left column: `width`, and `shown`: `true` is open, `false` is small |
+| `column` | The list of terminals: `width`, and `shown`: `true` is open, `false` is small |
 | `panes` | `gap` between panes, up to 32; `radius` of their corners, up to 24 |
 | `panels` | Which mods stand where: a list of `{"mod", "side", "size"}` |
 

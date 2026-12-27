@@ -50,11 +50,11 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+,` | Ayarlar |
 | `Ctrl++`, `Ctrl+=` | Yazıyı büyüt |
 | `Ctrl+-` | Yazıyı küçült |
-| `Ctrl+Shift+B` | Sol sütunu küçült ya da aç |
+| `Ctrl+Shift+B` | Terminal listesini küçült ya da aç |
 | `Ctrl+Shift+L` | Klavyeyi terminal listesine geçir |
 | `Ctrl+Shift+K` | Herkesi kes, uzaktan erişimi kapat |
 
-Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, paneli kendi sekmesine almak ya da bir yana taşımak, sekmeyi oklarla taşımak, sekmeyi yeniden adlandırmak ya da kapatmak, son taşımayı ya da kapatmayı geri almak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak, önceki ya da sonraki isteğe gitmek.
+Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu sabitlemek, arka plana almak, paneli kendi sekmesine almak ya da bir yana taşımak, sekmeyi oklarla taşımak, sekmeyi yeniden adlandırmak ya da kapatmak, son taşımayı ya da kapatmayı geri almak, listeyi, bir modun panelini ya da mesajları başka bir kenara taşımak, kenarları alışılmış yerlerine koymak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak, önceki ya da sonraki isteğe gitmek.
 
 ### Bir terminalde
 
@@ -69,7 +69,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 
 İçinde satır sonu olan bir metni, her satırı hemen çalıştıracak bir kabuğa yapıştırırsan Weavr ilk satırları gösterip sorar. Ajan ya da yapıştırılanı bütün olarak alan bir kabuk, metni soru sorulmadan alır.
 
-### Soldaki listede
+### Terminal listesinde
 
 | Tuş | Ne yapar |
 | --- | --- |
@@ -95,19 +95,22 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 
 Nereye gidebileceği [çalışma alanları, sekmeler ve paneller](workspaces-tabs-panes.md) sayfasında.
 
+Terminal listesi, bir modun paneli ve ekip mesajları da menülerindeki **Taşı…** seçeneğinden sonra aynı biçimde taşınır. O zaman `Left`, `Right` ve panel için `Down` kenarı seçer. Ayrıntısı [masaüstü uygulaması](desktop-app.md) sayfasında.
+
 ### Fare
 
 | Bunu yap | Ne olur |
 | --- | --- |
 | Tıkla | Panele, sekmeye ya da listedeki terminale gider |
-| Sağ tıkla | Terminalin, sekmenin ya da çalışma alanının menüsünü açar |
+| Sağ tıkla | Terminalin, sekmenin, çalışma alanının ya da pencerenin kenarındaki bir bölümün menüsünü açar |
 | Sekmeye çift tıkla | Yeniden adlandırır |
 | Sekmeye orta tuşla tıkla | Kapatır |
 | Panelin başlığına çift tıkla | Tek başına gösterir, geri döner |
 | Panelin başlığını ya da bir sekmeyi sürükle | Başka bir panelin yanına ya da sekme sırasına taşır; bir sekmenin içine girmek için üzerinde biraz bekle |
 | Listedeki çalışma alanını, sekmeyi ya da sabitlenmiş terminali sürükle | Yukarı ya da aşağı taşır |
-| Panellerin arasındaki kenarı ya da sol sütunun kenarını sürükle | Boyutu değiştirir; sütunun kenarına çift tıklamak eski hâline getirir |
-| Küçükken sol sütunun üzerine gel | Terminallerin üstüne açar |
+| Panellerin arasındaki kenarı ya da listenin, bir panelin veya mesajların kenarını sürükle | Boyutu değiştirir; bu son üçünün kenarına çift tıklamak eski hâline getirir |
+| Listeyi işaretinden ve adından, bir modun panelini ya da mesajları adından tutup sürükle | Pencerenin başka bir kenarına koyar |
+| Küçükken listenin, bir panelin ya da mesajların üzerine gel | Terminallerin üstüne açar |
 | Terminalin sağındaki çubuğu sürükle | Geçmişi okur |
 | O çubuktaki bir işarete tıkla | O önceki isteğe gider |
 | Metnin üzerinde sürükle | Seçer |

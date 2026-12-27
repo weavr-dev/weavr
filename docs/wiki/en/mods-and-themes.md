@@ -87,7 +87,7 @@ Anybody can publish. The app writes on each entry whether somebody at Weavr has 
 
 ## Look after them
 
-Every mod that is on and has a panel stands under **Mods** in the left column. A press shows its panel or hides it. **Make it small**, in the head of a panel at the left or right, leaves only two letters of its name at that side: point at them, and the panel opens over the terminals.
+Every mod that is on and has a panel stands under **Mods** in the list of terminals. A press shows its panel or hides it. Drag a panel by its name to another side of the window, or use the three dots at its top: [the desktop app](desktop-app.md) says how. **Make it small**, there or in the head of the panel, leaves only two letters of its name at that side: point at them, and the panel opens over the terminals.
 
 In the settings, under **Installed**:
 

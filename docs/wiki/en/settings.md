@@ -22,11 +22,11 @@ Open them with `Ctrl+,`. Every change works at once.
 | **Colours** | As Windows, Dark, Light | As Windows |
 | **Language** | As Windows, English, Türkçe | As Windows |
 | **Text size in terminals** | 9 to 28 | 13 |
-| **Left column** | On, off. Off, it is small | On |
-| **Left column when it is small** | Icons, Names, Hidden | Icons |
+| **List of terminals** | On, off. Off, it is small | On |
+| **List of terminals when it is small** | Icons, Names, Hidden | Icons |
 | **F1 opens the command list** | On, off | On |
 
-[The desktop app](desktop-app.md) says what the small column does. A [theme](mods-and-themes.md) can bring its own colours.
+[The desktop app](desktop-app.md) says what the small list does. A [theme](mods-and-themes.md) can bring its own colours.
 
 ### Terminals
 

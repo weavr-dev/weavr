@@ -59,7 +59,7 @@ Yalnızca `format`, `id` ve `name` zorunludur. Yazmadığın, Weavr'daki gibi ka
 | `look` | `dark` ya da `light`. Yazmazsan Windows'a uyar |
 | `colours` | Bir grup `dark`, bir grup `light` için |
 | `font` | Terminallerin yazı tipi, bilgisayarda kuruluysa |
-| `column` | Sol sütun: `width` ve `shown`; `true` açık, `false` küçük |
+| `column` | Terminal listesi: `width` ve `shown`; `true` açık, `false` küçük |
 | `panes` | Panellerin arasındaki `gap`, en çok 32; köşelerinin `radius` değeri, en çok 24 |
 | `panels` | Hangi modun nerede duracağı: `{"mod", "side", "size"}` listesi |
 
