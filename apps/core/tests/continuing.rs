@@ -1163,7 +1163,8 @@ async fn what_goes_on_in_a_terminal_is_told_and_what_cannot_be_told_too() {
             panic!("no answer")
         };
         told = sessions;
-        if told.len() == 3 {
+        // Between the line and the start of `ping` the shell has no prompt and no program yet.
+        if told.len() == 3 && !told[2].what.is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
