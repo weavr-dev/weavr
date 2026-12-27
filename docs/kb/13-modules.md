@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-27 (v1.20) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-27 (v1.21) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -125,7 +125,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-8`](../specs/2026-12-23-session-8.md) | `session` | Moving tabs and workspaces, and their order | — | v1, implemented |
 | [`session-9`](../specs/2026-12-24-session-9.md) | `session` | Pinned terminals, in the desktop app | — | v1, implemented |
 | [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v3, implemented |
-| [`session-11`](../specs/2026-12-27-session-11.md) | `session` | A pane and a tab at another place, and a tab that is pinned | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval) |
+| [`session-11`](../specs/2026-12-27-session-11.md) | `session` | A pane and a tab at another place, and a tab that is pinned | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -168,8 +168,8 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`mods-3`](../specs/2026-12-26-mods-3.md) | surface: desktop app | What a mod does without being seen first: lines for agents, and starting one | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval) |
 | [`arrange-1`](../specs/2026-12-26-arrange-1.md) | surface: desktop app, web client | The column that shrinks to a strip and widens when somebody points at it; mods in it | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval) |
 | [`arrange-2`](../specs/2026-12-27-arrange-2.md) | surface: desktop app | A tab or a pane is taken to another place, by mouse, by keyboard or from a menu | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
-| [`arrange-3`](../specs/2026-12-27-arrange-3.md) | surface: desktop app | How a pinned tab looks, and pinning by moving | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval) |
-| [`arrange-4`](../specs/2026-12-27-arrange-4.md) | surface: desktop app | The list, the team's messages and panels of mods stand at the left, the right or the bottom, open or small | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval) |
+| [`arrange-3`](../specs/2026-12-27-arrange-3.md) | surface: desktop app | How a pinned tab looks, and pinning by moving | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented. Still open, as the spec says: two names that begin the same have the same letters, and the web client does not tell a pinned tab apart |
+| [`arrange-4`](../specs/2026-12-27-arrange-4.md) | surface: desktop app | The list, the team's messages and panels of mods stand at the left, the right or the bottom, open or small | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented in part: the list and the messages at the left or right, panels at all three sides, small parts and looking at them, moving, designs and "as usual" with "Undo". Not yet: the list and the messages at the bottom, one pane at a time in a narrow window |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.
