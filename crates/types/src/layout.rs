@@ -1590,8 +1590,13 @@ mod tests {
         let mut layout = drawn("*(a|B)");
         layout.close(pane('b'));
         layout.assign(pane('a'), sid('f'));
-        layout.put_back(0, closed);
+        layout.put_back(0, closed.clone());
         assert_eq!(layout.sessions(), [sid('f'), sid('b')]);
+        // Also when that is the terminal of the pane that was closed.
+        layout.close(pane('b'));
+        layout.assign(pane('a'), sid('b'));
+        layout.put_back(0, closed);
+        assert_eq!(layout.sessions(), [sid('b')]);
     }
 
     /// Always the same numbers, so that a failure can be repeated.
@@ -1642,6 +1647,7 @@ mod tests {
         })
     }
 
+    /// `session-11` M-1, M-2, M-3, M-5 and M-8, over many layouts.
     #[test]
     fn whatever_is_moved_every_session_is_there_once_with_its_pane() {
         let ids = |root: &PaneNode| -> Vec<PaneId> { root.leaves().iter().map(|l| l.0).collect() };

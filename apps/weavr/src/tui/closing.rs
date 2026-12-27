@@ -392,6 +392,7 @@ mod tests {
         assert_eq!(app.layout, before);
     }
 
+    /// `session-11` M-8.
     #[test]
     fn what_was_shown_anew_meanwhile_is_not_there_twice() {
         let mut app = app();
