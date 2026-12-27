@@ -115,6 +115,7 @@ impl App {
             self.item("tui.menu.rename_tab", Action::RenameTab(index)),
         ];
         items.extend(self.move_tab_items(index));
+        items.extend(self.pin_tab_item(index));
         // The session the tab is worked in is the one meant.
         let focus = self.layout.tabs.get(index).map(|t| t.focus);
         let session = focus.and_then(|pane| self.session_in(pane)).cloned();

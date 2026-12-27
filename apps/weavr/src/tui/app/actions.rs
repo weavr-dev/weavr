@@ -84,6 +84,7 @@ impl App {
                 }
             }
             Action::MoveTab(from, to) => self.move_tab(from, to, effects),
+            Action::PinTab(pane, pinned) => self.pin_tab(pane, pinned, effects),
             Action::MoveWorkspace(path, to) => {
                 self.move_workspace(&path, to, effects);
             }
@@ -238,7 +239,10 @@ impl App {
             | Action::PairBrowser
             | Action::CopyPairCode
             | Action::AskForgetBrowser { .. }
-            | Action::ForgetBrowser(_) => self.browser_action(action, effects),
+            | Action::ForgetBrowser(_)
+            | Action::AskLetAnswer { .. }
+            | Action::LetAnswer(_)
+            | Action::EndAnswering(_) => self.browser_action(action, effects),
             Action::CopyLiveCode => self.copy_code(effects),
             Action::Skill { install } => effects.push(Effect::Skill { install }),
             Action::Update(ask) => self.ask_updates(ask, effects),

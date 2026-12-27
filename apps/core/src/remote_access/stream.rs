@@ -14,20 +14,24 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use weavr_policy::Operation;
 use weavr_protocol::remote::{
-    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, Record,
-    RemoteError, SizeOwner, StateBody, ToBrowser, control_records, from_browser, prologue,
+    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, OwnerDecision,
+    QUESTIONS_FEATURE, QuestionsBody, Record, RemoteError, SizeOwner, StateBody, ToBrowser,
+    control_records, from_browser, prologue,
 };
 use weavr_session::{Change, Owner};
+use weavr_types::shown_text;
 
 use super::RemoteLimits;
-use super::access::{PairError, Ticket};
+use super::access::{Approval, Gate, PairError, Ticket};
 use super::noise::{Accepted, Channel, DeviceKey, NoiseError, Responder, Step};
-use super::ops::{self, Local, Op};
+use super::ops::{self, Local, No, Op, Press, approves};
+use super::questions;
 use super::state;
 use super::timers::{Due, Timers};
 use super::typist::Typist;
 use super::view::{ForTeammate, Gauge, Shown, show};
 use super::work;
+use crate::conversation::Choice;
 use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
@@ -67,15 +71,17 @@ pub enum Event {
     },
     Done {
         id: u32,
-        result: Result<Option<String>, RemoteError>,
+        result: Result<Option<String>, No>,
     },
     /// What was read for a request.
     Read {
         what: Reading,
         id: u32,
-        result: Result<ToBrowser, RemoteError>,
+        result: Result<ToBrowser, No>,
     },
     State(StateBody),
+    /// How the questions of teammates stand.
+    Questions(QuestionsBody),
 }
 
 /// What a browser can have read, beside the requests that change something.
@@ -83,6 +89,7 @@ pub enum Event {
 pub enum Reading {
     Work,
     Icon,
+    Question,
 }
 
 /// Why a stream ends.
@@ -357,6 +364,10 @@ struct Talk<'a, F> {
     /// What is being read and not answered yet: one of each kind.
     reading: HashMap<Reading, JoinSet<()>>,
     state: Option<StateBody>,
+    /// How the questions of teammates stood when the browser was last told.
+    questions: Option<QuestionsBody>,
+    /// The questions whose text it got, each by the number it had then.
+    opened: HashMap<String, u64>,
     /// Has another owner for every thread that types for this stream.
     typists: Arc<()>,
 }
@@ -382,6 +393,8 @@ async fn talk<F: Frames>(
         ops,
         reading: HashMap::new(),
         state: None,
+        questions: None,
+        opened: HashMap::new(),
         typists: Arc::default(),
     };
     if let Err(end) = talk.welcome(hello).await {
@@ -393,7 +406,8 @@ async fn talk<F: Frames>(
         Arc::clone(local),
         events.clone(),
     ));
-    tasks.spawn(watch_state(Arc::clone(local), events));
+    let asked = asked_here(ticket);
+    tasks.spawn(watch_state(Arc::clone(local), asked, events));
     let mut timers = Timers::new(talk.wire.limits, Instant::now());
     let mut look = tokio::time::interval(LOOK);
     loop {
@@ -430,7 +444,7 @@ async fn talk<F: Frames>(
 /// Requests one after another, each asked about again right before it is carried out.
 async fn carry_out(
     mut waiting: mpsc::Receiver<(u32, Op)>,
-    gate: super::access::Gate,
+    gate: Gate,
     local: Arc<dyn Local>,
     events: mpsc::Sender<Event>,
 ) {
@@ -441,12 +455,13 @@ async fn carry_out(
         let (gate, local) = (gate.clone(), Arc::clone(&local));
         let work = move || {
             // Again: waiting for a thread can take a while.
-            gate.allows(Operation::Other).then(|| op.run(&*local))
+            let allowed = gate.allows(Operation::Other);
+            allowed.then(|| op.run(&*local, &gate))
         };
         let result = match tokio::task::spawn_blocking(work).await {
             Ok(Some(result)) => result,
             Ok(None) => return,
-            Err(_) => Err(RemoteError::Internal),
+            Err(_) => Err(RemoteError::Internal.into()),
         };
         if events.send(Event::Done { id, result }).await.is_err() {
             return;
@@ -454,14 +469,40 @@ async fn carry_out(
     }
 }
 
-async fn watch_state(local: Arc<dyn Local>, events: mpsc::Sender<Event>) {
+/// Whose questions a stream is about: `None` where it has to do with none at all.
+fn asked_here(ticket: &Ticket) -> Option<(Gate, String)> {
+    let gate = ticket.gate();
+    let any = gate.approval() != Approval::Never;
+    any.then(|| (gate, ticket.account().account_id.clone()))
+}
+
+/// The questions of teammates for a browser. While it may not decide they are not even looked at.
+fn questions(gate: &Gate, account: &str, local: &dyn Local) -> QuestionsBody {
+    match gate.approval() {
+        Approval::Allowed => questions::listed(local.questions(account)),
+        _ => QuestionsBody::default(),
+    }
+}
+
+/// `asked`: whose questions are looked at too.
+async fn watch_state(
+    local: Arc<dyn Local>,
+    asked: Option<(Gate, String)>,
+    events: mpsc::Sender<Event>,
+) {
     loop {
         tokio::time::sleep(LOOK).await;
-        let local = Arc::clone(&local);
-        if let Ok(state) = tokio::task::spawn_blocking(move || local.state()).await
-            && events.send(Event::State(state)).await.is_err()
-        {
-            return;
+        let (local, asked) = (Arc::clone(&local), asked.clone());
+        let look = move || {
+            let asked = asked.map(|(gate, account)| questions(&gate, &account, &*local));
+            let asked = asked.map(Event::Questions);
+            [Some(Event::State(local.state())), asked]
+        };
+        let seen = tokio::task::spawn_blocking(look).await;
+        for event in seen.into_iter().flatten().flatten() {
+            if events.send(event).await.is_err() {
+                return;
+            }
         }
     }
 }
@@ -498,18 +539,28 @@ fn owner(owner: Owner, view: u64) -> SizeOwner {
 impl<F: Frames> Talk<'_, F> {
     async fn welcome(&mut self, id: u32) -> Result<(), End> {
         self.may(Operation::Watch)?;
+        let asked = asked_here(self.ticket);
+        let features = asked.iter().map(|_| QUESTIONS_FEATURE.to_owned());
         self.wire
             .tell(&ToBrowser::Welcome {
                 id,
                 device_name: self.ticket.account().device_name.clone(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
-                features: Vec::new(),
+                features: features.collect(),
             })
             .await?;
         let local = Arc::clone(self.local);
-        let state = tokio::task::spawn_blocking(move || local.state()).await;
-        self.state(state.map_err(|_| End::Bye(ByeReason::Internal))?)
-            .await
+        let look = move || {
+            let asked = asked.map(|(gate, account)| questions(&gate, &account, &*local));
+            (local.state(), asked)
+        };
+        let seen = tokio::task::spawn_blocking(look).await;
+        let (state, asked) = seen.map_err(|_| End::Bye(ByeReason::Internal))?;
+        self.state(state).await?;
+        match asked {
+            Some(asked) => self.questions(asked).await,
+            None => Ok(()),
+        }
     }
 
     /// The one decision (WR-ARC-02), before everything a browser asks for, types and is sent.
@@ -530,6 +581,21 @@ impl<F: Frames> Talk<'_, F> {
         self.may(Operation::Watch)?;
         self.wire.tell(&ToBrowser::State(state.clone())).await?;
         self.state = Some(state);
+        Ok(())
+    }
+
+    /// The switch is asked for once more: it may have gone off since they were looked at.
+    async fn questions(&mut self, seen: QuestionsBody) -> Result<(), End> {
+        let now = match approves(&self.ticket.gate()) {
+            Ok(()) => seen,
+            Err(_) => QuestionsBody::default(),
+        };
+        if self.questions.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        self.may(Operation::Watch)?;
+        self.wire.tell(&ToBrowser::Questions(now.clone())).await?;
+        self.questions = Some(now);
         Ok(())
     }
 
@@ -563,12 +629,26 @@ impl<F: Frames> Talk<'_, F> {
             },
             Event::Read { what, id, result } => {
                 self.reading.remove(&what);
+                let result = match what {
+                    Reading::Question => approves(&self.ticket.gate()).and(result),
+                    Reading::Work | Reading::Icon => result,
+                };
                 match result {
-                    Ok(answer) => self.wire.tell(&answer).await,
+                    Ok(answer) => {
+                        self.wire.tell(&answer).await?;
+                        if let ToBrowser::Question {
+                            request_id, rev, ..
+                        } = answer
+                        {
+                            self.opened.insert(request_id, rev);
+                        }
+                        Ok(())
+                    }
                     Err(code) => self.refuse(code, Some(id), None).await,
                 }
             }
             Event::State(state) => self.state(state).await,
+            Event::Questions(seen) => self.questions(seen).await,
         }
     }
 
@@ -590,16 +670,17 @@ impl<F: Frames> Talk<'_, F> {
     /// An error that names a view ends that view, here as in the browser.
     async fn refuse(
         &mut self,
-        code: RemoteError,
+        no: impl Into<No>,
         id: Option<u32>,
         view: Option<u16>,
     ) -> Result<(), End> {
         if let Some(view) = view {
             self.views.remove(&view);
         }
+        let No { code, reason } = no.into();
         let error = ToBrowser::Error {
             code,
-            reason: None,
+            reason,
             id,
             view,
         };
@@ -727,9 +808,13 @@ impl<F: Frames> Talk<'_, F> {
                 id,
                 session_id,
                 name,
-            } => self.request(id, Ok(Op::Rename { session_id, name })).await,
+            } => {
+                let op: Result<_, No> = Ok(Op::Rename { session_id, name });
+                self.request(id, op).await
+            }
             FromBrowser::Terminate { id, session_id } => {
-                self.request(id, Ok(Op::Terminate { session_id })).await
+                let op: Result<_, No> = Ok(Op::Terminate { session_id });
+                self.request(id, op).await
             }
             FromBrowser::Look { id, work_id } => {
                 let valid = work::is_id(&work_id);
@@ -746,12 +831,61 @@ impl<F: Frames> Talk<'_, F> {
                 };
                 self.read(Reading::Icon, id, true, read).await
             }
-            // Answered like a word it does not know: no browser decides on questions yet
-            // (`conversation-6`).
-            FromBrowser::Open { id, .. } | FromBrowser::Decide { id, .. } => {
-                self.refuse(RemoteError::Unsupported, Some(id), None).await
+            FromBrowser::Open { id, request_id } => {
+                let gate = self.ticket.gate();
+                if let Err(no) = approves(&gate) {
+                    return self.refuse(no, Some(id), None).await;
+                }
+                let account = self.ticket.account().account_id.clone();
+                let read = move |local: &dyn Local| {
+                    approves(&gate)?;
+                    let asked = local.questions(&account);
+                    Ok(questions::opened(id, &request_id, asked)?)
+                };
+                self.read(Reading::Question, id, true, read).await
+            }
+            FromBrowser::Decide {
+                id,
+                request_id,
+                rev,
+                decision,
+                text,
+            } => {
+                let op = self.press(request_id, rev, decision, text);
+                self.request(id, op).await
             }
         }
+    }
+
+    /// A decision on a question, if the page may make this one.
+    fn press(
+        &self,
+        request_id: String,
+        rev: u64,
+        decision: OwnerDecision,
+        text: Option<String>,
+    ) -> Result<Op, No> {
+        approves(&self.ticket.gate())?;
+        let choice = match (decision, text) {
+            (OwnerDecision::Accept, None) => Choice::Accept,
+            (OwnerDecision::Decline, None) => Choice::Decline,
+            (OwnerDecision::Discard, None) => Choice::Discard,
+            (OwnerDecision::Send, None) => Choice::Send(None),
+            (OwnerDecision::Send, Some(text)) if !shown_text(&text).trim().is_empty() => {
+                Choice::Send(Some(text))
+            }
+            _ => return Err(RemoteError::InvalidRequest.into()),
+        };
+        // Nobody says yes to a text that this page did not get (AC-7).
+        if choice.says_yes() && self.opened.get(&request_id) != Some(&rev) {
+            return Err(No::refused("changed"));
+        }
+        Ok(Op::Decide(Press {
+            account: self.ticket.account().account_id.clone(),
+            request_id,
+            rev,
+            choice,
+        }))
     }
 
     /// Reads something beside the other requests: neither waits for the other. One of each kind at
@@ -761,7 +895,7 @@ impl<F: Frames> Talk<'_, F> {
         what: Reading,
         id: u32,
         valid: bool,
-        read: impl FnOnce(&dyn Local) -> Result<ToBrowser, RemoteError> + Send + 'static,
+        read: impl FnOnce(&dyn Local) -> Result<ToBrowser, No> + Send + 'static,
     ) -> Result<(), End> {
         let refused = if !self.ids.insert(id) {
             Some(RemoteError::InvalidRequest)
@@ -785,22 +919,22 @@ impl<F: Frames> Talk<'_, F> {
                 Ok(Some(result)) => result,
                 // The stream ends for the same reason.
                 Ok(None) => return,
-                Err(_) => Err(RemoteError::Internal),
+                Err(_) => Err(RemoteError::Internal.into()),
             };
             let _ = events.send(Event::Read { what, id, result }).await;
         });
         Ok(())
     }
 
-    async fn request(&mut self, id: u32, op: Result<Op, RemoteError>) -> Result<(), End> {
+    async fn request(&mut self, id: u32, op: Result<Op, impl Into<No>>) -> Result<(), End> {
         let op = if self.ids.insert(id) {
-            op
+            op.map_err(Into::into)
         } else {
-            Err(RemoteError::InvalidRequest)
+            Err(RemoteError::InvalidRequest.into())
         };
         let queued = op.and_then(|op| {
             let queued = self.ops.try_send((id, op));
-            queued.map_err(|_| RemoteError::LimitExceeded)
+            queued.map_err(|_| No::from(RemoteError::LimitExceeded))
         });
         match queued {
             Ok(()) => Ok(()),

@@ -7,14 +7,14 @@ group: Safety and help
 
 # Troubleshooting
 
-Two things help with most problems:
+Two things help with most problems. The first is a restart of Weavr: **Settings** → **Updates** → **Start Weavr again** in the app. It shows what ends before it does anything.
+
+The second is to know which version you have and what Weavr says about itself. The version stands in the app under **Settings** → **About**. As commands:
 
 ```sh
 weavr --version
 weavr status
 ```
-
-And a restart of Weavr: **Settings** → **Updates** → **Start Weavr again** in the app. It shows what ends before it does anything.
 
 ## Installing
 
@@ -36,7 +36,7 @@ Open a **new** terminal: an open one does not know the new PATH yet. On Linux an
 
 The new version is used after a restart of Weavr. "The local service is older than this app" means the same.
 
-If that is not it, let Weavr say why, in a terminal outside Weavr:
+If that is not it, let Weavr say why: **Settings** → **Updates** → **Check for updates** in the app, or in a terminal outside Weavr:
 
 ```sh
 weavr update

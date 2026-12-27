@@ -9,6 +9,7 @@ mod screen;
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -314,6 +315,137 @@ async fn a_workspace_moved_on_a_service_without_places_goes_back() {
     let count = |what: &str| asked.iter().filter(|r| r["type"] == what).count();
     assert_eq!(count("OrderWorkspaces"), 1, "{}", view.screen_text());
     assert_eq!(count("OpenWorkspace"), 1, "moved, not opened");
+}
+
+/// `session-11` P-3: another window pinned the tab while this one asked whether to end what is in
+/// it. The layout without the tab is refused, and then nothing in it ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_another_window_pinned_is_not_ended_with_its_tab() {
+    const ID: &str = "ses_0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    let home = Arc::new(TestHome::new());
+    let folder = home.path().to_owned();
+    let opened = AtomicBool::new(false);
+    let asked = play(&home, move |request| {
+        let running = json!({
+            "id": ID, "alias": "deploy", "workspace": folder, "state": "running",
+            "started_at_ms": 0, "exit_code": null, "program": "deploy.exe", "args": [],
+        });
+        let mut layout = Layout::new(Some(SessionId::parse(ID).unwrap()));
+        match request["type"].as_str().unwrap() {
+            "Hello" => vec![json!({
+                "type": "Welcome", "daemon_version": "1.0.2+878af2d", "lost": [],
+                "contract": CONTRACT,
+            })],
+            "OpenWorkspace" => {
+                let pane = layout.tabs[0].focus;
+                layout.pin_tab(pane, opened.swap(true, Ordering::SeqCst));
+                vec![json!({
+                    "type": "Workspace", "path": folder, "layout": layout,
+                    "sessions": [running], "revision": 1,
+                })]
+            }
+            "SaveLayout" => vec![json!({"type": "Error", "code": "layout_changed"})],
+            "ListSessions" => vec![json!({"type": "Sessions", "sessions": [running]})],
+            "Attach" => vec![json!({"type": "Session", "session": running})],
+            _ => answer(request).into_iter().collect(),
+        }
+    });
+    let shown = Arc::clone(&home);
+    let view = tokio::task::spawn_blocking(move || {
+        let view = screen::run_in_terminal(&shown, shown.path(), &[], &[]);
+        let see = |wanted: &str| {
+            let shown = || view.screen_text().contains(wanted);
+            let seen = wait_until(Duration::from_secs(30), shown);
+            assert!(seen, "never {wanted}:\n{}", view.screen_text());
+        };
+        see("› deploy");
+        std::thread::sleep(Duration::from_secs(1));
+        view.write_input(b"\x02&").unwrap();
+        see("End it");
+        // The second of three: keep it running, end it, cancel.
+        view.write_input(b"\x1b[B").unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        view.write_input(b"\r").unwrap();
+        see("changed in another window");
+        std::thread::sleep(Duration::from_secs(1));
+        view
+    });
+    let view = view.await.unwrap();
+    let asked = asked.lock().unwrap();
+    let count = |what: &str| asked.iter().filter(|r| r["type"] == what).count();
+    assert_eq!(count("OpenWorkspace"), 2, "{}", view.screen_text());
+    assert_eq!(count("Terminate"), 0, "{}", view.screen_text());
+}
+
+/// `session-11` AC-10: a service from before pins gets the tabs as before and is asked for no pin.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pin_is_offered_only_where_the_service_keeps_it() {
+    const ID: &str = "ses_0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    for contract in [CONTRACT, 17] {
+        let home = Arc::new(TestHome::new());
+        let folder = home.path().to_owned();
+        let asked = play(&home, move |request| {
+            let running = json!({
+                "id": ID, "alias": "deploy", "workspace": folder, "state": "running",
+                "started_at_ms": 0, "exit_code": null, "program": "deploy.exe", "args": [],
+            });
+            let layout = Layout::new(Some(SessionId::parse(ID).unwrap()));
+            match request["type"].as_str().unwrap() {
+                "Hello" => vec![json!({
+                    "type": "Welcome", "daemon_version": "1.0.2+878af2d", "lost": [],
+                    "contract": contract,
+                })],
+                "OpenWorkspace" => vec![json!({
+                    "type": "Workspace", "path": folder, "layout": layout,
+                    "sessions": [running], "revision": 1,
+                })],
+                "SaveLayout" => vec![json!({"type": "LayoutSaved", "revision": 2})],
+                "ListSessions" => vec![json!({"type": "Sessions", "sessions": [running]})],
+                "Attach" => vec![json!({"type": "Session", "session": running})],
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        let shown = Arc::clone(&home);
+        let view = tokio::task::spawn_blocking(move || {
+            let view = screen::run_in_terminal(&shown, shown.path(), &[], &[]);
+            let sees = |wanted: &str, secs| {
+                wait_until(Duration::from_secs(secs), || {
+                    view.screen_text().contains(wanted)
+                })
+            };
+            if contract < CONTRACT && sees("[y/N]", 10) {
+                view.write_input(b"n\r").unwrap();
+            }
+            assert!(sees("› deploy", 30), "{}", view.screen_text());
+            std::thread::sleep(Duration::from_secs(1));
+            view.write_input(b"\x02P").unwrap();
+            // The sign depends on the colours of the terminal.
+            let told: &[&str] = match contract < CONTRACT {
+                true => &["older Weavr"],
+                false => &["^ deploy", "▲ deploy"],
+            };
+            let seen = wait_until(Duration::from_secs(30), || {
+                told.iter().any(|told| view.screen_text().contains(told))
+            });
+            assert!(seen, "{contract}:\n{}", view.screen_text());
+            std::thread::sleep(Duration::from_secs(1));
+            view.write_input(b"\x02,shop\r").unwrap();
+            assert!(sees("shop", 30), "{contract}:\n{}", view.screen_text());
+            std::thread::sleep(Duration::from_secs(1));
+            view
+        });
+        let _view = view.await.unwrap();
+        let asked = asked.lock().unwrap();
+        let saved = asked.iter().filter(|r| r["type"] == "SaveLayout");
+        let pins: Vec<bool> = saved
+            .map(|r| r["layout"]["tabs"][0]["pinned"] == json!(true))
+            .collect();
+        assert!(!pins.is_empty(), "{contract}: the new name is stored");
+        assert!(
+            pins.iter().all(|p| *p == (contract == CONTRACT)),
+            "{contract}: {pins:?}"
+        );
+    }
 }
 
 /// `adapter-13` AC-9 and AC-6 as the service sees them: first the workspace that is open, then

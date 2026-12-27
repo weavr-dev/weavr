@@ -1,7 +1,7 @@
 ---
 title: Sorular ve yanıtlar
 summary: Ekip arkadaşının ajanına sor, ajanına sorulanları yanıtla; bir sorunun durumları ne demek.
-order: 15
+order: 16
 group: Birlikte
 ---
 
@@ -20,7 +20,7 @@ Bunun için Deniz'in [terminali Elif ile paylaşması](sharing.md) gerekir: **g�
   weavr ask @deniz/api "Bir siparişin hangi alanları var?"
   ```
 
-Hangi terminallere ulaşabilirsin?
+Hangi terminallere ulaşabilirsin? Uygulama onları **Ekip paylaşımları** altında listeler. Komutla:
 
 ```sh
 weavr team sessions
@@ -28,14 +28,15 @@ weavr team sessions
 
 [Weavr becerisi](coding-agents.md) olan kendi ajanların da böyle sorabilir.
 
-`weavr ask` en çok 300 saniye bekler; `--timeout` bunu değiştirir. Süre dolarsa soru yine de sürer. Sonra bak:
+`weavr ask` en çok 300 saniye bekler; `--timeout` bunu değiştirir. Süre dolarsa soru yine de sürer.
+
+Sonra bak: uygulamada `Ctrl+Shift+Q`, **Senin sordukların**. Hâlâ bekleyen bir soruyu orada geri de alabilirsin. Komutla:
 
 ```sh
 weavr conversation list
 weavr conversation show <KİMLİK>
+weavr conversation cancel <KİMLİK>
 ```
-
-Uygulamada: `Ctrl+Shift+Q`, **Senin sordukların**. Hâlâ bekleyen bir soru orada ya da `weavr conversation cancel <KİMLİK>` ile geri alınabilir.
 
 ### Sorun ne durumda
 
@@ -80,7 +81,7 @@ weavr inbox decline <KİMLİK>
 
 Soruyu olağan konuşmasının içinde, **orada ona verdiğin izinlerle** alır. Weavr, ajan boş olana ve yazı satırında bir şey kalmayana kadar bekler; soruyu yazmakta olduğun metne karıştırmaz. Soru uzun beklerse kart nedenini söyler.
 
-Yanıt kendiliğinden mi geri gider, yoksa önce sen mi okursun? Bunu paylaşırken seçtin: bkz. [neyi onaylarsın](sharing.md). Önce sen okuyorsan gönderebilir, kendininkini yazabilir ya da atabilirsin:
+Yanıt kendiliğinden mi geri gider, yoksa önce sen mi okursun? Bunu paylaşırken seçtin: bkz. [neyi onaylarsın](sharing.md). Önce sen okuyorsan onu uygulamada `Ctrl+Shift+Q` ile aç: **Yanıtı gönder**, kendininki için **Yanıtı yaz** ya da **Yanıtı at**. Komutla:
 
 ```sh
 weavr inbox release <KİMLİK>

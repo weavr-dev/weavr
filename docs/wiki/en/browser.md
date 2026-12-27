@@ -1,7 +1,7 @@
 ---
 title: Your terminals in the browser
 summary: Reach your own computer from your own browser or phone. How to turn it on, pair, use it, and turn it off.
-order: 17
+order: 10
 group: From elsewhere
 ---
 
@@ -76,7 +76,7 @@ One terminal fills the screen, at a size that fits. The button at the top opens 
 
 While a browser is connected, the computer says so: the app in its window, the terminal interface with a red `● REC` at the bottom right.
 
-If no Weavr window is open, there is no sign on the screen. This shows it at any time:
+If no Weavr window is open, there is no sign on the screen. This command shows it at any time:
 
 ```sh
 weavr remote
@@ -87,7 +87,7 @@ weavr remote
 | To do this | How |
 | --- | --- |
 | Cut every browser off at once | `Ctrl+Shift+K` in the app; `Ctrl+B`, then `k` in the terminal interface |
-| Turn it off | `weavr remote off` |
+| Turn it off | The switch on the page **Remote access**, or `weavr remote off` |
 | Remove one browser | **Remove** on the page **Remote access**, or `weavr remote forget phone` |
 
 Cutting off also **turns remote access off**. Otherwise the browser would be back within seconds.

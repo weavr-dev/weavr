@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use weavr_client::question_ends;
 use weavr_policy::Capability;
 use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody, WorkBody};
 use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody};
@@ -14,13 +15,15 @@ use weavr_session::{
 
 use super::{DaemonHandler, SeenAgent, to_relay};
 use crate::account::{self, Account};
+use crate::conversation::Owner;
 use crate::credentials;
 use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
 use crate::remote_access::noise::DeviceKey;
-use crate::remote_access::ops::Local;
+use crate::remote_access::ops::{Local, No, Press};
+use crate::remote_access::questions::Asked;
 use crate::remote_access::state::{self, Inside};
 use crate::remote_access::store::Browser;
 use crate::remote_access::stream::{self, Frames};
@@ -335,6 +338,45 @@ impl Local for DaemonHandler {
         let file = found.and_then(|key| self.icons.file(key));
         file.ok_or(RemoteError::NotFound)
     }
+
+    fn questions(&self, account: &str) -> Vec<Asked> {
+        let views = self.conversations.questions_of(account);
+        if views.is_empty() {
+            return Vec::new();
+        }
+        let sessions = self.state().sessions;
+        let grants = crate::grants::local_copy_of(&self.paths, account).unwrap_or_default();
+        let asked = views.into_iter().map(|mut view| {
+            let session = sessions.iter().find(|s| s.id == view.session_id);
+            if let Some(session) = session {
+                // It may have another name since it was asked.
+                view.alias.clone_from(&session.name);
+            }
+            Asked {
+                agent: session.and_then(|s| Some(s.agent.as_ref()?.name.clone())),
+                ends_ms: question_ends(view.expires_ms, &view.grant_id, &grants),
+                view,
+            }
+        });
+        asked.collect()
+    }
+
+    fn decide(&self, press: &Press, owner: Owner<'_>) -> Result<(), No> {
+        let owner = Owner {
+            // Whoever has one open sees it there.
+            unseen: self.windows.count() == 0,
+            ..owner
+        };
+        let Press {
+            account,
+            request_id,
+            choice,
+            ..
+        } = press;
+        let inbox = &self.conversations;
+        let decided = inbox.decide_in_browser(account, request_id, choice, owner);
+        decided.map_err(|code| code.map_or(RemoteError::NotFound.into(), No::refused))
+    }
 }
 
 fn reply(result: Result<SessionInfo, SessionError>) -> Result<(), RemoteError> {
@@ -581,7 +623,7 @@ mod tests {
         let saved = service
             .handler
             .registry
-            .save_layout(service.dir.path(), &layout, None);
+            .save_layout(service.dir.path(), layout, None, true);
         saved.unwrap();
         let listed = service.state().workspaces;
         assert_eq!(listed.len(), 1);
@@ -627,6 +669,8 @@ mod tests {
             Request::RemoteSet { on: true },
             Request::RemotePair,
             approval(true, "rbr_1"),
+            // It is told once, so a program would keep it from its owner.
+            Request::DecidedInBrowser,
         ];
         for request in more {
             let refused = |caller| service.handler.handle_from(request.clone(), caller);

@@ -278,6 +278,11 @@ impl App {
                 let tab = self.layout.active_tab;
                 self.move_tab(tab, tab + 1, effects);
             }
+            TuiCommand::PinTab => {
+                if let Some(tab) = self.layout.active() {
+                    self.pin_tab(tab.focus, !tab.pinned, effects);
+                }
+            }
             TuiCommand::MoveWorkspaceUp | TuiCommand::MoveWorkspaceDown => {
                 let from = self.open_workspace();
                 let to = match command == TuiCommand::MoveWorkspaceUp {

@@ -27,6 +27,7 @@ impl Home {
                 self.0.path().join("credential.test"),
             )
             .env("WEAVR_CORE", cli::CORE)
+            .env("WEAVR_NO_COUNT", "1")
             .env("WEAVR_LANG", "en");
         command
     }

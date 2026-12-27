@@ -1503,6 +1503,9 @@ fn a_helper_that_finished_leaves_the_list_and_undo_brings_it_back() {
     let line = format!("\"{}\" {start}\r", env!("CARGO_BIN_EXE_weavr"));
     view.write_input(line.as_bytes()).unwrap();
     sees(&view, "└ review");
+    // Where the command took longer than a person counts as typing, its tab came to the front, and
+    // one that is looked at stays.
+    view.write_input(b"\x021").unwrap();
     let seen = Instant::now();
     let gone = || !screen().contains("└ review");
     assert!(wait_until(Duration::from_secs(60), gone), "{}", screen());

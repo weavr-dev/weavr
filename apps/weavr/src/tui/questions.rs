@@ -16,11 +16,11 @@ use super::hits::{self, Target, width};
 use super::overlay::{Action, Item, Page, wrap};
 use super::toasts::Opens;
 use crate::commands::printable;
-use crate::inbox::{printable_text, wait_text, why_text};
+use crate::inbox::{decided_text, printable_text, wait_text, why_text};
 use crate::ipc::{QuestionView, QuestionWay};
 use crate::messages::Messages;
 use crate::output::now_ms;
-use weavr_client::{QuestionWait, question_ends};
+use weavr_client::{Decided, QuestionWait, question_ends};
 
 /// Widest the card gets, border included.
 const CARD_WIDTH: u16 = 60;
@@ -69,6 +69,8 @@ pub enum State {
     Sent(String),
     /// It ended without an answer being sent: the status and why.
     Ended(String, Option<String>),
+    /// Its owner was done with it in a browser.
+    Elsewhere,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,9 +101,19 @@ pub struct Question {
     waits_for: Option<QuestionWait>,
     /// Why the owner's last decision could not be carried out.
     pub error: Option<String>,
+    /// The owner's last decision, if they made it in a browser (`conversation-6` A-1).
+    elsewhere: Option<Decided>,
 }
 
 impl Question {
+    /// It went out or ended; what is left is to say so.
+    fn is_over(&self) -> bool {
+        matches!(
+            self.state,
+            State::Ended(..) | State::Sent(_) | State::Elsewhere
+        )
+    }
+
     fn needs_owner(&self) -> bool {
         matches!(self.state, State::Asked | State::Draft(_))
     }
@@ -171,6 +183,7 @@ pub struct Card {
 /// What the interface shows of it; `None` for one that is over and done with.
 fn shown(view: &QuestionView) -> Option<Question> {
     let draft = || view.draft.clone().unwrap_or_default();
+    let elsewhere = view.decided.last().filter(|d| d.browser.is_some());
     let state = match view.status.as_str() {
         "delivered" => State::Asked,
         "running" => State::Answering(view.stage),
@@ -179,6 +192,7 @@ fn shown(view: &QuestionView) -> Option<Question> {
         ended @ ("failed" | "cancelled" | "revoked" | "expired") => {
             State::Ended(ended.to_owned(), view.detail.clone())
         }
+        _ if elsewhere.is_some() => State::Elsewhere,
         _ => return None,
     };
     Some(Question {
@@ -198,6 +212,7 @@ fn shown(view: &QuestionView) -> Option<Question> {
         queued: view.queued,
         waits_for: view.waits_for,
         error: None,
+        elsewhere: elsewhere.cloned(),
     })
 }
 
@@ -245,6 +260,16 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
     if let Some(error) = &q.error {
         return error.clone();
     }
+    let decided = q.elsewhere.as_ref();
+    let decided = decided.and_then(|d| decided_text(texts, d));
+    match (decided, &q.state) {
+        (Some(decided), State::Elsewhere) => decided,
+        (Some(decided), _) => format!("{decided}. {}", state_words(q, texts)),
+        (None, _) => state_words(q, texts),
+    }
+}
+
+fn state_words(q: &Question, texts: &Messages) -> String {
     let login = [("login", q.from.as_str())];
     match &q.state {
         State::Asked => {
@@ -280,6 +305,8 @@ fn state_text(q: &Question, deciding: bool, texts: &Messages) -> String {
                 None => status,
             }
         }
+        // Decided in a way that this program has no words for.
+        State::Elsewhere => texts.get("tui.question.gone"),
     }
 }
 
@@ -301,11 +328,12 @@ impl Questions {
             }
             match (&new.state, old.map(|q| &q.state)) {
                 // Ended before this interface knew it, or already told.
-                (State::Ended(..) | State::Sent(_), None) => continue,
+                (State::Ended(..) | State::Sent(_) | State::Elsewhere, None) => continue,
                 (State::Ended(..), Some(State::Ended(..))) => {}
                 (_, Some(before))
                     if std::mem::discriminant(before) == std::mem::discriminant(&new.state) => {}
-                (State::Answering(_), _) => {}
+                // Its owner knows of what they decided.
+                (State::Answering(_) | State::Elsewhere, _) => {}
                 _ => news = self.started,
             }
             let sent = |q: &Question| matches!(q.state, State::Sent(_));
@@ -318,7 +346,7 @@ impl Questions {
         }
         self.sent_to.extend(tell);
         // An ending stays until its owner closes it.
-        let ended = |q: &&Question| matches!(q.state, State::Ended(..) | State::Sent(_));
+        let ended = |q: &&Question| q.is_over();
         let told = self.list.iter().filter(ended);
         let told: Vec<Question> = told
             .filter(|q| !list.iter().any(|new| new.id == q.id))
@@ -336,7 +364,8 @@ impl Questions {
                 || !(self.sent.get(&q.id).is_some_and(over) || self.later.contains(&q.news_key()))
         });
         list.retain(|q| {
-            !matches!(q.state, State::Ended(..)) || !self.later.contains(&q.news_key())
+            !matches!(q.state, State::Ended(..) | State::Elsewhere)
+                || !self.later.contains(&q.news_key())
         });
         self.list = list;
         self.started = true;
@@ -472,8 +501,7 @@ impl Questions {
         if let Some(key) = self.get(id).map(Question::news_key) {
             self.later.insert(key);
         }
-        self.list
-            .retain(|q| q.id != id || !matches!(q.state, State::Ended(..) | State::Sent(_)));
+        self.list.retain(|q| q.id != id || !q.is_over());
         self.place(now);
     }
 }
@@ -584,7 +612,7 @@ impl App {
                 ("no", CardButton::No),
                 ("close", CardButton::Later),
             ],
-            State::Answering(_) | State::Sent(_) | State::Ended(..) => {
+            State::Answering(_) | State::Sent(_) | State::Ended(..) | State::Elsewhere => {
                 &[("close", CardButton::Later)]
             }
         };
@@ -724,7 +752,7 @@ impl App {
                 items.push(self.item("tui.question.menu.own", Action::OwnAnswer(q.id.clone())));
                 items.push(decide("tui.question.menu.decline", Decision::Decline));
             }
-            State::Answering(_) | State::Sent(_) | State::Ended(..) => {}
+            State::Answering(_) | State::Sent(_) | State::Ended(..) | State::Elsewhere => {}
         }
         (title, lines, items)
     }
@@ -826,6 +854,54 @@ mod tests {
 
     fn give(app: &mut App, list: &[Value], at: Instant) -> bool {
         app.questions.update(&views(list), at)
+    }
+
+    /// `conversation-6` A-1: at once, for every decision, and without a sound: its owner made it.
+    #[test]
+    fn ac_10_the_card_names_the_browser_that_decided() {
+        let said = |app: &App| {
+            let card = app.card(AREA).expect("no card");
+            let rows: Vec<String> = card.rows.into_iter().map(|(_, text)| text).collect();
+            rows.join(" ")
+        };
+        let decided = |status: &str, what: &str, browser: Value| {
+            let mut q = question("r1", status);
+            q["decided"] = json!([{"what": what, "at_ms": 1, "browser": browser}]);
+            q
+        };
+        let phone = || json!("Chrome · Android");
+        for (status, what, says) in [
+            (
+                "running",
+                "accept",
+                "Accepted from Chrome · Android. Your agent",
+            ),
+            ("declined", "decline", "Declined from Chrome · Android"),
+            ("sending", "send", "Sent from Chrome · Android"),
+            ("answered", "send", "Sent from Chrome · Android"),
+            ("discarded", "discard", "Discarded from Chrome · Android"),
+        ] {
+            let (mut app, now) = (app(), Instant::now());
+            give(&mut app, &[question("r1", "delivered")], now);
+            let rings = give(&mut app, &[decided(status, what, phone())], now);
+            assert!(said(&app).contains(says), "{status}: {}", said(&app));
+            assert!(!rings, "{status}");
+            // It stays until it is closed, also when the service tells no more of it.
+            if status != "running" {
+                give(&mut app, &[], now);
+                assert!(said(&app).contains(says), "{status}");
+                click(&mut app, CardButton::Later, now + Duration::from_secs(1));
+                give(&mut app, &[decided(status, what, phone())], now);
+                assert!(app.card(AREA).is_none(), "{status}");
+            }
+        }
+        // Decided at this computer, or before this window opened: as before.
+        let (mut app, now) = (app(), Instant::now());
+        give(&mut app, &[decided("declined", "decline", phone())], now);
+        assert!(app.card(AREA).is_none());
+        give(&mut app, &[question("r1", "delivered")], now);
+        give(&mut app, &[decided("running", "accept", Value::Null)], now);
+        assert!(!said(&app).contains("Accepted"), "{}", said(&app));
     }
 
     /// Clicks a card button well after the card appeared.

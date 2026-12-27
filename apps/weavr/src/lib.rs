@@ -176,6 +176,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    // Closed in every release (`conversation-6` D-3).
+    #[command(hide = !weavr_types::Capability::Ask.may_be_approved_in_browser())]
+    RemoteApproval {
+        #[command(subcommand)]
+        action: ApprovalAction,
+    },
     Teams {
         #[arg(long)]
         json: bool,
@@ -398,6 +404,12 @@ pub enum RemoteAction {
     Off,
     Pair,
     Forget { browser: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ApprovalAction {
+    On { browser: String },
+    Off { browser: Option<String> },
 }
 
 #[derive(Debug, Subcommand)]

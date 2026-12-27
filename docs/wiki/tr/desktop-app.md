@@ -1,13 +1,15 @@
 ---
 title: Masaüstü uygulaması
 summary: Windows uygulamasına bir tur. Soldaki liste, sekmeler ve paneller, bildirimler ve pencereyi kapatınca süren işler.
-order: 9
+order: 5
 group: Kullanım
 ---
 
 # Masaüstü uygulaması
 
-Uygulama Windows 10 ve 11 içindir ve erken bir sürümdür. `weavr` komutuyla aynı çalışma alanlarını, aynı terminalleri gösterir. Nasıl kurulacağı [Weavr'ı kur](install.md) sayfasında.
+Uygulama Windows 10 ve 11 içindir ve erken bir sürümdür. `weavr` komutuyla aynı çalışma alanlarını, aynı terminalleri gösterir. Nasıl kurulacağı [Weavr'ı kur](install.md) sayfasında, ilk adımlar [ilk on dakika](first-steps.md) sayfasında.
+
+Linux ve macOS için henüz uygulama yok. Orada Weavr terminalde çalışır: bkz. [terminal arayüzü](terminal-interface.md).
 
 ![Bölümleri numaralanmış pencerenin tamamı](../pictures/parts-of-the-window-tr.png)
 
@@ -33,7 +35,11 @@ Sözcüğü tam bilmen gerekmez. "zoom" bir paneli tek göstermeyi, "öldür" pr
 
 ## Terminallerle çalış
 
+**Yenisini aç:** sekmelerin solundaki **+** ya da `Ctrl+Shift+N`. Bir kabuk ya da ajan, bir de nerede açılacağını seç.
+
 Listedeki ya da panelindeki terminale sağ tıklayınca onunla yapabileceğin her şeyin olduğu menü açılır: yeniden adlandır, ne için olduğunu yaz, sabitle, paylaş, metin bul, arka plana al, kapat.
+
+**Taşı:** bir paneli başlığından tutup başka birinin yanına ya da sekme sırasına sürükle. `Ctrl+Shift+Y` aynısını oklarla yapar. Bir panelin ya da sekmenin nereye gidebileceği [çalışma alanları, sekmeler ve paneller](workspaces-tabs-panes.md) sayfasında.
 
 **Bul:** `Ctrl+Shift+F` terminalin yazdıklarında arar, yukarıda kalanlarda da.
 

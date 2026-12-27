@@ -108,6 +108,7 @@ impl Place {
             path: self.work.clone(),
             layout: Layout::new(id.map(|id| SessionId::parse(id).unwrap())),
             revision: None,
+            knows_pins: true,
         };
         assert_eq!(self.call(save).await, Response::Saved);
     }
@@ -211,6 +212,7 @@ async fn a_conversation_goes_on_after_the_service_was_gone() {
         path: place.work.clone(),
         layout,
         revision: None,
+        knows_pins: true,
     };
     assert_eq!(place.call(save).await, Response::Saved);
     ok(&place.home, &["daemon", "stop", "--yes"]);
@@ -325,6 +327,7 @@ async fn what_is_no_ai_tool_starts_again_after_the_service_was_gone() {
         path: place.work.clone(),
         layout,
         revision: None,
+        knows_pins: true,
     };
     assert_eq!(place.call(save).await, Response::Saved);
     ok(&place.home, &["daemon", "stop", "--yes"]);
@@ -628,6 +631,7 @@ impl Place {
             path: folder.to_owned(),
             layout,
             revision: None,
+            knows_pins: true,
         };
         assert_eq!(self.call(save).await, Response::Saved);
     }
@@ -1290,6 +1294,7 @@ async fn agents_go_on_in_every_workspace_and_only_one_is_opened() {
         path: web.clone(),
         layout: layout.clone(),
         revision: None,
+        knows_pins: true,
     };
     assert_eq!(place.call(save).await, Response::Saved);
     place.restart();

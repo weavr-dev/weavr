@@ -190,6 +190,7 @@ impl App {
         closings.forget_places();
         self.switch(self.workspace.clone(), layout);
         self.closings = closings;
+        self.spare_the_pinned();
         // The workspace is not being opened: what comes now is new.
         self.synced = synced;
         let Some(here) = here else {

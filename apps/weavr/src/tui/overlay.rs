@@ -248,6 +248,13 @@ pub enum Action {
         name: String,
     },
     ForgetBrowser(String),
+    /// Whether questions may be answered in this browser. On asks first, with what that means.
+    AskLetAnswer {
+        id: String,
+        name: String,
+    },
+    LetAnswer(String),
+    EndAnswering(String),
     Paste(SessionId),
     /// Pastes this text, which has line breaks; asked before.
     PasteLines(SessionId, Pasted),
@@ -285,6 +292,8 @@ pub enum Action {
     CloseTab(usize),
     /// Puts the tab at the first place at the second.
     MoveTab(usize, usize),
+    /// Pins the tab that has the pane, or takes its pin away.
+    PinTab(PaneId, bool),
     MoveWorkspace(PathBuf, usize),
     ShowSession(SessionId),
     RenameSession(SessionId),

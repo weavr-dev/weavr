@@ -104,7 +104,7 @@ fn ac_10_a_yes_and_a_no_by_command() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_yes_shows_first_what_it_is_about() {
-    let (home, asked) = service(17, 1, "not_answered");
+    let (home, asked) = service(19, 1, "not_answered");
     let out = run(&home, &["count", "--on"]).await;
     let said = text(&out.stdout);
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -125,7 +125,7 @@ async fn a_yes_shows_first_what_it_is_about() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_yes_that_does_not_turn_it_on_says_why() {
-    let (home, _) = service(17, 1, "environment");
+    let (home, _) = service(19, 1, "environment");
     let out = run(&home, &["count", "--on"]).await;
     let said = text(&out.stdout);
     assert!(
@@ -137,7 +137,7 @@ async fn a_yes_that_does_not_turn_it_on_says_why() {
 /// AC-8: the text here belongs to question 1, and a yes is about what was shown.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_service_with_another_question_gets_no_yes() {
-    let (home, asked) = service(17, 2, "not_answered");
+    let (home, asked) = service(19, 2, "not_answered");
     let out = run(&home, &["count", "--on"]).await;
     assert_eq!(out.status.code(), Some(3));
     assert!(!text(&out.stdout).contains(ASKED));
@@ -145,14 +145,17 @@ async fn a_service_with_another_question_gets_no_yes() {
     assert!(run(&home, &["count", "--off"]).await.status.success());
 }
 
-/// AC-14: 16 is also a service that knows the requests and takes no yes.
+/// AC-14: 16 to 18 are also services that know the requests and take no yes.
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_14_an_older_service_is_named() {
-    let (home, asked) = service(16, 1, "not_answered");
-    for args in [&["count"][..], &["count", "--on"], &["count", "--off"]] {
-        let out = run(&home, args).await;
-        assert_eq!(out.status.code(), Some(1), "{args:?}");
-        assert!(text(&out.stderr).contains("weavr daemon stop"), "{args:?}");
+    for contract in [15, 16, 18] {
+        let (home, asked) = service(contract, 1, "not_answered");
+        for args in [&["count"][..], &["count", "--on"], &["count", "--off"]] {
+            let out = run(&home, args).await;
+            assert_eq!(out.status.code(), Some(1), "{contract} {args:?}");
+            let said = text(&out.stderr);
+            assert!(said.contains("weavr daemon stop"), "{contract} {args:?}");
+        }
+        assert_eq!(answers(&asked), [Value::Null; 0], "{contract}");
     }
-    assert_eq!(answers(&asked), [Value::Null; 0]);
 }

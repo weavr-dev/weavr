@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.18) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-27 (v1.21) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -16,6 +16,7 @@ This file holds three things: which module owns what, in which direction modules
 | `protocol` | Versioned message envelopes, field validation, error codes | Shared core | Yes |
 | `relay` | The link, finding the connected device, routing envelopes, receipts | Server, and the link client on the device | Yes |
 | `conversation` | Request life cycle, inbox, draft, running the intake and release gates, conversation history | Device; state information on the server | Yes |
+| `remote` (🟡) | Reaching a terminal from a browser: turning it on, pairing browsers, the encrypted stream, what a browser may ask for (ADR-0025) | Device; the page is part of the closed service | Yes |
 | `update` (🟡) | Looking for a newer release, checking it, putting its programs in place | Device | No |
 | `count` (🟡) | The daily count: the question to its user, the answer, what is sent after a yes, and when (ADR-0024) | Device; sums at the closed service | No |
 
@@ -23,7 +24,7 @@ This file holds three things: which module owns what, in which direction modules
 
 **Surfaces are not modules.** `cli`, `tui`, `web`, `mcp`, and later `desktop` and `mobile`, only call module commands and show the result. Each module spec defines its own commands and screens; the shared shell of a surface (navigation, responsive frame) comes with its own surface spec.
 
-**Not modules yet.** Reading audit records, notifications and usage-limit reports are candidates once there is a need. Until then `policy` writes the decision record and `relay` the delivery record. The `remote-1` spec proposes a new module, `remote` (🟡); it still needs an ADR.
+**Not modules yet.** Reading audit records, notifications and usage-limit reports are candidates once there is a need. Until then `policy` writes the decision record and `relay` the delivery record.
 
 ## Who owns a concept
 
@@ -68,6 +69,7 @@ A module knows another one (calls its queries or commands) only if this table sa
 | `policy` | `identity`, `team` | A decision needs account, device and membership |
 | `relay` | `protocol`, `identity`, `policy` | Validates the envelope, knows who is connected, asks for a decision before delivery |
 | `conversation` | `protocol`, `policy`, `session`, `adapter`, `relay` | Runs the request: checks the target session, applies the gates, gets the draft from the adapter, sends the answer |
+| `remote` (🟡) | `protocol`, `identity`, `policy`, `session`, `adapter`, `relay`, `conversation` | Runs the stream of a browser: checks whose it is, asks for a decision, reads terminals and agents and passes on what is typed; hands the owner's decision on a question to the gates of `conversation` |
 
 ```mermaid
 flowchart BT
@@ -83,9 +85,16 @@ flowchart BT
   conversation --> session
   conversation --> adapter
   conversation --> relay
+  remote --> protocol
+  remote --> identity
+  remote --> policy
+  remote --> session
+  remote --> adapter
+  remote --> relay
+  remote --> conversation
 ```
 
-`relay` hands an incoming envelope to `conversation` through an extension point; it does not know `conversation`. `session` and `adapter` know none of the modules that need an account, so use without an account compiles and runs on its own.
+`relay` hands an incoming envelope to `conversation` through an extension point; it does not know `conversation`. The same holds for a stream that a browser opens and `remote`. No module knows `remote`. `session` and `adapter` know none of the modules that need an account, so use without an account compiles and runs on its own.
 
 ## Designing a module boundary
 
@@ -116,6 +125,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-8`](../specs/2026-12-23-session-8.md) | `session` | Moving tabs and workspaces, and their order | — | v1, implemented |
 | [`session-9`](../specs/2026-12-24-session-9.md) | `session` | Pinned terminals, in the desktop app | — | v1, implemented |
 | [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v3, implemented |
+| [`session-11`](../specs/2026-12-27-session-11.md) | `session` | A pane and a tab at another place, and a tab that is pinned | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -157,6 +167,9 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`mods-2`](../specs/2026-12-26-mods-2.md) | surface: desktop app | A gallery that anybody fills, a page for each entry, updates | — | v1.1 (asked for by the founder, 2026-12-26; details under delegated approval), implemented |
 | [`mods-3`](../specs/2026-12-26-mods-3.md) | surface: desktop app | What a mod does without being seen first: lines for agents, and starting one | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval) |
 | [`arrange-1`](../specs/2026-12-26-arrange-1.md) | surface: desktop app, web client | The column that shrinks to a strip and widens when somebody points at it; mods in it | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval) |
+| [`arrange-2`](../specs/2026-12-27-arrange-2.md) | surface: desktop app | A tab or a pane is taken to another place, by mouse, by keyboard or from a menu | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
+| [`arrange-3`](../specs/2026-12-27-arrange-3.md) | surface: desktop app | How a pinned tab looks, and pinning by moving | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented. Still open, as the spec says: two names that begin the same have the same letters, and the web client does not tell a pinned tab apart |
+| [`arrange-4`](../specs/2026-12-27-arrange-4.md) | surface: desktop app | The list, the team's messages and panels of mods stand at the left, the right or the bottom, open or small | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented in part: the list and the messages at the left or right, panels at all three sides, small parts and looking at them, moving, designs and "as usual" with "Undo". Not yet: the list and the messages at the bottom, one pane at a time in a narrow window |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.

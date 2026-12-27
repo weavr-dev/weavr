@@ -1,7 +1,7 @@
 ---
 title: Messages in the team
 summary: Write to teammates in the app, and let a word such as /review bring work to your agent, with your yes.
-order: 16
+order: 17
 group: Together
 ---
 

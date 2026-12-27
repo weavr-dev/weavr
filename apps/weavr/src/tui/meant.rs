@@ -92,6 +92,8 @@ fn does_harm(action: &Action) -> bool {
         | Action::TurnBrowsersOff
         | Action::PairBrowser
         | Action::ForgetBrowser(_)
+        | Action::LetAnswer(_)
+        | Action::EndAnswering(_)
         | Action::CancelLogin
         | Action::AddAccount
         | Action::UseAccount(_)
@@ -152,6 +154,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::CopyPairCode
         | Action::CopyLiveCode
         | Action::AskForgetBrowser { .. }
+        | Action::AskLetAnswer { .. }
         | Action::AskRemoveAccount(_)
         | Action::TakeBackClosed
         | Action::ToggleAskClosing
@@ -167,6 +170,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::ChooseToContinue
         | Action::RenameTab(_)
         | Action::MoveTab(..)
+        | Action::PinTab(..)
         | Action::MoveWorkspace(..)
         | Action::ShowSession(_)
         | Action::RenameSession(_)

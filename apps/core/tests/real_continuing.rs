@@ -152,6 +152,7 @@ impl Place {
             path: folder.to_owned(),
             layout,
             revision: None,
+            knows_pins: true,
         };
         assert_eq!(self.call(save).await, Response::Saved);
     }

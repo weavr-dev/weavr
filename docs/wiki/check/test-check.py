@@ -10,7 +10,7 @@ def png(wide, tall, more=0):
     return b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + wide.to_bytes(4, "big") + tall.to_bytes(4, "big") + bytes(5 + more) + b"\0\0\0\0IEND\xaeB`\x82"
 
 class Forms(unittest.TestCase):
-    def said(self, more, picture=None, name=PAGE, order="13"):
+    def said(self, more, picture=None, name=PAGE, order="14"):
         """What the check says of the page with `more` at its end in both languages, and the line of `more`."""
         with tempfile.TemporaryDirectory() as folder:
             root = os.path.join(folder, "wiki")
@@ -20,7 +20,7 @@ class Forms(unittest.TestCase):
                     text = file.read()
                 os.rename(os.path.join(root, lang, PAGE), os.path.join(root, lang, name))
                 with open(os.path.join(root, lang, name), "w", encoding="utf-8", newline="\n") as file:
-                    file.write(text.replace("\norder: 13\n", f"\norder: {order}\n") + f"\n{more}\n")
+                    file.write(text.replace("\norder: 14\n", f"\norder: {order}\n") + f"\n{more}\n")
             if picture is not None:
                 os.makedirs(os.path.join(root, "pictures"), exist_ok=True)
                 with open(os.path.join(root, "pictures", "one.png"), "wb") as file:

@@ -9,6 +9,8 @@ mod support;
 use std::time::Duration;
 
 use support::*;
+use weavr_client::{Request, Response, StatePaths};
+use weavr_types::{Direction, Layout, PaneId, Panes, SessionId, SplitDir};
 
 /// Deniz owns a team with Elif in it and runs a session named `frontend`.
 fn setup(server: &str) -> (TestHome, TestHome) {
@@ -473,6 +475,67 @@ async fn a_new_name_and_an_end_reach_teammates_at_once() {
         .iter()
         .all(|s| s["state"] != "running")));
     assert!(wait_until(soon, || seen(&elif).is_empty()));
+}
+
+/// `session-11` AC-11: where a pane stands decides nothing about who sees it (WR-SEC-03).
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_11_moving_panes_and_pinning_change_no_share_and_nothing_a_teammate_finds() {
+    let Some(server) = test_relay().await else {
+        return;
+    };
+    let (deniz, elif) = setup(&server);
+    let work = deniz.path().join("shop");
+    std::fs::create_dir_all(&work).unwrap();
+    let [shared, own, third] = ["api", "notes", "log"].map(|name| {
+        let id = deniz.start_shell(name, Some(&work));
+        SessionId::parse(&id).unwrap()
+    });
+    ok(&deniz, &["grant", "@elif", "api", "--ask", "--yes"]);
+    let soon = Duration::from_secs(3);
+    assert!(wait_until(soon, || seen(&elif) == ["api"]));
+
+    let paths = StatePaths::at(deniz.path());
+    let mut service = weavr_client::connect(&paths).await.unwrap();
+    // `api` beside `log`, and `notes` in a tab of its own.
+    let mut layout = Layout::new(Some(shared));
+    let log = layout.split(PaneId(0), SplitDir::SideBySide).unwrap();
+    layout.assign(log, third);
+    let notes = layout.new_tab("2");
+    layout.assign(notes, own);
+    let mut save = async |layout: &Layout| {
+        let request = Request::SaveLayout {
+            path: work.clone(),
+            layout: layout.clone(),
+            revision: None,
+            knows_pins: true,
+        };
+        assert_eq!(service.call(request).await.unwrap(), Response::Saved);
+        service.call(Request::SharesHere).await.unwrap()
+    };
+    let here = save(&layout).await;
+    let shares = || {
+        let given = json(&deniz, &["grants", "--json"]);
+        (given, received(&elif), seen(&elif))
+    };
+    let before = shares();
+    assert_eq!(before.1.len(), 1);
+
+    // The tab of the shared one is pinned. The unshared one goes beside the shared one, and that one gets a tab of its own.
+    let moves: [fn(&mut Layout, PaneId) -> bool; 4] = [
+        |l, _| l.pin_tab(PaneId(0), true),
+        |l, notes| l.move_beside(Panes::Tab(notes), Direction::Right, Panes::One(PaneId(0))),
+        |l, _| l.move_to_row(Panes::One(PaneId(0)), 0),
+        |l, notes| l.move_beside(Panes::One(PaneId(0)), Direction::Up, Panes::Tab(notes)),
+    ];
+    for step in moves {
+        assert!(step(&mut layout, notes));
+        assert_eq!(save(&layout).await, here);
+        assert_eq!(shares(), before);
+    }
+    // What is sent later has come, so nothing that a move sent is still on its way.
+    ok(&deniz, &["session", "rename", "api", "vitrin"]);
+    assert!(wait_until(soon, || seen(&elif) == ["vitrin"]));
+    assert_eq!(received(&elif).len(), 1);
 }
 
 #[test]

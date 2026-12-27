@@ -263,7 +263,7 @@ impl App {
     }
 
     /// The tabs in which nothing runs, also empty ones; not those with a conversation that can
-    /// go on.
+    /// go on, and no pinned ones.
     fn ended_tabs(&self) -> Vec<usize> {
         let over = |id: &&SessionId| {
             let ended = self.sessions.get(*id).is_some_and(|s| s.ended.is_some());
@@ -273,7 +273,7 @@ impl App {
         let ended = tabs.filter(|(_, tab)| {
             let mut shown = Vec::new();
             shown.extend(tab.root.sessions());
-            shown.iter().all(over)
+            !tab.pinned && shown.iter().all(over)
         });
         ended.map(|(index, _)| index).collect()
     }
@@ -744,6 +744,15 @@ mod tests {
         assert_eq!(app.layout.tabs.len(), 1);
         assert_eq!(app.terminal_in_focus(), Some(&sid('c')), "it runs");
         assert!(!menu(&mut app).contains("ended tabs"));
+
+        // A pinned one is passed over and does not count (`session-11` D-4).
+        let mut app = four();
+        let (_, pinned) = app.pane_of(&sid('b')).unwrap();
+        app.layout.pin_tab(pinned, true);
+        app.on_ended(&sid('b'), Some(3));
+        assert!(menu(&mut app).contains("Close the 2 ended tabs"));
+        click(&mut app, "Close the 2 ended tabs", Instant::now());
+        assert_eq!(app.layout.sessions(), ['b', 'c'].map(sid));
 
         // The command list has it wherever one is.
         let mut app = four();

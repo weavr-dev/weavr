@@ -1,8 +1,8 @@
 ---
 title: Bütün komutlar
 summary: Her weavr komutu bir örnekle, seçenekleri ve betikler için çıkış kodları.
-order: 11
-group: Kullanım
+order: 12
+group: Terminalde
 ---
 
 # Bütün komutlar

@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use weavr_types::{Finished, Leaving, SessionId, workspace_key};
+use weavr_types::{Finished, Leaving, Panes, SessionId, workspace_key};
 
 use super::app::{App, Effect};
 use crate::ipc::SessionView;
@@ -114,15 +114,19 @@ impl App {
         let starters = listed.iter().filter_map(|t| self.starter_of(&t.id));
         let starters: Vec<&str> = starters.map(SessionId::as_str).collect();
         over.retain(|(_, one)| one.may_leave(starters.iter().copied()));
-        let any = !over.is_empty();
+        let mut any = false;
         for id in over.into_iter().map(|(id, _)| id).collect::<Vec<_>>() {
-            self.leaves(id);
+            any |= self.leaves(id);
         }
         any
     }
 
-    fn leaves(&mut self, id: SessionId) {
+    /// `false`: it is alone in a pinned tab and stays.
+    fn leaves(&mut self, id: SessionId) -> bool {
         if let Some((_, pane)) = self.pane_of(&id) {
+            if self.layout.keeps(Panes::One(pane)) {
+                return false;
+            }
             self.layout.close(pane);
         }
         let gone = Gone {
@@ -135,6 +139,7 @@ impl App {
         all.push(gone);
         let older = all.len().saturating_sub(REMEMBERED);
         all.drain(..older);
+        true
     }
 
     /// Shows the last one that left this workspace, and that is still known, in a tab in front;
@@ -288,6 +293,26 @@ mod tests {
         app.finished_leave(begin, 0);
         assert!(app.finished_leave(begin + 10 * HELPER_STAYS, 0));
         assert_eq!(list(&app), ["lead", "review", "lint", "logs"]);
+    }
+
+    /// `session-11` P-3 and P-4: alone in a pinned tab it stays; beside another one it goes.
+    #[test]
+    fn one_in_a_pinned_tab_leaves_only_what_is_beside_it() {
+        let (mut app, begin) = (app(), Instant::now());
+        for id in ['c', 'd'] {
+            let (_, pane) = app.pane_of(&sid(id)).unwrap();
+            app.layout.pin_tab(pane, true);
+            app.on_ended(&sid(id), Some(0));
+        }
+        app.finished_leave(begin, 0);
+        assert!(app.finished_leave(begin + HELPER_STAYS, 0));
+        assert_eq!(list(&app), ["logs", "lead", "review", "lint"]);
+        let later = begin + 2 * HELPER_STAYS;
+        assert!(!app.finished_leave(later, 0), "nothing to store again");
+        app.on_keys(b"\x02u", AREA);
+        assert!(app.pane_of(&sid('c')).is_some(), "the one that left");
+        app.on_keys(b"\x02u", AREA);
+        assert!(rows(&app, (120, 30)).concat().contains("Nothing to undo"));
     }
 
     /// Its time begins when the person goes to another tab.
