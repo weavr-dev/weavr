@@ -392,6 +392,23 @@ mod tests {
         assert_eq!(app.layout, before);
     }
 
+    /// `session-11` M-8.
+    #[test]
+    fn what_was_shown_anew_meanwhile_is_not_there_twice() {
+        let mut app = app();
+        // `web` is closed. `api` goes to the background and comes back in a tab of its own.
+        let (sessions, why) = whys(&app.on_keys(b"\x02x", AREA));
+        let mut effects = Vec::new();
+        app.told_what_goes_on(why, &sessions, Some(vec![]), Instant::now(), &mut effects);
+        app.on_keys(b"\x02B", AREA);
+        assert_eq!(app.hidden_sessions(), [sid('a')]);
+        app.act(Action::ShowSession(sid('a')), AREA, &mut effects);
+        app.act(Action::TakeBackClosed, AREA, &mut effects);
+        let mut shown = app.layout.sessions();
+        shown.sort_by_key(ToString::to_string);
+        assert_eq!(shown, [sid('a'), sid('b'), sid('c')]);
+    }
+
     #[test]
     fn in_a_workspace_that_was_left_or_changed_the_tab_is_not_put_back() {
         let mut app = app();

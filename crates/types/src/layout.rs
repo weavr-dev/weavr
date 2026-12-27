@@ -26,6 +26,22 @@ pub enum Direction {
     Down,
 }
 
+/// What is moved, or what it is put beside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panes {
+    /// This pane alone.
+    One(PaneId),
+    /// All panes of the tab that has this one: the number of a tab changes while others move.
+    Tab(PaneId),
+}
+
+impl Panes {
+    fn pane(self) -> PaneId {
+        let (Panes::One(pane) | Panes::Tab(pane)) = self;
+        pane
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaneNode {
     /// `session: None` is an empty pane (for example after a restart, D-5).
@@ -76,6 +92,16 @@ pub struct Tab {
     pub title: Option<String>,
     pub root: PaneNode,
     pub focus: PaneId,
+}
+
+impl Tab {
+    /// Takes `pane` away from the others; its sibling takes the space.
+    fn lose(&mut self, pane: PaneId) {
+        remove_leaf(&mut self.root, pane);
+        if self.focus == pane {
+            self.focus = first_leaf(&self.root);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +214,48 @@ fn remove_leaf(node: &mut PaneNode, target: PaneId) -> bool {
     }
 }
 
+/// `new` at the given side of `there`, each with half of the room.
+fn halves(there: PaneNode, side: Direction, new: PaneNode) -> PaneNode {
+    let (dir, first, second) = match side {
+        Direction::Left => (SplitDir::SideBySide, new, there),
+        Direction::Right => (SplitDir::SideBySide, there, new),
+        Direction::Up => (SplitDir::Stacked, new, there),
+        Direction::Down => (SplitDir::Stacked, there, new),
+    };
+    PaneNode::Split {
+        dir,
+        ratio_permille: 500,
+        first: Box::new(first),
+        second: Box::new(second),
+    }
+}
+
+/// How panes stand to each other, without their sizes.
+#[derive(PartialEq)]
+enum Standing {
+    Pane(PaneId),
+    /// In one line, two or more. None of them is a line in the same direction.
+    Line(SplitDir, Vec<Standing>),
+}
+
+fn standing(node: &PaneNode) -> Standing {
+    match node {
+        PaneNode::Leaf { pane, .. } => Standing::Pane(*pane),
+        PaneNode::Split {
+            dir, first, second, ..
+        } => {
+            let mut line = Vec::new();
+            for half in [first, second] {
+                match standing(half) {
+                    Standing::Line(inner, panes) if inner == *dir => line.extend(panes),
+                    other => line.push(other),
+                }
+            }
+            Standing::Line(*dir, line)
+        }
+    }
+}
+
 enum Resized {
     NotFound,
     FoundLeaf,
@@ -278,6 +346,10 @@ impl Layout {
         self.tabs.get(self.active_tab)
     }
 
+    fn tab_of(&self, pane: PaneId) -> Option<usize> {
+        self.tabs.iter().position(|tab| contains(&tab.root, pane))
+    }
+
     fn fresh_pane(&mut self) -> PaneId {
         let pane = PaneId(self.next_pane);
         self.next_pane += 1;
@@ -286,7 +358,7 @@ impl Layout {
 
     /// Splits `pane`; the new pane is empty, takes half the space and gets the focus.
     pub fn split(&mut self, pane: PaneId, dir: SplitDir) -> Option<PaneId> {
-        let index = self.tabs.iter().position(|t| contains(&t.root, pane))?;
+        let index = self.tab_of(pane)?;
         let fresh = self.fresh_pane();
         let tab = &mut self.tabs[index];
         replace_leaf(&mut tab.root, pane, &mut |leaf| PaneNode::Split {
@@ -304,7 +376,7 @@ impl Layout {
 
     /// Removes `pane`; its sibling takes the space. A tab without panes is removed.
     pub fn close(&mut self, pane: PaneId) {
-        let Some(index) = self.tabs.iter().position(|t| contains(&t.root, pane)) else {
+        let Some(index) = self.tab_of(pane) else {
             return;
         };
         let tab = &mut self.tabs[index];
@@ -318,10 +390,7 @@ impl Layout {
                 background.extend(session.take());
             }
         });
-        remove_leaf(&mut tab.root, pane);
-        if tab.focus == pane {
-            tab.focus = first_leaf(&tab.root);
-        }
+        tab.lose(pane);
     }
 
     /// Removes the tab at `index`; the sessions its panes show keep running.
@@ -340,35 +409,58 @@ impl Layout {
     }
 
     /// Puts back a tab as it was before it, or a pane of it, was closed: to its place, in front.
-    /// Where its other panes were changed meanwhile, what was closed gets a tab of its own.
-    pub fn put_back(&mut self, index: usize, tab: Tab) {
-        let of = |tab: &Tab| -> Vec<PaneId> { tab.root.leaves().iter().map(|l| l.0).collect() };
-        let panes = of(&tab);
-        let rest = |other: &Tab| of(other).iter().any(|pane| panes.contains(pane));
-        let missing: Vec<SessionId> = {
-            let shown = self.sessions();
-            let all = tab.root.sessions().into_iter();
-            all.filter(|s| !shown.contains(s)).cloned().collect()
+    /// A pane of it that stayed shows what it shows by now. Where its panes are in several tabs
+    /// by now, or in one with others, or one of its sessions is shown in another pane, only the
+    /// panes that are missing come back, in one tab of their own. No session is there twice.
+    pub fn put_back(&mut self, index: usize, mut tab: Tab) {
+        let closed = tab.root.clone();
+        let of_it = |(pane, session): (PaneId, Option<&SessionId>)| {
+            closed.leaf(pane).is_some() || session.is_some_and(|s| closed.pane_of(s).is_some())
         };
-        match self.tabs.iter().position(rest) {
-            Some(at) if of(&self.tabs[at]).iter().all(|pane| panes.contains(pane)) => {
-                self.tabs[at] = tab;
-                self.active_tab = at;
-            }
-            Some(_) => {
-                for session in &missing {
-                    let name = (self.tabs.len() + 1).to_string();
-                    let pane = self.new_tab(&name);
-                    self.assign(pane, session.clone());
-                }
-            }
-            None => {
+        let in_place = |(pane, session): (PaneId, Option<&SessionId>)| {
+            let before = session.and_then(|s| closed.pane_of(s));
+            closed.leaf(pane).is_some() && before.is_none_or(|before| before == pane)
+        };
+        let holds = |other: &Tab| other.root.leaves().into_iter().any(of_it);
+        let mut rests = (0..self.tabs.len()).filter(|at| holds(&self.tabs[*at]));
+        match (rests.next(), rests.next()) {
+            (None, _) => {
                 let at = index.min(self.tabs.len());
                 self.tabs.insert(at, tab);
                 self.active_tab = at;
             }
+            (Some(at), None) if self.tabs[at].root.leaves().into_iter().all(in_place) => {
+                let rest = std::mem::replace(&mut self.tabs[at], tab).root;
+                for_each_leaf(&mut self.tabs[at].root, &mut |pane, slot| {
+                    if let Some(session) = rest.leaf(pane) {
+                        *slot = session.cloned();
+                    }
+                });
+                self.active_tab = at;
+            }
+            _ => {
+                let shown = self.sessions();
+                let missing = |(pane, session): (PaneId, Option<&SessionId>)| {
+                    self.tab_of(pane).is_none() && session.is_some_and(|s| !shown.contains(s))
+                };
+                let (back, stays): (Vec<_>, Vec<_>) =
+                    closed.leaves().into_iter().partition(|leaf| missing(*leaf));
+                if back.is_empty() {
+                    return;
+                }
+                for (pane, _) in stays {
+                    tab.lose(pane);
+                }
+                self.tabs.push(Tab {
+                    name: (self.tabs.len() + 1).to_string(),
+                    title: None,
+                    ..tab
+                });
+                self.active_tab = self.tabs.len() - 1;
+            }
         }
-        self.background.retain(|s| !missing.contains(s));
+        let shown = self.sessions();
+        self.background.retain(|s| !shown.contains(s));
     }
 
     /// Moves the tab at `from` to the place `to`; the tab in front stays in front.
@@ -385,6 +477,101 @@ impl Layout {
             at if to <= at && at < from => at + 1,
             at => at,
         };
+    }
+
+    /// Puts `what` at the given side of `of`, where it takes half of that room. A tab brings
+    /// all its panes as they stand; the tab it came from is gone, and the one it came into
+    /// keeps its name. Where one pane goes away, its sibling takes the space, and a tab without
+    /// panes is removed. Every pane keeps its number and its session, and none goes to the
+    /// background. What was moved is in front with its chosen pane.
+    ///
+    /// `true`: it was moved. `false`: the layout is exactly as it was, sizes, chosen panes and
+    /// the tab in front included. That is so when the panes stand to each other like that
+    /// already (three side by side are the same whichever two were split first), when `what`
+    /// would go beside itself or into its own tab as a whole, and when a pane is not here.
+    pub fn move_beside(&mut self, what: Panes, side: Direction, of: Panes) -> bool {
+        self.change(|layout| {
+            let (from, to) = (layout.tab_of(what.pane())?, layout.tab_of(of.pane())?);
+            let whole = layout.is_whole_tab(what, from);
+            if what == of || (whole && from == to) {
+                return None;
+            }
+            let moved = layout.take_out(what, from);
+            let to = if whole && from < to { to - 1 } else { to };
+            let tab = &mut layout.tabs[to];
+            tab.focus = moved.focus;
+            match of {
+                Panes::One(pane) => {
+                    replace_leaf(&mut tab.root, pane, &mut |leaf| {
+                        halves(leaf, side, moved.root.clone())
+                    });
+                }
+                Panes::Tab(_) => tab.root = halves(tab.root.clone(), side, moved.root),
+            }
+            layout.active_tab = to;
+            Some(())
+        })
+    }
+
+    /// Puts `what` into the row of tabs at `gap`, counted before anything moves: 0 is before the
+    /// first tab, the number of tabs is behind the last one.
+    ///
+    /// A pane that has others beside it becomes a tab of its own, named by its place like a new
+    /// one, and is in front; its sibling takes its space. A pane that is alone is its tab: like
+    /// any whole tab it goes there with its name, and the tab in front stays in front. Every
+    /// pane keeps its number and its session, and none goes to the background.
+    ///
+    /// `true`: it was moved. `false`: the layout is exactly as it was, because the tab stands
+    /// there already, or the pane or the gap is not here.
+    pub fn move_to_row(&mut self, what: Panes, gap: usize) -> bool {
+        self.change(|layout| {
+            let from = layout.tab_of(what.pane())?;
+            if gap > layout.tabs.len() {
+                return None;
+            }
+            if layout.is_whole_tab(what, from) {
+                layout.move_tab(from, if from < gap { gap - 1 } else { gap });
+            } else {
+                let tab = layout.take_out(what, from);
+                layout.tabs.insert(gap, tab);
+                layout.active_tab = gap;
+            }
+            Some(())
+        })
+    }
+
+    /// Makes a change only if the panes stand differently after it; whether they do.
+    fn change(&mut self, change: impl FnOnce(&mut Layout) -> Option<()>) -> bool {
+        let standing = |layout: &Layout| -> Vec<Standing> {
+            layout.tabs.iter().map(|tab| standing(&tab.root)).collect()
+        };
+        let mut after = self.clone();
+        let changed = change(&mut after).is_some() && standing(&after) != standing(self);
+        if changed {
+            *self = after;
+        }
+        changed
+    }
+
+    /// Whether `what`, which is in the tab at `index`, is all of it.
+    fn is_whole_tab(&self, what: Panes, index: usize) -> bool {
+        matches!(what, Panes::Tab(_)) || matches!(self.tabs[index].root, PaneNode::Leaf { .. })
+    }
+
+    /// Takes `what` out of the tab at `index`, as a tab. Its sessions do not go to the background.
+    fn take_out(&mut self, what: Panes, index: usize) -> Tab {
+        if self.is_whole_tab(what, index) {
+            return self.tabs.remove(index);
+        }
+        let (pane, tab) = (what.pane(), &mut self.tabs[index]);
+        let session = tab.root.leaf(pane).flatten().cloned();
+        tab.lose(pane);
+        Tab {
+            name: (self.tabs.len() + 1).to_string(),
+            title: None,
+            root: PaneNode::Leaf { pane, session },
+            focus: pane,
+        }
     }
 
     /// Grows `pane` by `delta_permille` of its split (negative shrinks), within 10–90 %.
@@ -673,7 +860,7 @@ mod tests {
     };
 
     fn sid(c: char) -> SessionId {
-        SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
+        SessionId::parse(&format!("ses_{:032x}", u32::from(c))).unwrap()
     }
 
     fn leaves(node: &PaneNode) -> Vec<(PaneId, Option<SessionId>)> {
@@ -1027,5 +1214,586 @@ mod tests {
         assert_eq!(layout.sessions(), all);
         assert_eq!(layout.active_tab, 2);
         assert!(!layout.is_background(&sid('b')));
+    }
+
+    /// The pane that shows `sid(c)` in the pictures below.
+    fn pane(c: char) -> PaneId {
+        PaneId(u32::from(c) - u32::from('a'))
+    }
+
+    /// A layout from its picture. `(a|b)` are side by side and `(a/b)` one above the other, in
+    /// halves; in `(a|7b)` the first has 70 %. `*` stands before the tab in front, and the
+    /// chosen pane of a tab is a capital letter.
+    fn drawn(picture: &str) -> Layout {
+        fn node(rest: &mut std::iter::Peekable<std::str::Chars>, chosen: &mut PaneId) -> PaneNode {
+            let c = rest.next().unwrap();
+            if c != '(' {
+                let id = c.to_ascii_lowercase();
+                if c.is_ascii_uppercase() {
+                    *chosen = pane(id);
+                }
+                return PaneNode::Leaf {
+                    pane: pane(id),
+                    session: Some(sid(id)),
+                };
+            }
+            let first = Box::new(node(rest, chosen));
+            let dir = match rest.next().unwrap() {
+                '|' => SplitDir::SideBySide,
+                _ => SplitDir::Stacked,
+            };
+            let tenths = rest.next_if(char::is_ascii_digit);
+            let tenths = tenths.and_then(|c| c.to_digit(10)).unwrap_or(5);
+            let second = Box::new(node(rest, chosen));
+            assert_eq!(rest.next(), Some(')'));
+            PaneNode::Split {
+                dir,
+                ratio_permille: u16::try_from(tenths * 100).unwrap(),
+                first,
+                second,
+            }
+        }
+        let mut layout = Layout::new(None);
+        layout.next_pane = 26;
+        layout.tabs.clear();
+        for (at, tab) in picture.split(' ').enumerate() {
+            if tab.starts_with('*') {
+                layout.active_tab = at;
+            }
+            let mut focus = PaneId(u32::MAX);
+            let mut rest = tab.trim_start_matches('*').chars().peekable();
+            let root = node(&mut rest, &mut focus);
+            layout.tabs.push(Tab {
+                name: (at + 1).to_string(),
+                title: None,
+                root,
+                focus,
+            });
+        }
+        layout
+    }
+
+    fn picture(layout: &Layout) -> String {
+        fn node(from: &PaneNode, chosen: PaneId) -> String {
+            match from {
+                PaneNode::Leaf { pane: id, session } => {
+                    let c = char::from(b'a' + u8::try_from(id.0).unwrap());
+                    assert_eq!(*session, Some(sid(c)), "it keeps its pane");
+                    let shown = if *id == chosen {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    };
+                    shown.to_string()
+                }
+                PaneNode::Split {
+                    dir,
+                    ratio_permille,
+                    first,
+                    second,
+                } => {
+                    let line = match dir {
+                        SplitDir::SideBySide => '|',
+                        SplitDir::Stacked => '/',
+                    };
+                    let tenths = match ratio_permille {
+                        500 => String::new(),
+                        other => (other / 100).to_string(),
+                    };
+                    let (first, second) = (node(first, chosen), node(second, chosen));
+                    format!("({first}{line}{tenths}{second})")
+                }
+            }
+        }
+        let tabs = layout.tabs.iter().enumerate().map(|(at, tab)| {
+            let front = if at == layout.active_tab { "*" } else { "" };
+            format!("{front}{}", node(&tab.root, tab.focus))
+        });
+        tabs.collect::<Vec<_>>().join(" ")
+    }
+
+    const SIDES: [Direction; 4] = [
+        Direction::Left,
+        Direction::Right,
+        Direction::Up,
+        Direction::Down,
+    ];
+
+    fn one(c: char) -> Panes {
+        Panes::One(pane(c))
+    }
+
+    fn tab(c: char) -> Panes {
+        Panes::Tab(pane(c))
+    }
+
+    /// Moves in the layout of `before` and says that something changed.
+    fn beside(before: &str, what: Panes, side: Direction, of: Panes) -> String {
+        let mut layout = drawn(before);
+        assert!(
+            layout.move_beside(what, side, of),
+            "{before}: {what:?} {side:?} {of:?}"
+        );
+        picture(&layout)
+    }
+
+    #[test]
+    fn ac_1_a_pane_and_a_tab_go_to_each_side_of_a_pane_and_of_all_panes() {
+        let before = "*(A|7b) (c/3D)";
+        let cases = [
+            (
+                one('b'),
+                one('c'),
+                [
+                    "A *((B|c)/3d)",
+                    "A *((c|B)/3d)",
+                    "A *((B/c)/3d)",
+                    "A *((c/B)/3d)",
+                ],
+            ),
+            (
+                one('b'),
+                tab('c'),
+                [
+                    "A *(B|(c/3d))",
+                    "A *((c/3d)|B)",
+                    "A *(B/(c/3d))",
+                    "A *((c/3d)/B)",
+                ],
+            ),
+            (
+                tab('b'),
+                one('c'),
+                [
+                    "*(((A|7b)|c)/3d)",
+                    "*((c|(A|7b))/3d)",
+                    "*(((A|7b)/c)/3d)",
+                    "*((c/(A|7b))/3d)",
+                ],
+            ),
+            (
+                tab('b'),
+                tab('c'),
+                [
+                    "*((A|7b)|(c/3d))",
+                    "*((c/3d)|(A|7b))",
+                    "*((A|7b)/(c/3d))",
+                    "*((c/3d)/(A|7b))",
+                ],
+            ),
+        ];
+        for (what, of, after) in cases {
+            for (side, after) in SIDES.into_iter().zip(after) {
+                assert_eq!(beside(before, what, side, of), after, "{what:?} {of:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ac_1_what_goes_away_leaves_its_room_and_an_empty_tab_goes() {
+        use Direction::{Down, Left, Right};
+        // Three panes into a tab with two.
+        let three = beside("*(a|(B/3c)) (d|E)", tab('a'), Right, one('d'));
+        assert_eq!(three, "*((d|(a|(B/3c)))|e)");
+        // The last pane of a tab, before and behind the other tab.
+        assert_eq!(beside("*A (b|C)", one('a'), Down, one('b')), "*((b/A)|c)");
+        assert_eq!(
+            beside("(b|C) *A D", one('a'), Down, one('b')),
+            "*((b/A)|c) D"
+        );
+        // Inside one tab, beside all panes and beside one.
+        assert_eq!(
+            beside("*(a|7(B/c))", one('c'), Left, tab('c')),
+            "*(C|(a|7b))"
+        );
+        assert_eq!(
+            beside("*(a|7(B/3c))", one('a'), Down, one('b')),
+            "*((b/A)/3c)"
+        );
+    }
+
+    #[test]
+    fn ac_1_what_was_moved_is_in_front_wherever_that_was() {
+        for front in 0..3 {
+            for (what, of, after) in [
+                ('a', 'c', "B *(c|A)"),
+                ('c', 'a', "*(a|C) B"),
+                ('b', 'c', "A *(c|B)"),
+            ] {
+                for what in [one(what), tab(what)] {
+                    let mut layout = drawn("A B C");
+                    layout.active_tab = front;
+                    layout.tabs[2].title = Some("Shop".to_owned());
+                    let title = layout.tabs[usize::from(of == 'c') * 2].title.clone();
+                    assert!(layout.move_beside(what, Direction::Right, one(of)));
+                    assert_eq!(picture(&layout), after);
+                    let front = layout.active().unwrap();
+                    assert_eq!(front.title, title, "the tab it came into keeps its name");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ac_2_a_pane_becomes_a_tab_and_one_that_is_alone_takes_its_tab_along() {
+        let named = |before: &str| {
+            let mut layout = drawn(before);
+            for (tab, title) in layout.tabs.iter_mut().zip(["Shop", "Log", "Api"]) {
+                tab.title = Some(title.to_owned());
+            }
+            layout
+        };
+        for (gap, after) in ["*B A C D", "A *B C D", "A C *B D", "A C D *B"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut layout = named("(a|B) *C D");
+            assert!(layout.move_to_row(one('b'), gap));
+            assert_eq!(picture(&layout), after);
+            let new = layout.active().unwrap();
+            assert_eq!((new.name.as_str(), &new.title), ("4", &None));
+        }
+        // Alone, and with others as a whole tab: the one in front stays there.
+        for (what, gap, after) in [
+            (one('d'), 0, "D (a|B) *C"),
+            (one('d'), 1, "(a|B) D *C"),
+            (one('c'), 3, "(a|B) D *C"),
+            (tab('a'), 2, "*C (a|B) D"),
+            (tab('a'), 3, "*C D (a|B)"),
+        ] {
+            let mut layout = named("(a|B) *C D");
+            let (Panes::One(moved) | Panes::Tab(moved)) = what;
+            let before = layout.tabs[layout.tab_of(moved).unwrap()].clone();
+            assert!(layout.move_to_row(what, gap), "{what:?} {gap}");
+            assert_eq!(picture(&layout), after);
+            assert_eq!(layout.tabs[layout.tab_of(moved).unwrap()], before);
+        }
+    }
+
+    #[test]
+    fn ac_3_what_stands_there_already_or_is_not_there_changes_nothing() {
+        use Direction::{Down, Left, Right, Up};
+        let before = "(a|7(b|3C)) *D (e/2(F|g))";
+        let mut cases = vec![
+            // Three in a row are three in a row, whichever two of them were split first.
+            (one('b'), Right, one('a')),
+            (one('a'), Left, one('b')),
+            (one('c'), Right, one('b')),
+            (one('c'), Right, tab('a')),
+            (one('a'), Left, tab('c')),
+            (one('e'), Up, tab('f')),
+            (one('g'), Right, one('f')),
+        ];
+        let nobody = 'z';
+        for side in SIDES {
+            cases.extend([
+                (one('a'), side, one('a')),
+                (one('d'), side, tab('d')),
+                (tab('d'), side, one('d')),
+                (tab('a'), side, one('b')),
+                (tab('a'), side, tab('c')),
+                (one(nobody), side, one('a')),
+                (tab(nobody), side, tab('a')),
+                (one('a'), side, one(nobody)),
+                (tab('a'), side, tab(nobody)),
+            ]);
+        }
+        let layout = drawn(before);
+        let bytes = serde_json::to_string(&layout).unwrap();
+        for (what, side, of) in cases {
+            let mut after = layout.clone();
+            let case = format!("{what:?} {side:?} {of:?}");
+            assert!(!after.move_beside(what, side, of), "{case}");
+            assert_eq!(serde_json::to_string(&after).unwrap(), bytes, "{case}");
+        }
+        for (what, gap) in [
+            (one('d'), 1),
+            (one('d'), 2),
+            (tab('a'), 0),
+            (tab('b'), 1),
+            (tab('e'), 3),
+            (tab('a'), 4),
+            (one('a'), 4),
+            (one(nobody), 0),
+            (tab(nobody), 0),
+        ] {
+            let mut after = layout.clone();
+            assert!(!after.move_to_row(what, gap), "{what:?} {gap}");
+            assert_eq!(serde_json::to_string(&after).unwrap(), bytes);
+        }
+        // Not the same: there it would stand above one of the two only.
+        assert_eq!(
+            beside(before, one('e'), Up, one('f')),
+            "(a|7(b|3C)) D *((E/f)|g)"
+        );
+        assert_eq!(
+            beside(before, one('b'), Down, one('a')),
+            "*((a/B)|7c) D (e/2(F|g))"
+        );
+    }
+
+    #[test]
+    fn ac_4_what_was_taken_back_is_never_there_twice() {
+        use Direction::Down;
+        type Moves = fn(&mut Layout) -> bool;
+        let cases: [(Moves, &str); 6] = [
+            // The rest is in two tabs: each alone, or one of them with another terminal.
+            (|l| l.move_to_row(one('b'), 1), "A B D *C"),
+            (|l| l.move_beside(one('b'), Down, one('d')), "A (d/B) *C"),
+            (|l| l.move_beside(one('a'), Down, one('d')), "B (d/A) *C"),
+            // It is in one tab, with another terminal.
+            (|l| l.move_beside(tab('a'), Down, one('d')), "(d/(A|b)) *C"),
+            (|l| l.move_beside(tab('d'), Down, one('b')), "(a|(b/D)) *C"),
+            // It is by itself: everything is as before the closing.
+            (|l| l.move_beside(one('a'), Down, one('b')), "*(a|(b|C)) D"),
+        ];
+        for (moves, after) in cases {
+            let mut layout = drawn("*(a|(b|C)) D");
+            let closed = layout.tabs[0].clone();
+            layout.close(pane('c'));
+            assert!(layout.is_background(&sid('c')));
+            assert!(moves(&mut layout));
+            layout.put_back(0, closed);
+            assert_eq!(picture(&layout), after);
+            assert!(!layout.is_background(&sid('c')));
+        }
+    }
+
+    #[test]
+    fn ac_4_several_that_are_missing_come_back_together() {
+        let mut layout = drawn("*((a|b)/3(C|7d)) E");
+        let closed = layout.tabs[0].clone();
+        layout.close(pane('c'));
+        layout.close(pane('d'));
+        assert!(layout.move_to_row(one('b'), 2));
+        layout.put_back(0, closed);
+        assert_eq!(picture(&layout), "A E B *(C|7d)");
+    }
+
+    #[test]
+    fn ac_4_a_terminal_that_another_pane_shows_by_now_stays_there() {
+        // `a` was put in the background and shown again, which gives it another pane.
+        let mut layout = drawn("*(a|B)");
+        let closed = layout.tabs[0].clone();
+        layout.close(pane('b'));
+        layout.close(pane('a'));
+        let anew = layout.new_tab("1");
+        layout.assign(anew, sid('a'));
+        layout.put_back(0, closed.clone());
+        assert_eq!(layout.sessions(), [sid('a'), sid('b')]);
+        assert_eq!(layout.tabs[0].focus, anew);
+        // Once more: nothing is missing, so nothing comes.
+        let before = layout.clone();
+        layout.put_back(0, closed.clone());
+        assert_eq!(layout, before);
+        // A pane that stayed goes on with what was started in it meanwhile.
+        let mut layout = drawn("*(a|B)");
+        layout.close(pane('b'));
+        layout.assign(pane('a'), sid('f'));
+        layout.put_back(0, closed.clone());
+        assert_eq!(layout.sessions(), [sid('f'), sid('b')]);
+        // Also when that is the terminal of the pane that was closed.
+        layout.close(pane('b'));
+        layout.assign(pane('a'), sid('b'));
+        layout.put_back(0, closed);
+        assert_eq!(layout.sessions(), [sid('b')]);
+    }
+
+    /// Always the same numbers, so that a failure can be repeated.
+    struct Numbers(u64);
+
+    impl Numbers {
+        fn below(&mut self, end: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(end).unwrap()).unwrap()
+        }
+    }
+
+    fn valid_sizes(node: &PaneNode) -> bool {
+        match node {
+            PaneNode::Leaf { .. } => true,
+            PaneNode::Split {
+                ratio_permille,
+                first,
+                second,
+                ..
+            } => {
+                (MIN_RATIO..=MAX_RATIO).contains(ratio_permille)
+                    && valid_sizes(first)
+                    && valid_sizes(second)
+            }
+        }
+    }
+
+    /// The smallest rectangle around these panes of the tab in front.
+    fn room(layout: &Layout, panes: &[PaneId]) -> (u16, u16, u16, u16) {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 60_000,
+            height: 60_000,
+        };
+        let rects = pane_rects(layout.active().unwrap(), area);
+        let mine = rects.iter().filter(|(id, _)| panes.contains(id));
+        mine.fold((u16::MAX, u16::MAX, 0, 0), |(l, t, r, b), (_, rect)| {
+            (
+                l.min(rect.x),
+                t.min(rect.y),
+                r.max(rect.x + rect.width),
+                b.max(rect.y + rect.height),
+            )
+        })
+    }
+
+    /// `session-11` M-1, M-2, M-3, M-5 and M-8, over many layouts.
+    #[test]
+    fn whatever_is_moved_every_session_is_there_once_with_its_pane() {
+        let ids = |root: &PaneNode| -> Vec<PaneId> { root.leaves().iter().map(|l| l.0).collect() };
+        let (mut moved, mut stayed, mut back) = (0, 0, 0);
+        for seed in 1..=400 {
+            let mut by = Numbers(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed));
+            let mut layout = drawn("*A");
+            let mut closed: Vec<(usize, Tab)> = Vec::new();
+            // Which pane each session has got, and which of them are shown.
+            let mut home = vec![(pane('a'), sid('a'))];
+            let mut shown = vec![sid('a')];
+            for step in 0..60 {
+                let case = format!("seed {seed}, step {step}");
+                let all: Vec<PaneId> = layout.tabs.iter().flat_map(|t| ids(&t.root)).collect();
+                // Now and then one that is not there.
+                let mut any = || all.get(by.below(all.len() + 1)).copied();
+                let (a, b) = (any(), any());
+                let (a, b) = (a.unwrap_or(PaneId(999)), b.unwrap_or(PaneId(999)));
+                let kind = |tab: bool, id| if tab { Panes::Tab(id) } else { Panes::One(id) };
+                let what = kind(by.below(3) == 0, a);
+                let before = layout.clone();
+                let new = |layout: &mut Layout, id: PaneId, home: &mut Vec<_>| {
+                    let name = format!("ses_{:032x}", id.0);
+                    let session = SessionId::parse(&name).unwrap();
+                    layout.assign(id, session.clone());
+                    home.push((id, session.clone()));
+                    session
+                };
+                match by.below(8) {
+                    0 | 1 if all.len() < 12 => {
+                        let dir = [SplitDir::SideBySide, SplitDir::Stacked][by.below(2)];
+                        let fresh = match layout.split(a, dir) {
+                            Some(fresh) => fresh,
+                            None => layout.new_tab("new"),
+                        };
+                        shown.push(new(&mut layout, fresh, &mut home));
+                    }
+                    2 => {
+                        let by_how_much = i16::try_from(by.below(900)).unwrap() - 450;
+                        layout.resize(a, by_how_much);
+                    }
+                    3 => {
+                        if let Some(at) = layout.tab_of(a) {
+                            closed.push((at, layout.tabs[at].clone()));
+                            match what {
+                                Panes::One(_) => layout.close(a),
+                                Panes::Tab(_) => layout.close_tab(at),
+                            }
+                            shown = layout.sessions();
+                        }
+                    }
+                    4 => {
+                        if let Some((at, tab)) = closed.pop() {
+                            let of_it = tab.root.sessions().into_iter();
+                            let missing = of_it.filter(|s| !shown.contains(s)).cloned();
+                            let missing: Vec<_> = missing.collect();
+                            shown.extend(missing);
+                            layout.put_back(at, tab);
+                            back += 1;
+                        }
+                    }
+                    5 => {
+                        let gap = by.below(layout.tabs.len() + 2);
+                        let changed = layout.move_to_row(what, gap);
+                        assert_eq!(changed, layout != before, "{case}: {what:?} {gap}");
+                        if changed {
+                            moved += 1;
+                        } else {
+                            stayed += 1;
+                        }
+                        assert_eq!(layout.next_pane, before.next_pane, "{case}");
+                        assert_eq!(layout.background, before.background, "{case}");
+                    }
+                    _ => {
+                        let of = kind(by.below(3) == 0, b);
+                        let side = SIDES[by.below(4)];
+                        let changed = layout.move_beside(what, side, of);
+                        assert_eq!(
+                            changed,
+                            layout != before,
+                            "{case}: {what:?} {side:?} {of:?}"
+                        );
+                        assert_eq!(layout.next_pane, before.next_pane, "{case}");
+                        assert_eq!(layout.background, before.background, "{case}");
+                        if changed {
+                            moved += 1;
+                            let came = match what {
+                                Panes::One(id) => vec![id],
+                                Panes::Tab(id) => {
+                                    ids(&before.tabs[before.tab_of(id).unwrap()].root)
+                                }
+                            };
+                            let front = layout.active().unwrap();
+                            assert!(came.contains(&front.focus), "{case}");
+                            let beside = match of {
+                                Panes::One(id) => vec![id],
+                                Panes::Tab(_) => ids(&front.root)
+                                    .into_iter()
+                                    .filter(|id| !came.contains(id))
+                                    .collect(),
+                            };
+                            // Edge to edge at that side, in two halves.
+                            let (new, old) = (room(&layout, &came), room(&layout, &beside));
+                            let (first, second) = match side {
+                                Direction::Left | Direction::Up => (new, old),
+                                Direction::Right | Direction::Down => (old, new),
+                            };
+                            let (along, across) = match side {
+                                Direction::Left | Direction::Right => (
+                                    [first.0, first.2, second.0, second.2],
+                                    [first.1, first.3, second.1, second.3],
+                                ),
+                                Direction::Up | Direction::Down => (
+                                    [first.1, first.3, second.1, second.3],
+                                    [first.0, first.2, second.0, second.2],
+                                ),
+                            };
+                            assert_eq!(along[1], along[2], "{case}");
+                            assert!((along[1] - along[0]).abs_diff(along[3] - along[2]) <= 1);
+                            assert_eq!(across[..2], across[2..], "{case}");
+                        } else {
+                            stayed += 1;
+                        }
+                    }
+                }
+                let leaves = layout.tabs.iter().flat_map(|t| t.root.leaves());
+                let mut found: Vec<_> = leaves.map(|(p, s)| (p, s.unwrap().clone())).collect();
+                let mut wanted = home.clone();
+                wanted.retain(|(_, session)| shown.contains(session));
+                found.sort_by_key(|(id, _)| id.0);
+                wanted.sort_by_key(|(id, _)| id.0);
+                assert_eq!(found, wanted, "{case}");
+                assert!(
+                    layout.tabs.is_empty() || layout.active().is_some(),
+                    "{case}"
+                );
+                for tab in &layout.tabs {
+                    assert!(valid_sizes(&tab.root), "{case}");
+                    assert!(contains(&tab.root, tab.focus), "{case}");
+                }
+            }
+        }
+        // It looked at enough of each.
+        assert!(
+            moved > 3000 && stayed > 1000 && back > 500,
+            "{moved} {stayed} {back}"
+        );
     }
 }
