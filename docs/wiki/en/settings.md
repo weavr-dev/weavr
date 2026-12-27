@@ -67,6 +67,8 @@ Your own terminals in your own browser. Off until you turn it on. See [your term
 
 **Update automatically**, **Check for updates**, and **Start Weavr again** for when something hangs. See [update and uninstall](update-and-uninstall.md).
 
+**Daily count** says whether Weavr may [count this computer](what-the-server-sees.md), and **What is sent** shows the exact messages. Off until you say yes. The terminal interface has the same switch: a change here holds there too.
+
 ### About
 
 The version, the licence, and the licences of Weavr's parts.

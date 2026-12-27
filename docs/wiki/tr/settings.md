@@ -67,6 +67,8 @@ Kendi terminallerin, kendi tarayıcında. Sen açana kadar kapalıdır. Bkz. [te
 
 **Kendiliğinden güncelle**, **Güncellemeleri denetle** ve bir şey takılırsa **Weavr'ı yeniden başlat**. Bkz. [güncelle ve kaldır](update-and-uninstall.md).
 
+**Günlük sayım** Weavr'ın [bu bilgisayarı sayıp sayamayacağını](what-the-server-sees.md) belirler, **Ne gönderilir** mesajların tam metnini gösterir. Sen evet demeden kapalıdır. Terminal arayüzünde aynı anahtar vardır: buradaki değişiklik orada da geçerlidir.
+
 ### Hakkında
 
 Sürüm, lisans ve Weavr'ın parçalarının lisansları.
