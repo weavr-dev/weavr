@@ -1,7 +1,7 @@
 ---
 title: Ekipler
 summary: Ekip kur, davet et; roller neye izin verir ve biri ayrılınca ne olur.
-order: 13
+order: 14
 group: Birlikte
 ---
 
@@ -25,13 +25,15 @@ Sahibi sen olursun.
 
 ## Birini davet et
 
+Uygulamada **Ayarlar** → **Ekip** → **Ekip arkadaşı davet et…** seç ve kişinin GitHub adını yaz. Terminal arayüzünde de aynı sözcükler vardır. Bir bağlantı alırsın; onu kendin gönder. Bir kez, yalnızca o kişi için ve sınırlı bir süre çalışır.
+
+Komutla:
+
 ```sh
 weavr team invite @elif
 ```
 
-Ya da uygulamada ve terminal arayüzünde **Ekip arkadaşı davet et…** Kişinin GitHub adını yaz. Bir bağlantı alırsın; onu kendin gönder. Bir kez, yalnızca o kişi için ve sınırlı bir süre çalışır.
-
-Adını bilmiyorsan:
+Adını bilmiyorsan alanı boş bırak. Komutla:
 
 ```sh
 weavr team invite --open
@@ -39,7 +41,7 @@ weavr team invite --open
 
 Bu bağlantı, **onu ilk kullanan kişi** için bir kez çalışır. Yalnızca başkasının okuyamayacağı bir yoldan gönder.
 
-Henüz kullanılmamış davetlere bak ve birini iptal et:
+Uygulama henüz kullanılmamış davetleri listelemez. Onlara komutla bakar, birini komutla iptal edersin:
 
 ```sh
 weavr team invites
@@ -48,13 +50,11 @@ weavr team uninvite <KİMLİK>
 
 ## Katıl
 
-Sana gönderilen bağlantıyı ya da içindeki kodu Weavr'a ver:
+Uygulamada **Ayarlar** → **Ekip** → **Davetle katıl…** seç, sana gönderilen bağlantıyı ya da içindeki kodu yaz. Komutla:
 
 ```sh
 weavr team join <KOD>
 ```
-
-Uygulamada: **Ayarlar** → **Ekip** → **Davetle katıl…**
 
 ## Roller neye izin verir
 
@@ -69,6 +69,8 @@ Uygulamada: **Ayarlar** → **Ekip** → **Davetle katıl…**
 
 Rol yalnızca ekibi yönetmek içindir. Sen paylaşmadıkça **sahip ya da yönetici terminallerini göremez**.
 
+Uygulama üyeleri ve rollerini **Ayarlar** → **Ekip** altında gösterir. Rolleri değiştirmez, bunun için komut vardır:
+
 ```sh
 weavr team members
 weavr team role @elif admin
@@ -76,7 +78,7 @@ weavr team role @elif admin
 
 ## Birden çok ekip
 
-Birden çok ekipte olabilirsin. Biri etkin olandır: komutlar ve pencereler o ekip içindir.
+Birden çok ekipte olabilirsin. Biri etkin olandır: komutlar ve pencereler o ekip içindir. Uygulamada ötekiler **Ayarlar** → **Ekip** altında durur; istediğinin yanındaki **Kullan** düğmesine bas. Komutla:
 
 ```sh
 weavr teams
@@ -86,6 +88,8 @@ weavr team use Shop
 Tek bir komut için başka bir ekibi `--team` ile söyleyebilirsin.
 
 ## Ayrıl, çıkar, sil
+
+Uygulamada bunların düğmesi yok. Komutları Weavr dışındaki bir terminalde ver.
 
 | Komut | Ne olur |
 | --- | --- |

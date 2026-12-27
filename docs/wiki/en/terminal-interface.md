@@ -1,8 +1,8 @@
 ---
 title: The terminal interface
 summary: Weavr inside the terminal you already use. How to open it, move in it and leave it running, also over SSH.
-order: 10
-group: Use
+order: 11
+group: In the terminal
 ---
 
 # The terminal interface

@@ -1,7 +1,7 @@
 ---
 title: Agents
 summary: Which coding agents Weavr knows, what their states mean, how to start one, and how agents ask each other.
-order: 6
+order: 7
 group: Use
 ---
 
@@ -23,7 +23,7 @@ Weavr brings no agent of its own. It works with the coding agents that you insta
 | Cline | `cline` | Yes | Type its command yourself | No |
 | Cursor | `cursor-agent` | Yes | Type its command yourself | No |
 
-"Weavr can start it" means `weavr agents start` and the terminal interface. The **New terminal** window of the app offers the first four; open a shell and type the command for the others.
+In the app the **New terminal** window offers the first four; for the others open a shell and type the command. "Weavr can start it" means the terminal interface and `weavr agents start`.
 
 Any other program runs in Weavr too. It just has no state.
 
@@ -35,7 +35,7 @@ weavr agents features api
 
 ## Start an agent
 
-- **App:** `Ctrl+Shift+N`, choose the agent and where it opens.
+- **App:** the **+** to the left of the tabs, or `Ctrl+Shift+N`. Choose where it opens, then the agent.
 - **Terminal interface:** `Ctrl+B`, then `C`.
 - **In a shell:** type its command, for example `claude`. Weavr recognises it.
 - **As a command**, also with a first task and a name:
@@ -78,12 +78,14 @@ A click on such a row shows what it does, if the tool keeps a record that Weavr 
 
 ## List and wait
 
+In the app the left column lists every agent with its state. As commands:
+
 ```sh
 weavr agents
 weavr agents wait tests
 ```
 
-The first lists every agent and its state. The second comes back when the agent is done or asks something; this is useful in a script.
+The first is the same list. The second comes back when the agent is done or asks something; this is useful in a script.
 
 ## Ask an agent a question
 
@@ -99,6 +101,8 @@ Asking a **teammate's** agent works differently: see [questions and answers](que
 
 The skill is a short text that teaches your agents which other agents there are and how to ask them. With it, an agent in the project `web` can ask the one in `api` for the name of a field instead of guessing.
 
+When an agent runs in the app that does not have the skill, a line offers it: press **Install**. As a command:
+
 ```sh
 weavr skill install
 ```
@@ -108,7 +112,7 @@ weavr skill install
 - An agent that is already open may notice it only after a new start.
 - A copy that you changed by hand is left alone, unless you add `--force`.
 
-Weavr offers the skill in a line when an agent does not have it. Take it away again:
+Take it away again:
 
 ```sh
 weavr skill remove

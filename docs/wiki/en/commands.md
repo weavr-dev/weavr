@@ -1,8 +1,8 @@
 ---
 title: All commands
 summary: Every weavr command with an example, its options, and the exit codes for scripts.
-order: 11
-group: Use
+order: 12
+group: In the terminal
 ---
 
 # All commands

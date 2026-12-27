@@ -30,7 +30,7 @@ Kapalıyken Weavr kendiliğinden ne weavr.dev'e ne GitHub'a sorar. Terminal aray
 
 Weavr'ı en baştan günlük bakış olmadan kurmak için önce `WEAVR_NO_AUTO_UPDATE` değişkenini `1` yap: bkz. [kurulumun seçenekleri](install.md).
 
-Hangi sürüm sende:
+Hangi sürümün sende olduğu uygulamada **Ayarlar** → **Hakkında** sayfasında yazar. Komutla:
 
 ```sh
 weavr --version
@@ -75,6 +75,8 @@ Bir ajana [Weavr'ın araçlarını](coding-agents.md) kendin verdiysen o girdiyi
 Uygulama, komut ve servis gider. Çalışma alanların ve ayarların kalır.
 
 ### Windows, yalnızca komut
+
+Programları oraya elle koyduysan da böyledir:
 
 1. Servisi durdur. Bu, Weavr'daki bütün terminalleri bitirir:
 

@@ -1,7 +1,7 @@
 ---
 title: Account and login
 summary: What an account is for, how to log in and out, how to use several accounts, and how to manage your computers.
-order: 12
+order: 13
 group: Together
 ---
 
@@ -30,7 +30,7 @@ Weavr shows an address and a code. Open the address in your browser, enter the c
 
 ![The code to enter at GitHub, on the Team page of the app](../pictures/login-code-en.png)
 
-Is everything connected?
+Is everything connected? The app says so at the bottom left: **Team, online**. As commands:
 
 ```sh
 weavr whoami
@@ -86,7 +86,7 @@ Does another person take over the computer? Then do not switch, log out of all o
 
 ## Your computers
 
-Every computer on which you log in stands in your account.
+Every computer on which you log in stands in your account. You find them in your browser at app.weavr.dev. As commands:
 
 ```sh
 weavr devices
@@ -94,7 +94,7 @@ weavr devices rename office office-pc
 weavr devices remove old-laptop
 ```
 
-Remove a computer that you lost or no longer use. It is disconnected at once, and what was shared from it ends. You can do this from any of your computers, or in your browser at app.weavr.dev.
+Remove a computer that you lost or no longer use. It is disconnected at once, and what was shared from it ends. You can do this in your browser, or from any of your computers.
 
 ## Next
 

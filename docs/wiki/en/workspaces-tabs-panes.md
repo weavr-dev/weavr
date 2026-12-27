@@ -1,7 +1,7 @@
 ---
 title: Workspaces, tabs and panes
 summary: How Weavr orders your terminals, how to arrange them, and what happens when you close one.
-order: 5
+order: 6
 group: Use
 ---
 
@@ -20,7 +20,7 @@ The keys below are those of the desktop app and of the terminal interface. [Keyb
 
 Open a folder as a workspace:
 
-- in the app: `Ctrl+Shift+O`
+- in the app: **Open a workspace…** below the list on the left, or `Ctrl+Shift+O`
 - in the terminal interface: `Ctrl+B`, then `N`
 - from a shell:
 
@@ -40,13 +40,13 @@ In the app you can keep a terminal at the top of the list, whatever its workspac
 
 ### Say what a terminal is for
 
-One line helps you, your agents and teammates to know whom to ask:
+One line helps you, your agents and teammates to know whom to ask. In the app right click the terminal and choose **Say what it is for…**. At most 160 characters.
+
+As a command, in a terminal outside Weavr:
 
 ```sh
 weavr session describe api "The server of the shop, with its database"
 ```
-
-Give this command in a terminal outside Weavr. Or right click the terminal and choose **Say what it is for…**. At most 160 characters.
 
 ## Tabs and panes
 

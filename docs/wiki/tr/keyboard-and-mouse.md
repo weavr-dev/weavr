@@ -1,7 +1,7 @@
 ---
 title: Klavye ve fare
 summary: Masaüstü uygulamasının ve terminal arayüzünün her tuşu ve her fare hareketi.
-order: 7
+order: 8
 group: Kullanım
 ---
 

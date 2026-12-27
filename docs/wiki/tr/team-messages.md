@@ -1,7 +1,7 @@
 ---
 title: Ekip mesajları
 summary: Uygulamada ekip arkadaşlarına yaz; /review gibi bir sözcük, sen evet deyince ajanına iş getirsin.
-order: 16
+order: 17
 group: Birlikte
 ---
 

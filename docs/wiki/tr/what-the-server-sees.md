@@ -18,7 +18,7 @@ Hesapsızken terminallerinle arana giren bir sunucu yoktur: bilgisayarında çal
 | Uygulamada galeriyi açınca | Liste ve açtığın kaydın README'si için weavr.dev, kurduğun şey için GitHub | weavr.dev'de birinin galeriyi ve hangi kayıtları açtığı. GitHub'da ne kurduğun |
 | Giriş yapmış olduğun sürece | Weavr'ın sunucusu, app.weavr.dev | Sonraki tabloda yazanlar |
 
-Her bağlantıda olduğu gibi karşı taraf ağ adresini ve saati de görür. Yeni sürüm için yapılan iki bakış hesabın, bilgisayarının adı, terminallerin ya da projelerin hakkında hiçbir şey söylemez; hangi sürümün sende olduğunu da söylemez. `weavr update --off` [ikisini de kapatır](update-and-uninstall.md).
+Her bağlantıda olduğu gibi karşı taraf ağ adresini ve saati de görür. Yeni sürüm için yapılan iki bakış hesabın, bilgisayarının adı, terminallerin ya da projelerin hakkında hiçbir şey söylemez; hangi sürümün sende olduğunu da söylemez. Uygulamadaki **Ayarlar** → **Güncellemeler** → **Kendiliğinden güncelle** anahtarı ya da `weavr update --off` [ikisini de kapatır](update-and-uninstall.md).
 
 Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin verdiğin](mods-and-themes.md) adreslere ulaşır. AI araçların da kendi sağlayıcılarına bağlanır.
 

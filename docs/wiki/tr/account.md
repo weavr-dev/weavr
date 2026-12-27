@@ -1,7 +1,7 @@
 ---
 title: Hesap ve giriş
 summary: Hesap ne işe yarar, nasıl giriş ve çıkış yapılır, birkaç hesap nasıl kullanılır, bilgisayarların nasıl yönetilir.
-order: 12
+order: 13
 group: Birlikte
 ---
 
@@ -30,7 +30,7 @@ Weavr bir adres ve bir kod gösterir. Adresi tarayıcında aç, kodu yaz ve onay
 
 ![Uygulamanın Ekip sayfasında GitHub'a yazılacak kod](../pictures/login-code-tr.png)
 
-Her şey bağlı mı?
+Her şey bağlı mı? Uygulama bunu sol altta söyler: **Ekip, çevrimiçi**. Komutla:
 
 ```sh
 weavr whoami
@@ -86,7 +86,7 @@ Bilgisayarı başka biri mi devralıyor? O zaman hesap değiştirme, `weavr logo
 
 ## Bilgisayarların
 
-Giriş yaptığın her bilgisayar hesabında durur.
+Giriş yaptığın her bilgisayar hesabında durur. Onları tarayıcında app.weavr.dev adresinde bulursun. Komutla:
 
 ```sh
 weavr devices
@@ -94,7 +94,7 @@ weavr devices rename office office-pc
 weavr devices remove old-laptop
 ```
 
-Kaybettiğin ya da artık kullanmadığın bilgisayarı çıkar. Bağlantısı hemen kesilir, oradan paylaşılanlar biter. Bunu bilgisayarlarının herhangi birinden ya da tarayıcında app.weavr.dev adresinden yapabilirsin.
+Kaybettiğin ya da artık kullanmadığın bilgisayarı çıkar. Bağlantısı hemen kesilir, oradan paylaşılanlar biter. Bunu tarayıcında ya da bilgisayarlarının herhangi birinden yapabilirsin.
 
 ## Sırada
 

@@ -18,7 +18,7 @@ Without an account no server stands between you and your terminals: they run on 
 | When you open the gallery in the app | weavr.dev for the list and for the README of the entry you open, GitHub for what you install | At weavr.dev, that somebody opened the gallery, and which entries. At GitHub, what you install |
 | While you are logged in | Weavr's server, app.weavr.dev | What the next table says |
 
-As with every connection, the other side also sees your network address and the time. The two looks for a new version say nothing about your account, the name of your computer, your terminals or your projects, and not which version you have. `weavr update --off` [turns both off](update-and-uninstall.md).
+As with every connection, the other side also sees your network address and the time. The two looks for a new version say nothing about your account, the name of your computer, your terminals or your projects, and not which version you have. The switch **Settings** → **Updates** → **Update automatically** in the app, or `weavr update --off` [turns both off](update-and-uninstall.md).
 
 Two things in Weavr make connections of their own. A mod reaches only the addresses you [allowed it](mods-and-themes.md). Your AI tools connect to their providers.
 

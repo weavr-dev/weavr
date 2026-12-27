@@ -26,7 +26,7 @@ def read(path):
         return file.read()
 
 # ---- pages ----
-GROUPS = {"Start": "Başlangıç", "Use": "Kullanım", "Together": "Birlikte", "From elsewhere": "Başka yerden",
+GROUPS = {"Start": "Başlangıç", "Use": "Kullanım", "From elsewhere": "Başka yerden", "In the terminal": "Terminalde", "Together": "Birlikte",
           "Make it yours": "Kendine göre", "Safety and help": "Güvenlik ve yardım"}
 FENCE = re.compile(r"^( *)```(\w*)\n(.*?)^\1```$", re.S | re.M)
 class Page:

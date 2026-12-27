@@ -1,6 +1,6 @@
 ---
 title: Install Weavr
-summary: What there is for Windows, Linux and macOS, the line that installs it, what to do when Windows warns, and how to tell whether a download is genuine.
+summary: The line that installs the app on Windows, the one for Linux and macOS, what to do when Windows warns, and how to tell whether a download is genuine.
 order: 2
 group: Start
 ---
@@ -9,33 +9,36 @@ group: Start
 
 One line installs Weavr. It needs no account and no administrator rights. The download is checked against its SHA-256 sum before anything changes.
 
+- **On Windows** take the desktop app. It brings the `weavr` command along.
+- **On Linux and macOS** there is no app yet. Weavr runs in the terminal there: go on with "Linux" or "macOS" below.
+
 ## What there is for your system
 
-| System | The `weavr` command | The desktop app |
+| System | The desktop app | The `weavr` command |
 | --- | --- | --- |
-| Windows 10 and 11, x86_64 | Yes, tested from end to end | Yes, an early version |
-| Linux, x86_64 and ARM64 | Yes, as a preview | Not yet |
-| macOS, Intel and Apple silicon | Yes, as a new preview | Not yet |
+| Windows 10 and 11, x86_64 | Yes, an early version | Yes, tested from end to end |
+| Linux, x86_64 and ARM64 | Not yet | Yes, as a preview |
+| macOS, Intel and Apple silicon | Not yet | Yes, as a new preview |
 
 On Windows for ARM the same installer brings the x86_64 programs. The build for Apple silicon can come somewhat later than the others, and a version that is soon followed by the next can be without it. The installer then brings the newest one there is for your Mac.
 
 ## Windows
 
-Both lines work in PowerShell and in the Command Prompt.
-
-With the desktop app:
+Give this line in PowerShell or in the Command Prompt:
 
 ```powershell
 powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-Only the command:
+When it is done, open Weavr from the Start menu. [Your first ten minutes](first-steps.md) shows how to go on.
+
+The line installs everything together: the app, the `weavr` command and the local service that keeps your terminals running. If you have the command already, it adds the app and updates the rest.
+
+If you want only the command, without the app, take this line instead. Then open a **new** terminal and type `weavr`:
 
 ```powershell
 powershell -c "irm https://weavr.dev/install.ps1 | iex"
 ```
-
-When it is done, open a **new** terminal and type `weavr`, or open Weavr from the Start menu if you installed the app. If you had the command already, the first line adds the app and updates the rest.
 
 The programs are put into `%LOCALAPPDATA%\Programs\weavr`, and that folder is added to your PATH.
 
@@ -44,7 +47,7 @@ The programs are put into `%LOCALAPPDATA%\Programs\weavr`, and that folder is ad
 Weavr's programs are not signed yet. So two things can happen:
 
 - Windows asks before it opens the app for the first time.
-- Microsoft Defender or another virus scanner blocks the line above, because it downloads and runs something.
+- Microsoft Defender or another virus scanner blocks the line that installs it, because it downloads and runs something.
 
 Do not turn your protection off. Install by hand instead, as described below. If a scanner calls a file malware, do not allow it: ask first in the [issues on GitHub](https://github.com/weavr-dev/weavr/issues) and name the version and the scanner.
 
@@ -61,8 +64,9 @@ Do not turn your protection off. Install by hand instead, as described below. If
 
 3. Right-click the file and extract all of it.
 4. Put both programs, `weavr.exe` and `weavr-core.exe`, into the folder `%LOCALAPPDATA%\Programs\weavr`. They belong together: one does not work without the other.
-5. In the Start menu open "Edit environment variables for your account" and add this folder to `Path`.
-6. Open a new terminal and check it:
+5. For the app download its zip file too, from [the app's releases](https://github.com/weavr-dev/weavr-app/releases). Its sum is in the `.sha256` file beside it; check it in the same way. Put `weavr-app.exe` into the same folder and open it there. The entry in the Start menu comes only with the line above.
+6. For the command, open "Edit environment variables for your account" in the Start menu and add this folder to `Path`.
+7. Open a new terminal and check it:
 
    ```sh
    weavr --version
@@ -73,6 +77,8 @@ Do not turn your protection off. Install by hand instead, as described below. If
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
+
+When it is done, type `weavr` in the folder of your project.
 
 The two programs go into `~/.local/bin`, without root. If that folder is not in your PATH, the installer prints the line that adds it. It needs `curl` or `wget`, and `sha256sum` or `shasum`.
 

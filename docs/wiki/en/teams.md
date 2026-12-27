@@ -1,7 +1,7 @@
 ---
 title: Teams
 summary: Create a team, invite people, what the roles may do, and what happens when somebody leaves.
-order: 13
+order: 14
 group: Together
 ---
 
@@ -25,13 +25,15 @@ You are its owner.
 
 ## Invite somebody
 
+In the app choose **Settings** → **Team** → **Invite a teammate…** and write the person's GitHub name. The terminal interface has the same words. You get a link; send it to them yourself. It works once, for that person only, and for a limited time.
+
+As a command:
+
 ```sh
 weavr team invite @elif
 ```
 
-Or **Invite a teammate…** in the app and in the terminal interface. Write the person's GitHub name. You get a link; send it to them yourself. It works once, for that person only, and for a limited time.
-
-If you do not know the name:
+If you do not know the name, leave the field empty. As a command:
 
 ```sh
 weavr team invite --open
@@ -39,7 +41,7 @@ weavr team invite --open
 
 This link works once for **whoever uses it first**. Send it only where nobody else can read it.
 
-Look at invitations that nobody has used, and cancel one:
+The app does not list invitations that nobody has used. Look at them and cancel one with a command:
 
 ```sh
 weavr team invites
@@ -48,13 +50,11 @@ weavr team uninvite <ID>
 
 ## Join
 
-Give Weavr the link that you were sent, or the code in it:
+In the app choose **Settings** → **Team** → **Join with an invite…** and give the link that you were sent, or the code in it. As a command:
 
 ```sh
 weavr team join <CODE>
 ```
-
-In the app: **Settings** → **Team** → **Join with an invite…**
 
 ## What the roles may do
 
@@ -69,6 +69,8 @@ In the app: **Settings** → **Team** → **Join with an invite…**
 
 A role is only about managing the team. **An owner or admin cannot see your terminals** unless you share them.
 
+The app shows the members and their roles under **Settings** → **Team**. It does not change them; for that there is a command:
+
 ```sh
 weavr team members
 weavr team role @elif admin
@@ -76,7 +78,7 @@ weavr team role @elif admin
 
 ## Several teams
 
-You can be in more than one. One of them is the active one: commands and windows are about that team.
+You can be in more than one. One of them is the active one: commands and windows are about that team. In the app the others stand under **Settings** → **Team**; press **Use** beside the one you want. As commands:
 
 ```sh
 weavr teams
@@ -86,6 +88,8 @@ weavr team use Shop
 For one command you can name another team with `--team`.
 
 ## Leave, remove, delete
+
+The app has no buttons for these. Give the commands in a terminal outside Weavr.
 
 | Command | What happens |
 | --- | --- |
