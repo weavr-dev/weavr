@@ -25,25 +25,25 @@ Weavr is early, and parts of it still change.
 
 ## Install
 
-Windows, in PowerShell or the Command Prompt:
-
-```powershell
-powershell -c "irm https://weavr.dev/install.ps1 | iex"
-```
-
-With the desktop app, an early version for Windows 10 and 11 (x86_64) that shows the same projects and terminals in a window of its own:
+**Windows 10 and 11** (x86_64), in PowerShell or the Command Prompt. This installs the desktop app and the `weavr` command:
 
 ```powershell
 powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-The app on a Mac, as a preview (macOS 11 and later):
+**Mac** (macOS 11 and later, Intel and Apple silicon), the same as a preview:
 
 ```sh
 curl -fsSL https://weavr.dev/app.sh | sh
 ```
 
-The command alone, on Linux (x86_64 and ARM64) and macOS (Intel and Apple silicon), both as a preview:
+**Only the command,** which shows the same projects and terminals inside a terminal. On Windows:
+
+```powershell
+powershell -c "irm https://weavr.dev/install.ps1 | iex"
+```
+
+On Linux (x86_64 and ARM64) and macOS, as a preview:
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
@@ -76,6 +76,8 @@ tar -czf "target/weavr-$version-macos-aarch64.tar.gz" -C target/release weavr we
 The macOS programs are only ad-hoc signed, not notarized, so Gatekeeper may warn about a copy that a browser downloaded.
 
 ## The first five minutes
+
+Open Weavr from the Start menu, on a Mac from the folder Applications in your home folder, and open your project's folder in it. Without the app, in a terminal:
 
 ```sh
 cd my-project
