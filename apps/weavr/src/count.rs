@@ -10,7 +10,7 @@ use crate::ipc::{Connection, CountView, Request, Response};
 use crate::messages::Messages;
 
 /// From this contract on the service counts.
-const COUNTS: u32 = 17;
+const COUNTS: u32 = 19;
 
 /// `answer`: what a person says to the question, if they say something.
 pub(crate) async fn run(

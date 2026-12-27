@@ -1,7 +1,7 @@
 ---
 title: Settings
 summary: Every setting of the desktop app and of the terminal interface, what it does and what it is at the start.
-order: 8
+order: 9
 group: Use
 ---
 

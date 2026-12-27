@@ -1,13 +1,15 @@
 ---
 title: The desktop app
 summary: A tour of the Windows app, with the list on the left, tabs and panes, messages, and what goes on when you close it.
-order: 9
+order: 5
 group: Use
 ---
 
 # The desktop app
 
-The app is for Windows 10 and 11. It is an early version. It shows the same workspaces and terminals as the `weavr` command. [Install Weavr](install.md) says how to get it.
+The app is for Windows 10 and 11. It is an early version. It shows the same workspaces and terminals as the `weavr` command. [Install Weavr](install.md) says how to get it, and [your first ten minutes](first-steps.md) how to begin.
+
+There is no app for Linux and macOS yet. There Weavr runs in the terminal: see [the terminal interface](terminal-interface.md).
 
 ![The whole window with its parts numbered](../pictures/parts-of-the-window-en.png)
 
@@ -33,7 +35,11 @@ You need not know the exact word. "zoom" finds showing a pane alone, "kill" find
 
 ## Work with terminals
 
+**Open one:** the **+** to the left of the tabs, or `Ctrl+Shift+N`. Choose a shell or an agent, and where it opens.
+
 A right click on a terminal, in the list or in its pane, opens the menu with everything you can do with it: rename it, say what it is for, pin it, share it, find text, put it in the background, close it.
+
+**Move:** drag a pane by its head beside another one, or into the row of tabs. `Ctrl+Shift+Y` does it with the arrows. [Workspaces, tabs and panes](workspaces-tabs-panes.md) says where a pane or a tab can go.
 
 **Find:** `Ctrl+Shift+F` looks in what the terminal wrote, also in what went by.
 

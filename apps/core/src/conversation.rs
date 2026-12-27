@@ -4,6 +4,7 @@
 //! (ADR-0013, ADR-0018). Kept in `conversations.json`, readable only by its user.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use weavr_client::{Decided, QuestionView, now_ms};
 use weavr_protocol::{AnswerBody, Envelope, Kind, QuestionBody};
 use weavr_session::{IdSource, RandomIds, workspace_key};
-use weavr_types::shown_text;
+use weavr_types::{Capability, shown_text};
 
 use crate::ipc::{Response, SessionView, refusal};
 use crate::link::Link;
@@ -87,7 +88,7 @@ pub struct Incoming {
     /// not heard of it yet.
     #[serde(default)]
     pub failure_untold: bool,
-    /// Rises with everything that happens to it; only [`Conversations::update`] counts.
+    /// Rises with everything that happens to it; only [`Conversations::write`] counts.
     #[serde(default)]
     pub rev: u64,
     /// What its owner decided, the first one first (`conversation-6` A-3).
@@ -149,18 +150,28 @@ pub enum Choice {
 }
 
 /// The owner of a session, deciding.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Owner<'a> {
     /// The browser they decide in, by its label; `None`: at this computer.
     pub browser: Option<&'a str>,
     /// [`Incoming::rev`] of what they saw, if their surface knows it.
     pub saw: Option<u64>,
+    /// Asked last, right before it is written down and with the inbox held: whether that browser
+    /// still may. It must not come back here.
+    pub may: Option<&'a dyn Fn() -> bool>,
+    /// No window of this computer is open: the next one tells of it (A-2).
+    pub unseen: bool,
 }
 
 /// Why nothing was decided: a code, or `None` where the question itself says it.
 type Refused = Option<&'static str>;
 
 impl Choice {
+    /// Whether something leaves this computer by it, or an agent begins.
+    pub fn says_yes(&self) -> bool {
+        matches!(self, Choice::Accept | Choice::Send(_))
+    }
+
     fn word(&self) -> &'static str {
         match self {
             Choice::Accept => "accept",
@@ -251,13 +262,17 @@ const KEPT: usize = 300;
 /// A send not confirmed by the relay within this time is tried again.
 const RESEND_AFTER_MS: i64 = 30_000;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Store {
     /// The account these belong to; empty until the first one is found.
     #[serde(default)]
     account: String,
     sent: Vec<Sent>,
     inbox: Vec<Incoming>,
+    /// The questions decided on in a browser while no window was open, until one was told
+    /// (`conversation-6` A-2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    news: Vec<String>,
     /// What belongs to accounts that were here before, for when they are back (`identity-2`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     others: Vec<Store>,
@@ -287,6 +302,12 @@ fn wait_again(i: &mut Incoming, why: &str) {
 }
 
 impl Store {
+    /// The questions of `account`; none while another one is active.
+    fn inbox_of(&mut self, account: &str) -> impl Iterator<Item = &mut Incoming> {
+        let its = self.account == account;
+        self.inbox.iter_mut().filter(move |_| its)
+    }
+
     /// Puts what `account` has in the place of what the one before it had. What an agent was at
     /// for that one waits again: no second model call starts by itself.
     fn turn_to(&mut self, account: &str) {
@@ -355,7 +376,8 @@ pub struct Conversations {
     link: Arc<Link>,
     store: Mutex<Store>,
     /// What the agent answering a question is doing; never written or sent anywhere (C-7).
-    stages: Mutex<HashMap<String, Step>>,
+    /// By the account and the id of the question.
+    stages: Mutex<HashMap<(String, String), Step>>,
     panes: Panes,
 }
 
@@ -382,6 +404,11 @@ fn envelope(kind: Kind, request: &str, body: Value) -> Envelope {
         sent_at: weavr_types::iso8601_utc(now_ms()),
         body,
     }
+}
+
+/// Whose question it is, and which.
+fn step_key(account: &str, id: &str) -> (String, String) {
+    (account.to_owned(), id.to_owned())
 }
 
 fn final_incoming(status: &str) -> bool {
@@ -440,19 +467,49 @@ impl Conversations {
         look(&store)
     }
 
+    /// What cannot be written counts until the service ends.
     fn update<T>(&self, change: impl FnOnce(&mut Store) -> T) -> T {
         let mut store = self
             .store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (out, _) = self.write(&mut store, change);
+        out
+    }
+
+    /// [`Self::update`] for what counts only once it is written down: otherwise nothing changed.
+    fn update_or_refuse(
+        &self,
+        change: impl FnOnce(&mut Store) -> Result<(), Refused>,
+    ) -> Result<(), Refused> {
+        let mut store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = store.clone();
+        match self.write(&mut store, change) {
+            (Ok(()), Err(e)) => {
+                tracing::warn!(kind = ?e.kind(), "a decision could not be saved");
+                *store = before;
+                Err(Some("not_saved"))
+            }
+            (out, _) => out,
+        }
+    }
+
+    /// Changes the store and writes it.
+    fn write<T>(
+        &self,
+        store: &mut Store,
+        change: impl FnOnce(&mut Store) -> T,
+    ) -> (T, io::Result<()>) {
         let before = store.inboxes();
-        let out = change(&mut store);
+        let out = change(store);
         store.count(&before);
         store.drop_old();
-        if let Ok(bytes) = serde_json::to_vec_pretty(&*store) {
-            let _ = crate::files::write(&Self::file_of(&self.paths), &bytes);
-        }
-        out
+        let bytes = serde_json::to_vec_pretty(store).map_err(io::Error::other);
+        let written = bytes.and_then(|b| crate::files::write(&Self::file_of(&self.paths), &b));
+        (out, written)
     }
 
     /// Another account may be here now; without one, those of the last stay.
@@ -504,9 +561,9 @@ impl Conversations {
     }
 
     /// One that ended stays as it ended, also when its owner decided a moment ago.
-    fn set_incoming(&self, id: &str, status: &str, detail: Option<&str>) {
+    fn set_incoming(&self, account: &str, id: &str, status: &str, detail: Option<&str>) {
         self.update(|s| {
-            let mut inbox = s.inbox.iter_mut();
+            let mut inbox = s.inbox_of(account);
             if let Some(i) = inbox.find(|i| i.request_id == id && !final_incoming(&i.status)) {
                 i.status = status.into();
                 if let Some(d) = detail {
@@ -639,8 +696,8 @@ impl Conversations {
     // ---- The owner's side -------------------------------------------------------------------
 
     pub fn list_inbox(&self) -> Response {
-        let list = self.read(|s| s.inbox.clone());
-        let list = list.iter().rev().map(|i| self.told(i));
+        let (account, list) = self.read(|s| (s.account.clone(), s.inbox.clone()));
+        let list = list.iter().rev().map(|i| self.told(&account, i));
         Response::Json {
             value: list.collect(),
         }
@@ -653,29 +710,31 @@ impl Conversations {
     fn show_of(&self, account: &str, id: &str) -> Response {
         match self.incoming_of(account, id) {
             Some(i) => Response::Json {
-                value: self.told(&i),
+                value: self.told(account, &i),
             },
             None => Response::NotFound,
         }
     }
 
     /// As the inbox gives it: while its agent does not have it yet, also what it `waits_for`.
-    fn told(&self, item: &Incoming) -> Value {
+    fn told(&self, account: &str, item: &Incoming) -> Value {
         let mut told = json!(item);
-        // Kept, and shown by no command yet (`conversation-6` A-3).
         if let Some(fields) = told.as_object_mut() {
             fields.remove("rev");
-            fields.remove("decided");
+            // Said where a decision can come from elsewhere (`conversation-6` A-3).
+            if !Capability::Ask.may_be_approved_in_browser() {
+                fields.remove("decided");
+            }
         }
-        if let Some(wait) = self.waits_for(item) {
+        if let Some(wait) = self.waits_for(account, item) {
             told["waits_for"] = json!(wait);
         }
         told
     }
 
     /// What an accepted question waits for; `None` once its agent has it.
-    fn waits_for(&self, item: &Incoming) -> Option<Wait> {
-        match self.stages().get(&item.request_id) {
+    fn waits_for(&self, account: &str, item: &Incoming) -> Option<Wait> {
+        match self.stages().get(&step_key(account, &item.request_id)) {
             Some(Step::Queued(wait)) if item.status == "running" => Some(*wait),
             _ => None,
         }
@@ -712,12 +771,13 @@ impl Conversations {
                 .collect()
         });
         for id in ended {
-            self.decline_to_relay(&id, "revoked");
+            self.decline_to_relay(&account, &id, "revoked");
         }
     }
 
-    fn decline_to_relay(&self, id: &str, reason: &str) -> bool {
-        self.send(&envelope(Kind::Decline, id, json!({"reason": reason})))
+    fn decline_to_relay(&self, account: &str, id: &str, reason: &str) -> bool {
+        let declined = envelope(Kind::Decline, id, json!({"reason": reason}));
+        self.link.send(account, &declined)
     }
 
     /// The one way to decide about a question (WR-ARC-02): what its owner decides, and without
@@ -731,14 +791,56 @@ impl Conversations {
         choice: &Choice,
         owner: Option<Owner<'_>>,
     ) -> Response {
-        let Some(item) = self.incoming_of(account, id) else {
-            return Response::NotFound;
-        };
-        let settled = self.may_be_decided(account, &item, choice);
-        match settled.and_then(|()| self.settle(account, &item, choice, owner)) {
-            Ok(()) => self.carry_out(account, &item, choice),
+        match self.decided(account, id, choice, owner) {
+            Ok(shown) => shown,
             Err(Some(code)) => refusal(code),
             Err(None) => self.show_of(account, id),
+        }
+    }
+
+    /// The same, and it stays visible whether it was decided.
+    fn decided(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        choice: &Choice,
+        owner: Option<Owner<'_>>,
+    ) -> Result<Response, Refused> {
+        let item = self.incoming_of(account, id).ok_or(None)?;
+        self.may_be_decided(account, &item, choice)?;
+        self.settle(account, &item, choice, owner)?;
+        Ok(self.carry_out(account, &item, choice))
+    }
+
+    /// [`Self::decide`] for a browser, which hears why not also where this computer's own
+    /// surfaces read it from the question. The error is that code, or `None`: `account` has no
+    /// such question.
+    pub fn decide_in_browser(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        choice: &Choice,
+        owner: Owner<'_>,
+    ) -> Result<(), Option<String>> {
+        let decided = self.decided(account, id, choice, Some(owner));
+        if let Err(Some(code)) = decided {
+            return Err(Some(code.to_owned()));
+        }
+        let item = self.incoming_of(account, id).ok_or(None)?;
+        // Also where the share ended between the decision and its leaving.
+        let ended = matches!(choice, Choice::Send(_)) && item.status == "revoked";
+        match decided {
+            Ok(_) if !ended => Ok(()),
+            _ => Err(Some(item.status)),
+        }
+    }
+
+    /// The questions that browsers decided on while no window of this computer was open. Each is
+    /// told once, and only while its account is here.
+    pub fn browser_news(&self) -> Vec<String> {
+        match self.read(|s| s.news.is_empty()) {
+            true => Vec::new(),
+            false => self.update(|s| std::mem::take(&mut s.news)),
         }
     }
 
@@ -749,10 +851,10 @@ impl Conversations {
         item: &Incoming,
         choice: &Choice,
     ) -> Result<(), Refused> {
-        choice.fits(item, self.waits_for(item).is_some())?;
+        choice.fits(item, self.waits_for(account, item).is_some())?;
         match (choice, item.status.as_str()) {
             (Choice::Accept, _) => {
-                if !self.last_run_ended(&item.request_id) {
+                if !self.last_run_ended(account, &item.request_id) {
                     return Err(Some(choice.too_late()));
                 }
                 self.still_allowed(account, item)?;
@@ -791,11 +893,17 @@ impl Conversations {
         // Held meanwhile: the agent gets a question only after its step was set, and only if it
         // still runs then.
         let stages = self.stages();
-        let queued = matches!(stages.get(&seen.request_id), Some(Step::Queued(_)));
-        self.update(|s| {
+        let queued = matches!(
+            stages.get(&step_key(account, &seen.request_id)),
+            Some(Step::Queued(_))
+        );
+        self.update_or_refuse(|s| {
             // Another account may have come in between, whose question it is not.
             if s.account != account {
                 return Err(Some("unverified"));
+            }
+            if owner.and_then(|o| o.may).is_some_and(|may| !may()) {
+                return Err(Some("not_allowed"));
             }
             let mut inbox = s.inbox.iter_mut();
             let item = inbox.find(|i| i.request_id == seen.request_id);
@@ -814,6 +922,10 @@ impl Conversations {
                 return Err(barred);
             }
             choice.write(item, owner);
+            let unseen = owner.is_some_and(|o| o.unseen);
+            if unseen && !s.news.contains(&seen.request_id) {
+                s.news.push(seen.request_id.clone());
+            }
             Ok(())
         })
     }
@@ -844,21 +956,22 @@ impl Conversations {
     fn put_to_agent(self: &Arc<Self>, account: &str, item: Incoming) -> Response {
         let id = item.request_id.clone();
         let first = Step::Queued(Wait::Busy);
-        self.stages().insert(id.clone(), first);
+        self.stages().insert(step_key(account, &id), first);
         let shown = self.show_of(account, &id);
         let (this, account) = (Arc::clone(self), account.to_owned());
         self.runtime.spawn_blocking(move || {
             this.ask_live(&account, &id, &item);
-            this.stages().remove(&id);
+            this.stages().remove(&step_key(&account, &id));
         });
         shown
     }
 
     /// Whether nothing is at this question any more. A run that was stopped, as by a switch of
     /// the account, notices that a moment later, and must not take the next one's place.
-    fn last_run_ended(&self, id: &str) -> bool {
+    fn last_run_ended(&self, account: &str, id: &str) -> bool {
         let until = Instant::now() + LAST_RUN;
-        while self.stages().contains_key(id) {
+        let key = step_key(account, id);
+        while self.stages().contains_key(&key) {
             if Instant::now() >= until {
                 return false;
             }
@@ -873,8 +986,8 @@ impl Conversations {
     fn still_allowed(&self, account: &str, item: &Incoming) -> Result<(), &'static str> {
         let id = &item.request_id;
         if item.expires_ms != 0 && now_ms() >= item.expires_ms {
-            self.set_incoming(id, "expired", None);
-            self.decline_to_relay(id, "expired");
+            self.set_incoming(account, id, "expired", None);
+            self.decline_to_relay(account, id, "expired");
             return Err("expired");
         }
         let relay = || relay_holds(&self.paths, account, &item.grant_id);
@@ -886,8 +999,8 @@ impl Conversations {
             Some(true) => Ok(()),
             None => Err("unverified"),
             Some(false) => {
-                self.set_incoming(id, "revoked", Some("grant_gone"));
-                self.decline_to_relay(id, "revoked");
+                self.set_incoming(account, id, "revoked", Some("grant_gone"));
+                self.decline_to_relay(account, id, "revoked");
                 Err("revoked")
             }
         }
@@ -907,7 +1020,9 @@ impl Conversations {
             at: &at,
         };
         let open = || {
-            let running = self.incoming(id).is_some_and(|i| i.status == "running");
+            let running = self
+                .incoming_of(account, id)
+                .is_some_and(|i| i.status == "running");
             let in_time = item.expires_ms == 0 || now_ms() < item.expires_ms;
             running && in_time && self.still_held(account, item) == Some(true)
         };
@@ -917,12 +1032,12 @@ impl Conversations {
             Err(_) => Check::Stop,
         };
         let step = |step| {
-            self.stages().insert(id.to_owned(), step);
+            self.stages().insert(step_key(account, id), step);
         };
         let outcome = self.panes.ask(&item.session_id, &asked, open, check, step);
         let finish = |status: &str, answer: String, detail: Option<&str>| {
             self.update(|s| {
-                let mut inbox = s.inbox.iter_mut();
+                let mut inbox = s.inbox_of(account);
                 match inbox.find(|i| i.request_id == id && i.status == "running") {
                     Some(i) => {
                         i.status = status.into();
@@ -953,7 +1068,7 @@ impl Conversations {
             Outcome::Failed(code) => {
                 tracing::info!(request = id, code, "the open agent gave no answer");
                 let ended = self.update(|s| {
-                    let mut inbox = s.inbox.iter_mut();
+                    let mut inbox = s.inbox_of(account);
                     let item = inbox.find(|i| i.request_id == id && i.status == "running");
                     item.map(|i| {
                         i.status = "failed".into();
@@ -962,7 +1077,7 @@ impl Conversations {
                     })
                 });
                 if ended.is_some() {
-                    self.decline_to_relay(id, "failed");
+                    self.decline_to_relay(account, id, "failed");
                 }
             }
             // Its owner can let the agent try again, or write the answer; the asker keeps
@@ -973,24 +1088,26 @@ impl Conversations {
                     code,
                     "the open agent did not get the question"
                 );
-                self.put_back(id, code);
+                self.put_back(account, id, code);
             }
             // Ended by its asker or `check` already; or its time or its grant ended just now, or
             // nobody can tell whether that stands.
             Outcome::Stopped => {
-                if self.incoming(id).is_some_and(|i| i.status == "running")
+                if self
+                    .incoming_of(account, id)
+                    .is_some_and(|i| i.status == "running")
                     && self.still_allowed(account, item) == Err("unverified")
                 {
-                    self.put_back(id, "interrupted");
+                    self.put_back(account, id, "interrupted");
                 }
             }
         }
     }
 
     /// Lets a question wait again that its agent did not answer.
-    fn put_back(&self, id: &str, why: &str) {
+    fn put_back(&self, account: &str, id: &str, why: &str) {
         self.update(|s| {
-            let mut inbox = s.inbox.iter_mut();
+            let mut inbox = s.inbox_of(account);
             if let Some(i) = inbox.find(|i| i.request_id == id && i.status == "running") {
                 wait_again(i, why);
             }
@@ -1006,7 +1123,7 @@ impl Conversations {
         Some(copy.any(|g| lets_ask(g, &item.grant_id, &now) && covers(g, &item.session_id)))
     }
 
-    fn stages(&self) -> std::sync::MutexGuard<'_, HashMap<String, Step>> {
+    fn stages(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), Step>> {
         self.stages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1030,9 +1147,15 @@ impl Conversations {
 
     /// The questions the interface shows: open ones, and those that ended just now.
     pub fn questions(&self) -> Vec<QuestionView> {
+        self.questions_of(&self.account())
+    }
+
+    /// The same for one account; nothing while another one is here.
+    pub fn questions_of(&self, account: &str) -> Vec<QuestionView> {
         let fresh = now_ms() - JUST_ENDED_MS;
         let mut list = self.read(|s| {
-            let shown = s.inbox.iter().filter(|i| {
+            let its = s.inbox.iter().filter(|_| s.account == account);
+            let shown = its.filter(|i| {
                 matches!(i.status.as_str(), "delivered" | "running" | "draft")
                     || i.updated_ms >= fresh
             });
@@ -1042,7 +1165,7 @@ impl Conversations {
         let stages = self.stages();
         let shown = list.into_iter().map(|i| {
             let way = (i.status == "delivered").then(|| self.panes.way(&i.session_id));
-            let step = stages.get(&i.request_id).copied();
+            let step = stages.get(&step_key(account, &i.request_id)).copied();
             i.shown(step, way)
         });
         shown.collect()
@@ -1068,8 +1191,8 @@ impl Conversations {
     fn held_or_ended(&self, account: &str, item: &Incoming) -> Option<bool> {
         let held = self.still_held(account, item);
         if held == Some(false) {
-            self.set_incoming(&item.request_id, "revoked", Some("grant_gone"));
-            self.decline_to_relay(&item.request_id, "revoked");
+            self.set_incoming(account, &item.request_id, "revoked", Some("grant_gone"));
+            self.decline_to_relay(account, &item.request_id, "revoked");
         }
         held
     }
@@ -1092,7 +1215,7 @@ impl Conversations {
         let end = envelope(Kind::Decline, id, json!({"reason": reason}));
         if self.link.send(account, &end) {
             self.update(|s| {
-                let mut inbox = s.inbox.iter_mut().filter(|_| s.account == account);
+                let mut inbox = s.inbox_of(account);
                 let same = |i: &&mut Incoming| i.request_id == *id && i.status == item.status;
                 if let Some(i) = inbox.find(same) {
                     i.failure_untold = false;
@@ -1122,6 +1245,7 @@ impl Conversations {
         if !weavr_protocol::is_id(&request, "req_") {
             return;
         }
+        let account = self.account();
         match e.kind {
             Kind::Question => self.on_question(e, &request, sessions),
             Kind::Answer => {
@@ -1159,10 +1283,10 @@ impl Conversations {
                 });
             }
             Kind::Cancel => {
-                if let Some(i) = self.incoming(&request)
+                if let Some(i) = self.incoming_of(&account, &request)
                     && !final_incoming(&i.status)
                 {
-                    self.set_incoming(&request, "cancelled", None);
+                    self.set_incoming(&account, &request, "cancelled", None);
                 }
             }
             Kind::Receipt => {
@@ -1179,20 +1303,19 @@ impl Conversations {
                     {
                         x.status = state.clone();
                     }
-                }) && let Some(i) = self.incoming(&request)
+                }) && let Some(i) = self.incoming_of(&account, &request)
                     && matches!(i.status.as_str(), "sending" | "ready")
                 {
                     match state.as_str() {
-                        "answered" => self.set_incoming(&request, "answered", None),
+                        "answered" => self.set_incoming(&account, &request, "answered", None),
                         // R-9: the asker is back; send it now instead of at the next tick.
                         "peer_online" if i.status == "ready" => {
-                            let account = self.account();
                             if self.still_held(&account, &i) == Some(true) {
                                 self.send_answer(&account, &i);
                             }
                         }
                         // On its way to the asker, not yet confirmed: sent again until it is.
-                        "sent" => self.set_incoming(&request, "ready", None),
+                        "sent" => self.set_incoming(&account, &request, "ready", None),
                         _ => {}
                     }
                 }
@@ -1215,14 +1338,14 @@ impl Conversations {
                 // Only an answer the owner already released moves on this: an
                 // error never turns a draft into something that is sent.
                 if !was_sent
-                    && let Some(i) = self.incoming(&request)
+                    && let Some(i) = self.incoming_of(&account, &request)
                     && matches!(i.status.as_str(), "sending" | "ready")
                 {
                     match code.as_str() {
                         // R-9: the asker is offline; the answer waits here and is sent again.
-                        "target_offline" => self.set_incoming(&request, "ready", None),
-                        "expired" => self.set_incoming(&request, "expired", None),
-                        _ => self.set_incoming(&request, "revoked", Some(&code)),
+                        "target_offline" => self.set_incoming(&account, &request, "ready", None),
+                        "expired" => self.set_incoming(&account, &request, "expired", None),
+                        _ => self.set_incoming(&account, &request, "revoked", Some(&code)),
                     }
                 }
             }
@@ -1300,13 +1423,13 @@ impl Conversations {
         });
         match reason {
             Some(r) => {
-                self.decline_to_relay(request, r);
+                self.decline_to_relay(&account, request, r);
             }
             None => {
                 let mut note =
                     envelope(Kind::Receipt, request, json!({"state": "pending_approval"}));
                 note.in_reply_to = Some(e.message_id);
-                self.send(&note);
+                self.link.send(&account, &note);
                 if automatic {
                     // Every check of a person's yes runs here too; when the relay cannot
                     // confirm the grant, the question keeps waiting for the owner.
@@ -1404,7 +1527,7 @@ fn leaving(item: &Incoming) -> AnswerBody {
 mod grants_relay;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
@@ -1502,6 +1625,92 @@ mod tests {
         }
     }
 
+    /// An inbox whose account is linked and has a share that stands, for tests of what decides
+    /// in it from elsewhere.
+    #[cfg(feature = "answer-in-browser")]
+    pub(crate) struct Inbox {
+        pub c: Arc<Conversations>,
+        account: crate::account::Account,
+        link: Mutex<tokio::sync::mpsc::UnboundedReceiver<String>>,
+    }
+
+    /// The one of the computer at `paths`, where `account` is logged in.
+    #[cfg(feature = "answer-in-browser")]
+    pub(crate) fn inbox(paths: &StatePaths, account: &crate::account::Account) -> Inbox {
+        let runtime = tokio::runtime::Handle::current();
+        let c = Arc::new(started(paths.clone(), runtime));
+        let link = Mutex::new(linked(&c));
+        let account = account.clone();
+        Inbox { c, account, link }
+    }
+
+    #[cfg(feature = "answer-in-browser")]
+    impl Inbox {
+        /// One question, in place of what was there under this id.
+        pub fn has(&self, id: &str, status: &str, draft: &str) {
+            let new = Incoming {
+                request_id: id.into(),
+                draft: (status == "draft").then(|| draft.into()),
+                ..item(status, "grt_1")
+            };
+            self.c.update(|s| {
+                s.inbox.retain(|i| i.request_id != id);
+                s.inbox.push(new);
+            });
+        }
+
+        pub fn item(&self, id: &str) -> Incoming {
+            self.c.incoming(id).unwrap()
+        }
+
+        /// What left since the last look: the answers, and why others got none.
+        pub fn left(&self) -> Vec<String> {
+            let left = left(&mut self.link.lock().unwrap()).into_iter();
+            left.map(|(_, said)| said).collect()
+        }
+
+        fn change(&self, id: &str, change: impl FnOnce(&mut Incoming)) {
+            let find =
+                |s: &mut Store| change(s.inbox.iter_mut().find(|i| i.request_id == id).unwrap());
+            self.c.update(find);
+        }
+
+        pub fn drafts(&self, id: &str, text: &str) {
+            self.change(id, |i| i.draft = Some(text.into()));
+        }
+
+        pub fn becomes(&self, id: &str, status: &str) {
+            self.change(id, |i| i.status = status.into());
+        }
+
+        pub fn lacks(&self, id: &str, field: &str) {
+            self.change(id, |i| match field {
+                "from" => i.from.clear(),
+                "from_device" => i.from_device.clear(),
+                "alias" => i.alias.clear(),
+                "expires_ms" => i.expires_ms = 0,
+                other => panic!("{other}"),
+            });
+        }
+
+        pub fn loses_its_share(&self) {
+            std::fs::write(weavr_client::grants_file(&self.c.paths), "[]").unwrap();
+        }
+
+        pub fn restarted(&self) -> Conversations {
+            started(self.c.paths.clone(), self.c.runtime.clone())
+        }
+
+        pub fn turns_to(&self, login: &str) {
+            log_in(&self.c, login);
+        }
+
+        pub fn turns_back(&self) {
+            crate::credentials::save(&self.c.paths, &self.account).unwrap();
+            self.c.account_changed();
+        }
+    }
+
     fn log_in(c: &Conversations, login: &str) {
         let account = json!({"server": "http://x", "account_id": format!("acc_{login}"),
             "login": login, "device_id": "dev_1", "device_name": "pc"});
@@ -1551,7 +1760,7 @@ mod tests {
         let speaks = |c: &Conversations| {
             [
                 c.send_answer("acc_elif", &its),
-                c.decline_to_relay("req_1", "revoked"),
+                c.decline_to_relay("acc_elif", "req_1", "revoked"),
                 c.send(&envelope(Kind::Cancel, "req_2", Value::Null)),
             ]
         };
@@ -1588,7 +1797,7 @@ mod tests {
         assert_eq!(f.c.still_held("acc_elif", &its), None);
         assert_eq!(f.c.still_allowed("acc_elif", &its), Err("unverified"));
         // What its agent says now comes too late.
-        f.c.put_back("req_1", "interrupted");
+        f.c.put_back("acc_elif", "req_1", "interrupted");
         f.c.end_ungranted();
         f.c.retry_ready();
         log_in(&f.c, "elif");
@@ -1604,13 +1813,46 @@ mod tests {
         assert!(f.c.stages().is_empty());
     }
 
+    /// What a run for the question of one account finds out later is only about that one.
+    #[test]
+    fn a_question_of_another_account_with_the_same_id_stays_as_it_is() {
+        let f = fixture();
+        log_in(&f.c, "elif");
+        f.c.update(|s| s.inbox.push(item("running", "grt_1")));
+        let its = f.c.incoming("req_1").unwrap();
+        let over = Incoming {
+            expires_ms: 1,
+            ..its.clone()
+        };
+        log_in(&f.c, "deniz");
+        f.c.update(|s| {
+            s.inbox.push(Incoming {
+                question: "Which address?".into(),
+                ..item("running", "grt_1")
+            });
+        });
+        let mut link = linked(&f.c);
+        let other = f.c.incoming("req_1").unwrap();
+        // Its agent is gone, its time is up, its share is gone, and it is still at a step.
+        f.c.ask_live("acc_elif", "req_1", &its);
+        assert_eq!(f.c.still_allowed("acc_elif", &over), Err("expired"));
+        f.c.set_incoming("acc_elif", "req_1", "revoked", Some("grant_gone"));
+        f.c.decline_to_relay("acc_elif", "req_1", "revoked");
+        let first = Step::Queued(Wait::Busy);
+        f.c.stages().insert(step_key("acc_elif", "req_1"), first);
+        assert_eq!(f.c.incoming("req_1").as_ref(), Some(&other));
+        assert_eq!(left(&mut link), []);
+        assert!(!f.c.questions()[0].queued);
+        assert!(f.c.last_run_ended("acc_deniz", "req_1"));
+    }
+
     /// A run that was stopped is still at its last step.
     #[test]
     fn a_question_is_accepted_anew_only_after_its_last_run() {
         let f = fixture();
         f.c.update(|s| s.inbox.push(item("delivered", "grt_gone")));
         f.c.stages()
-            .insert("req_1".into(), Step::At(weavr_adapter::Stage::Tool));
+            .insert(step_key("", "req_1"), Step::At(weavr_adapter::Stage::Tool));
         assert_eq!(f.c.accept("req_1"), refusal("not_waiting"));
         assert_eq!(status(&f.c), "delivered");
         std::thread::scope(|s| {
@@ -1656,8 +1898,10 @@ mod tests {
                 named("calisan", "running", 5_000),
             ];
         });
-        f.c.stages()
-            .insert("calisan".into(), Step::At(weavr_adapter::Stage::Tool));
+        f.c.stages().insert(
+            step_key("", "calisan"),
+            Step::At(weavr_adapter::Stage::Tool),
+        );
         let questions = f.c.questions();
         let seen: Vec<(&str, Option<weavr_adapter::Stage>)> = questions
             .iter()
@@ -2016,6 +2260,7 @@ mod tests {
         Some(Owner {
             browser: Some("Chrome · Android"),
             saw: Some(c.incoming("req_1").unwrap().rev),
+            ..Owner::default()
         })
     }
 
@@ -2049,8 +2294,10 @@ mod tests {
             panic!("refused")
         };
         assert_eq!(left(&mut link), [(Kind::Answer, "Port 8081".into())]);
-        // `weavr inbox` says it in a step of its own.
-        assert!(value.get("rev").or(value.get("decided")).is_none());
+        // `weavr inbox` says who decided, where that can be in a browser (A-3).
+        assert_eq!(value.get("rev"), None);
+        let says = Capability::Ask.may_be_approved_in_browser();
+        assert_eq!(value.get("decided").is_some(), says);
         let view = f.c.questions().remove(0);
         assert!(view.rev > owner.unwrap().saw, "{view:?}");
         let [decided] = &view.decided[..] else {
@@ -2083,6 +2330,7 @@ mod tests {
                         let owner = Some(Owner {
                             browser: Some(browser),
                             saw,
+                            ..Owner::default()
                         });
                         ready.wait();
                         f.c.settle(&f.c.account(), &seen, choice, owner)
@@ -2152,6 +2400,40 @@ mod tests {
                 (choice.word(), &None),
                 "{what}"
             );
+        }
+    }
+
+    /// A decision that is not in the file would be forgotten by the next start of the service,
+    /// after its answer left or an agent had begun.
+    #[test]
+    fn a_decision_that_cannot_be_written_down_is_not_made() {
+        for (status, choice) in [
+            ("delivered", Choice::Accept),
+            ("delivered", Choice::Decline),
+            ("delivered", own()),
+            ("draft", Choice::Send(None)),
+            ("draft", own()),
+            ("draft", Choice::Discard),
+        ] {
+            let what = format!("{status}, {choice:?}");
+            let f = fixture();
+            let mut link = linked(&f.c);
+            f.c.update(|s| s.inbox.push(item(status, "grt_1")));
+            let seen = f.c.incoming("req_1").unwrap();
+            let settles = || {
+                let owner = Some(Owner::default());
+                f.c.settle(&f.c.account(), &seen, &choice, owner)
+            };
+            // No file can take the place of a folder that is not empty.
+            let file = Conversations::file_of(&f.c.paths);
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir_all(file.join("x")).unwrap();
+            assert_eq!(settles(), Err(Some("not_saved")), "{what}");
+            assert_eq!(f.c.incoming("req_1").as_ref(), Some(&seen), "{what}");
+
+            std::fs::remove_dir_all(&file).unwrap();
+            assert_eq!(settles(), Ok(()), "{what}");
+            assert!(left(&mut link).is_empty(), "{what}");
         }
     }
 
@@ -2290,6 +2572,7 @@ mod tests {
             Some(Owner {
                 browser: Some("Chrome"),
                 saw: Some(0),
+                ..Owner::default()
             })
         };
         let choices = [Choice::Accept, Choice::Decline, own(), Choice::Discard];

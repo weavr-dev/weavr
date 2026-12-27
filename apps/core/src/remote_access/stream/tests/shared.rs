@@ -539,3 +539,31 @@ async fn ac_6_a_quiet_stream_closes_in_the_same_moment() {
     assert_eq!(rest(&mut page).await.1, Some(CloseCode::NoSign));
     assert!(start.elapsed() < LOOK / 10, "{:?}", start.elapsed());
 }
+
+/// `conversation-6` AC-2: questions are the owner's. Not even that there are any is told, also in
+/// a build in which the owner's own browser gets them.
+#[tokio::test]
+async fn ac_2_a_teammates_browser_gets_no_questions() {
+    let shared = shared(BOTH);
+    let asked = super::questions::asked_service()
+        .questions
+        .lock()
+        .unwrap()
+        .clone();
+    *shared.service.questions.lock().unwrap() = asked;
+    let mut page = shared.pairs().await;
+    // Long enough for everything to be looked at anew.
+    tokio::time::sleep(LOOK * 2).await;
+    page.say(&json!({"type": "open", "id": 2, "request_id": "req_1"}));
+    let (said, code) = page.end().await;
+    let bye = json!({"type": "bye", "reason": "invalid"});
+    assert_eq!((said, code), (vec![bye], Some(CloseCode::Invalid)));
+    for word in ["questions", "gizli"] {
+        assert!(!page.heard.contains(word), "{word}: {}", page.heard);
+    }
+    let calls = shared.service.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("questions")),
+        "{calls:?}"
+    );
+}

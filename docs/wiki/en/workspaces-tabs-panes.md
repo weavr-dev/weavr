@@ -1,7 +1,7 @@
 ---
 title: Workspaces, tabs and panes
 summary: How Weavr orders your terminals, how to arrange them, and what happens when you close one.
-order: 5
+order: 6
 group: Use
 ---
 
@@ -20,7 +20,7 @@ The keys below are those of the desktop app and of the terminal interface. [Keyb
 
 Open a folder as a workspace:
 
-- in the app: `Ctrl+Shift+O`
+- in the app: **Open a workspace…** below the list on the left, or `Ctrl+Shift+O`
 - in the terminal interface: `Ctrl+B`, then `N`
 - from a shell:
 
@@ -40,13 +40,13 @@ In the app you can keep a terminal at the top of the list, whatever its workspac
 
 ### Say what a terminal is for
 
-One line helps you, your agents and teammates to know whom to ask:
+One line helps you, your agents and teammates to know whom to ask. In the app right click the terminal and choose **Say what it is for…**. At most 160 characters.
+
+As a command, in a terminal outside Weavr:
 
 ```sh
 weavr session describe api "The server of the shop, with its database"
 ```
-
-Give this command in a terminal outside Weavr. Or right click the terminal and choose **Say what it is for…**. At most 160 characters.
 
 ## Tabs and panes
 
@@ -62,6 +62,42 @@ Give this command in a terminal outside Weavr. Or right click the terminal and c
 
 Drag the border between two panes to change their size.
 
+### Move a pane or a tab
+
+In the app you can put a terminal beside another one, or give it a tab of its own. Its program goes on meanwhile.
+
+<!-- picture: A pane on its way: the place it will take is painted beside another pane -->
+
+Drag a pane by its head, or a tab by its name. The place it will take is painted, and words beside the pointer say what will happen.
+
+| Let it go here | What happens |
+| --- | --- |
+| Over a pane | It goes beside that pane: left, right, above or below, whichever side is nearest |
+| At the outer edge, where a tab has several panes | It goes beside all of them |
+| In the row of tabs, where the line is | A pane becomes a tab of its own, a tab goes to that place |
+
+- To get into another tab, hold still over it for a moment. It comes to the front, and you go on to its panes.
+- A tab takes all its panes along. The tab in front cannot go into its own panes: hold still over another tab first.
+- `Esc` before you let go: everything stays where it was.
+- Where a pane would become too small, you read **Not enough room here** and nothing changes. Nothing goes to another workspace, and nothing goes beside a pane that is shown alone.
+- The programs get their new size only when you let go.
+
+**Without the mouse:** `Ctrl+Shift+Y` takes the pane in hand, and so does **Move…** in the menu of a terminal. For a whole tab, use **Move…** in the menu of the tab. The arrows choose the place, `PageUp` and `PageDown` show another tab, `Enter` puts it there, `Esc` leaves it where it was.
+
+The menu of a terminal also has the short ways, as far as they would change something: **Give it a tab of its own**, **Move to the left**, **Move to the right**, **Move up** and **Move down**.
+
+**Moved by mistake?** A short message says where it went, with **Undo** for about 8 seconds. After that, **Undo the last move or closing** in the command list still puts it back, until a pane is opened, closed, moved or given another size, or you go to another workspace.
+
+### Pin a tab
+
+In the terminal interface a tab that you always need can be pinned: right click on it, **Pin the tab**, or `Ctrl+B` and a capital `P`. The same key, or **Unpin the tab** in its menu, takes the pin away.
+
+- Pinned tabs stand before all others and have a sign before their name.
+- A pinned tab is not closed: not by a key or a click, not by putting it in the background, not together with other ended tabs, and not because a helper in it finished. If you try, Weavr says that it is pinned.
+- If it has several panes, you can close them down to the last one.
+- Its program can end, or you end it. The tab stays and shows that. Once no terminal is left in it, it goes when the workspace is opened again.
+- Drag another tab between two pinned ones and it is pinned too. Drag a pinned one past a tab that is not pinned, and it no longer is.
+
 ## What the signs mean
 
 The terminal interface uses these signs; the app shows the same with its own icons and words.
@@ -76,6 +112,7 @@ The terminal interface uses these signs; the app shows the same with its own ico
 | `&` | Background work |
 | `·` | Nothing new |
 | `●` | A teammate can reach it |
+| `▲` or `^` | A pinned tab, in the terminal interface |
 
 ## Close, background, end
 

@@ -1,4 +1,4 @@
-@ weavr 77e427d (shortly after 1.0.45) with the daily count and weavr-app 78b72ee (those of 1.0.22)
+@ weavr 1a066b5 (after 1.0.51) with the daily count and weavr-app 78b72ee (those of 1.0.22)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -28,11 +28,20 @@ The installer prints the line for the PATH; which file zsh reads is of zsh, not 
 Every version stays, and `edge` holds the newest again | w:README.md | Every version stays on the
 How to install one certain version, and that it goes on to newer ones | w:ci/release.py | WEAVR_VERSION=
 The app always comes in its newest version | a:packaging/windows/app.ps1 | the app is always the latest
+Its zip file holds only weavr-app.exe | a:README.md | a zip that holds only `weavr-app.exe`
+Only its installer makes the entry in the Start menu | a:packaging/windows/app.ps1 | $menu "Weavr.lnk"
+The sum of the zip file is beside it | a:.github/workflows/build.yml | sha256sum "$name" > "$name.sha256"
 Proof of origin | w:README.md | gh attestation verify <file>
 The same for the app, from its repository | a:.github/workflows/release.yml | gh attestation verify <file>
 The installer compares with weavr.dev only | w:docs/specs/2026-12-26-update-3.md | **The first installation.**
 
 # first-steps.md
+The first time the app asks for a folder | a:locales/en.json | key:first.title
+Browse opens the chosen folder at once | a:src/ui/overlay.rs | this.open_found(path, window, cx)
+In the app a new folder begins without a shell | w:crates/client/src/messages.rs | A folder that is not stored yet begins without a shell.
+Then the app offers what to start | a:locales/en.json | key:empty.title
+A click on an entry starts it, where the window says | a:src/ui/dialogs.rs | None => this.start_from_list(i, window, cx)
+Open a workspace, below the list on the left | a:src/ui/column.rs | self.foot_row("open-project"
 The welcome window | w:apps/weavr/messages/en.json | key:tui.welcome.title
 F1 opens the command list | a:crates/model/src/keymap.rs | Command::Commands, &["F1"
 Open a workspace: Ctrl+Shift+O | a:crates/model/src/keymap.rs | Command::OpenProject, &[
@@ -73,6 +82,7 @@ The last screen of an ended program | w:apps/weavr/messages/en.json | key:tui.en
 A helper leaves 30 seconds after its end | w:docs/specs/2026-12-24-session-10.md | H-9
 
 # coding-agents.md
+A line in the app offers the skill | a:locales/en.json | key:teach.missing
 The nine tools and their commands | w:crates/adapter/templates/cursor.json | "programs"
 Who answers: only with a tested read-only way | w:crates/adapter/src/features.rs | pub fn can_answer
 Codex is not tested for it | w:crates/adapter/src/features.rs | support(codex, Feature::ReadOnly)
@@ -140,6 +150,7 @@ Only a person allows the daily count | w:apps/core/src/daemon/person.rs | Reques
 Names | w:apps/weavr/messages/en.json | key:error.invalid_alias
 
 # account.md
+Connected, at the bottom left | a:locales/en.json | key:team.online
 Logging in with GitHub | w:apps/weavr/messages/en.json | key:tui.team.github
 What logging out ends | a:locales/en.json | key:team.log_out_what
 Several accounts: what waits, what ends | w:docs/specs/2026-12-26-identity-3.md | ### 3.1 What becomes of the account that is left
@@ -149,6 +160,9 @@ Two accounts at GitHub | w:apps/weavr/messages/en.json | key:tui.accounts.github
 Computers of the account | h:devices | rename or remove one
 
 # teams.md
+Without a name: whoever has the link first | a:locales/en.json | key:team.invite_label
+The team one works with | a:src/ui/team_view.rs | "team.use"
+What the app does with a team: create, join, invite, use another | a:src/ui/team_view.rs | fn draw_team_itself
 Roles | w:docs/specs/2026-12-21-team-1.md | | Operation |
 A role gives no access | w:docs/kb/60-security.md | WR-SEC-09
 Who may do what | w:apps/weavr/messages/en.json | key:error.team_forbidden
@@ -160,6 +174,7 @@ The only owner | w:apps/weavr/messages/en.json | key:error.last_owner
 Leaving and removing end what was shared | w:apps/weavr/messages/en.json | key:team.removed
 
 # sharing.md
+Share, in the menu of a right click | a:locales/en.json | key:menu.share
 What they may do | a:locales/en.json | key:share.may_ask
 What they cannot do | a:locales/en.json | key:share.not_watch
 The agent has the permissions given there | a:locales/en.json | key:share.can_ask
@@ -173,6 +188,7 @@ Up to 365 days | w:apps/weavr/messages/en.json | key:error.grant_duration
 Taking back | h:revoke | --all
 
 # questions.md
+What one does with an answer before it goes | a:src/ui/questions_view.rs | "questions.send"
 Asking, 300 seconds | h:ask | 300
 What becomes of a question | a:locales/en.json | key:asked.waits_for_owner
 A question lives 24 hours | w:apps/core/src/conversation.rs | REQUEST_TTL_MS

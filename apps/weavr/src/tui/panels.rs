@@ -112,6 +112,7 @@ fn keeps_page(action: &Action) -> bool {
             | Action::TurnBrowsersOn
             | Action::TurnBrowsersOff
             | Action::PairBrowser
+            | Action::EndAnswering(_)
             | Action::CopyPairCode
             | Action::CopyLiveCode
     )

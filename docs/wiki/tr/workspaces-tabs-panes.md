@@ -1,7 +1,7 @@
 ---
 title: Çalışma alanları, sekmeler ve paneller
 summary: Weavr terminallerini nasıl düzenler, onları nasıl yerleştirirsin ve birini kapatınca ne olur.
-order: 5
+order: 6
 group: Kullanım
 ---
 
@@ -20,7 +20,7 @@ Aşağıdaki tuşlar masaüstü uygulamasının ve terminal arayüzünündür. H
 
 Bir klasörü çalışma alanı olarak aç:
 
-- uygulamada: `Ctrl+Shift+O`
+- uygulamada: soldaki listenin altındaki **Çalışma alanı aç…** ya da `Ctrl+Shift+O`
 - terminal arayüzünde: `Ctrl+B`, sonra `N`
 - bir kabuktan:
 
@@ -40,13 +40,13 @@ Uygulamada bir terminali, hangi çalışma alanında olursa olsun, listenin en �
 
 ### Terminalin ne için olduğunu yaz
 
-Tek satır; sen, ajanların ve ekip arkadaşların kime soracağını bilir:
+Tek satır; sen, ajanların ve ekip arkadaşların kime soracağını bilir. Uygulamada terminale sağ tıkla ve **Ne için olduğunu yaz…** seçeneğine bas. En çok 160 karakter.
+
+Komutla, Weavr dışındaki bir terminalde:
 
 ```sh
 weavr session describe api "Mağazanın sunucusu ve veritabanı"
 ```
-
-Bu komutu Weavr dışındaki bir terminalde ver. Ya da terminale sağ tıkla ve **Ne için olduğunu yaz…** seçeneğine bas. En çok 160 karakter.
 
 ## Sekmeler ve paneller
 
@@ -62,6 +62,42 @@ Bu komutu Weavr dışındaki bir terminalde ver. Ya da terminale sağ tıkla ve 
 
 Boyutlarını değiştirmek için iki panel arasındaki kenarı sürükle.
 
+### Bir paneli ya da sekmeyi taşı
+
+Uygulamada bir terminali başka birinin yanına koyabilir ya da ona kendi sekmesini verebilirsin. Programı bu sırada sürer.
+
+<!-- picture: Taşınan bir panel: alacağı yer başka bir panelin yanında boyalı -->
+
+Bir paneli başlığından, bir sekmeyi adından tutup sürükle. Alacağı yer boyanır, imlecin yanındaki yazı da ne olacağını söyler.
+
+| Buraya bırak | Ne olur |
+| --- | --- |
+| Bir panelin üzerine | O panelin yanına gider: soluna, sağına, üstüne ya da altına, en yakın olan yana |
+| Birkaç paneli olan bir sekmede en dış kenara | Hepsinin yanına gider |
+| Sekme sırasında çizginin olduğu yere | Panel kendi sekmesi olur, sekme o sıraya geçer |
+
+- Başka bir sekmenin içine koymak için onun üzerinde biraz bekle. Öne gelir, sen de panellerine doğru sürüklemeye devam edersin.
+- Sekme bütün panellerini yanında götürür. Öndeki sekme kendi panellerinin arasına giremez: önce başka bir sekmenin üzerinde bekle.
+- Bırakmadan önce `Esc`: her şey olduğu yerde kalır.
+- Bir panel çok küçülecekse **Burada yeterli yer yok** yazar ve hiçbir şey değişmez. Başka çalışma alanına bir şey taşınmaz, tek başına gösterilen bir panelin yanına da bir şey konmaz.
+- Programlar yeni boyutlarını ancak sen bırakınca alır.
+
+**Fare olmadan:** `Ctrl+Shift+Y` paneli eline alır, terminalin menüsündeki **Taşı…** da öyle. Bütün bir sekme için sekmenin menüsündeki **Taşı…** seçeneğini kullan. Oklar yeri seçer, `PageUp` ve `PageDown` başka bir sekmeyi gösterir, `Enter` oraya bırakır, `Esc` olduğu yerde bırakır.
+
+Terminalin menüsünde kısa yollar da vardır, bir şeyi değiştirecek olanlar görünür: **Kendi sekmesine al**, **Sola taşı**, **Sağa taşı**, **Yukarı taşı** ve **Aşağı taşı**.
+
+**Yanlışlıkla mı taşıdın?** Kısa bir ileti nereye gittiğini söyler ve yaklaşık 8 saniye boyunca **Geri al** düğmesini gösterir. Sonrasında komut listesindeki **Son taşımayı ya da kapatmayı geri al** onu yine eski yerine koyar; ta ki bir panel açılana, kapanana, taşınana ya da boyutu değişene, ya da sen başka bir çalışma alanına geçene kadar.
+
+### Bir sekmeyi sabitle
+
+Terminal arayüzünde hep gereken bir sekmeyi sabitleyebilirsin: üzerine sağ tıkla, **Sekmeyi sabitle**, ya da `Ctrl+B` ve büyük `P`. Aynı tuş ya da menüsündeki **Sabitlemeyi kaldır** bunu geri alır.
+
+- Sabitlenmiş sekmeler bütün öbürlerinden önce durur ve adlarının önünde bir işaret vardır.
+- Sabitlenmiş bir sekme kapanmaz: ne bir tuşla ya da tıklamayla, ne arka plana alınarak, ne biten öbür sekmelerle birlikte, ne de içindeki bir yardımcı bittiği için. Kapatmayı denersen Weavr sabitlenmiş olduğunu söyler.
+- Birkaç paneli varsa sonuncusuna kadar kapatabilirsin.
+- Programı bitebilir ya da onu sen bitirirsin. Sekme kalır ve bunu gösterir. İçinde hiç terminal kalmadıysa çalışma alanı yeniden açılınca gider.
+- Başka bir sekmeyi iki sabitlenmiş sekmenin arasına sürüklersen o da sabitlenir. Sabitlenmiş birini sabitlenmemiş bir sekmenin ötesine sürüklersen artık sabitlenmiş değildir.
+
 ## İşaretler ne demek
 
 Terminal arayüzü bu işaretleri kullanır; uygulama aynısını kendi simgeleri ve sözcükleriyle gösterir.
@@ -76,6 +112,7 @@ Terminal arayüzü bu işaretleri kullanır; uygulama aynısını kendi simgeler
 | `&` | Arka planda iş |
 | `·` | Yeni bir şey yok |
 | `●` | Bir ekip arkadaşın ulaşabilir |
+| `▲` ya da `^` | Sabitlenmiş sekme, terminal arayüzünde |
 
 ## Kapat, arka plana al, bitir
 

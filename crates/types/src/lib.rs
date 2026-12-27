@@ -57,8 +57,8 @@ pub use feature::{Feature, Support};
 pub use finished::{Finished, HELPER_STAYS, Leaving};
 pub use id::{IdError, SessionId};
 pub use layout::{
-    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab,
-    pane_rects, split_border_at, workspace_key,
+    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Panes, Rect, SplitDir, SplitHandle,
+    Tab, pane_rects, split_border_at, workspace_key,
 };
 pub use provider::{ADD_MCP_TOOLS, Provider};
 pub use started::{Continues, below_a_shell, tool_in};

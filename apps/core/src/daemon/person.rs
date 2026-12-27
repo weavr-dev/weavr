@@ -23,6 +23,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::RemoteSet { on: true }
         | Request::RemoteApproval { on: true, .. }
         | Request::RemotePair
+        | Request::DecidedInBrowser
         | Request::ShowsSign
         | Request::LoginStart { .. }
         | Request::LoginWait { .. }

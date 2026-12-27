@@ -106,6 +106,8 @@ const CONTINUES: u32 = 4;
 /// The service's contract from which a workspace goes on without being opened. An earlier one
 /// would open it.
 const UNSEEN: u32 = 9;
+/// The service's contract from which it keeps pinned tabs.
+const PINS: u32 = 18;
 /// Until the next workspace goes on, when something started in the one before (🟡 `adapter-13`
 /// D-1): a computer that has just started is not loaded with every agent at once.
 const NEXT_GOES_ON_AFTER: Duration = Duration::from_secs(1);
@@ -311,6 +313,7 @@ pub(crate) async fn run(
         asking_shares: false,
         stored,
     };
+    app.keeps_pins = service.conn.contract >= PINS;
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
     let drawn = Arc::new(Notify::new());
     let watches = watch_browsers(paths.clone(), service.reports.clone(), Arc::clone(&drawn));
@@ -409,10 +412,17 @@ async fn watch_browsers(
         if reports.send(Report::Browsers(said)).is_err() {
             return;
         }
-        match &open {
+        match &mut open {
             Some(conn) if told && conn.contract >= teammates::SAYS_WHO => {
                 if counts.is_none() {
-                    counts = Some(count_window(&paths).await);
+                    let counted = count_window(&paths).await;
+                    // From now on what a browser decides is seen here; this is from before.
+                    if counted.is_some()
+                        && let Some(news) = decided_without_a_window(conn).await
+                    {
+                        let _ = reports.send(news);
+                    }
+                    counts = Some(counted);
                 }
             }
             _ => counts = None,
@@ -440,6 +450,37 @@ async fn count_window(paths: &StatePaths) -> Option<Connection> {
     let mut conn = ipc::connect(paths).await.ok()?;
     let counted = conn.call(Request::ShowsSign).await;
     matches!(counted, Ok(Response::Counted { .. })).then_some(conn)
+}
+
+/// From this contract on the service keeps what was decided while no window counted.
+const KEEPS_DECISIONS: u32 = 17;
+
+/// What was decided in a browser while no window was open, which the service tells once
+/// (`conversation-6` A-2); `None` if there is nothing.
+async fn decided_without_a_window(conn: &mut Connection) -> Option<Report> {
+    if conn.contract < KEEPS_DECISIONS {
+        return None;
+    }
+    let asked = async {
+        let Ok(Response::DecidedInBrowser { request_ids }) =
+            conn.call(Request::DecidedInBrowser).await
+        else {
+            return None;
+        };
+        // How many is said also where the inbox does not say which.
+        let mut list = match conn.call(Request::Inbox).await {
+            Ok(Response::Json {
+                value: Value::Array(list),
+            }) if !request_ids.is_empty() => list,
+            _ => Vec::new(),
+        };
+        let id = |item: &Value| item["request_id"].as_str().map(str::to_owned);
+        list.retain(|item| id(item).is_some_and(|id| request_ids.contains(&id)));
+        let count = request_ids.len();
+        (count > 0).then_some(Report::DecidedWithoutAWindow { count, list })
+    };
+    let answered = tokio::time::timeout(BROWSERS_WAIT, asked).await;
+    answered.ok().flatten()
 }
 
 /// Rings the terminal's bell; most terminals also flash their window or taskbar button.
@@ -725,6 +766,11 @@ enum Report {
         result: Result<Option<live::LiveCode>, String>,
     },
     TeamShares(Result<Vec<TeamShare>, String>),
+    /// The questions that were decided in a browser while no window was open.
+    DecidedWithoutAWindow {
+        count: usize,
+        list: Vec<Value>,
+    },
     /// Remote access as it is now; `None` when the service did not say.
     Browsers(Option<RemoteStatus>),
     /// The running service is from before remote access.
@@ -1279,6 +1325,9 @@ impl Service<'_> {
                 app.shared(&about, result);
                 self.refresh(app).await;
             }
+            Report::DecidedWithoutAWindow { count, list } => {
+                app.decided_without_a_window(count, &list);
+            }
             Report::Browsers(status) => {
                 if app.browsers_told(status) {
                     ring();
@@ -1415,6 +1464,7 @@ impl Service<'_> {
                 path: app.workspace.clone(),
                 layout: app.layout.clone(),
                 revision: self.stored.revision,
+                knows_pins: true,
             };
             match self.conn.call(request).await.map_err(failed)? {
                 Response::LayoutSaved { revision } => {
@@ -1725,6 +1775,10 @@ impl Service<'_> {
         for effect in effects {
             match effect {
                 Effect::StartAgain { .. } | Effect::Attach { .. } if !kept => {}
+                // Another window pinned the tab that was to be closed with it.
+                Effect::Terminate { session } if !kept && app.is_pinned(&session) => {
+                    app.endings.unwanted(&session);
+                }
                 Effect::Input { session, bytes } => self.send(&session, &bytes).await,
                 Effect::Resize {
                     session,
@@ -2046,6 +2100,10 @@ impl Service<'_> {
                     self.change_browsers(app, Request::RemoteSet { on: false });
                 }
                 Effect::PairBrowser => self.change_browsers(app, Request::RemotePair),
+                Effect::Answering { id, on } => {
+                    let browser = Some(id);
+                    self.change_browsers(app, Request::RemoteApproval { on, browser });
+                }
                 Effect::ForgetBrowser { id } => {
                     self.change_browsers(app, Request::RemoteForget { browser: id });
                 }

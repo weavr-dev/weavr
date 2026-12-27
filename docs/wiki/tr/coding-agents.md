@@ -1,7 +1,7 @@
 ---
 title: Ajanlar
 summary: Weavr hangi kodlama ajanlarını tanır, durumları ne demek, bir ajan nasıl başlatılır, ajanlar birbirine nasıl sorar.
-order: 6
+order: 7
 group: Kullanım
 ---
 
@@ -23,7 +23,7 @@ Weavr kendi ajanını getirmez. Senin kurduğun kodlama ajanlarıyla çalışır
 | Cline | `cline` | Evet | Komutunu kendin yaz | Hayır |
 | Cursor | `cursor-agent` | Evet | Komutunu kendin yaz | Hayır |
 
-"Weavr başlatabilir" sözü `weavr agents start` komutu ve terminal arayüzü içindir. Uygulamanın **Yeni terminal** penceresi ilk dördünü sunar; ötekiler için bir kabuk aç ve komutunu yaz.
+Uygulamanın **Yeni terminal** penceresi ilk dördünü sunar; ötekiler için bir kabuk aç ve komutunu yaz. "Weavr başlatabilir" sözü terminal arayüzü ve `weavr agents start` komutu içindir.
 
 Başka her program da Weavr'da çalışır. Yalnızca durumu görünmez.
 
@@ -35,7 +35,7 @@ weavr agents features api
 
 ## Ajan başlat
 
-- **Uygulama:** `Ctrl+Shift+N`, ajanı ve nerede açılacağını seç.
+- **Uygulama:** sekmelerin solundaki **+** ya da `Ctrl+Shift+N`. Nerede açılacağını, sonra ajanı seç.
 - **Terminal arayüzü:** `Ctrl+B`, sonra `C`.
 - **Bir kabukta:** komutunu yaz, örneğin `claude`. Weavr onu tanır.
 - **Komutla**, istersen ilk göreviyle ve adıyla birlikte:
@@ -78,12 +78,14 @@ Böyle bir satıra tıklayınca ne yaptığını görürsün; bunun için aracı
 
 ## Listele ve bekle
 
+Uygulamada sol sütun her ajanı durumuyla listeler. Komutla:
+
 ```sh
 weavr agents
 weavr agents wait tests
 ```
 
-İlki her ajanı ve durumunu listeler. İkincisi ajan işini bitirince ya da bir şey sorunca döner; bir betikte işe yarar.
+İlki aynı listedir. İkincisi ajan işini bitirince ya da bir şey sorunca döner; bir betikte işe yarar.
 
 ## Bir ajana soru sor
 
@@ -99,6 +101,8 @@ Bir **ekip arkadaşının** ajanına sormak başka türlü işler: bkz. [sorular
 
 Beceri, ajanlarına başka hangi ajanların olduğunu ve onlara nasıl soracaklarını öğreten kısa bir metindir. Onunla `web` projesindeki ajan, bir alanın adını tahmin etmek yerine `api` projesindekine sorabilir.
 
+Uygulamada, becerisi olmayan bir ajan çalışınca bir satır onu önerir: **Yükle** düğmesine bas. Komutla:
+
 ```sh
 weavr skill install
 ```
@@ -108,7 +112,7 @@ weavr skill install
 - O sırada açık olan bir ajan onu ancak yeniden başlayınca görebilir.
 - Elle değiştirdiğin kopyaya dokunulmaz; `--force` eklersen değiştirilir.
 
-Bir ajanda beceri yoksa Weavr onu tek satırla önerir. Geri kaldırmak için:
+Geri kaldırmak için:
 
 ```sh
 weavr skill remove

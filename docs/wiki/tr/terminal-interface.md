@@ -1,8 +1,8 @@
 ---
 title: Terminal arayüzü
 summary: Zaten kullandığın terminalin içinde Weavr. Nasıl açılır, içinde nasıl gezilir, çalışır bırakıp nasıl çıkılır; SSH ile de.
-order: 10
-group: Kullanım
+order: 11
+group: Terminalde
 ---
 
 # Terminal arayüzü

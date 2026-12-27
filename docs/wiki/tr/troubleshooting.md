@@ -7,14 +7,14 @@ group: Güvenlik ve yardım
 
 # Sorun giderme
 
-Çoğu sorunda iki şey işe yarar:
+Çoğu sorunda iki şey işe yarar. Birincisi Weavr'ı yeniden başlatmak: uygulamada **Ayarlar** → **Güncellemeler** → **Weavr'ı yeniden başlat**. Bir şey yapmadan önce neyin biteceğini gösterir.
+
+İkincisi, sende hangi sürümün olduğunu ve Weavr'ın kendisi için ne dediğini bilmek. Sürüm uygulamada **Ayarlar** → **Hakkında** sayfasında yazar. Komutla:
 
 ```sh
 weavr --version
 weavr status
 ```
-
-Bir de Weavr'ı yeniden başlatmak: uygulamada **Ayarlar** → **Güncellemeler** → **Weavr'ı yeniden başlat**. Bir şey yapmadan önce neyin biteceğini gösterir.
 
 ## Kurulum
 
@@ -36,7 +36,7 @@ Bir tarayıcı dosyaya zararlı yazılım derse izin verme. [Önce sor](https://
 
 Yeni sürüm, Weavr yeniden başladıktan sonra kullanılır. "Yerel servis bu uygulamadan eski" yazısı da aynı anlama gelir.
 
-Neden bu değilse Weavr'a sor, Weavr dışındaki bir terminalde:
+Neden bu değilse Weavr'a sor: uygulamada **Ayarlar** → **Güncellemeler** → **Güncellemeleri denetle** ya da Weavr dışındaki bir terminalde:
 
 ```sh
 weavr update

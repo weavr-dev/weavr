@@ -1,7 +1,7 @@
 ---
 title: Ayarlar
 summary: Masaüstü uygulamasının ve terminal arayüzünün her ayarı, ne yaptığı ve başlangıçtaki hâli.
-order: 8
+order: 9
 group: Kullanım
 ---
 

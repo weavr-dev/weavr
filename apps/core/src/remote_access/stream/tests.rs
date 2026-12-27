@@ -17,9 +17,13 @@ use super::super::RemoteLimits;
 use super::super::access::Connected;
 use super::super::access::tests::{DEVICE, Home, call, home_with};
 use super::super::noise::{DeviceKey, psk_from_code};
+use super::super::questions::Asked;
 use super::super::testing::{Browser, example_key, prologue};
 use super::*;
+use crate::conversation::Conversations;
+use crate::ipc::SignWindows;
 
+mod questions;
 #[cfg(feature = "share-to-watch")]
 mod shared;
 
@@ -63,7 +67,14 @@ struct Service {
     state: Mutex<StateBody>,
     work: Mutex<Option<WorkBody>>,
     icon: Mutex<Option<Vec<u8>>>,
-    /// The next look, or the next icon, waits for this.
+    questions: Mutex<Vec<Asked>>,
+    /// The questions of a real inbox instead, and decisions on them.
+    inbox: Option<Arc<Conversations>>,
+    /// Whether a window of this computer is open.
+    windows: SignWindows,
+    /// The next decision waits for this.
+    decides: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// The next look, the next icon, or the next list of questions waits for this.
     holds: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
@@ -122,6 +133,33 @@ impl Local for Service {
         let icon = self.icon.lock().unwrap();
         icon.clone().ok_or(RemoteError::NotFound)
     }
+    fn questions(&self, account: &str) -> Vec<Asked> {
+        self.read(format!("questions {account}"));
+        let Some(inbox) = &self.inbox else {
+            return self.questions.lock().unwrap().clone();
+        };
+        let views = inbox.questions_of(account).into_iter();
+        let asked = views.map(|view| Asked {
+            agent: None,
+            ends_ms: view.expires_ms,
+            view,
+        });
+        asked.collect()
+    }
+    fn decide(&self, press: &Press, owner: crate::conversation::Owner<'_>) -> Result<(), No> {
+        self.note(format!("decides {}", press.request_id));
+        let holds = self.decides.lock().unwrap().take();
+        holds.map(|until| until.recv());
+        let owner = crate::conversation::Owner {
+            unseen: self.windows.count() == 0,
+            ..owner
+        };
+        let inbox = self.inbox.as_ref().expect("a real inbox");
+        let (account, id) = (&press.account, &press.request_id);
+        let decided = inbox.decide_in_browser(account, id, &press.choice, owner);
+        self.note(format!("decided {id}"));
+        decided.map_err(|code| code.map_or(RemoteError::NotFound.into(), No::refused))
+    }
 }
 
 /// The piece of work in the example of `remote-3`, and the service that has it.
@@ -147,6 +185,10 @@ struct Page {
     reader: ControlReader,
     /// Everything that was read, as text.
     heard: String,
+    /// The same as it came, sealed.
+    wire: Vec<u8>,
+    /// How the questions of teammates stood when it connected, if that was said.
+    questions: Value,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -179,6 +221,8 @@ fn join_for(home: &Home, local: &Arc<Service>, noise: Browser, call: &RemoteOpen
         stuck,
         reader: ControlReader::new(MAX_CONTROL_DOWN),
         heard: String::new(),
+        wire: Vec::new(),
+        questions: Value::Null,
         task: tokio::spawn(run(pipe, key(), ticket, Arc::clone(local) as _)),
     }
 }
@@ -233,7 +277,9 @@ impl Page {
 
     async fn frame(&mut self) -> Option<Vec<u8>> {
         let next = tokio::time::timeout(SOON, self.rx.recv());
-        next.await.expect("the computer says something")
+        let next = next.await.expect("the computer says something");
+        self.wire.extend(next.iter().flatten());
+        next
     }
 
     /// The next message or record; terminal bytes as `{"output": …}`.
@@ -270,6 +316,17 @@ impl Page {
         }
     }
 
+    /// The next message of another type.
+    #[cfg(feature = "answer-in-browser")]
+    async fn next_beside(&mut self, kind: &str) -> Value {
+        loop {
+            let next = self.next().await;
+            if next["type"] != kind {
+                return next;
+            }
+        }
+    }
+
     /// Everything a view shows until `text` is in it.
     async fn until_shown(&mut self, view: u16, text: &str) -> String {
         let mut shown = String::new();
@@ -297,6 +354,10 @@ impl Page {
             (&json!(1), &json!("İş bilgisayarı"))
         );
         assert_eq!(self.next().await["type"], "state");
+        if welcome.get("features").is_some() {
+            self.questions = self.next().await;
+            assert_eq!(self.questions["type"], "questions");
+        }
         self
     }
 
@@ -609,13 +670,6 @@ async fn ac_13_requests_are_carried_out_once_each_and_checked() {
     for unknown in ["inbox_accept", "Grant", "remote_set"] {
         let message = json!({"type": unknown, "id": 7, "on": true});
         assert_eq!(answer(message).await, error("unsupported", 7));
-    }
-    // Known, and closed until a browser may answer (`conversation-6`): it hears no other word.
-    for closed in [
-        json!({"type": "open", "id": 7, "request_id": "req_1"}),
-        json!({"type": "decide", "id": 7, "request_id": "req_1", "rev": 1, "decision": "accept"}),
-    ] {
-        assert_eq!(answer(closed).await, error("unsupported", 7));
     }
     let hello = json!({"type": "hello", "id": 8, "client": "x"});
     assert_eq!(answer(hello).await, error("invalid_request", 8));

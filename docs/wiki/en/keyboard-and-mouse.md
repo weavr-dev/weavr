@@ -1,7 +1,7 @@
 ---
 title: Keyboard and mouse
 summary: Every key and every mouse action, for the desktop app and for the terminal interface.
-order: 7
+order: 8
 group: Use
 ---
 
@@ -28,6 +28,7 @@ These keys work wherever the keyboard is. All other keys go to the program in th
 | `Ctrl+Shift+Z` | Show this pane alone, and back |
 | `Ctrl+Shift+R` | Rename this terminal |
 | `Ctrl+Shift+S` | Share this terminal |
+| `Ctrl+Shift+Y` | Move the pane with the arrows |
 | `Ctrl+Shift+W` | Close the pane |
 | `Ctrl+Shift+X` | End the program |
 | `Ctrl+Shift+O` | Open a workspace |
@@ -53,7 +54,7 @@ These keys work wherever the keyboard is. All other keys go to the program in th
 | `Ctrl+Shift+L` | Move the keyboard to the list of terminals |
 | `Ctrl+Shift+K` | Cut off everyone, turn remote access off |
 
-These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, rename or close a tab, undo closing, close the tabs that ended, continue the agents that were open, move a workspace up or down, go to the earlier or the later prompt.
+These have no key and stand in the command list: say what a terminal is for, pin it, put it in the background, give the pane a tab of its own or move it to one side, move the tab with the arrows, rename or close a tab, undo the last move or closing, close the tabs that ended, continue the agents that were open, move a workspace up or down, go to the earlier or the later prompt.
 
 ### In a terminal
 
@@ -83,6 +84,17 @@ If you paste text with a line break into a shell that would run each line at onc
 
 `Up` and `Down` or `1` to `9` choose the program, `Left` and `Right` choose where it opens, `Enter` starts it.
 
+### While you move a pane or a tab with the keys
+
+| Key | What it does |
+| --- | --- |
+| `Left`, `Right`, `Up`, `Down` | Choose the place, up into the row of tabs too |
+| `PageUp`, `PageDown` | Show another tab |
+| `Enter` | Puts it there |
+| `Esc` | Leaves it where it was |
+
+[Workspaces, tabs and panes](workspaces-tabs-panes.md) says where it can go.
+
 ### Mouse
 
 | Do this | What happens |
@@ -92,7 +104,8 @@ If you paste text with a line break into a shell that would run each line at onc
 | Double click on a tab | Renames it |
 | Middle click on a tab | Closes it |
 | Double click on the head of a pane | Shows it alone, and back |
-| Drag a tab, a workspace or a pinned terminal | Moves it |
+| Drag the head of a pane, or a tab | Moves it beside another pane or into the row of tabs; hold still over a tab to get into it |
+| Drag a workspace, a tab or a pinned terminal in the list | Moves it up or down |
 | Drag the border between panes, or the edge of the left column | Changes the size; a double click on the edge of the column sets it back |
 | Point at the left column while it is small | Opens it over the terminals |
 | Drag the bar at the right of a terminal | Reads what went by |
@@ -141,6 +154,7 @@ Press `Ctrl+B`, let go, then press one of these. Capital letters need `Shift`. I
 | `1` to `9` | Go to the tab with this number |
 | `n`, `p` | Next tab, previous tab |
 | `<`, `>` | Move the tab to the left, to the right |
+| `P` | Pin the tab, or unpin it |
 | `,` | Rename the tab |
 | `&` | Close the tab |
 

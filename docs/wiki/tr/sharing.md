@@ -1,7 +1,7 @@
 ---
 title: Paylaşım
 summary: Her seçenek neye izin verir, neyi göze alırsın, ne kadar sürer ve nasıl geri alınır.
-order: 14
+order: 15
 group: Birlikte
 ---
 
@@ -13,7 +13,7 @@ Bir [hesap](account.md) ve bir [ekip](teams.md) gerekir.
 
 ## Terminal paylaş
 
-- **Uygulama:** terminale git, `Ctrl+Shift+S`.
+- **Uygulama:** terminale sağ tıkla ve **Paylaş…** seç, ya da içindeyken `Ctrl+Shift+S` tuşlarına bas.
 - **Terminal arayüzü:** `Ctrl+B`, sonra `S`.
 - **Komut**, Weavr dışındaki bir terminalde:
 
@@ -91,6 +91,8 @@ Sonu olmayan bir paylaşım kolay unutulur. Arada bir listene bak.
 
 Bir ekip arkadaşının ulaşabildiği terminalin işareti vardır: terminal arayüzünde `●`, uygulamada "paylaşılıyor" sözcüğü.
 
+Uygulamada paylaştığın her şey **Ayarlar** → **Ekip** altında durur. Birini geri almak için yanındaki **Bitir** düğmesine bas. Komutla:
+
 ```sh
 weavr grants
 weavr revoke @elif api
@@ -98,8 +100,6 @@ weavr revoke --all --everything
 ```
 
 İlki paylaştıklarını ve seninle paylaşılanları listeler. İkincisi tek bir paylaşımı geri alır. Üçüncüsü, "bu bilgisayardaki her şey" olarak paylaştığını herkes için bitirir.
-
-Uygulamada: **Ayarlar** → **Ekip** → paylaşımın yanındaki **Bitir**.
 
 Hemen geçerli olur. Gönderilmiş yanıtlar geri alınamaz.
 

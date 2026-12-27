@@ -117,7 +117,7 @@ fn render_tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
                 };
                 let open = index == app.layout.active_tab;
                 // Without colours a closed tab has edges instead of a background.
-                let shaped = !open && (app.theme.plain() || app.colours == Colours::None);
+                let shaped = !open && app.is_plain();
                 let edge = if shaped { "│" } else { " " };
                 let line = Line::from(vec![
                     Span::raw(edge),

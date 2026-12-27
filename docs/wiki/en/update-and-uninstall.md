@@ -30,7 +30,7 @@ Turned off, Weavr asks neither weavr.dev nor GitHub by itself. In the terminal i
 
 To install Weavr without the daily look from the start, set `WEAVR_NO_AUTO_UPDATE` to `1` first: see [the options of the installer](install.md).
 
-Which version you have:
+Which version you have stands in the app under **Settings** → **About**. As a command:
 
 ```sh
 weavr --version
@@ -75,6 +75,8 @@ If you gave an agent [Weavr's tools](coding-agents.md) yourself, take the entry 
 The app, the command and the service go. Your workspaces and settings stay.
 
 ### Windows, only the command
+
+Also if you put the programs there by hand:
 
 1. Stop the service. This ends every terminal in Weavr:
 
