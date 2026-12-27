@@ -1348,6 +1348,7 @@
   "tui.closing.keep": "Arka planda çalışsın",
   "tui.closing.cancel": "Vazgeç",
   "tui.closing.nothing": "Geri alınacak bir şey yok.",
+  "tui.closing.pinned": "{name} sabitlenmiş, kapatılmadı.",
   "tui.restart.title": "Weavr'ı yeniden başlat",
   "tui.restart.about": "Çalışanlar yeniden başlatmayla biter. Ajanlar ve kabuklar kaldıkları yerden sürer; öteki programlar sürmez. Terminalden açtığın, kendi penceresi olan programlar da buna dahildir.",
   "tui.restart.later": "Sonra",

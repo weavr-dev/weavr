@@ -1348,6 +1348,7 @@
   "tui.closing.keep": "Keep it running in the background",
   "tui.closing.cancel": "Cancel",
   "tui.closing.nothing": "Nothing to undo.",
+  "tui.closing.pinned": "{name} is pinned and was not closed.",
   "tui.restart.title": "Restart Weavr",
   "tui.restart.about": "What runs ends with the restart. Agents and shells go on where they were; other programs do not. That includes programs with a window of their own that you opened from a terminal.",
   "tui.restart.later": "Later",

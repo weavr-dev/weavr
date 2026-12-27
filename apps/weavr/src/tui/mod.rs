@@ -1772,6 +1772,10 @@ impl Service<'_> {
         for effect in effects {
             match effect {
                 Effect::StartAgain { .. } | Effect::Attach { .. } if !kept => {}
+                // Another window pinned the tab that was to be closed with it.
+                Effect::Terminate { session } if !kept && app.is_pinned(&session) => {
+                    app.endings.unwanted(&session);
+                }
                 Effect::Input { session, bytes } => self.send(&session, &bytes).await,
                 Effect::Resize {
                     session,
