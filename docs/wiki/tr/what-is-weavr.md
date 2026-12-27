@@ -1,15 +1,15 @@
 ---
 title: Weavr nedir
-summary: Terminallerini ve kodlama ajanlarını çalışır tutan, hangisinin seni beklediğini gösteren bir Windows uygulaması. Linux ve macOS'ta terminalde çalışır.
+summary: Terminallerini ve kodlama ajanlarını çalışır tutan, hangisinin seni beklediğini gösteren bir Windows ve Mac uygulaması. Linux'ta terminalde çalışır.
 order: 1
 group: Başlangıç
 ---
 
 # Weavr nedir
 
-Weavr, kodlama ajanlarının çalıştığı terminaller için bir Windows uygulamasıdır. Pencereyi kapatırsın, onlar sürer. Yeniden açınca hangisinin çalıştığını, hangisinin seni beklediğini görürsün. İzin verirsen bir ekip arkadaşın ajanlarından birine soru da sorabilir.
+Weavr, kodlama ajanlarının çalıştığı terminaller için bir uygulamadır. Pencereyi kapatırsın, onlar sürer. Yeniden açınca hangisinin çalıştığını, hangisinin seni beklediğini görürsün. İzin verirsen bir ekip arkadaşın ajanlarından birine soru da sorabilir.
 
-Linux ve macOS için henüz uygulama yok. Orada Weavr, önizleme olarak [terminalde](terminal-interface.md) çalışır.
+Windows için, önizleme olarak da macOS için yapılır. Linux için henüz uygulama yok: orada Weavr, yine önizleme olarak, [terminalde](terminal-interface.md) çalışır.
 
 Hepsini kendi bilgisayarında hesapsız kullanabilirsin.
 
@@ -28,9 +28,9 @@ Hepsini kendi bilgisayarında hesapsız kullanabilirsin.
 
 | Parça | Nedir |
 | --- | --- |
-| Masaüstü uygulaması | Windows için kendi penceresi olan program. Bkz. [masaüstü uygulaması](desktop-app.md) |
+| Masaüstü uygulaması | Windows ve macOS için kendi penceresi olan program. Bkz. [masaüstü uygulaması](desktop-app.md) |
 | app.weavr.dev | Hesabın varsa kendi tarayıcının bilgisayarlarını bulduğu sayfa. Bkz. [terminallerin tarayıcıda](browser.md) |
-| `weavr` komutu | Weavr'ı Windows, Linux ve macOS'ta zaten kullandığın terminalin içinde açar, her iş için de ayrı bir komutu vardır. Windows'ta uygulamayla birlikte gelir. Bkz. [terminal arayüzü](terminal-interface.md) ve [bütün komutlar](commands.md) |
+| `weavr` komutu | Weavr'ı Windows, Linux ve macOS'ta zaten kullandığın terminalin içinde açar, her iş için de ayrı bir komutu vardır. Uygulamayla birlikte gelir. Bkz. [terminal arayüzü](terminal-interface.md) ve [bütün komutlar](commands.md) |
 | Yerel servis | Hiçbir pencere açık değilken terminallerini çalışır tutar. Kendiliğinden başlar; programının adı `weavr-core` |
 
 Uygulama ve komut aynı çalışma alanlarını, aynı terminalleri gösterir. İkisini birden kullanabilirsin.
@@ -47,7 +47,7 @@ Weavr daha yolun başında, bazı yerleri hâlâ değişiyor. Şunlar bugün yok
 - ekip arkadaşının terminalini izlemek ya da ona yazmak
 - ekip arkadaşının ajanına iş vermek; ona soru sorabilirsin
 - ekip arkadaşının sorusunu telefondan yanıtlamak
-- Linux ve macOS için masaüstü uygulaması, telefon uygulamaları
+- Linux için masaüstü uygulaması, telefon uygulamaları
 
 ## Sırada
 

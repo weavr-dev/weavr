@@ -1,6 +1,6 @@
 ---
 title: Weavr'ı kur
-summary: Windows'ta uygulamayı kuran satır, Linux ve macOS için olanı, Windows uyarırsa ne yapılır, indirdiğin dosyanın bizden olduğu nasıl anlaşılır.
+summary: Uygulamayı Windows'ta ve Mac'te kuran satır, Linux için olanı, Windows uyarırsa ne yapılır, indirdiğin dosyanın bizden olduğu nasıl anlaşılır.
 order: 2
 group: Başlangıç
 ---
@@ -9,8 +9,8 @@ group: Başlangıç
 
 Weavr tek satırla kurulur. Hesap da yönetici yetkisi de istemez. İndirilen dosya, hiçbir şey değişmeden önce SHA-256 özetiyle doğrulanır.
 
-- **Windows'ta** masaüstü uygulamasını kur. `weavr` komutu da onunla gelir.
-- **Linux ve macOS için** henüz uygulama yok. Orada Weavr terminalde çalışır: aşağıdaki "Linux" ya da "macOS" başlığından devam et.
+- **Windows'ta ve Mac'te** masaüstü uygulamasını kur. `weavr` komutu da onunla gelir.
+- **Linux için** henüz uygulama yok. Orada Weavr terminalde çalışır: aşağıdaki "Linux" başlığından devam et.
 
 ## Sistemin için ne var
 
@@ -18,9 +18,9 @@ Weavr tek satırla kurulur. Hesap da yönetici yetkisi de istemez. İndirilen do
 | --- | --- | --- |
 | Windows 10 ve 11, x86_64 | Var, erken sürüm | Var, uçtan uca denendi |
 | Linux, x86_64 ve ARM64 | Henüz yok | Var, önizleme |
-| macOS, Intel ve Apple silicon | Henüz yok | Var, yeni bir önizleme |
+| macOS 11 ve sonrası, Intel ve Apple silicon | Var, yeni bir önizleme | Var, yeni bir önizleme |
 
-ARM işlemcili Windows'ta aynı kurulum x86_64 programlarını getirir. Apple silicon sürümü ötekilerden biraz sonra gelebilir; hemen ardından yenisi çıkan bir sürümde hiç olmayabilir. O zaman kurulum, Mac'in için var olan en yenisini getirir.
+ARM işlemcili Windows'ta aynı kurulum x86_64 programlarını getirir. Mac sürümleri ötekilerden biraz sonra gelebilir; hemen ardından yenisi çıkan bir sürümde hiç olmayabilir. O zaman kurulum, Mac'in için var olan en yenisini getirir.
 
 ## Windows
 
@@ -84,15 +84,25 @@ Bitince projenin klasöründe `weavr` yaz.
 
 ## macOS
 
-Linux'takiyle aynı satır:
+Bu satırı Terminal programında çalıştır:
+
+```sh
+curl -fsSL https://weavr.dev/app.sh | sh
+```
+
+Hem Intel hem Apple silicon Mac'ler için uygulamayı, `weavr` komutunu ve yerel servisi getirir. Sonra Weavr'ı Spotlight ile aç (`Cmd+Boşluk`). Uygulama, ana klasöründeki Applications klasöründedir.
+
+Mac uygulaması bir önizlemedir: her sürüm çıkmadan önce bir Mac'te açılıp bakılır, ama onunla çalışan kişi henüz az. Çalışmayan bir şey görürsen [bize yaz](https://github.com/weavr-dev/weavr-app/issues).
+
+macOS, Weavr'ın Belgeler, Masaüstü ya da İndirilenler klasörünü okuyup okuyamayacağını sorabilir. Bunu terminallerinden birindeki bir program orayı okuyunca yapar; bir güncellemeden sonra yeniden sorabilir.
+
+Uygulama olmadan yalnızca komut:
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-Hem Intel hem Apple silicon Mac'ler için hazır programları getirir. Bir şey derlemen gerekmez.
-
-Bu sürümler yenidir; Apple geliştirici sertifikasıyla imzalı değildir ve Apple'ın onayından (notarization) geçmemiştir. Bu yüzden tarayıcıyla indirdiğin bir kopyada macOS uyarabilir. Onun yerine yukarıdaki satırı kullan. Weavr'ı kendin derlemek istersen: [kaynaktan](https://github.com/weavr-dev/weavr#build-from-source).
+Bu sürümler yenidir; Apple geliştirici sertifikasıyla imzalı değildir ve Apple'ın onayından (notarization) geçmemiştir. Bu yüzden macOS tarayıcıyla indirdiğin bir kopyayı açmaz. Onun yerine yukarıdaki satırları kullan. Weavr'ı kendin derlemek istersen: [kaynaktan](https://github.com/weavr-dev/weavr#build-from-source).
 
 Programlar Linux'taki gibi `~/.local/bin` klasörüne konur. Yeni bir terminal `weavr` komutunu bulamıyorsa bu klasörü PATH'ine ekle. Mac'in alışılmış kabuğu zsh `~/.zprofile` dosyasını okur, `~/.profile` dosyasını okumaz. zsh için satır şudur:
 

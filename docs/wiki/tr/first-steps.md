@@ -9,7 +9,7 @@ group: Başlangıç
 
 Weavr ([kur](install.md)) ve üçüncü adım için Claude Code, Codex ya da OpenCode gibi bir kodlama ajanı gerekir. Hesap gerekmez.
 
-Bunlar Windows uygulamasındaki adımlar. Linux ve macOS için henüz uygulama yok: orada ya da terminali yeğliyorsan bu sayfanın sonundaki "Aynısı terminalde" başlığından devam et.
+Bunlar Windows ve macOS uygulamasındaki adımlar. Linux için henüz uygulama yok: orada ya da terminali yeğliyorsan bu sayfanın sonundaki "Aynısı terminalde" başlığından devam et.
 
 ## 1. Projeni aç
 
@@ -57,7 +57,7 @@ Yanıt, yalnızca okuyan ayrı bir çalıştırmadan gelir. Ajanın kendi işi s
 
 ## Aynısı terminalde
 
-Linux ve macOS'ta yol budur, Windows'ta da çalışır. Projenin klasöründe:
+Linux'ta yol budur, Windows'ta ve macOS'ta da çalışır. Projenin klasöründe:
 
 ```sh
 cd shop

@@ -1,15 +1,17 @@
 ---
 title: The desktop app
-summary: A tour of the Windows app, with the list on the left, tabs and panes, messages, and what goes on when you close it.
+summary: A tour of the app, with the list on the left, tabs and panes, messages, and what goes on when you close it.
 order: 5
 group: Use
 ---
 
 # The desktop app
 
-The app is for Windows 10 and 11. It is an early version. It shows the same workspaces and terminals as the `weavr` command. [Install Weavr](install.md) says how to get it, and [your first ten minutes](first-steps.md) how to begin.
+The app is for Windows 10 and 11, where it is an early version, and for macOS as a preview. It shows the same workspaces and terminals as the `weavr` command. [Install Weavr](install.md) says how to get it, and [your first ten minutes](first-steps.md) how to begin.
 
-There is no app for Linux and macOS yet. There Weavr runs in the terminal: see [the terminal interface](terminal-interface.md).
+The pictures here are from Windows. On a Mac the shortcuts are the same, and the usual ones with `Cmd` work too: see [keyboard and mouse](keyboard-and-mouse.md).
+
+There is no app for Linux yet. There Weavr runs in the terminal: see [the terminal interface](terminal-interface.md).
 
 ![The whole window with its parts numbered](../pictures/parts-of-the-window-en.png)
 

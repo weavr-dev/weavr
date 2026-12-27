@@ -37,7 +37,13 @@ With the desktop app, an early version for Windows 10 and 11 (x86_64) that shows
 powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-Linux (x86_64 and ARM64) and macOS (Intel and Apple silicon), both as a preview:
+The app on a Mac, as a preview (macOS 11 and later):
+
+```sh
+curl -fsSL https://weavr.dev/app.sh | sh
+```
+
+The command alone, on Linux (x86_64 and ARM64) and macOS (Intel and Apple silicon), both as a preview:
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
@@ -107,7 +113,7 @@ A program running inside a Weavr terminal is not meant to give permission in you
 
 ## Not there yet
 
-Handing work to a teammate's agent, watching or driving a teammate's terminal, the desktop app on macOS and Linux, and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
+Handing work to a teammate's agent, watching or driving a teammate's terminal, the desktop app on Linux, and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
 
 ## Is this download genuine?
 

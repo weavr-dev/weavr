@@ -14,7 +14,7 @@ group: Güvenlik ve yardım
 | Windows | `%LOCALAPPDATA%\Programs\weavr` |
 | Linux, macOS | `~/.local/bin` |
 
-İçinde `weavr` ve `weavr-core`, uygulama da kuruluysa Windows'ta `weavr-app` bulunur. Hepsi aynı klasörde durmalıdır.
+İçinde `weavr` ve `weavr-core`, uygulama da kuruluysa `weavr-app` bulunur. Hepsi aynı klasörde durmalıdır. Mac'te uygulamayı `~/Applications/Weavr.app` açar.
 
 ## Çalışma alanların ve ayarların
 

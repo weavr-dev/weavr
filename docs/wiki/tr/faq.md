@@ -19,7 +19,7 @@ Hayır. Hesap yalnızca ekiple çalışmak ve terminallerini tarayıcıda açmak
 
 ### Hangi sistemlerde çalışır?
 
-Masaüstü uygulaması: Windows 10 ve 11. Komut: yine Windows, önizleme olarak da henüz uygulaması olmayan Linux ve macOS. Bkz. [kurulum](install.md).
+Masaüstü uygulaması: Windows 10 ve 11, önizleme olarak macOS. Komut: aynıları, önizleme olarak da henüz uygulaması olmayan Linux. Bkz. [kurulum](install.md).
 
 ### Uygulama komuttan daha mı iyi?
 

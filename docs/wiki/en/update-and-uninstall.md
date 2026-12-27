@@ -87,7 +87,17 @@ Also if you put the programs there by hand:
 2. Delete the folder `%LOCALAPPDATA%\Programs\weavr`.
 3. Take the folder out of your `Path`: "Edit environment variables for your account" in the Start menu.
 
-### Linux and macOS
+### macOS, with the app
+
+Take the skill away and log out, as above. Then this line removes the app, the command and the local service, and keeps your workspaces and settings:
+
+```sh
+curl -fsSL https://weavr.dev/app-uninstall.sh | sh
+```
+
+It ends nothing that still runs.
+
+### Linux, and macOS without the app
 
 There is no uninstaller. It takes a few steps by hand:
 

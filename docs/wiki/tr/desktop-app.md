@@ -1,15 +1,17 @@
 ---
 title: Masaüstü uygulaması
-summary: Windows uygulamasına bir tur. Soldaki liste, sekmeler ve paneller, bildirimler ve pencereyi kapatınca süren işler.
+summary: Uygulamaya bir tur. Soldaki liste, sekmeler ve paneller, bildirimler ve pencereyi kapatınca süren işler.
 order: 5
 group: Kullanım
 ---
 
 # Masaüstü uygulaması
 
-Uygulama Windows 10 ve 11 içindir ve erken bir sürümdür. `weavr` komutuyla aynı çalışma alanlarını, aynı terminalleri gösterir. Nasıl kurulacağı [Weavr'ı kur](install.md) sayfasında, ilk adımlar [ilk on dakika](first-steps.md) sayfasında.
+Uygulama Windows 10 ve 11 için erken bir sürüm, macOS için bir önizlemedir. `weavr` komutuyla aynı çalışma alanlarını, aynı terminalleri gösterir. Nasıl kurulacağı [Weavr'ı kur](install.md) sayfasında, ilk adımlar [ilk on dakika](first-steps.md) sayfasında.
 
-Linux ve macOS için henüz uygulama yok. Orada Weavr terminalde çalışır: bkz. [terminal arayüzü](terminal-interface.md).
+Buradaki resimler Windows'tan. Mac'te kısayollar aynıdır, `Cmd` ile bildiklerin de çalışır: bkz. [klavye ve fare](keyboard-and-mouse.md).
+
+Linux için henüz uygulama yok. Orada Weavr terminalde çalışır: bkz. [terminal arayüzü](terminal-interface.md).
 
 ![Bölümleri numaralanmış pencerenin tamamı](../pictures/parts-of-the-window-tr.png)
 

@@ -87,7 +87,17 @@ Programları oraya elle koyduysan da böyledir:
 2. `%LOCALAPPDATA%\Programs\weavr` klasörünü sil.
 3. Klasörü `Path` değişkeninden çıkar: Başlat menüsünde "Hesabınız için ortam değişkenlerini düzenleyin".
 
-### Linux ve macOS
+### Uygulamayla birlikte macOS
+
+Yukarıdaki gibi beceriyi kaldır ve çıkış yap. Sonra bu satır uygulamayı, komutu ve yerel servisi kaldırır, çalışma alanların ve ayarların kalır:
+
+```sh
+curl -fsSL https://weavr.dev/app-uninstall.sh | sh
+```
+
+Hâlâ çalışan bir şeyi bitirmez.
+
+### Linux ve uygulamasız macOS
 
 Bir kaldırma programı yoktur. Elle birkaç adım sürer:
 
