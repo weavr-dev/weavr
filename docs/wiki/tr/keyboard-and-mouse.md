@@ -13,7 +13,7 @@ Terminaldeki bir programın `F1` tuşuna ihtiyacı varsa [ayarlarda](settings.md
 
 ## Masaüstü uygulaması
 
-Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar terminaldeki programa gider.
+Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar terminaldeki programa gider. Mac'te bildiklerin de çalışır: `Cmd+C`, `Cmd+V`, `Cmd+X`, `Cmd+A`, yeni sekme için `Cmd+T`, sekmeyi kapatmak için `Cmd+W`, bulmak için `Cmd+F`, ayarlar için `Cmd+,`, yazı boyutu için `Cmd++` ve `Cmd+-`, bir de `Cmd+Q`.
 
 ### Tuşu olan komutlar
 

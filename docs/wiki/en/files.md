@@ -14,7 +14,7 @@ group: Safety and help
 | Windows | `%LOCALAPPDATA%\Programs\weavr` |
 | Linux, macOS | `~/.local/bin` |
 
-There are `weavr` and `weavr-core`, on Windows with the app also `weavr-app`. They belong together in one folder.
+There are `weavr` and `weavr-core`, with the app also `weavr-app`. They belong together in one folder. On a Mac `~/Applications/Weavr.app` opens the app.
 
 ## Your workspaces and settings
 

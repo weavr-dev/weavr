@@ -9,7 +9,7 @@ group: Start
 
 You need Weavr ([install it](install.md)) and, for the third step, a coding agent such as Claude Code, Codex or OpenCode. No account is needed.
 
-These are the steps in the app for Windows. Linux and macOS have no app yet: there, or if you prefer a terminal, go on with "The same in a terminal" at the end of this page.
+These are the steps in the app for Windows and macOS. Linux has no app yet: there, or if you prefer a terminal, go on with "The same in a terminal" at the end of this page.
 
 ## 1. Open your project
 
@@ -57,7 +57,7 @@ The answer comes from a separate run that only reads. The agent's own work goes 
 
 ## The same in a terminal
 
-On Linux and macOS this is the way, and on Windows it works as well. In the folder of your project:
+On Linux this is the way, and on Windows and macOS it works as well. In the folder of your project:
 
 ```sh
 cd shop

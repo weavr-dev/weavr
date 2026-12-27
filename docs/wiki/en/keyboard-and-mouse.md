@@ -13,7 +13,7 @@ If a program in the terminal needs `F1` itself, turn **F1 opens the command list
 
 ## The desktop app
 
-These keys work wherever the keyboard is. All other keys go to the program in the terminal.
+These keys work wherever the keyboard is. All other keys go to the program in the terminal. On a Mac the usual ones work as well: `Cmd+C`, `Cmd+V`, `Cmd+X`, `Cmd+A`, `Cmd+T` for a new tab, `Cmd+W` to close one, `Cmd+F` to find, `Cmd+,` for the settings, `Cmd++` and `Cmd+-` for the size of the text, and `Cmd+Q`.
 
 ### Commands with a key
 

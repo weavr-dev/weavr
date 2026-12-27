@@ -72,7 +72,7 @@ Kısa bir ileti de gelir; uygulamada, penceresi önde değilken bir Windows bild
 
 ## Arka plan işi ve alt ajanlar
 
-Ajan, kendi işinin yanında süren bir komut, bir izleyici ya da bir alt ajan başlatabilir. Bunlar terminal listesinde ajanın altında durur.
+Ajan, kendi işinin yanında süren bir komut, bir izleyici ya da bir alt ajan başlatabilir. Bunlar terminal listesinde ajanın altında durur. Uygulamada üçten çoğu, açabildiğin tek satırda toplanır.
 
 Böyle bir satıra tıklayınca ne yaptığını görürsün; bunun için aracın, Weavr'ın okuyabildiği bir kayıt tutması gerekir. Bugün bunlar Claude Code ve Antigravity. Öteki araçlarda tıklama seni ajanın terminaline götürür.
 

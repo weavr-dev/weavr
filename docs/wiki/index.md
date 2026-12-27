@@ -8,8 +8,8 @@ The number is the place of a page in the list; it stands in the header of the pa
 
 | | English | Türkçe | What it says |
 | --- | --- | --- | --- |
-| 1 | [What Weavr is](en/what-is-weavr.md) | [Weavr nedir](tr/what-is-weavr.md) | A Windows app that keeps your terminals and coding agents running and shows which one needs you. On Linux and macOS it runs in the terminal. |
-| 2 | [Install Weavr](en/install.md) | [Weavr'ı kur](tr/install.md) | The line that installs the app on Windows, the one for Linux and macOS, what to do when Windows warns, and how to tell whether a download is genuine. |
+| 1 | [What Weavr is](en/what-is-weavr.md) | [Weavr nedir](tr/what-is-weavr.md) | An app for Windows and Mac that keeps your terminals and coding agents running and shows which one needs you. On Linux it runs in the terminal. |
+| 2 | [Install Weavr](en/install.md) | [Weavr'ı kur](tr/install.md) | The line that installs the app on Windows and on a Mac, the one for Linux, what to do when Windows warns, and how to tell whether a download is genuine. |
 | 3 | [Your first ten minutes](en/first-steps.md) | [İlk on dakika](tr/first-steps.md) | Open the app and a project, start an agent beside your terminal, leave, and come back to everything still running. |
 | 4 | [Update and uninstall](en/update-and-uninstall.md) | [Güncelle ve kaldır](tr/update-and-uninstall.md) | How new versions arrive, how to turn that off, what a restart ends, and how to remove Weavr. |
 
@@ -17,7 +17,7 @@ The number is the place of a page in the list; it stands in the header of the pa
 
 | | English | Türkçe | What it says |
 | --- | --- | --- | --- |
-| 5 | [The desktop app](en/desktop-app.md) | [Masaüstü uygulaması](tr/desktop-app.md) | A tour of the Windows app, with the list on the left, tabs and panes, messages, and what goes on when you close it. |
+| 5 | [The desktop app](en/desktop-app.md) | [Masaüstü uygulaması](tr/desktop-app.md) | A tour of the app, with the list on the left, tabs and panes, messages, and what goes on when you close it. |
 | 6 | [Workspaces, tabs and panes](en/workspaces-tabs-panes.md) | [Çalışma alanları, sekmeler ve paneller](tr/workspaces-tabs-panes.md) | How Weavr orders your terminals, how to arrange them, and what happens when you close one. |
 | 7 | [Agents](en/coding-agents.md) | [Ajanlar](tr/coding-agents.md) | Which coding agents Weavr knows, what their states mean, how to start one, and how agents ask each other. |
 | 8 | [Keyboard and mouse](en/keyboard-and-mouse.md) | [Klavye ve fare](tr/keyboard-and-mouse.md) | Every key and every mouse action, for the desktop app and for the terminal interface. |

@@ -1,6 +1,6 @@
 ---
 title: Install Weavr
-summary: The line that installs the app on Windows, the one for Linux and macOS, what to do when Windows warns, and how to tell whether a download is genuine.
+summary: The line that installs the app on Windows and on a Mac, the one for Linux, what to do when Windows warns, and how to tell whether a download is genuine.
 order: 2
 group: Start
 ---
@@ -9,8 +9,8 @@ group: Start
 
 One line installs Weavr. It needs no account and no administrator rights. The download is checked against its SHA-256 sum before anything changes.
 
-- **On Windows** take the desktop app. It brings the `weavr` command along.
-- **On Linux and macOS** there is no app yet. Weavr runs in the terminal there: go on with "Linux" or "macOS" below.
+- **On Windows and on a Mac** take the desktop app. It brings the `weavr` command along.
+- **On Linux** there is no app yet. Weavr runs in the terminal there: go on with "Linux" below.
 
 ## What there is for your system
 
@@ -18,9 +18,9 @@ One line installs Weavr. It needs no account and no administrator rights. The do
 | --- | --- | --- |
 | Windows 10 and 11, x86_64 | Yes, an early version | Yes, tested from end to end |
 | Linux, x86_64 and ARM64 | Not yet | Yes, as a preview |
-| macOS, Intel and Apple silicon | Not yet | Yes, as a new preview |
+| macOS 11 and later, Intel and Apple silicon | Yes, as a new preview | Yes, as a new preview |
 
-On Windows for ARM the same installer brings the x86_64 programs. The build for Apple silicon can come somewhat later than the others, and a version that is soon followed by the next can be without it. The installer then brings the newest one there is for your Mac.
+On Windows for ARM the same installer brings the x86_64 programs. The builds for Macs can come somewhat later than the others, and a version that is soon followed by the next can be without it. The installer then brings the newest one there is for your Mac.
 
 ## Windows
 
@@ -84,15 +84,25 @@ The two programs go into `~/.local/bin`, without root. If that folder is not in 
 
 ## macOS
 
-The same line as for Linux:
+Give this line in the program Terminal:
+
+```sh
+curl -fsSL https://weavr.dev/app.sh | sh
+```
+
+It brings the app, the `weavr` command and the local service, for Intel Macs and for Apple silicon. Then open Weavr with Spotlight (`Cmd+Space`). It lies in the folder Applications in your home folder.
+
+The app for the Mac is a preview: every version is opened and looked at on a Mac before it comes out, but few people have worked with it yet. [Tell us](https://github.com/weavr-dev/weavr-app/issues) what does not work.
+
+macOS may ask whether Weavr may read your Documents, Desktop or Downloads. It does so when a program in one of your terminals reads them, and it may ask again after an update.
+
+Only the command, without the app:
 
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
 
-It brings finished programs, for Intel Macs and for Apple silicon. You do not have to build anything.
-
-These builds are new, and they are not signed with an Apple developer certificate and not notarized by Apple. So macOS may warn about a copy that you downloaded with a browser. Use the line above instead. If you prefer to build Weavr yourself: [from source](https://github.com/weavr-dev/weavr#build-from-source).
+These builds are new, and they are not signed with an Apple developer certificate and not notarized by Apple. So macOS does not open a copy that you downloaded with a browser. Use the lines above instead. If you prefer to build Weavr yourself: [from source](https://github.com/weavr-dev/weavr#build-from-source).
 
 The programs go into `~/.local/bin`, as on Linux. If a new terminal does not find `weavr`, add that folder to your PATH. The usual shell of a Mac, zsh, reads `~/.zprofile` and not `~/.profile`. For zsh it is this line:
 

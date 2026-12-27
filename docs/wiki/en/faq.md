@@ -19,7 +19,7 @@ No. An account is only for working with a team and for your terminals in the bro
 
 ### Which systems does it run on?
 
-The desktop app: Windows 10 and 11. The command: Windows too, and as previews Linux and macOS, where there is no app yet. See [install](install.md).
+The desktop app: Windows 10 and 11, and macOS as a preview. The command: the same, and Linux as a preview, where there is no app yet. See [install](install.md).
 
 ### Is the app better than the command?
 
