@@ -121,13 +121,13 @@ Her biri bir promise döndürür. Modun buna izni yoksa nedenini söyleyerek hat
 | `weavr.copy(text)` | Bir basış | En çok 1 MB |
 | `weavr.show()` | Bir basış | Panelini gösterir |
 | `weavr.hide()` | | Gizler |
-| `weavr.notify(title, body)` | `notify` | Başlık en çok 120, metin en çok 240 karakter. İki bildirim arasında en az 3 saniye |
+| `weavr.notify(title, body)` | `notify` | Başlık en çok 120, metin en çok 240 karakter. İki bildirim arasında en az 3 saniye: daha erken gelen, süre dolunca gösterilir; o zamana kadar başkaları da gelirse yalnızca sonuncusu gösterilir, öbürleri hata verir |
 | `weavr.send(terminal, line)` | `send` | Ajana tek satır. Sahibi onu önce görür |
 | `weavr.start({agent, workspace, name, task})` | `act` | Yeni terminalde ajan başlatır ve `{id, name}` verir. Kişi görevi önce görür |
 | `weavr.fetch(address, {method, headers, body})` | `net` | `{status, ok, headers, text, json()}` verir. Başka bir adrese yönlenmez |
 | `weavr.exec(program, [arguments], {input, folder})` | `run` | `{code, out, err}` verir. `folder` çalışma alanlarından biri olmalıdır; yazmazsan modun klasörüdür |
 
-**Bir basış**, kişinin son 3 saniye içinde modunda bir şeye bastığı ya da komutlarından birini çalıştırdığı anlamına gelir. Modunun yeni bir sürümü yüklenirken basış, hâlâ çalışan sürüme gider; yeni sürüme ayrıca basılması gerekir.
+**Bir basış**, kişinin son 3 saniye içinde modunda bir şeye bastığı ya da komutlarından birini çalıştırdığı anlamına gelir. Modunun yeni bir sürümü yüklenirken basış, hâlâ çalışan sürüme gider; yeni sürüme ayrıca basılması gerekir. Durdurulmuş bir modun paneli basış almaz.
 
 `weavr.run` şunları alır: `next-waiting`, `next-tab`, `previous-tab`, `commands`, `new-terminal`, `open-project`, `questions`, `settings`, `find`, `toggle-column`, `alone`, `larger-text`, `smaller-text`.
 

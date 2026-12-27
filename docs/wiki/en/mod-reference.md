@@ -121,13 +121,13 @@ Each of these returns a promise. It fails with a reason if the mod may not do it
 | `weavr.copy(text)` | A press | Up to 1 MB |
 | `weavr.show()` | A press | Shows your panel |
 | `weavr.hide()` | | Hides it |
-| `weavr.notify(title, body)` | `notify` | Title up to 120 characters, text up to 240. At least 3 seconds between two notices |
+| `weavr.notify(title, body)` | `notify` | Title up to 120 characters, text up to 240. At least 3 seconds between two notices: one that comes sooner is shown when they are over, and if more come until then, only the last is shown and the others fail |
 | `weavr.send(terminal, line)` | `send` | One line for an agent. Its owner sees it first |
 | `weavr.start({agent, workspace, name, task})` | `act` | Starts an agent in a new terminal and gives `{id, name}`. The person sees the task first |
 | `weavr.fetch(address, {method, headers, body})` | `net` | Gives `{status, ok, headers, text, json()}`. Follows to no other address |
 | `weavr.exec(program, [arguments], {input, folder})` | `run` | Gives `{code, out, err}`. `folder` has to be one of the workspaces; else it is the folder of the mod |
 
-**A press** means that the person pressed something of your mod, or ran one of its commands, within the last 3 seconds. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own.
+**A press** means that the person pressed something of your mod, or ran one of its commands, within the last 3 seconds. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own. The panel of a mod that was stopped takes no press.
 
 `weavr.run` takes: `next-waiting`, `next-tab`, `previous-tab`, `commands`, `new-terminal`, `open-project`, `questions`, `settings`, `find`, `toggle-column`, `alone`, `larger-text`, `smaller-text`.
 
