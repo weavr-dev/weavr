@@ -62,6 +62,8 @@ The `id` of a setting and of a command may be used only once in a mod.
 | `"net": ["api.example.com"]` | Requests to these servers, over HTTPS. Plain names, without `https://` |
 | `"run": ["git"]` | Starting these programs. Plain names, without a path |
 
+A running mod has what stood in its `mod.json` when it started and its owner agreed to. If a later version leaves a permission out, it no longer has it.
+
 ## The script
 
 JavaScript in a sandbox of its own. There are no files, no network, no `require` and no web page. There is `weavr`, `ui`, `console`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, and the language itself. A timer runs after one second at the earliest.
@@ -119,19 +121,19 @@ Each of these returns a promise. It fails with a reason if the mod may not do it
 | `weavr.copy(text)` | A press | Up to 1 MB |
 | `weavr.show()` | A press | Shows your panel |
 | `weavr.hide()` | | Hides it |
-| `weavr.notify(title, body)` | `notify` | Title up to 120 characters, text up to 240. At least 3 seconds between two notices |
+| `weavr.notify(title, body)` | `notify` | Title up to 120 characters, text up to 240. At least 3 seconds between two notices: one that comes sooner is shown when they are over, and if more come until then, only the last is shown and the others fail |
 | `weavr.send(terminal, line)` | `send` | One line for an agent. Its owner sees it first |
 | `weavr.start({agent, workspace, name, task})` | `act` | Starts an agent in a new terminal and gives `{id, name}`. The person sees the task first |
 | `weavr.fetch(address, {method, headers, body})` | `net` | Gives `{status, ok, headers, text, json()}`. Follows to no other address |
 | `weavr.exec(program, [arguments], {input, folder})` | `run` | Gives `{code, out, err}`. `folder` has to be one of the workspaces; else it is the folder of the mod |
 
-**A press** means that the person pressed something of your mod, or ran one of its commands, within the last 3 seconds.
+**A press** means that the person pressed something of your mod, or ran one of its commands, within the last 3 seconds. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own. The panel of a mod that was stopped takes no press.
 
 `weavr.run` takes: `next-waiting`, `next-tab`, `previous-tab`, `commands`, `new-terminal`, `open-project`, `questions`, `settings`, `find`, `toggle-column`, `alone`, `larger-text`, `smaller-text`.
 
 `weavr.fetch` knows `GET`, `POST`, `PUT`, `PATCH` and `DELETE`.
 
-A line from `weavr.send` is typed when the agent is free and nobody types there. If that does not happen within ten minutes, it is given up. People can allow a mod to send **Lines for agents without asking**. Even then a line is shown first where a teammate can see the terminal, and at most 20 an hour go unseen, from all mods together: the next one fails with a reason. At most 8 lines wait at the same time.
+A line from `weavr.send` is typed when the agent is free and nobody types there. If that does not happen within ten minutes, it is given up. People can allow a mod to send **Lines for agents without asking**. Even then a line is shown first where a teammate can see the terminal, and at most 20 an hour go unseen, from all mods together: the next one fails with a reason. At most 8 lines wait at the same time. A line that still waits when a new version of your mod takes over is shown first.
 
 ### Starting an agent
 

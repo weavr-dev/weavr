@@ -13,7 +13,7 @@ For this Deniz has to [share the terminal](sharing.md) with Elif, with **see it 
 
 ## Ask
 
-- **App:** find the terminal under **Team shares** in the left column and choose **Ask its agent**.
+- **App:** find the terminal under **Team shares** in the list of terminals and choose **Ask its agent**.
 - **Command:**
 
   ```sh

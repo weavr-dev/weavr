@@ -70,13 +70,14 @@ A mod runs in a sandbox. It cannot open files or use the network by itself. What
 
 A mod can **never** read what is written in your terminals, share something, end a program or answer a question.
 
-If a newer version asks for more, the mod stays off until you agree again.
+A mod gets what its own version asks for and you agreed to, and nothing else. If a newer version asks for more, the mod stays off until you agree again.
 
 ### Lines that nobody shows you first
 
 **Lines for agents without asking** and **Starts agents without asking** are switches in the settings of one mod, and they are off at first. Think before you turn it on: an agent then works without you, and what it reads can be written by anybody. These limits hold also then, and no mod can change them:
 
 - A line or a new agent is shown to you first where a teammate could see the terminal, or where Weavr cannot tell.
+- It is also shown to you first if the mod was updated or started again while it waited.
 - From all your mods together, at most 20 lines and 6 new agents an hour go without being shown. At most three agents that mods started are open at the same time.
 - **What this mod did**, on its page, lists its last lines and the agents it started, and whether you saw them first. The list stays on this computer.
 - **Mods may act without asking** ends it for all mods at once when you turn it off.
@@ -87,7 +88,7 @@ Anybody can publish. The app writes on each entry whether somebody at Weavr has 
 
 ## Look after them
 
-Every mod that is on and has a panel stands under **Mods** in the left column. A press shows its panel or hides it. **Make it small**, in the head of a panel at the left or right, leaves only two letters of its name at that side: point at them, and the panel opens over the terminals.
+Every mod that is on and has a panel stands under **Mods** in the list of terminals. A press shows its panel or hides it. Drag a panel by its name to another side of the window, or use the three dots at its top: [the desktop app](desktop-app.md) says how. **Make it small**, there or in the head of the panel, leaves only two letters of its name at that side: point at them, and the panel opens over the terminals.
 
 In the settings, under **Installed**:
 
@@ -97,6 +98,8 @@ In the settings, under **Installed**:
 - **Remove** takes its folder and everything it kept away.
 
 A mod that is too slow, uses too much memory or fails three times in a row is stopped. Your terminals notice nothing. **Start again** tries once more.
+
+If a new version is too slow or uses too much memory before it works, it is stopped and the version before it still runs. The panel and the settings say so, and **Start again** tries the new one once more.
 
 To go back to the usual look, press **Use** at the first theme, "Weavr".
 

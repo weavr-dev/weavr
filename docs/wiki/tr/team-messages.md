@@ -13,6 +13,8 @@ Masaüstü uygulamasında ekip arkadaşlarına yazabilirsin. Mesaj insanlar içi
 
 ![Sağda mesajlar: üstte odalar, altta elif ile konuşma](../pictures/messages-tr.png)
 
+Başta terminallerinin önünde açılırlar. Hep göz önünde dursunlar istersen başlığından tutup pencerenin sol ya da sağ kenarına sürükle, ya da üstündeki üç noktadan **Sola koy** veya **Sağa koy** seçeneğini kullan. Orada küçültebilirsin de: geriye yeni mesaj sayısını gösteren bir işaret kalır. Pencerenin bölümlerini taşımak [masaüstü uygulaması](desktop-app.md) sayfasında anlatılıyor.
+
 ## Yaz
 
 **Herkesin** odasını ya da tek bir kişiyi seç. Sonra yaz.
