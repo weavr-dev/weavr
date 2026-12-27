@@ -19,6 +19,11 @@ struct Computer {
 
 /// Logged in, with remote access on. In its file the phone has the switch and the desk has not.
 fn computer() -> Computer {
+    computer_with(|_| ())
+}
+
+/// `before`: what else is there when the service starts.
+fn computer_with(before: impl FnOnce(&crate::paths::StatePaths)) -> Computer {
     let dir = tempfile::tempdir().unwrap();
     let paths = crate::paths::StatePaths::at(dir.path());
     let owner = account();
@@ -35,6 +40,7 @@ fn computer() -> Computer {
         "browsers": [browser(PHONE, "1", true), browser(DESK, "2", false)],
     });
     std::fs::write(dir.path().join("remote.json"), kept.to_string()).unwrap();
+    before(&paths);
     let runtime = tokio::runtime::Handle::current();
     let link = link::Link::start(paths.clone(), runtime.clone());
     let registry = SessionRegistry::new(
@@ -109,6 +115,44 @@ async fn a_released_program_offers_no_switch() {
     let kept = std::fs::read(computer.dir.path().join("remote.json")).unwrap();
     let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
     assert_eq!(kept["browsers"][0]["remote_approval"], false);
+}
+
+/// What a stream asks this service for: whose questions, and when each one ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_2_the_questions_are_those_of_the_account_that_is_asked_for() {
+    let now = weavr_client::now_ms();
+    let hour = 3_600_000;
+    let ends = now / 1000 * 1000 + hour;
+    let computer = computer_with(|paths| {
+        let question = |id: &str, grant: &str| {
+            json!({"request_id": id, "conversation_id": null, "grant_id": grant, "from": "deniz",
+                "from_device": "Laptop", "session_id": "ses_1", "alias": "frontend",
+                "question": "Which port?", "status": "delivered", "draft": null, "source": null,
+                "detail": null, "created_ms": now, "updated_ms": now, "expires_ms": now + 24 * hour})
+        };
+        let mine = [question("req_1", "grt_1"), question("req_2", "grt_2")];
+        let theirs =
+            json!({"account": "acc_other", "sent": [], "inbox": [question("req_1", "grt_3")]});
+        let kept = json!({"account": account().account_id, "sent": [], "inbox": mine,
+            "others": [theirs]});
+        std::fs::write(paths.root.join("conversations.json"), kept.to_string()).unwrap();
+        let share = json!([{"id": "grt_1", "session_id": "ses_1", "capabilities": ["ask"],
+            "expires_at": weavr_types::iso8601_utc(ends)}]);
+        std::fs::write(weavr_client::grants_file(paths), share.to_string()).unwrap();
+    });
+    let asked = |account: &str| {
+        let asked = Local::questions(&*computer.handler, account).into_iter();
+        let ends = asked.map(|a| (a.view.request_id, a.ends_ms, a.agent));
+        ends.collect::<Vec<_>>()
+    };
+    let own = [
+        ("req_1".into(), ends, None),
+        ("req_2".into(), now + 24 * hour, None),
+    ];
+    assert_eq!(asked(&account().account_id), own);
+    for other in ["acc_other", ""] {
+        assert_eq!(asked(other), []);
+    }
 }
 
 /// Whoever did not log in is told that first, in every build. And what cannot be saved is said:

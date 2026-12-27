@@ -1,11 +1,15 @@
 //! What a browser can have done on this computer (`remote-1` §3.6). [`Local`] is the whole
-//! list: requests of the local channel are never passed on, so nothing here can answer a
-//! question, give a grant, change a setting or stop the service.
+//! list: requests of the local channel are never passed on, so nothing here can give a grant,
+//! change a setting or stop the service. The questions of teammates are for the owner's own
+//! browser alone, and only while its switch is on (`conversation-6`).
 
 use std::sync::Arc;
 
 use weavr_protocol::remote::{RemoteError, StateBody, WorkBody};
 use weavr_session::{PtyProcess, TermSize};
+
+use super::access::{Approval, Gate};
+use super::questions::Asked;
 
 /// The local service as a stream uses it. The calls may block for a moment.
 pub trait Local: Send + Sync + 'static {
@@ -20,6 +24,35 @@ pub trait Local: Send + Sync + 'static {
     fn look(&self, work_id: &str) -> Result<WorkBody, RemoteError>;
     /// The icon that has this key in the list as it is now.
     fn icon(&self, key: &str) -> Result<Vec<u8>, RemoteError>;
+    /// What teammates asked `account`, the oldest first; nothing while another one is here.
+    fn questions(&self, account: &str) -> Vec<Asked>;
+}
+
+/// Why something was not done, as the browser is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct No {
+    pub code: RemoteError,
+    /// With [`RemoteError::Refused`].
+    pub reason: Option<String>,
+}
+
+impl From<RemoteError> for No {
+    fn from(code: RemoteError) -> No {
+        No { code, reason: None }
+    }
+}
+
+/// Whether the stream may have to do with the questions of teammates now.
+pub fn approves(gate: &Gate) -> Result<(), No> {
+    match gate.approval() {
+        Approval::Allowed => Ok(()),
+        Approval::SwitchedOff => Err(No {
+            code: RemoteError::Refused,
+            reason: Some("not_allowed".into()),
+        }),
+        // Answered like a word it does not know.
+        Approval::Never => Err(RemoteError::Unsupported.into()),
+    }
 }
 
 /// A request that takes a while.

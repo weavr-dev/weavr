@@ -1,6 +1,7 @@
 //! Who may reach this computer now: the setting, the paired browsers, the terminals shared with
 //! a teammate and the open streams. Every surface and every stream asks here (WR-ARC-02); the
-//! rules themselves are [`weavr_policy::decide_own`] for its owner's browsers and
+//! rules themselves are [`weavr_policy::decide_own`] for its owner's browsers, with
+//! [`weavr_policy::may_approve`] for the questions of teammates, and
 //! [`weavr_policy::decide_shared`] for a teammate's. Neither answers for the other.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -12,7 +13,8 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use weavr_client::Held;
 use weavr_policy::{
-    Capability, Decision, Limits, Operation, OwnLocal, OwnRequest, Reason, decide_own,
+    ApprovalRequest, Capability, Decision, Limits, Operation, OwnLocal, OwnRequest, Reason,
+    decide_own, may_approve,
 };
 use weavr_protocol::remote::{ByeReason, Purpose, RefuseReason, RemoteOpenBody};
 
@@ -292,8 +294,28 @@ impl Inner {
 
     /// `Policy.decide_own` for one of the owner's browsers.
     fn own(&self, open: &Open, operation: Operation) -> Decision {
+        decide_own(&self.own_request(
+            open,
+            match operation {
+                Operation::Watch => Capability::View,
+                Operation::Type | Operation::Other => Capability::Control,
+            },
+        ))
+    }
+
+    /// `Policy.may_approve` for one of them, with its switch as it is now.
+    fn approves(&self, open: &Open) -> Decision {
         let browser = open.browser.as_ref();
-        decide_own(&OwnRequest {
+        let browser = browser.and_then(|b| self.store.find(&b.key));
+        may_approve(&ApprovalRequest {
+            own: self.own_request(open, Capability::Ask),
+            switch_on: browser.is_some_and(|b| b.remote_approval),
+        })
+    }
+
+    fn own_request(&self, open: &Open, capability: Capability) -> OwnRequest {
+        let browser = open.browser.as_ref();
+        OwnRequest {
             authenticated: browser.is_some(),
             // A stream lives only as long as the account it was opened for: both end together.
             same_account: self.account.is_some(),
@@ -302,11 +324,8 @@ impl Inner {
                 remote_on: self.store.is_on(),
                 paired: browser.is_some_and(|b| self.store.find(&b.key).is_some()),
             }),
-            capability: match operation {
-                Operation::Watch => Capability::View,
-                Operation::Type | Operation::Other => Capability::Control,
-            },
-        })
+            capability,
+        }
     }
 }
 
@@ -828,6 +847,33 @@ impl RemoteAccess {
             Decision::Deny { reason, .. } => Err(bye(reason)),
         }
     }
+
+    fn approval(&self, stream: u64) -> Approval {
+        let inner = self.inner();
+        let open = inner.streams.get(&stream).filter(|s| s.lives());
+        match open
+            .filter(|s| s.about == About::Own)
+            .map(|s| inner.approves(s))
+        {
+            Some(Decision::Allow { .. }) => Approval::Allowed,
+            Some(Decision::Deny {
+                reason: Reason::ApprovalOff,
+                ..
+            }) => Approval::SwitchedOff,
+            _ => Approval::Never,
+        }
+    }
+}
+
+/// How a browser stands with the questions of teammates (`conversation-6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approval {
+    Allowed,
+    /// Its owner has not turned that on for this browser.
+    SwitchedOff,
+    /// They are no matter of this stream: a teammate's, one that is over, or any in a build in
+    /// which this is closed.
+    Never,
 }
 
 /// Asks for one stream, also from its threads. Says no once the stream is over.
@@ -845,6 +891,11 @@ impl Gate {
 
     pub fn allows(&self, operation: Operation) -> bool {
         self.may(operation, None).is_ok()
+    }
+
+    /// Asked beside [`Gate::may`], which says whether the stream goes on: this never ends one.
+    pub fn approval(&self) -> Approval {
+        self.access.approval(self.stream)
     }
 }
 

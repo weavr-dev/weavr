@@ -537,6 +537,7 @@ mod tests {
         use crate::remote_access::access::tests::{call, home_with};
         use crate::remote_access::noise::DeviceKey;
         use crate::remote_access::ops::Local;
+        use crate::remote_access::questions::Asked;
         use crate::remote_access::{RemoteLimits, stream};
 
         /// Never asked: the browser gets nowhere.
@@ -573,6 +574,9 @@ mod tests {
                 panic!("asked")
             }
             fn icon(&self, _: &str) -> Result<Vec<u8>, weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
+            fn questions(&self, _: &str) -> Vec<Asked> {
                 panic!("asked")
             }
         }
