@@ -90,13 +90,17 @@ Terminalin menüsünde kısa yollar da vardır, bir şeyi değiştirecek olanlar
 
 ### Bir sekmeyi sabitle
 
-Terminal arayüzünde hep gereken bir sekmeyi sabitleyebilirsin: üzerine sağ tıkla, **Sekmeyi sabitle**, ya da `Ctrl+B` ve büyük `P`. Aynı tuş ya da menüsündeki **Sabitlemeyi kaldır** bunu geri alır.
+Hep gereken bir sekmeyi sabitleyebilirsin: üzerine sağ tıkla, **Sekmeyi sabitle**.
 
-- Sabitlenmiş sekmeler bütün öbürlerinden önce durur ve adlarının önünde bir işaret vardır.
-- Sabitlenmiş bir sekme kapanmaz: ne bir tuşla ya da tıklamayla, ne arka plana alınarak, ne biten öbür sekmelerle birlikte, ne de içindeki bir yardımcı bittiği için. Kapatmayı denersen Weavr sabitlenmiş olduğunu söyler.
+- Uygulamada aynı menüdeki **Sekmenin sabitlemesini kaldır** bunu geri alır. İkisi de komut listesinde ve sekmesinde tek başına duran bir panelin menüsünde de vardır.
+- Terminal arayüzünde `Ctrl+B` ve büyük `P` aynısını yapar ve yeniden basınca geri alır; menüsündeki **Sabitlemeyi kaldır** da öyle.
+
+Sabitlenmiş sekmeler bütün öbürlerinden önce durur. Terminal arayüzünde adlarının önünde bir işaret vardır. Uygulamada küçüktürler ve sonuncusunun arkasında ince bir çizgi durur. Küçük sekme programının işaretini, adının iki harfini, programın ne yaptığını ve ekip arkadaşların ulaşabiliyorken bir göz gösterir. Kalanını okumak için üzerine gel.
+
+- Sabitlenmiş bir sekme kapanmaz: ne bir tuşla ya da tıklamayla, ne arka plana alınarak, ne biten öbür sekmelerle birlikte, ne de içindeki bir yardımcı bittiği için. Kapatmayı denersen Weavr sabitlenmiş olduğunu söyler. Uygulamada bu iletide **Sabitlemeyi kaldır** düğmesi vardır, sekmenin menüsündeki **Arka plana al** ve **Sekmeyi kapat** da seçilemez.
 - Birkaç paneli varsa sonuncusuna kadar kapatabilirsin.
 - Programı bitebilir ya da onu sen bitirirsin. Sekme kalır ve bunu gösterir. İçinde hiç terminal kalmadıysa çalışma alanı yeniden açılınca gider.
-- Başka bir sekmeyi iki sabitlenmiş sekmenin arasına sürüklersen o da sabitlenir. Sabitlenmiş birini sabitlenmemiş bir sekmenin ötesine sürüklersen artık sabitlenmiş değildir.
+- Başka bir sekmeyi iki sabitlenmiş sekmenin arasına sürüklersen o da sabitlenir. Sabitlenmiş birini sabitlenmemiş bir sekmenin ötesine sürüklersen artık sabitlenmiş değildir. Uygulamada imlecin yanında **Sabitlenir** ya da **Sabitlemesi kalkar** yazar, **Geri al** da yerini ve sabitlemesini geri verir.
 
 ## İşaretler ne demek
 
