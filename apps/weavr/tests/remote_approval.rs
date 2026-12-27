@@ -222,6 +222,54 @@ mod open {
         }
     }
 
+    /// A-2: the window of the real program asks only once it counts, so that nothing is told twice
+    /// or lost in between; and it says how many.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_10_a_window_asks_for_the_news_once_it_counts() {
+        let home = Arc::new(TestHome::new());
+        with_account(&home);
+        let folder = home.path().to_path_buf();
+        let asked = play(&home, move |request| {
+            match request["type"].as_str().unwrap() {
+                "Hello" => vec![json!({
+                    "type": "Welcome", "daemon_version": "1.0.3+0000000", "lost": [],
+                    "contract": weavr_client::CONTRACT,
+                })],
+                "OpenWorkspace" => vec![json!({
+                    "type": "Workspace", "path": folder, "sessions": [], "revision": 1,
+                    "layout": weavr_types::Layout::new(None),
+                })],
+                "RemoteStatus" => vec![json!({
+                    "type": "Remote", "on": true, "connected": [], "browsers": [], "offer": 0,
+                    "pairing": {"state": "none"},
+                })],
+                "ShowsSign" => vec![json!({"type": "Counted", "windows": 1})],
+                "DecidedInBrowser" => {
+                    vec![json!({"type": "DecidedInBrowser", "request_ids": ["req_1", "req_2"]})]
+                }
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        let shown = move || {
+            let mark = std::env::var(SESSION_MARKER_ENV).unwrap_or_default();
+            let mark = [(SESSION_MARKER_ENV, mark.as_str())];
+            let args = ["workspace", "open"];
+            let view = screen::run_in_terminal(&home, home.path(), &args, &mark);
+            let told = || {
+                view.screen_text()
+                    .contains("Decided in a browser: 2 (no window was open)")
+            };
+            let told = wait_until(Duration::from_secs(30), told);
+            assert!(told, "{}", view.screen_text());
+        };
+        tokio::task::spawn_blocking(shown).await.unwrap();
+        let asked = asked.lock().unwrap();
+        let of = |kind: &str| asked.iter().filter(|r| r["type"] == kind).count();
+        assert_eq!((of("ShowsSign"), of("DecidedInBrowser")), (1, 1));
+        let at = |kind: &str| asked.iter().position(|r| r["type"] == kind);
+        assert!(at("ShowsSign") < at("DecidedInBrowser"));
+    }
+
     /// `weavr remote` names those that may, and `weavr inbox` who decided, and when (A-3).
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_10_the_lists_say_who_may_answer_and_who_did() {

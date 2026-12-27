@@ -244,6 +244,11 @@ pub enum Effect {
     ForgetBrowser {
         id: String,
     },
+    /// Let questions be answered in this browser, or take that back.
+    Answering {
+        id: String,
+        on: bool,
+    },
     Quit,
 }
 
