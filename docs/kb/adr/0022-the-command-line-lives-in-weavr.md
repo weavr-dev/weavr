@@ -23,7 +23,7 @@ Option 3. The command line and the terminal interface live in `weavr`, under `ap
 
 | Of ADR-0014 | Now |
 | --- | --- |
-| The row `weavr-cli` in its table, and with it the number of four repositories | **Superseded.** `weavr` holds the core and the command line; `weavr-app` and `weavr-site` are as they were |
+| The row `weavr-cli` in its table, and with it the number of four repositories | **Superseded.** `weavr` holds the core and the command line; `weavr-app` and the closed repository are as they were |
 | 1 and 2: the interfaces talk to the core only over the local channel, and hold no server connection, no credentials and no policy decisions | Valid, for the command line too. One repository is no reason to reach into the core |
 | 3: a fix in the core needs no change in the command line or the app, and the other way round | Valid |
 | 4: command line and core are installed together, app and core are installed together | Valid |
