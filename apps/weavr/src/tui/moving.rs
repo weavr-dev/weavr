@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use ratatui::layout::Rect;
-use weavr_types::{PaneId, workspace_key};
+use weavr_types::{Layout, PaneId, Panes, workspace_key};
 
 use super::app::{App, Drag, Effect};
 use super::hits::Target;
@@ -55,17 +55,43 @@ impl App {
             }
             _ => None,
         };
-        if let Some(to) = to {
-            self.move_tab(from, to, effects);
+        // Put there, not one step on: past the border of the pinned ones it is pinned or not.
+        let gap = to.map(|to| if to > from { to + 1 } else { to });
+        if gap.is_some_and(|gap| self.layout.move_to_row(Panes::Tab(pane), gap)) {
+            effects.push(Effect::SaveLayout);
         }
     }
 
+    /// The tabs after that step; `None` when it changes nothing.
+    fn moved(&self, from: usize, to: usize) -> Option<Layout> {
+        let mut after = self.layout.clone();
+        after.move_tab(from, to);
+        (after != self.layout).then_some(after)
+    }
+
     pub(super) fn move_tab(&mut self, from: usize, to: usize, effects: &mut Vec<Effect>) {
-        let count = self.layout.tabs.len();
-        if from != to && from < count && to < count {
-            self.layout.move_tab(from, to);
+        if let Some(after) = self.moved(from, to) {
+            self.layout = after;
             effects.push(Effect::SaveLayout);
         }
+    }
+
+    /// Pins the tab that has `pane`, or takes its pin away (`session-11` P-1).
+    pub(super) fn pin_tab(&mut self, pane: PaneId, pinned: bool, effects: &mut Vec<Effect>) {
+        if !self.keeps_pins {
+            self.tell(self.texts.get("error.older_service"));
+        } else if self.layout.pin_tab(pane, pinned) {
+            effects.push(Effect::SaveLayout);
+        }
+    }
+
+    pub(super) fn pin_tab_item(&self, index: usize) -> Option<Item> {
+        let tab = self.layout.tabs.get(index).filter(|_| self.keeps_pins)?;
+        let key = match tab.pinned {
+            true => "tui.menu.unpin_tab",
+            false => "tui.cmd.pin_tab",
+        };
+        Some(self.item(key, Action::PinTab(tab.focus, !tab.pinned)))
     }
 
     /// The held workspace takes the place of the one whose name the mouse is on.
@@ -106,10 +132,10 @@ impl App {
 
     pub(super) fn move_tab_items(&self, index: usize) -> Vec<Item> {
         let left = index.checked_sub(1).map(|to| ("tui.menu.move_left", to));
-        let right = Some(index + 1).filter(|to| *to < self.layout.tabs.len());
-        let right = right.map(|to| ("tui.menu.move_right", to));
-        let both = left.into_iter().chain(right);
-        both.map(|(key, to)| self.item(key, Action::MoveTab(index, to)))
+        let right = ("tui.menu.move_right", index + 1);
+        let both = left.into_iter().chain([right]);
+        both.filter(|(_, to)| self.moved(index, *to).is_some())
+            .map(|(key, to)| self.item(key, Action::MoveTab(index, to)))
             .collect()
     }
 
@@ -129,7 +155,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use crate::tui::testing::sid;
+    use crate::messages::Messages;
+    use crate::tui::testing::{rows, sid};
     use std::path::PathBuf;
 
     use weavr_types::{Layout, SplitDir};
@@ -137,6 +164,7 @@ mod tests {
     use super::super::app::Workspace;
     use super::super::keys::{MouseButton, MouseEvent, MouseKind};
     use super::super::overlay::Overlay;
+    use super::super::theme::{Colours, Theme};
     use super::*;
 
     const AREA: Rect = Rect::new(0, 0, 120, 30);
@@ -337,6 +365,153 @@ mod tests {
         app.on_keys(b"\x02{", AREA);
         assert_eq!(app.on_keys(b"\x02{", AREA), [], "it is the first one");
         assert_eq!(places(&app), ["mid", "alt", "top"]);
+    }
+
+    fn pinned(app: &App) -> usize {
+        app.layout.tabs.iter().filter(|tab| tab.pinned).count()
+    }
+
+    /// `session-11` P-1 and AC-9.
+    #[test]
+    fn a_tab_is_pinned_and_unpinned_from_its_menu_and_with_its_key() {
+        for (language, pin, unpin) in [
+            ("en", "Pin the tab", "Unpin the tab"),
+            ("tr", "Sekmeyi sabitle", "Sabitlemeyi kaldır"),
+        ] {
+            let mut app = app();
+            app.speak(Messages::for_language(language));
+            assert_eq!(choose(&mut app, Target::Tab(2), pin), [Effect::SaveLayout]);
+            assert_eq!(
+                (tabs(&app).join(" "), pinned(&app)),
+                ("db api web".into(), 1)
+            );
+            assert_eq!(app.layout.active_tab, 1, "`api` is still in front");
+            assert_eq!(app.on_keys(b"\x02P", AREA), [Effect::SaveLayout]);
+            assert_eq!(
+                (tabs(&app).join(" "), pinned(&app)),
+                ("db api web".into(), 2)
+            );
+            assert_eq!(
+                choose(&mut app, Target::Tab(0), unpin),
+                [Effect::SaveLayout]
+            );
+            assert_eq!(
+                (tabs(&app).join(" "), pinned(&app)),
+                ("api db web".into(), 1)
+            );
+            assert_eq!(app.on_keys(b"\x02P", AREA), [Effect::SaveLayout]);
+            assert_eq!(pinned(&app), 0);
+            // The list of commands says which of the two it is.
+            for text in [pin, unpin] {
+                app.on_keys(b"\x02 ", AREA);
+                app.on_keys(text.as_bytes(), AREA);
+                assert_eq!(app.on_keys(b"\r", AREA), [Effect::SaveLayout], "{text}");
+            }
+            assert_eq!(pinned(&app), 0);
+        }
+    }
+
+    /// `session-11` P-2: one step stays inside its part. Where it would do nothing, it is not
+    /// offered, and nothing is stored.
+    #[test]
+    fn one_step_does_not_cross_the_border_of_the_pinned_tabs() {
+        let mut app = app();
+        app.on_keys(b"\x02P", AREA);
+        assert_eq!(app.on_keys(b"\x02>", AREA), []);
+        app.layout.active_tab = 1;
+        assert_eq!(app.on_keys(b"\x02<", AREA), []);
+        assert_eq!(tabs(&app), ["api", "web", "db"]);
+        let moves = |app: &App, index| app.move_tab_items(index).len();
+        assert_eq!([0, 1, 2].map(|i| moves(&app, i)), [0, 1, 1]);
+    }
+
+    /// `session-11` P-2: what is put between pinned ones is pinned, what goes behind the first
+    /// that is not pinned is unpinned, and at the border it keeps what it was.
+    #[test]
+    fn a_tab_that_is_dragged_past_the_border_is_pinned_or_unpinned() {
+        let mut app = app();
+        for _ in 0..2 {
+            app.on_keys(b"\x02P", AREA);
+            app.layout.active_tab = 1;
+        }
+        assert_eq!(
+            (tabs(&app).join(" "), pinned(&app)),
+            ("api web db".into(), 2)
+        );
+        hold(&mut app, Target::Tab(2));
+        let middle = at(&app, Target::Tab(1));
+        assert_eq!(drag(&mut app, middle), [Effect::SaveLayout]);
+        assert_eq!(
+            (tabs(&app).join(" "), pinned(&app)),
+            ("api db web".into(), 3)
+        );
+        assert_eq!(drag(&mut app, middle), [], "the mouse is on it");
+        drop(&mut app, middle);
+        // `web` is unpinned: `db` changes places with it and stands behind the border.
+        choose(&mut app, Target::Tab(2), "Unpin the tab");
+        hold(&mut app, Target::Tab(1));
+        let last = at(&app, Target::Tab(2));
+        assert_eq!(drag(&mut app, last), [Effect::SaveLayout]);
+        assert_eq!(
+            (tabs(&app).join(" "), pinned(&app)),
+            ("api web db".into(), 1)
+        );
+        // Back to the place behind the pinned one: it stays as it is.
+        let middle = at(&app, Target::Tab(1));
+        assert_eq!(drag(&mut app, middle), [Effect::SaveLayout]);
+        assert_eq!(
+            (tabs(&app).join(" "), pinned(&app)),
+            ("api db web".into(), 1)
+        );
+    }
+
+    /// `session-11` AC-9: before the name, also without colours, where it has a plain form. The
+    /// tab is as wide as the others.
+    #[test]
+    fn a_pinned_tab_has_a_sign_before_its_name() {
+        let mut app = app();
+        app.layout.tabs[0].title = Some("a very long name for one tab".into());
+        app.on_keys(b"\x02P", AREA);
+        for (theme, colours, sign) in [
+            ("weavr", Colours::Full, "▲"),
+            ("weavr", Colours::None, "^"),
+            ("auto", Colours::Few, "^"),
+        ] {
+            app.theme = Theme::named(theme);
+            app.colours = colours;
+            let row = rows(&app, (120, 30)).remove(0);
+            assert!(row.contains(&format!("{sign} a very long n…")), "{row}");
+            assert_eq!(row.matches(sign).count(), 1, "{row}");
+            for index in [0, 1] {
+                assert_eq!(app.tab_text(index, 16).chars().count(), 16);
+            }
+            assert_eq!(app.tab_label(0), "a very long name for one tab");
+        }
+    }
+
+    /// `session-11` AC-10.
+    #[test]
+    fn with_a_service_from_before_pins_none_is_offered() {
+        let mut app = app();
+        app.keeps_pins = false;
+        let place = at(&app, Target::Tab(0));
+        app.a_while_later(AREA);
+        mouse(&mut app, MouseKind::Press(MouseButton::Right), place);
+        let shown = rows(&app, (120, 30)).concat();
+        assert!(shown.contains("Close the tab") && !shown.contains("Pin the tab"));
+        app.overlay = None;
+        app.on_keys(b"\x02 ", AREA);
+        app.on_keys(b"pin the", AREA);
+        assert!(!rows(&app, (120, 30)).concat().contains("Pin the tab"));
+        app.overlay = None;
+        app.open_help();
+        let help = rows(&app, (120, 30)).concat();
+        assert!(help.contains("< >  move ") && !help.contains("move, pin"));
+        app.help = false;
+        assert_eq!(app.on_keys(b"\x02P", AREA), []);
+        assert_eq!(pinned(&app), 0);
+        let shown = rows(&app, (120, 30)).concat();
+        assert!(shown.contains("older Weavr"), "{shown}");
     }
 
     #[test]

@@ -352,6 +352,8 @@ pub struct App {
     /// How it is drawn; what was chosen is in the settings.
     pub theme: Theme,
     pub colours: Colours,
+    /// The service keeps pinned tabs.
+    pub keeps_pins: bool,
     /// What the terminal is drawn on, once it has said so.
     pub background: Option<[u8; 3]>,
     pub texts: Messages,
@@ -515,6 +517,7 @@ impl App {
             overlay: None,
             theme: Theme::default(),
             colours: Colours::Full,
+            keeps_pins: true,
             background: None,
             settings: Settings::default(),
             team: TeamState::default(),
@@ -928,14 +931,26 @@ impl App {
         }
     }
 
-    /// The label of tab `index` in exactly `room` columns, its agent's sign at the end.
+    /// Whether little is known of what the terminal can show.
+    pub(super) fn is_plain(&self) -> bool {
+        self.theme.plain() || self.colours == Colours::None
+    }
+
+    /// The label of tab `index` in exactly `room` columns: the sign of a pinned one before it,
+    /// its agent's sign at the end.
     pub(super) fn tab_text(&self, index: usize, room: u16) -> String {
+        let pinned = self.layout.tabs.get(index).is_some_and(|tab| tab.pinned);
+        let pin = match (pinned, self.is_plain()) {
+            (false, _) => "",
+            (true, false) => "▲ ",
+            (true, true) => "^ ",
+        };
         let sign = self.tab_sign(index).map(|(sign, _)| format!(" {sign}"));
         let sign = sign.unwrap_or_default();
-        let left = room.saturating_sub(hits::width(&sign));
+        let left = room.saturating_sub(hits::width(&sign) + hits::width(pin));
         let label = hits::clip(&self.tab_label(index), left);
         let gap = " ".repeat(usize::from(left.saturating_sub(hits::width(&label))));
-        format!("{label}{gap}{sign}")
+        format!("{pin}{label}{gap}{sign}")
     }
 
     /// The text of tab `index`: its name, or else the session it shows (F-10). Only a tab that has

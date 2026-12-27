@@ -106,6 +106,8 @@ const CONTINUES: u32 = 4;
 /// The service's contract from which a workspace goes on without being opened. An earlier one
 /// would open it.
 const UNSEEN: u32 = 9;
+/// The service's contract from which it keeps pinned tabs.
+const PINS: u32 = 18;
 /// Until the next workspace goes on, when something started in the one before (🟡 `adapter-13`
 /// D-1): a computer that has just started is not loaded with every agent at once.
 const NEXT_GOES_ON_AFTER: Duration = Duration::from_secs(1);
@@ -311,6 +313,7 @@ pub(crate) async fn run(
         asking_shares: false,
         stored,
     };
+    app.keeps_pins = service.conn.contract >= PINS;
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
     let drawn = Arc::new(Notify::new());
     let watches = watch_browsers(paths.clone(), service.reports.clone(), Arc::clone(&drawn));

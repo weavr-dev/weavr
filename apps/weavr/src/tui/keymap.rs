@@ -38,6 +38,8 @@ pub enum Needs {
     /// A program that still runs in the focused pane.
     Running,
     Question,
+    /// A tab, and a service that keeps its pin.
+    Pins,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -72,7 +74,7 @@ const fn command(
 
 use Direction::{Down, Left, Right, Up};
 use Group::{Go, Panes, Tabs, Team, Terminals, Weavr};
-use Needs::{Nothing, Pane, Question, Running};
+use Needs::{Nothing, Pane, Pins, Question, Running};
 use TuiCommand as Do;
 
 /// In the order in which the command list offers them.
@@ -131,6 +133,7 @@ pub const COMMANDS: &[Command] = &[
     command(Do::CloseTab, (b"&", "&"), "close_tab", Tabs, Pane),
     command(Do::MoveTabLeft, (b"<", "<"), "move_tab_left", Tabs, Pane),
     command(Do::MoveTabRight, (b">", ">"), "move_tab_right", Tabs, Pane),
+    command(Do::PinTab, (b"P", "P"), "pin_tab", Tabs, Pins),
     command(
         Do::MoveWorkspaceUp,
         (b"{", "{"),
@@ -255,7 +258,13 @@ pub const ROWS: &[Row] = &[
     row(Panes, &[Do::Menu], "menu"),
     fixed(Tabs, "1-9", "to_tab"),
     row(Tabs, &[Do::NextTab, Do::PreviousTab], "switch"),
+    // One of these two: a low terminal has no room for a row more.
     row(Tabs, &[Do::MoveTabLeft, Do::MoveTabRight], "move_tab"),
+    row(
+        Tabs,
+        &[Do::MoveTabLeft, Do::MoveTabRight, Do::PinTab],
+        "pin_tab",
+    ),
     row(Tabs, &[Do::RenameTab], "rename_tab"),
     row(Tabs, &[Do::CloseTab], "close_tab"),
     row(Go, &[Do::Attention], "attention"),
@@ -358,6 +367,7 @@ mod tests {
             | Do::CloseTab
             | Do::MoveTabLeft
             | Do::MoveTabRight
+            | Do::PinTab
             | Do::MoveWorkspaceUp
             | Do::MoveWorkspaceDown
             | Do::Team
@@ -369,7 +379,7 @@ mod tests {
             | Do::ShareTerminal
             | Do::NewWorkspace => 1,
         };
-        let kinds = 33 + 2;
+        let kinds = 34 + 2;
         let found: HashSet<_> = COMMANDS
             .iter()
             .map(|c| std::mem::discriminant(&c.id))

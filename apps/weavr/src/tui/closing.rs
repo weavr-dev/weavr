@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use weavr_types::{PaneId, Panes, SessionId, Stage, Tab};
 
 use super::app::{App, Effect, Notice};
+use super::hits::{TAB_WIDTH, clip};
 use super::overlay::{Action, Overlay, Panel};
 use crate::ipc::GoingOnView;
 
@@ -97,8 +98,11 @@ impl App {
     fn stays(&mut self, what: Closing) -> bool {
         let keeps = self.layout.keeps(what.panes());
         if let Some((index, _)) = self.closes(what).filter(|_| keeps) {
-            let name = self.tab_label(index);
-            let text = self.texts.fmt("tui.closing.pinned", &[("name", &name)]);
+            // How to unpin it is behind the name and must be seen.
+            let name = clip(&self.tab_label(index), TAB_WIDTH);
+            let unpin = self.texts.get("tui.menu.unpin_tab");
+            let values = [("name", &*name), ("unpin", &*unpin)];
+            let text = self.texts.fmt("tui.closing.pinned", &values);
             self.notice = Some(Notice::Text(text));
         }
         keeps
@@ -588,8 +592,14 @@ mod tests {
     #[test]
     fn ac_9_a_pinned_tab_is_not_closed_and_that_is_said() {
         for (language, said) in [
-            ("en", "log is pinned and was not closed"),
-            ("tr", "log sabitlenmiş, kapatılmadı"),
+            (
+                "en",
+                "log is pinned and was not closed. In its menu: Unpin the tab.",
+            ),
+            (
+                "tr",
+                "log sabitlenmiş, kapatılmadı. Menüsünde: Sabitlemeyi kaldır.",
+            ),
         ] {
             let mut app = app();
             app.speak(Messages::for_language(language));
@@ -617,6 +627,24 @@ mod tests {
                 let effects = app.on_keys(keys, AREA);
                 stays(&mut app, &before, &effects, said);
             }
+        }
+    }
+
+    /// How to unpin it is said whole, however long its name is.
+    #[test]
+    fn what_is_said_of_a_pinned_tab_fits_into_80_columns() {
+        for (language, end) in [("en", "Unpin the tab."), ("tr", "Sabitlemeyi kaldır.")] {
+            let mut app = app();
+            app.speak(Messages::for_language(language));
+            app.layout.tabs[1].title = Some("the server of the shop and its log".into());
+            let (_, log) = app.pane_of(&sid('c')).unwrap();
+            app.layout.pin_tab(log, true);
+            app.act(Action::CloseTab(0), AREA, &mut Vec::new());
+            let last = rows(&app, (80, 24)).pop().unwrap();
+            assert!(
+                last.contains("the server of the") && last.contains(end),
+                "{last}"
+            );
         }
     }
 

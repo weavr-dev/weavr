@@ -167,6 +167,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::ChooseToContinue
         | Action::RenameTab(_)
         | Action::MoveTab(..)
+        | Action::PinTab(..)
         | Action::MoveWorkspace(..)
         | Action::ShowSession(_)
         | Action::RenameSession(_)
