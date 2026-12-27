@@ -23,17 +23,15 @@ const LONGEST: Duration = Duration::from_secs(10);
 /// Less than that, so that a network which swallows everything counts as no connection.
 const CONNECT: Duration = Duration::from_secs(5);
 
-/// Where it goes, wherever an account is logged in. `None`: nothing goes there yet, for this
-/// address does not answer so far. Until it does, nobody is asked and no yes is taken; a server
-/// on this computer has all of it, for tests.
-const SERVER: Option<&str> = None;
+/// Where it goes, wherever an account is logged in. Installed programs ask here for good.
+const SERVER: &str = "https://app.weavr.dev/count";
 
 pub(crate) struct Count {
     file: PathBuf,
     /// Held also while the file is written, so that both say the same.
     state: Mutex<State>,
     here: Here,
-    to: Option<String>,
+    to: String,
 }
 
 impl Count {
@@ -53,9 +51,7 @@ impl Count {
             state: Mutex::new(read(&file)),
             file,
             here,
-            to: on_this_computer
-                .map(|base| format!("{base}/count"))
-                .or(SERVER.map(str::to_owned)),
+            to: address(on_this_computer),
         }
     }
 
@@ -76,7 +72,7 @@ impl Count {
         };
         let mut state = self.state();
         let mut new = state.clone();
-        let mut ask = self.to.is_some() && new.ask(&here);
+        let mut ask = new.ask(&here);
         if ask {
             match self.save(&new) {
                 Ok(()) => *state = new,
@@ -87,9 +83,6 @@ impl Count {
     }
 
     pub(crate) fn answer(&self, question: u32, yes: bool) -> Response {
-        if yes && self.to.is_none() {
-            return refusal("count_closed");
-        }
         let mut state = self.state();
         let mut new = state.clone();
         if let Err(e) = new.answer(question, yes) {
@@ -123,11 +116,10 @@ impl Count {
 
     /// Sends the message whose time has come, if there is one.
     pub(crate) async fn turn(&self) {
-        let Some(to) = &self.to else { return };
         let Some(message) = self.due(now_ms()) else {
             return;
         };
-        if send(to, message.text()).await == Sent::NoConnection {
+        if send(&self.to, message.text()).await == Sent::NoConnection {
             let mut state = self.state();
             let mut new = state.clone();
             new.not_connected(&message, now_ms());
@@ -140,7 +132,6 @@ impl Count {
 
     /// The message whose time has come, written down as sent (T-3).
     fn due(&self, now_ms: i64) -> Option<Message> {
-        self.to.as_ref()?;
         let mut state = self.state();
         let mut new = state.clone();
         let message = new.turn(&self.here, now_ms, chance);
@@ -182,6 +173,11 @@ impl Count {
 
 /// `YYYY-MM-DD`, the beginning of a time in ISO 8601.
 const DAY: usize = 10;
+
+/// A server on this computer has the whole of it, for tests.
+fn address(on_this_computer: Option<String>) -> String {
+    on_this_computer.map_or_else(|| SERVER.to_owned(), |base| format!("{base}/count"))
+}
 
 /// What cannot be read counts as damaged, not as missing: `weavr-count` then neither sends nor
 /// asks.
@@ -255,7 +251,7 @@ mod tests {
                 trial: true,
                 updates_off: false,
             },
-            to: Some("http://127.0.0.1:9/count".into()),
+            to: "http://127.0.0.1:9/count".into(),
         }
     }
 
@@ -388,23 +384,16 @@ mod tests {
         assert_eq!(said.last_day.as_deref(), Some("2026-12-26"));
     }
 
-    /// As long as [`SERVER`] is closed.
-    #[tokio::test]
-    async fn where_it_can_go_nowhere_nobody_is_asked_and_no_yes_is_taken() {
-        let dir = tempfile::tempdir().unwrap();
-        view(trial(dir.path()).answer(QUESTION, true));
-        let mut count = trial(dir.path());
-        count.to = SERVER.map(str::to_owned);
-        assert_eq!(count.to, None);
-        assert_eq!(code(count.answer(QUESTION, true)), "count_closed");
-        assert_eq!(count.due(now_ms()), None);
-        assert_eq!(count.due(now_ms() + HOUR), None, "not even after a yes");
-        view(count.answer(QUESTION, false));
-        assert_eq!(off_because(dir.path()).as_deref(), Some("said_no"));
-        let other = tempfile::tempdir().unwrap();
-        let mut count = trial(other.path());
-        count.to = None;
-        assert!(!view(count.ask(false)).ask);
-        assert!(!other.path().join("count.json").exists());
+    #[test]
+    fn it_goes_to_one_fixed_address_or_to_this_computer() {
+        assert_eq!(address(None), "https://app.weavr.dev/count");
+        let here = address(Some("http://127.0.0.1:9".into()));
+        assert_eq!(here, "http://127.0.0.1:9/count");
+    }
+
+    /// Q-7: the text of the surfaces is that of the question which is asked.
+    #[test]
+    fn surfaces_and_service_mean_the_same_question() {
+        assert_eq!(weavr_client::COUNT_QUESTION, QUESTION);
     }
 }

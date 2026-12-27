@@ -57,7 +57,14 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 18: pinned tabs: `knows_pins` in [`Request::SaveLayout`]. A service from before drops the pins
 /// of a layout, so a surface offers none with it.
-pub const CONTRACT: u32 = 18;
+///
+/// 19: [`Request::CountStatus`] and the three below it. A service that says 16, 17 or 18 may know
+/// them, but takes no yes: a surface shows it neither the question nor a switch.
+pub const CONTRACT: u32 = 19;
+
+/// The number of the question about the daily count that this build's surfaces have the text of
+/// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
+pub const COUNT_QUESTION: u32 = 1;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

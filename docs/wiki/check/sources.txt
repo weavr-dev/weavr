@@ -1,4 +1,4 @@
-@ weavr 2c88594 (shortly after 1.0.43) and weavr-app 78b72ee (those of 1.0.22)
+@ weavr 1a066b5 (after 1.0.51) with the daily count and weavr-app 78b72ee (those of 1.0.22)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -118,6 +118,7 @@ Texts of the terminal interface | w:apps/weavr/messages/en.json | key:tui.settin
 Notifications only while the window is not in front | a:locales/en.json | key:alerts.when
 WEAVR_LANG | w:apps/weavr/src/messages.rs | WEAVR_LANG
 WEAVR_HOME | w:crates/client/src/paths.rs | WEAVR_HOME
+WEAVR_NO_COUNT | w:apps/core/src/count.rs | WEAVR_NO_COUNT
 NO_COLOR | w:apps/weavr/src/tui/theme.rs | var("NO_COLOR")
 
 # desktop-app.md
@@ -145,6 +146,7 @@ Colours by the background of the terminal | w:apps/weavr/src/tui/theme.rs | pub 
 All commands (compared by check.py) | h: | Start and look
 Exit codes | w:apps/weavr/src/commands.rs | EXIT_UNEXPECTED
 Which commands only a person may give | w:apps/core/src/daemon/person.rs | pub(super) fn only
+Only a person allows the daily count | w:apps/core/src/daemon/person.rs | Request::CountAnswer { yes: true
 Names | w:apps/weavr/messages/en.json | key:error.invalid_alias
 
 # account.md
@@ -285,6 +287,9 @@ An account that was taken over | w:docs/kb/60-security.md | The owner's own acco
 A gate, not a hard boundary | w:docs/kb/60-security.md | This is a gate, not a hard boundary
 Messages of the team | w:docs/specs/2026-12-25-conversation-4.md | S-1
 No connection without an account | w:apps/weavr/messages/en.json | key:status.local
+What the daily count sends, and only after a yes | w:docs/specs/2026-12-26-count-1.md | ### 3.2 What is sent
+Its connection is apart from the account | w:docs/specs/2026-12-26-count-1.md | AC-15
+What is kept of it | w:docs/specs/2026-12-26-count-1.md | ### 3.5 At the other end
 The looks for a new version | w:README.md | once a day it asks weavr.dev
 What GitHub learns | w:docs/specs/2026-12-26-update-3.md | ## 5. What GitHub learns
 What two places do not protect | w:docs/specs/2026-12-26-update-3.md | ## 6. What this does not protect
@@ -300,6 +305,7 @@ The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from
 Files of the service | w:crates/client/src/paths.rs | daemon.lock
 The socket on Linux and macOS | w:apps/core/src/ipc/transport.rs | weavr.sock
 account.json | w:crates/client/src/account.rs | account.json
+count.json | w:apps/core/src/count.rs | count.json
 Messages: 2,000 | w:docs/specs/2026-12-25-conversation-4.md | S-1
 Mods and designs | a:src/mods/store.rs | const FOLDER
 The last screen is never written down | w:docs/kb/60-security.md | never written to disk
@@ -327,6 +333,7 @@ States of the browser, the code | w:docs/specs/2026-12-22-remote-1.md | D-6
 
 # faq.md
 Licence | w:Cargo.toml | license =
+What the daily count tells | w:docs/specs/2026-12-26-count-1.md | ### 3.2 What is sent
 The shell without a choice | w:crates/session/src/pty.rs | new_default_prog
 An agent that answers asks nobody | w:docs/specs/2026-12-24-policy-3.md | A-8
 The server is closed | w:docs/kb/01-glossary.md | Its server side is closed source

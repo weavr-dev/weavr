@@ -29,6 +29,7 @@ Bu bilgisayar ve hesabın:
   status        Giriş yapıldı mı, sunucuya bağlı mı, göster
   devices       Hesabındaki bilgisayarları listele, birini adlandır ya da çıkar
   remote        Bu bilgisayarın terminallerini kendi tarayıcından kullan
+  count         Bu bilgisayar günde bir kez sayılıyor mu ve ne gönderiliyor, göster
   daemon        Terminallerini çalışır tutan yerel servisi durdur
 Weavr'ı güncel tut:
   update        En yeni Weavr'ı şimdi kur; hiçbir terminali kapatmaz
@@ -847,6 +848,19 @@ Argümanlar:
   <TARAYICI>  Tarayıcının adı ya da kimliği; weavr remote gösterir
 
 Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr count
+Bu bilgisayar günde bir kez sayılıyor mu ve ne gönderiliyor, göster
+
+Sen izin vermeden hiçbir şey gönderilmez. İçinde ad da kimlik numarası da yoktur.
+
+Kullanım: weavr count [SEÇENEKLER]
+
+Seçenekler:
+      --on    İzin ver
+      --off   Bitir
+      --json  Sonucu betikler için JSON olarak yaz
   -h, --help  Bu yardımı göster
 
 ##### weavr daemon

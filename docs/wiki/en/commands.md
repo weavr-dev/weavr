@@ -143,6 +143,16 @@ More: [account](account.md), [your terminals in the browser](browser.md).
 | `weavr update --off` ◆ | Installs new versions only when you ask | `weavr update --off` |
 | `weavr update --on` ◆ | Lets new versions come by themselves | `weavr update --on` |
 
+## The daily count
+
+| Command | What it does | Example |
+| --- | --- | --- |
+| `weavr count` | Shows whether the daily count is on, and exactly what goes | `weavr count` |
+| `weavr count --on` ◆ | Allows it | `weavr count --on` |
+| `weavr count --off` | Ends it | `weavr count --off` |
+
+Nothing is sent without a yes. More: [what the server sees](what-the-server-sees.md).
+
 ## Exit codes
 
 | Code | Meaning |

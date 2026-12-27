@@ -16,9 +16,12 @@ Hesapsızken terminallerinle arana giren bir sunucu yoktur: bilgisayarında çal
 | Günde bir kez, kendiliğinden | weavr.dev, en yeni sürüm için | Bir Weavr'ın sorduğu ve uygulamanın kurulu olup olmadığı. Yeni sürümü alırken hangi sistem için olduğu da |
 | Yalnızca yeni bir sürüm varsa | GitHub, aynı dosyayı mı gösteriyor diye | Bir Weavr'ın bu sürüme geçmek üzere olduğu. Uygulamada hangi sistem için olduğu da |
 | Uygulamada galeriyi açınca | Liste ve açtığın kaydın README'si için weavr.dev, kurduğun şey için GitHub | weavr.dev'de birinin galeriyi ve hangi kayıtları açtığı. GitHub'da ne kurduğun |
+| Günde bir kez, yalnızca günlük sayıma evet dediysen | Weavr'ın sunucusu, app.weavr.dev; hesabın olmasa da | Hangi sürümün hangi sistem için sende olduğu; galeriden açık olan her mod, tek tek |
 | Giriş yapmış olduğun sürece | Weavr'ın sunucusu, app.weavr.dev | Sonraki tabloda yazanlar |
 
 Her bağlantıda olduğu gibi karşı taraf ağ adresini ve saati de görür. Yeni sürüm için yapılan iki bakış hesabın, bilgisayarının adı, terminallerin ya da projelerin hakkında hiçbir şey söylemez; hangi sürümün sende olduğunu da söylemez. Uygulamadaki **Ayarlar** → **Güncellemeler** → **Kendiliğinden güncelle** anahtarı ya da `weavr update --off` [ikisini de kapatır](update-and-uninstall.md).
+
+**Günlük sayım.** Weavr bu bilgisayarı yalnızca sen `weavr count --on` ile izin verirsen sayar. Evet demeden hiçbir şey gönderilmez. Evet dersen sayım app.weavr.dev'e gider, çünkü weavr.dev yalnızca dosya sunar. İçinde ad ya da kimlik numarası, hesabın, terminallerin ya da projelerin hakkında bir şey yoktur. Hesabın varsa bilgisayarın aynı adrese zaten bağlıdır; ama sayım kendi bağlantısıyla gelir ve hesabınla bir araya getirilmez. Ağ adresin onunla birlikte yazılmaz. Yalnızca günlük toplamlar saklanır; onlar da kullanıcısı evet diyen bilgisayarları gösterir. Tam olarak ne gönderildiğini `weavr count` gösterir, `weavr count --off` bitirir. `WEAVR_NO_COUNT` değeri `1` ise hiçbir şey sayılmaz.
 
 Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin verdiğin](mods-and-themes.md) adreslere ulaşır. AI araçların da kendi sağlayıcılarına bağlanır.
 
