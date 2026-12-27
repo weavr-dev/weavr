@@ -8,7 +8,7 @@ For all of them:
 - the made-up project `shop`, the made-up people deniz and elif, made-up codes
 - no path, name or address of a real computer or person in the title bar, in a prompt or in an agent's output
 - one picture for each language, because the words in the window differ; if there is only one, English
-- the app as it is now: the pictures in `docs/pictures/` of `weavr-app` are older. The window for sharing there still has two choices for what you approve, and the list on the left does not yet say since when
+- the app as it is now: the list on the left has only agents, and shells are only in the tabs
 - 100 % text size, dark look, about 1400 pixels wide; the phone upright
 
 ## 14. Your terminals in the browser (`browser.md`)
