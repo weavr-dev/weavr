@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Runs a test program if it belongs to this part of the tests, for checks.yml.
 
-The tests that drive real terminals take minutes on Windows, one program after the other, so two
-machines share them. Both build the same; `cargo test` starts every test program through this:
+The tests that drive real terminals take minutes on Windows, one program after the other, so three
+machines share them. All build the same; `cargo test` starts every test program through this:
 
     CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER="python <here>/ci/part.py 1" cargo test --workspace
 
@@ -13,20 +13,24 @@ import os
 import subprocess
 import sys
 
-# About half of the time (2026-12-25: 148 of 291 seconds).
-FIRST = {"weavr-core", "weavr-session"}
+NAMED = {"weavr-session": "1", "weavr-core": "3"}
+# weavr-core alone takes most of the time (2026-12-27: 336 of 473 seconds): two long programs of it go to the others.
+LONG = {"continuing": "1", "agents": "2"}
 
 
-def of(package):
-    return "1" if package in FIRST else "2"
+def of(package, program):
+    if package == "weavr-core" and program.split("-")[0] in LONG:
+        return LONG[program.split("-")[0]]
+    return NAMED.get(package, "2")
 
 
 def main(number, *program):
-    if number not in ("1", "2"):
+    if number not in ("1", "2", "3"):
         sys.exit(f"there is no part {number}")
     package = os.environ.get("CARGO_PKG_NAME") or sys.exit("cargo did not say whose test this is")
-    if of(package) != number:
-        print(f"in the other part: {package}, {os.path.basename(program[0])}")
+    name = os.path.basename(program[0])
+    if of(package, name) != number:
+        print(f"in another part: {package}, {name}")
         return 0
     return subprocess.run(program).returncode
 

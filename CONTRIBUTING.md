@@ -46,7 +46,7 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 | The installer installs your build and updates one | every system | `sh install/test-install.sh target/debug/weavr`; on Windows `powershell -NoProfile -File install\test-install.ps1 -Exe target\debug\weavr.exe` |
 | The newest release becomes your build | every system | `python install/test-update.py <archive of the release> <archive of your build> <commit>` |
 
-Most tests that drive a real terminal are written for Windows and run only there; you need not have one: the checks run them, on two machines that share the work ([ci/part.py](ci/part.py)). The summary of the run names the tests with two accounts that were skipped. Rust is held at one version by [rust-toolchain.toml](rust-toolchain.toml), so a new compiler never turns your pull request red.
+Most tests that drive a real terminal are written for Windows and run only there; you need not have one: the checks run them, on three machines that share the work ([ci/part.py](ci/part.py)). The summary of the run names the tests with two accounts that were skipped. Rust is held at one version by [rust-toolchain.toml](rust-toolchain.toml), so a new compiler never turns your pull request red.
 
 ## What a merge releases
 
