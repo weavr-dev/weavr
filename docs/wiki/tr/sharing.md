@@ -91,7 +91,12 @@ Sonu olmayan bir paylaşım kolay unutulur. Arada bir listene bak.
 
 Bir ekip arkadaşının ulaşabildiği terminalin işareti vardır: terminal arayüzünde `●`, uygulamada "paylaşılıyor" sözcüğü.
 
-Uygulamada paylaştığın her şey **Ayarlar** → **Ekip** altında durur. Birini geri almak için yanındaki **Bitir** düğmesine bas. Komutla:
+Uygulamada terminale, listede ya da panelinde, sağ tıkla ve **Paylaşımı bitir** seçeneğine bas; **Paylaş…** satırının altındadır. O tek terminalin bütün paylaşımları hemen, soru sorulmadan biter. Sekmenin menüsünde de vardır. Sekmede birkaç terminal varsa paylaşılan her biri için adıyla bir satır olur.
+
+- O satırda **Daha geniş bir paylaşım sürüyor** yazıyorsa: çalışma alanını ya da bütün bilgisayarı da paylaşıyorsun. O paylaşım sürer.
+- Böyle bir satır yoksa: terminal tek başına paylaşılmıyor.
+
+Paylaştığın her şey **Ayarlar** → **Ekip** altında durur. Birini geri almak için yanındaki **Bitir** düğmesine bas. Komutla:
 
 ```sh
 weavr grants

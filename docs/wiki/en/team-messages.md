@@ -13,6 +13,8 @@ Open it with `Ctrl+Shift+M`. You need a [team](teams.md).
 
 ![The messages at the right: the rooms above, the conversation with elif below](../pictures/messages-en.png)
 
+At first they open over your terminals. To keep them in sight, drag them by their title to the left or right side of the window, or choose **Put it at the left** or **Put it at the right** from the three dots at their top. There you can also make them small: a sign stays, with the number of new messages. [The desktop app](desktop-app.md) says more about moving the parts of the window.
+
 ## Write
 
 Choose **Everyone in** your team, or one person. Then write.

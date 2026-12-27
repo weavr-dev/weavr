@@ -90,13 +90,17 @@ The menu of a terminal also has the short ways, as far as they would change some
 
 ### Pin a tab
 
-In the terminal interface a tab that you always need can be pinned: right click on it, **Pin the tab**, or `Ctrl+B` and a capital `P`. The same key, or **Unpin the tab** in its menu, takes the pin away.
+A tab that you always need can be pinned: right click on it, **Pin the tab**.
 
-- Pinned tabs stand before all others and have a sign before their name.
-- A pinned tab is not closed: not by a key or a click, not by putting it in the background, not together with other ended tabs, and not because a helper in it finished. If you try, Weavr says that it is pinned.
+- In the app, **Unpin the tab** in the same menu takes the pin away. Both are also in the command list, and in the menu of a pane that is alone in its tab.
+- In the terminal interface, `Ctrl+B` and a capital `P` does the same and takes the pin away again, as **Unpin the tab** in the menu does.
+
+Pinned tabs stand before all others. In the terminal interface they have a sign before their name. In the app they are small, and a thin line stands behind the last one. A small tab shows the sign of its program, two letters of its name, what the program does, and an eye while teammates can reach it. Point at it to read the rest.
+
+- A pinned tab is not closed: not by a key or a click, not by putting it in the background, not together with other ended tabs, and not because a helper in it finished. If you try, Weavr says that it is pinned. In the app that message has the button **Unpin**, and in the menu of the tab **Put in the background** and **Close the tab** cannot be chosen.
 - If it has several panes, you can close them down to the last one.
 - Its program can end, or you end it. The tab stays and shows that. Once no terminal is left in it, it goes when the workspace is opened again.
-- Drag another tab between two pinned ones and it is pinned too. Drag a pinned one past a tab that is not pinned, and it no longer is.
+- Drag another tab between two pinned ones and it is pinned too. Drag a pinned one past a tab that is not pinned, and it no longer is. In the app you read **It will be pinned** or **It will be unpinned** beside the pointer, and **Undo** gives back the place and the pin.
 
 ## What the signs mean
 

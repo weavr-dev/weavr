@@ -70,13 +70,14 @@ Mod kapalı bir alanda çalışır. Kendi başına dosya açamaz, ağa çıkamaz
 
 Bir mod terminallerinde yazanları **asla** okuyamaz; hiçbir şeyi paylaşamaz, bir programı bitiremez, bir soruyu yanıtlayamaz.
 
-Yeni sürüm daha fazlasını isterse sen yeniden kabul edene kadar kapalı kalır.
+Bir mod, kendi sürümünün istediği ve senin kabul ettiğin şeyleri alır, başka bir şey almaz. Yeni sürüm daha fazlasını isterse sen yeniden kabul edene kadar kapalı kalır.
 
 ### Önce sana gösterilmeyen satırlar
 
 **Ajanlara sormadan yazsın** ve **Sormadan ajan başlatsın**, tek bir modun ayarlarındaki anahtarlardır ve başta kapalıdır. Açmadan önce düşün: ajan o zaman sensiz çalışır, okuduğu şeyi de herkes yazmış olabilir. Şu sınırlar o zaman da geçerlidir ve hiçbir mod bunları değiştiremez:
 
 - Terminali bir ekip arkadaşın görebilecekse ya da Weavr bunu bilemiyorsa satır da yeni ajan da önce sana gösterilir.
+- Beklerken mod güncellendiyse ya da yeniden başladıysa yine önce sana gösterilir.
 - Bütün modlarından birlikte, saatte en çok 20 satır ve 6 yeni ajan gösterilmeden gider. Modların başlattığı ajanlardan aynı anda en çok üçü açık olabilir.
 - Modun sayfasındaki **Bu mod ne yaptı**, son satırlarını, başlattığı ajanları ve onları önce görüp görmediğini listeler. Liste bu bilgisayarda kalır.
 - **Modlar sormadan iş yapabilsin** kapatılınca bu, bütün modlar için birden biter.
@@ -87,7 +88,7 @@ Herkes yayımlayabilir. Uygulama her kaydın yanında, Weavr'dan birinin bu sür
 
 ## Kurduklarınla ilgilen
 
-Açık olan ve paneli bulunan her mod sol sütunda **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Soldaki ya da sağdaki bir panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel terminallerin üstüne açılır.
+Açık olan ve paneli bulunan her mod terminal listesinde **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Bir paneli adından tutup pencerenin başka bir kenarına sürükle, ya da üstündeki üç noktayı kullan: nasıl olduğu [masaüstü uygulaması](desktop-app.md) sayfasında. Oradaki ya da panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel terminallerin üstüne açılır.
 
 Ayarlarda, **Kurulu** altında:
 
@@ -97,6 +98,8 @@ Ayarlarda, **Kurulu** altında:
 - **Kaldır**, klasörünü ve sakladığı her şeyi siler.
 
 Çok yavaş kalan, çok fazla bellek kullanan ya da art arda üç kez hata veren mod durdurulur. Terminallerin bundan etkilenmez. **Yeniden başlat** bir kez daha dener.
+
+Yeni bir sürüm daha çalışmaya başlamadan çok yavaş kalır ya da çok fazla bellek kullanırsa durdurulur, önceki sürüm çalışmayı sürdürür. Panelde ve ayarlarda bu yazar; **Yeniden başlat** yeni sürümü bir kez daha dener.
 
 Alışılmış görünüme dönmek için ilk temada, "Weavr"da **Kullan** düğmesine bas.
 
