@@ -24,7 +24,7 @@ Option 3, with four repositories:
 | `weavr` | The core: local service, sessions, adapters, policy, protocol, client library | Yes |
 | `weavr-cli` | Command line and terminal interface | Yes |
 | `weavr-app` | Desktop app, Windows first | Yes |
-| `weavr-site` | weavr.dev, the relay, the web client | No |
+| A closed repository | weavr.dev, the relay, the web client | No |
 
 1. CLI and App talk to the core only over the local channel of a running service.
 2. The interface processes hold **no server connection, no credentials and no policy decisions**. The core does all three.
