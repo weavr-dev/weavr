@@ -1,7 +1,7 @@
 ---
 title: Keyboard and mouse
 summary: Every key and every mouse action, for the desktop app and for the terminal interface.
-order: 7
+order: 8
 group: Use
 ---
 

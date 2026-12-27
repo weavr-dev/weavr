@@ -7,7 +7,9 @@ group: Başlangıç
 
 # Weavr nedir
 
-Kodlama ajanları tek seferde dakikalarca, çoğu zaman birkaç projede birden çalışır. Weavr onların terminallerini çalışır tutar, hangisinin çalıştığını ve hangisinin seni beklediğini gösterir. İzin verirsen bir ekip arkadaşın ajanlarından birine soru da sorabilir.
+Weavr, kodlama ajanlarının çalıştığı terminaller için bir Windows uygulamasıdır. Pencereyi kapatırsın, onlar sürer. Yeniden açınca hangisinin çalıştığını, hangisinin seni beklediğini görürsün. İzin verirsen bir ekip arkadaşın ajanlarından birine soru da sorabilir.
+
+Linux ve macOS için henüz uygulama yok. Orada Weavr, önizleme olarak [terminalde](terminal-interface.md) çalışır.
 
 Hepsini kendi bilgisayarında hesapsız kullanabilirsin.
 
@@ -26,12 +28,12 @@ Hepsini kendi bilgisayarında hesapsız kullanabilirsin.
 
 | Parça | Nedir |
 | --- | --- |
-| `weavr` komutu | Weavr'ı zaten kullandığın terminalin içinde açar, her iş için de ayrı bir komutu vardır. Bkz. [terminal arayüzü](terminal-interface.md) ve [bütün komutlar](commands.md) |
 | Masaüstü uygulaması | Windows için kendi penceresi olan program. Bkz. [masaüstü uygulaması](desktop-app.md) |
-| Yerel servis | Hiçbir pencere açık değilken terminallerini çalışır tutar. Kendiliğinden başlar; programının adı `weavr-core` |
 | app.weavr.dev | Hesabın varsa kendi tarayıcının bilgisayarlarını bulduğu sayfa. Bkz. [terminallerin tarayıcıda](browser.md) |
+| `weavr` komutu | Weavr'ı Windows, Linux ve macOS'ta zaten kullandığın terminalin içinde açar, her iş için de ayrı bir komutu vardır. Windows'ta uygulamayla birlikte gelir. Bkz. [terminal arayüzü](terminal-interface.md) ve [bütün komutlar](commands.md) |
+| Yerel servis | Hiçbir pencere açık değilken terminallerini çalışır tutar. Kendiliğinden başlar; programının adı `weavr-core` |
 
-Komut ve uygulama aynı çalışma alanlarını, aynı terminalleri gösterir. İkisini birden kullanabilirsin.
+Uygulama ve komut aynı çalışma alanlarını, aynı terminalleri gösterir. İkisini birden kullanabilirsin.
 
 ## Ne değildir
 

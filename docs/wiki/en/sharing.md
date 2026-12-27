@@ -1,7 +1,7 @@
 ---
 title: Sharing
 summary: What each choice allows, what it risks, for how long it lasts, and how to take it back.
-order: 14
+order: 15
 group: Together
 ---
 
@@ -91,6 +91,8 @@ A share without an end is easy to forget. Look at your list from time to time.
 
 A terminal that a teammate can reach has a sign: `●` in the terminal interface, and the word "shared" in the app.
 
+In the app everything you share stands under **Settings** → **Team**. Press **End it** beside a share to take it back. As commands:
+
 ```sh
 weavr grants
 weavr revoke @elif api
@@ -98,8 +100,6 @@ weavr revoke --all --everything
 ```
 
 The first lists what you share and what is shared with you. The second takes one share back. The third ends what you shared as "everything on this computer", with everyone.
-
-In the app: **Settings** → **Team** → **End it** beside the share.
 
 It works at once. Answers that were already sent cannot be taken back.
 

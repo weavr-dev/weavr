@@ -1,7 +1,7 @@
 ---
 title: Questions and answers
 summary: Ask a teammate's agent, answer what teammates ask yours, and what the states of a question mean.
-order: 15
+order: 16
 group: Together
 ---
 
@@ -20,7 +20,7 @@ For this Deniz has to [share the terminal](sharing.md) with Elif, with **see it 
   weavr ask @deniz/api "Which fields does an order have?"
   ```
 
-Which terminals can you reach?
+Which terminals can you reach? The app lists them under **Team shares**. As a command:
 
 ```sh
 weavr team sessions
@@ -28,14 +28,15 @@ weavr team sessions
 
 Your own agents can ask in this way too, if they have the [Weavr skill](coding-agents.md).
 
-`weavr ask` waits up to 300 seconds; `--timeout` changes that. If the time is up, the question goes on. Look later:
+`weavr ask` waits up to 300 seconds; `--timeout` changes that. If the time is up, the question goes on.
+
+Look later: in the app with `Ctrl+Shift+Q`, under **Asked by you**. There you can also take back a question that still waits. As commands:
 
 ```sh
 weavr conversation list
 weavr conversation show <ID>
+weavr conversation cancel <ID>
 ```
-
-In the app: `Ctrl+Shift+Q`, **Asked by you**. A question that still waits can be taken back there, or with `weavr conversation cancel <ID>`.
 
 ### What becomes of your question
 

@@ -26,7 +26,7 @@ A typing error in one language needs only that language.
 ---
 title: Teams
 summary: Create a team, invite people, what the roles may do, and what happens when somebody leaves.
-order: 13
+order: 14
 group: Together
 ---
 ```
@@ -36,13 +36,14 @@ group: Together
 | `title` | The same words as the first heading of the page |
 | `summary` | One sentence or two. The site and search engines show it. No colon followed by a space, because the header is YAML |
 | `order` | A number that no other page has; the same in both languages |
-| `group` | One of the six: Start, Use, Together, From elsewhere, Make it yours, Safety and help. In Turkish: Başlangıç, Kullanım, Birlikte, Başka yerden, Kendine göre, Güvenlik ve yardım |
+| `group` | One of the seven: Start, Use, From elsewhere, In the terminal, Together, Make it yours, Safety and help. In Turkish: Başlangıç, Kullanım, Başka yerden, Terminalde, Birlikte, Kendine göre, Güvenlik ve yardım |
 
 A new page needs a file in both languages and a row in `index.md`. Number 23 is kept for "Pull requests and triggers".
 
 ## How to write
 
 - What the reader wants to do comes first. Short sentences, no advertising.
+- **The app first,** then the browser, then the command line: in the order of the pages, within a page, and for its first picture. Only what the app does. A page that somebody on Linux or macOS meets early says at its top where they go on.
 - **Only what is released.** What is planned is not described as if it were there.
 - Check every sentence in the program, not in a specification: a specification says what is meant, the program says what is.
 - Names of buttons and settings are written **bold**, exactly as in the message catalogs: `apps/weavr/messages/` here, `locales/` in the repository `weavr-app`. In Turkish the text of the same key.

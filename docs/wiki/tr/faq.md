@@ -19,11 +19,11 @@ Hayır. Hesap yalnızca ekiple çalışmak ve terminallerini tarayıcıda açmak
 
 ### Hangi sistemlerde çalışır?
 
-Komut: Windows; önizleme olarak Linux ve macOS. Masaüstü uygulaması: bugün yalnızca Windows. Bkz. [kurulum](install.md).
+Masaüstü uygulaması: Windows 10 ve 11. Komut: yine Windows, önizleme olarak da henüz uygulaması olmayan Linux ve macOS. Bkz. [kurulum](install.md).
 
 ### Uygulama komuttan daha mı iyi?
 
-Aynı terminalleri gösterirler. Uygulamada mesajlar, modlar, temalar ve Windows bildirimleri vardır. Komut SSH ile ve her terminalde de çalışır. İstersen ikisini de kullan.
+Aynı terminalleri gösterirler. Windows'ta uygulamayla başla: onda mesajlar, modlar, temalar ve Windows bildirimleri vardır. Komut SSH ile ve her terminalde de çalışır. İstersen ikisini de kullan.
 
 ### Windows neden uyarıyor?
 

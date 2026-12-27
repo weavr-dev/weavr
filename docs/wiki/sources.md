@@ -37,6 +37,8 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 | Every version stays, and `edge` holds the newest again | weavr `README.md:50` (`Every version stays on the`) |
 | How to install one certain version, and that it goes on to newer ones | weavr `ci/release.py:163` (`WEAVR_VERSION=`) |
 | The app always comes in its newest version | weavr-app `packaging/windows/app.ps1:12` (`the app is always the latest`) |
+| Its zip file holds only weavr-app.exe | weavr-app `README.md:61` (`a zip that holds only weavr-app.exe`) |
+| Only its installer makes the entry in the Start menu | weavr-app `packaging/windows/app.ps1:171` (`$menu "Weavr.lnk"`) |
 | Proof of origin | weavr `README.md:124` (`gh attestation verify <file>`) |
 | The same for the app, from its repository | weavr-app `.github/workflows/release.yml:111` (`gh attestation verify <file>`) |
 | The installer compares with weavr.dev only | weavr `docs/specs/2026-12-26-update-3.md:54` (`**The first installation.**`) |
@@ -45,6 +47,12 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 
 | What the page says | Source |
 | --- | --- |
+| The first time the app asks for a folder | weavr-app `locales/en.json:185` (`key:first.title`) |
+| Browse opens the chosen folder at once | weavr-app `src/ui/overlay.rs:1070` (`this.open_found(path, window, cx)`) |
+| In the app a new folder begins without a shell | weavr `crates/client/src/messages.rs:143` (`A folder that is not stored yet begins without a shell.`) |
+| Then the app offers what to start | weavr-app `locales/en.json:170` (`key:empty.title`) |
+| A click on an entry starts it, where the window says | weavr-app `src/ui/dialogs.rs:116` (`None => this.start_from_list(i, window, cx)`) |
+| Open a workspace, below the list on the left | weavr-app `src/ui/column.rs:186` (`self.foot_row("open-project"`) |
 | The welcome window | weavr `apps/weavr/messages/en.json:962` (`key:tui.welcome.title`) |
 | F1 opens the command list | weavr-app `crates/model/src/keymap.rs:138` (`Command::Commands, &["F1"`) |
 | Open a workspace: Ctrl+Shift+O | weavr-app `crates/model/src/keymap.rs:104` (`Command::OpenProject, &[`) |
@@ -94,6 +102,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 
 | What the page says | Source |
 | --- | --- |
+| A line in the app offers the skill | weavr-app `locales/en.json:567` (`key:teach.missing`) |
 | The nine tools and their commands | weavr `crates/adapter/templates/cursor.json:4` (`"programs"`) |
 | Who answers: only with a tested read-only way | weavr `crates/adapter/src/features.rs:22` (`pub fn can_answer`) |
 | Codex is not tested for it | weavr `crates/adapter/src/features.rs:51` (`support(codex, Feature::ReadOnly)`) |
@@ -177,6 +186,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 
 | What the page says | Source |
 | --- | --- |
+| Connected, at the bottom left | weavr-app `locales/en.json:614` (`key:team.online`) |
 | Logging in with GitHub | weavr `apps/weavr/messages/en.json:480` (`key:tui.team.github`) |
 | What logging out ends | weavr-app `locales/en.json:603` (`key:team.log_out_what`) |
 | Several accounts: what waits, what ends | weavr `docs/specs/2026-12-26-identity-3.md:39` (`### 3.1 What becomes of the account that is left`) |
@@ -189,6 +199,9 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 2c
 
 | What the page says | Source |
 | --- | --- |
+| Without a name: whoever has the link first | weavr-app `locales/en.json:590` (`key:team.invite_label`) |
+| The team one works with | weavr-app `src/ui/team_view.rs:510` (`"team.use"`) |
+| What the app does with a team: create, join, invite, use another | weavr-app `src/ui/team_view.rs:485` (`fn draw_team_itself`) |
 | Roles | weavr `docs/specs/2026-12-21-team-1.md:62` (`\| Operation \|`) |
 | A role gives no access | weavr `docs/kb/60-security.md:19` (`WR-SEC-09`) |
 | Who may do what | weavr `apps/weavr/messages/en.json:164` (`key:error.team_forbidden`) |

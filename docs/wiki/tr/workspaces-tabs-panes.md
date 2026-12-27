@@ -1,7 +1,7 @@
 ---
 title: Çalışma alanları, sekmeler ve paneller
 summary: Weavr terminallerini nasıl düzenler, onları nasıl yerleştirirsin ve birini kapatınca ne olur.
-order: 5
+order: 6
 group: Kullanım
 ---
 
@@ -20,7 +20,7 @@ Aşağıdaki tuşlar masaüstü uygulamasının ve terminal arayüzünündür. H
 
 Bir klasörü çalışma alanı olarak aç:
 
-- uygulamada: `Ctrl+Shift+O`
+- uygulamada: soldaki listenin altındaki **Çalışma alanı aç…** ya da `Ctrl+Shift+O`
 - terminal arayüzünde: `Ctrl+B`, sonra `N`
 - bir kabuktan:
 
@@ -40,13 +40,13 @@ Uygulamada bir terminali, hangi çalışma alanında olursa olsun, listenin en �
 
 ### Terminalin ne için olduğunu yaz
 
-Tek satır; sen, ajanların ve ekip arkadaşların kime soracağını bilir:
+Tek satır; sen, ajanların ve ekip arkadaşların kime soracağını bilir. Uygulamada terminale sağ tıkla ve **Ne için olduğunu yaz…** seçeneğine bas. En çok 160 karakter.
+
+Komutla, Weavr dışındaki bir terminalde:
 
 ```sh
 weavr session describe api "Mağazanın sunucusu ve veritabanı"
 ```
-
-Bu komutu Weavr dışındaki bir terminalde ver. Ya da terminale sağ tıkla ve **Ne için olduğunu yaz…** seçeneğine bas. En çok 160 karakter.
 
 ## Sekmeler ve paneller
 

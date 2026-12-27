@@ -1,7 +1,7 @@
 ---
 title: Terminallerin tarayıcıda
 summary: Kendi bilgisayarına kendi tarayıcından ya da telefonundan ulaş. Nasıl açılır, eşleştirilir, kullanılır ve kapatılır.
-order: 17
+order: 10
 group: Başka yerden
 ---
 
@@ -87,7 +87,7 @@ weavr remote
 | Bunu yapmak için | Nasıl |
 | --- | --- |
 | Bütün tarayıcıları hemen kes | Uygulamada `Ctrl+Shift+K`; terminal arayüzünde `Ctrl+B`, sonra `k` |
-| Kapat | `weavr remote off` |
+| Kapat | **Uzaktan erişim** sayfasındaki anahtar ya da `weavr remote off` |
 | Tek bir tarayıcıyı kaldır | **Uzaktan erişim** sayfasında **Kaldır**, ya da `weavr remote forget phone` |
 
 Kesmek, **uzaktan erişimi de kapatır**. Yoksa tarayıcı birkaç saniye içinde geri gelirdi.

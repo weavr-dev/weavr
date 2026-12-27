@@ -2,7 +2,7 @@
 
 For people who use Weavr or write mods for it. Every page is there in English and in Turkish, under the same file name. Whoever develops Weavr itself finds the rules in `docs/kb/`.
 
-The number is the place of a page in the list; it stands in the header of the page as `order`.
+The number is the place of a page in the list; it stands in the header of the page as `order`. The desktop app comes first, then the browser, then the command line.
 
 ## Start · Başlangıç
 
@@ -17,29 +17,34 @@ The number is the place of a page in the list; it stands in the header of the pa
 
 | | English | Türkçe | What it says |
 | --- | --- | --- | --- |
-| 5 | [Workspaces, tabs and panes](en/workspaces-tabs-panes.md) | [Çalışma alanları, sekmeler ve paneller](tr/workspaces-tabs-panes.md) | How Weavr orders your terminals, how to arrange them, and what happens when you close one. |
-| 6 | [Agents](en/coding-agents.md) | [Ajanlar](tr/coding-agents.md) | Which coding agents Weavr knows, what their states mean, how to start one, and how agents ask each other. |
-| 7 | [Keyboard and mouse](en/keyboard-and-mouse.md) | [Klavye ve fare](tr/keyboard-and-mouse.md) | Every key and every mouse action, for the desktop app and for the terminal interface. |
-| 8 | [Settings](en/settings.md) | [Ayarlar](tr/settings.md) | Every setting of the desktop app and of the terminal interface, what it does and what it is at the start. |
-| 9 | [The desktop app](en/desktop-app.md) | [Masaüstü uygulaması](tr/desktop-app.md) | A tour of the Windows app, with the list on the left, tabs and panes, messages, and what goes on when you close it. |
-| 10 | [The terminal interface](en/terminal-interface.md) | [Terminal arayüzü](tr/terminal-interface.md) | Weavr inside the terminal you already use. How to open it, move in it and leave it running, also over SSH. |
-| 11 | [All commands](en/commands.md) | [Bütün komutlar](tr/commands.md) | Every weavr command with an example, its options, and the exit codes for scripts. |
-
-## Together · Birlikte
-
-| | English | Türkçe | What it says |
-| --- | --- | --- | --- |
-| 12 | [Account and login](en/account.md) | [Hesap ve giriş](tr/account.md) | What an account is for, how to log in and out, how to change the user, and how to manage your computers. |
-| 13 | [Teams](en/teams.md) | [Ekipler](tr/teams.md) | Create a team, invite people, what the roles may do, and what happens when somebody leaves. |
-| 14 | [Sharing](en/sharing.md) | [Paylaşım](tr/sharing.md) | What each choice allows, what it risks, for how long it lasts, and how to take it back. |
-| 15 | [Questions and answers](en/questions.md) | [Sorular ve yanıtlar](tr/questions.md) | Ask a teammate's agent, answer what teammates ask yours, and what the states of a question mean. |
-| 16 | [Messages in the team](en/team-messages.md) | [Ekip mesajları](tr/team-messages.md) | Write to teammates in the app, and let a word such as /review bring work to your agent, with your yes. |
+| 5 | [The desktop app](en/desktop-app.md) | [Masaüstü uygulaması](tr/desktop-app.md) | A tour of the Windows app, with the list on the left, tabs and panes, messages, and what goes on when you close it. |
+| 6 | [Workspaces, tabs and panes](en/workspaces-tabs-panes.md) | [Çalışma alanları, sekmeler ve paneller](tr/workspaces-tabs-panes.md) | How Weavr orders your terminals, how to arrange them, and what happens when you close one. |
+| 7 | [Agents](en/coding-agents.md) | [Ajanlar](tr/coding-agents.md) | Which coding agents Weavr knows, what their states mean, how to start one, and how agents ask each other. |
+| 8 | [Keyboard and mouse](en/keyboard-and-mouse.md) | [Klavye ve fare](tr/keyboard-and-mouse.md) | Every key and every mouse action, for the desktop app and for the terminal interface. |
+| 9 | [Settings](en/settings.md) | [Ayarlar](tr/settings.md) | Every setting of the desktop app and of the terminal interface, what it does and what it is at the start. |
 
 ## From elsewhere · Başka yerden
 
 | | English | Türkçe | What it says |
 | --- | --- | --- | --- |
-| 17 | [Your terminals in the browser](en/browser.md) | [Terminallerin tarayıcıda](tr/browser.md) | Reach your own computer from your own browser or phone. How to turn it on, pair, use it, and turn it off. |
+| 10 | [Your terminals in the browser](en/browser.md) | [Terminallerin tarayıcıda](tr/browser.md) | Reach your own computer from your own browser or phone. How to turn it on, pair, use it, and turn it off. |
+
+## In the terminal · Terminalde
+
+| | English | Türkçe | What it says |
+| --- | --- | --- | --- |
+| 11 | [The terminal interface](en/terminal-interface.md) | [Terminal arayüzü](tr/terminal-interface.md) | Weavr inside the terminal you already use. How to open it, move in it and leave it running, also over SSH. |
+| 12 | [All commands](en/commands.md) | [Bütün komutlar](tr/commands.md) | Every weavr command with an example, its options, and the exit codes for scripts. |
+
+## Together · Birlikte
+
+| | English | Türkçe | What it says |
+| --- | --- | --- | --- |
+| 13 | [Account and login](en/account.md) | [Hesap ve giriş](tr/account.md) | What an account is for, how to log in and out, how to change the user, and how to manage your computers. |
+| 14 | [Teams](en/teams.md) | [Ekipler](tr/teams.md) | Create a team, invite people, what the roles may do, and what happens when somebody leaves. |
+| 15 | [Sharing](en/sharing.md) | [Paylaşım](tr/sharing.md) | What each choice allows, what it risks, for how long it lasts, and how to take it back. |
+| 16 | [Questions and answers](en/questions.md) | [Sorular ve yanıtlar](tr/questions.md) | Ask a teammate's agent, answer what teammates ask yours, and what the states of a question mean. |
+| 17 | [Messages in the team](en/team-messages.md) | [Ekip mesajları](tr/team-messages.md) | Write to teammates in the app, and let a word such as /review bring work to your agent, with your yes. |
 
 ## Make it yours · Kendine göre
 

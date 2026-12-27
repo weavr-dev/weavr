@@ -1,7 +1,7 @@
 ---
 title: Sorular ve yanıtlar
 summary: Ekip arkadaşının ajanına sor, ajanına sorulanları yanıtla; bir sorunun durumları ne demek.
-order: 15
+order: 16
 group: Birlikte
 ---
 
@@ -20,7 +20,7 @@ Bunun için Deniz'in [terminali Elif ile paylaşması](sharing.md) gerekir: **g�
   weavr ask @deniz/api "Bir siparişin hangi alanları var?"
   ```
 
-Hangi terminallere ulaşabilirsin?
+Hangi terminallere ulaşabilirsin? Uygulama onları **Ekip paylaşımları** altında listeler. Komutla:
 
 ```sh
 weavr team sessions
@@ -28,14 +28,15 @@ weavr team sessions
 
 [Weavr becerisi](coding-agents.md) olan kendi ajanların da böyle sorabilir.
 
-`weavr ask` en çok 300 saniye bekler; `--timeout` bunu değiştirir. Süre dolarsa soru yine de sürer. Sonra bak:
+`weavr ask` en çok 300 saniye bekler; `--timeout` bunu değiştirir. Süre dolarsa soru yine de sürer.
+
+Sonra bak: uygulamada `Ctrl+Shift+Q`, **Senin sordukların**. Hâlâ bekleyen bir soruyu orada geri de alabilirsin. Komutla:
 
 ```sh
 weavr conversation list
 weavr conversation show <KİMLİK>
+weavr conversation cancel <KİMLİK>
 ```
-
-Uygulamada: `Ctrl+Shift+Q`, **Senin sordukların**. Hâlâ bekleyen bir soru orada ya da `weavr conversation cancel <KİMLİK>` ile geri alınabilir.
 
 ### Sorun ne durumda
 

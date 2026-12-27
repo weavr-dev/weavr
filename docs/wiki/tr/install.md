@@ -9,33 +9,36 @@ group: Başlangıç
 
 Weavr tek satırla kurulur. Hesap da yönetici yetkisi de istemez. İndirilen dosya, hiçbir şey değişmeden önce SHA-256 özetiyle doğrulanır.
 
+- **Windows'ta** masaüstü uygulamasını kur. `weavr` komutu da onunla gelir.
+- **Linux ve macOS için** henüz uygulama yok. Orada Weavr terminalde çalışır: aşağıdaki "Linux" ya da "macOS" başlığından devam et.
+
 ## Sistemin için ne var
 
-| Sistem | `weavr` komutu | Masaüstü uygulaması |
+| Sistem | Masaüstü uygulaması | `weavr` komutu |
 | --- | --- | --- |
-| Windows 10 ve 11, x86_64 | Var, uçtan uca denendi | Var, erken sürüm |
-| Linux, x86_64 ve ARM64 | Var, önizleme | Henüz yok |
-| macOS, Intel ve Apple silicon | Var, yeni bir önizleme | Henüz yok |
+| Windows 10 ve 11, x86_64 | Var, erken sürüm | Var, uçtan uca denendi |
+| Linux, x86_64 ve ARM64 | Henüz yok | Var, önizleme |
+| macOS, Intel ve Apple silicon | Henüz yok | Var, yeni bir önizleme |
 
 ARM işlemcili Windows'ta aynı kurulum x86_64 programlarını getirir. Apple silicon sürümü ötekilerden biraz sonra gelebilir; hemen ardından yenisi çıkan bir sürümde hiç olmayabilir. O zaman kurulum, Mac'in için var olan en yenisini getirir.
 
 ## Windows
 
-İki satır da PowerShell'de ve Komut İstemi'nde çalışır.
-
-Masaüstü uygulamasıyla:
+Bu satırı PowerShell'de ya da Komut İstemi'nde çalıştır:
 
 ```powershell
 powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-Yalnızca komut:
+Bitince Başlat menüsünden Weavr'ı aç. Nasıl devam edeceğini [ilk on dakika](first-steps.md) gösterir.
+
+Satır hepsini birlikte kurar: uygulamayı, `weavr` komutunu ve terminallerini çalışır tutan yerel servisi. Komut sende zaten varsa uygulamayı ekler, gerisini günceller.
+
+Uygulamayı değil yalnızca komutu istiyorsan onun yerine bu satırı kullan. Sonra **yeni** bir terminal aç ve `weavr` yaz:
 
 ```powershell
 powershell -c "irm https://weavr.dev/install.ps1 | iex"
 ```
-
-Bitince **yeni** bir terminal aç ve `weavr` yaz; uygulamayı da kurduysan Başlat menüsünden Weavr'ı aç. Komut sende zaten varsa ilk satır uygulamayı ekler, gerisini günceller.
 
 Programlar `%LOCALAPPDATA%\Programs\weavr` klasörüne konur, bu klasör PATH'ine eklenir.
 
@@ -44,7 +47,7 @@ Programlar `%LOCALAPPDATA%\Programs\weavr` klasörüne konur, bu klasör PATH'in
 Weavr'ın programları henüz imzalı değil. Bu yüzden iki şey olabilir:
 
 - Windows, uygulamayı ilk kez açmadan önce sorar.
-- Microsoft Defender ya da başka bir virüs tarayıcısı yukarıdaki satırı engeller, çünkü satır bir şey indirip çalıştırır.
+- Microsoft Defender ya da başka bir virüs tarayıcısı kurulum satırını engeller, çünkü bu satır bir şey indirip çalıştırır.
 
 Korumanı kapatma. Bunun yerine aşağıdaki gibi elle kur. Bir tarayıcı dosyaya zararlı yazılım derse izin verme: önce [GitHub'daki issue'lara](https://github.com/weavr-dev/weavr/issues) yaz, sürümü ve tarayıcının adını belirt.
 
@@ -61,8 +64,9 @@ Korumanı kapatma. Bunun yerine aşağıdaki gibi elle kur. Bir tarayıcı dosya
 
 3. Dosyaya sağ tıkla ve hepsini ayıkla.
 4. İki programı da, `weavr.exe` ve `weavr-core.exe`, `%LOCALAPPDATA%\Programs\weavr` klasörüne koy. İkisi birbirine aittir: biri olmadan öteki çalışmaz.
-5. Başlat menüsünde "Hesabınız için ortam değişkenlerini düzenleyin"i aç, bu klasörü `Path` değişkenine ekle.
-6. Yeni bir terminal aç ve dene:
+5. Uygulama için onun zip dosyasını da [uygulamanın sürümlerinden](https://github.com/weavr-dev/weavr-app/releases) indir ve aynı şekilde doğrula. `weavr-app.exe` programını aynı klasöre koy ve oradan aç. Başlat menüsündeki girdi yalnızca yukarıdaki satırla gelir.
+6. Komut için Başlat menüsünde "Hesabınız için ortam değişkenlerini düzenleyin"i aç, bu klasörü `Path` değişkenine ekle.
+7. Yeni bir terminal aç ve dene:
 
    ```sh
    weavr --version
@@ -73,6 +77,8 @@ Korumanı kapatma. Bunun yerine aşağıdaki gibi elle kur. Bir tarayıcı dosya
 ```sh
 curl -fsSL https://weavr.dev/install.sh | sh
 ```
+
+Bitince projenin klasöründe `weavr` yaz.
 
 İki program `~/.local/bin` klasörüne konur, kök yetkisi istemez. Bu klasör PATH'inde değilse kurulum onu ekleyen satırı yazar. `curl` ya da `wget`, bir de `sha256sum` ya da `shasum` gerekir.
 

@@ -1,7 +1,7 @@
 ---
 title: Paylaşım
 summary: Her seçenek neye izin verir, neyi göze alırsın, ne kadar sürer ve nasıl geri alınır.
-order: 14
+order: 15
 group: Birlikte
 ---
 
@@ -91,6 +91,8 @@ Sonu olmayan bir paylaşım kolay unutulur. Arada bir listene bak.
 
 Bir ekip arkadaşının ulaşabildiği terminalin işareti vardır: terminal arayüzünde `●`, uygulamada "paylaşılıyor" sözcüğü.
 
+Uygulamada paylaştığın her şey **Ayarlar** → **Ekip** altında durur. Birini geri almak için yanındaki **Bitir** düğmesine bas. Komutla:
+
 ```sh
 weavr grants
 weavr revoke @elif api
@@ -98,8 +100,6 @@ weavr revoke --all --everything
 ```
 
 İlki paylaştıklarını ve seninle paylaşılanları listeler. İkincisi tek bir paylaşımı geri alır. Üçüncüsü, "bu bilgisayardaki her şey" olarak paylaştığını herkes için bitirir.
-
-Uygulamada: **Ayarlar** → **Ekip** → paylaşımın yanındaki **Bitir**.
 
 Hemen geçerli olur. Gönderilmiş yanıtlar geri alınamaz.
 
