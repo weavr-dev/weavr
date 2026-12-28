@@ -1289,6 +1289,18 @@ impl Handler for DaemonHandler {
         Arc::clone(&self.sizes)
     }
 
+    fn seat(
+        &self,
+        session: &str,
+        process: &Arc<weavr_session::PtyProcess>,
+        program: Option<u32>,
+    ) -> crate::sizes::Seat {
+        if let Some(program) = program.filter(|p| !self.sizes.shown_by(*p)) {
+            self.windows.begins(program);
+        }
+        self.sizes.local_of(session, process, program)
+    }
+
     /// An agent is not to stand in for a sign that nobody sees.
     fn sign_window(&self, caller: &Caller) -> Result<SignWindow, Response> {
         let shows = || self.windows.open_for(caller.pid());

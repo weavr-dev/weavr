@@ -722,7 +722,7 @@
   "remote.approval.which": "Soru yanıtlanabilen tarayıcılar: {browsers}",
   "remote.notices.on": "Telefonların, bir ajan işini bitirdiğinde ya da seni beklediğinde haber alabilir; bunu telefondaki uygulamada açtıysan.",
   "remote.notices.off": "Telefonların bu bilgisayardaki ajanlardan haber almaz.",
-  "error.remote_notices_failed": "Kapalı kaldı: {file} yazılamadı. Klasörü ve boş disk alanını kontrol edip yeniden dene.",
+  "error.remote_notices_failed": "Hiçbir şey değişmedi: {file} yazılamadı. Klasörü ve boş disk alanını kontrol edip yeniden dene.",
   "error.remote_notices_not_saved": "Şu an kapalı. Ama {file} yazılamadı: yerel servis yeniden başlarsa yine açık olabilir. Klasörü ve boş disk alanını kontrol edip bir kez daha kapat.",
   "remote.may_go_on": "Tarayıcının daha önce yazdıkları hâlâ çalışıyor olabilir. Durdurmak için şu terminalleri bitir: {names}.",
   "remote.if_not_you": "Kullanan sen değilsen bu bilgisayarı ele geçirilmiş say.",

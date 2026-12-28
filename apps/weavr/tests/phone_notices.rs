@@ -61,6 +61,16 @@ async fn the_switch_is_turned_and_the_command_says_what_holds_now() {
     }
 }
 
+/// It is the computer's, as the service has it: it can be off before anybody logs in.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_switch_needs_no_account() {
+    let (home, asked) = service(Some(true), json!({"type": "Saved"}));
+    std::fs::remove_file(home.path().join("account.json")).unwrap();
+    let out = run(&home, &["remote", "notices", "off"]).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(changes(&asked).len(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_switch_that_was_not_turned_says_why() {
     for (word, code, exit, says) in [

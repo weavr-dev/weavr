@@ -372,7 +372,6 @@ pub(crate) async fn set_notices(
     m: &Messages,
     on: bool,
 ) -> Outcome {
-    account_needed(paths, m)?;
     change(conn, paths, m, Request::RemoteNotices { on }).await?;
     println!("{}", notices_line(m, on));
     Ok(())

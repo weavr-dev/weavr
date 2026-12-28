@@ -267,6 +267,7 @@ mod terminals {
     use weavr_session::{Alias, CommandSpec, SessionId, TermSize};
 
     use super::*;
+    use crate::ipc::Handler as _;
 
     const SIZE: TermSize = TermSize { cols: 80, rows: 24 };
 
@@ -348,5 +349,14 @@ mod terminals {
         assert!(in_front());
         drop((window, pane));
         assert!(!in_front());
+
+        // The app has ended, and the system gave its number to `weavr attach`.
+        let attached = h.seat(id.as_str(), &process, Some(9));
+        assert!(in_front());
+        // A second view of a hidden program does not bring it in sight.
+        drop(h.windows.open_for(Some(9)));
+        let second = h.seat(id.as_str(), &process, Some(9));
+        assert!(!in_front());
+        drop((attached, second));
     }
 }

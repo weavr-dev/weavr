@@ -50,6 +50,17 @@ impl SignWindows {
         program.is_some_and(|program| self.open.borrow().of.get(&program) == Some(&0))
     }
 
+    /// A program that shows nothing yet may have the number of an earlier one, whose windows
+    /// say nothing about it.
+    pub(crate) fn begins(&self, program: u32) {
+        self.open.send_if_modified(|open| {
+            if open.of.get(&program) == Some(&0) {
+                open.of.remove(&program);
+            }
+            false
+        });
+    }
+
     /// One more, of this program. Whoever asks for it was checked to be a person's.
     pub(crate) fn open_for(&self, program: Option<u32>) -> SignWindow {
         let mut window = SignWindow {

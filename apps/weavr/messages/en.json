@@ -722,7 +722,7 @@
   "remote.approval.which": "May answer questions: {browsers}",
   "remote.notices.on": "Your phones may hear when an agent has finished or waits for you, if you turned that on in the app on the phone.",
   "remote.notices.off": "Your phones hear nothing of the agents on this computer.",
-  "error.remote_notices_failed": "It stays off: {file} could not be written. Check the folder and the free disk space, then try again.",
+  "error.remote_notices_failed": "Nothing was changed: {file} could not be written. Check the folder and the free disk space, then try again.",
   "error.remote_notices_not_saved": "It is off now. But {file} could not be written: after a restart of the local service it may be on again. Check the folder and the free disk space, then turn it off once more.",
   "remote.may_go_on": "What the browser had already typed may still be running. To stop it, end these terminals: {names}.",
   "remote.if_not_you": "If it was not you who used it, treat this computer as compromised.",

@@ -96,6 +96,14 @@ impl SizeHub {
         terminal.map_or_else(Vec::new, |t| lock(&t.viewers).values().copied().collect())
     }
 
+    /// Whether this program shows any terminal now.
+    pub fn shown_by(&self, program: u32) -> bool {
+        let its = Viewer::Here(Some(program));
+        let terminals: Vec<_> = lock(&self.terminals).values().cloned().collect();
+        let mut terminals = terminals.iter().filter_map(Weak::upgrade);
+        terminals.any(|t| lock(&t.viewers).values().any(|viewer| *viewer == its))
+    }
+
     fn seat(&self, session: &str, process: &Arc<PtyProcess>, viewer: Viewer) -> Seat {
         let mut terminals = lock(&self.terminals);
         let terminal = terminals.get(session).and_then(Weak::upgrade);
