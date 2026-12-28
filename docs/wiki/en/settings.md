@@ -66,6 +66,8 @@ Your account, your teams, invitations, members and what you share. See [teams](t
 
 Your own terminals in your own browser. Off until you turn it on. See [your terminals in the browser](browser.md).
 
+**Tell my phones when an agent has finished** says whether this computer may send [notices to your phone](browser.md). Nothing goes before you turn them on in the phone app.
+
 ### Updates
 
 **Update automatically**, **Check for updates**, and **Start Weavr again** for when something hangs. See [update and uninstall](update-and-uninstall.md).

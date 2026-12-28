@@ -66,6 +66,8 @@ Hesabın, ekiplerin, davetler, üyeler ve paylaştıkların. Bkz. [ekipler](team
 
 Kendi terminallerin, kendi tarayıcında. Sen açana kadar kapalıdır. Bkz. [terminallerin tarayıcıda](browser.md).
 
+**Bir ajan bitince telefonlarıma haber ver**, bu bilgisayarın [telefonuna bildirim](browser.md) gönderip gönderemeyeceğini belirler. Telefondaki uygulamada açmadan hiçbir şey gitmez.
+
 ### Güncellemeler
 
 **Kendiliğinden güncelle**, **Güncellemeleri denetle** ve bir şey takılırsa **Weavr'ı yeniden başlat**. Bkz. [güncelle ve kaldır](update-and-uninstall.md).
