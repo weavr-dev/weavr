@@ -41,7 +41,7 @@ None are new. `@all` is a part of the text of a message, and its reader's surfac
 | # | Behaviour |
 | --- | --- |
 | E-1 | In the room of a team, `@all` as a word of its own names every reader, in capital or small letters. It is set off as one's own name is, and the message too. In a room of two it is a plain word |
-| E-2 | `@` offers it as the first row, "Everyone", in the room of a team only. It is also found by the word for everyone in the language of the app and in English. What is written is always `@all`, so it means the same to every reader |
+| E-2 | `@` offers it as the first row in the room of a team only. Once something is typed it stands after the people whose names begin like that, so whoever begins a name does not reach everyone by Enter. It is also found by the word for everyone in the language of the app and in English. What is written is always `@all`, so it means the same to every reader |
 | E-3 | A message with `@all` calls a command of each reader who has one of that name. It does not call that of its writer, who asks others: whoever wants their own too names themselves |
 | E-4 | A command picked after `@all` needs no name of its owner before it, since it names them already |
 | E-5 | An account with the login `all` is named by it as everybody is |
@@ -78,7 +78,7 @@ None are new. `@all` is a part of the text of a message, and its reader's surfac
 | Id | Criterion | Covers | Level |
 | --- | --- | --- | --- |
 | AC-1 | `@all` names every reader in the room of a team and nobody in a room of two; `@all-hands` and `me@all` are no such word | E-1 | Unit |
-| AC-2 | It is offered first in the room of a team, found by "everyone" and by the word of the language, and never in a room of two | E-2 | Component |
+| AC-2 | It is offered in the room of a team, first while nothing is typed and after a name that fits; it is found by "everyone" and by the word of the language, and is never offered in a room of two | E-2 | Component |
 | AC-3 | `@all /review` calls the command of a reader and not that of its writer | E-3 | Unit |
 | AC-4 | A command from before does not run by itself, and none without a terminal can be set to | B-1, B-2 | Unit, component |
 | AC-5 | With the switch on, a message that comes is typed once, as one line, without a press; the notice has no word of it | B-4, B-6, B-10 | Component |
