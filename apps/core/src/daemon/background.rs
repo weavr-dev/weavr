@@ -150,6 +150,7 @@ impl LinkHooks for Hooks {
     fn welcomed(&self, features: &[String]) {
         if let Some(h) = self.handler.upgrade() {
             h.talk.linked(features);
+            h.tell_switch();
         }
     }
 

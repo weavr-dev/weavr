@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 
 use weavr_client::question_ends;
 use weavr_policy::Capability;
-use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody, WorkBody};
-use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody};
+use weavr_protocol::remote::{
+    AgentStage, AgentState, RemoteError, SWITCH_FEATURE, StateBody, WorkBody,
+};
+use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody, RemoteSwitchBody};
 use weavr_session::{
     Alias, CommandSpec, PtyProcess, SessionError, SessionId, SessionInfo, SessionState, TermSize,
 };
@@ -115,15 +117,27 @@ impl DaemonHandler {
         }))
     }
 
+    /// Tells the relay whether remote access is on, for the owner's own list of computers
+    /// (`remote-5`). It allows and refuses nothing: every call is decided on here.
+    pub(super) fn tell_switch(&self) {
+        self.link.tell(SWITCH_FEATURE, |account| {
+            let on = self.remote.is_on_for(account)?;
+            let word = RemoteSwitchBody { on };
+            Some(to_relay(Kind::RemoteSwitch, "msg_remote_switch", &word))
+        });
+    }
+
     pub(super) fn remote_set(&self, on: bool) -> Response {
         if on {
             if let Err(refused) = Desk::open(&self.paths) {
                 return refused;
             }
             let turned = self.remote.set_on(true).map(|()| Response::Saved);
+            self.tell_switch();
             return saved(turned, "remote_on_failed");
         }
         let (left, kept) = self.remote.turn_off();
+        self.tell_switch();
         if let Err(e) = &kept {
             tracing::warn!(kind = ?e.kind(), "remote access is off, but that was not saved");
         }
