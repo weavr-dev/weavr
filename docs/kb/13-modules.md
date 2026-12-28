@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-28 (v1.28) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-28 (v1.29) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -179,6 +179,9 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`arrange-5`](../specs/2026-12-27-arrange-5.md) | surface: desktop app | The list shows agents only, on one line each if its owner wants, and background work of an agent in one row | — | v1, implemented (goal decided by the founder, 2026-12-27; details under delegated approval) |
 | [`arrange-6`](../specs/2026-12-28-arrange-6.md) | surface: desktop app | What is looked at stands beside its strip, a line without buttons, and a page of its own for each mod | — | v1, implemented (goal decided by the founder, 2026-12-28; details under delegated approval) |
 | [`marks-1`](../specs/2026-12-28-marks-1.md) | surface: desktop app | Marks beside a terminal: signs in a margin for pinned lines and prompts, and a light on the line one goes to | — | v2 (🟡, asked for by the founder, 2026-12-28; details under delegated approval), implemented |
+| [`mobile-1`](../specs/2026-12-28-mobile-1.md) | surface: mobile app | What waits for a person, their computers and the terminals shared with them, on a phone | B8, a first part ahead of the order | v1 (🟡), implemented; its login and its way to a computer are replaced by `mobile-2` |
+| [`mobile-2`](../specs/2026-12-28-mobile-2.md) | surface: mobile app, `identity`, `remote` (🟡 new) | A phone opens the terminals of its person's computers itself; a login that returns into the app, several accounts, pairing by the camera | B8, own devices only | v1 (goal, direct connection and kinds of packages decided by the founder, 2026-12-28; details under delegated approval), not implemented yet |
+| [`notify-1`](../specs/2026-12-28-notify-1.md) | `session`, `relay`, surface: mobile app | A phone hears that an agent has finished or waits | B8 | v1 (goal decided by the founder, 2026-12-28; details under delegated approval), not implemented yet |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.

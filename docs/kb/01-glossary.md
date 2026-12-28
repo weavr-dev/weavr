@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-28 (v1.19) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-28 (v1.20) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -64,6 +64,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | Answer source | `answer_source` | How the answer was produced: `live_session` (the live session's context) or `selected_summary` (a summary the owner chose) | `conversation` |
 | Relay | `relay` | The service that devices connect out to and that carries envelopes. Its server side is closed source (ADR-0014) | `relay` |
 | Link | `link` | The open two-way channel between a device and the relay | `relay` |
+| Notice | `notice` | One word of a computer to the phones of its own account: an agent has finished, or waits for its owner. It names no terminal and holds no text (🟡) | `relay` |
 | Receipt | `receipt` | A message saying that an envelope was received: by the relay, or by the reader's own computer (🟡) | `relay` |
 | Message | `talk` | What one person wrote to people of a team. Not a `request`: it asks no agent and has no answer of its own (🟡) | `conversation` |
 | Room | `room` | Where messages stand together: the whole team, or two people (🟡) | `conversation` |
@@ -130,7 +131,7 @@ A surface is the place where a person or an agent reaches Weavr. A surface carri
 | Web client | `web` | The interface used from a browser |
 | MCP server | `mcp` | The interface that offers local agents a narrow set of Weavr tools |
 | Desktop app | `desktop` | Windows, Linux and macOS application (next stage) |
-| Mobile app | `mobile` | iOS and Android application (last stage) |
+| Mobile app | `mobile` | iOS and Android application. A first version is with testers (🟡) |
 
 ## Words shown to people
 

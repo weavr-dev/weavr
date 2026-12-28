@@ -1,6 +1,6 @@
 # 11 · Platforms and distribution
 
-> Last updated: 2026-12-27 (v1.6) · Related: ADR-0001, ADR-0002, ADR-0014, ADR-0017, ADR-0021, ADR-0023, ADR-0024
+> Last updated: 2026-12-28 (v1.7) · Related: ADR-0001, ADR-0002, ADR-0014, ADR-0017, ADR-0021, ADR-0023, ADR-0024
 
 ## Surfaces and their order (✅ WR-PRD-05)
 
@@ -10,7 +10,7 @@
 | 1 | MCP | No | Weavr tools for local agents | From B2 |
 | 1 | Web | Yes (OQ-02, closed) | Account, devices, team, inbox, approval and sharing; later view and control | From B3 |
 | 2 | Desktop (Windows, Linux, macOS) | No | What the CLI and web do, in one application with a better experience. Windows comes first (ADR-0014) | B7 |
-| 3 | Mobile (iOS, Android) | Yes | Notifications, inbox, approval; later view and control | B8 |
+| 3 | Mobile (iOS, Android) | Yes | What waits for its person, their computers, and the terminals on those, in the app itself (✅ 2026-12-28, decided by: founder; the order of its parts is 🟡); then notifications, inbox, approval | B8 |
 
 Technology: CLI with Clap, TUI with Ratatui, desktop with GPUI, mobile with Flutter (ADR-0006); web client with TypeScript, React and xterm.js (OQ-25, closed).
 
