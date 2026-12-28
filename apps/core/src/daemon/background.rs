@@ -21,6 +21,7 @@ pub(super) fn start(handler: &Arc<DaemonHandler>) {
     handler.compare_shares_again();
     handler.follow_releases();
     handler.count_daily();
+    handler.follow_for_phones();
     #[cfg(target_os = "linux")]
     handler.collect_orphans();
     // Links only while this computer is logged in (WR-ARC-03).
@@ -127,6 +128,9 @@ impl LinkHooks for Hooks {
         if let Some(h) = self.handler.upgrade() {
             if envelope.kind == weavr_protocol::Kind::RemoteOpen {
                 return h.called(envelope);
+            }
+            if envelope.kind == weavr_protocol::Kind::Phones {
+                return h.phones(envelope);
             }
             if h.talk.on_envelope(&envelope) {
                 return;

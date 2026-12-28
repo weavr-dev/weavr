@@ -8,6 +8,7 @@ mod continuing;
 mod followed;
 mod helpers;
 mod idle;
+mod notices;
 #[cfg(target_os = "linux")]
 mod orphans;
 mod person;
@@ -202,6 +203,7 @@ struct DaemonHandler {
     remote: Arc<RemoteAccess>,
     /// The open interfaces that show who is connected.
     windows: SignWindows,
+    notices: notices::Switch,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
     count: Arc<crate::count::Count>,
@@ -261,6 +263,7 @@ impl DaemonHandler {
             sizes,
             remote,
             windows,
+            notices: notices::Switch::load(paths),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
             count: Arc::new(crate::count::Count::new(paths)),
@@ -1063,6 +1066,7 @@ impl DaemonHandler {
             Request::TalkRead { room } => self.talk.read(&room),
             Request::TalkCommands { names } => self.talk.show_commands(names),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
+            Request::RemoteNotices { on } => self.notices.set(on),
             Request::RemotePair => self.remote_pair(),
             Request::DecidedInBrowser => Response::DecidedInBrowser {
                 request_ids: self.conversations.browser_news(),
@@ -1131,6 +1135,13 @@ fn typed_in(
     }
 }
 
+/// An answer that says no more than that there is one.
+fn nothing() -> Response {
+    Response::Json {
+        value: serde_json::Value::Null,
+    }
+}
+
 /// From when on `request` is refused to a caller; `None`: never for that reason.
 fn refused_from(request: &Request) -> Option<Answers> {
     match request {
@@ -1157,6 +1168,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::RemoteSet { .. }
         | Request::RemoteForget { .. }
         | Request::RemoteApproval { .. }
+        | Request::RemoteNotices { .. }
         | Request::Conversation { .. }
         | Request::Conversations
         | Request::Questions
@@ -1209,6 +1221,12 @@ impl Handler for DaemonHandler {
             Request::RemoteStatus {} => {
                 self.windows.told(caller.pid());
                 self.remote_status()
+            }
+            Request::PersonHere => {
+                self.sizes
+                    .presence()
+                    .said(caller.pid(), std::time::Instant::now());
+                nothing()
             }
             Request::OpenWorkspace {
                 path,
@@ -1284,6 +1302,21 @@ impl Handler for DaemonHandler {
         Arc::clone(&self.sizes)
     }
 
+    fn seat(
+        &self,
+        session: &str,
+        process: &Arc<weavr_session::PtyProcess>,
+        program: Option<u32>,
+    ) -> crate::sizes::Seat {
+        if !self.sizes.shown_by(program) {
+            program.into_iter().for_each(|p| self.windows.begins(p));
+            let presence = self.sizes.presence();
+            let now = std::time::Instant::now();
+            presence.forget(now, |program| self.sizes.shown_by(program));
+        }
+        self.sizes.local_of(session, process, program)
+    }
+
     /// An agent is not to stand in for a sign that nobody sees.
     fn sign_window(&self, caller: &Caller) -> Result<SignWindow, Response> {
         let shows = || self.windows.open_for(caller.pid());
@@ -1331,10 +1364,9 @@ impl Handler for DaemonHandler {
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
-            // Refused in `handle_from` when it may not.
-            Request::MayAsk => Response::Json {
-                value: serde_json::Value::Null,
-            },
+            Request::RemoteNotices { on } => self.notices.set(on),
+            // The one is refused in `handle_from` when it may not, the other is noted there.
+            Request::MayAsk | Request::PersonHere => nothing(),
             Request::AskRemote {
                 owner,
                 alias,

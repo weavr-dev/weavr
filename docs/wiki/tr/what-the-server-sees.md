@@ -35,11 +35,14 @@ Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin
 | Kendi tarayıcındaki terminallerin | Yalnızca iki uçta | Hayır, bilgisayarınla tarayıcın arasında şifrelidir |
 | Paylaştığın terminallerin adı, açıklaması ve durumu; gösterdiğin ekip komutlarının adları | Bilgisayarında | Bağlıyken evet |
 | Bilgisayarında uzaktan erişimin açık olup olmadığı | Bilgisayarında | Bağlıyken evet. Orada saklanmaz |
+| Bir bilgisayardaki bir ajanın bittiği ya da seni beklediği; yalnızca bir telefonda bildirimleri açtıysan | Telefona geçer | Evet: hangi bilgisayar ve ne zaman; hangi ajan ya da terminal olduğunu görmez. Orada saklanmaz |
 | Hesap, bilgisayarlarının ve ekiplerinin adları, üyeler ve kiminle ne paylaşıldığı | Sunucuda | Evet |
 | Kimin kime, hangi terminal için, ne zaman sorduğu ve ulaşıp ulaşmadığı | Sunucuda ve bilgisayarında | Evet, içeriği olmadan |
 | Bu bilgisayarın anahtarları ve girişi | Sisteminin güvenli deposunda | Yalnızca kendisinin verdiklerini |
 
 Yoldaki her şey şifrelidir. Sorularda, yanıtlarda ve mesajlarda bu şifrelemenin bir ucu sunucudur; bu yüzden onları iletirken okuyabilir. **Bir soruya, yanıta ya da mesaja parola ve anahtar yazma.**
+
+**Telefonundaki bildirimler.** Telefondaki Weavr uygulamasında açana kadar kapalıdırlar. Ondan önce bilgisayarın böyle bir şey göndermez. Açınca bilgisayarın sunucuya ajanlarından birinin bittiğini ya da beklediğini söyler; ajanın, terminalin ya da çalışma alanının adı ve hiçbir metin gitmez. Sunucu bilgisayarın adını ve tek bir cümleyi Google'ın bildirim servisiyle, iPhone'da Apple'ınkiyle de iletir; bu şirketler bunu görebilir. Bunun için sunucu telefonunun bir adresini ve dilini tutar: orada bildirimleri kapatana, telefonu kaldırana ya da telefonda çıkış yapana kadar. Bir telefon istese de tek bir bilgisayar için bitirmek istersen orada `weavr remote notices off` çalıştır.
 
 Weavr, AI araçlarının anahtarlarını asla sormaz ve toplamaz. Ajanının kendi sağlayıcısına gönderdiği, seninle o sağlayıcı arasındadır.
 

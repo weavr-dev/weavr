@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use channel::*;
-use futures_util::SinkExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use support::*;
 use tokio_tungstenite::tungstenite::Message;
@@ -274,6 +274,51 @@ async fn ac_2_the_relay_is_told_whether_remote_access_is_on() {
     assert_eq!(text_of(&mut link).await["type"], "remote_refuse");
 }
 
+/// `notify-1`: the whole way from an agent's screen to the relay, with remote access off, which
+/// it does not depend on. The word holds nothing but its kind.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_waits_is_told_once_a_phone_wants_it() {
+    let mut relay = Relay::start().await;
+    let home = computer(&relay.server, false);
+    let mut link = relay.link_with(&["phone.notice.1"]).await;
+    let folder = home.path().join("agents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let tool = json!({"id": "example-agent", "name": "Example Agent", "programs": ["drawn"],
+        "rules": [{"stage": "working", "row_starts": ["Busy"]},
+            {"stage": "waiting", "row_starts": ["Yes?"]}]});
+    std::fs::write(folder.join("example-agent.json"), tool.to_string()).unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let program = bin.path().join("drawn.exe");
+    std::fs::copy(fake_provider(), &program).unwrap();
+    let program = program.display().to_string();
+    let wanted = json!({"wanted": true});
+    say(&mut link, "phones", RELAY_ACCOUNT, wanted).await;
+    let start = ["session", "start", "--name", "shop", "--", &program];
+    // Three seconds each; the last one stays.
+    let screens = ["--fake-stages", "Busy", "Busy", "Busy", "Yes?"];
+    ok(&home, &[&start[..], &screens].concat());
+    let word = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(Ok(Message::Text(text))) = link.next().await {
+                let word: Value = serde_json::from_str(text.as_str()).unwrap();
+                if word["type"] != "sessions" {
+                    return word;
+                }
+            }
+        }
+    });
+    let mut word = word.await.expect("the relay hears of it");
+    let whole = word.as_object_mut().unwrap();
+    assert!(whole.remove("message_id").is_some() && whole.remove("sent_at").is_some());
+    let kind = json!({"kind": "agent_waiting"});
+    assert_eq!(word, json!({"version": 1, "type": "notice", "body": kind}));
+
+    // Less is anybody's to ask for.
+    assert_eq!(json(&home, &["remote", "--json"])["notices"], true);
+    ok(&home, &["remote", "notices", "off"]);
+    assert_eq!(json(&home, &["remote", "--json"])["notices"], false);
+}
+
 /// `remote-2`, AC-11, AC-12: a call that names a grant never leads to the owner's own access,
 /// which is on here. In a released program there is no sharing it could be about.
 #[tokio::test(flavor = "multi_thread")]
@@ -344,9 +389,11 @@ fn from_a_session(home: &TestHome, args: &[&str]) -> i64 {
     state()["exit_code"].as_i64().unwrap()
 }
 
-/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates.
+/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates,
+/// and the switch for phones as it is at first.
 fn nothing() -> Value {
-    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": []})
+    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": [],
+        "notices": true})
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -368,6 +415,19 @@ async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     assert_eq!(from_a_session(&home, &["remote", "forget", "Chrome"]), 4);
     assert_eq!(from_a_session(&home, &["remote", "off"]), 0);
     assert_eq!(json(&home, &["remote", "--json"]), nothing());
+}
+
+/// `notify-1` N-6: taking away is free to everyone, and letting the phones hear again is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_can_silence_the_phones_and_not_let_them_hear_again() {
+    let relay = Relay::start().await;
+    let home = new_computer(&relay.server);
+    let notices = || json(&home, &["remote", "--json"])["notices"].clone();
+    assert_eq!(notices(), true);
+    assert_eq!(from_a_session(&home, &["remote", "notices", "off"]), 0);
+    assert_eq!(notices(), false);
+    assert_eq!(from_a_session(&home, &["remote", "notices", "on"]), 3);
+    assert_eq!(notices(), false);
 }
 
 #[test]

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "type": "notice",
+  "message_id": "msg_7c02",
+  "sender_device_id": "dev_a",
+  "sender_account_id": "acc_elif",
+  "sent_at": "2026-12-28T09:20:00Z",
+  "body": { "kind": "agent_done" }
+}

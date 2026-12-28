@@ -3,6 +3,7 @@
 //! reconnects with growing, randomised waits, and stops for good when the device is removed.
 
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error, Message};
 use weavr_client::now_ms;
+use weavr_protocol::PHONE_NOTICE;
 use weavr_protocol::remote::{CloseCode, MAX_FRAME, SUBPROTOCOL};
 
 use crate::account::{self, Account};
@@ -57,7 +59,13 @@ fn features() -> Vec<&'static str> {
     use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT, remote};
     let shares = weavr_policy::Capability::View.is_open();
     let shares = shares.then_some(remote::SHARE_FEATURE);
-    let always = [remote::FEATURE, TALK, TALK_KEPT, TALK_COMMANDS];
+    let always = [
+        remote::FEATURE,
+        TALK,
+        TALK_KEPT,
+        TALK_COMMANDS,
+        PHONE_NOTICE,
+    ];
     always.into_iter().chain(shares).collect()
 }
 
@@ -68,6 +76,8 @@ pub struct Link {
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     outbox: Outbox,
     hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
+    /// Numbers the wishes of phones.
+    wishes: AtomicU64,
 }
 
 /// The link that stands.
@@ -78,6 +88,9 @@ struct Standing {
     features: Vec<String>,
     /// The connection's queue of outgoing envelopes.
     out: tokio::sync::mpsc::UnboundedSender<String>,
+    /// A phone of this account wants notices, as the relay said on this link; the number of that
+    /// wish. A new link begins without.
+    wanted: Option<u64>,
 }
 
 /// `None` while not linked.
@@ -99,6 +112,7 @@ impl Link {
             task: Mutex::new(None),
             outbox: Arc::new(Mutex::new(None)),
             hooks: Arc::new(std::sync::OnceLock::new()),
+            wishes: AtomicU64::default(),
         }
     }
 
@@ -131,6 +145,40 @@ impl Link {
             && link.features.iter().any(|f| f == feature)
             && let Some(envelope) = word(&link.account)
             && let Ok(text) = serde_json::to_string(&envelope)
+        {
+            let _ = link.out.send(text);
+        }
+    }
+
+    /// The relay said whether a phone wants notices (`notify-1`). From one that did not name the
+    /// feature that means nothing.
+    pub fn phones_want(&self, wanted: bool) {
+        let Ok(mut outbox) = self.outbox.lock() else {
+            return;
+        };
+        let Some(link) = outbox.as_mut() else {
+            return;
+        };
+        let can = link.features.iter().any(|f| f == PHONE_NOTICE);
+        link.wanted = (wanted && can).then(|| {
+            let next = || self.wishes.fetch_add(1, Ordering::Relaxed);
+            link.wanted.unwrap_or_else(next)
+        });
+    }
+
+    /// The wish of a phone of the account that is linked now; another number is another wish,
+    /// also after another link.
+    pub fn wish(&self) -> Option<u64> {
+        let outbox = self.outbox.lock().ok()?;
+        let link = outbox.as_ref().filter(|link| !link.out.is_closed())?;
+        link.wanted
+    }
+
+    /// Sends what was found for this wish, if it still stands.
+    pub fn notify(&self, wish: u64, envelope: &weavr_protocol::Envelope) {
+        if let Ok(outbox) = self.outbox.lock()
+            && let Some(link) = outbox.as_ref().filter(|link| link.wanted == Some(wish))
+            && let Ok(text) = serde_json::to_string(envelope)
         {
             let _ = link.out.send(text);
         }
@@ -311,6 +359,7 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
             account: account.account_id.clone(),
             features: features.clone(),
             out,
+            wanted: None,
         });
     }
     let hooks = wiring.hooks.get().cloned();
@@ -479,6 +528,7 @@ mod tests {
                 account: account.to_owned(),
                 features: features.iter().map(|f| (*f).to_owned()).collect(),
                 out,
+                wanted: None,
             });
             rx
         }
@@ -506,7 +556,7 @@ mod tests {
         let says = features().contains(&weavr_protocol::remote::SHARE_FEATURE);
         assert_eq!(says, cfg!(feature = "share-to-watch"));
         let talks = [TALK, TALK_KEPT, TALK_COMMANDS];
-        for always in talks.into_iter().chain(["remote.1"]) {
+        for always in talks.into_iter().chain(["remote.1", "phone.notice.1"]) {
             assert!(features().contains(&always), "{always}");
         }
     }

@@ -35,11 +35,14 @@ Two things in Weavr make connections of their own. A mod reaches only the addres
 | Your terminals in your own browser | Only at the two ends | No, they are encrypted between your computer and your browser |
 | Names, descriptions and states of the terminals you share, and the names of the team commands you show | On your computer | While you are connected, yes |
 | Whether remote access is on at your computer | On your computer | While it is connected, yes. It is not stored there |
+| That an agent on a computer has finished or waits for you, only if you turned on notices on a phone | Passes through to the phone | Yes: which computer and when, not which agent or terminal. It is not stored there |
 | Account, names of your computers and teams, members, and what is shared with whom | On the server | Yes |
 | Who asked whom, about which terminal and when, and whether it arrived | On the server and your computer | Yes, without the content |
 | Keys and login of this computer | In the secure store of your system | Only what the server issued itself |
 
 Everything on the way is encrypted. For questions, answers and messages the server is one end of that encryption, so it could read them while it passes them on. **Do not put passwords or keys into a question, an answer or a message.**
+
+**Notices on your phone.** They are off until you turn them on in the Weavr app on the phone. Before that your computer sends nothing of the kind. After it, your computer tells the server that one of your agents has finished or waits, without the name of the agent, the terminal or the workspace, and without any text. The server passes on the name of the computer and one sentence through Google's service for notifications, on an iPhone also through Apple's, so these companies can see that. For this the server keeps an address of your phone and its language until you turn notices off there, remove the phone or log out on it. To end it for one computer, whatever a phone asks for, run `weavr remote notices off` there.
 
 Weavr never asks for the keys of your AI tools and does not collect them. What your agent sends to its own provider is between you and that provider.
 

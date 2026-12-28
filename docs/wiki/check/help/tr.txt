@@ -805,11 +805,12 @@ tarayıcıları gösterir.
 Kullanım: weavr remote [SEÇENEKLER] [KOMUT]
 
 Komutlar:
-  on      Eşleştirdiğin tarayıcılar bu bilgisayara ulaşabilsin
-  off     Bağlı tarayıcıları kes ve hiçbirini alma
-  pair    Tarayıcında yazacağın kodu göster ve onu bekle
-  forget  Eşleşmiş bir tarayıcıyı unut; artık bağlanamaz
-  help    Bu yardımı ya da bir komutun yardımını göster
+  on       Eşleştirdiğin tarayıcılar bu bilgisayara ulaşabilsin
+  off      Bağlı tarayıcıları kes ve hiçbirini alma
+  pair     Tarayıcında yazacağın kodu göster ve onu bekle
+  forget   Eşleşmiş bir tarayıcıyı unut; artık bağlanamaz
+  notices  Bir ajan işini bitirince telefonların haber alsın mı, belirle
+  help     Bu yardımı ya da bir komutun yardımını göster
 
 Seçenekler:
       --json  Sonucu betikler için JSON olarak yaz
@@ -846,6 +847,38 @@ Kullanım: weavr remote forget <TARAYICI>
 
 Argümanlar:
   <TARAYICI>  Tarayıcının adı ya da kimliği; weavr remote gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote notices
+Bir ajan işini bitirince telefonların haber alsın mı, belirle
+
+Telefondaki uygulamada açana kadar hiçbir haber gitmez. Açınca Weavr'ın servisi, buradaki bir ajanın
+bittiğini ya da beklediğini öğrenir; hangisi olduğunu öğrenmez.
+
+Kullanım: weavr remote notices <KOMUT>
+
+Komutlar:
+  on    İsteyen telefonlar haber alsın; başta böyledir
+  off   İstese de hiçbir telefona haber verme
+  help  Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote notices on
+İsteyen telefonlar haber alsın; başta böyledir
+
+Kullanım: weavr remote notices on
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote notices off
+İstese de hiçbir telefona haber verme
+
+Kullanım: weavr remote notices off
 
 Seçenekler:
   -h, --help  Bu yardımı göster

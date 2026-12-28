@@ -18,6 +18,7 @@ mod live;
 mod logins;
 mod own_agents;
 mod platform;
+pub mod presence;
 mod relay;
 pub mod remote_access;
 pub mod sizes;

@@ -977,7 +977,11 @@ impl<F: Frames> Talk<'_, F> {
         };
         let alive = vec![Arc::clone(&self.typists), access.typist(shared)];
         let typist = Typist::start(write, alive).map_err(|_| RemoteError::Internal)?;
-        let seat = Arc::new(self.ticket.access().sizes().remote(session, &process));
+        let sizes = self.ticket.access().sizes();
+        let seat = Arc::new(match shared {
+            true => sizes.teammate(session, &process),
+            false => sizes.remote(session, &process),
+        });
         let mut changes = seat.changes();
         let told = *changes.borrow_and_update();
         let gauge = Arc::new(Gauge::default());

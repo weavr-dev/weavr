@@ -450,6 +450,10 @@ pub struct App {
     pub(super) synced: bool,
     /// When a key was last pressed.
     pub(super) typed_at: Option<std::time::Instant>,
+    /// A person pressed a key or moved the mouse since the service was told that one is here.
+    pub(super) used: bool,
+    /// When it was told last.
+    pub(super) told_here: Option<std::time::Instant>,
     /// It has been said how an address is opened.
     pub(super) told_of_links: bool,
     /// The colours a list shows while one moves over them.
@@ -577,6 +581,8 @@ impl App {
             unattached: Vec::new(),
             synced: false,
             typed_at: None,
+            used: false,
+            told_here: None,
             told_of_links: false,
             shown_theme: None,
             workspaces: Vec::new(),

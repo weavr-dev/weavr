@@ -512,6 +512,10 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             RemoteAction::Forget { browser } => {
                 crate::browsers::forget(&mut conn, &paths, m, &browser).await
             }
+            RemoteAction::Notices { action } => {
+                let on = matches!(action, crate::NoticesAction::On);
+                crate::browsers::set_notices(&mut conn, &paths, m, on).await
+            }
         },
         Command::RemoteApproval { action } => match action {
             ApprovalAction::On { browser } => {

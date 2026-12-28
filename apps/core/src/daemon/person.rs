@@ -22,6 +22,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TalkCommands { .. }
         | Request::RemoteSet { on: true }
         | Request::RemoteApproval { on: true, .. }
+        | Request::RemoteNotices { on: true }
         | Request::RemotePair
         | Request::DecidedInBrowser
         | Request::ShowsSign
@@ -72,6 +73,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::SaveLayout { .. }
         | Request::GoingOn { .. }
         | Request::MayAsk
+        | Request::PersonHere
         | Request::Stages
         | Request::Work { .. }
         | Request::Questions
@@ -88,6 +90,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::RemoteSet { on: false }
         | Request::RemoteForget { .. }
         | Request::RemoteApproval { on: false, .. }
+        | Request::RemoteNotices { on: false }
         | Request::AccountCheck
         | Request::Devices
         | Request::DeviceFind { .. }

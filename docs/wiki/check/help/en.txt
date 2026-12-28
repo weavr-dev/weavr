@@ -805,11 +805,12 @@ browsers are connected and paired.
 Usage: weavr remote [OPTIONS] [COMMAND]
 
 Commands:
-  on      Let the browsers you paired reach this computer
-  off     Cut connected browsers and let none in
-  pair    Show a code to type in your browser, and wait for it
-  forget  Forget a paired browser; it can no longer connect
-  help    Show this help, or the help of a command
+  on       Let the browsers you paired reach this computer
+  off      Cut connected browsers and let none in
+  pair     Show a code to type in your browser, and wait for it
+  forget   Forget a paired browser; it can no longer connect
+  notices  Say whether your phones may hear that an agent has finished
+  help     Show this help, or the help of a command
 
 Options:
       --json  Print the result as JSON, for scripts
@@ -846,6 +847,38 @@ Usage: weavr remote forget <BROWSER>
 
 Arguments:
   <BROWSER>  The browser's name or id, as weavr remote shows them
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote notices
+Say whether your phones may hear that an agent has finished
+
+They hear nothing until you turn it on in the app on the phone. Weavr's service then learns that
+some agent here has finished or waits, not which one.
+
+Usage: weavr remote notices <COMMAND>
+
+Commands:
+  on    Let the phones hear that asked for it; this is so at first
+  off   Tell no phone, also when one asks for it
+  help  Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote notices on
+Let the phones hear that asked for it; this is so at first
+
+Usage: weavr remote notices on
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote notices off
+Tell no phone, also when one asks for it
+
+Usage: weavr remote notices off
 
 Options:
   -h, --help  Show this help

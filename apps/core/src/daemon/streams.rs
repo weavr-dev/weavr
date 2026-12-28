@@ -114,6 +114,7 @@ impl DaemonHandler {
             last_arrival: self.remote.last_arrival(),
             watching,
             shared,
+            notices: Some(self.notices.is_on()),
         }))
     }
 
@@ -683,6 +684,7 @@ mod tests {
             Request::RemoteSet { on: true },
             Request::RemotePair,
             approval(true, "rbr_1"),
+            Request::RemoteNotices { on: true },
             // It is told once, so a program would keep it from its owner.
             Request::DecidedInBrowser,
         ];
@@ -704,6 +706,9 @@ mod tests {
         // `conversation-6` S-2.
         assert_eq!(less(approval(false, "rbr_1")), Response::NotFound);
         assert_eq!(less(approval(false, "")), Response::Saved);
+        // `notify-1` N-6.
+        let silent = less(Request::RemoteNotices { on: false });
+        assert_eq!(silent, Response::Saved);
         // Looking is free.
         let look = Request::RemoteStatus {};
         assert!(matches!(less(look.clone()), Response::Remote(_)));

@@ -38,6 +38,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `talk.json` | Ekip mesajları, en yeni 2.000 tanesi |
 | `team-commands` | Ekip komutlarının yönergeleri, Weavr oluşturduysa |
 | `remote.json` | Uzaktan erişimin açık olup olmadığı ve eşleştirdiğin tarayıcılar |
+| `notices.json` | Bu bilgisayarın telefonlarına bildirim gönderip gönderemeyeceği; bir kez değiştirdiysen |
 | `update.json`, `update-app.json` | Güncellemelerin kendiliğinden gelip gelmediği ve hangi sürümün hazır olduğu |
 | `count.json` | Günlük sayım için verdiğin yanıt ve bugün ne gittiği |
 | `mods`, `designs` | Kurduğun ya da yazdığın modlar ve temalar |

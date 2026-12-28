@@ -123,6 +123,10 @@ pub trait Handler: Send + Sync + 'static {
     fn sizes(&self) -> Arc<SizeHub> {
         Arc::default()
     }
+    /// One more view on this computer, of this program.
+    fn seat(&self, session: &str, process: &Arc<PtyProcess>, program: Option<u32>) -> Seat {
+        self.sizes().local_of(session, process, program)
+    }
     /// Why `caller` may not make this request now, if it may not.
     fn refuses(&self, _request: &Request, _caller: &Caller) -> Option<Response> {
         None
@@ -333,7 +337,7 @@ async fn handle_connection<S>(
                 };
                 match found {
                     Some(Ok((session, process))) => {
-                        let seat = handler.sizes().local(&session.id, &process);
+                        let seat = handler.seat(&session.id, &process, caller.pid());
                         let (asked, id) = (Arc::clone(&handler), session.id.clone());
                         let view = View {
                             process,

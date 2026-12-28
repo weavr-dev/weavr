@@ -1151,7 +1151,7 @@ impl Conversations {
     }
 
     /// From now on the agent in `session` answers a teammate's question.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub fn takes(&self, session: &str) {
         self.panes.takes(session);
     }
