@@ -389,9 +389,11 @@ fn from_a_session(home: &TestHome, args: &[&str]) -> i64 {
     state()["exit_code"].as_i64().unwrap()
 }
 
-/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates.
+/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates,
+/// and the switch for phones as it is at first.
 fn nothing() -> Value {
-    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": []})
+    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": [],
+        "notices": true})
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -413,6 +415,19 @@ async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     assert_eq!(from_a_session(&home, &["remote", "forget", "Chrome"]), 4);
     assert_eq!(from_a_session(&home, &["remote", "off"]), 0);
     assert_eq!(json(&home, &["remote", "--json"]), nothing());
+}
+
+/// `notify-1` N-6: taking away is free to everyone, and letting the phones hear again is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_can_silence_the_phones_and_not_let_them_hear_again() {
+    let relay = Relay::start().await;
+    let home = new_computer(&relay.server);
+    let notices = || json(&home, &["remote", "--json"])["notices"].clone();
+    assert_eq!(notices(), true);
+    assert_eq!(from_a_session(&home, &["remote", "notices", "off"]), 0);
+    assert_eq!(notices(), false);
+    assert_eq!(from_a_session(&home, &["remote", "notices", "on"]), 3);
+    assert_eq!(notices(), false);
 }
 
 #[test]
