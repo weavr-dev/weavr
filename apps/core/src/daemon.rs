@@ -1135,6 +1135,13 @@ fn typed_in(
     }
 }
 
+/// An answer that says no more than that there is one.
+fn nothing() -> Response {
+    Response::Json {
+        value: serde_json::Value::Null,
+    }
+}
+
 /// From when on `request` is refused to a caller; `None`: never for that reason.
 fn refused_from(request: &Request) -> Option<Answers> {
     match request {
@@ -1214,6 +1221,12 @@ impl Handler for DaemonHandler {
             Request::RemoteStatus {} => {
                 self.windows.told(caller.pid());
                 self.remote_status()
+            }
+            Request::PersonHere => {
+                self.sizes
+                    .presence()
+                    .said(caller.pid(), std::time::Instant::now());
+                nothing()
             }
             Request::OpenWorkspace {
                 path,
@@ -1295,8 +1308,11 @@ impl Handler for DaemonHandler {
         process: &Arc<weavr_session::PtyProcess>,
         program: Option<u32>,
     ) -> crate::sizes::Seat {
-        if let Some(program) = program.filter(|p| !self.sizes.shown_by(*p)) {
-            self.windows.begins(program);
+        if !self.sizes.shown_by(program) {
+            program.into_iter().for_each(|p| self.windows.begins(p));
+            let presence = self.sizes.presence();
+            let now = std::time::Instant::now();
+            presence.forget(now, |program| self.sizes.shown_by(program));
         }
         self.sizes.local_of(session, process, program)
     }
@@ -1349,10 +1365,8 @@ impl Handler for DaemonHandler {
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
             Request::RemoteNotices { on } => self.notices.set(on),
-            // Refused in `handle_from` when it may not.
-            Request::MayAsk => Response::Json {
-                value: serde_json::Value::Null,
-            },
+            // The one is refused in `handle_from` when it may not, the other is noted there.
+            Request::MayAsk | Request::PersonHere => nothing(),
             Request::AskRemote {
                 owner,
                 alias,

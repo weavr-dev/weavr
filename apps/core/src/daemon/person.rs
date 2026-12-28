@@ -73,6 +73,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::SaveLayout { .. }
         | Request::GoingOn { .. }
         | Request::MayAsk
+        | Request::PersonHere
         | Request::Stages
         | Request::Work { .. }
         | Request::Questions

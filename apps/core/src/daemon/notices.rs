@@ -113,8 +113,8 @@ impl DaemonHandler {
                 let Some(h) = me.upgrade() else { return };
                 let turn = tokio::task::spawn_blocking(move || {
                     h.look_for_phones(&mut following, || {
-                        let looks = h.looks()?;
-                        Some((Instant::now(), looks))
+                        let now = Instant::now();
+                        Some((now, h.looks(now)?))
                     });
                     following
                 });
@@ -149,7 +149,7 @@ impl DaemonHandler {
     /// The agents in the owner's own terminals. Not among them: one that another terminal
     /// started, whose end is that one's business, and one that a teammate's question is typed
     /// into now. A separate run for a question is in no terminal at all.
-    fn looks(&self) -> Option<Vec<Look>> {
+    fn looks(&self, now: Instant) -> Option<Vec<Look>> {
         let seen = self.agents_seen().ok()?;
         let answering = self.conversations.answering();
         let own = seen.iter().filter(|a| {
@@ -163,21 +163,22 @@ impl DaemonHandler {
                 pid: *own.get(&agent.session_id)?,
                 stage: agent.stage,
                 background: agent.background.map(|work| !work.is_empty()),
-                in_front: self.in_front(&agent.session_id),
+                in_front: self.in_front(&agent.session_id, now),
                 session: agent.session_id,
             })
         });
         Some(looks.collect())
     }
 
-    /// Whether the owner has this terminal in front of them (N-3), as far as it is known: open in
-    /// a browser or on a phone, or in a program here that has a window in sight or never said that
-    /// it is one. Which window has the keyboard no program says yet, so one that only stands open
-    /// counts, too.
-    fn in_front(&self, session: &str) -> bool {
+    /// Whether the owner has this terminal in front of them (N-3): open in a browser or on a
+    /// phone, or in a program here that they used within the last two minutes and whose window is
+    /// not hidden. One that only stands open does not count: they may have left the desk.
+    fn in_front(&self, session: &str, now: Instant) -> bool {
         let viewers = self.sizes.viewers(session);
         viewers.into_iter().any(|viewer| match viewer {
-            Viewer::Here(program) => !self.windows.hidden(program),
+            Viewer::Here(program) => {
+                self.sizes.presence().is_there(program, now) && !self.windows.hidden(program)
+            }
             Viewer::Browser => true,
             Viewer::Teammate => false,
         })

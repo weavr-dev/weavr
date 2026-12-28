@@ -77,7 +77,7 @@ Ekranı tek bir terminal, sığan bir boyutta doldurur. Üstteki düğme listeyi
 Telefondaki Weavr uygulaması, bir ajan bitince ya da seni bekleyince haber verebilir. Uygulamada açana kadar kapalıdır. Bildirimde bilgisayarın adı yazar; ajanın ya da terminalin adı yazmaz.
 
 - Biten bir ajan, en az 30 saniye çalıştıysa haber verilir.
-- Bilgisayarda, tarayıcıda ya da telefonda açık duran bir terminal için bir şey gönderilmez. Weavr ona bakıp bakmadığını bilmez: başından kalktığın bir pencerede açık kalan da sayılır.
+- Önünde duran bir terminal için bir şey gönderilmez: tarayıcıda ya da telefonda açık olan, ya da bilgisayarda son iki dakika içinde kullandığın bir penceredeki. Pencereyi açık bırakıp gidersen, bu süreden sonra oradaki ajanlardan yeniden haber alırsın.
 - `weavr remote notices off`, bir telefon istese de bunu o bilgisayar için bitirir. Nasıl durduğunu `weavr remote` gösterir.
 
 Sunucunun bundan ne öğrendiği [sunucu ne görür](what-the-server-sees.md) sayfasındadır.

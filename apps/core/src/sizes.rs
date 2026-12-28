@@ -5,9 +5,12 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Instant;
 
 use tokio::sync::watch;
 use weavr_session::{Change, PtyProcess, SizeArbiter, TermSize};
+
+use crate::presence::Presence;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -18,6 +21,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct SizeHub {
     terminals: Mutex<HashMap<String, Weak<Terminal>>>,
     views: AtomicU64,
+    presence: Arc<Presence>,
 }
 
 struct Terminal {
@@ -60,16 +64,16 @@ impl Terminal {
 pub struct Seat {
     terminal: Arc<Terminal>,
     view: u64,
-    side: Side,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Computer,
-    Browser,
+    viewer: Viewer,
+    presence: Arc<Presence>,
 }
 
 impl SizeHub {
+    /// Who used the programs here, and when.
+    pub fn presence(&self) -> &Presence {
+        &self.presence
+    }
+
     /// A view on this computer. It counts from the first [`Seat::resize`] on.
     pub fn local(&self, session: &str, process: &Arc<PtyProcess>) -> Seat {
         self.seat(session, process, Viewer::Here(None))
@@ -97,8 +101,8 @@ impl SizeHub {
     }
 
     /// Whether this program shows any terminal now.
-    pub fn shown_by(&self, program: u32) -> bool {
-        let its = Viewer::Here(Some(program));
+    pub fn shown_by(&self, program: Option<u32>) -> bool {
+        let its = Viewer::Here(program);
         let terminals: Vec<_> = lock(&self.terminals).values().cloned().collect();
         let mut terminals = terminals.iter().filter_map(Weak::upgrade);
         terminals.any(|t| lock(&t.viewers).values().any(|viewer| *viewer == its))
@@ -129,10 +133,8 @@ impl SizeHub {
         Seat {
             terminal,
             view,
-            side: match viewer {
-                Viewer::Here(_) => Side::Computer,
-                Viewer::Browser | Viewer::Teammate => Side::Browser,
-            },
+            viewer,
+            presence: Arc::clone(&self.presence),
         }
     }
 }
@@ -145,22 +147,25 @@ impl Seat {
 
     /// On this computer: the view has this size. In a browser: the person asks for it.
     pub fn resize(&self, size: TermSize) {
-        self.terminal.settle(|s| match self.side {
-            Side::Computer => s.local_size(self.view, size),
-            Side::Browser => s.remote_claim(self.view, size),
+        self.terminal.settle(|s| match self.viewer {
+            Viewer::Here(_) => s.local_size(self.view, size),
+            Viewer::Browser | Viewer::Teammate => s.remote_claim(self.view, size),
         });
     }
 
     /// Input came from this view. What a terminal sends by itself is not typing.
     pub fn typed(&self, input: &[u8]) {
-        if self.side == Side::Computer && is_typing(input) {
+        if let Viewer::Here(program) = self.viewer
+            && is_typing(input)
+        {
+            self.presence.typed(program, Instant::now());
             self.terminal.settle(|s| s.local_typed(self.view));
         }
     }
 
     /// A browser gives the size back.
     pub fn release(&self) {
-        if self.side == Side::Browser {
+        if !matches!(self.viewer, Viewer::Here(_)) {
             self.terminal.settle(|s| s.remote_release(self.view));
         }
     }
@@ -178,9 +183,9 @@ impl Seat {
 impl Drop for Seat {
     fn drop(&mut self) {
         lock(&self.terminal.viewers).remove(&self.view);
-        self.terminal.settle(|s| match self.side {
-            Side::Computer => s.local_left(self.view),
-            Side::Browser => s.remote_release(self.view),
+        self.terminal.settle(|s| match self.viewer {
+            Viewer::Here(_) => s.local_left(self.view),
+            Viewer::Browser | Viewer::Teammate => s.remote_release(self.view),
         });
     }
 }
@@ -259,8 +264,12 @@ mod tests {
 
         pane.typed(b"\x1b[I");
         assert_eq!(process.size(), PHONE, "coming to the front is not typing");
+        phone.typed(b"l");
+        let used = || hub.presence().is_there(None, Instant::now());
+        assert!(!used(), "nobody typed here");
         pane.typed(b"l");
         assert_eq!(process.size(), DESK);
+        assert!(used());
         phone.resize(PHONE);
         drop(phone);
         assert_eq!(

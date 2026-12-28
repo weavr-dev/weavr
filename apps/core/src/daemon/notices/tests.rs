@@ -267,7 +267,7 @@ mod terminals {
     use weavr_session::{Alias, CommandSpec, SessionId, TermSize};
 
     use super::*;
-    use crate::ipc::Handler as _;
+    use crate::ipc::{Caller, Handler as _, Request};
 
     const SIZE: TermSize = TermSize { cols: 80, rows: 24 };
 
@@ -310,16 +310,21 @@ mod terminals {
         let h = &service.0;
         let lead = shell(h, "lead", None);
         let _helper = shell(h, "helper", Some(&lead));
-        let looks = h.looks().unwrap();
+        let looks = h.looks(Instant::now()).unwrap();
         let sessions: Vec<&str> = looks.iter().map(|l| l.session.as_str()).collect();
         assert_eq!(sessions, [lead.as_str()]);
         assert_eq!(looks[0].background, Some(false));
         assert!(!looks[0].in_front, "nothing shows it");
         h.conversations.takes(lead.as_str());
-        assert!(h.looks().unwrap().is_empty());
+        assert!(h.looks(Instant::now()).unwrap().is_empty());
     }
 
-    /// N-3, as far as programs say it.
+    /// The program that shows terminals; one that runs, as the service looks for its caller.
+    fn this_program() -> Option<u32> {
+        Some(std::process::id())
+    }
+
+    /// N-3.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_terminal_is_in_front_while_its_owner_has_it_open_in_sight() {
         let dir = tempfile::tempdir().unwrap();
@@ -327,7 +332,8 @@ mod terminals {
         let h = &service.0;
         let id = shell(h, "api", None);
         let process = h.registry.process(&id).unwrap();
-        let in_front = || h.looks().unwrap().remove(0).in_front;
+        let in_front = || h.looks(Instant::now()).unwrap().remove(0).in_front;
+        let app = this_program();
 
         let teammate = h.sizes.teammate(id.as_str(), &process);
         assert!(!in_front(), "somebody else sees it");
@@ -336,27 +342,81 @@ mod terminals {
         drop((phone, teammate));
         assert!(!in_front());
 
-        let attached = h.sizes.local_of(id.as_str(), &process, Some(8));
-        assert!(in_front(), "`weavr attach` has no window to speak of");
+        // `weavr attach` has no window to speak of and says nothing: what is typed counts.
+        let attached = h.seat(id.as_str(), &process, Some(8));
+        assert!(!in_front(), "it only stands open");
+        attached.typed(b"\x1b[I");
+        assert!(!in_front(), "its terminal said that by itself");
+        attached.typed(b"y");
+        assert!(in_front());
         drop(attached);
-        let window = h.windows.open_for(Some(9));
-        let pane = h.sizes.local_of(id.as_str(), &process, Some(9));
+        assert!(!in_front());
+
+        let window = h.windows.open_for(app);
+        let pane = h.seat(id.as_str(), &process, app);
+        assert!(!in_front());
+        h.sizes.presence().said(Some(8), Instant::now());
+        assert!(!in_front(), "another program is used");
+        let reply = h.handle_from(Request::PersonHere, Caller::of(app));
+        assert!(matches!(reply, Response::Json { .. }), "{reply:?}");
         assert!(in_front());
         // Minimised it goes on following the terminal, but nobody sees that.
         drop(window);
         assert!(!in_front());
-        let window = h.windows.open_for(Some(9));
+        let window = h.windows.open_for(app);
         assert!(in_front());
         drop((window, pane));
         assert!(!in_front());
 
         // The app has ended, and the system gave its number to `weavr attach`.
-        let attached = h.seat(id.as_str(), &process, Some(9));
+        let attached = h.seat(id.as_str(), &process, app);
+        attached.typed(b"y");
         assert!(in_front());
         // A second view of a hidden program does not bring it in sight.
-        drop(h.windows.open_for(Some(9)));
-        let second = h.seat(id.as_str(), &process, Some(9));
+        drop(h.windows.open_for(app));
+        let second = h.seat(id.as_str(), &process, app);
         assert!(!in_front());
         drop((attached, second));
+    }
+
+    /// The desk: the window stands open the whole time, and its owner may have left.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_left_the_desk_hears_of_it_and_whoever_sits_there_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = with_an_agent(&dir);
+        let h = &service.0;
+        let id = shell(h, "api", None);
+        let process = h.registry.process(&id).unwrap();
+        let app = this_program();
+        let _window = h.windows.open_for(app);
+        let _pane = h.seat(id.as_str(), &process, app);
+        let mut begin = Instant::now();
+        // An agent works for five minutes and then is as `then` for one; the owner uses the
+        // window at `signs`.
+        let mut told = |then: Stage, signs: &[u64]| {
+            begin += Duration::from_secs(3600);
+            let mut agents = Agents::default();
+            let mut news = Vec::new();
+            for second in (0..360).step_by(2) {
+                let now = begin + Duration::from_secs(second);
+                if signs.contains(&second) {
+                    h.sizes.presence().said(app, now);
+                }
+                let mut look = agent(if second < 300 { Stage::Working } else { then });
+                look.in_front = h.in_front(id.as_str(), now);
+                news.extend(agents.see(now, &[look]));
+            }
+            news
+        };
+        for (then, kind) in [
+            (Stage::Idle, NoticeKind::AgentDone),
+            (Stage::Waiting, NoticeKind::AgentWaiting),
+        ] {
+            assert_eq!(told(then, &[0, 100, 120]), [kind], "left 3 minutes before");
+            assert_eq!(told(then, &[]), [kind]);
+            assert_eq!(told(then, &[0, 100, 240]), [], "there a minute before");
+            assert_eq!(told(then, &[0, 304]), [], "came back in time to see it");
+            assert_eq!(told(then, &[0, 340]), [kind], "came back later");
+        }
     }
 }

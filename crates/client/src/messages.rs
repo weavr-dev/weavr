@@ -61,7 +61,7 @@ pub const PROTOCOL: u32 = 1;
 /// 19: [`Request::CountStatus`] and the three below it. A service that says 16, 17 or 18 may know
 /// them, but takes no yes: a surface shows it neither the question nor a switch.
 ///
-/// 20: [`Request::RemoteNotices`]; `notices` in a [`RemoteStatus`].
+/// 20: [`Request::RemoteNotices`]; `notices` in a [`RemoteStatus`]; [`Request::PersonHere`].
 pub const CONTRACT: u32 = 20;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
@@ -365,6 +365,12 @@ pub enum Request {
     /// every few seconds: one that hangs shows nobody anything. A person's: a program started
     /// from a session is told so and does not count.
     ShowsSign,
+    /// Says that a person is using the window of this program now (`notify-1` N-3): keys, the
+    /// mouse, or that it came to the front. An interface says it at most every 20 seconds and
+    /// never takes it back; it counts for two minutes. Until then the owner's phones hear
+    /// nothing of the terminals that the program shows. Of a program that never says it, what is
+    /// typed into its terminals counts instead. [`Response::Json`] with nothing in it.
+    PersonHere,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.
     UpdateStatus {
@@ -1308,6 +1314,8 @@ mod tests {
             let again = serde_json::json!(status);
             assert_eq!(again.get("notices"), said.get("notices"));
         }
+        let request = serde_json::json!(Request::PersonHere);
+        assert_eq!(request, serde_json::json!({"type": "PersonHere"}));
         let request = r#"{"type":"RemoteNotices","on":false}"#;
         let expected = Request::RemoteNotices { on: false };
         assert_eq!(serde_json::from_str::<Request>(request).unwrap(), expected);
