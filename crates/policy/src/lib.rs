@@ -258,6 +258,8 @@ pub enum Reason {
     NotPaired,
     /// This paired browser may not decide on questions (`conversation-6` S-1).
     ApprovalOff,
+    /// This paired device may not read and write the team's messages (`conversation-9` S-1).
+    MessagesOff,
     /// The grant of a shared terminal (`remote-2`) names somebody else, or a whole team.
     PersonNotNamed,
     /// It names another session, or a wider place.
@@ -282,6 +284,7 @@ impl Reason {
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
             Reason::ApprovalOff => "approval_off",
+            Reason::MessagesOff => "messages_off",
             Reason::PersonNotNamed => "person_not_named",
             Reason::SessionNotNamed => "session_not_named",
             Reason::CapabilityNotGranted => "capability_not_granted",
@@ -300,8 +303,8 @@ impl Reason {
             // is still open: they have to know what to do.
             Reason::RemoteOff => "remote_off",
             Reason::NotPaired => "not_paired",
-            // The word of the contract (`conversation-6` §5).
-            Reason::ApprovalOff => "not_allowed",
+            // The word of the contract (`conversation-6` §5, `conversation-9` §4).
+            Reason::ApprovalOff | Reason::MessagesOff => "not_allowed",
             Reason::NotMember
             | Reason::TeamPolicyDenied
             | Reason::NoGrant
@@ -460,6 +463,43 @@ pub fn may_approve(r: &ApprovalRequest) -> Decision {
     }
     if !r.switch_on {
         return deny(Reason::ApprovalOff, Checkpoint::K4);
+    }
+    decision
+}
+
+/// A phone or browser of the owner that wants to read or write the messages of their teams
+/// (`conversation-9`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageRequest {
+    pub own: OwnRequest,
+    /// The switch of this one device, which its owner sets at the computer. `None`: they never
+    /// did.
+    pub switch: Option<bool>,
+}
+
+/// How the switch of a device stands that nobody set (🟡 `conversation-9` Q-1). Said here only.
+const MESSAGES_AT_FIRST: bool = false;
+
+/// How that switch stands.
+pub fn messages_on(switch: Option<bool>) -> bool {
+    switch.unwrap_or(MESSAGES_AT_FIRST)
+}
+
+/// `Policy.may_message`: the computer asks before each request about messages and each thing it
+/// sends of them. It takes all that typing into a terminal here takes, and the switch, which is
+/// asked for last: only a paired device hears of it. Reaching the terminals does not open it
+/// (WR-SEC-03): a message goes to other people, in the owner's name.
+pub fn may_message(r: &MessageRequest) -> Decision {
+    let decision = reach_own(&r.own, r.own.capability == Capability::Control);
+    if matches!(decision, Decision::Deny { .. }) {
+        return decision;
+    }
+    // Whoever does not know how the computer stands cannot say yes for it (WR-SEC-04).
+    if r.own.local.is_none() {
+        return deny(Reason::RemoteOff, Checkpoint::K4);
+    }
+    if !messages_on(r.switch) {
+        return deny(Reason::MessagesOff, Checkpoint::K4);
     }
     decision
 }

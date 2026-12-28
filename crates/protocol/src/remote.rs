@@ -46,6 +46,14 @@ pub const MAX_PICTURE: usize = 32_768;
 /// What a computer lists in `welcome` when its owner can read and decide on questions in the
 /// browser (`conversation-6`). No released program does yet: it waits for a review (WR-SEC-13).
 pub const QUESTIONS_FEATURE: &str = "questions.1";
+/// The feature with the messages of people of the owner's teams, for their own paired phone or
+/// browser (`conversation-9`).
+pub const MESSAGES_FEATURE: &str = "messages.1";
+/// The most messages in one [`ToBrowser::TalkPage`] or [`ToBrowser::TalkChange`].
+pub const MAX_PAGE: usize = 50;
+/// The most rooms in a [`TalkBody`], and people in a [`ToBrowser::TalkPeople`].
+pub const MAX_ROOMS: usize = 300;
+pub const MAX_PEOPLE: usize = 200;
 /// Questions listed at once.
 pub const MAX_QUESTIONS: usize = 50;
 /// Terminals one stream may show, and streams one device accepts.
@@ -252,6 +260,37 @@ pub enum FromBrowser {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// For the rooms, and to hear of every change from now on (`conversation-9`).
+    TalkOpen {
+        id: u32,
+    },
+    /// For the messages of a room that stand before the one with this number; `None`: the newest,
+    /// and this is the room whose changes are told from now on.
+    TalkPage {
+        id: u32,
+        room: String,
+        before: Option<u32>,
+    },
+    /// For the people of a team.
+    TalkPeople {
+        id: u32,
+        team: String,
+    },
+    /// A message to a room: a whole team, or one other person.
+    TalkWrite {
+        id: u32,
+        team: String,
+        room: String,
+        /// Made by the phone, so that what it sends again is there once.
+        message_id: String,
+        text: String,
+    },
+    /// What is in this room up to this message was read.
+    TalkRead {
+        room: String,
+        up_to: u32,
+    },
+    TalkClose,
     Pong,
     Bye,
 }
@@ -327,6 +366,28 @@ pub enum ToBrowser {
         draft: Option<String>,
         /// The draft was read from the agent's screen.
         from_screen: bool,
+    },
+    /// After `talk_open`, and whenever something in it changed.
+    Talk(RoomsBody),
+    /// The answer to `talk_page`.
+    TalkPage {
+        id: u32,
+        room: String,
+        /// The oldest first, at most [`MAX_PAGE`].
+        messages: Vec<TalkMessage>,
+        /// There are older ones.
+        more: bool,
+    },
+    /// New messages of the open room, and changed ones, each whole; at most [`MAX_PAGE`].
+    TalkChange {
+        room: String,
+        messages: Vec<TalkMessage>,
+    },
+    /// The answer to `talk_people`, without the owner.
+    TalkPeople {
+        id: u32,
+        team: String,
+        people: Vec<TalkPerson>,
     },
     Ping,
     Bye {
@@ -456,6 +517,97 @@ pub enum WorkKind {
     /// Not known, or a later computer's word.
     #[serde(other)]
     Task,
+}
+
+/// The rooms of the owner's teams (`conversation-9`); always all of them, never a difference.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomsBody {
+    /// Whether this device may read and write messages. If not, `rooms` is empty.
+    pub allowed: bool,
+    pub carried: Carried,
+    /// At most [`MAX_ROOMS`], in the order to show them.
+    pub rooms: Vec<TalkRoom>,
+    /// There are more rooms.
+    pub truncated: bool,
+}
+
+/// Whether the relay takes messages from this computer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Carried {
+    Yes,
+    /// It is from before them.
+    No,
+    /// There is no link now. Also a later computer's word.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkRoom {
+    /// The team's id, or the account id of the other person.
+    pub room: String,
+    /// The team through which a message goes there.
+    pub team: String,
+    pub name: String,
+    /// The room of the whole team.
+    pub to_all: bool,
+    pub unread: u32,
+    /// When the newest message was written: UTC, ISO 8601 (WR-CODE-16), like every time here.
+    pub last_at: Option<String>,
+}
+
+/// One message. They stand by the second of `at`, and within one by `n`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkMessage {
+    /// Its number, for as long as the stream lasts.
+    pub n: u32,
+    /// Who wrote it.
+    pub from: String,
+    /// The owner of this computer wrote it.
+    pub mine: bool,
+    pub text: String,
+    pub at: String,
+    pub unread: bool,
+    /// This and what follows: only with `mine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<MessageState>,
+    /// With `waiting`: whose computers it still waits for, as far as their names are known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<String>,
+    /// With `refused`: the relay's code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The paired device it was written on, by the label it had then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_on: Option<String>,
+}
+
+/// How far a message of the owner came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageState {
+    /// It has not left the computer.
+    Sending,
+    /// Somebody has no computer on that took it.
+    Waiting,
+    /// Everybody it is for has it.
+    Arrived,
+    /// Those it waited for did not come in time.
+    GivenUp,
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkPerson {
+    /// The room of the two.
+    pub account: String,
+    pub login: String,
+    /// The names of the team commands they show.
+    pub commands: Vec<String>,
 }
 
 /// The questions of teammates; always all of them, never a difference.
@@ -708,7 +860,7 @@ pub fn control_records(json: &[u8]) -> Vec<Record> {
 }
 
 /// Every `type` [`FromBrowser`] knows.
-const FROM_BROWSER: [&str; 15] = [
+const FROM_BROWSER: [&str; 21] = [
     "hello",
     "attach",
     "detach",
@@ -722,6 +874,12 @@ const FROM_BROWSER: [&str; 15] = [
     "icon",
     "open",
     "decide",
+    "talk_open",
+    "talk_page",
+    "talk_people",
+    "talk_write",
+    "talk_read",
+    "talk_close",
     "pong",
     "bye",
 ];

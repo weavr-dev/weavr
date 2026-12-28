@@ -31,6 +31,7 @@ fn wr_code_13_every_remote_message_matches_the_contract() {
         "remote-2/messages",
         "remote-3/messages",
         "conversation-6/messages",
+        "conversation-9/messages",
     ] {
         every_message_matches(&contract(name));
     }
@@ -335,6 +336,29 @@ fn an_unknown_way_to_answer_is_the_owners_own() {
             way
         );
     }
+}
+
+/// `conversation-9`: a page is asked for with or without a number, and a later computer's word on
+/// the relay is no yes.
+#[test]
+fn what_is_left_out_about_messages_says_the_least() {
+    let page = |rest: &str| {
+        let json = format!(r#"{{"type":"talk_page","id":1,"room":"team_1"{rest}}}"#);
+        from_browser(json.as_bytes()).unwrap().unwrap()
+    };
+    assert_eq!(page(""), page(r#","before":null"#));
+    assert_ne!(page(""), page(r#","before":1"#));
+    for (word, carried) in [
+        ("yes", Carried::Yes),
+        ("no", Carried::No),
+        ("unknown", Carried::Unknown),
+        ("by-pigeon", Carried::Unknown),
+    ] {
+        let read: Carried = serde_json::from_value(json!(word)).unwrap();
+        assert_eq!(read, carried);
+    }
+    let nothing = json!({"allowed": false, "carried": "unknown", "rooms": [], "truncated": false});
+    assert_eq!(serde_json::to_value(RoomsBody::default()).unwrap(), nothing);
 }
 
 /// The table in §3.8: which codes exist, and which a device may have passed on.
