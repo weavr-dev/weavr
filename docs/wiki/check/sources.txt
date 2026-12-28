@@ -1,4 +1,4 @@
-@ weavr 1a066b5 (after 1.0.51) with the daily count and weavr-app 78b72ee (those of 1.0.22)
+@ weavr f98337a (after 1.0.55) and weavr-app c153afc (after 1.0.41)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -30,7 +30,7 @@ How to install one certain version, and that it goes on to newer ones | w:ci/rel
 The app always comes in its newest version | a:packaging/windows/app.ps1 | the app is always the latest
 Its zip file holds only weavr-app.exe | a:README.md | a zip that holds only `weavr-app.exe`
 Only its installer makes the entry in the Start menu | a:packaging/windows/app.ps1 | $menu "Weavr.lnk"
-The sum of the zip file is beside it | a:.github/workflows/build.yml | sha256sum "$name" > "$name.sha256"
+The sum of the zip file is beside it | a:.github/workflows/package.yml | sha256sum "$name" > "$name.sha256"
 Proof of origin | w:README.md | gh attestation verify <file>
 The same for the app, from its repository | a:.github/workflows/release.yml | gh attestation verify <file>
 The installer compares with weavr.dev only | w:docs/specs/2026-12-26-update-3.md | **The first installation.**
@@ -129,6 +129,8 @@ Pointing at it opens the column, and no terminal changes its size | a:src/ui/pee
 The bar through what went by, and none where a program fills the screen | a:src/ui/history_bar.rs | or the program fills the screen
 Which agents have marks for earlier prompts | a:src/earlier.rs | Provider::OpenCode | Provider::Codex => None
 Up to 20 marks | a:crates/model/src/marks.rs | pub const MOST
+Pinned lines and copied places, and when they go | a:src/marked.rs | pub fn look
+The last five copied places | a:crates/model/src/marks.rs | pub const COPIES
 The list of earlier prompts | a:src/ui/marks.rs | pub fn open_prompts
 What the app is | a:README.md | # Weavr App
 Words that the command list knows | a:locales/en.json | key:words.alone

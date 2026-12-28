@@ -43,6 +43,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+Alt+Shift+Up` | Paneli kısalt |
 | `Ctrl+Alt+Shift+Down` | Paneli yükselt |
 | `Ctrl+Shift+F` | Bu terminalde bul |
+| `Ctrl+Shift+H` | Bu satırı işaretle ya da işaretini kaldır |
 | `Ctrl+Shift+C` | Seçimi kopyala |
 | `Ctrl+Shift+V` | Yapıştır |
 | `Ctrl+Shift+Q` | Sorular |
