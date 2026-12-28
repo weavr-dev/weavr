@@ -23,7 +23,7 @@ Başta terminallerinin önünde açılırlar. Hep göz önünde dursunlar isters
 | --- | --- |
 | `Enter` | Gönderir |
 | `Shift+Enter` | Yeni satır |
-| `@` | Adını anabileceğin kişilerin listesi |
+| `@` | Adını anabileceğin kişilerin listesi; ekipteki herkes için `@all` |
 | `/` | Ekip arkadaşlarının gösterdiği komutların listesi |
 | `:` ve iki harf | Emoji listesi |
 
@@ -59,9 +59,23 @@ Bir sözcüğü, ajanının başkaları için yaptığı bir işe bağlayabilirs
 4. Hangi terminale gideceğini seç: **O an öndeki terminal** ya da belli bir terminal.
 5. Başkaları `/` yazınca bulsun istersen **Ekip arkadaşların adını görür** ayarını aç.
 
-Şimdi Elif sana yazıyor: "/review sipariş sayfasına bakar mısın?". Ajanının alacağı satırın tamamını gösteren bir kart görürsün ve karar verirsin: **Ajana ver** ya da **Şimdi değil**. **Sen basmadan ajana hiçbir şey gitmez.**
+Şimdi Elif sana yazıyor: "/review sipariş sayfasına bakar mısın?". Ajanının alacağı satırın tamamını gösteren bir kart görürsün ve karar verirsin: **Ajana ver** ya da **Şimdi değil**. O komutun kendiliğinden çalışmasına izin vermediysen **sen basmadan ajana hiçbir şey gitmez.**
 
-Herkesin odasında Elif'in senin adını da anması gerekir: "@deniz /review sipariş sayfası".
+Herkesin odasında Elif'in senin adını da anması gerekir: "@deniz /review sipariş sayfası". `@all` yazılınca mesaj, bu adda komutu olan herkesin komutunu çağırır; yazanınkini çağırmaz.
+
+### Komut kendiliğinden çalışsın
+
+Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki terminal değil, belli bir terminal gerekir. Bundan sonra komutu çağıran mesaj, oradaki ajan boşa çıkar çıkmaz kart göstermeden ona gider. Kimin çağırdığını ve nereye gittiğini bir bildirim söyler, mesajın altında da yazar.
+
+> Neye izin verdiğini bil: ekiplerinden biri sana bu komutu yazınca bilgisayarında iş başlar. Mesajı o an okumamış olursun ve ajan, o terminaldeki izinleriyle çalışır.
+
+Şu durumlarda yine kartla sorulur:
+
+- terminal biriyle canlı paylaşılıyorsa, açık değilse ya da içinde ajan yoksa
+- yönerge dosyası yerinde yoksa
+- bir saatte, hepsi birlikte sayılarak, 10 komuttan sonra
+- ajan on dakika boşa çıkmadıysa
+- mesaj uygulama kapalıyken geldiyse
 
 Ekip arkadaşların komutun yalnızca adını görür; dosyasını ve terminalini görmez.
 
