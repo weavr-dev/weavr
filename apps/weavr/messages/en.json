@@ -1371,7 +1371,7 @@
   "help.more.remote.messages": "Off for every paired phone and browser until you turn it on for one. Needs remote access;\nweavr remote shows the devices and which of them may.",
   "help.cmd.remote.messages.on": "Say what that means and, if you agree, let one device do it",
   "help.cmd.remote.messages.off": "Take that back from one device, or from all; at once",
-  "help.arg.remote.messages.device": "The name or id of the phone or browser, as weavr remote shows them",
+  "help.arg.remote.messages.browser": "The name or id of the phone or browser, as weavr remote shows them",
   "help.cmd.daemon": "Stop the local service that keeps your terminals running",
   "help.cmd.daemon.stop": "Stop the local service; every terminal it runs ends",
   "help.cmd.daemon.run": "Run the local service here; weavr does this by itself",

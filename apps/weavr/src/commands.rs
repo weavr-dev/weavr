@@ -521,12 +521,12 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             RemoteAction::Messages { action } => {
                 let of = DeviceSwitch::Messages;
                 match action {
-                    MessagesAction::On { device } => {
-                        crate::browsers::let_device(&mut conn, &paths, m, of, &device).await
+                    MessagesAction::On { browser } => {
+                        crate::browsers::let_device(&mut conn, &paths, m, of, &browser).await
                     }
-                    MessagesAction::Off { device } => {
-                        let device = device.as_deref();
-                        crate::browsers::end_device(&mut conn, &paths, m, of, device).await
+                    MessagesAction::Off { browser } => {
+                        let browser = browser.as_deref();
+                        crate::browsers::end_device(&mut conn, &paths, m, of, browser).await
                     }
                 }
             }

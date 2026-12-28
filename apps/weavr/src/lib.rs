@@ -430,8 +430,8 @@ pub enum ApprovalAction {
 
 #[derive(Debug, Subcommand)]
 pub enum MessagesAction {
-    On { device: String },
-    Off { device: Option<String> },
+    On { browser: String },
+    Off { browser: Option<String> },
 }
 
 #[derive(Debug, Subcommand)]

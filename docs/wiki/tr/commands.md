@@ -132,6 +132,8 @@ Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve y
 | `weavr remote forget` | Bir tarayıcıyı unutur | `weavr remote forget phone` |
 | `weavr remote notices on` ◆ | Bir ajan bitince ya da bekleyince telefonların haber alabilir; başta böyledir | `weavr remote notices on` |
 | `weavr remote notices off` | İstese de hiçbir telefona haber vermez | `weavr remote notices off` |
+| `weavr remote messages on` ◆ | Bir telefonda ya da tarayıcıda ekip mesajlarını okuyup yazmanı sağlar; önce ne demek olduğunu söyler | `weavr remote messages on phone` |
+| `weavr remote messages off` | Bunu birinden ya da hepsinden geri alır | `weavr remote messages off` |
 | `weavr daemon stop` | Yerel servisi durdurur. **Bütün terminaller biter** | `weavr daemon stop` |
 
 Daha fazlası: [hesap](account.md), [terminallerin tarayıcıda](browser.md).

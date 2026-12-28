@@ -1371,7 +1371,7 @@
   "help.more.remote.messages": "Sen biri için açana kadar eşleşmiş bütün telefon ve tarayıcılarda kapalıdır. Uzaktan erişim gerekir;\nweavr remote cihazları ve hangilerinde açık olduğunu gösterir.",
   "help.cmd.remote.messages.on": "Bunun ne demek olduğunu söyle, onaylarsan bir cihazda aç",
   "help.cmd.remote.messages.off": "Bunu bir cihazdan ya da hepsinden hemen geri al",
-  "help.arg.remote.messages.device": "Telefonun ya da tarayıcının adı ya da kimliği; weavr remote gösterir",
+  "help.arg.remote.messages.browser": "Telefonun ya da tarayıcının adı ya da kimliği; weavr remote gösterir",
   "help.cmd.daemon": "Terminallerini çalışır tutan yerel servisi durdur",
   "help.cmd.daemon.stop": "Yerel servisi durdur; çalıştırdığı bütün terminaller sonlanır",
   "help.cmd.daemon.run": "Yerel servisi burada çalıştır; weavr bunu kendiliğinden yapar",

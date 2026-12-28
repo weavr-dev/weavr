@@ -132,6 +132,8 @@ What each choice means: [sharing](sharing.md). How a question goes: [questions a
 | `weavr remote forget` | Forgets one browser | `weavr remote forget phone` |
 | `weavr remote notices on` ◆ | Lets your phones hear that an agent has finished or waits; this is so at first | `weavr remote notices on` |
 | `weavr remote notices off` | Tells no phone, also when one asks | `weavr remote notices off` |
+| `weavr remote messages on` ◆ | Lets you read and write team messages on one phone or browser; says first what that means | `weavr remote messages on phone` |
+| `weavr remote messages off` | Takes that back from one, or from all | `weavr remote messages off` |
 | `weavr daemon stop` | Stops the local service. **Every terminal ends** | `weavr daemon stop` |
 
 More: [account](account.md), [your terminals in the browser](browser.md).

@@ -32,6 +32,7 @@ Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin
 | Terminallerinde yazanlar, proje yolları, ortam değişkenleri, dosyalar | Yalnızca bilgisayarında | Hayır |
 | Ekip arkadaşına soru ve yanıtı | İki bilgisayarda | Geçerken evet. Orada saklanmaz |
 | Ekip mesajları | Yazanların ve okuyanların bilgisayarlarında | Geçerken evet. Orada saklanmaz |
+| Bilgisayarınla kendi telefonun arasında giden ekip mesajları | Yalnızca iki uçta | Hayır, ikisinin arasında şifrelidir. Ekip arkadaşlarına giderken yukarıdaki gibi geçerler |
 | Kendi tarayıcındaki terminallerin | Yalnızca iki uçta | Hayır, bilgisayarınla tarayıcın arasında şifrelidir |
 | Paylaştığın terminallerin adı, açıklaması ve durumu; gösterdiğin ekip komutlarının adları | Bilgisayarında | Bağlıyken evet |
 | Bilgisayarında uzaktan erişimin açık olup olmadığı | Bilgisayarında | Bağlıyken evet. Orada saklanmaz |
