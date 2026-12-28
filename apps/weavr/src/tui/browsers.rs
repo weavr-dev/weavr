@@ -15,7 +15,7 @@ use super::shown::NAMES_FROM;
 use super::teammates::Sharings;
 use super::theme::Theme;
 use super::toasts::Opens;
-use crate::browsers::{Arrivals, before_answering, before_pairing, lasted, shown};
+use crate::browsers::{Arrivals, DeviceSwitch, before_pairing, lasted, shown};
 use crate::inbox::decided_line;
 use crate::ipc::{PairCode, PairPicture, PairState, RemoteBrowser, RemoteConnected, RemoteStatus};
 use crate::output::iso8601_utc;
@@ -387,7 +387,9 @@ impl App {
             }));
             let open = Capability::Ask.may_be_approved_in_browser();
             let browsers = status.browsers.iter().filter(|_| open);
-            items.extend(browsers.filter_map(|b| self.answers_item(b)));
+            items.extend(browsers.filter_map(|b| self.switch_item(DeviceSwitch::Questions, b)));
+            let browsers = status.browsers.iter();
+            items.extend(browsers.filter_map(|b| self.switch_item(DeviceSwitch::Messages, b)));
             items.push(self.item("tui.browsers.turn_off", Action::TurnBrowsersOff));
         } else if self.browsers.status.is_some() {
             items.push(self.item("tui.browsers.turn_on", Action::TurnBrowsersOn));
@@ -396,20 +398,24 @@ impl App {
         items
     }
 
-    /// The switch "May answer questions" of one browser; none from a service that does not offer
-    /// it (`conversation-6` S-1).
-    fn answers_item(&self, browser: &RemoteBrowser) -> Option<Item> {
-        let on = browser.remote_approval?;
+    /// A switch of one browser; none from a service that does not offer it (`conversation-6` S-1,
+    /// `conversation-9` S-1).
+    fn switch_item(&self, switch: DeviceSwitch, browser: &RemoteBrowser) -> Option<Item> {
+        let on = switch.of(browser)?;
         let (id, name) = (browser.id.clone(), shown(&browser.label, &browser.id));
         let state = self.texts.get(match on {
             true => "tui.browsers.on",
             false => "tui.browsers.off",
         });
         let args = [("browser", name.as_str()), ("state", &state)];
-        let label = self.texts.fmt("tui.browsers.may_answer", &args);
+        let label = match switch {
+            DeviceSwitch::Questions => "tui.browsers.may_answer",
+            DeviceSwitch::Messages => "tui.browsers.may_message",
+        };
+        let label = self.texts.fmt(label, &args);
         let action = match on {
-            true => Action::EndAnswering(id),
-            false => Action::AskLetAnswer { id, name },
+            true => Action::EndDevice(switch, id),
+            false => Action::AskLetDevice { switch, id, name },
         };
         Some(Item::new(label, action))
     }
@@ -539,24 +545,36 @@ impl App {
                     ..Panel::default()
                 }));
             }
-            Action::AskLetAnswer { id, name } => {
-                let said = before_answering(&self.texts, &name);
+            Action::AskLetDevice { switch, id, name } => {
+                let said = switch.before(&self.texts, &name);
+                let [title, yes] = match switch {
+                    DeviceSwitch::Questions => {
+                        ["tui.browsers.ask_answer_title", "tui.browsers.let_answer"]
+                    }
+                    DeviceSwitch::Messages => {
+                        ["tui.browsers.ask_message_title", "tui.browsers.let_message"]
+                    }
+                };
                 let lines = said.into_iter().flat_map(|text| [text, String::new()]);
                 self.overlay = Some(Overlay::Panel(Panel {
-                    title: self.texts.get("tui.browsers.ask_answer_title"),
+                    title: self.texts.get(title),
                     lines: lines.collect(),
                     items: vec![
                         self.item("tui.menu.back", Action::OpenPage(Page::Browsers)),
-                        self.item("tui.browsers.let_answer", Action::LetAnswer(id)),
+                        self.item(yes, Action::LetDevice(switch, id)),
                     ],
                     ..Panel::default()
                 }));
             }
-            Action::LetAnswer(id) => {
-                effects.push(Effect::Answering { id, on: true });
+            Action::LetDevice(switch, id) => {
+                let on = true;
+                effects.push(Effect::LetDevice { switch, id, on });
                 self.open_page(Page::Browsers, effects);
             }
-            Action::EndAnswering(id) => effects.push(Effect::Answering { id, on: false }),
+            Action::EndDevice(switch, id) => {
+                let on = false;
+                effects.push(Effect::LetDevice { switch, id, on });
+            }
             Action::ForgetBrowser(id) => {
                 let mut known = self.browsers.status.iter().flat_map(|s| &s.browsers);
                 let name = known.find(|b| b.id == id).map(|b| shown(&b.label, &b.id));
@@ -947,18 +965,67 @@ mod tests {
         assert_eq!(app.overlay_page(), Some(Page::Browsers), "back");
         click(&mut app, row);
         let id = || PHONE.to_owned();
-        let on = Effect::Answering { id: id(), on: true };
+        let switch = DeviceSwitch::Questions;
+        let on = Effect::LetDevice {
+            switch,
+            id: id(),
+            on: true,
+        };
         assert_eq!(click(&mut app, "Yanıtlanabilsin"), [on]);
         assert_eq!(app.overlay_page(), Some(Page::Browsers));
 
         // Taking it back asks nothing.
         let mut app = paired(Some(true));
         let row = "Soru yanıtlanabilir: Chrome · Android (açık)";
-        let off = Effect::Answering {
+        let off = Effect::LetDevice {
+            switch,
             id: id(),
             on: false,
         };
         assert_eq!(click(&mut app, row), [off]);
+    }
+
+    /// `conversation-9` S-1, S-2: the same for messages, in every build. The text stands there
+    /// first, Enter alone changes nothing, and taking it back asks nothing.
+    #[test]
+    fn a_phone_gets_the_messages_only_after_its_text_was_shown() {
+        let with = |may: Option<bool>| {
+            let mut app = paired(None);
+            let mut now = app.browsers.status.clone().unwrap();
+            now.browsers[0].remote_messages = may;
+            let _ = app.browsers_told(Some(now));
+            app.open_page(Page::Browsers, &mut Vec::new());
+            app
+        };
+        let effect = |on: bool| Effect::LetDevice {
+            switch: DeviceSwitch::Messages,
+            id: PHONE.into(),
+            on,
+        };
+        assert!(!said(&with(None)).contains("Mesaj"), "an older service");
+        let mut app = with(Some(false));
+        let row = "Mesaj okunup yazılabilir: Chrome · Android (kapalı)";
+        assert!(click(&mut app, row).is_empty(), "asks first");
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no text")
+        };
+        let lines = panel.lines.join(" ");
+        for part in [
+            "bu bilgisayarda duran ekip mesajlarını okuyabilecek",
+            "senin adına yazabileceksin",
+            "iş başlatabilir",
+            "o cihazı eline alan herkes",
+            "bu bilgisayardaki bir tarayıcı için açma",
+        ] {
+            assert!(lines.contains(part), "{part}: {lines}");
+        }
+        app.a_while_later(AREA);
+        assert!(app.on_keys(b"\r", AREA).is_empty());
+        assert_eq!(app.overlay_page(), Some(Page::Browsers), "back");
+        click(&mut app, row);
+        assert_eq!(click(&mut app, "Okunup yazılabilsin"), [effect(true)]);
+        let row = "Mesaj okunup yazılabilir: Chrome · Android (açık)";
+        assert_eq!(click(&mut with(Some(true)), row), [effect(false)]);
     }
 
     /// WR-SEC-13, and a service from before it.

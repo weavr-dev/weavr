@@ -410,6 +410,10 @@ pub enum RemoteAction {
         #[command(subcommand)]
         action: NoticesAction,
     },
+    Messages {
+        #[command(subcommand)]
+        action: MessagesAction,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]
@@ -422,6 +426,12 @@ pub enum NoticesAction {
 pub enum ApprovalAction {
     On { browser: String },
     Off { browser: Option<String> },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MessagesAction {
+    On { device: String },
+    Off { device: Option<String> },
 }
 
 #[derive(Debug, Subcommand)]
