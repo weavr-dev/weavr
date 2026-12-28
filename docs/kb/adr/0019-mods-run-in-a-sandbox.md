@@ -3,7 +3,7 @@
 - **Status:** Accepted · amended by: ADR-0024 (the app tells the local service the names of mods of the gallery that are on, for the daily count; a mod itself still sends it nothing)
 - **Date:** 2026-12-25
 - **Decided by:** Founder, for the goal ("people should be able to build their own things here and bring them into the app", translated) and, on 2026-12-25, for bringing it in with its new dependency; the way under delegated approval
-- **Related:** ADR-0006, ADR-0014, WR-ARC-02, WR-SEC-03, WR-SEC-04, WR-SEC-06, WR-SEC-07, `mods-1`, `mods-2`, `mods-3`
+- **Related:** ADR-0006, ADR-0014, WR-ARC-02, WR-SEC-03, WR-SEC-04, WR-SEC-06, WR-SEC-07, `mods-1`, `mods-2`, `mods-3`, `mods-4`
 
 ## Context
 

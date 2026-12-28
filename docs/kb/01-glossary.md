@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-27 (v1.18) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-28 (v1.19) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -98,6 +98,7 @@ A surface concept: the desktop app and the web client know it (🟡).
 | Side part | `side_part` | What can stand beside the terminals: the column, the team's messages, a panel of a mod. Each can stand at the left, the right or the bottom, open or small. Desktop app only (🟡) |
 | Strip | `strip` | What stays of a side while something at it is small. The column is there with the same rows without their words, another side part with a sign. The parts that are small at one side share one strip (🟡) |
 | Landing | `drop_place` | The place that a tab, a pane or a side part would take if it were put down now, or why it cannot. Nothing has moved yet. Desktop app only (🟡) |
+| Mark | `marks` | A sign on the bar at the right of a terminal that leads to a row of it: a prompt, a line its owner pinned, or a place text was copied from. Only in the app and only while the terminal is open there. A pinned line is not a `pin`: that is a terminal in the list. Desktop app only (🟡) |
 
 ## Counting
 
