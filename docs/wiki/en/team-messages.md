@@ -43,7 +43,7 @@ A Windows notification names the person, never the text.
 
 The Weavr app on a phone shows the messages that are kept on **your own computer**, and you can write there. It works while that computer is on and has [remote access](browser.md) turned on. If you have several computers, the phone shows the messages of one at a time.
 
-It is off for every phone and browser until you turn it on for one, at the computer:
+It is off for every phone and browser until you turn it on for one, at the computer: in the app under **Settings** → **Remote access**, where you are also asked right after you paired a phone. Or with this command:
 
 ```sh
 weavr remote messages on "Weavr app on Pixel 8"
@@ -51,7 +51,7 @@ weavr remote messages on "Weavr app on Pixel 8"
 
 Weavr says first what that means. Whoever holds the phone can then read your messages and write in your name, and a message may start work at teammates whose commands run by themselves. The same switch is in the settings of the terminal interface, under **Remote access**. `weavr remote messages off` takes it back at once.
 
-- Your teammates see that you wrote, not that it was on a phone.
+- Your teammates see that you wrote, not that it was on a phone. On your own computer the message says from which one.
 - `@name`, `@all` and commands mean the same as at the computer, also your own command.
 - The phone keeps no messages.
 - For a new message there is no notice on the phone yet.
