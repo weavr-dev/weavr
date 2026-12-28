@@ -88,11 +88,14 @@ Herkes yayımlayabilir. Uygulama her kaydın yanında, Weavr'dan birinin bu sür
 
 ## Kurduklarınla ilgilen
 
-Açık olan ve paneli bulunan her mod terminal listesinde **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Bir paneli adından tutup pencerenin başka bir kenarına sürükle, ya da üstündeki üç noktayı kullan: nasıl olduğu [masaüstü uygulaması](desktop-app.md) sayfasında. Oradaki ya da panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel terminallerin üstüne açılır.
+Açık olan ve paneli bulunan her mod terminal listesinde **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Bir paneli adından tutup pencerenin başka bir kenarına sürükle, ya da üstündeki üç noktayı kullan: nasıl olduğu [masaüstü uygulaması](desktop-app.md) sayfasında. Oradaki ya da panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel harflerin yanında açılır, böylece sıradaki harflere geçebilirsin.
 
-Ayarlarda, **Kurulu** altında:
+Durum çizgisi gibi yalnızca bir satır yüksekliğindeki panelde düğme görünmez. Aynı menü için panele sağ tıkla: **Bu modun ayarları** ve **Düğmelerini göster** de oradadır.
 
-- **Bu modun ayarları** ve **Nerede dursun**: solda, sağda, üstte, altta ya da pencere olarak. Panelinin kenarını da sürükleyebilirsin.
+Ayarlarda, **Kurulu** altında her mod tek satırdır; oradan açıp kapatabilir ya da kaldırabilirsin. **Ayarlar** düğmesi modun kendi sayfasını açar:
+
+- Modun kendi ayarları ve **Nerede dursun**: solda, sağda, üstte, altta ya da pencere olarak. Panelinin kenarını da sürükleyebilirsin.
+- **Panelini göster** ve **Düğmelerini göster**.
 - **Ayrıntılar** ne yazdığını ve hatalarını gösterir.
 - **Güncelle**, yeni sürüm olunca belirir. Sen basmadan hiçbir şey değişmez.
 - **Kaldır**, klasörünü ve sakladığı her şeyi siler.

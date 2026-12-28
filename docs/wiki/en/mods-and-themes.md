@@ -88,11 +88,14 @@ Anybody can publish. The app writes on each entry whether somebody at Weavr has 
 
 ## Look after them
 
-Every mod that is on and has a panel stands under **Mods** in the list of terminals. A press shows its panel or hides it. Drag a panel by its name to another side of the window, or use the three dots at its top: [the desktop app](desktop-app.md) says how. **Make it small**, there or in the head of the panel, leaves only two letters of its name at that side: point at them, and the panel opens over the terminals.
+Every mod that is on and has a panel stands under **Mods** in the list of terminals. A press shows its panel or hides it. Drag a panel by its name to another side of the window, or use the three dots at its top: [the desktop app](desktop-app.md) says how. **Make it small**, there or in the head of the panel, leaves only two letters of its name at that side: point at them, and the panel opens beside them, so that you can go on to the next two letters.
 
-In the settings, under **Installed**:
+A panel that is only a line high, such as a status line, shows no buttons. Right-click it for the same menu: it also has **Settings of this mod** and **Show its buttons**.
 
-- **Settings of this mod**, and **Where it stands**: left, right, top, bottom or as a window. You can also drag the edge of its panel.
+In the settings, under **Installed**, each mod is one row that you can turn on or off or remove. **Settings** opens its own page:
+
+- Its own settings, and **Where it stands**: left, right, top, bottom or as a window. You can also drag the edge of its panel.
+- **Show its panel** and **Show its buttons**.
 - **Details** shows what it wrote and its errors.
 - **Update** appears when there is a newer version. Nothing is replaced before you press.
 - **Remove** takes its folder and everything it kept away.
