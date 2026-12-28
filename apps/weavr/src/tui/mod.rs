@@ -109,6 +109,8 @@ const CONTINUES: u32 = 4;
 const UNSEEN: u32 = 9;
 /// The service's contract from which it keeps pinned tabs.
 const PINS: u32 = 18;
+/// The service's contract from which it is told that a person is here.
+const HERE: u32 = 20;
 /// Until the next workspace goes on, when something started in the one before (🟡 `adapter-13`
 /// D-1): a computer that has just started is not loaded with every agent at once.
 const NEXT_GOES_ON_AFTER: Duration = Duration::from_secs(1);
@@ -562,6 +564,7 @@ async fn event_loop(
         }
         app.tick(std::time::Instant::now());
         app.look_at_window(area, std::time::Instant::now());
+        service.tell_here(app);
         service.look_into(app);
         let waiting = !keys.is_empty() || !events.is_empty();
         if !waiting || drawn.is_none_or(|at| at.elapsed() >= DRAW_WITHIN) {
@@ -1005,6 +1008,14 @@ impl Service<'_> {
             };
             let _ = reports.send(Report::Update(ask, told));
         });
+    }
+
+    /// Says that somebody uses this window, if they do. Lost, it is said again soon.
+    fn tell_here(&self, app: &mut App) {
+        if self.conn.contract >= HERE && app.tells_here(std::time::Instant::now()) {
+            let paths = self.paths.clone();
+            tokio::spawn(async move { ask_beside(&paths, Request::PersonHere).await });
+        }
     }
 
     /// The same about the daily count, of a service that knows it.

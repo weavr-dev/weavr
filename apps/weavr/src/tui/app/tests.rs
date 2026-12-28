@@ -37,6 +37,25 @@ fn typed_bytes_go_to_the_focused_session() {
     );
 }
 
+/// `notify-1` N-3: keys and the mouse, but not what the terminal says by itself.
+#[test]
+fn the_service_is_told_now_and_then_that_somebody_is_here() {
+    let mut app = app_with_one_session();
+    let begin = std::time::Instant::now();
+    let at = |second| begin + std::time::Duration::from_secs(second);
+    assert!(!app.tells_here(at(0)), "it was only opened");
+    app.on_keys_at(b"\x1b]11;rgb:ffff/ffff/ffff\x07", AREA, at(0));
+    assert!(!app.tells_here(at(0)));
+    app.on_keys_at(b"l", AREA, at(1));
+    assert!(app.tells_here(at(1)));
+    assert!(!app.tells_here(at(60)), "nothing since");
+    app.on_keys_at(b"\x1b[<35;5;5M", AREA, at(61));
+    assert!(app.tells_here(at(61)), "the mouse moved");
+    app.on_keys_at(b"s", AREA, at(70));
+    assert!(!app.tells_here(at(70)), "too soon to say it again");
+    assert!(app.tells_here(at(81)));
+}
+
 #[test]
 fn prefix_percent_splits_focused_pane() {
     let mut app = app_with_one_session();
