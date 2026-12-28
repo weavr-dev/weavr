@@ -8,6 +8,7 @@ mod continuing;
 mod followed;
 mod helpers;
 mod idle;
+mod notices;
 #[cfg(target_os = "linux")]
 mod orphans;
 mod person;
@@ -202,6 +203,7 @@ struct DaemonHandler {
     remote: Arc<RemoteAccess>,
     /// The open interfaces that show who is connected.
     windows: SignWindows,
+    notices: notices::Switch,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
     count: Arc<crate::count::Count>,
@@ -261,6 +263,7 @@ impl DaemonHandler {
             sizes,
             remote,
             windows,
+            notices: notices::Switch::load(paths),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
             count: Arc::new(crate::count::Count::new(paths)),
@@ -1063,6 +1066,7 @@ impl DaemonHandler {
             Request::TalkRead { room } => self.talk.read(&room),
             Request::TalkCommands { names } => self.talk.show_commands(names),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
+            Request::RemoteNotices { on } => self.notices.set(on),
             Request::RemotePair => self.remote_pair(),
             Request::DecidedInBrowser => Response::DecidedInBrowser {
                 request_ids: self.conversations.browser_news(),
@@ -1157,6 +1161,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::RemoteSet { .. }
         | Request::RemoteForget { .. }
         | Request::RemoteApproval { .. }
+        | Request::RemoteNotices { .. }
         | Request::Conversation { .. }
         | Request::Conversations
         | Request::Questions
@@ -1331,6 +1336,7 @@ impl Handler for DaemonHandler {
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
+            Request::RemoteNotices { on } => self.notices.set(on),
             // Refused in `handle_from` when it may not.
             Request::MayAsk => Response::Json {
                 value: serde_json::Value::Null,

@@ -142,7 +142,7 @@ impl Panes {
         self.busy().iter().cloned().collect()
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn takes(&self, session: &str) {
         self.busy().insert(session.to_owned());
     }

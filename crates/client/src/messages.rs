@@ -60,7 +60,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 19: [`Request::CountStatus`] and the three below it. A service that says 16, 17 or 18 may know
 /// them, but takes no yes: a surface shows it neither the question nor a switch.
-pub const CONTRACT: u32 = 19;
+///
+/// 20: [`Request::RemoteNotices`]; `notices` in a [`RemoteStatus`].
+pub const CONTRACT: u32 = 20;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -345,6 +347,12 @@ pub enum Request {
         /// Its id. Without one it is turned off for all.
         #[serde(default)]
         browser: Option<String>,
+    },
+    /// Whether this computer may tell its owner's phones that an agent has finished or waits
+    /// (`notify-1` N-6), whichever account is here. It is so until it is turned off, and says
+    /// nothing before a phone asks for it. `on` is a person's; [`Response::Saved`].
+    RemoteNotices {
+        on: bool,
     },
     /// The questions that were decided on in a browser while no window was open
     /// (`conversation-6` A-2). Each is told once: [`Response::DecidedInBrowser`].
@@ -1055,6 +1063,10 @@ pub struct RemoteStatus {
     /// for a minute also one whose sharing ended; the one that was shared first comes first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<RemoteShared>,
+    /// The switch of [`Request::RemoteNotices`]; it does not depend on `on`. `None`: the service
+    /// is from before it, and a surface shows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices: Option<bool>,
 }
 
 /// One live sharing, and what came of it so far (`remote-2` R-7): a short visit counts as well.
@@ -1280,6 +1292,25 @@ mod tests {
             end_live: false,
         };
         assert_eq!(request, expected);
+    }
+
+    /// `notify-1` N-6: a service from before the switch has none, which is not "off".
+    #[test]
+    fn an_earlier_service_has_no_switch_for_phones() {
+        let mut said = serde_json::json!({"on": true, "connected": [], "browsers": [],
+            "offer": 0, "pairing": {"state": "none"}});
+        for switch in [None, Some(false), Some(true)] {
+            if let Some(on) = switch {
+                said["notices"] = on.into();
+            }
+            let status: RemoteStatus = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(status.notices, switch);
+            let again = serde_json::json!(status);
+            assert_eq!(again.get("notices"), said.get("notices"));
+        }
+        let request = r#"{"type":"RemoteNotices","on":false}"#;
+        let expected = Request::RemoteNotices { on: false };
+        assert_eq!(serde_json::from_str::<Request>(request).unwrap(), expected);
     }
 
     /// `adapter-8` AC-9: a list from an earlier service names no work, and says so.
