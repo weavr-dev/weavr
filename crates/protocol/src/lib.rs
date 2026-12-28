@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod remote;
-pub use remote::{RefuseReason, RemoteOpenBody, RemoteRefuseBody};
+pub use remote::{RefuseReason, RemoteOpenBody, RemoteRefuseBody, RemoteSwitchBody};
 
 /// The contract version this build speaks.
 pub const VERSION: u32 = 1;
@@ -31,6 +31,9 @@ pub enum Kind {
     RemoteOpen,
     /// The device's answer when it will not join that stream.
     RemoteRefuse,
+    /// Whether remote access is on at the device (`remote-5`). Only to a relay that named
+    /// [`remote::SWITCH_FEATURE`].
+    RemoteSwitch,
     /// What a person writes to their team, or to one of it (`conversation-4`). Only between
     /// sides that named [`TALK`].
     Talk,
@@ -332,6 +335,7 @@ mod tests {
             "receipt-talk",
             "receipt-kept",
             "receipt-kept-told",
+            "remote-switch",
         ] {
             let text = contract(name);
             let envelope = parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"));
@@ -351,6 +355,19 @@ mod tests {
         let present: PresentBody =
             serde_json::from_value(parse(&contract("present")).unwrap().body).unwrap();
         assert!(is_id(&present.account, "acc_"));
+    }
+
+    /// `remote-5` AC-4.
+    #[test]
+    fn ac_4_the_word_about_the_switch_reads_the_same_at_both_ends() {
+        let envelope = parse(&contract("remote-switch")).unwrap();
+        assert_eq!(envelope.kind, Kind::RemoteSwitch);
+        let body: RemoteSwitchBody = serde_json::from_value(envelope.body.clone()).unwrap();
+        assert_eq!(body, RemoteSwitchBody { on: false });
+        assert_eq!(serde_json::to_value(&body).unwrap(), envelope.body);
+        for unsaid in ["{}", r#"{"on": null}"#, r#"{"on": "off"}"#] {
+            assert!(serde_json::from_str::<RemoteSwitchBody>(unsaid).is_err());
+        }
     }
 
     /// `conversation-5` R-2.

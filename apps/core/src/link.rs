@@ -70,9 +70,18 @@ pub struct Link {
     hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
 }
 
-/// The id of the account that is linked, and its connection's queue of outgoing envelopes;
+/// The link that stands.
+struct Standing {
+    /// The id of the account that is linked.
+    account: String,
+    /// What the relay at the other end can do.
+    features: Vec<String>,
+    /// The connection's queue of outgoing envelopes.
+    out: tokio::sync::mpsc::UnboundedSender<String>,
+}
+
 /// `None` while not linked.
-type Outbox = Arc<Mutex<Option<(String, tokio::sync::mpsc::UnboundedSender<String>)>>>;
+type Outbox = Arc<Mutex<Option<Standing>>>;
 
 fn set(state: &Arc<Mutex<LinkState>>, value: LinkState) {
     if let Ok(mut guard) = state.lock() {
@@ -107,17 +116,32 @@ impl Link {
         };
         let outbox = self.outbox.lock();
         outbox.is_ok_and(|o| {
-            let its = o.as_ref().filter(|(linked, _)| linked == account);
-            its.is_some_and(|(_, tx)| tx.send(text).is_ok())
+            let its = o.as_ref().filter(|link| link.account == account);
+            its.is_some_and(|link| link.out.send(text).is_ok())
         })
+    }
+
+    /// Sends what `word` says of the account that is linked, if the relay can do `feature`. No two
+    /// of these overlap: whichever looked last is also sent last.
+    pub fn tell(&self, feature: &str, word: impl FnOnce(&str) -> Option<weavr_protocol::Envelope>) {
+        let Ok(outbox) = self.outbox.lock() else {
+            return;
+        };
+        if let Some(link) = &*outbox
+            && link.features.iter().any(|f| f == feature)
+            && let Some(envelope) = word(&link.account)
+            && let Ok(text) = serde_json::to_string(&envelope)
+        {
+            let _ = link.out.send(text);
+        }
     }
 
     /// Whether an envelope of `account` could leave now.
     pub fn stands(&self, account: &str) -> bool {
         let outbox = self.outbox.lock();
         outbox.is_ok_and(|o| {
-            let its = o.as_ref().filter(|(linked, _)| linked == account);
-            its.is_some_and(|(_, tx)| !tx.is_closed())
+            let its = o.as_ref().filter(|link| link.account == account);
+            its.is_some_and(|link| !link.out.is_closed())
         })
     }
 
@@ -281,9 +305,13 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
     };
     set(state, LinkState::Connected { since_ms: now_ms() });
     tracing::info!(server = %account.server, "linked to the relay");
-    let (tx, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
     if let Ok(mut outbox) = wiring.outbox.lock() {
-        *outbox = Some((account.account_id.clone(), tx));
+        *outbox = Some(Standing {
+            account: account.account_id.clone(),
+            features: features.clone(),
+            out,
+        });
     }
     let hooks = wiring.hooks.get().cloned();
     if let Some(h) = &hooks {
@@ -437,8 +465,21 @@ mod tests {
             &self,
             account: &str,
         ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-            *self.outbox.lock().unwrap() = Some((account.to_owned(), tx));
+            self.stand_in_with(account, &[])
+        }
+
+        /// The same to a relay that can do `features`.
+        pub(crate) fn stand_in_with(
+            &self,
+            account: &str,
+            features: &[&str],
+        ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+            let (out, rx) = tokio::sync::mpsc::unbounded_channel();
+            *self.outbox.lock().unwrap() = Some(Standing {
+                account: account.to_owned(),
+                features: features.iter().map(|f| (*f).to_owned()).collect(),
+                out,
+            });
             rx
         }
 

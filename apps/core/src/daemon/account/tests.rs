@@ -19,6 +19,7 @@ mod login_relay;
 use login_relay::{Said, relay};
 
 mod switching;
+mod told;
 
 const STORE: &str = "WEAVR_CREDENTIAL_FILE";
 const GRANT: &str = "grt_4142434445464748494a4b4c";

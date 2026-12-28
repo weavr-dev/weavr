@@ -136,6 +136,16 @@ impl Relay {
         say(&mut joined.socket, "welcome", RELAY_ACCOUNT, json!({})).await;
         (hello, joined.socket)
     }
+
+    /// The same as a relay that can do `features`.
+    pub async fn link_with(&mut self, features: &[&str]) -> Socket {
+        let mut socket = self.next().await.socket;
+        assert_eq!(text_of(&mut socket).await["type"], "hello");
+        let body = json!({"version": 1, "server_time": "2026-12-28T10:00:00Z",
+            "account_id": ACCOUNT, "device_id": DEVICE, "features": features});
+        say(&mut socket, "welcome", RELAY_ACCOUNT, body).await;
+        socket
+    }
 }
 
 /// The next envelope on the link that is not a listing of shared sessions.

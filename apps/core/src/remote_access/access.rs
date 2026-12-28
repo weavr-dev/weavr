@@ -423,6 +423,13 @@ impl RemoteAccess {
         self.inner().store.is_on()
     }
 
+    /// The same for the account with this id; `None` if this computer is not in it now.
+    pub fn is_on_for(&self, account_id: &str) -> Option<bool> {
+        let inner = self.inner();
+        let here = inner.account.as_ref()?.account_id == account_id;
+        here.then(|| inner.store.is_on())
+    }
+
     /// For a thread to hold for as long as it types; `shared`: for a teammate.
     pub fn typist(&self, shared: bool) -> Arc<()> {
         Arc::clone(&self.typists[usize::from(shared)])

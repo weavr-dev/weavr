@@ -244,6 +244,36 @@ async fn ac_4_a_computer_with_remote_access_off_refuses_every_call() {
     assert!(relay.joined.try_recv().is_err(), "it joined nothing");
 }
 
+/// `remote-5`: the relay hears of the switch when a link stands and at every turn, on that link.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_2_the_relay_is_told_whether_remote_access_is_on() {
+    let mut relay = Relay::start().await;
+    let home = computer(&relay.server, true);
+    let on = json!({"on": true});
+    let off = json!({"on": false});
+    let mut link = relay.link_with(&["remote.switch.1"]).await;
+    let word = text_of(&mut link).await;
+    assert_eq!(word["type"], "remote_switch", "{word}");
+    assert_eq!(word["body"], on);
+    ok(&home, &["remote", "off"]);
+    let word = text_of(&mut link).await;
+    assert_eq!(word["type"], "remote_switch", "{word}");
+    assert_eq!(word["body"], off);
+    // It still answers for itself, and nothing else was said.
+    call(&mut link, RELAY_ACCOUNT, STREAM).await;
+    assert_eq!(text_of(&mut link).await["type"], "remote_refuse");
+    drop(link);
+    let mut link = relay.link_with(&["remote.switch.1"]).await;
+    assert_eq!(text_of(&mut link).await["body"], off, "a new link");
+    drop(link);
+
+    // A relay from before this word would answer it with an error.
+    let mut link = relay.link_with(&["talk"]).await;
+    ok(&home, &["remote", "off"]);
+    call(&mut link, RELAY_ACCOUNT, STREAM).await;
+    assert_eq!(text_of(&mut link).await["type"], "remote_refuse");
+}
+
 /// `remote-2`, AC-11, AC-12: a call that names a grant never leads to the owner's own access,
 /// which is on here. In a released program there is no sharing it could be about.
 #[tokio::test(flavor = "multi_thread")]
