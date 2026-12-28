@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-28 (v1.26) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-28 (v1.27) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -126,6 +126,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-9`](../specs/2026-12-24-session-9.md) | `session` | Pinned terminals, in the desktop app | — | v1, implemented |
 | [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v3, implemented |
 | [`session-11`](../specs/2026-12-27-session-11.md) | `session` | A pane and a tab at another place, and a tab that is pinned | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
+| [`session-12`](../specs/2026-12-28-session-12.md) | `session` | A paste into Claude Code that can be read in the message | — | v1 (🟡, behaviour, limit and setting decided by the founder, 2026-12-28; details under delegated approval), implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -160,6 +161,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | ✅ v3 (2026-12-25, founder), v6 (🟡); watching may open with a risk that is accepted ([`60`](60-security.md)), typing stays closed (✅ 2026-12-26, founder) |
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
 | [`remote-4`](../specs/2026-12-26-remote-4.md) | `remote` (🟡 new) | Pairing a browser with a picture (QR code) of the code, and copying the code | B6, own devices only | ✅ v1 (2026-12-26, founder), details under delegated approval |
+| [`remote-5`](../specs/2026-12-28-remote-5.md) | `remote` (🟡 new), `protocol` | The owner's list of computers says where remote access is off, and does not offer to open it | B6, own devices only | v1 (🟡, asked for by the founder 2026-12-28; details under delegated approval), implemented |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |
 | [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
 | [`update-3`](../specs/2026-12-26-update-3.md) | `update` | An update needs the same SHA-256 at weavr.dev and at GitHub (ADR-0023) | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval), implemented |
@@ -174,7 +176,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`arrange-3`](../specs/2026-12-27-arrange-3.md) | surface: desktop app | How a pinned tab looks, and pinning by moving | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented. Still open, as the spec says: two names that begin the same have the same letters, and the web client does not tell a pinned tab apart |
 | [`arrange-4`](../specs/2026-12-27-arrange-4.md) | surface: desktop app | The list, the team's messages and panels of mods stand at the left, the right or the bottom, open or small | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented in part: the list and the messages at the left or right, panels at all three sides, small parts and looking at them, moving, designs and "as usual" with "Undo". Not yet: the list and the messages at the bottom, one pane at a time in a narrow window |
 | [`arrange-5`](../specs/2026-12-27-arrange-5.md) | surface: desktop app | The list shows agents only, on one line each if its owner wants, and background work of an agent in one row | — | v1, implemented (goal decided by the founder, 2026-12-27; details under delegated approval) |
-| [`marks-1`](../specs/2026-12-28-marks-1.md) | surface: desktop app | Marks beside a terminal: lines its owner pinned, and places text was copied from | — | v1 (🟡, asked for by the founder 2026-12-28; details under delegated approval), implemented |
+| [`marks-1`](../specs/2026-12-28-marks-1.md) | surface: desktop app | Marks beside a terminal: signs in a margin for pinned lines and prompts, and a light on the line one goes to | — | v2 (🟡, asked for by the founder, 2026-12-28; details under delegated approval), implemented |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.
