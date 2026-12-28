@@ -28,11 +28,11 @@ The login of Weavr at GitHub has no right to repositories and gets none. The lis
 | # | Behaviour |
 | --- | --- |
 | N-1 | `#` at the beginning of a word opens the open pull requests and issues, the newest first. A button below the field does the same. Keys, mouse and Escape are those of the other lists (W-4 of [`conversation-5`](2026-12-26-conversation-5.md)) |
-| N-2 | Digits leave the numbers that begin with them, an equal one first. Letters leave the titles that have a word beginning with them; `-` stands between several words, because a space ends the list |
+| N-2 | Digits leave the numbers that begin with them, an equal one first. Letters leave the titles that have a word beginning with them; `-` stands between several words, because a space ends the list. Fifty rows are drawn at most; typing brings the others |
 | N-3 | A row has a sign for pull request, draft or issue, the number, the title, who opened it, and the repository. A screen reader says all of it |
 | N-4 | **Which repositories.** Those that git's settings in the folders of the workspaces name as a remote at github.com: first the workspace in front, then the others in the order of the column; in each `origin`, then `upstream`, then the rest. Five at most. Of each the newest 50 pull requests and 50 issues. No program is started to find them |
 | N-5 | **Which login.** The one Weavr is logged in with, if `gh` has it, otherwise the one that is active in `gh`. The list says which. Nothing is switched |
-| N-6 | GitHub is asked when the list opens and what is known is older than a minute, never for a key. Meanwhile the earlier list stays. After a failure it is asked again after 15 seconds at the earliest. Another account or other repositories begin anew |
+| N-6 | GitHub is asked while the list is open and what is known is older than a minute, never for a key. Meanwhile the earlier list stays. After a failure it is asked again after 15 seconds at the earliest. Another account begins anew, and other workspaces are asked about at once |
 | N-7 | Instead of an empty list it says what is missing: `gh` is not installed, `gh` has no login, GitHub does not answer, no workspace belongs to a repository at github.com, or nothing is open. If only some repositories do not answer, the others are listed and one line names the first that is missing |
 
 ### 3.2 What is written and what is read
