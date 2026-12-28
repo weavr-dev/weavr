@@ -79,7 +79,7 @@ The Weavr app on a phone can tell you that an agent has finished or waits for yo
 
 - An agent that finished is told about if it worked for at least 30 seconds.
 - Nothing is sent about a terminal that you have in front of you: open in a browser or on the phone, or in a window on the computer that you used within the last two minutes. If you leave a window standing open, you hear of its agents again after that.
-- `weavr remote notices off` ends it for a computer, whatever a phone asks for. `weavr remote` shows how it stands.
+- **Settings** → **Remote access** in the app has a switch that ends it for this computer, whatever a phone asks for. `weavr remote notices off` does the same, and `weavr remote` shows how it stands.
 
 What the server learns from it is on the page [what the server sees](what-the-server-sees.md).
 
