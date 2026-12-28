@@ -1458,6 +1458,81 @@ pub(crate) mod tests {
         assert!(!h.access.is_on(), "not on without being saved");
     }
 
+    /// `conversation-9` AC-2, as a stream meets the rule: what each row leaves of it, and that
+    /// neither another device's switch nor the one for questions opens it (WR-SEC-03).
+    #[test]
+    fn ac_2_messages_are_for_a_proved_device_with_its_own_switch() {
+        type Change = fn(&Home, &str, &str);
+        let rows: [(&str, Change, Standing); 9] = [
+            ("never set", |_, _, _| (), Standing::SwitchedOff),
+            (
+                "on",
+                |h, phone, _| assert!(h.access.allow(Switch::Messages, phone).unwrap()),
+                Standing::Allowed,
+            ),
+            (
+                "off",
+                |h, phone, _| assert!(h.access.end(Switch::Messages, Some(phone)).unwrap()),
+                Standing::SwitchedOff,
+            ),
+            (
+                "only another device",
+                |h, _, desk| assert!(h.access.allow(Switch::Messages, desk).unwrap()),
+                Standing::SwitchedOff,
+            ),
+            (
+                "only questions",
+                |h, phone, _| assert!(h.access.allow(Switch::Questions, phone).unwrap()),
+                Standing::SwitchedOff,
+            ),
+            (
+                "off for all",
+                |h, phone, _| {
+                    h.access.allow(Switch::Messages, phone).unwrap();
+                    h.access.end(Switch::Messages, None).unwrap();
+                },
+                Standing::SwitchedOff,
+            ),
+            (
+                "forgotten",
+                |h, phone, _| {
+                    h.access.allow(Switch::Messages, phone).unwrap();
+                    h.access.forget(phone).1.unwrap();
+                },
+                Standing::Never,
+            ),
+            (
+                "remote access off",
+                |h, phone, _| {
+                    h.access.allow(Switch::Messages, phone).unwrap();
+                    h.access.turn_off().1.unwrap();
+                },
+                Standing::Never,
+            ),
+            (
+                "the account gone",
+                |h, phone, _| {
+                    h.access.allow(Switch::Messages, phone).unwrap();
+                    assert!(h.access.removed().is_some());
+                },
+                Standing::Never,
+            ),
+        ];
+        for (what, change, expected) in rows {
+            let h = home_with(RemoteLimits::default());
+            let (phone, desk) = (h.paired([1; 32]).id, h.paired([2; 32]).id);
+            let unproved = h.access.admit(&call()).unwrap();
+            let ticket = h.stream([1; 32]);
+            change(&h, &phone, &desk);
+            let stands = |t: &Ticket| t.gate().standing(Switch::Messages);
+            assert_eq!(stands(&ticket), expected, "{what}");
+            assert_eq!(stands(&unproved), Standing::Never, "{what}, not proved");
+            let gate = ticket.gate();
+            drop(ticket);
+            assert_eq!(gate.standing(Switch::Messages), Standing::Never, "{what}");
+        }
+    }
+
     const BOTH: [Switch; 2] = [Switch::Questions, Switch::Messages];
 
     /// `conversation-6` S-1, `conversation-9` S-1: also for a browser that had it.

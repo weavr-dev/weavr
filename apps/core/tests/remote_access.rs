@@ -319,6 +319,94 @@ async fn an_agent_that_waits_is_told_once_a_phone_wants_it() {
     assert_eq!(json(&home, &["remote", "--json"])["notices"], false);
 }
 
+/// `conversation-9`: the whole way between the phone and the relay, with the teams that the relay
+/// knows. The phone's words leave as the computer's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
+    let mut relay = Relay::start().await;
+    let home = paired_computer(&relay.server, true);
+    let file = home.path().join("remote.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    kept["browsers"][0]["remote_messages"] = true.into();
+    kept["browsers"][0]["label"] = "Weavr app on Pixel 8".into();
+    std::fs::write(&file, kept.to_string()).unwrap();
+    assert!(weavr(&home, &["status"]).status.success());
+    let mut link = relay.link_with(&["talk"]).await;
+    let mut page = browser(&mut relay, &mut link, 1).await;
+    let welcome = page.until("welcome").await;
+    let features = welcome["features"].as_array().unwrap();
+    assert!(features.contains(&json!("messages.1")), "{welcome}");
+    page.ask(json!({"type": "talk_open"})).await;
+    let mut talk = page.until("talk").await;
+    while talk["rooms"].as_array().unwrap().len() < 3 {
+        talk = page.until("talk").await;
+    }
+    let rooms = talk["rooms"].as_array().unwrap();
+    let names: Vec<&str> = rooms.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Shop", "deniz", "elif"]);
+    page.ask(json!({"type": "talk_page", "room": "team_1", "before": null}))
+        .await;
+    assert_eq!(page.until("talk_page").await["messages"], json!([]));
+    page.ask(json!({"type": "talk_people", "team": "team_1"}))
+        .await;
+    let people = page.until("talk_people").await["people"].clone();
+    assert_eq!(
+        people[1],
+        json!({"account": "acc_elif", "login": "elif", "commands": []})
+    );
+
+    let id = "msg_0102030405060708090a0b0c0d0e0f10";
+    let words = "@elif /review example/shop#12";
+    page.ask(
+        json!({"type": "talk_write", "team": "team_1", "room": "team_1",
+        "message_id": id, "text": words}),
+    )
+    .await;
+    page.until("ok").await;
+    let mut sent = text_of(&mut link).await;
+    while sent["type"] != "talk" {
+        sent = text_of(&mut link).await;
+    }
+    assert_eq!(
+        (&sent["message_id"], &sent["team_id"]),
+        (&json!(id), &json!("team_1"))
+    );
+    assert_eq!(sent["body"], json!({"text": words, "to_all": true}));
+    assert!(!sent.to_string().contains("Pixel"), "{sent}");
+    let mine = page.until("talk_change").await["messages"][0].clone();
+    assert_eq!(
+        (&mine["text"], &mine["written_on"]),
+        (&json!(words), &json!("Weavr app on Pixel 8"))
+    );
+
+    let body = json!({"from": {"login": "elif", "device": "pc"}, "text": "I look at it.",
+        "to_all": true});
+    let answer = json!({"version": 1, "type": "talk", "message_id": "msg_2", "team_id": "team_1",
+        "sent_at": "2027-01-01T10:00:00Z", "sender_account_id": "acc_elif",
+        "sender_device_id": "dev_9", "body": body});
+    link.send(Message::text(answer.to_string())).await.unwrap();
+    let heard = page.until("talk_change").await["messages"][0].clone();
+    assert_eq!(
+        (&heard["from"], &heard["text"]),
+        (&json!("elif"), &json!("I look at it."))
+    );
+
+    // Taking away is free to everyone, and an open phone gets no more. Letting it is not.
+    ok(&home, &["remote", "messages", "off"]);
+    let off = page.until("talk").await;
+    assert_eq!(
+        (&off["allowed"], &off["rooms"]),
+        (&json!(false), &json!([]))
+    );
+    let browser = &json(&home, &["remote", "--json"])["browsers"][0];
+    assert_eq!(browser["remote_messages"], false);
+    let log = std::fs::read_to_string(home.path().join("daemon.log")).unwrap_or_default();
+    assert!(
+        !log.contains("review") && !log.contains("I look at it"),
+        "{log}"
+    );
+}
+
 /// `remote-2`, AC-11, AC-12: a call that names a grant never leads to the owner's own access,
 /// which is on here. In a released program there is no sharing it could be about.
 #[tokio::test(flavor = "multi_thread")]

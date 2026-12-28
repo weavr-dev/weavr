@@ -140,3 +140,64 @@ fn asked(reply: Response) -> Result<Response, No> {
         reply => Ok(reply),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use serde_json::json;
+
+    use super::*;
+    use crate::ipc::refusal;
+
+    #[test]
+    fn people_are_the_others_who_have_a_name() {
+        let members = json!([{"account_id": "acc_1", "login": "can", "role": "owner"},
+            {"account_id": "acc_2", "login": "elif"}, {"account_id": "acc_3"},
+            {"login": "deniz"}, 7]);
+        let elif = Person {
+            account: "acc_2".into(),
+            login: "elif".into(),
+        };
+        assert_eq!(people_in(&members, "acc_1"), [elif]);
+        assert_eq!(people_in(&json!({"error": "x"}), "acc_1"), []);
+    }
+
+    #[test]
+    fn why_the_relay_said_nothing_has_a_code() {
+        let relay = |error| Response::RelayRefused { error };
+        for (reply, code) in [
+            (refusal("not_logged_in"), "not_logged_in"),
+            (relay(RelayError::Unauthorized), "unauthenticated"),
+            (
+                relay(RelayError::Unreachable("10.0.0.1".into())),
+                "server_unreachable",
+            ),
+            (
+                relay(RelayError::Failed(404, "not_found".into())),
+                "not_found",
+            ),
+        ] {
+            assert_eq!(asked(reply), Err(No::refused(code)));
+        }
+    }
+
+    /// Nothing of an account is for the next one here.
+    #[test]
+    fn what_is_known_belongs_to_one_account() {
+        let rooms = Rooms::default();
+        let teams = Arc::new(Teams {
+            teams: vec![("team_1".into(), "Shop".into())],
+            people: Vec::new(),
+        });
+        {
+            let mut known = rooms.of("acc_1");
+            known.teams = Arc::clone(&teams);
+            known
+                .people
+                .insert("team_1".into(), (Instant::now(), vec![]));
+        }
+        assert_eq!(rooms.of("acc_1").teams, teams);
+        let other = rooms.of("acc_2");
+        assert!(other.teams.teams.is_empty() && other.people.is_empty() && other.due.is_none());
+    }
+}
