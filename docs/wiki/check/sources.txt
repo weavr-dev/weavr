@@ -211,6 +211,9 @@ Messages are not kept on the server | a:locales/en.json | key:talk.passes
 Enter and Shift+Enter | a:locales/en.json | key:talk.enter_sends
 Team commands | w:docs/specs/2026-12-25-conversation-4.md | ### 3.3 Team commands
 Nothing goes to an agent without a press | w:docs/specs/2026-12-25-conversation-4.md | C-4
+Everyone in a message | w:docs/specs/2026-12-28-conversation-8.md | E-3
+A command that runs by itself, and what it means | a:locales/en.json | key:talk.alone_what
+When its owner is asked after all | w:docs/specs/2026-12-28-conversation-8.md | B-8
 Teammates see the name only | a:locales/en.json | key:talk.sees_what
 The line that the agent gets | a:locales/en.json | key:talk.line
 

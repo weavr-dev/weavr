@@ -258,12 +258,15 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | --- | --- |
 | Rooms, 2,000 messages, 14 days | weavr `docs/specs/2026-12-25-conversation-4.md:47` (`S-1`) |
 | Waiting for a computer that is off | weavr `docs/specs/2026-12-25-conversation-4.md:48` (`S-2`) |
-| Messages are not kept on the server | weavr-app `locales/en.json:1114` (`key:talk.passes`) |
-| Enter and Shift+Enter | weavr-app `locales/en.json:1108` (`key:talk.enter_sends`) |
+| Messages are not kept on the server | weavr-app `locales/en.json:1116` (`key:talk.passes`) |
+| Enter and Shift+Enter | weavr-app `locales/en.json:1110` (`key:talk.enter_sends`) |
 | Team commands | weavr `docs/specs/2026-12-25-conversation-4.md:54` (`### 3.3 Team commands`) |
 | Nothing goes to an agent without a press | weavr `docs/specs/2026-12-25-conversation-4.md:3` (`C-4`) |
-| Teammates see the name only | weavr-app `locales/en.json:1155` (`key:talk.sees_what`) |
-| The line that the agent gets | weavr-app `locales/en.json:1144` (`key:talk.line`) |
+| Everyone in a message | weavr `docs/specs/2026-12-28-conversation-8.md:45` (`E-3`) |
+| A command that runs by itself, and what it means | weavr-app `locales/en.json:1162` (`key:talk.alone_what`) |
+| When its owner is asked after all | weavr `docs/specs/2026-12-28-conversation-8.md:60` (`B-8`) |
+| Teammates see the name only | weavr-app `locales/en.json:1159` (`key:talk.sees_what`) |
+| The line that the agent gets | weavr-app `locales/en.json:1148` (`key:talk.line`) |
 
 ## browser.md
 

@@ -23,7 +23,7 @@ Choose **Everyone in** your team, or one person. Then write.
 | --- | --- |
 | `Enter` | Sends |
 | `Shift+Enter` | A new line |
-| `@` | A list of people to name |
+| `@` | A list of people to name, and `@all` for everyone in the team |
 | `/` | A list of the commands your teammates show |
 | `:` and two letters | A list of emojis |
 
@@ -59,9 +59,23 @@ You can tie a word to a piece of work that your agent does for others, for examp
 4. Choose which terminal gets it: **The terminal in front**, or a certain one.
 5. Turn **Teammates see its name** on if others should find it when they type `/`.
 
-Now Elif writes to you: "/review the order page, please". You see a card with the whole line that your agent would get, and decide: **Give it to the agent** or **Not now**. **Nothing goes to an agent before you press.**
+Now Elif writes to you: "/review the order page, please". You see a card with the whole line that your agent would get, and decide: **Give it to the agent** or **Not now**. **Nothing goes to an agent before you press,** unless you let that command run by itself.
 
-In the room for everyone, Elif also has to name you: "@deniz /review the order page".
+In the room for everyone, Elif also has to name you: "@deniz /review the order page". With `@all` the message calls the command of everyone who has one of that name, except that of whoever wrote it.
+
+### Let a command run by itself
+
+Turn **Runs by itself** on at the command. It needs a certain terminal, not the one in front. From then on a message that calls it goes to the agent there without a card, as soon as the agent is free. A notice says who called it and where it went, and so does the message.
+
+> Know what you allow: anybody in your teams who writes this command to you starts work on your computer. You have not read the message then, and the agent works with the permissions it has in that terminal.
+
+You are asked with a card as before:
+
+- if the terminal is shared live with somebody, is not open, or has no agent
+- if the file with the instructions is gone
+- after 10 commands in an hour, all of them counted together
+- if the agent was not free for ten minutes
+- for messages that came while the app was closed
 
 Teammates see only the name of a command, not its file and not its terminal.
 
