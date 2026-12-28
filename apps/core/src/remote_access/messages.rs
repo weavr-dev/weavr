@@ -47,6 +47,8 @@ pub struct Messages {
     /// The number of each message: an id is its writer's, so the login belongs to it.
     numbers: HashMap<(String, String), u32>,
     last: u32,
+    /// The numbers of the messages that this stream was sent, of whatever room.
+    shown: HashSet<u32>,
     /// In the order they stand in.
     all: Vec<Numbered>,
     carried: Option<bool>,
@@ -71,6 +73,7 @@ impl Messages {
         *self = Messages {
             numbers: std::mem::take(&mut self.numbers),
             last: self.last,
+            shown: std::mem::take(&mut self.shown),
             ..Messages::default()
         };
     }
@@ -104,6 +107,7 @@ impl Messages {
         // Those that are no longer kept.
         let there: HashSet<u32> = self.all.iter().map(|m| m.n).collect();
         self.numbers.retain(|_, n| there.contains(n));
+        self.shown.retain(|n| there.contains(n));
     }
 
     fn of_room<'a>(&'a self, room: &'a str) -> impl DoubleEndedIterator<Item = &'a Numbered> {
@@ -180,6 +184,7 @@ impl Messages {
             items
         };
         let more = items.len() < end;
+        self.shown.extend(items.iter().map(|m| m.n));
         if before.is_none() {
             self.open = Some(Open {
                 room: room.to_owned(),
@@ -225,6 +230,7 @@ impl Messages {
         if changed.is_empty() {
             return None;
         }
+        self.shown.extend(changed.iter().map(|m| m.n));
         let open = self.open.as_mut()?;
         open.sent.extend(changed.iter().map(|m| (m.n, m.clone())));
         Some(ToBrowser::TalkChange {
@@ -233,11 +239,12 @@ impl Messages {
         })
     }
 
-    /// What is unread in a room of the messages up to this number, by their ids and writers.
-    /// Numbers rise as messages come: one that came later stands above it, too, if it was written
-    /// earlier.
+    /// What is unread in a room of the messages up to this number that this stream was sent, by
+    /// their ids and writers: older ones that the phone never asked for were not read. Numbers
+    /// rise as messages come: one that came later stands above it, too, if it was written earlier.
     pub fn unread_up_to(&self, room: &str, n: u32) -> Vec<(String, String)> {
-        let unread = self.of_room(room).filter(|m| m.view.unread && m.n <= n);
+        let sent = |m: &&Numbered| m.n <= n && self.shown.contains(&m.n);
+        let unread = self.of_room(room).filter(|m| m.view.unread).filter(sent);
         let named = |m: &Numbered| (m.view.id.clone(), m.view.login.clone());
         unread.map(named).collect()
     }
@@ -526,8 +533,84 @@ mod tests {
         };
         assert_eq!(read(shown[1].0), ["msg_1", "msg_2"]);
         assert_eq!(read(shown[0].0), ["msg_1"]);
-        assert_eq!(read(99), ["msg_1", "msg_late", "msg_2"]);
         assert_eq!(read(0), [""; 0]);
+    }
+
+    /// What is unread, all of it, in the order of the messages.
+    fn unread(count: usize) -> Vec<TalkView> {
+        let mut views = many(count);
+        views.iter_mut().for_each(|v| v.unread = true);
+        views
+    }
+
+    /// How many are read when the phone names the highest number it can.
+    fn read(messages: &Messages, room: &str) -> usize {
+        messages.unread_up_to(room, u32::MAX).len()
+    }
+
+    /// M-3, AC-4: what the phone was never sent was not read, whatever number it names.
+    #[test]
+    fn ac_4_only_what_was_sent_can_have_been_read() {
+        let mut messages = with(&unread(120));
+        assert_eq!(read(&messages, TEAM), 0, "nothing was sent yet");
+        let newest = told(&messages.page(1, TEAM, None).unwrap()).0;
+        assert_eq!(read(&messages, TEAM), MAX_PAGE);
+        let first = messages.unread_up_to(TEAM, u32::MAX).remove(0).0;
+        assert_eq!(first, "msg_70", "the newest page");
+        // The older ones once their page was sent, and still when the room is opened anew.
+        messages.page(2, TEAM, Some(newest[0].0)).unwrap();
+        assert_eq!(read(&messages, TEAM), 2 * MAX_PAGE);
+        messages.page(3, TEAM, None).unwrap();
+        assert_eq!(read(&messages, TEAM), 2 * MAX_PAGE);
+        // Another room has nothing to do with it, and one that was left keeps what was shown.
+        assert_eq!(read(&messages, "acc_elif"), 0);
+        messages.page(4, "acc_elif", None).unwrap();
+        assert_eq!(read(&messages, TEAM), 2 * MAX_PAGE);
+    }
+
+    #[test]
+    fn ac_4_a_page_that_was_cut_short_counts_as_long_as_it_was() {
+        let mut views = unread(MAX_PAGE);
+        // Each of these signs takes two bytes in the message.
+        views
+            .iter_mut()
+            .for_each(|v| v.text = "\"".repeat(8 * 1024));
+        let mut messages = with(&views);
+        let (items, more) = told(&messages.page(1, TEAM, None).unwrap());
+        assert!(more && items.len() < MAX_PAGE);
+        assert_eq!(read(&messages, TEAM), items.len());
+    }
+
+    #[test]
+    fn ac_4_changes_count_batch_by_batch_and_late_ones_when_they_were_sent() {
+        let mut views = unread(MAX_PAGE + 1);
+        let mut messages = with(&views[..1]);
+        messages.page(1, TEAM, None).unwrap();
+        let mut late = view("late", TEAM, 0);
+        late.unread = true;
+        views.insert(1, late);
+        messages.look(look(&views));
+        assert_eq!(read(&messages, TEAM), 1);
+        assert_eq!(told(&messages.change().unwrap()).0.len(), MAX_PAGE);
+        assert_eq!(read(&messages, TEAM), 1 + MAX_PAGE);
+        messages.change().unwrap();
+        assert_eq!(read(&messages, TEAM), views.len());
+
+        // One that stands before all the phone has comes only with its page.
+        let mut views = unread(120);
+        let mut messages = with(&views);
+        let newest = told(&messages.page(1, TEAM, None).unwrap()).0;
+        let mut late = view("late", TEAM, 3);
+        late.unread = true;
+        views.insert(4, late);
+        messages.look(look(&views));
+        assert_eq!(messages.change(), None);
+        assert_eq!(read(&messages, TEAM), MAX_PAGE);
+        messages.page(2, TEAM, Some(newest[0].0)).unwrap();
+        messages
+            .page(3, TEAM, Some(newest[0].0 - MAX_PAGE as u32))
+            .unwrap();
+        assert_eq!(read(&messages, TEAM), views.len());
     }
 
     #[test]

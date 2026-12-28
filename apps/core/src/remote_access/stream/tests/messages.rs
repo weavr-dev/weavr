@@ -321,6 +321,28 @@ async fn a_phone_reads_writes_and_hears_how_it_goes() {
     }
 }
 
+/// AC-4: more is unread than the phone was sent.
+#[tokio::test]
+async fn ac_4_what_the_phone_never_had_stays_unread_here() {
+    let team = team(Some(true));
+    for n in 0..60 {
+        team.hears(&format!("msg_many{n}"), &format!("gizli {n}"), true);
+    }
+    let (mut page, newest) = team.reading().await;
+    let shown = newest["messages"].as_array().unwrap();
+    assert_eq!((shown.len(), &newest["more"]), (50, &json!(true)));
+    let highest = shown.iter().map(|m| m["n"].as_u64().unwrap()).max();
+    page.say(&json!({"type": "talk_read", "room": TEAM, "up_to": highest}));
+    let unread = || {
+        let views = team.talk().list_of(&account(), None).unwrap().messages;
+        let of_team = views.unwrap().into_iter().filter(|v| v.room == TEAM);
+        of_team.filter(|v| v.unread).count()
+    };
+    // One of the first message and sixty: eleven were not sent.
+    wait_for("the page was read", || unread() < 61).await;
+    assert_eq!(unread(), 11);
+}
+
 /// AC-5: the connection breaks after the press, and the phone sends the same again.
 #[tokio::test]
 async fn ac_5_a_break_leads_to_one_message_or_none() {

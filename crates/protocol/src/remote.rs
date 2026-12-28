@@ -285,8 +285,8 @@ pub enum FromBrowser {
         message_id: String,
         text: String,
     },
-    /// The messages of this room up to this number were read. Numbers rise as messages come, so
-    /// it is the highest one that was shown.
+    /// The messages of this room up to this number were read, of those that this stream was sent.
+    /// Numbers rise as messages come, so it is the highest one that was shown.
     TalkRead {
         room: String,
         up_to: u32,
