@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-28 (v1.29) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-29 (v1.30) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -158,6 +158,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-6`](../specs/2026-12-26-conversation-6.md) | `conversation`, `policy`, `remote` | The owner answers a teammate's question from their own phone or browser | B4 | ✅ v1 (2026-12-26, founder), not implemented yet |
 | [`conversation-7`](../specs/2026-12-28-conversation-7.md) | `conversation` | Naming a pull request or an issue with `#` while writing to the team | B4 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
 | [`conversation-8`](../specs/2026-12-28-conversation-8.md) | `conversation` | Writing to everyone with `@all`, and commands that run by themselves | B4 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
+| [`conversation-9`](../specs/2026-12-29-conversation-9.md) | `conversation` | The messages of the team on one's own phone, through one's own computer | B8 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | ✅ v3 (2026-12-25, founder), v6 (🟡); watching may open with a risk that is accepted ([`60`](60-security.md)), typing stays closed (✅ 2026-12-26, founder) |
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
@@ -181,7 +182,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`marks-1`](../specs/2026-12-28-marks-1.md) | surface: desktop app | Marks beside a terminal: signs in a margin for pinned lines and prompts, and a light on the line one goes to | — | v2 (🟡, asked for by the founder, 2026-12-28; details under delegated approval), implemented |
 | [`mobile-1`](../specs/2026-12-28-mobile-1.md) | surface: mobile app | What waits for a person, their computers and the terminals shared with them, on a phone | B8, a first part ahead of the order | v1 (🟡), implemented; its login and its way to a computer are replaced by `mobile-2` |
 | [`mobile-2`](../specs/2026-12-28-mobile-2.md) | surface: mobile app, `identity`, `remote` (🟡 new) | A phone opens the terminals of its person's computers itself; a login that returns into the app, several accounts, pairing by the camera | B8, own devices only | v1 (goal, direct connection and kinds of packages decided by the founder, 2026-12-28; details under delegated approval), not implemented yet |
-| [`notify-1`](../specs/2026-12-28-notify-1.md) | `session`, `relay`, surface: mobile app | A phone hears that an agent has finished or waits | B8 | v1 (goal decided by the founder, 2026-12-28; details under delegated approval), not implemented yet |
+| [`notify-1`](../specs/2026-12-28-notify-1.md) | `session`, `relay`, surface: mobile app | A phone hears that an agent has finished or waits | B8 | v1 (goal decided by the founder, 2026-12-28; details under delegated approval) |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.
