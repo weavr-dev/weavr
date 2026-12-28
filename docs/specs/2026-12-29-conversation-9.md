@@ -80,7 +80,7 @@ Inside the encrypted channel. The computer names `messages.1` in `features` of `
 | `talk_page` | `id`, `room`, `before` (an `n`, or `null` for the newest) | `talk_page` |
 | `talk_people` | `id`, `team` | `talk_people` |
 | `talk_write` | `id`, `team`, `room`, `message_id`, `text` | `ok` |
-| `talk_read` | `room`, `up_to` (an `n`) | — |
+| `talk_read` | `room`, `up_to` (the highest `n` shown) | — |
 | `talk_close` | — | — |
 
 | Computer → phone | Fields |
@@ -92,7 +92,7 @@ Inside the encrypted channel. The computer names `messages.1` in `features` of `
 
 - **A room:** `room`, `team`, `name`, `to_all`, `unread`, `last_at` or `null`.
 - **A message:** `n`, `from`, `mine`, `text`, `at`, `unread`; one's own also `message_id`, `state` (`sending`, `waiting`, `arrived`, `given_up`, `refused`), `waits_for[]` (the logins that are known), `why` if refused, `written_on` if from a phone.
-- **`n`** numbers a message for as long as the stream lasts. Messages stand by the second of `at`, then by `n`: one that waited stands where it was written.
+- **`n`** numbers a message for as long as the stream lasts, rising as they come. Messages stand by the second of `at`, then by `n`: one that waited stands where it was written.
 - **`message_id`** is `msg_` and 32 hexadecimal digits. The same id with the same text is answered `ok` and not sent again; with another text it is `invalid_request`.
 - **Errors:** `limit_exceeded`, `not_found`, or `refused` with a `reason`: `not_allowed`, or the one the computer's own surfaces get.
 
@@ -107,7 +107,7 @@ Inside the encrypted channel. The computer names `messages.1` in `features` of `
 
 ## 5. Commands and screens
 
-- **Computer:** the switch at each paired device under Settings → Remote access, in both interfaces; `weavr remote-messages on <device>`, `off [<device>]`; `weavr remote` names those that may.
+- **Computer:** the switch at each paired device under Settings → Remote access, in both interfaces; `weavr remote messages on <device>`, `off [<device>]`; `weavr remote` names those that may.
 - **Phone:** "Messages" on Home, between "Waiting for you" and "Computers". Without a number: no computer is asked before a press.
 
 ```text
