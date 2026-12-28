@@ -62,7 +62,7 @@ Ekranda görünen, bilgisayarınla tarayıcın arasında şifreli gider; aradan 
 
 ### Telefonda
 
-Ekranı tek bir terminal, sığan bir boyutta doldurur. Üstteki düğme listeyi açar. Klavyenin üstünde `Esc`, `Tab`, `Ctrl`, oklar ve `Enter` olan bir sıra vardır.
+Ekranı tek bir terminal, sığan bir boyutta doldurur. Üstteki düğme listeyi açar. Klavyenin üstünde `Esc`, `Ctrl`, **Kopyala**, **Yapıştır**, **Yeni satır** ve `Enter` olan bir sıra vardır. Yanındaki üç nokta okları, `Tab` tuşunu ve öbür tuşları açar; noktalara yeniden basana kadar açık kalırlar. **Kopyala**, terminalin metnini gösterir: seçmek için bir sözcüğe basılı tut ya da **Ekranı kopyala**ya bas.
 
 <!-- picture: Telefonda bir terminal, klavyenin üstünde tuş sırası -->
 
