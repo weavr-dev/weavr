@@ -9,8 +9,10 @@ use std::sync::Arc;
 use weavr_protocol::remote::{RemoteError, StateBody, WorkBody};
 use weavr_session::{PtyProcess, TermSize};
 
-use super::access::{Approval, Gate};
+use super::access::{Gate, Standing};
+use super::messages::{Look, Person};
 use super::questions::{self, Asked};
+use super::store::Switch;
 use crate::conversation::{Choice, Owner};
 
 /// The local service as a stream uses it. The calls may block for a moment.
@@ -31,6 +33,45 @@ pub trait Local: Send + Sync + 'static {
     /// Decides on a question of `account` as its owner, at the gates that every surface of this
     /// computer passes.
     fn decide(&self, press: &Press, owner: Owner<'_>) -> Result<(), No>;
+    /// The messages and teams of `account`; `None` while another one is here. Without the
+    /// messages if they are still those of the revision `known`.
+    fn messages(&self, account: &str, known: Option<u64>) -> Option<Look>;
+    /// The people of one of its teams. May wait for the relay.
+    fn people(&self, account: &str, team: &str) -> Result<Vec<Person>, No>;
+    /// Writes a message as its person. `device`: what they wrote it on. `may`: asked right before.
+    fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No>;
+    /// They read these messages of a room, each by its id and its writer.
+    fn read_these(&self, account: &str, room: &str, messages: &[(String, String)]);
+}
+
+/// A message to people of a team, written on a paired phone or browser.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Letter {
+    /// Whose stream it came on.
+    pub account: String,
+    pub team: String,
+    /// The team, or the account of the one it is for.
+    pub room: String,
+    pub message_id: String,
+    pub text: String,
+}
+
+/// Without the text (WR-SEC-07).
+impl fmt::Debug for Letter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Letter")
+            .field("message_id", &self.message_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `msg_` and 32 lower case hexadecimal digits, as every message of Weavr has.
+pub fn is_message_id(id: &str) -> bool {
+    let digits = id.strip_prefix("msg_").unwrap_or_default().as_bytes();
+    digits.len() == 32
+        && digits
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// What the owner pressed in their browser.
@@ -79,11 +120,20 @@ impl From<RemoteError> for No {
 
 /// Whether the stream may have to do with the questions of teammates now.
 pub fn approves(gate: &Gate) -> Result<(), No> {
-    match gate.approval() {
-        Approval::Allowed => Ok(()),
-        Approval::SwitchedOff => Err(No::refused("not_allowed")),
+    has(gate, Switch::Questions)
+}
+
+/// The same for the messages of the team.
+pub fn messages(gate: &Gate) -> Result<(), No> {
+    has(gate, Switch::Messages)
+}
+
+fn has(gate: &Gate, switch: Switch) -> Result<(), No> {
+    match gate.standing(switch) {
+        Standing::Allowed => Ok(()),
+        Standing::SwitchedOff => Err(No::refused("not_allowed")),
         // Answered like a word it does not know.
-        Approval::Never => Err(RemoteError::Unsupported.into()),
+        Standing::Never => Err(RemoteError::Unsupported.into()),
     }
 }
 
@@ -94,6 +144,7 @@ pub enum Op {
     Rename { session_id: String, name: String },
     Terminate { session_id: String },
     Decide(Press),
+    Write(Letter),
 }
 
 impl Op {
@@ -104,6 +155,12 @@ impl Op {
             Op::Rename { session_id, name } => local.rename(&session_id, &name)?,
             Op::Terminate { session_id } => local.terminate(&session_id)?,
             Op::Decide(press) => decide(&press, local, gate)?,
+            Op::Write(letter) => {
+                messages(gate)?;
+                let device = gate.browser().unwrap_or_default();
+                // Once more right before it is written (S-4).
+                local.write(&letter, &device, &|| messages(gate).is_ok())?;
+            }
         }
         Ok(None)
     }
@@ -143,6 +200,22 @@ pub fn size(cols: u16, rows: u16) -> Result<TermSize, RemoteError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_id_has_one_shape() {
+        let digits = "0123456789abcdef0123456789abcdef";
+        assert!(is_message_id(&format!("msg_{digits}")));
+        for wrong in [
+            digits.to_owned(),
+            format!("msg_{}", &digits[1..]),
+            format!("msg_{digits}0"),
+            format!("msg_{}", digits.to_uppercase()),
+            format!("req_{digits}"),
+            "msg_".into(),
+        ] {
+            assert!(!is_message_id(&wrong), "{wrong}");
+        }
+    }
 
     #[test]
     fn sizes_are_taken_up_to_their_limits() {

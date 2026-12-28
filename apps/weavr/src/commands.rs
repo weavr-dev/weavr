@@ -31,8 +31,10 @@ use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::{
     AccountAction, AgentsAction, ApprovalAction, Command, DaemonAction, DevicesAction,
-    RemoteAction, SessionAction, WorkspaceAction,
+    MessagesAction, RemoteAction, SessionAction, WorkspaceAction,
 };
+
+use crate::browsers::DeviceSwitch;
 
 /// Exit codes (`30` CLI rule 4).
 pub(crate) const EXIT_UNEXPECTED: u8 = 1;
@@ -516,15 +518,31 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
                 let on = matches!(action, crate::NoticesAction::On);
                 crate::browsers::set_notices(&mut conn, &paths, m, on).await
             }
-        },
-        Command::RemoteApproval { action } => match action {
-            ApprovalAction::On { browser } => {
-                crate::browsers::let_answer(&mut conn, &paths, m, &browser).await
+            RemoteAction::Messages { action } => {
+                let of = DeviceSwitch::Messages;
+                match action {
+                    MessagesAction::On { browser } => {
+                        crate::browsers::let_device(&mut conn, &paths, m, of, &browser).await
+                    }
+                    MessagesAction::Off { browser } => {
+                        let browser = browser.as_deref();
+                        crate::browsers::end_device(&mut conn, &paths, m, of, browser).await
+                    }
+                }
             }
-            ApprovalAction::Off { browser } => {
-                crate::browsers::end_answering(&mut conn, &paths, m, browser.as_deref()).await
-            }
         },
+        Command::RemoteApproval { action } => {
+            let of = DeviceSwitch::Questions;
+            match action {
+                ApprovalAction::On { browser } => {
+                    crate::browsers::let_device(&mut conn, &paths, m, of, &browser).await
+                }
+                ApprovalAction::Off { browser } => {
+                    let browser = browser.as_deref();
+                    crate::browsers::end_device(&mut conn, &paths, m, of, browser).await
+                }
+            }
+        }
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
         Command::Update {
             check,

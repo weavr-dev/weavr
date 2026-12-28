@@ -805,12 +805,13 @@ tarayıcıları gösterir.
 Kullanım: weavr remote [SEÇENEKLER] [KOMUT]
 
 Komutlar:
-  on       Eşleştirdiğin tarayıcılar bu bilgisayara ulaşabilsin
-  off      Bağlı tarayıcıları kes ve hiçbirini alma
-  pair     Tarayıcında yazacağın kodu göster ve onu bekle
-  forget   Eşleşmiş bir tarayıcıyı unut; artık bağlanamaz
-  notices  Bir ajan işini bitirince telefonların haber alsın mı, belirle
-  help     Bu yardımı ya da bir komutun yardımını göster
+  on        Eşleştirdiğin tarayıcılar bu bilgisayara ulaşabilsin
+  off       Bağlı tarayıcıları kes ve hiçbirini alma
+  pair      Tarayıcında yazacağın kodu göster ve onu bekle
+  forget    Eşleşmiş bir tarayıcıyı unut; artık bağlanamaz
+  notices   Bir ajan işini bitirince telefonların haber alsın mı, belirle
+  messages  Ekip mesajlarını hangi cihazlarında okuyup yazabileceğini belirle
+  help      Bu yardımı ya da bir komutun yardımını göster
 
 Seçenekler:
       --json  Sonucu betikler için JSON olarak yaz
@@ -879,6 +880,44 @@ Seçenekler:
 İstese de hiçbir telefona haber verme
 
 Kullanım: weavr remote notices off
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote messages
+Ekip mesajlarını hangi cihazlarında okuyup yazabileceğini belirle
+
+Sen biri için açana kadar eşleşmiş bütün telefon ve tarayıcılarda kapalıdır. Uzaktan erişim gerekir;
+weavr remote cihazları ve hangilerinde açık olduğunu gösterir.
+
+Kullanım: weavr remote messages <KOMUT>
+
+Komutlar:
+  on    Bunun ne demek olduğunu söyle, onaylarsan bir cihazda aç
+  off   Bunu bir cihazdan ya da hepsinden hemen geri al
+  help  Bu yardımı ya da bir komutun yardımını göster
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote messages on
+Bunun ne demek olduğunu söyle, onaylarsan bir cihazda aç
+
+Kullanım: weavr remote messages on <TARAYICI>
+
+Argümanlar:
+  <TARAYICI>  Telefonun ya da tarayıcının adı ya da kimliği; weavr remote gösterir
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr remote messages off
+Bunu bir cihazdan ya da hepsinden hemen geri al
+
+Kullanım: weavr remote messages off [TARAYICI]
+
+Argümanlar:
+  [TARAYICI]  Telefonun ya da tarayıcının adı ya da kimliği; weavr remote gösterir
 
 Seçenekler:
   -h, --help  Bu yardımı göster

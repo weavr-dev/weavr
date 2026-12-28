@@ -26,9 +26,30 @@ pub struct Browser {
     /// Whether its owner may decide on questions there (`conversation-6` S-1).
     #[serde(default)]
     pub remote_approval: bool,
+    /// Whether they may read and write the messages of their teams there (`conversation-9` S-1);
+    /// `None`: nobody ever set it, and [`weavr_policy::messages_on`] says what that is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_messages: Option<bool>,
+}
+
+/// What a paired browser or phone may do beside the terminals, each only if its owner says so for
+/// this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    /// Deciding on questions of teammates.
+    Questions,
+    /// Reading and writing messages of the team.
+    Messages,
 }
 
 impl Browser {
+    fn turn(&mut self, switch: Switch, on: bool) {
+        match switch {
+            Switch::Questions => self.remote_approval = on,
+            Switch::Messages => self.remote_messages = Some(on),
+        }
+    }
+
     /// One that completed a pairing just now.
     pub(super) fn new(key: [u8; 32], label: &str, now: i64) -> io::Result<Browser> {
         let mut random = [0u8; 12];
@@ -40,6 +61,7 @@ impl Browser {
             paired_at: now,
             last_used_at: now,
             remote_approval: false,
+            remote_messages: None,
         })
     }
 
@@ -76,10 +98,12 @@ struct Kept {
 }
 
 impl Kept {
-    /// The switches end with remote access and do not come back with it (`conversation-6` S-4).
-    fn no_approval(&mut self) {
+    /// The switches end with remote access and do not come back with it (`conversation-6` S-4,
+    /// `conversation-9` S-3). What somebody turned off stays what they said.
+    fn no_switches(&mut self) {
         for browser in &mut self.browsers {
             browser.remote_approval = false;
+            browser.remote_messages = browser.remote_messages.filter(|on| !on);
         }
     }
 }
@@ -105,7 +129,7 @@ pub(crate) fn turn_off_in(file: &Path) -> io::Result<()> {
     match kept.filter(|kept| kept.on) {
         Some(mut kept) => {
             kept.on = false;
-            kept.no_approval();
+            kept.no_switches();
             write(file, &kept)
         }
         None => Ok(()),
@@ -166,13 +190,13 @@ impl Store {
 
     pub fn set_on(&mut self, on: bool) -> io::Result<()> {
         if !(on && self.kept.on) {
-            self.kept.no_approval();
+            self.kept.no_switches();
         }
         self.kept.on = on;
         let saved = self.save();
         if saved.is_err() {
             self.kept.on = false;
-            self.kept.no_approval();
+            self.kept.no_switches();
         }
         saved
     }
@@ -212,13 +236,13 @@ impl Store {
         Ok(Some(browser))
     }
 
-    /// Lets the owner decide on questions in one browser; `false` if there is none with this id.
-    pub fn allow_approval(&mut self, id: &str) -> io::Result<bool> {
+    /// Turns a switch on for one browser; `false` if there is none with this id.
+    pub fn allow(&mut self, switch: Switch, id: &str) -> io::Result<bool> {
         let before = self.kept.browsers.clone();
         let Some(browser) = self.kept.browsers.iter_mut().find(|b| b.id == id) else {
             return Ok(false);
         };
-        browser.remote_approval = true;
+        browser.turn(switch, true);
         if let Err(e) = self.save() {
             self.kept.browsers = before;
             return Err(e);
@@ -226,16 +250,13 @@ impl Store {
         Ok(true)
     }
 
-    /// Takes that back from one browser, or from all.
-    pub fn end_approval(&mut self, id: Option<&str>) -> io::Result<bool> {
-        match id {
-            None => self.kept.no_approval(),
-            Some(id) => {
-                let Some(browser) = self.kept.browsers.iter_mut().find(|b| b.id == id) else {
-                    return Ok(false);
-                };
-                browser.remote_approval = false;
-            }
+    /// Turns it off for one browser, or for all.
+    pub fn end(&mut self, switch: Switch, id: Option<&str>) -> io::Result<bool> {
+        let all = self.kept.browsers.iter_mut();
+        let meant = all.filter(|b| id.is_none_or(|id| b.id == id));
+        let turned = meant.map(|browser| browser.turn(switch, false)).count();
+        if turned == 0 && id.is_some() {
+            return Ok(false);
         }
         // Also if nothing changed: the last time it may not have been saved.
         self.save()?;
@@ -395,6 +416,33 @@ mod tests {
         store.set_on(true).unwrap();
         assert!(!store.browsers()[0].remote_approval);
         assert!(!load(&paths, NOW).browsers()[0].remote_approval);
+    }
+
+    /// `conversation-9`: a yes ends with remote access, and a no stays one, also if another
+    /// default should ever hold for those that nobody set.
+    #[test]
+    fn a_no_to_messages_outlives_remote_access_and_a_yes_does_not() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        store.set_on(true).unwrap();
+        let ids = [1, 2, 3].map(|n| store.add([n; 32], "Pixel 8", NOW).unwrap().id);
+        assert!(store.allow(Switch::Messages, &ids[0]).unwrap());
+        assert!(store.end(Switch::Messages, Some(&ids[1])).unwrap());
+        let told = |store: &Store| -> Vec<Option<bool>> {
+            store.browsers().iter().map(|b| b.remote_messages).collect()
+        };
+        assert_eq!(told(&store), [Some(true), Some(false), None]);
+        assert_eq!(told(&load(&paths, NOW)), told(&store));
+        store.set_on(false).unwrap();
+        store.set_on(true).unwrap();
+        assert_eq!(told(&store), [None, Some(false), None]);
+        let kept = std::fs::read_to_string(file(&paths)).unwrap();
+        assert_eq!(kept.matches("remote_messages").count(), 1, "{kept}");
+        // The one does not open the other (WR-SEC-03).
+        store.allow(Switch::Messages, &ids[2]).unwrap();
+        assert!(!store.browsers()[2].remote_approval);
+        store.allow(Switch::Questions, &ids[0]).unwrap();
+        assert_eq!(store.browsers()[0].remote_messages, None);
     }
 
     #[test]

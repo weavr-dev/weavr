@@ -57,6 +57,7 @@ Bir tarayıcıyı bir kez eşleştirirsin. Sonrasında app.weavr.dev adresinde g
 | Terminallere yazmak ve kendi ajanlarını yanıtlamak | Ekip arkadaşlarının sorularını yanıtlamak |
 | Bir çalışma alanında yeni kabuk açmak | Ayarları ya da hesabı değiştirmek |
 | Terminalleri yeniden adlandırmak ve bitirmek | |
+| Telefondaki uygulamada [ekip mesajlarını](team-messages.md) okumak ve yazmak; yalnızca o telefon için açtıysan | |
 
 Ekranda görünen, bilgisayarınla tarayıcın arasında şifreli gider; aradan geçiren sunucu onu okuyamaz. Bunun bir sınırı var, çünkü sayfanın kendisi o sunucudan gelir: bkz. [sunucu ne görür](what-the-server-sees.md).
 

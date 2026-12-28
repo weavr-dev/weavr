@@ -8,6 +8,7 @@ mod mouse;
 mod tests;
 mod typing;
 
+use crate::browsers::DeviceSwitch;
 use std::collections::HashMap;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -247,7 +248,8 @@ pub enum Effect {
         id: String,
     },
     /// Let questions be answered in this browser, or take that back.
-    Answering {
+    LetDevice {
+        switch: DeviceSwitch,
         id: String,
         on: bool,
     },

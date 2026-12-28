@@ -173,3 +173,48 @@ async fn the_switch_needs_an_account_and_a_file() {
     std::fs::remove_file(crate::account::account_file(&computer.handler.paths)).unwrap();
     assert_eq!(computer.asks(true, Some(DESK)), refusal("not_logged_in"));
 }
+
+/// `conversation-9` S-1, S-2: the switch for messages stands in every build, apart from the one for
+/// questions, and is off where nobody set it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_lets_one_device_have_the_messages_and_takes_it_back() {
+    let computer = computer();
+    let asks = |on: bool, browser: Option<&str>| {
+        let browser = browser.map(str::to_owned);
+        let request = Request::RemoteMessages { on, browser };
+        match on {
+            true => computer.handler.person_request(request),
+            false => computer.handler.handle(request),
+        }
+    };
+    let told = || match computer.handler.remote_status() {
+        Response::Remote(status) => {
+            let browsers = status.browsers.iter();
+            browsers.map(|b| b.remote_messages).collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    let questions = computer.told();
+    assert_eq!(told(), [Some(false), Some(false)]);
+    assert_eq!(asks(true, Some(DESK)), Response::Saved);
+    assert_eq!(told(), [Some(false), Some(true)]);
+    assert_eq!(computer.told(), questions, "the other switch stays");
+    for on in [true, false] {
+        assert_eq!(asks(on, Some("rbr_yok")), Response::NotFound);
+    }
+    assert_eq!(asks(true, None), refusal("invalid_request"));
+    assert_eq!(asks(false, None), Response::Saved);
+    assert_eq!(told(), [Some(false), Some(false)]);
+
+    let off = computer.handler.remote_set(false);
+    assert!(matches!(off, Response::RemoteOff(_)));
+    assert_eq!(asks(true, Some(DESK)), refusal("remote_off"));
+    computer.handler.remote.set_on(true).unwrap();
+    let file = computer.dir.path().join("remote.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("x")).unwrap();
+    assert_eq!(asks(true, Some(DESK)), refusal("remote_messages_failed"));
+    assert_eq!(asks(false, None), refusal("remote_messages_not_saved"));
+    std::fs::remove_file(crate::account::account_file(&computer.handler.paths)).unwrap();
+    assert_eq!(asks(true, Some(DESK)), refusal("not_logged_in"));
+}

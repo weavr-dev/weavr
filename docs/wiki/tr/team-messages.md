@@ -39,6 +39,23 @@ Weavr'ın sunucusundan geçerler ama **orada saklanmazlar**. Yazanların ve okuy
 
 Windows bildirimi kişinin adını söyler, metni asla.
 
+## Telefonunda
+
+Telefondaki Weavr uygulaması, **kendi bilgisayarında** duran mesajları gösterir; oradan da yazabilirsin. O bilgisayar açıkken ve [uzaktan erişim](browser.md) açıkken çalışır. Birden çok bilgisayarın varsa telefon her seferinde birinin mesajlarını gösterir.
+
+Sen biri için açana kadar bütün telefon ve tarayıcılarda kapalıdır. Bilgisayarda aç:
+
+```sh
+weavr remote messages on "Weavr app on Pixel 8"
+```
+
+Weavr önce bunun ne demek olduğunu söyler. Telefonu eline alan biri artık mesajlarını okuyabilir ve senin adına yazabilir; bir mesaj, komutları kendiliğinden çalışan ekip arkadaşlarında iş de başlatabilir. Aynı anahtar terminal arayüzünün ayarlarında, **Uzaktan erişim** altındadır. `weavr remote messages off` onu hemen geri alır.
+
+- Ekip arkadaşların senin yazdığını görür, telefondan yazdığını görmez.
+- `@ad`, `@all` ve komutlar bilgisayardakiyle aynı anlama gelir; kendi komutun da.
+- Telefon hiçbir mesajı saklamaz.
+- Yeni mesaj için telefona henüz bildirim gelmez.
+
 ## Mesajı ajanına ver
 
 Mesaja sağ tıkla ya da yanındaki düğmeyi kullan:

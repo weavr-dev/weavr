@@ -1,6 +1,7 @@
 //! Windows drawn over the panes: menus, lists and one-line text fields (session-4 W-5, W-7).
 //! While one is open it gets every key and click, and nothing reaches a session.
 
+use crate::browsers::DeviceSwitch;
 use std::path::PathBuf;
 
 use ratatui::Frame;
@@ -249,12 +250,13 @@ pub enum Action {
     },
     ForgetBrowser(String),
     /// Whether questions may be answered in this browser. On asks first, with what that means.
-    AskLetAnswer {
+    AskLetDevice {
+        switch: DeviceSwitch,
         id: String,
         name: String,
     },
-    LetAnswer(String),
-    EndAnswering(String),
+    LetDevice(DeviceSwitch, String),
+    EndDevice(DeviceSwitch, String),
     Paste(SessionId),
     /// Pastes this text, which has line breaks; asked before.
     PasteLines(SessionId, Pasted),

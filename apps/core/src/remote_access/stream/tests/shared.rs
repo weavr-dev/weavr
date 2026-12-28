@@ -305,6 +305,25 @@ async fn ac_1_each_row_of_what_the_computer_accepts() {
             json!({"type": "decide", "id": 9, "request_id": "req_1", "rev": 1, "decision": "accept"}),
             never,
         ),
+        (json!({"type": "talk_open", "id": 9}), never),
+        (
+            json!({"type": "talk_page", "id": 9, "room": "team_1", "before": null}),
+            never,
+        ),
+        (
+            json!({"type": "talk_people", "id": 9, "team": "team_1"}),
+            never,
+        ),
+        (
+            json!({"type": "talk_write", "id": 9, "team": "team_1", "room": "team_1",
+                "message_id": "msg_0102030405060708090a0b0c0d0e0f10", "text": "hello"}),
+            never,
+        ),
+        (
+            json!({"type": "talk_read", "room": "team_1", "up_to": 1}),
+            never,
+        ),
+        (json!({"type": "talk_close"}), never),
     ];
     for (choice, capabilities) in [VIEW, BOTH].into_iter().enumerate() {
         let shared = shared(capabilities);
@@ -538,6 +557,32 @@ async fn ac_6_a_quiet_stream_closes_in_the_same_moment() {
     drop(shared.window.take());
     assert_eq!(rest(&mut page).await.1, Some(CloseCode::NoSign));
     assert!(start.elapsed() < LOOK / 10, "{:?}", start.elapsed());
+}
+
+/// `conversation-9` AC-2: messages are the owner's. A teammate's browser never hears that there is
+/// such a thing, also while the owner's own phone may read them.
+#[tokio::test]
+async fn ac_2_a_teammates_browser_hears_of_no_messages() {
+    let shared = shared(BOTH);
+    let access = &shared.home.access;
+    access.set_on(true).unwrap();
+    pairs_own(&shared.home);
+    let phone = access.browsers()[0].id.clone();
+    assert!(access.allow(Switch::Messages, &phone).unwrap());
+    let mut page = shared.pairs().await;
+    tokio::time::sleep(LOOK * 2).await;
+    page.say(&json!({"type": "talk_open", "id": 2}));
+    let (said, code) = page.end().await;
+    let bye = json!({"type": "bye", "reason": "invalid"});
+    assert_eq!((said, code), (vec![bye], Some(CloseCode::Invalid)));
+    for word in ["messages", "features", "talk"] {
+        assert!(!page.heard.contains(word), "{word}: {}", page.heard);
+    }
+    let calls = shared.service.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("messages")),
+        "{calls:?}"
+    );
 }
 
 /// `conversation-6` AC-2: questions are the owner's. Not even that there are any is told, also in

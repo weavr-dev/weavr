@@ -805,12 +805,13 @@ browsers are connected and paired.
 Usage: weavr remote [OPTIONS] [COMMAND]
 
 Commands:
-  on       Let the browsers you paired reach this computer
-  off      Cut connected browsers and let none in
-  pair     Show a code to type in your browser, and wait for it
-  forget   Forget a paired browser; it can no longer connect
-  notices  Say whether your phones may hear that an agent has finished
-  help     Show this help, or the help of a command
+  on        Let the browsers you paired reach this computer
+  off       Cut connected browsers and let none in
+  pair      Show a code to type in your browser, and wait for it
+  forget    Forget a paired browser; it can no longer connect
+  notices   Say whether your phones may hear that an agent has finished
+  messages  Say on which of your devices you may read and write team messages
+  help      Show this help, or the help of a command
 
 Options:
       --json  Print the result as JSON, for scripts
@@ -879,6 +880,44 @@ Options:
 Tell no phone, also when one asks for it
 
 Usage: weavr remote notices off
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote messages
+Say on which of your devices you may read and write team messages
+
+Off for every paired phone and browser until you turn it on for one. Needs remote access;
+weavr remote shows the devices and which of them may.
+
+Usage: weavr remote messages <COMMAND>
+
+Commands:
+  on    Say what that means and, if you agree, let one device do it
+  off   Take that back from one device, or from all; at once
+  help  Show this help, or the help of a command
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote messages on
+Say what that means and, if you agree, let one device do it
+
+Usage: weavr remote messages on <BROWSER>
+
+Arguments:
+  <BROWSER>  The name or id of the phone or browser, as weavr remote shows them
+
+Options:
+  -h, --help  Show this help
+
+##### weavr remote messages off
+Take that back from one device, or from all; at once
+
+Usage: weavr remote messages off [BROWSER]
+
+Arguments:
+  [BROWSER]  The name or id of the phone or browser, as weavr remote shows them
 
 Options:
   -h, --help  Show this help

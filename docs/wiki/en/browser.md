@@ -57,6 +57,7 @@ You pair a browser once. After that logging in at app.weavr.dev is enough. A bro
 | Type into terminals and answer your own agents | Answer questions from teammates |
 | Open a new shell in a workspace | Change settings or the account |
 | Rename and end terminals | |
+| Read and write [messages of your teams](team-messages.md), in the app on a phone and only once you turned that on for it | |
 
 What is on the screen travels encrypted between your computer and your browser, and the server that passes it on cannot read it. This has a limit, because the page itself comes from that server: see [what the server sees](what-the-server-sees.md).
 

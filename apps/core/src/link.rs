@@ -626,8 +626,9 @@ mod tests {
         use tokio::io::AsyncWriteExt;
 
         use crate::remote_access::access::tests::{call, home_with};
+        use crate::remote_access::messages::{Look, Person};
         use crate::remote_access::noise::DeviceKey;
-        use crate::remote_access::ops::{Local, No, Press};
+        use crate::remote_access::ops::{Letter, Local, No, Press};
         use crate::remote_access::questions::Asked;
         use crate::remote_access::{RemoteLimits, stream};
 
@@ -671,6 +672,18 @@ mod tests {
                 panic!("asked")
             }
             fn decide(&self, _: &Press, _: crate::conversation::Owner<'_>) -> Result<(), No> {
+                panic!("asked")
+            }
+            fn messages(&self, _: &str, _: Option<u64>) -> Option<Look> {
+                panic!("asked")
+            }
+            fn people(&self, _: &str, _: &str) -> Result<Vec<Person>, No> {
+                panic!("asked")
+            }
+            fn write(&self, _: &Letter, _: &str, _: &dyn Fn() -> bool) -> Result<(), No> {
+                panic!("asked")
+            }
+            fn read_these(&self, _: &str, _: &str, _: &[(String, String)]) {
                 panic!("asked")
             }
         }

@@ -2143,9 +2143,8 @@ impl Service<'_> {
                     self.change_browsers(app, Request::RemoteSet { on: false });
                 }
                 Effect::PairBrowser => self.change_browsers(app, Request::RemotePair),
-                Effect::Answering { id, on } => {
-                    let browser = Some(id);
-                    self.change_browsers(app, Request::RemoteApproval { on, browser });
+                Effect::LetDevice { switch, id, on } => {
+                    self.change_browsers(app, switch.request(on, Some(id)));
                 }
                 Effect::ForgetBrowser { id } => {
                     self.change_browsers(app, Request::RemoteForget { browser: id });

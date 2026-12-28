@@ -62,12 +62,30 @@ impl Relay {
         let given = Arc::clone(&grants);
         tokio::spawn(async move {
             while let Ok((mut tcp, _)) = listener.accept().await {
-                let mut start = [0u8; 15];
-                let _ = tcp.peek(&mut start).await;
-                if start == *b"GET /api/grants" {
-                    let given: Vec<String> = given.lock().unwrap().clone();
-                    let given: Vec<_> = given.iter().map(|id| json!({"id": id})).collect();
-                    let body = json!({ "given": given }).to_string();
+                let mut start = [0u8; 256];
+                let n = tcp.peek(&mut start).await.unwrap_or_default();
+                let start = String::from_utf8_lossy(&start[..n]);
+                let path = start.split(' ').nth(1).unwrap_or_default().to_owned();
+                let member = |login: &str| {
+                    json!({"account_id": format!("acc_{login}"),
+                    "login": login, "role": "member"})
+                };
+                let answer = match &*path {
+                    "/api/teams" => {
+                        Some(json!([{"id": "team_1", "name": "Shop", "role": "owner"}]))
+                    }
+                    "/api/teams/team_1/members" => Some(json!([
+                        {"account_id": ACCOUNT, "login": "can", "role": "owner"},
+                        member("elif"), member("deniz")])),
+                    path if path.starts_with("/api/grants") => {
+                        let given: Vec<String> = given.lock().unwrap().clone();
+                        let given: Vec<_> = given.iter().map(|id| json!({"id": id})).collect();
+                        Some(json!({ "given": given }))
+                    }
+                    _ => None,
+                };
+                if let Some(body) = answer {
+                    let body = body.to_string();
                     let head =
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
                     let answer = format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len());

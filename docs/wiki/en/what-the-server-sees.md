@@ -32,6 +32,7 @@ Two things in Weavr make connections of their own. A mod reaches only the addres
 | What is in your terminals, project paths, environment variables, files | Only on your computer | No |
 | A question to a teammate, and the answer | On both computers | While it passes through, yes. It is not stored there |
 | Messages in the team | On the computers of those who wrote and read them | While they pass through, yes. They are not stored there |
+| Messages in the team, on their way between your computer and your own phone | Only at the two ends | No, they are encrypted between the two. On their way to teammates they pass through as above |
 | Your terminals in your own browser | Only at the two ends | No, they are encrypted between your computer and your browser |
 | Names, descriptions and states of the terminals you share, and the names of the team commands you show | On your computer | While you are connected, yes |
 | Whether remote access is on at your computer | On your computer | While it is connected, yes. It is not stored there |

@@ -40,7 +40,7 @@ A paired phone can type into every terminal, but cannot write to a team: program
 | --- | --- |
 | M-1 | The rooms are those of the desktop app: each team, then each person, with the number of unread messages and no text |
 | M-2 | A room opens with its newest messages; scrolling up brings older ones. New ones appear as they come |
-| M-3 | What was shown is read at that computer too. What came meanwhile stays unread. As at the desk, reading closes the card of a called command; its buttons stay below the message |
+| M-3 | What was shown is read at that computer too. What came meanwhile stays unread, and so does an older message that the phone was never sent. As at the desk, reading closes the card of a called command; its buttons stay below the message |
 | M-4 | One's own message says "Sending" (it has not left the computer), "Waits for Deniz" (none of their computers has it), "Arrived", "Given up", or why it was refused |
 | M-5 | The people of a team are listed. Who is there now is not said, because nobody is told that (`conversation-4` R-4) |
 | M-6 | The phone gives each message its id. If the connection breaks, the text stays in the field, and the phone looks for that id when it is back. Pressing again makes no second message, also through another computer |
@@ -154,7 +154,7 @@ Room       name → messages → state of one's own → field with @ and /
 | AC-1 | Off for old and new pairings; from inside a session `on` is refused and `off` works; turned off, an open screen gets nothing more | S-1 – S-3 | Component |
 | AC-2 | Only an owner's stream with the switch on reads or writes; a share's stream never hears of `messages.1` | S-4 | Permission matrix |
 | AC-3 | Pages join without a gap or a double, also when a message arrives late | M-2 | Core |
-| AC-4 | What came after `up_to` stays unread; the rest is read at the computer too | M-3 | Core |
+| AC-4 | What came after `up_to`, and what this stream was not sent, stays unread; the rest is read at the computer too | M-3 | Core |
 | AC-5 | A break before, during or after a press leads to one message or none | M-6 | Component |
 | AC-6 | A message from the phone calls what one from the computer calls; no envelope names the phone | 3.3, M-7 | Core |
 | AC-7 | Each state of M-4 and each limit, at its value and one above | M-4, 4 | Contract |

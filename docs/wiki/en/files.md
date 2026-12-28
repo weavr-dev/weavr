@@ -37,7 +37,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `conversations.json` | Questions and answers with teammates |
 | `talk.json` | Messages in the team, the newest 2,000 |
 | `team-commands` | Instructions of your team commands, if Weavr made them |
-| `remote.json` | Whether remote access is on, and the browsers you paired |
+| `remote.json` | Whether remote access is on, the browsers and phones you paired, and which of them may have your messages |
 | `notices.json` | Whether this computer may send notices to your phones, once you changed it |
 | `update.json`, `update-app.json` | Whether updates come by themselves, and which version is ready |
 | `count.json` | Your answer about the daily count, and what went today |
