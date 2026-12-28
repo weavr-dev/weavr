@@ -33,3 +33,4 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0023](0023-an-update-needs-two-places.md) | An update is installed only if weavr.dev and GitHub name the same file | Accepted |
 | [0024](0024-a-daily-count-without-an-identifier.md) | A daily count, only after a yes and without an identifier | Accepted (what is sent, only after a yes) · Proposed (details) |
 | [0025](0025-remote-is-a-module.md) | Reaching a terminal from a browser is a module of its own | Proposed |
+| [0026](0026-a-command-may-run-by-itself.md) | The owner of a team command may let it run by itself | Accepted (the switch) · Proposed (details) |
