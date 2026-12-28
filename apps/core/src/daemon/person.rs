@@ -22,6 +22,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TalkCommands { .. }
         | Request::RemoteSet { on: true }
         | Request::RemoteApproval { on: true, .. }
+        | Request::RemoteMessages { on: true, .. }
         | Request::RemoteNotices { on: true }
         | Request::RemotePair
         | Request::DecidedInBrowser
@@ -90,6 +91,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::RemoteSet { on: false }
         | Request::RemoteForget { .. }
         | Request::RemoteApproval { on: false, .. }
+        | Request::RemoteMessages { on: false, .. }
         | Request::RemoteNotices { on: false }
         | Request::AccountCheck
         | Request::Devices

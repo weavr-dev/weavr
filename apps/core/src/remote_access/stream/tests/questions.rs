@@ -48,7 +48,7 @@ pub(super) fn asked_service() -> Arc<Service> {
 fn switched_on() -> Home {
     let home = home();
     let id = home.access.browsers()[0].id.clone();
-    assert!(home.access.allow_approval(&id).unwrap());
+    assert!(home.access.allow(Switch::Questions, &id).unwrap());
     home
 }
 
@@ -59,7 +59,7 @@ async fn a_released_program_speaks_of_no_questions() {
     let home = switched_on();
     let service = asked_service();
     let mut page = join(&home, &service, known()).connect().await;
-    assert!(!page.heard.contains("features"), "{}", page.heard);
+    assert!(!page.heard.contains("questions"), "{}", page.heard);
     page.say(&json!({"type": "open", "id": 2, "request_id": ASKED}));
     page.say(
         &json!({"type": "decide", "id": 3, "request_id": ASKED, "rev": 3,
@@ -96,8 +96,8 @@ mod open {
         let id = home.access.browsers()[0].id.clone();
         let access = &home.access;
         let known = match on {
-            true => access.allow_approval(&id),
-            false => access.end_approval(Some(&id)),
+            true => access.allow(Switch::Questions, &id),
+            false => access.end(Switch::Questions, Some(&id)),
         };
         assert!(known.unwrap());
     }
@@ -377,12 +377,12 @@ mod decide {
                 "the switch",
                 Some(|h| {
                     let id = h.access.browsers()[0].id.clone();
-                    assert!(h.access.end_approval(Some(&id)).unwrap());
+                    assert!(h.access.end(Switch::Questions, Some(&id)).unwrap());
                 }),
             ),
             (
                 "every switch",
-                Some(|h| assert!(h.access.end_approval(None).unwrap())),
+                Some(|h| assert!(h.access.end(Switch::Questions, None).unwrap())),
             ),
             ("remote access", Some(|h| h.access.set_on(false).unwrap())),
             (
@@ -441,7 +441,7 @@ mod decide {
             })
             .await;
             if goes == "switch" {
-                computer.home.access.end_approval(None).unwrap();
+                computer.home.access.end(Switch::Questions, None).unwrap();
                 go_on.send(()).unwrap();
                 assert_eq!(page.until("error").await, refused(3, "not_allowed"));
             } else {

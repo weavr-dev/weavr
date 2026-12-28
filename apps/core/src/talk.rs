@@ -5,7 +5,7 @@
 //! computer that fell asleep still counts as linked for a while.
 //! Beside the messages: which team commands each side shows, by name (`conversation-5`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -38,6 +38,33 @@ const AT_ONCE: usize = 25;
 /// So many of those that wait go at a turn. The relay takes only some in a minute, and what is
 /// written now must have room beside them.
 const AT_A_TURN: usize = 10;
+
+/// So many messages a minute are taken from all paired phones and browsers together
+/// (`conversation-9`).
+const FROM_PHONES: usize = 10;
+const MINUTE_MS: i64 = 60_000;
+
+/// A message that its writer sends from a paired phone or browser.
+pub struct FromPhone<'a> {
+    /// The phone made it: the same one again is the same message (WR-CODE-15).
+    pub id: &'a str,
+    /// The label of the device.
+    pub device: &'a str,
+    /// Asked right before it is taken: whether it still may (WR-SEC-04).
+    pub may: &'a dyn Fn() -> bool,
+}
+
+/// Why nothing was written, or did not have to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotWritten {
+    /// With the code that every surface gets.
+    Refused(&'static str),
+    /// It may not any more.
+    NotAllowed,
+    /// This id has another message.
+    Taken,
+    TooMany,
+}
 
 /// Sends an envelope of an account, by its id, if that one is linked; `false` otherwise.
 type Carry = Box<dyn Fn(&str, &Envelope) -> bool + Send + Sync>;
@@ -105,6 +132,8 @@ pub struct Talk {
     carries_names: Mutex<bool>,
     /// It did not take them the last time, but may at the next turn.
     names_again: Mutex<bool>,
+    /// When the last ones came from paired phones and browsers.
+    from_phones: Mutex<VecDeque<i64>>,
 }
 
 fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -130,6 +159,7 @@ impl Talk {
             confirmed: Mutex::default(),
             carries_names: Mutex::default(),
             names_again: Mutex::default(),
+            from_phones: Mutex::default(),
         }
     }
 
@@ -210,26 +240,69 @@ impl Talk {
         }))
     }
 
+    /// What a stream of `account` shows; `None` while another account is here.
+    pub fn list_of(&self, account: &str, known: Option<u64>) -> Option<TalkList> {
+        if self.account()?.account_id != account {
+            return None;
+        }
+        match self.list(known) {
+            Response::Talk(list) => Some(*list),
+            _ => None,
+        }
+    }
+
     /// Writes to `to`, or to everybody in the team.
     pub fn send(&self, team: &str, to: Option<&str>, text: &str) -> Response {
+        match self.write_to(None, team, to, text, None) {
+            Ok(()) => Response::Saved,
+            Err(NotWritten::Refused(code)) => refusal(code),
+            // Only what comes from a phone.
+            Err(_) => refusal("internal"),
+        }
+    }
+
+    /// The same for one of the owner's paired phones, on a stream of `account`.
+    pub fn send_from(
+        &self,
+        account: &str,
+        team: &str,
+        to: Option<&str>,
+        text: &str,
+        phone: &FromPhone<'_>,
+    ) -> Result<(), NotWritten> {
+        self.write_to(Some(account), team, to, text, Some(phone))
+    }
+
+    fn write_to(
+        &self,
+        of: Option<&str>,
+        team: &str,
+        to: Option<&str>,
+        text: &str,
+        phone: Option<&FromPhone<'_>>,
+    ) -> Result<(), NotWritten> {
+        let refused = |code| Err(NotWritten::Refused(code));
         let text = shown_text(text).trim().to_owned();
         if text.is_empty() {
-            return refusal("empty_message");
+            return refused("empty_message");
         }
         if text.len() > LONGEST_TALK {
-            return refusal("message_too_long");
+            return refused("message_too_long");
         }
         let Some(account) = self.account() else {
-            return refusal("not_logged_in");
+            return refused("not_logged_in");
         };
+        if of.is_some_and(|of| of != account.account_id) {
+            return Err(NotWritten::NotAllowed);
+        }
         if !is_id(team, "") || !to.is_none_or(|to| is_id(to, "") && to != account.account_id) {
-            return refusal("member_not_found");
+            return refused("member_not_found");
         }
         if *held(&self.carried) == Some(false) {
-            return refusal("server_too_old");
+            return refused("server_too_old");
         }
         let view = TalkView {
-            id: crate::conversation::new_id("msg"),
+            id: phone.map_or_else(|| crate::conversation::new_id("msg"), |p| p.id.to_owned()),
             team: team.to_owned(),
             room: to.unwrap_or(team).to_owned(),
             login: account.login,
@@ -239,14 +312,48 @@ impl Talk {
             unread: false,
             state: TalkState::Sending,
             waits_for: Vec::new(),
+            written_on: phone.map(|p| p.device.to_owned()),
         };
         let id = view.id.clone();
-        self.update(|all| {
-            all.push(Kept::new(account.account_id, view));
+        let mut taken = Ok(());
+        let is_new = self.update(|all| {
+            if let Some(phone) = phone {
+                let mine = |k: &&Kept| k.view.mine && k.account == account.account_id;
+                if let Some(same) = all.iter().filter(mine).find(|k| k.view.id == view.id) {
+                    let of = |v: &TalkView| (v.team.clone(), v.room.clone(), v.text.clone());
+                    if of(&same.view) != of(&view) {
+                        taken = Err(NotWritten::Taken);
+                    }
+                    return false;
+                }
+                if !(phone.may)() {
+                    taken = Err(NotWritten::NotAllowed);
+                    return false;
+                }
+                if !self.takes_one_more(view.at_ms) {
+                    taken = Err(NotWritten::TooMany);
+                    return false;
+                }
+            }
+            all.push(Kept::new(account.account_id.clone(), view));
             true
         });
-        self.carry_these(|kept| kept.view.id == id, None, 1);
-        Response::Saved
+        if is_new {
+            self.carry_these(|kept| kept.view.id == id, None, 1);
+        }
+        taken
+    }
+
+    /// Whether one more may come from a phone now, and notes it.
+    fn takes_one_more(&self, now: i64) -> bool {
+        let mut last = held(&self.from_phones);
+        // A clock that was set back does not lock anybody out.
+        last.retain(|at| (0..MINUTE_MS).contains(&(now - at)));
+        let fits = last.len() < FROM_PHONES;
+        if fits {
+            last.push_back(now);
+        }
+        fits
     }
 
     /// Another account may be here now: what a surface has is not to be shown as this one's.
@@ -277,6 +384,21 @@ impl Talk {
             unread.map(|kept| kept.view.unread = false).count() > 0
         });
         Response::Saved
+    }
+
+    /// These messages of a room were read on a phone, on a stream of `account`: each by its id and
+    /// who wrote it, for an id is its writer's.
+    pub fn read_these(&self, account: &str, room: &str, these: &[(String, String)]) {
+        if self.account().is_none_or(|a| a.account_id != account) {
+            return;
+        }
+        self.update(|all| {
+            let of_room = |k: &&mut Kept| k.view.room == room && k.account == account;
+            let named = |v: &TalkView| these.iter().any(|(id, by)| *id == v.id && *by == v.login);
+            let unread = all.iter_mut().filter(of_room).filter(|k| k.view.unread);
+            let unread = unread.filter(|k| named(&k.view));
+            unread.map(|kept| kept.view.unread = false).count() > 0
+        });
     }
 
     // ---- To the relay -----------------------------------------------------------------------
@@ -433,6 +555,7 @@ impl Talk {
             unread: !mine,
             state: TalkState::Sent,
             waits_for: Vec::new(),
+            written_on: None,
         };
         self.update(|all| {
             // The same id of somebody else is another message, and not a way to hide this one.
@@ -744,6 +867,126 @@ mod tests {
         );
         again.turn();
         assert!(d.sent().is_empty(), "the relay still has time to answer");
+    }
+
+    const PHONES: &str = "msg_0102030405060708090a0b0c0d0e0f10";
+
+    fn from_phone<'a>(id: &'a str, may: &'a dyn Fn() -> bool) -> FromPhone<'a> {
+        FromPhone {
+            id,
+            device: "Weavr app on Pixel 8",
+            may,
+        }
+    }
+
+    /// `conversation-9` M-6, AC-5: whatever broke, the phone may send it once more.
+    #[test]
+    fn what_a_phone_sends_again_is_one_message() {
+        let d = desk("elif");
+        let yes = || true;
+        let sends = |id: &str, to: Option<&str>, text: &str| {
+            let phone = from_phone(id, &yes);
+            d.talk.send_from("acc_elif", "team_1", to, text, &phone)
+        };
+        for _ in 0..3 {
+            assert_eq!(sends(PHONES, None, " I look at it. "), Ok(()));
+        }
+        let sent = d.sent();
+        assert_eq!(sent.len(), 1, "it went once");
+        assert_eq!(sent[0].message_id, PHONES);
+        // M-7: nobody else hears where it was written.
+        assert!(!serde_json::to_string(&sent[0]).unwrap().contains("Pixel"));
+        let view = d.views().remove(0);
+        assert_eq!(view.written_on.as_deref(), Some("Weavr app on Pixel 8"));
+        assert!(view.mine && !view.unread);
+        // The same id is no way to change a message, nor to send it elsewhere.
+        for (to, text) in [(None, "I do not."), (Some("acc_can"), "I look at it.")] {
+            assert_eq!(sends(PHONES, to, text), Err(NotWritten::Taken));
+        }
+        assert_eq!(d.views().len(), 1);
+        // One that a teammate gave their message is not this one.
+        let theirs = "msg_1112131415161718191a1b1c1d1e1f20";
+        d.hears("can", theirs, json!({"text": "hello", "to_all": true}));
+        assert_eq!(sends(theirs, None, "hello"), Ok(()));
+        assert_eq!(d.views().len(), 3);
+        // Also after a restart, and on the owner's other computer that got it meanwhile.
+        d.sent();
+        let again = open(&d.dir, &d.sent);
+        let phone = from_phone(PHONES, &yes);
+        let text = "I look at it.";
+        let sent_again = again.send_from("acc_elif", "team_1", None, text, &phone);
+        assert_eq!((sent_again, d.sent().len()), (Ok(()), 0));
+        let other = desk("elif");
+        other.hears("elif", PHONES, json!({"text": text, "to_all": true}));
+        let sent_there = other
+            .talk
+            .send_from("acc_elif", "team_1", None, text, &phone);
+        assert_eq!((sent_there, other.sent().len()), (Ok(()), 0));
+    }
+
+    /// AC-7: the limit and one above it; what is there already takes no place.
+    #[test]
+    fn ten_messages_a_minute_come_from_phones() {
+        let d = desk("elif");
+        let yes = || true;
+        let sends = |n: usize| {
+            let id = format!("msg_{n:032x}");
+            let phone = from_phone(&id, &yes);
+            d.talk
+                .send_from("acc_elif", "team_1", None, "hello", &phone)
+        };
+        for n in 0..FROM_PHONES {
+            assert_eq!(sends(n), Ok(()));
+            assert_eq!(sends(0), Ok(()));
+        }
+        assert_eq!(sends(99), Err(NotWritten::TooMany));
+        assert_eq!(d.views().len(), FROM_PHONES);
+        assert_eq!(d.talk.send("team_1", None, "at the desk"), Response::Saved);
+        for at in held(&d.talk.from_phones).iter_mut() {
+            *at -= MINUTE_MS;
+        }
+        assert_eq!(sends(99), Ok(()));
+    }
+
+    /// WR-SEC-04: asked once more when it is written, and never for another account.
+    #[test]
+    fn a_phone_whose_switch_went_off_writes_nothing() {
+        let d = desk("elif");
+        let (yes, no) = (|| true, || false);
+        let phone = from_phone(PHONES, &no);
+        let send = |account: &str, phone| d.talk.send_from(account, "team_1", None, "hello", phone);
+        assert_eq!(send("acc_elif", &phone), Err(NotWritten::NotAllowed));
+        let phone = from_phone(PHONES, &yes);
+        assert_eq!(send("acc_can", &phone), Err(NotWritten::NotAllowed));
+        assert!(d.views().is_empty() && d.sent().is_empty());
+        assert_eq!(d.talk.list_of("acc_can", None), None);
+        assert!(d.talk.list_of("acc_elif", None).is_some());
+    }
+
+    /// AC-4: only what is named was read, in that room and by that account.
+    #[test]
+    fn a_phone_reads_the_messages_that_it_showed() {
+        let d = desk("elif");
+        let ids = [1, 2, 3].map(|n| format!("msg_{n}"));
+        for (id, second) in ids.iter().zip([1, 2, 3]) {
+            let at = format!("2026-12-25T09:15:0{second}Z");
+            d.hears_at(&at, "can", id, json!({"text": "hello", "to_all": true}));
+        }
+        d.hears(
+            "can",
+            "msg_4",
+            json!({"text": "only for you", "to_all": false}),
+        );
+        let unread = || d.views().iter().map(|v| v.unread).collect::<Vec<_>>();
+        assert_eq!(unread(), [true; 4]);
+        let by = |login: &str| [&ids[0], &ids[1]].map(|id| (id.clone(), login.to_owned()));
+        d.talk.read_these("acc_can", "team_1", &by("can"));
+        d.talk.read_these("acc_elif", "team_1", &by("deniz"));
+        d.talk.read_these("acc_elif", "acc_can", &by("can"));
+        assert_eq!(unread(), [true; 4], "no such message there");
+        d.talk.read_these("acc_elif", "team_1", &by("can"));
+        let left = d.views().into_iter().filter(|v| v.unread).map(|v| v.id);
+        assert_eq!(left.collect::<Vec<_>>(), ["msg_4", "msg_3"]);
     }
 
     /// Between computers a time has no parts of a second.

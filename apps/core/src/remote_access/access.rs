@@ -1,7 +1,8 @@
 //! Who may reach this computer now: the setting, the paired browsers, the terminals shared with
 //! a teammate and the open streams. Every surface and every stream asks here (WR-ARC-02); the
 //! rules themselves are [`weavr_policy::decide_own`] for its owner's browsers, with
-//! [`weavr_policy::may_approve`] for the questions of teammates, and
+//! [`weavr_policy::may_approve`] for the questions of teammates and
+//! [`weavr_policy::may_message`] for the messages of the team, and
 //! [`weavr_policy::decide_shared`] for a teammate's. Neither answers for the other.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -13,15 +14,15 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use weavr_client::Held;
 use weavr_policy::{
-    ApprovalRequest, Capability, Decision, Limits, Operation, OwnLocal, OwnRequest, Reason,
-    decide_own, may_approve,
+    ApprovalRequest, Capability, Decision, Limits, MessageRequest, Operation, OwnLocal, OwnRequest,
+    Reason, decide_own, may_approve, may_message,
 };
 use weavr_protocol::remote::{ByeReason, Purpose, RefuseReason, RemoteOpenBody};
 
 use super::RemoteLimits;
 use super::pair::PairSlot;
 use super::shares::{MINUTE, Seen, Share, Streams};
-use super::store::{Browser, Owner, Store};
+use super::store::{Browser, Owner, Store, Switch};
 use crate::account::{self, Account};
 pub use crate::ipc::RemoteConnected as Connected;
 use crate::ipc::{PairCode, PairState, SignWindows};
@@ -45,7 +46,7 @@ pub fn is_stream_id(id: &str) -> bool {
 }
 
 /// Notes one more at `now`, unless there were `most` within the last minute.
-fn within_a_minute(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> bool {
+pub(super) fn within_a_minute(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> bool {
     within(MINUTE, times, most, now)
 }
 
@@ -313,6 +314,16 @@ impl Inner {
         })
     }
 
+    /// `Policy.may_message` for one of them, likewise.
+    fn messages(&self, open: &Open) -> Decision {
+        let browser = open.browser.as_ref();
+        let browser = browser.and_then(|b| self.store.find(&b.key));
+        may_message(&MessageRequest {
+            own: self.own_request(open, Capability::Control),
+            switch: browser.and_then(|b| b.remote_messages),
+        })
+    }
+
     fn own_request(&self, open: &Open, capability: Capability) -> OwnRequest {
         let browser = open.browser.as_ref();
         OwnRequest {
@@ -357,8 +368,9 @@ fn bye(reason: Reason) -> ByeReason {
         | Reason::NotMember
         | Reason::TeamPolicyDenied
         | Reason::LimitExceeded
-        // Refuses one decision and ends no connection (`conversation-6` §5).
-        | Reason::ApprovalOff => ByeReason::Internal,
+        // Refuses one request and ends no connection (`conversation-6` §5, `conversation-9` §4).
+        | Reason::ApprovalOff
+        | Reason::MessagesOff => ByeReason::Internal,
     }
 }
 
@@ -596,20 +608,20 @@ impl RemoteAccess {
         (left, inner.store.forget(id))
     }
 
-    /// Lets the owner decide on questions in one browser (`conversation-6` S-1); `false` if there
-    /// is none with this id. Only while remote access is on, with which it ends.
-    pub fn allow_approval(&self, id: &str) -> io::Result<bool> {
+    /// Turns a switch on for one browser (`conversation-6` S-1, `conversation-9` S-1); `false` if
+    /// there is none with this id. Only while remote access is on, with which it ends.
+    pub fn allow(&self, switch: Switch, id: &str) -> io::Result<bool> {
         let mut inner = self.inner();
         if !inner.store.is_on() {
             return Err(io::Error::other("remote access is off"));
         }
-        inner.store.allow_approval(id)
+        inner.store.allow(switch, id)
     }
 
-    /// Takes that back from one browser, or from all: at once, also for one that is connected. An
-    /// error says that it would be allowed again after a restart.
-    pub fn end_approval(&self, id: Option<&str>) -> io::Result<bool> {
-        self.inner().store.end_approval(id)
+    /// Turns it off for one browser, or for all: at once, also for one that is connected. An error
+    /// says that it would be on again after a restart.
+    pub fn end(&self, switch: Switch, id: Option<&str>) -> io::Result<bool> {
+        self.inner().store.end(switch, id)
     }
 
     /// Shares the terminal of the grant `held` live, and gives the code for the one browser that
@@ -855,26 +867,28 @@ impl RemoteAccess {
         }
     }
 
-    fn approval(&self, stream: u64) -> Approval {
+    fn standing(&self, stream: u64, switch: Switch) -> Standing {
         let inner = self.inner();
         let open = inner.streams.get(&stream).filter(|s| s.lives());
-        match open
-            .filter(|s| s.about == About::Own)
-            .map(|s| inner.approves(s))
-        {
-            Some(Decision::Allow { .. }) => Approval::Allowed,
+        let decide = |open| match switch {
+            Switch::Questions => inner.approves(open),
+            Switch::Messages => inner.messages(open),
+        };
+        match open.filter(|s| s.about == About::Own).map(decide) {
+            Some(Decision::Allow { .. }) => Standing::Allowed,
             Some(Decision::Deny {
-                reason: Reason::ApprovalOff,
+                reason: Reason::ApprovalOff | Reason::MessagesOff,
                 ..
-            }) => Approval::SwitchedOff,
-            _ => Approval::Never,
+            }) => Standing::SwitchedOff,
+            _ => Standing::Never,
         }
     }
 }
 
-/// How a browser stands with the questions of teammates (`conversation-6`).
+/// How a browser stands with the questions of teammates (`conversation-6`), or with the messages
+/// of the team (`conversation-9`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Approval {
+pub enum Standing {
     Allowed,
     /// Its owner has not turned that on for this browser.
     SwitchedOff,
@@ -901,8 +915,8 @@ impl Gate {
     }
 
     /// Asked beside [`Gate::may`], which says whether the stream goes on: this never ends one.
-    pub fn approval(&self) -> Approval {
-        self.access.approval(self.stream)
+    pub fn standing(&self, switch: Switch) -> Standing {
+        self.access.standing(self.stream, switch)
     }
 
     /// The label of the browser that proved to be there.
@@ -1219,16 +1233,19 @@ pub(crate) mod tests {
             ticket
         }
 
-        /// The browsers in which questions may be decided on, by their ids: now, and as they
-        /// would be after a restart.
-        fn approving(&self) -> [Vec<String>; 2] {
+        /// The browsers whose switch is on, by their ids: now, and as they would be after a
+        /// restart.
+        fn switched(&self, switch: Switch) -> [Vec<String>; 2] {
             let (sizes, windows) = (Arc::default(), SignWindows::default());
             let limits = RemoteLimits::default();
             let restarted = RemoteAccess::new(self.paths.clone(), limits, sizes, windows);
             [&self.access, &restarted].map(|access| {
                 let browsers = access.browsers().into_iter();
-                let approving = browsers.filter(|b| b.remote_approval);
-                approving.map(|b| b.id).collect()
+                let on = browsers.filter(|b| match switch {
+                    Switch::Questions => b.remote_approval,
+                    Switch::Messages => weavr_policy::messages_on(b.remote_messages),
+                });
+                on.map(|b| b.id).collect()
             })
         }
 
@@ -1441,9 +1458,15 @@ pub(crate) mod tests {
         assert!(!h.access.is_on(), "not on without being saved");
     }
 
-    /// `conversation-6` S-1: also for a browser that had it.
+    const BOTH: [Switch; 2] = [Switch::Questions, Switch::Messages];
+
+    /// `conversation-6` S-1, `conversation-9` S-1: also for a browser that had it.
     #[test]
     fn ac_1_every_new_pairing_starts_without_it() {
+        BOTH.into_iter().for_each(starts_without);
+    }
+
+    fn starts_without(switch: Switch) {
         let h = home_with(RemoteLimits::default());
         let pairs = |key| {
             h.access.offer_code().unwrap();
@@ -1452,58 +1475,63 @@ pub(crate) mod tests {
             ticket.pair_done(&psk, key, "Chrome").unwrap()
         };
         let phone = pairs([1; 32]);
-        assert_eq!(h.approving(), [[""; 0]; 2]);
-        assert!(h.access.allow_approval(&phone).unwrap());
-        assert_eq!(h.approving(), [[&*phone]; 2]);
+        assert_eq!(h.switched(switch), [[""; 0]; 2]);
+        assert!(h.access.allow(switch, &phone).unwrap());
+        assert_eq!(h.switched(switch), [[&*phone]; 2]);
         pairs([2; 32]);
-        assert_eq!(h.approving(), [[&*phone]; 2], "another one");
+        assert_eq!(h.switched(switch), [[&*phone]; 2], "another one");
         pairs([1; 32]);
-        assert_eq!(h.approving(), [[""; 0]; 2], "the same one");
+        assert_eq!(h.switched(switch), [[""; 0]; 2], "the same one");
         assert_eq!(h.access.browsers().len(), 2);
     }
 
-    /// `conversation-6` S-4: at once, after a restart, and when remote access is on again.
+    /// `conversation-6` S-4, `conversation-9` S-3: at once, after a restart, and when remote
+    /// access is on again.
     #[test]
     fn ac_9_each_end_takes_the_switch_away() {
-        type End = fn(&Home, &str);
+        BOTH.into_iter().for_each(ends_with_each);
+    }
+
+    fn ends_with_each(switch: Switch) {
+        type End = fn(&Home, Switch, &str);
         let ends: [(&str, End); 8] = [
-            ("off for one", |h, id| {
-                assert!(h.access.end_approval(Some(id)).unwrap());
+            ("off for one", |h, switch, id| {
+                assert!(h.access.end(switch, Some(id)).unwrap());
             }),
-            ("off for all", |h, _| {
-                assert!(h.access.end_approval(None).unwrap());
+            ("off for all", |h, switch, _| {
+                assert!(h.access.end(switch, None).unwrap());
             }),
-            ("the pairing", |h, id| {
+            ("the pairing", |h, _, id| {
                 assert!(h.access.forget(id).1.unwrap().is_some());
             }),
-            ("remote access", |h, _| h.access.turn_off().1.unwrap()),
-            ("the account", |h, _| {
+            ("remote access", |h, _, _| h.access.turn_off().1.unwrap()),
+            ("the account", |h, _, _| {
                 let test = h.paths.root.join("credential.test");
                 credentials::forget_in(&h.paths, Some(test));
                 assert!(h.access.account_changed().is_some());
             }),
-            ("removed", |h, _| assert!(h.access.removed().is_some())),
+            ("removed", |h, _, _| assert!(h.access.removed().is_some())),
             // `identity-3` 3.1: its browsers are still known, and none may answer.
-            ("a switch, there and back", |h, _| {
+            ("a switch, there and back", |h, _, _| {
                 h.access.turn_off().1.unwrap();
                 h.goes_and_comes_back();
             }),
-            ("a switch, with an off that was not saved", |h, _| {
+            ("a switch, with an off that was not saved", |h, _, _| {
                 h.goes_and_comes_back();
             }),
         ];
         for (what, end) in ends {
             let h = home_with(RemoteLimits::default());
             let (phone, desk) = (h.paired([1; 32]).id, h.paired([2; 32]).id);
-            assert!(h.access.allow_approval(&phone).unwrap());
+            assert!(h.access.allow(switch, &phone).unwrap());
             // Said again while it is on: nothing ends by that.
             h.access.set_on(true).unwrap();
-            assert_eq!(h.approving(), [[&*phone]; 2]);
-            end(&h, &phone);
-            assert_eq!(h.approving(), [[""; 0]; 2], "{what}");
+            assert_eq!(h.switched(switch), [[&*phone]; 2]);
+            end(&h, switch, &phone);
+            assert_eq!(h.switched(switch), [[""; 0]; 2], "{what}");
             if h.access.set_on(true).is_ok() {
-                assert_eq!(h.approving(), [[""; 0]; 2], "{what}, and on again");
-                assert!(h.access.allow_approval(&desk).unwrap(), "{what}");
+                assert_eq!(h.switched(switch), [[""; 0]; 2], "{what}, and on again");
+                assert!(h.access.allow(switch, &desk).unwrap(), "{what}");
             }
         }
     }
@@ -1511,61 +1539,75 @@ pub(crate) mod tests {
     /// `conversation-6`: there is nothing to allow in a browser that cannot reach this computer.
     #[test]
     fn a_switch_is_turned_on_only_with_remote_access_and_a_pairing() {
+        BOTH.into_iter().for_each(needs_access_and_pairing);
+    }
+
+    fn needs_access_and_pairing(switch: Switch) {
         let h = home_with(RemoteLimits::default());
         let phone = h.paired([1; 32]).id;
-        assert!(!h.access.allow_approval("rbr_yok").unwrap());
-        assert!(!h.access.end_approval(Some("rbr_yok")).unwrap());
+        assert!(!h.access.allow(switch, "rbr_yok").unwrap());
+        assert!(!h.access.end(switch, Some("rbr_yok")).unwrap());
         h.access.turn_off().1.unwrap();
-        assert!(h.access.allow_approval(&phone).is_err());
+        assert!(h.access.allow(switch, &phone).is_err());
         h.access.set_on(true).unwrap();
-        assert_eq!(h.approving(), [[""; 0]; 2]);
+        assert_eq!(h.switched(switch), [[""; 0]; 2]);
     }
 
     /// WR-SEC-05: on counts only once it is written, and off at once.
     #[test]
     fn ac_9_a_switch_that_cannot_be_saved_is_off() {
-        type End = fn(&Home, &str) -> bool;
+        BOTH.into_iter().for_each(is_off_unsaved);
+    }
+
+    fn is_off_unsaved(switch: Switch) {
+        type End = fn(&Home, Switch, &str) -> bool;
         let ends: [(&str, End); 4] = [
-            ("off for one", |h, id| {
-                h.access.end_approval(Some(id)).is_err()
+            ("off for one", |h, switch, id| {
+                h.access.end(switch, Some(id)).is_err()
             }),
-            ("off for all", |h, _| h.access.end_approval(None).is_err()),
-            ("the pairing", |h, id| h.access.forget(id).1.is_err()),
-            ("remote access", |h, _| h.access.turn_off().1.is_err()),
+            ("off for all", |h, switch, _| {
+                h.access.end(switch, None).is_err()
+            }),
+            ("the pairing", |h, _, id| h.access.forget(id).1.is_err()),
+            ("remote access", |h, _, _| h.access.turn_off().1.is_err()),
         ];
         for (what, end) in ends {
             let h = home_with(RemoteLimits::default());
             let (phone, desk) = (h.paired([1; 32]).id, h.paired([2; 32]).id);
-            assert!(h.access.allow_approval(&phone).unwrap());
+            assert!(h.access.allow(switch, &phone).unwrap());
             // A folder in the file's place: it cannot be replaced.
             let file = h.paths.root.join("remote.json");
             std::fs::remove_file(&file).unwrap();
             std::fs::create_dir_all(file.join("x")).unwrap();
-            assert!(h.access.allow_approval(&desk).is_err());
-            assert_eq!(h.approving()[0], [&*phone]);
-            assert!(end(&h, &phone), "{what} is said not to be saved");
-            assert_eq!(h.approving()[0], [""; 0], "{what}");
+            assert!(h.access.allow(switch, &desk).is_err());
+            assert_eq!(h.switched(switch)[0], [&*phone]);
+            assert!(end(&h, switch, &phone), "{what} is said not to be saved");
+            assert_eq!(h.switched(switch)[0], [""; 0], "{what}");
         }
     }
 
     /// Said once more it is written, although nothing changes here any more.
     #[test]
     fn a_switch_that_was_not_saved_can_be_turned_off_again() {
+        BOTH.into_iter().for_each(turns_off_again);
+    }
+
+    fn turns_off_again(switch: Switch) {
         let h = home_with(RemoteLimits::default());
         let phone = h.paired([1; 32]).id;
-        assert!(h.access.allow_approval(&phone).unwrap());
+        assert!(h.access.allow(switch, &phone).unwrap());
         let (file, away) = (h.paths.root.join("remote.json"), h.paths.root.join("away"));
         std::fs::rename(&file, &away).unwrap();
         std::fs::create_dir_all(file.join("x")).unwrap();
-        assert!(h.access.end_approval(Some(&phone)).is_err());
+        assert!(h.access.end(switch, Some(&phone)).is_err());
         std::fs::remove_dir_all(&file).unwrap();
         std::fs::rename(&away, &file).unwrap();
-        assert_eq!(h.approving()[1], [&*phone], "a restart brings it back");
+        assert_eq!(h.switched(switch)[1], [&*phone], "a restart brings it back");
         // Nothing else does: the service looks again for files that a switch left behind.
         h.access.change_place(|| ());
-        assert_eq!(h.approving()[0], [""; 0]);
-        assert!(h.access.end_approval(Some(&phone)).unwrap());
-        assert_eq!(h.approving(), [[""; 0]; 2]);
+        assert_eq!(h.switched(switch)[0], [""; 0]);
+        assert!(h.access.end(switch, Some(&phone)).unwrap());
+        assert_eq!(h.switched(switch), [[""; 0]; 2]);
     }
 
     #[test]

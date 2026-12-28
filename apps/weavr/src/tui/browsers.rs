@@ -877,6 +877,7 @@ mod tests {
             paired_at_ms: 1_766_400_000_000,
             last_used_at_ms: 1_766_400_000_000,
             remote_approval: None,
+            remote_messages: None,
         }];
         let _ = app.browsers_told(Some(now));
         click(&mut app, "Geri");
@@ -905,6 +906,7 @@ mod tests {
             paired_at_ms: 1_766_400_000_000,
             last_used_at_ms: 1_766_400_000_000,
             remote_approval: may,
+            remote_messages: None,
         }];
         let _ = app.browsers_told(Some(now));
         app.open_page(Page::Browsers, &mut Vec::new());
@@ -1329,6 +1331,7 @@ mod tests {
                     paired_at_ms: 1_766_400_000_000,
                     last_used_at_ms: 1_766_400_000_000,
                     remote_approval: None,
+                    remote_messages: None,
                 }];
                 let _ = app.browsers_told(Some(on));
                 app.open_page(Page::Browsers, &mut Vec::new());

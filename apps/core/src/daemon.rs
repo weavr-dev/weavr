@@ -12,9 +12,10 @@ mod notices;
 #[cfg(target_os = "linux")]
 mod orphans;
 mod person;
+mod rooms;
 mod sharing;
 mod starting;
-mod streams;
+pub(crate) mod streams;
 mod typed;
 
 use std::fs::{File, OpenOptions, TryLockError};
@@ -204,6 +205,7 @@ struct DaemonHandler {
     /// The open interfaces that show who is connected.
     windows: SignWindows,
     notices: notices::Switch,
+    rooms: rooms::Rooms,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
     count: Arc<crate::count::Count>,
@@ -264,6 +266,7 @@ impl DaemonHandler {
             remote,
             windows,
             notices: notices::Switch::load(paths),
+            rooms: rooms::Rooms::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
             count: Arc::new(crate::count::Count::new(paths)),
@@ -1066,6 +1069,7 @@ impl DaemonHandler {
             Request::TalkRead { room } => self.talk.read(&room),
             Request::TalkCommands { names } => self.talk.show_commands(names),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
+            Request::RemoteMessages { on, browser } => self.remote_messages(on, browser.as_deref()),
             Request::RemoteNotices { on } => self.notices.set(on),
             Request::RemotePair => self.remote_pair(),
             Request::DecidedInBrowser => Response::DecidedInBrowser {
@@ -1168,6 +1172,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::RemoteSet { .. }
         | Request::RemoteForget { .. }
         | Request::RemoteApproval { .. }
+        | Request::RemoteMessages { .. }
         | Request::RemoteNotices { .. }
         | Request::Conversation { .. }
         | Request::Conversations
@@ -1364,6 +1369,7 @@ impl Handler for DaemonHandler {
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
+            Request::RemoteMessages { on, browser } => self.remote_messages(on, browser.as_deref()),
             Request::RemoteNotices { on } => self.notices.set(on),
             // The one is refused in `handle_from` when it may not, the other is noted there.
             Request::MayAsk | Request::PersonHere => nothing(),

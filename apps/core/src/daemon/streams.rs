@@ -23,13 +23,15 @@ use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
+use crate::remote_access::messages::{Look, Person};
 use crate::remote_access::noise::DeviceKey;
-use crate::remote_access::ops::{Local, No, Press};
+use crate::remote_access::ops::{Letter, Local, No, Press};
 use crate::remote_access::questions::Asked;
 use crate::remote_access::state::{self, Inside};
-use crate::remote_access::store::Browser;
+use crate::remote_access::store::{Browser, Switch};
 use crate::remote_access::stream::{self, Frames};
 use crate::remote_access::work;
+use crate::talk::{FromPhone, NotWritten};
 
 /// How long what browsers are shown may be passed on again: all of them ask once a second.
 const LISTED: Duration = Duration::from_millis(900);
@@ -173,11 +175,24 @@ impl DaemonHandler {
     /// Lets the owner decide on questions in one paired browser (`conversation-6` S-2), or takes
     /// that back from one or from all. What takes it away holds even if it cannot be saved.
     pub(super) fn remote_approval(&self, on: bool, browser: Option<&str>) -> Response {
+        self.remote_switch(Switch::Questions, on, browser)
+    }
+
+    /// The same for the messages of the team (`conversation-9` S-2).
+    pub(super) fn remote_messages(&self, on: bool, browser: Option<&str>) -> Response {
+        self.remote_switch(Switch::Messages, on, browser)
+    }
+
+    fn remote_switch(&self, switch: Switch, on: bool, browser: Option<&str>) -> Response {
+        let [failed, not_saved] = match switch {
+            Switch::Questions => ["remote_approval_failed", "remote_approval_not_saved"],
+            Switch::Messages => ["remote_messages_failed", "remote_messages_not_saved"],
+        };
         let (known, unsaved) = if on {
             if account::load(&self.paths).is_none() {
                 return refusal("not_logged_in");
             }
-            if !Capability::Ask.may_be_approved_in_browser() {
+            if switch == Switch::Questions && !Capability::Ask.may_be_approved_in_browser() {
                 return refusal("capability_unavailable");
             }
             if !self.remote.is_on() {
@@ -187,10 +202,9 @@ impl DaemonHandler {
             let Some(id) = browser else {
                 return refusal("invalid_request");
             };
-            (self.remote.allow_approval(id), "remote_approval_failed")
+            (self.remote.allow(switch, id), failed)
         } else {
-            let known = self.remote.end_approval(browser);
-            (known, "remote_approval_not_saved")
+            (self.remote.end(switch, browser), not_saved)
         };
         let reply = known.map(|known| match known {
             true => Response::Saved,
@@ -391,6 +405,42 @@ impl Local for DaemonHandler {
         let inbox = &self.conversations;
         let decided = inbox.decide_in_browser(account, request_id, choice, owner);
         decided.map_err(|code| code.map_or(RemoteError::NotFound.into(), No::refused))
+    }
+
+    fn messages(&self, account: &str, known: Option<u64>) -> Option<Look> {
+        let list = self.talk.list_of(account, known)?;
+        let teams = self.teams_of(account);
+        Some(Look { list, teams })
+    }
+
+    fn people(&self, account: &str, team: &str) -> Result<Vec<Person>, No> {
+        self.people_of(account, team)
+    }
+
+    fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No> {
+        let phone = FromPhone {
+            id: &letter.message_id,
+            device,
+            may,
+        };
+        let to = Some(&*letter.room).filter(|room| *room != letter.team);
+        let (account, team, text) = (&letter.account, &letter.team, &letter.text);
+        let written = self.talk.send_from(account, team, to, text, &phone);
+        written.map_err(not_written)
+    }
+
+    fn read_these(&self, account: &str, room: &str, messages: &[(String, String)]) {
+        self.talk.read_these(account, room, messages);
+    }
+}
+
+/// Why a message from a phone was not written, in the words of the contract.
+pub(crate) fn not_written(no: NotWritten) -> No {
+    match no {
+        NotWritten::Refused(code) => No::refused(code),
+        NotWritten::NotAllowed => No::refused("not_allowed"),
+        NotWritten::Taken => RemoteError::InvalidRequest.into(),
+        NotWritten::TooMany => RemoteError::LimitExceeded.into(),
     }
 }
 
@@ -676,6 +726,10 @@ mod tests {
         let service = service();
         let id = service.shell("ajan");
         let pid = Local::process(&*service.handler, &id).unwrap().pid();
+        let messages = |on: bool, browser: Option<&str>| Request::RemoteMessages {
+            on,
+            browser: browser.map(str::to_owned),
+        };
         let approval = |on: bool, browser: &str| Request::RemoteApproval {
             on,
             browser: (!browser.is_empty()).then(|| browser.to_owned()),
@@ -684,6 +738,7 @@ mod tests {
             Request::RemoteSet { on: true },
             Request::RemotePair,
             approval(true, "rbr_1"),
+            messages(true, Some("rbr_1")),
             Request::RemoteNotices { on: true },
             // It is told once, so a program would keep it from its owner.
             Request::DecidedInBrowser,
@@ -706,6 +761,9 @@ mod tests {
         // `conversation-6` S-2.
         assert_eq!(less(approval(false, "rbr_1")), Response::NotFound);
         assert_eq!(less(approval(false, "")), Response::Saved);
+        // `conversation-9` S-2.
+        assert_eq!(less(messages(false, Some("rbr_1"))), Response::NotFound);
+        assert_eq!(less(messages(false, None)), Response::Saved);
         // `notify-1` N-6.
         let silent = less(Request::RemoteNotices { on: false });
         assert_eq!(silent, Response::Saved);
@@ -771,5 +829,6 @@ fn browser_view(browser: Browser) -> RemoteBrowser {
         remote_approval: Capability::Ask
             .may_be_approved_in_browser()
             .then_some(browser.remote_approval),
+        remote_messages: Some(weavr_policy::messages_on(browser.remote_messages)),
     }
 }

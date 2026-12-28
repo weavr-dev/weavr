@@ -62,7 +62,10 @@ pub const PROTOCOL: u32 = 1;
 /// them, but takes no yes: a surface shows it neither the question nor a switch.
 ///
 /// 20: [`Request::RemoteNotices`]; `notices` in a [`RemoteStatus`]; [`Request::PersonHere`].
-pub const CONTRACT: u32 = 20;
+///
+/// 21: [`Request::RemoteMessages`]; `remote_messages` in a [`RemoteBrowser`]; `written_on` in a
+/// [`TalkView`].
+pub const CONTRACT: u32 = 21;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -348,6 +351,15 @@ pub enum Request {
         #[serde(default)]
         browser: Option<String>,
     },
+    /// Whether its owner may read and write the messages of their teams on this paired browser or
+    /// phone (`conversation-9`); without `browser`: on all of them, which can only be turned off.
+    /// What the person has to know before a yes, a surface says itself. `on` is a person's;
+    /// [`Response::Saved`].
+    RemoteMessages {
+        on: bool,
+        #[serde(default)]
+        browser: Option<String>,
+    },
     /// Whether this computer may tell its owner's phones that an agent has finished or waits
     /// (`notify-1` N-6), whichever account is here. It is so until it is turned off, and says
     /// nothing before a phone asks for it. `on` is a person's; [`Response::Saved`].
@@ -617,6 +629,10 @@ pub struct TalkView {
     /// Accounts of which no computer was on yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits_for: Vec<String>,
+    /// The paired phone or browser on which the person of this computer wrote it, by the label it
+    /// had then (`conversation-9` M-7). Nobody else is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_on: Option<String>,
 }
 
 /// How far a message of one's own came.
@@ -1175,6 +1191,10 @@ pub struct RemoteBrowser {
     /// service does not offer that, so surfaces do not either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_approval: Option<bool>,
+    /// Whether messages of the team may be read and written there ([`Request::RemoteMessages`]).
+    /// `None`: the service is from before that, and a surface shows no switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_messages: Option<bool>,
 }
 
 /// What a grant is asked for (`policy-2` P-1).
@@ -1298,6 +1318,27 @@ mod tests {
             end_live: false,
         };
         assert_eq!(request, expected);
+    }
+
+    /// `conversation-9`: likewise; and to turn it off nobody has to name a device.
+    #[test]
+    fn an_earlier_service_has_no_switch_for_messages() {
+        let mut said = serde_json::json!({"id": "rbr_1", "label": "Weavr app on Pixel 8",
+            "paired_at_ms": 1, "last_used_at_ms": 2});
+        for switch in [None, Some(false), Some(true)] {
+            if let Some(on) = switch {
+                said["remote_messages"] = on.into();
+            }
+            let browser: RemoteBrowser = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(browser.remote_messages, switch);
+            assert_eq!(serde_json::json!(browser), said);
+        }
+        let all = r#"{"type":"RemoteMessages","on":false}"#;
+        let expected = Request::RemoteMessages {
+            on: false,
+            browser: None,
+        };
+        assert_eq!(serde_json::from_str::<Request>(all).unwrap(), expected);
     }
 
     /// `notify-1` N-6: a service from before the switch has none, which is not "off".
