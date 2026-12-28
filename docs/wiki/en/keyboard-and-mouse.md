@@ -70,6 +70,8 @@ These have no key and stand in the command list: say what a terminal is for, pin
 
 If you paste text with a line break into a shell that would run each line at once, Weavr shows the first lines and asks. An agent, or a shell that takes a paste as a whole, gets the text without a question.
 
+In Claude Code, up to 50 pasted lines stand in your message as if you had typed them. **Show pasted text open** in **Settings**, **Terminals** turns this off; then Claude Code folds them to one line. Claude cannot tell open text from your own words, so read what came from somebody else before you send it.
+
 ### In the list of terminals
 
 | Key | What it does |

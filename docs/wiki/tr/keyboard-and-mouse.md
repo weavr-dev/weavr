@@ -43,7 +43,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+Alt+Shift+Up` | Paneli kısalt |
 | `Ctrl+Alt+Shift+Down` | Paneli yükselt |
 | `Ctrl+Shift+F` | Bu terminalde bul |
-| `Ctrl+Shift+H` | Bu satırı işaretle ya da işaretini kaldır |
+| `Ctrl+Shift+H` | Bu satırı sabitle ya da sabitlemesini kaldır |
 | `Ctrl+Shift+C` | Seçimi kopyala |
 | `Ctrl+Shift+V` | Yapıştır |
 | `Ctrl+Shift+Q` | Sorular |
@@ -69,6 +69,8 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Tab`, sonra `Enter` | Biten bir programın altında: Yeniden başlat gibi düğmelere gider |
 
 İçinde satır sonu olan bir metni, her satırı hemen çalıştıracak bir kabuğa yapıştırırsan Weavr ilk satırları gösterip sorar. Ajan ya da yapıştırılanı bütün olarak alan bir kabuk, metni soru sorulmadan alır.
+
+Claude Code'da yapıştırdığın 50 satıra kadar metin, kendin yazmışsın gibi mesajında durur. **Ayarlar**, **Terminaller** altındaki **Yapıştırılan metni açık göster** bunu kapatır; o zaman Claude Code metni tek satıra katlar. Claude, açık duran metni senin sözlerinden ayıramaz; başkasından gelen bir metni göndermeden önce oku.
 
 ### Terminal listesinde
 
