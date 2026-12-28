@@ -16,6 +16,8 @@ pub const FEATURE: &str = "remote.1";
 /// The same for a call that names a grant (`remote-2`). No released program lists it yet, only a
 /// build to try it: a teammate's browser stays out until that design was reviewed (WR-SEC-13).
 pub const SHARE_FEATURE: &str = "remote.share.1";
+/// What a relay lists in `welcome` when it takes a [`RemoteSwitchBody`] (`remote-5`).
+pub const SWITCH_FEATURE: &str = "remote.switch.1";
 /// Largest WebSocket message: a record, its 16-byte seal and the frame's kind.
 pub const MAX_FRAME: usize = MAX_RECORD + 16 + 1;
 /// Largest record before it is sealed, kind byte included.
@@ -78,6 +80,13 @@ pub struct RemoteOpenBody {
 pub struct RemoteRefuseBody {
     pub stream_id: String,
     pub reason: RefuseReason,
+}
+
+/// Whether remote access is on at a device, for its owner's list of computers. It decides
+/// nothing: the device answers every call by itself, whatever it said here (WR-SEC-04).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteSwitchBody {
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
