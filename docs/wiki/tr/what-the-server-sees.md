@@ -34,6 +34,7 @@ Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin
 | Ekip mesajları | Yazanların ve okuyanların bilgisayarlarında | Geçerken evet. Orada saklanmaz |
 | Kendi tarayıcındaki terminallerin | Yalnızca iki uçta | Hayır, bilgisayarınla tarayıcın arasında şifrelidir |
 | Paylaştığın terminallerin adı, açıklaması ve durumu; gösterdiğin ekip komutlarının adları | Bilgisayarında | Bağlıyken evet |
+| Bilgisayarında uzaktan erişimin açık olup olmadığı | Bilgisayarında | Bağlıyken evet. Orada saklanmaz |
 | Hesap, bilgisayarlarının ve ekiplerinin adları, üyeler ve kiminle ne paylaşıldığı | Sunucuda | Evet |
 | Kimin kime, hangi terminal için, ne zaman sorduğu ve ulaşıp ulaşmadığı | Sunucuda ve bilgisayarında | Evet, içeriği olmadan |
 | Bu bilgisayarın anahtarları ve girişi | Sisteminin güvenli deposunda | Yalnızca kendisinin verdiklerini |
