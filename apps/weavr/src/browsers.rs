@@ -223,6 +223,11 @@ pub(crate) fn reply_failure(m: &Messages, paths: &StatePaths, reply: Response) -
         "credential_missing" => (EXIT_USAGE, "error.credential_missing"),
         "remote_off" => (EXIT_USAGE, "error.remote_off"),
         "remote_on_failed" => (EXIT_UNEXPECTED, "error.remote_on_failed"),
+        "remote_notices_failed" | "remote_notices_not_saved" => {
+            let file = paths.root.join("notices.json").display().to_string();
+            let key = format!("error.{code}");
+            return failure(EXIT_UNEXPECTED, m.fmt(&key, &[("file", &file)]));
+        }
         "remote_approval_failed" => (EXIT_UNEXPECTED, "error.remote_approval_failed"),
         "remote_approval_not_saved" => (EXIT_UNEXPECTED, "error.remote_approval_not_saved"),
         "capability_unavailable" => (EXIT_REFUSED, "ask.capability_unavailable"),
@@ -295,13 +300,17 @@ pub(crate) async fn status(
             browser
         });
         let (watching, shared) = live_json(&status);
-        let out = serde_json::json!({
+        let mut out = serde_json::json!({
             "on": status.on,
             "connected": connected.collect::<Vec<_>>(),
             "browsers": browsers.collect::<Vec<_>>(),
             "watching": watching,
             "shared": shared,
         });
+        // Nothing from a service that is from before the switch.
+        if let Some(on) = status.notices {
+            out["notices"] = on.into();
+        }
         return print_json(&out, m);
     }
     println!(
@@ -318,6 +327,9 @@ pub(crate) async fn status(
     }
     for line in live_lines(m, &status) {
         println!("{line}");
+    }
+    if let Some(on) = status.notices {
+        println!("{}", notices_line(m, on));
     }
     if status.browsers.is_empty() {
         println!("{}", m.get("remote.none_paired"));
@@ -342,6 +354,27 @@ pub(crate) async fn status(
             crate::team::fmt_owned(m, "remote.approval.which", &args)
         );
     }
+    Ok(())
+}
+
+/// How the switch for the owner's phones stands (`notify-1` N-6).
+fn notices_line(m: &Messages, on: bool) -> String {
+    m.get(match on {
+        true => "remote.notices.on",
+        false => "remote.notices.off",
+    })
+}
+
+/// `weavr remote notices on` and `off`.
+pub(crate) async fn set_notices(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    on: bool,
+) -> Outcome {
+    account_needed(paths, m)?;
+    change(conn, paths, m, Request::RemoteNotices { on }).await?;
+    println!("{}", notices_line(m, on));
     Ok(())
 }
 

@@ -403,7 +403,19 @@ pub enum RemoteAction {
     On,
     Off,
     Pair,
-    Forget { browser: String },
+    Forget {
+        browser: String,
+    },
+    Notices {
+        #[command(subcommand)]
+        action: NoticesAction,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum NoticesAction {
+    On,
+    Off,
 }
 
 #[derive(Debug, Subcommand)]
