@@ -333,7 +333,8 @@ async fn handle_connection<S>(
                 };
                 match found {
                     Some(Ok((session, process))) => {
-                        let seat = handler.sizes().local(&session.id, &process);
+                        let sizes = handler.sizes();
+                        let seat = sizes.local_of(&session.id, &process, caller.pid());
                         let (asked, id) = (Arc::clone(&handler), session.id.clone());
                         let view = View {
                             process,

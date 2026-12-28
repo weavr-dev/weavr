@@ -2,6 +2,7 @@
 //! connection for it, and its end is the end of the window, however the program went. One whose
 //! program does not ask any more who is there, because it hangs, does not count either.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use tokio::sync::{broadcast, watch};
@@ -34,11 +35,19 @@ struct Open {
     windows: usize,
     /// How often the last one closed. A moment without any is found also when it is over.
     gone: u64,
+    /// How many of them each program has, also one that has none any more.
+    of: HashMap<u32, usize>,
 }
 
 impl SignWindows {
     pub(crate) fn count(&self) -> usize {
         self.open.borrow().windows
+    }
+
+    /// Whether this program had a window that counted and has none now: it is minimised or
+    /// hangs, so nobody sees the terminals that the program goes on following.
+    pub(crate) fn hidden(&self, program: Option<u32>) -> bool {
+        program.is_some_and(|program| self.open.borrow().of.get(&program) == Some(&0))
     }
 
     /// One more, of this program. Whoever asks for it was checked to be a person's.
@@ -118,11 +127,19 @@ impl SignWindow {
         if std::mem::replace(&mut self.counts, counts) == counts {
             return;
         }
-        self.windows.open.send_modify(|open| match counts {
-            true => open.windows += 1,
-            false => {
-                open.windows -= 1;
-                open.gone += u64::from(open.windows == 0);
+        self.windows.open.send_modify(|open| {
+            let its = self.program.map(|program| open.of.entry(program));
+            let its = its.map(|entry| entry.or_default());
+            match counts {
+                true => {
+                    open.windows += 1;
+                    its.into_iter().for_each(|its| *its += 1);
+                }
+                false => {
+                    open.windows -= 1;
+                    its.into_iter().for_each(|its| *its -= 1);
+                    open.gone += u64::from(open.windows == 0);
+                }
             }
         });
     }

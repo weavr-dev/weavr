@@ -24,6 +24,19 @@ struct Terminal {
     process: Arc<PtyProcess>,
     sizes: Mutex<SizeArbiter>,
     changed: watch::Sender<Change>,
+    /// By the number of the view.
+    viewers: Mutex<HashMap<u64, Viewer>>,
+}
+
+/// Who shows a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Viewer {
+    /// A program on this computer, by its process id, if the system tells it.
+    Here(Option<u32>),
+    /// A browser or a phone of the owner.
+    Browser,
+    /// The browser of a teammate with whom it is shared live.
+    Teammate,
 }
 
 impl Terminal {
@@ -59,15 +72,31 @@ enum Side {
 impl SizeHub {
     /// A view on this computer. It counts from the first [`Seat::resize`] on.
     pub fn local(&self, session: &str, process: &Arc<PtyProcess>) -> Seat {
-        self.seat(session, process, Side::Computer)
+        self.seat(session, process, Viewer::Here(None))
+    }
+
+    /// The same of a program that is known.
+    pub fn local_of(&self, session: &str, process: &Arc<PtyProcess>, program: Option<u32>) -> Seat {
+        self.seat(session, process, Viewer::Here(program))
     }
 
     /// A browser's view; it has no say in the size until it asks.
     pub fn remote(&self, session: &str, process: &Arc<PtyProcess>) -> Seat {
-        self.seat(session, process, Side::Browser)
+        self.seat(session, process, Viewer::Browser)
     }
 
-    fn seat(&self, session: &str, process: &Arc<PtyProcess>, side: Side) -> Seat {
+    /// The same of a teammate's.
+    pub fn teammate(&self, session: &str, process: &Arc<PtyProcess>) -> Seat {
+        self.seat(session, process, Viewer::Teammate)
+    }
+
+    /// Whoever shows this terminal now.
+    pub fn viewers(&self, session: &str) -> Vec<Viewer> {
+        let terminal = lock(&self.terminals).get(session).and_then(Weak::upgrade);
+        terminal.map_or_else(Vec::new, |t| lock(&t.viewers).values().copied().collect())
+    }
+
+    fn seat(&self, session: &str, process: &Arc<PtyProcess>, viewer: Viewer) -> Seat {
         let mut terminals = lock(&self.terminals);
         let terminal = terminals.get(session).and_then(Weak::upgrade);
         let terminal = terminal.unwrap_or_else(|| {
@@ -82,14 +111,20 @@ impl SizeHub {
                 process: Arc::clone(process),
                 sizes: Mutex::new(sizes),
                 changed,
+                viewers: Mutex::default(),
             });
             terminals.insert(session.to_owned(), Arc::downgrade(&terminal));
             terminal
         });
+        let view = self.views.fetch_add(1, Ordering::Relaxed);
+        lock(&terminal.viewers).insert(view, viewer);
         Seat {
             terminal,
-            view: self.views.fetch_add(1, Ordering::Relaxed),
-            side,
+            view,
+            side: match viewer {
+                Viewer::Here(_) => Side::Computer,
+                Viewer::Browser | Viewer::Teammate => Side::Browser,
+            },
         }
     }
 }
@@ -134,6 +169,7 @@ impl Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
+        lock(&self.terminal.viewers).remove(&self.view);
         self.terminal.settle(|s| match self.side {
             Side::Computer => s.local_left(self.view),
             Side::Browser => s.remote_release(self.view),
@@ -236,6 +272,24 @@ mod tests {
         phone.typed(b"x");
         phone.release();
         assert_eq!(phone.current(), now);
+        process.kill().unwrap();
+    }
+
+    #[test]
+    fn who_shows_a_terminal_is_known_until_they_leave() {
+        let (hub, process) = (SizeHub::default(), shell());
+        assert_eq!(hub.viewers("ses_1"), []);
+        let pane = hub.local_of("ses_1", &process, Some(7));
+        let phone = hub.remote("ses_1", &process);
+        let teammate = hub.teammate("ses_1", &process);
+        let sees = |viewer| hub.viewers("ses_1").contains(&viewer);
+        assert!(sees(Viewer::Here(Some(7))) && sees(Viewer::Browser));
+        assert!(sees(Viewer::Teammate));
+        assert_eq!(hub.viewers("ses_2"), []);
+        drop((pane, phone));
+        assert_eq!(hub.viewers("ses_1"), [Viewer::Teammate]);
+        drop(teammate);
+        assert_eq!(hub.viewers("ses_1"), []);
         process.kill().unwrap();
     }
 
