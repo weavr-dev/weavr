@@ -572,7 +572,8 @@ async fn ac_4_browsers_are_listed_and_forgotten_by_name_or_id() {
     assert_eq!(first["label"], "Chrome");
     assert!(first["paired_at"].as_str().unwrap().ends_with('Z'));
     assert!(first["last_used_at"].as_str().unwrap().ends_with('Z'));
-    assert_eq!(first.as_object().unwrap().len(), 4, "and no key");
+    assert_eq!(first["remote_messages"], false);
+    assert_eq!(first.as_object().unwrap().len(), 5, "and no key");
     let shown = ok(&home, &["remote"]);
     assert!(shown.contains("Firefox · Android"), "{shown}");
     // One without a name is shown by its id.
