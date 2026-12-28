@@ -193,6 +193,27 @@ fn account() -> String {
     super::super::super::testing::ACCOUNT.to_owned()
 }
 
+/// S-3, AC-7: many changes go in pieces, one a second. Turned off between two of them, the rest
+/// stays here.
+#[tokio::test]
+async fn ac_1_what_was_left_to_tell_stays_here_once_the_switch_is_off() {
+    let team = team(Some(true));
+    let (mut page, _) = team.reading().await;
+    for n in 0..120 {
+        team.hears(&format!("msg_many{n}"), &format!("gizli {n}"), true);
+    }
+    let mut told = 0;
+    while told < 50 {
+        let change = page.until("talk_change").await;
+        told += change["messages"].as_array().unwrap().len();
+    }
+    assert!(told < 120, "{told}");
+    team.set(false);
+    page.heard.clear();
+    assert_eq!(page.until("talk").await, nothing());
+    assert!(!page.heard.contains("gizli"), "{}", page.heard);
+}
+
 /// Off and on again between two looks: the phone is not left with what it had.
 #[tokio::test]
 async fn ac_1_off_and_on_again_begins_anew() {
