@@ -1,6 +1,6 @@
 # Spec: Messages of the team on one's own phone (`conversation-9`)
 
-> Version: v1 · Slice: 9/? · Date: 2026-12-29 · Status: 🟡 Asked for by the founder (2026-12-28); details wait for approval · Module: `conversation` (with `policy`, `remote`; surface: mobile app)
+> Version: v1 · Slice: 9/? · Date: 2026-12-29 · Status: 🟡 Asked for by the founder (2026-12-28); approved under delegated approval (2026-12-29) but for Q-1 · Module: `conversation` (with `policy`, `remote`; surface: mobile app)
 > Based on: WR-ARC-02, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-SEC-14, WR-CODE-15, WR-CODE-18, WR-UI-07 – WR-UI-09, ADR-0010, ADR-0026
 
 **In short:** The phone shows and writes the messages kept on its owner's own computer, through the encrypted stream that shows terminals. It works while that computer is on. The server keeps nothing.
@@ -52,7 +52,7 @@ A paired phone can type into every terminal, but cannot write to a team: program
 | --- | --- |
 | `@name`, `@all` | As at the computer. `@` offers them |
 | `/review` | As at the computer. `/` offers what teammates show, not one's own |
-| One's own command | 🟡 As at the computer: the rules of `conversation-4` C-3 say whether it is called. It runs without a press only if its owner allowed that ([`conversation-8`](2026-12-28-conversation-8.md) B-5) and the desktop app is open (Q-2) |
+| One's own command | As at the computer: the rules of `conversation-4` C-3 say whether it is called. It runs without a press only if its owner allowed that ([`conversation-8`](2026-12-28-conversation-8.md) B-5) and the desktop app is open (Q-2) |
 | `example/shop#12` | Can be pressed, and opens GitHub. A bare `#12` is plain text, as today. `#` opens no list: that comes from `gh` in the desktop app |
 
 What a message starts is decided where it is read. Links are HTTPS only, and open after the address was seen.
@@ -91,18 +91,18 @@ Inside the encrypted channel. The computer names `messages.1` in `features` of `
 | `talk_people` | `id`, `team`, `people[]`: `account`, `login`, `commands[]` |
 
 - **A room:** `room`, `team`, `name`, `to_all`, `unread`, `last_at` or `null`.
-- **A message:** `n`, `from`, `mine`, `text`, `at`, `unread`; one's own also `message_id`, `state` (`sending`, `sent`, `given_up`, `refused`), `waits_for[]` (logins), `why` if refused, `written_on` if from a phone. `sent` that waits for nobody is "Arrived".
+- **A message:** `n`, `from`, `mine`, `text`, `at`, `unread`; one's own also `message_id`, `state` (`sending`, `waiting`, `arrived`, `given_up`, `refused`), `waits_for[]` (the logins that are known), `why` if refused, `written_on` if from a phone.
 - **`n`** numbers a message for as long as the stream lasts. Messages stand by the second of `at`, then by `n`: one that waited stands where it was written.
 - **`message_id`** is `msg_` and 32 hexadecimal digits. The same id with the same text is answered `ok` and not sent again; with another text it is `invalid_request`.
 - **Errors:** `limit_exceeded`, `not_found`, or `refused` with a `reason`: `not_allowed`, or the one the computer's own surfaces get.
 
-| Limit (🟡) | Value |
+| Limit | Value |
 | --- | --- |
 | A message from a phone | The whole JSON message fits into 8 KiB; the phone counts along |
 | A page | 50 messages, fewer if 256 KiB are full, never a part of one |
-| Pages, lists of people | One at a time, 60 a minute |
+| Pages, lists of people | One of each at a time, 60 a minute together |
 | Writing | 10 a minute, from all paired devices of a computer together |
-| `talk`, `talk_change` | Once a second each. After more than 50 changes the newest page comes instead |
+| `talk`, `talk_change` | Once a second each, at most 50 messages in one; the others follow |
 | Rooms; people of a team | 300; 200 |
 
 ## 5. Commands and screens
@@ -129,11 +129,11 @@ Room       name → messages → state of one's own → field with @ and /
 | Id | Question | Decision or proposal |
 | --- | --- | --- |
 | D-1 | Where are messages kept? | ✅ On computers, not on the server (`conversation-4` S-1, 2026-12-25, founder) |
-| Q-1 | Is pairing enough, or is there a switch? | 🟡 A switch for each device, off at first (3.1). |
-| Q-2 | May a message from the phone call one's own command? | 🟡 Yes, as at the computer: the phone can type that line into the terminal already. |
-| Q-3 | Does the computer show that it was the phone? | 🟡 Yes, only the owner's own |
-| Q-4 | One computer at a time, or mixed? | 🟡 One. Mixing needs computers that give each other what they missed |
-| Q-5 | Does it wait for an independent review, as `conversation-6` does? | 🟡 No. WR-SEC-13 is about terminals; the server sees these messages in transit already |
+| Q-1 | Is pairing enough, or is there a switch? | 🟡 A switch for each device, off at first (3.1). Built so, and asked of the founder; `Policy.may_message` alone holds what is so at first |
+| Q-2 | May a message from the phone call one's own command? | ✅ 2026-12-29, delegated approval: yes, as at the computer. The phone can type that line into the terminal already. |
+| Q-3 | Does the computer show that it was the phone? | ✅ 2026-12-29, delegated approval: yes, only the owner's own |
+| Q-4 | One computer at a time, or mixed? | ✅ 2026-12-29, delegated approval: one. Mixing needs computers that give each other what they missed |
+| Q-5 | Does it wait for an independent review, as `conversation-6` does? | ✅ 2026-12-29, delegated approval: no. WR-SEC-13 is about terminals; the server sees these messages in transit already |
 
 ## 7. Later slices
 
