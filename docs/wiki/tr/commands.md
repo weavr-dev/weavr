@@ -130,6 +130,8 @@ Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve y
 | `weavr remote pair` ◆ | Tarayıcında yazacağın kodu gösterir | `weavr remote pair` |
 | `weavr remote off` | Bağlı tarayıcıları keser ve hiçbirini almaz | `weavr remote off` |
 | `weavr remote forget` | Bir tarayıcıyı unutur | `weavr remote forget phone` |
+| `weavr remote notices on` ◆ | Bir ajan bitince ya da bekleyince telefonların haber alabilir; başta böyledir | `weavr remote notices on` |
+| `weavr remote notices off` | İstese de hiçbir telefona haber vermez | `weavr remote notices off` |
 | `weavr daemon stop` | Yerel servisi durdurur. **Bütün terminaller biter** | `weavr daemon stop` |
 
 Daha fazlası: [hesap](account.md), [terminallerin tarayıcıda](browser.md).

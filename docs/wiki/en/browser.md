@@ -72,6 +72,16 @@ One terminal fills the screen, at a size that fits. The button at the top opens 
 - Some keys belong to the browser, such as `Ctrl+W` and `Ctrl+T`. Send them from the menu **Send key**.
 - `F6` takes the keyboard out of the terminal and back.
 
+### Notices on your phone
+
+The Weavr app on a phone can tell you that an agent has finished or waits for you. This is off until you turn it on in the app. The notice names the computer, not the agent or the terminal.
+
+- An agent that finished is told about if it worked for at least 30 seconds.
+- Nothing is sent about a terminal that you have open, on the computer, in a browser or on the phone. Weavr does not know whether you are looking at it: one that stays open in a window you left also counts.
+- `weavr remote notices off` ends it for a computer, whatever a phone asks for. `weavr remote` shows how it stands.
+
+What the server learns from it is on the page [what the server sees](what-the-server-sees.md).
+
 ## See that somebody is connected
 
 While a browser is connected, the computer says so: the app in its window, the terminal interface with a red `● REC` at the bottom right.

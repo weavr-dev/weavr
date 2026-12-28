@@ -174,7 +174,7 @@ def help_of(lang):
 HELP = help_of("en")
 SUBS = {path: {p[len(path)] for p in HELP if len(p) == len(path) + 1 and p[:len(path)] == path} for path in HELP}
 OPTIONS = {path: set(re.findall(r"(?<![\w-])--?[A-Za-z][\w-]*", "\n".join(l for l in text.splitlines() if re.match(r"\s+(-\w, )?--?\w", l) or "Usage" in l))) for path, text in HELP.items()}
-LEAVES = [p for p in HELP if p and (not SUBS[p] or p[0] in ("agents", "skill", "inbox", "devices", "remote"))]
+LEAVES = [p for p in HELP if p and (not SUBS[p] or p[0] in ("agents", "skill", "inbox", "devices", "remote") and "<COMMAND>" not in HELP[p])]
 seen = set()
 def look(page, line):
     line = re.sub(r"\s+#\s.*$", "", line.strip())

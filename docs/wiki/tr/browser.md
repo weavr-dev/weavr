@@ -72,6 +72,16 @@ Ekranı tek bir terminal, sığan bir boyutta doldurur. Üstteki düğme listeyi
 - `Ctrl+W` ve `Ctrl+T` gibi bazı tuşlar tarayıcınındır. Onları **Tuş gönder** menüsünden yolla.
 - `F6` klavyeyi terminalden çıkarır ve geri verir.
 
+### Telefonunda bildirim
+
+Telefondaki Weavr uygulaması, bir ajan bitince ya da seni bekleyince haber verebilir. Uygulamada açana kadar kapalıdır. Bildirimde bilgisayarın adı yazar; ajanın ya da terminalin adı yazmaz.
+
+- Biten bir ajan, en az 30 saniye çalıştıysa haber verilir.
+- Bilgisayarda, tarayıcıda ya da telefonda açık duran bir terminal için bir şey gönderilmez. Weavr ona bakıp bakmadığını bilmez: başından kalktığın bir pencerede açık kalan da sayılır.
+- `weavr remote notices off`, bir telefon istese de bunu o bilgisayar için bitirir. Nasıl durduğunu `weavr remote` gösterir.
+
+Sunucunun bundan ne öğrendiği [sunucu ne görür](what-the-server-sees.md) sayfasındadır.
+
 ## Birinin bağlı olduğunu gör
 
 Bir tarayıcı bağlıyken bilgisayar bunu söyler: uygulama penceresinde, terminal arayüzü sağ altta kırmızı bir `● REC` ile.
