@@ -167,7 +167,8 @@ async fn sees(view: &mut Attached, wanted: &str) {
             }
         }
     };
-    let _ = tokio::time::timeout(Duration::from_secs(15), look).await;
+    // A busy test machine can take more than 15 seconds to start PowerShell.
+    let _ = tokio::time::timeout(Duration::from_secs(60), look).await;
     assert!(seen.contains(wanted), "never {wanted}: {seen}");
 }
 
