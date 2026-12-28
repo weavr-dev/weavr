@@ -43,6 +43,7 @@ These keys work wherever the keyboard is. All other keys go to the program in th
 | `Ctrl+Alt+Shift+Up` | Make the pane lower |
 | `Ctrl+Alt+Shift+Down` | Make the pane higher |
 | `Ctrl+Shift+F` | Find in this terminal |
+| `Ctrl+Shift+H` | Pin this line, or take its pin away |
 | `Ctrl+Shift+C` | Copy the selection |
 | `Ctrl+Shift+V` | Paste |
 | `Ctrl+Shift+Q` | Questions |
