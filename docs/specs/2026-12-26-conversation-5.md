@@ -1,6 +1,6 @@
 # Spec: Names, commands and emojis while writing to the team (`conversation-5`)
 
-> Version: v1 · Slice: 5/? · Date: 2026-12-26 · Status: 🟡 asked for by the founder (2026-12-26); details under delegated approval · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
+> Version: v1.1 · Slice: 5/? · Date: 2026-12-26 · Status: 🟡 asked for by the founder (2026-12-26); details under delegated approval. v1.1, one's own commands in the list (W-2, W-6, D-1), asked for 2026-12-28 · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
 > Based on: WR-ARC-02, WR-ARC-03, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-CODE-13, WR-CODE-15, WR-UI-03, WR-UI-05, WR-UI-09, ADR-0010
 
 ## 1. Problem and goal
@@ -26,11 +26,11 @@ No new concept: a team command (`team_command`) stays its owner's, on their comp
 | # | Behaviour |
 | --- | --- |
 | W-1 | `@` at the beginning of a word opens the people of the room's team, without oneself, those whose name begins with what was typed first. The one that is picked is written as `@login` with a space after it |
-| W-2 | `/` at the beginning of a word opens the commands that readers of the room show, each with its owner. In a room of two these are that person's. In the room of a team, picking one also names its owner before it unless the message does already, since only then it calls anything |
+| W-2 | `/` at the beginning of a word opens the commands that readers of the room show, each with its owner, and after them one's own, marked as one's own, whether teammates see them or not. In a room of two the readers' are that person's. In the room of a team, picking one also names its owner before it unless the message does already, since only then it calls anything. One's own names its owner in every room. So of two with the same name the one that was picked is called, and no other |
 | W-3 | `:` at the beginning of a word and two letters open emojis by their names. A button opens them all, by kind, with a search and the ones used last. The names are in the language of the app, and the English ones always fit too |
 | W-4 | While something can be picked: ↑ and ↓ choose, Enter and Tab take it, Escape closes the list and keeps the text. Enter sends only when no list is open. The list closes when nothing fits any more. A click picks, too |
 | W-5 | Buttons for `@`, `/` and the emojis stand below the field, so nobody has to know the signs. Each writes its sign at the cursor and opens its list |
-| W-6 | If nobody shows a command, `/` says so in one line and leads to the page where one's own are made |
+| W-6 | If nobody shows a command and there is none of one's own, `/` says so in one line and leads to the page where one's own are made |
 | W-7 | The field grows with the text up to six rows. Shift+Enter begins a new row, Enter sends (P-3 of the slice before had one row) |
 
 ### 3.2 How a conversation looks
@@ -65,7 +65,7 @@ No new concept: a team command (`team_command`) stays its owner's, on their comp
 
 | Id | Decision |
 | --- | --- |
-| D-1 | A list shows the readers' commands, not one's own: a message calls the command of whoever reads it. Showing one's own would offer what does nothing |
+| D-1 | A list shows the readers' commands and one's own. v1 left one's own out, because a message called only the command of whoever read it. Somebody who had made one then read that there is none. So one's own message can call it now (C-3 of the slice before), and the offer leads somewhere |
 | D-2 | This ends "nobody else sees which commands there are" (C-1 of the slice before) for names whose owner shows them. The founder asked for it: a command that nobody knows of is not used |
 | D-3 | A type of its own instead of a field in a message: whoever has not written yet has commands, too, and a message stays as it is for older clients |
 | D-4 | Setting the names is a person's, as writing is (ADR-0010) |
