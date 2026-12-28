@@ -73,9 +73,9 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | Only from a person: update, on, off | weavr `apps/core/src/daemon/person.rs:49` (`Request::UpdateNow`) |
 | Looking is allowed from anywhere | weavr `apps/core/src/daemon/person.rs:107` (`Request::UpdateStatus { .. }`) |
 | Hand-built and package-managed copies | weavr `apps/weavr/messages/en.json:851` (`key:error.update_not_a_release`) |
-| What a restart ends | weavr-app `locales/en.json:553` (`key:restart.about`) |
+| What a restart ends | weavr-app `locales/en.json:552` (`key:restart.about`) |
 | Only Claude Code goes on with its conversation | weavr `crates/adapter/src/lib.rs:31` (`claude_open_since`) |
-| Programs with a window close too | weavr-app `locales/en.json:554` (`key:restart.about_older`) |
+| Programs with a window close too | weavr-app `locales/en.json:553` (`key:restart.about_older`) |
 | Uninstalling on Windows | https://weavr.dev/install.html |
 | What the uninstaller of the app leaves | weavr-app `packaging/windows/uninstall.ps1:45` (`workspaces`) |
 | Uninstalling on Linux and macOS: derived from what the installer writes | weavr `install/install.sh:135` (`for name in weavr-core weavr; do`) |
@@ -90,11 +90,11 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | --- | --- |
 | The words | weavr `docs/kb/01-glossary.md:11` (`Workspace`) |
 | The order never depends on what an agent does | weavr-app `crates/model/src/tree.rs:1` (`The order never depends on what an`) |
-| Taking a workspace off the list | weavr-app `locales/en.json:421` (`key:project.forget_what`) |
+| Taking a workspace off the list | weavr-app `locales/en.json:420` (`key:project.forget_what`) |
 | Pinning | weavr-app `locales/en.json:326` (`key:menu.pin`) |
 | A description: 160 characters, only from a person | weavr `apps/weavr/messages/en.json:29` (`key:error.describe_from_session`) |
 | The signs | weavr `apps/weavr/messages/en.json:1129` (`key:tui.signs`) |
-| Closing: what is idle ends, else a question | weavr-app `locales/en.json:736` (`key:terminals.closing_hint`) |
+| Closing: what is idle ends, else a question | weavr-app `locales/en.json:735` (`key:terminals.closing_hint`) |
 | Undo closing: 8 seconds in the app | weavr-app `src/ui/closing.rs:22` (`TAKE_BACK`) |
 | The last screen of an ended program | weavr `apps/weavr/messages/en.json:1360` (`key:tui.ended.no_screen`) |
 | A helper leaves 30 seconds after its end | weavr `docs/specs/2026-12-24-session-10.md:22` (`H-9`) |
@@ -103,14 +103,14 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 
 | What the page says | Source |
 | --- | --- |
-| A line in the app offers the skill | weavr-app `locales/en.json:663` (`key:teach.missing`) |
+| A line in the app offers the skill | weavr-app `locales/en.json:662` (`key:teach.missing`) |
 | The nine tools and their commands | weavr `crates/adapter/templates/cursor.json:4` (`"programs"`) |
 | Who answers: only with a tested read-only way | weavr `crates/adapter/src/features.rs:22` (`pub fn can_answer`) |
 | Codex is not tested for it | weavr `crates/adapter/src/features.rs:51` (`support(codex, Feature::ReadOnly)`) |
 | The app offers four tools | weavr-app `crates/model/src/launch.rs:45` (`Provider::ALL`) |
 | Starting from the command | `weavr agents start --help`: [TASK] |
 | States in the list | weavr `apps/weavr/messages/en.json:56` (`key:agents.state.background`) |
-| Words for the states in the app | weavr-app `locales/en.json:650` (`key:stage.thinking`) |
+| Words for the states in the app | weavr-app `locales/en.json:649` (`key:stage.thinking`) |
 | Background work, a click shows it: Claude Code and Antigravity | weavr `docs/specs/2026-12-24-adapter-11.md:17` (`K-4`) |
 | Waiting: 300 seconds | `weavr agents wait --help`: 300 |
 | Folders of the skill | weavr `crates/types/src/provider.rs:27` (`skills: Skills`) |
@@ -127,7 +127,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | Copy, paste, new line | weavr-app `src/ui/keys.rs:51` (`pub fn press`) |
 | Shift+PageUp, menu key, Tab, Alt+Up | weavr-app `locales/en.json:267` (`key:keyboard.more`) |
 | Keys in the list | weavr-app `src/ui/column.rs:809` (`("home", _)`) |
-| Ctrl and the wheel change the size of the text | weavr-app `src/ui/terminal.rs:586` (`TerminalEvent::TextSize`) |
+| Ctrl and the wheel change the size of the text | weavr-app `src/ui/terminal.rs:600` (`TerminalEvent::TextSize`) |
 | Several lines into a shell: the app asks too | weavr-app `src/ui/pasting.rs:76` (`Paste::Asks`) |
 | Mouse in the terminal interface | weavr `apps/weavr/messages/en.json:913` (`key:tui.mouse.buttons`) |
 | 10,000 lines | weavr `apps/weavr/src/tui/find.rs:19` (`HISTORY_LINES`) |
@@ -159,11 +159,12 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | The bar through what went by, and none where a program fills the screen | weavr-app `src/ui/history_bar.rs:27` (`or the program fills the screen`) |
 | Which agents have marks for earlier prompts | weavr-app `src/earlier.rs:53` (`Provider::OpenCode \| Provider::Codex => None`) |
 | Up to 20 marks | weavr-app `crates/model/src/marks.rs:6` (`pub const MOST`) |
-| Pinned lines and copied places, and when they go | weavr-app `src/marked.rs:241` (`pub fn look`) |
-| The last five copied places | weavr-app `crates/model/src/marks.rs:8` (`pub const COPIES`) |
-| The list of earlier prompts | weavr-app `src/ui/marks.rs:456` (`pub fn open_prompts`) |
+| Pinned lines, and when they go | weavr-app `src/marked.rs:192` (`pub fn look`) |
+| The margin with signs beside pins and prompts | weavr-app `src/ui/margin.rs:15` (`pub const WIDTH`) |
+| Up to 50 pasted lines are open in Claude Code | weavr-app `crates/model/src/open_paste.rs:7` (`pub const LINES`) |
+| The list of earlier prompts | weavr-app `src/ui/marks.rs:446` (`pub fn open_prompts`) |
 | What the app is | weavr-app `README.md:3` (`# Weavr App`) |
-| Words that the command list knows | weavr-app `locales/en.json:854` (`key:words.alone`) |
+| Words that the command list knows | weavr-app `locales/en.json:853` (`key:words.alone`) |
 | Messages and notifications | weavr-app `locales/en.json:42` (`key:alerts.never`) |
 | Closing the window | weavr-app `locales/en.json:4` (`key:about.keeps_running`) |
 | Stopping the service ends every terminal | `weavr daemon stop --help`: every terminal it runs ends |
@@ -192,9 +193,9 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 
 | What the page says | Source |
 | --- | --- |
-| Connected, at the bottom left | weavr-app `locales/en.json:711` (`key:team.online`) |
+| Connected, at the bottom left | weavr-app `locales/en.json:710` (`key:team.online`) |
 | Logging in with GitHub | weavr `apps/weavr/messages/en.json:491` (`key:tui.team.github`) |
-| What logging out ends | weavr-app `locales/en.json:699` (`key:team.log_out_what`) |
+| What logging out ends | weavr-app `locales/en.json:698` (`key:team.log_out_what`) |
 | Several accounts: what waits, what ends | weavr `docs/specs/2026-12-26-identity-3.md:39` (`### 3.1 What becomes of the account that is left`) |
 | Five accounts at most | weavr `apps/core/src/kept.rs:23` (`const MOST`) |
 | Switching on the Team page | weavr-app `locales/en.json:10` (`key:accounts.about`) |
@@ -205,16 +206,16 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 
 | What the page says | Source |
 | --- | --- |
-| Without a name: whoever has the link first | weavr-app `locales/en.json:686` (`key:team.invite_label`) |
+| Without a name: whoever has the link first | weavr-app `locales/en.json:685` (`key:team.invite_label`) |
 | The team one works with | weavr-app `src/ui/team_view.rs:512` (`"team.use"`) |
 | What the app does with a team: create, join, invite, use another | weavr-app `src/ui/team_view.rs:487` (`fn draw_team_itself`) |
 | Roles | weavr `docs/specs/2026-12-21-team-1.md:62` (`\| Operation \|`) |
 | A role gives no access | weavr `docs/kb/60-security.md:19` (`WR-SEC-09`) |
 | Who may do what | weavr `apps/weavr/messages/en.json:164` (`key:error.team_forbidden`) |
-| An invitation works once | weavr-app `locales/en.json:689` (`key:team.invited_who`) |
+| An invitation works once | weavr-app `locales/en.json:688` (`key:team.invited_who`) |
 | Whoever has the link first | `weavr team invite --help`: --open |
 | The link holds the code | weavr `apps/core/src/teams.rs:137` (`The code inside an invite link`) |
-| Joining shares nothing | weavr-app `locales/en.json:694` (`key:team.joined`) |
+| Joining shares nothing | weavr-app `locales/en.json:693` (`key:team.joined`) |
 | The only owner | weavr `apps/weavr/messages/en.json:167` (`key:error.last_owner`) |
 | Leaving and removing end what was shared | weavr `apps/weavr/messages/en.json:190` (`key:team.removed`) |
 
@@ -223,13 +224,13 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | What the page says | Source |
 | --- | --- |
 | Share, in the menu of a right click | weavr-app `locales/en.json:330` (`key:menu.share`) |
-| What they may do | weavr-app `locales/en.json:612` (`key:share.may_ask`) |
-| What they cannot do | weavr-app `locales/en.json:625` (`key:share.not_watch`) |
-| The agent has the permissions given there | weavr-app `locales/en.json:590` (`key:share.can_ask`) |
+| What they may do | weavr-app `locales/en.json:611` (`key:share.may_ask`) |
+| What they cannot do | weavr-app `locales/en.json:624` (`key:share.not_watch`) |
+| The agent has the permissions given there | weavr-app `locales/en.json:589` (`key:share.can_ask`) |
 | The four choices of what is approved | weavr `docs/specs/2026-12-24-policy-3.md:14` (`\| Mode (approval_mode) \|`) |
-| At most 30 an hour | weavr-app `locales/en.json:614` (`key:share.means_answers`) |
+| At most 30 an hour | weavr-app `locales/en.json:613` (`key:share.means_answers`) |
 | An answer read from the screen waits for its owner | weavr `docs/specs/2026-12-24-policy-3.md:27` (`A-5`) |
-| Later terminals and later members | weavr-app `locales/en.json:617` (`key:share.means_everyone`) |
+| Later terminals and later members | weavr-app `locales/en.json:616` (`key:share.means_everyone`) |
 | A share follows the folder | weavr-app `crates/model/src/tree.rs:28` (`A share follows this one`) |
 | Times | `weavr grant --help`: --duration |
 | Up to 365 days | weavr `apps/weavr/messages/en.json:278` (`key:error.grant_duration`) |
@@ -245,9 +246,9 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | A question lives 24 hours | weavr `apps/core/src/conversation.rs:249` (`REQUEST_TTL_MS`) |
 | The computer is not connected | weavr-app `locales/en.json:73` (`key:asked.offline`) |
 | No reason is given for a no | `weavr inbox decline --help`: not told why |
-| Yes, No, Later | weavr-app `locales/en.json:475` (`key:questions.way_live`) |
-| Write the answer | weavr-app `locales/en.json:479` (`key:questions.write`) |
-| It waits for a free agent and an empty row | weavr-app `locales/en.json:460` (`key:questions.queued`) |
+| Yes, No, Later | weavr-app `locales/en.json:474` (`key:questions.way_live`) |
+| Write the answer | weavr-app `locales/en.json:478` (`key:questions.write`) |
+| It waits for a free agent and an empty row | weavr-app `locales/en.json:459` (`key:questions.queued`) |
 | Who can be given a question: the templates with an input row | weavr `crates/adapter/templates/antigravity.json:6` (`"input"`) |
 | Writing the answer oneself | `weavr inbox release --help`: --text |
 
@@ -257,19 +258,19 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | --- | --- |
 | Rooms, 2,000 messages, 14 days | weavr `docs/specs/2026-12-25-conversation-4.md:47` (`S-1`) |
 | Waiting for a computer that is off | weavr `docs/specs/2026-12-25-conversation-4.md:48` (`S-2`) |
-| Messages are not kept on the server | weavr-app `locales/en.json:1115` (`key:talk.passes`) |
-| Enter and Shift+Enter | weavr-app `locales/en.json:1109` (`key:talk.enter_sends`) |
+| Messages are not kept on the server | weavr-app `locales/en.json:1114` (`key:talk.passes`) |
+| Enter and Shift+Enter | weavr-app `locales/en.json:1108` (`key:talk.enter_sends`) |
 | Team commands | weavr `docs/specs/2026-12-25-conversation-4.md:54` (`### 3.3 Team commands`) |
 | Nothing goes to an agent without a press | weavr `docs/specs/2026-12-25-conversation-4.md:3` (`C-4`) |
-| Teammates see the name only | weavr-app `locales/en.json:1156` (`key:talk.sees_what`) |
-| The line that the agent gets | weavr-app `locales/en.json:1145` (`key:talk.line`) |
+| Teammates see the name only | weavr-app `locales/en.json:1155` (`key:talk.sees_what`) |
+| The line that the agent gets | weavr-app `locales/en.json:1144` (`key:talk.line`) |
 
 ## browser.md
 
 | What the page says | Source |
 | --- | --- |
 | What a paired browser may do | weavr `apps/weavr/messages/en.json:670` (`key:remote.allows`) |
-| Its page comes from Weavr's server | weavr-app `locales/en.json:541` (`key:remote.page`) |
+| Its page comes from Weavr's server | weavr-app `locales/en.json:540` (`key:remote.page`) |
 | The code: once, five minutes | weavr `apps/weavr/messages/en.json:678` (`key:remote.pair_waits`) |
 | The app shows the picture too, where it fits | weavr-app `src/ui/pair_picture.rs:14` (`pub fn fits_in`) |
 | Browsers that are new enough | weavr `docs/specs/2026-12-22-remote-1.md:117` (`A browser without X25519`) |
@@ -285,19 +286,19 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 
 | What the page says | Source |
 | --- | --- |
-| What a permission says | weavr-app `locales/en.json:990` (`key:mods.may_terminals`) |
-| Starting agents, seen first or not | weavr-app `locales/en.json:1018` (`key:mods.starts_unasked_hint`) |
+| What a permission says | weavr-app `locales/en.json:989` (`key:mods.may_terminals`) |
+| Starting agents, seen first or not | weavr-app `locales/en.json:1017` (`key:mods.starts_unasked_hint`) |
 | How many lines and agents go unseen | weavr-app `docs/mods.md:128` (`six agents start unseen in an hour`) |
 | An entry opens as a page of its own | weavr-app `src/ui/gallery_view.rs:267` (`pub fn draw_entry`) |
 | Its README | weavr-app `src/ui/readme_view.rs:172` (`pub fn draw_readme`) |
 | Mods in the left column | weavr-app `src/ui/mods_list.rs:36` (`pub fn draw_mods_part`) |
 | A small panel at the left or right | weavr-app `src/ui/mods.rs:585` (`pub fn shrink_panel`) |
-| What a mod can never do | weavr-app `locales/en.json:994` (`key:mods.may_not`) |
-| Whether somebody has looked | weavr-app `locales/en.json:920` (`key:mods.not_looked_at`) |
-| Where a mod or theme may come from | weavr-app `locales/en.json:937` (`key:mods.from_hint`) |
-| Stopped mods | weavr-app `locales/en.json:971` (`key:mods.stopped_failed`) |
+| What a mod can never do | weavr-app `locales/en.json:993` (`key:mods.may_not`) |
+| Whether somebody has looked | weavr-app `locales/en.json:919` (`key:mods.not_looked_at`) |
+| Where a mod or theme may come from | weavr-app `locales/en.json:936` (`key:mods.from_hint`) |
+| Stopped mods | weavr-app `locales/en.json:970` (`key:mods.stopped_failed`) |
 | What stands in the gallery today | https://weavr.dev/gallery.json |
-| What a removed mod takes with it | weavr-app `locales/en.json:1002` (`key:mods.remove_what`) |
+| What a removed mod takes with it | weavr-app `locales/en.json:1001` (`key:mods.remove_what`) |
 
 ## write-a-mod.md
 
@@ -308,7 +309,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | An unknown field is an error | weavr-app `crates/model/src/mods.rs:341` (`struct Written {`) |
 | The folder has the name of the id | weavr-app `src/mods/store.rs:303` (`the folder is called`) |
 | Another name of the folder is shown as a mistake | weavr-app `src/mods/store.rs:23` (`const NAME`) |
-| A new permission stops the mod | weavr-app `locales/en.json:965` (`key:mods.asks_more`) |
+| A new permission stops the mod | weavr-app `locales/en.json:964` (`key:mods.asks_more`) |
 
 ## mod-reference.md
 
@@ -338,8 +339,8 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | --- | --- |
 | Fields | weavr-app `docs/mods.md:193` (`## Themes`) |
 | Names of the colours | weavr-app `crates/model/src/theme.rs:39` (`pub const DARK`) |
-| What is hard to read | weavr-app `crates/model/src/theme.rs:175` (`pub fn unreadable`) |
-| Colours that are not used | weavr-app `locales/en.json:954` (`key:mods.colours_not_used`) |
+| What is hard to read | weavr-app `crates/model/src/theme.rs:174` (`pub fn unreadable`) |
+| Colours that are not used | weavr-app `locales/en.json:953` (`key:mods.colours_not_used`) |
 
 ## publish.md
 
@@ -348,7 +349,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | How the gallery fills | weavr `docs/specs/2026-12-26-mods-2.md:18` (`## 2. The list`) |
 | What is shown | weavr-app `docs/mods.md:227` (`## Give it to others`) |
 | Usually a few hours | https://weavr.dev/mods.html |
-| Replacing a copy | weavr-app `locales/en.json:1005` (`key:mods.replace_changed`) |
+| Replacing a copy | weavr-app `locales/en.json:1004` (`key:mods.replace_changed`) |
 
 ## what-the-server-sees.md
 
@@ -400,17 +401,17 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr f9
 | Two different files | weavr `apps/weavr/messages/en.json:859` (`key:error.update_sources_differ`) |
 | The line before typed commands | weavr `apps/weavr/messages/en.json:25` (`key:notice.update_differs`) |
 | After these it looks again within the hour | weavr `apps/core/src/updates.rs:21` (`const SOON`) |
-| The app shows the word only | weavr-app `src/ui/shell.rs:2065` (`"refused.other"`) |
+| The app shows the word only | weavr-app `src/ui/shell.rs:2066` (`"refused.other"`) |
 | Where programs are looked for | weavr `crates/client/src/search.rs:16` (`pub fn search_path`) |
 | How an agent is read | `weavr agents explain --help`: when the state shown for an agent is wrong |
 | An agent goes on only when it is certain | weavr `docs/specs/2026-12-24-adapter-13.md:17` (`G-2`) |
 | Ended with a code | weavr-app `locales/en.json:395` (`key:pane.ended_code`) |
 | Colours: COLORTERM, NO_COLOR | weavr `apps/weavr/src/tui/theme.rs:140` (`"COLORTERM"`) |
-| The window does not answer | weavr-app `locales/en.json:644` (`key:shut.no_answer`) |
-| As administrator | weavr-app `locales/en.json:646` (`key:shut.not_allowed`) |
+| The window does not answer | weavr-app `locales/en.json:643` (`key:shut.no_answer`) |
+| As administrator | weavr-app `locales/en.json:645` (`key:shut.not_allowed`) |
 | A command from inside a terminal | weavr `apps/weavr/messages/en.json:254` (`key:error.refused_from_session`) |
 | HTTPS and WebSocket | weavr `apps/weavr/messages/en.json:148` (`key:error.server_unreachable`) |
-| Why a question waits | weavr-app `locales/en.json:472` (`key:questions.waits_typing`) |
+| Why a question waits | weavr-app `locales/en.json:471` (`key:questions.waits_typing`) |
 | States of the browser, the code | weavr `docs/specs/2026-12-22-remote-1.md:124` (`D-6`) |
 
 ## faq.md
