@@ -129,8 +129,9 @@ Pointing at it opens the column, and no terminal changes its size | a:src/ui/pee
 The bar through what went by, and none where a program fills the screen | a:src/ui/history_bar.rs | or the program fills the screen
 Which agents have marks for earlier prompts | a:src/earlier.rs | Provider::OpenCode | Provider::Codex => None
 Up to 20 marks | a:crates/model/src/marks.rs | pub const MOST
-Pinned lines and copied places, and when they go | a:src/marked.rs | pub fn look
-The last five copied places | a:crates/model/src/marks.rs | pub const COPIES
+Pinned lines, and when they go | a:src/marked.rs | pub fn look
+The margin with signs beside pins and prompts | a:src/ui/margin.rs | pub const WIDTH
+Up to 50 pasted lines are open in Claude Code | a:crates/model/src/open_paste.rs | pub const LINES
 The list of earlier prompts | a:src/ui/marks.rs | pub fn open_prompts
 What the app is | a:README.md | # Weavr App
 Words that the command list knows | a:locales/en.json | key:words.alone

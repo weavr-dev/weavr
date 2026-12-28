@@ -92,11 +92,9 @@ Listedeki ya da panelindeki terminale sağ tıklayınca onunla yapabileceğin he
 
 **Önceki istekler:** Claude Code ve Antigravity'de son isteklerinin bu çubukta küçük işaretleri olur, en çok 20 tane. İsteğin nasıl başladığını okumak için işaretin üzerine gel, oraya gitmek için tıkla. Terminalin menüsündeki **Önceki istekler…** aynılarını listeler. OpenCode ve Codex'te, bir de Claude Code bütün ekranı kaplarken işaret yoktur.
 
-**İşaretlenen satırlar:** bir satırı sonra yeniden bulmak için işaretle. Üzerine gelip terminalin menüsünden **Bu satırı işaretle**'yi seç ya da satırda bir şey seçip `Ctrl+Shift+H`'ye bas. Çubukta yuvarlak bir işareti olur. Aynısı işareti kaldırır.
+**Sabitlenen satırlar:** bir satırı sonra yeniden bulmak için sabitle. Üzerine gelip terminalin menüsünden **Bu satırı sabitle**'yi seç ya da satırda bir şey seçip `Ctrl+Shift+H`'ye bas. Çubukta yuvarlak bir işareti olur. Aynısı sabitlemeyi kaldırır. Menüdeki **Sabitlenen satırlar…** hepsini listeler. Her programda, ajan olmadan da vardırlar; paneli ya da uygulamayı kapatınca giderler. Bir satırın sözleri artık yoksa işareti de gider.
 
-**Kopyalanan metin:** son kopyaladığın beş yerin orada küçük bir karesi olur, en yenisininki daha büyüktür. Weavr metnin kendisini saklamaz. **Ayarlar**, **Terminaller** altındaki **Kopyalanan metin için işaret** bunları kapatır.
-
-Menüdeki **İşaretler ve kopyalar…** iki türü de listeler. Her programda, ajan olmadan da vardırlar; paneli ya da uygulamayı kapatınca giderler. Bir satırın sözleri artık yoksa işareti de gider.
+**Metnin solunda** sabitlediğin her satırın yanında bir raptiye, kendi isteklerinin yanında bir konuşma balonu durur. Satırı sabitlemek ya da sabitlemeyi kaldırmak için simgeye tıkla. Bir satıra gittiğinde o satır bir kez yanar, hangisi olduğunu görürsün.
 
 **Seç ve kopyala:** metnin üzerinde sürükle, sonra `Ctrl+C`. Program fareyi kendi kullanıyorsa sürüklerken `Shift` tuşunu basılı tut.
 

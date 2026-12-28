@@ -92,11 +92,9 @@ A right click on a terminal, in the list or in its pane, opens the menu with eve
 
 **Earlier prompts:** with Claude Code and Antigravity, your last prompts have small marks on that bar, up to 20 of them. Point at a mark to read how the prompt begins, and click to go there. **Earlier prompts…** in the menu of the terminal lists the same ones. There are no marks with OpenCode and Codex, nor while Claude Code fills the whole screen.
 
-**Pinned lines:** to find a line again, pin it. Point at it and take **Pin this line** from the menu of the terminal, or select in it and press `Ctrl+Shift+H`. It gets a round mark on the bar. The same again takes the pin away.
+**Pinned lines:** to find a line again, pin it. Point at it and take **Pin this line** from the menu of the terminal, or select in it and press `Ctrl+Shift+H`. It gets a round mark on the bar. The same again takes the pin away. **Pinned lines…** in the menu lists them. They are there with any program, also without an agent, and go when you close the pane or the app. If the words of a line are gone, its mark goes, too.
 
-**Copied text:** the last five places you copied from have a small square there, the newest a larger one. Weavr does not keep the text itself. **Marks for copied text** in **Settings**, **Terminals** turns them off.
-
-**Pins and copies…** in the menu lists both kinds. They are there with any program, also without an agent, and go when you close the pane or the app. If the words of a line are gone, its mark goes, too.
+**At the left of the text** a pin stands beside each pinned line and a speech bubble beside each of your prompts. Click one to pin or unpin its line. When you go to a line, it lights up once, so you see which one it is.
 
 **Select and copy:** drag over the text, then `Ctrl+C`. If the program uses the mouse itself, hold `Shift` while you drag.
 
