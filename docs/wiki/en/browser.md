@@ -62,7 +62,7 @@ What is on the screen travels encrypted between your computer and your browser, 
 
 ### On a phone
 
-One terminal fills the screen, at a size that fits. The button at the top opens the list. Above the keyboard is a row with `Esc`, `Tab`, `Ctrl`, the arrows and `Enter`.
+One terminal fills the screen, at a size that fits. The button at the top opens the list. Above the keyboard is a row with `Esc`, `Ctrl`, **Copy**, **Paste**, **New line** and `Enter`. The dots beside it open the arrows, `Tab` and the other keys, and they stay until you press the dots again. **Copy** shows the text of the terminal: hold a word to choose it, or press **Copy the screen**.
 
 <!-- picture: A terminal on a phone, with the row of keys above the keyboard -->
 
