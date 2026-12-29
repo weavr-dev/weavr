@@ -344,6 +344,12 @@ fn n_9_a_computer_that_is_not_named_gets_nothing() {
     known.takes(&named(&[("dev_d", 1)]), at(NOW + 2));
     assert_eq!(known.reads("deniz"), ["dev_d"]);
     assert_eq!(known.one("dev_d2").unnamed, Some(NOW + 1), "since when");
+    // Nor one that is suddenly somebody else's, in a team in which its person is not.
+    let mut elsewhere = team(&[person("mert", &[("dev_d", 1)])]);
+    elsewhere.team = Some("team_two".into());
+    known.takes(&elsewhere, at(NOW + 2));
+    assert_eq!(known.reads("deniz"), Vec::<&str>::new());
+    assert!(known.who("mert").computers.is_empty());
     // It stays on the list, and is no new one when it is there again.
     known.takes(&named(&[("dev_d", 1), ("dev_d2", 2)]), at(NOW + 3));
     assert_eq!(known.reads("deniz"), ["dev_d", "dev_d2"]);
