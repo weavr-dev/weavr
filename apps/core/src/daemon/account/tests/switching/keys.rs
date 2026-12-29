@@ -771,6 +771,67 @@ async fn n_5_a_login_makes_this_computer_a_new_one_of_its_account() {
     assert_eq!(joins("naz"), "dev_9", "a switch is no login");
 }
 
+/// Another login name begins a first day, and where it came in the place of one here that is said:
+/// not at the very first login, and not for an account beside one that works.
+#[tokio::test(flavor = "multi_thread")]
+async fn n_1_a_first_day_in_the_place_of_a_known_account_is_said() {
+    let name = "n_1_a_first_day_in_the_place_of_a_known_account_is_said";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    for (way, is_said) in [
+        ("ended", true),
+        ("ended, beside it", true),
+        ("change", true),
+        ("beside", false),
+        ("the same login", false),
+        ("nobody known", false),
+    ] {
+        fresh(&store);
+        let pc = Computer::new(&store).await;
+        if way != "nobody known" {
+            pc.is_linked().unwrap();
+        }
+        let says = |pc: &Computer| {
+            let here = account::load(&pc.handler.paths).unwrap();
+            let known = pc.handler.team_keys.known(&here).unwrap();
+            let lines = known.lines(&here, None, weavr_client::now_ms());
+            lines
+                .iter()
+                .any(|l| l.case == weavr_client::LineCase::FirstDayAgain)
+        };
+        assert!(!says(&pc), "{way}");
+        match way {
+            "ended" | "the same login" => {
+                pc.needs_login(&store, "dev_1");
+                let login = pc.change().await;
+                pc.confirms("other", "dev_9");
+                let called = if way == "ended" { "elif-1" } else { "elif" };
+                pc.said.lock().unwrap().confirmed["login"] = json!(called);
+                logged_in(pc.wait(&login).await);
+            }
+            "ended, beside it" => {
+                pc.turns_to("deniz").await;
+                pc.said.lock().unwrap().knows.remove("dev_1 of elif");
+                assert_eq!(code(&pc.switch("elif").await), "login_needed");
+                logged_in(pc.added("naz", "dev_9").await);
+                logged_in(pc.switch("naz").await);
+            }
+            "change" | "nobody known" => {
+                let login = pc.change().await;
+                pc.confirms("naz", "dev_9");
+                logged_in(pc.wait(&login).await);
+            }
+            _ => {
+                logged_in(pc.added("naz", "dev_9").await);
+                logged_in(pc.switch("naz").await);
+            }
+        }
+        pc.is_linked().unwrap();
+        assert_eq!(says(&pc), is_said, "{way}");
+    }
+}
+
 /// N-7 through the service: told to teammates, whatever became of the server's answer.
 #[tokio::test(flavor = "multi_thread")]
 async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
@@ -782,20 +843,30 @@ async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
         "sender_device_id": "relay", "sender_account_id": "acc_relay",
         "sent_at": "2026-12-29T09:15:00Z", "body": {"people": [{"account": "acc_elif",
         "login": "elif", "computers": [{"device": "dev_7", "name": "Laptop", "key": OTHER}]}]}});
-    for does_all in [true, false] {
+    for refuses in [
+        None,
+        Some(StatusCode::SERVICE_UNAVAILABLE),
+        Some(StatusCode::NOT_FOUND),
+    ] {
         fresh(&store);
         let pc = Computer::new(&store).await;
         pc.is_linked().unwrap();
         let h = &pc.handler;
         assert!(h.on_computers(&serde_json::from_value(own.clone()).unwrap()));
-        pc.said.lock().unwrap().does_all = does_all;
+        pc.said.lock().unwrap().does_all = refuses.is_none();
+        pc.said.lock().unwrap().refuses = refuses;
         h.link.close().await;
         let mut old = h.link.stand_in_with("acc_elif", &["talk"]);
         let device = "dev_7".to_owned();
         let reply = pc.ask(Request::DeviceRemove { device }).await;
-        assert_eq!(reply == Response::Saved, does_all, "{reply:?}");
-        let way = if does_all { "gone" } else { "first_sight" };
-        assert_eq!(pc.known("elif")[1], known("dev_7", way, OTHER));
+        match refuses {
+            Some(StatusCode::SERVICE_UNAVAILABLE) => {
+                assert_eq!(code(&reply), "removed_here_only");
+            }
+            // It does not know it any more: then it is out there, too.
+            _ => assert_eq!(reply, Response::Saved),
+        }
+        assert_eq!(pc.known("elif")[1], known("dev_7", "gone", OTHER));
         // Never to a server that does not know what it is; and nothing counts as tried there.
         assert!(old.try_recv().is_err());
         let mut link = h
@@ -803,19 +874,15 @@ async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
             .stand_in_with("acc_elif", &["talk", weavr_protocol::SEALED]);
         h.carry_notes();
         let left = left_over(&mut link);
-        assert_eq!(left.len(), usize::from(does_all), "{left:?}");
-        if does_all {
-            assert_eq!(
-                (&left[0]["type"], &left[0]["body"]["device"]),
-                (&json!("sealed_note"), &json!("dev_c"))
-            );
-        }
-        if does_all {
-            // The next one at once, and not only at the next turn of the link.
-            let device = "dev_8".to_owned();
-            pc.ask(Request::DeviceRemove { device }).await;
-            assert_eq!(left_over(&mut link)[0]["type"], "sealed_note");
-        }
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(
+            (&left[0]["type"], &left[0]["body"]["device"]),
+            (&json!("sealed_note"), &json!("dev_c"))
+        );
+        // The next one at once, and not only at the next turn of the link.
+        let device = "dev_8".to_owned();
+        pc.ask(Request::DeviceRemove { device }).await;
+        assert_eq!(left_over(&mut link)[0]["type"], "sealed_note");
     }
 }
 
@@ -826,7 +893,9 @@ fn second(dir: &Path, server: &str, login: &str) -> (Arc<DaemonHandler>, String)
     credentials::keep(&paths, &account, "of dev_7").unwrap();
     credentials::switch(&paths, &kept::id(&account), false).unwrap();
     let handler = started(&paths);
-    handler.team_keys.is_logged_in(&account);
+    handler
+        .team_keys
+        .is_logged_in(&account, &std::collections::BTreeSet::new());
     let public = handler.team_keys.begins(&account).unwrap();
     (handler, public)
 }

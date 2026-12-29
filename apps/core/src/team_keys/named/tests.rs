@@ -290,3 +290,76 @@ fn a_team_without_anybody_is_one_that_this_account_left() {
     pc.hears(T, &[person("elif", &["dev_1"])], false);
     assert!(!pc.keys.has_left("team_1"));
 }
+
+/// N-13, before the server has said anything on the new link: what it does not say would otherwise
+/// look like a first day.
+#[test]
+fn n_13_the_list_goes_on_when_a_link_begins() {
+    let pc = computer();
+    pc.hears(T, &[person("deniz", &["dev_d"])], false);
+    let other = Account {
+        account_id: "acc_other".into(),
+        device_id: "dev_9".into(),
+        ..elif()
+    };
+    for account in [&other, &elif()] {
+        pc.keys.begins_with(account, Own::NotKept);
+        let known = known::of(&pc.keys.paths, account).unwrap();
+        assert!(known.begun);
+        assert_eq!(known.went_on.is_some(), account == &other);
+        assert_eq!(known.people[0].login, "deniz");
+    }
+    let somebody_else = Account {
+        login: "naz".into(),
+        ..other
+    };
+    pc.keys.begins_with(&somebody_else, Own::NotKept);
+    assert!(pc.known().begun, "each has its own");
+}
+
+/// N-1: whoever is named later is no part of the first day, however long its link lasts.
+#[test]
+fn n_1_the_first_day_lasts_ten_minutes() {
+    let ago = |ms: i64| {
+        let pc = computer();
+        pc.hears(T, &[person("deniz", &["dev_d"])], false);
+        *pc.keys.link().as_mut().unwrap().began_ms.as_mut().unwrap() -= ms;
+        pc.hears(None, &[person("elif", &["dev_1", "dev_2"])], false);
+        pc.hears(Some("team_2"), &[person("mert", &["dev_m"])], false);
+        let is_new = pc.known().people[2].teams["team_2"].is_some();
+        (pc.known().people[1].computers[0].way, is_new)
+    };
+    let new = Way::NotConfirmed(super::known::Doubt::New);
+    assert_eq!(ago(FIRST_DAY_MS - 60_000), (Way::FirstSight, false));
+    assert_eq!(ago(FIRST_DAY_MS), (new, true));
+    // Nor longer because the clock was set back.
+    assert_eq!(ago(-60_000), (new, true));
+}
+
+/// 3.5: what a server does not say counts only where nobody was ever known.
+#[test]
+fn ac_19_nobody_is_known_only_where_no_list_has_begun() {
+    let pc = computer();
+    let knows_nobody = |login: &str, id: &str| {
+        let account = Account {
+            account_id: id.into(),
+            login: login.into(),
+            device_id: "dev_9".into(),
+            ..elif()
+        };
+        pc.keys.knows_nobody(&account).unwrap()
+    };
+    assert!(knows_nobody("elif", "acc_elif"));
+    // One that has begun, though nobody in it has a key.
+    pc.hears(T, &[person("deniz", &["dev_d"])], false);
+    assert!(!knows_nobody("elif", "acc_elif"));
+    // For another account of this login it is the keys that count.
+    assert!(knows_nobody("Elif", "acc_other"));
+    let mut deniz = person("deniz", &["dev_d"]);
+    deniz["computers"][0]["key"] = Value::from("09".repeat(32));
+    pc.hears(T, &[deniz], false);
+    assert!(!knows_nobody("Elif", "acc_other"));
+    assert!(knows_nobody("naz", "acc_naz"));
+    std::fs::write(pc.dir.path().join("known-computers.json"), "{").unwrap();
+    assert!(pc.keys.knows_nobody(&elif()).is_err());
+}

@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use weavr_protocol::{ComputerKey, PersonComputers};
 
 use super::known::{
-    Doubt, Known, KnownComputer, Person, Said, SaidComputer, Way, is_login, shown_name,
+    At, Doubt, Known, KnownComputer, MOST, MOST_OF_ONE, Person, Said, SaidComputer, Way, is_login,
+    shown_name,
 };
 use super::note::{Introduced, Note};
 use super::who::{AccountId, DeviceId, PublicKey, There};
@@ -55,11 +56,6 @@ pub(super) enum WaitsFor<'a> {
 }
 
 impl Way {
-    /// Whether somebody did something for it, and it is not known by the server's word alone.
-    fn is_earned(self) -> bool {
-        matches!(self, Way::Code | Way::Introduced | Way::Press)
-    }
-
     /// Whether only comparing by a code brings it back (N-7).
     fn needs_a_code(self) -> bool {
         matches!(self, Way::Gone | Way::NotConfirmed(Doubt::Disputed))
@@ -81,7 +77,7 @@ impl Known {
         Some(&mut self.people[who].computers[its])
     }
 
-    fn is_here(&self, own: &Account, device: &DeviceId) -> bool {
+    pub(super) fn is_here(&self, own: &Account, device: &DeviceId) -> bool {
         let mut registrations = self.registrations.iter();
         device.as_str() == own.device_id || registrations.any(|r| r.device == *device)
     }
@@ -194,7 +190,14 @@ impl Known {
         if *n <= speaker.heard {
             return Heard::Before;
         }
-        speaker.heard = *n;
+        // All of it or nothing: whoever said it is told by no answer, and nobody else is concerned.
+        let person = &self.people[who];
+        let brings: Vec<_> = here.iter().map(|c| &c.device).collect();
+        if here.len().max(gone.len()) > MOST_OF_ONE || !person.has_room_for(&brings) {
+            tracing::warn!("a word that names more computers than a person has room for");
+            return Heard::No;
+        }
+        self.people[who].computers[its].heard = *n;
         // A word gives no more than its writer has. For teammates both ways are one; but of this
         // account they are told only who was joined by a code, over however many steps.
         let is_own = self.people[who].account.as_str() == own.account_id;
@@ -208,6 +211,8 @@ impl Known {
         for device in gone.iter().filter(|d| *d != from) {
             self.is_removed(own, who, device, Some(from), now);
         }
+        self.people[who].is_within_its_room();
+        self.notes_who_has_a_key();
         Heard::Taken
     }
 
@@ -231,6 +236,7 @@ impl Known {
                 key: Some(said.key.clone()),
                 // So far the server does not name it.
                 unnamed: Some(now),
+                by_word: true,
                 ..new
             });
             return;
@@ -277,9 +283,11 @@ impl Known {
         let Some((owner, its)) = self.place(device) else {
             let new = KnownComputer::new(device.clone(), String::new(), Way::Gone, now);
             let removed_by = by.cloned();
-            self.people[who]
-                .computers
-                .push(KnownComputer { removed_by, ..new });
+            self.people[who].computers.push(KnownComputer {
+                removed_by,
+                by_word: true,
+                ..new
+            });
             return;
         };
         let computer = &mut self.people[owner].computers[its];
@@ -289,9 +297,16 @@ impl Known {
         }
     }
 
-    /// The person took `device` out of the account at this computer (N-7).
+    /// The person takes `device` out of the account at this computer (N-7): it is gone here and that
+    /// is said from now on, whatever the server does about it.
     pub(super) fn takes_out(&mut self, own: &Account, device: &DeviceId, now: i64) {
-        self.leaving.remove(device);
+        let is_anothers = |(who, its): (usize, usize)| {
+            let person = &self.people[who];
+            person.account.as_str() != own.account_id && !person.computers[its].by_word
+        };
+        if self.is_here(own, device) || self.place(device).is_some_and(is_anothers) {
+            return;
+        }
         self.removed.retain(|d| d != device);
         self.removed.push(device.clone());
         let surplus = self.removed.len().saturating_sub(MOST_GONE);
@@ -299,6 +314,7 @@ impl Known {
         let mut people = self.people.iter();
         if let Some(me) = people.position(|p| p.account.as_str() == own.account_id) {
             self.is_removed(own, me, device, None, now);
+            self.people[me].is_within_its_room();
         }
     }
 
@@ -333,6 +349,8 @@ impl Known {
         }
         let computer = &mut self.people[who].computers[its];
         (computer.way, computer.since_ms) = (Way::Press, now);
+        self.people[who].is_within_its_room();
+        self.notes_who_has_a_key();
         true
     }
 
@@ -356,11 +374,13 @@ impl Known {
         };
         self.removed.retain(|d| d != device);
         if self.people[who].account.as_str() == own.account_id {
-            self.joins = None;
+            (self.joins, self.takes_a_list) = (None, None);
         }
         let computer = &mut self.people[who].computers[its];
         (computer.way, computer.since_ms) = (Way::Code, now);
         (computer.told_other, computer.removed_by) = (None, None);
+        self.people[who].is_within_its_room();
+        self.notes_who_has_a_key();
         true
     }
 
@@ -406,18 +426,20 @@ impl Known {
         parts
     }
 
-    /// The list of an earlier computer of this account, or a part of it. It takes the place of what
-    /// the server alone said here; what somebody confirmed here stays. `is_first`: whoever is in no
-    /// part is new in the team, for the earlier computer does not know them.
+    /// The list of an earlier computer of this account, or a part of it (N-5). It adds whom nobody
+    /// named here so far. Of whoever stands here it makes nothing better: where it says something
+    /// else, nothing goes there until people have compared. `since`: when its first part came.
+    /// Whoever is in no part is new in the team, for the earlier computer does not know them.
     pub(super) fn takes_list(
         &mut self,
         own: &Account,
         people: &[PersonComputers],
-        is_first: bool,
-        now: i64,
+        since: Option<i64>,
+        at: At,
     ) {
+        let (first_ms, now) = (since.unwrap_or(at.now), at.now);
         let is_own = |account: &AccountId| account.as_str() == own.account_id;
-        if is_first {
+        if since.is_none() {
             for person in self.people.iter_mut().filter(|p| !is_own(&p.account)) {
                 let teams = person.teams.values_mut();
                 teams.for_each(|came| *came = Some(came.unwrap_or(now)));
@@ -428,23 +450,27 @@ impl Known {
                 continue;
             }
             let there = self.people.iter().position(|p| p.account == said.account);
+            if there.is_none() && self.people.len() >= MOST {
+                continue;
+            }
             let who = there.unwrap_or_else(|| {
-                self.people.push(Person {
-                    account: said.account.clone(),
-                    login: said.login.to_owned(),
-                    called: None,
-                    same_login: false,
-                    teams: std::collections::BTreeMap::new(),
-                    computers: Vec::new(),
-                });
+                let (account, login) = (said.account.clone(), said.login.to_owned());
+                self.people.push(Person::new(account, login));
                 self.people.len() - 1
             });
             let person = &mut self.people[who];
-            person.same_login = false;
-            person.teams.values_mut().for_each(|came| *came = None);
-            if !person.login.eq_ignore_ascii_case(said.login) {
-                let before = std::mem::replace(&mut person.login, said.login.to_owned());
-                person.called = Some(before);
+            for came in person.teams.values_mut() {
+                came.take_if(|at| *at == first_ms);
+            }
+            let is_called_so = person.login.eq_ignore_ascii_case(said.login);
+            if !is_called_so && !is_own(&said.account) {
+                // Whose name it is, the two lists do not agree on, and a room has that name.
+                (person.called, person.same_login) = (Some(said.login.to_owned()), true);
+                for computer in &mut person.computers {
+                    if computer.way == Way::FirstSight {
+                        computer.is_in_doubt(Doubt::SameLogin, now);
+                    }
+                }
             }
             let named: BTreeSet<_> = said.computers.iter().map(|c| &c.device).collect();
             for computer in &mut person.computers {
@@ -453,43 +479,44 @@ impl Known {
                 }
             }
             for computer in &said.computers {
-                self.is_listed(own, who, computer, now);
+                self.is_listed(own, (who, there.is_none()), computer, at);
             }
         }
+        self.notes_who_has_a_key();
     }
 
-    fn is_listed(&mut self, own: &Account, who: usize, said: &SaidComputer, now: i64) {
+    fn is_listed(&mut self, own: &Account, whose: (usize, bool), said: &SaidComputer, at: At) {
+        let ((who, is_new), now) = (whose, at.now);
         if self.is_here(own, &said.device) {
             return;
         }
         let Some((owner, its)) = self.place(&said.device) else {
             let (device, name) = (said.device.clone(), shown_name(said.name));
-            let new = KnownComputer::new(device, name, Way::FirstSight, now);
-            self.people[who].computers.push(KnownComputer {
-                key: said.key.clone(),
-                unnamed: Some(now),
-                ..new
-            });
+            let way = match is_new {
+                true => Way::FirstSight,
+                false => Way::NotConfirmed(Doubt::New),
+            };
+            if self.people[who].has_room(way) {
+                self.people[who].computers.push(KnownComputer {
+                    key: said.key.clone(),
+                    unnamed: Some(now),
+                    by_word: true,
+                    ..KnownComputer::new(device, name, way, now)
+                });
+            }
             return;
         };
         let computer = &mut self.people[owner].computers[its];
         if owner != who || computer.way.needs_a_code() {
             return;
         }
-        let is_other = |key: &PublicKey| said.key.as_ref().is_some_and(|said| said != key);
-        let is_another_key = computer.key.as_ref().is_some_and(is_other);
-        if computer.way.is_earned() {
-            if is_another_key {
+        let Some(named) = &said.key else { return };
+        match &computer.key {
+            Some(key) if key != named => {
                 computer.told_other.get_or_insert(now);
             }
-            return;
-        }
-        if is_another_key {
-            computer.other_key = Some(now);
-        }
-        computer.key = said.key.clone().or(computer.key.take());
-        if computer.way != Way::FirstSight {
-            (computer.way, computer.since_ms) = (Way::FirstSight, now);
+            Some(_) => {}
+            None => computer.has_its_first_key(named, at),
         }
     }
 }

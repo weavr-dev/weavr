@@ -9,7 +9,7 @@ use super::DaemonHandler;
 use crate::account::{self, Account};
 use crate::devices;
 use crate::ipc::{PairCode, RelayError, Request, Response, refusal};
-use crate::team_keys::Moment;
+use crate::team_keys::{Moment, Own};
 
 /// So long the other computer has to answer a code that was typed here. Those that show none are
 /// silent, so without a limit nobody would hear that it was wrong.
@@ -150,30 +150,34 @@ impl DaemonHandler {
         }
     }
 
-    /// Takes a computer out of the account, and tells those of teammates (N-7). `true`: it is this
-    /// one, which then has to leave.
+    /// Takes a computer out of the account, and tells those of teammates (N-7). Here it is gone with
+    /// the press: what the server answers changes only what its person reads. `true`: it is this one,
+    /// which then has to leave.
     pub(super) async fn removes(
         &self,
         account: Option<&Account>,
         device: &str,
     ) -> Result<bool, Response> {
         let another = account.filter(|account| account.device_id != device);
-        if let Some(account) = another {
-            self.team_keys.is_leaving(account, device);
-        }
+        let Some(account) = another else {
+            return devices::remove(&self.paths, device).await;
+        };
+        let is_noted = self.team_keys.takes_out(account, device);
+        self.computers_changed();
         let removed = devices::remove(&self.paths, device).await;
-        // Without an answer it may be out all the same: the server's next list says it.
-        let nobody_knows = matches!(
-            removed,
-            Err(Response::RelayRefused {
-                error: RelayError::Unreachable(_)
-            })
-        );
-        if let Some(account) = another.filter(|_| !nobody_knows) {
-            let is_out = removed.is_ok();
-            self.team_keys.has_left_account(account, device, is_out);
+        if !is_noted {
+            self.team_keys.takes_out(account, device);
             self.computers_changed();
         }
-        removed
+        // Without a key nobody can be told.
+        let tells = matches!(self.team_keys.own(), Some(Own::Ready(_)));
+        match removed {
+            // It is not there any more.
+            Err(Response::RelayRefused {
+                error: RelayError::Failed(404, _),
+            }) => Ok(false),
+            Err(_) if tells => Err(refusal("removed_here_only")),
+            removed => removed,
+        }
     }
 }

@@ -41,8 +41,44 @@ fn deniz_with(more: &[(&str, usize)]) -> Known {
 #[test]
 fn nothing_is_said_of_what_is_as_it_should_be() {
     let mut known = deniz();
-    known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), first());
+    known.takes(&ours(&[("dev_1", 9)]), first());
     assert_eq!(known.said(LATER), []);
+}
+
+/// N-1: whom the server alone brought into one's own account, for a fortnight and once.
+#[test]
+fn n_1_ones_own_others_from_first_sight_are_said() {
+    let mut known = deniz();
+    known.takes(&ours(&[("dev_1", 9), ("dev_2", 2), ("dev_3", 0)]), first());
+    let all = [
+        line(LineCase::OwnFirstSeen, "", "dev_2"),
+        line(LineCase::OwnFirstSeen, "", "dev_3"),
+    ];
+    assert_eq!(known.said(LATER), all);
+    assert_eq!(known.lines(&own(), None, LATER)[0].at_ms, NOW);
+    known.has("dev_3", |c| c.unnamed = Some(NOW));
+    assert_eq!(
+        known.said(LATER),
+        all[..1],
+        "one that is not named gets nothing"
+    );
+    assert_eq!(known.said(NOW + FORTNIGHT_MS), []);
+    known.has("dev_2", |c| c.way = Way::Gone);
+    assert_eq!(known.said(LATER), []);
+}
+
+/// N-5: the one that is new itself is not asked whether the others are.
+#[test]
+fn n_5_a_computer_that_joins_asks_for_nobody_elses_code() {
+    let mut known = deniz();
+    known.takes(&ours(&[("dev_1", 9)]), first());
+    known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), at(NOW + 1));
+    assert_eq!(
+        known.said(LATER),
+        [line(LineCase::OwnNewComputer, "", "dev_2")]
+    );
+    (known.joins, known.joins_since) = (Some(dev("dev_1")), NOW);
+    assert_eq!(known.said(LATER), [line(LineCase::OwnNotJoined, "", "")]);
 }
 
 /// N-4: the line, the button and the press go by one rule.

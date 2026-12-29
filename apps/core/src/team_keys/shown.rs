@@ -4,6 +4,7 @@
 use weavr_client::{KnownBy, KnownPerson, LineCase, TalkLine};
 
 use super::known::{Doubt, Known, KnownComputer, Person, Way};
+use super::who::DeviceId;
 use super::word::WaitsFor;
 use crate::account::Account;
 
@@ -86,6 +87,9 @@ impl Known {
         if let Some(at) = self.went_on.filter(|at| is_news(*at, now)) {
             lines.push(line(LineCase::WentOn, at));
         }
+        if let Some(at) = self.first_day_again.filter(|at| is_news(*at, now)) {
+            lines.push(line(LineCase::FirstDayAgain, at));
+        }
         lines.extend(used_up.map(|at| line(LineCase::CodeUsedUp, at)));
         lines
     }
@@ -99,6 +103,7 @@ impl Known {
         now: i64,
     ) -> [Option<(LineCase, i64, Option<String>)>; 2] {
         let is_own = person.account.as_str() == own.account_id;
+        let joins = self.joins.as_ref().map(DeviceId::as_str);
         let since = computer.since_ms;
         let case = match computer.way {
             _ if computer.name.is_empty() => None,
@@ -107,6 +112,8 @@ impl Known {
             Way::Gone if is_own && computer.removed_by.is_none() => None,
             Way::Gone => is_news(since, now).then_some(LineCase::ComputerRemoved),
             Way::NotConfirmed(Doubt::Disputed) => Some(LineCase::ComputerRemoved),
+            // The new one here is this computer itself, and it asks for its own code.
+            Way::NotConfirmed(_) if is_own && joins == Some(&*own.device_id) => None,
             // One without a key can show no code. `weavr devices` has it.
             Way::NotConfirmed(_) if is_own => {
                 let can = computer.key.is_some() && computer.unnamed.is_none();
@@ -124,6 +131,11 @@ impl Known {
                 }),
                 None => None,
             },
+            // The server alone brought it in, and it reads along (N-1).
+            Way::FirstSight if is_own => {
+                let reads = computer.unnamed.is_none() && computer.is_undoubted();
+                (reads && is_news(since, now)).then_some(LineCase::OwnFirstSeen)
+            }
             Way::FirstSight | Way::Introduced | Way::Press => None,
         };
         // Another key that the server names has its line where all of its words have theirs.
