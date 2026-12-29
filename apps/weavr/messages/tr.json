@@ -127,6 +127,7 @@
   "error.account_unknown": "Bu bilgisayarda @{login} hesabı yok. Bkz. weavr accounts.",
   "error.account_ambiguous": "@{login} burada birkaç sunucudan duruyor. Birini kimliğiyle yaz:",
   "error.credential_unreadable": "@{login} hesabının girişi bu bilgisayarın güvenli deposundan okunamadı; hiçbir şey değişmedi. Yeniden dene.",
+  "error.keyring_locked": "Bu bilgisayarın girişi masaüstünün anahtarlığında ve o kilitli ya da yanıt vermiyor; hiçbir şey değişmedi. Kilidini aç ve yeniden dene. Artık açamıyorsan: weavr logout, ardından weavr login.",
   "error.too_many_accounts": "Bu bilgisayarda en çok beş hesap durur. Önce birini çıkar.",
   "error.switch_failed": "Hesap değiştirilemedi: {detail}",
   "whoami.local": "Yerel kullanım: giriş yapılmadı. Yerel her şey hesap olmadan çalışır.",

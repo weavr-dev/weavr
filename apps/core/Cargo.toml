@@ -47,6 +47,9 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 keyring = { version = "3.6", features = ["windows-native", "apple-native", "linux-native"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

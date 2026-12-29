@@ -176,6 +176,32 @@ fn k_5_where_the_store_does_not_outlast_a_restart_no_key_is_made() {
     assert!(!pc.keeper.paths.root.exists(), "nothing is written");
 }
 
+/// K-1, K-5: a computer that does not keep what is stored any more, or cannot tell. The key that was
+/// made there is looked for, and nobody finds another one in its place.
+#[test]
+fn k_1_a_key_that_was_made_is_looked_for_also_where_nothing_lasts() {
+    let pc = computer();
+    let elif = account("elif", "dev_1");
+    let own = |of: &Account| {
+        std::fs::write(pc.entry(of).with_extension("forgets"), "").unwrap();
+        pc.keeper.own(of)
+    };
+    let first = ready(pc.keeper.own(&elif));
+    let stored = std::fs::read(pc.entry(&elif)).unwrap();
+    assert_eq!(ready(own(&elif)), first);
+    // A folder in its place: the store does not say what it has.
+    std::fs::remove_file(pc.entry(&elif)).unwrap();
+    std::fs::create_dir(pc.entry(&elif)).unwrap();
+    assert!(matches!(own(&elif), Own::Unreadable));
+    std::fs::remove_dir(pc.entry(&elif)).unwrap();
+    assert!(matches!(own(&elif), Own::Lost));
+    assert!(!pc.entry(&elif).exists());
+    std::fs::write(pc.entry(&elif), stored).unwrap();
+    assert_eq!(ready(own(&elif)), first);
+    // Another registration never had one.
+    assert!(matches!(own(&account("elif", "dev_2")), Own::NotKept));
+}
+
 #[test]
 fn without_a_list_that_can_be_read_no_key_is_made_and_it_stays_as_it_is() {
     let pc = computer();

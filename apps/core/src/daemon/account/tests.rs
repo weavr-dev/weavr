@@ -32,6 +32,16 @@ struct Computer {
     dir: tempfile::TempDir,
 }
 
+async fn soon(what: &str, holds: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{what}");
+}
+
 /// The credential lies in the user's own secure store unless the environment names a file, and
 /// a test may not change its own. So it runs itself once more, and gets the name of that file;
 /// `None`: here, and it passed.
@@ -324,6 +334,33 @@ async fn ac_7_without_the_wish_to_change_an_account_that_works_is_not_replaced()
     };
     assert_eq!(code(&pc.begin(false).await), "already_logged_in");
     assert_eq!(pc.here(), ("elif".into(), "first of elif".into()));
+}
+
+/// A keyring that nobody unlocked yet has the login: nothing of it goes, and the link comes by
+/// itself once it can be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_out_of_reach_is_not_forgotten_and_comes_back_by_itself() {
+    let name = "a_login_out_of_reach_is_not_forgotten_and_comes_back_by_itself";
+    let Some(pc) = elifs_computer(name).await else {
+        return;
+    };
+    let locked = PathBuf::from(std::env::var_os(STORE).unwrap()).with_extension("locked");
+    let first = pc.change().await;
+    std::fs::write(&locked, "").unwrap();
+    let begun = std::time::Instant::now();
+    background::start(&pc.handler);
+    assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits");
+    let missing = || pc.handler.link.state() == LinkState::CredentialMissing;
+    soon("said", missing).await;
+    for change in [false, true] {
+        assert_eq!(code(&pc.begin(change).await), "keyring_locked");
+    }
+    pc.confirms("deniz", "dev_2");
+    assert_eq!(code(&pc.wait(&first).await), "keyring_locked");
+    std::fs::remove_file(&locked).unwrap();
+    assert_eq!(pc.here(), ("elif".into(), "first of elif".into()));
+    assert!(weavr_client::grants_file(&pc.handler.paths).exists());
+    soon("a link", || !missing()).await;
 }
 
 /// `identity-3`: the relay made it for elif's computer, and deniz is here when it says so.
