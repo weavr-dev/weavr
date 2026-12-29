@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-29 (v1.13) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2026-12-30 (v1.14) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -46,7 +46,7 @@ This file holds the security and authorization principles, the data classes and 
 | Account data | Account, device, team membership, grant records | Server | Yes |
 | Operating data | Message id, times, delivery state, decision records | Server and device | Yes; no content |
 | Daily count | Version, system, the name of one mod of the gallery; never two mods in one message; only after a yes (ADR-0024) | Sent to app.weavr.dev; there only sums by day (🟡) | Yes, and the network address while the message arrives; the address is not written down with it (🟡, checked on the real way on 2026-12-27, before the first release that can send) |
-| Confidential values | Device credential, login sessions | The operating system's secure store | Only validates what it issued itself |
+| Confidential values | Device credential, login sessions | The operating system's secure store. On Linux the keyring of the desktop where there is one, and that of the kernel until a restart (ADR-0029) | Only validates what it issued itself |
 
 The last screen of a session that ended by itself stays in the memory of the local service until the service stops, so that its owner can still read why it ended (🟡). It is local private: never written to disk, and not shown to teammates or browsers. A session that its owner ends leaves none.
 
