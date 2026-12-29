@@ -225,9 +225,11 @@ impl Keys {
         let last_day_over = (self.last_day_over)();
         let _one = known::alone();
         let written = known::load(&self.paths).and_then(|mut all| {
-            let known = all.entry(kept::id(&link.account)).or_default();
+            let id = kept::id(&link.account);
+            let mut known = all.remove(&id).unwrap_or_default();
             let before = known.clone();
-            let first_day = link.first_day || !before.begun;
+            known.goes_on(&link.account, all.values(), now);
+            let first_day = link.first_day || !known.begun;
             let at = At {
                 now,
                 first_day,
@@ -236,7 +238,8 @@ impl Keys {
             if let Err(why) = known.take(&link.account, &whole, at) {
                 return Ok(Err(why));
             }
-            if *known != before {
+            if known != before {
+                all.insert(id, known);
                 known::save(&self.paths, &all)?;
             }
             Ok(Ok(first_day))

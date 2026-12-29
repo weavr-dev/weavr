@@ -80,7 +80,7 @@ A computer on the list is known in one of these ways:
 
 | # | Behaviour |
 | --- | --- |
-| N-1 | **First sight.** Where there is no list for an account yet, everybody in its teams and their computers are taken as the server names them. So are one's own other computers; the app shows these once, and teammates are not told of them before they were joined by a code (N-5) |
+| N-1 | **First sight.** Where there is no list for an account yet, and none by N-13, everybody in its teams and their computers are taken as the server names them. So are one's own other computers; the app shows these once, and teammates are not told of them before they were joined by a code (N-5) |
 | N-2 | **Somebody new** in a team is taken in the same way, and its room says so |
 | N-3 | **A new computer of somebody known is not confirmed,** also if that person had left the team. Nor is one whose first key comes after the last day (3.5), nor anybody of another account that comes with a login that is known already. It gets no message. What it writes is not shown, not kept and not confirmed; the room has one line that says who it seems to be. Its messages wait at their writer and come once it is confirmed: this computer then begins a new link, by which the server tells the writer that somebody is here |
 | N-4 | **By a press** (✅ 2026-12-29, decided by: founder). "It is elif" is offered only if the server names no other computer of elif that may introduce the new one. If there is one, the line says that elif can confirm it there. A server could stop naming that one so that the press is offered; then the room says that it is no longer named, and that is a reason to call. A press believes the server for the key; a code does not |
@@ -92,6 +92,7 @@ A computer on the list is known in one of these ways:
 | N-10 | **Another key for a computer that is known is never taken.** Nothing goes to that computer, and the room says so |
 | N-11 | The login of a person is that of the list. If the server gives the account another one, the room says so. One that is not 1 to 39 letters, digits, `-` or `_` is not taken |
 | N-12 | Only a person confirms, compares and removes, at a computer (ADR-0010): no program in a terminal, no phone, no browser |
+| N-13 | 🟡 **Another account with the same login on this computer.** Where an account has no list yet, but another account of the same server and login has one here (capital and small letters are the same), it goes on with that list instead of a first day, and the app can say so. Whoever was known stays so with the first key, and the account's own other computers are not confirmed. The earlier account keeps its own part and its key; on the new list it is somebody else with this login, not confirmed. Where several lists fit, the least trust in any of them counts |
 
 ### 3.3 Messages
 
@@ -225,13 +226,13 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | A new computer, and elif has another | elif has a new computer: Laptop. elif can confirm it at Desktop. |
 | A new computer, and elif has no other | Somebody writes as elif from a new computer: Laptop. Call elif and ask. [It is elif] [Compare by a code] |
 | A first key after the last day | Weavr was updated at mert's computer Desktop. Call mert and ask. [It is mert] [Compare by a code] |
-| Another account with a known login | Another account calls itself elif. It is not the elif you know. [It is elif] [Compare by a code] |
+| Another account with a known login | Another account calls itself elif. Call elif and ask. [It is elif] [Compare by a code] |
 | Another login of a known account | elif is now called elif-k. |
 | A computer was removed | elif has removed the computer Laptop. |
 | The server no longer names one | elif's computer Desktop is no longer in the server's list. |
 | One's own new computer | A new computer is logged in to your account: Laptop. Is it yours? [Yes, type its code] [Log it out] |
 | At that computer | Type this code at one of your other computers, and messages come here too: 7K3M-Q2XV-9TBD-H4NE |
-| Compared | This computer and elif's Desktop have compared. Nobody stands between these two. |
+| Compared | This computer and elif's Desktop were compared by a code. |
 | Another key | The key of elif's computer Desktop is not the one we know. Nothing is sent there. Tell elif, not in Weavr. |
 | Cannot be opened | Something came in elif's name that elif's computer did not send. It is not shown. |
 | The list cannot be read | Weavr cannot read here which computers are known, so messages wait. |
@@ -286,6 +287,7 @@ No question is open: those of v1 are answered by D-2 to D-4 and ADR-0028.
 | AC-24 | From inside a session, a phone and a browser nothing can be confirmed, compared or removed | N-12 | Permission matrix |
 | AC-25 | R-1 to R-7 | 4.2 | Component |
 | AC-26 | Each case of section 5 and each code of 4.3 has its words in both languages, and command and app show the same list. No text says what section 5 holds back | Section 5 | Component |
+| AC-27 | After a login that confirms another account with the same login: known people and keys are as before, another key gives N-10, own other computers and the earlier account are not confirmed, and the earlier part and key are unchanged. The same after a stop at each write. Another login or another server gets a first day of its own | N-13 | Core; component |
 
 ## 8. What a review has to look at
 

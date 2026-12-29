@@ -207,7 +207,16 @@ fn k_2_a_logout_takes_the_keys_of_one_account_and_leaves_its_list() {
     }
     let mut all = known::load(&pc.keeper.paths).unwrap();
     let its = all.get_mut(&kept::id(&elif)).unwrap();
-    (its.begun, its.teams) = (true, ["team_shop".to_owned()].into());
+    let whole = known::Whole {
+        team: Some("team_shop".into()),
+        people: Vec::new(),
+    };
+    let at = known::At {
+        now: 1,
+        first_day: true,
+        last_day_over: false,
+    };
+    its.take(&elif, &whole, at).unwrap();
     known::save(&pc.keeper.paths, &all).unwrap();
     pc.logs_in(&elif);
     pc.keeper.ends(&elif);
