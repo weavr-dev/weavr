@@ -414,8 +414,17 @@ mod tests {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
+        // It is there before the system has filled it. One that connects by itself runs for long.
+        let start = Instant::now();
+        let caller = loop {
+            let caller = Caller::of(Some(program.id()));
+            if caller.0.as_ref().is_some_and(|process| process.runs()) {
+                break caller;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "it never ran");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
         let (theirs, ours) = tokio::io::duplex(4096);
-        let caller = Caller::of(Some(program.id()));
         let handler = Arc::new(Anybody(service.windows.clone()));
         let known = daemon(&service.paths);
         tokio::spawn(handle_connection(ours, caller, Arc::new(known), handler));
