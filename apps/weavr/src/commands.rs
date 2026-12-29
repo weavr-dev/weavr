@@ -857,6 +857,7 @@ pub(crate) fn account_failure(
             "error.credential_unreadable",
             Some(("login", about.as_str())),
         ),
+        "keyring_locked" => (EXIT_UNEXPECTED, "error.keyring_locked", None),
         "account_not_found" => (
             EXIT_UNREACHABLE,
             "error.account_unknown",

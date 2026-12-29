@@ -43,6 +43,9 @@ fn limits() -> (Duration, Duration) {
     (idle, tick.map_or(idle / 3, Duration::from_secs))
 }
 
+/// How often a locked keyring is looked at again.
+const LOOKS_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+
 /// What the local service does with the link: envelopes routed to this device, and a regular
 /// tick while linked (directory and pending answers, R-7 and R-9). Set once at start.
 pub trait LinkHooks: Send + Sync + 'static {
@@ -120,7 +123,7 @@ struct Standing {
 /// `None` while not linked.
 type Outbox = Arc<Mutex<Option<Standing>>>;
 
-fn set(state: &Arc<Mutex<LinkState>>, value: LinkState) {
+fn set(state: &Mutex<LinkState>, value: LinkState) {
     if let Ok(mut guard) = state.lock() {
         *guard = value;
     }
@@ -251,19 +254,45 @@ impl Link {
             set(&self.state, LinkState::Local);
             return;
         };
-        let Some(credential) = credentials::credential(&account) else {
-            set(&self.state, LinkState::CredentialMissing);
-            return;
+        // The service answers nobody before this returns, so nothing is waited for here.
+        let credential = match credentials::credential_at_hand(&account) {
+            Ok(Some(credential)) => Some(credential),
+            Err(e) if credentials::is_out_of_reach(&e) => None,
+            Ok(None) | Err(_) => {
+                set(&self.state, LinkState::CredentialMissing);
+                return;
+            }
         };
         let wiring = Wiring {
             state: Arc::clone(&self.state),
             outbox: Arc::clone(&self.outbox),
             hooks: Arc::clone(&self.hooks),
         };
-        let handle = self.runtime.spawn(run(account, credential, wiring));
+        let handle = self.runtime.spawn(async move {
+            let credential = match credential {
+                Some(credential) => credential,
+                None => within_reach(&account, &wiring.state).await,
+            };
+            run(account, credential, wiring).await;
+        });
         if let Ok(mut task) = self.task.lock() {
             *task = Some(handle);
         }
+    }
+}
+
+/// The credential, once it can be read: a desktop unlocks its keyring when somebody logs in there,
+/// which can be after the service has started. Nobody is asked to do so.
+async fn within_reach(account: &Account, state: &Mutex<LinkState>) -> String {
+    set(state, LinkState::Connecting);
+    loop {
+        let of = account.clone();
+        let read = tokio::task::spawn_blocking(move || credentials::credential(&of));
+        if let Ok(Some(credential)) = read.await {
+            return credential;
+        }
+        set(state, LinkState::CredentialMissing);
+        tokio::time::sleep(LOOKS_AGAIN).await;
     }
 }
 

@@ -25,6 +25,12 @@ pub(super) fn put_in_order(paths: &StatePaths, runtime: &tokio::runtime::Handle)
         runtime.spawn(async move { end_at_relay(&account, &credential).await });
     }
     credentials::settle(paths);
+    #[cfg(target_os = "linux")]
+    {
+        // Beside the start: the keyring of a desktop can take its time.
+        let paths = paths.clone();
+        runtime.spawn_blocking(move || credentials::tidy(&paths));
+    }
     #[cfg(feature = "lock-messages")]
     crate::team_keys::Keeper::of(paths).settle();
 }
@@ -194,7 +200,7 @@ impl DaemonHandler {
             return Ok(None);
         };
         let removed = replace_removed && self.link.state() == LinkState::Removed;
-        if removed || credentials::credential(&known).is_none() {
+        if removed || !has_credential(&known)? {
             self.leave(&known).await;
             return Ok(None);
         }
@@ -210,8 +216,10 @@ impl DaemonHandler {
     async fn login_step(&self, login: &str) -> Reply {
         let _alone = self.logins.alone().await;
         let here = account::load(&self.paths);
-        let has = here.clone();
-        let has = has.filter(|a| credentials::credential(a).is_some());
+        let has = match &here {
+            Some(account) if has_credential(account)? => here.clone(),
+            _ => None,
+        };
         // Before the relay is asked: once it has said yes, this computer is a device there.
         let barred = |here: &Account| self.logins.is_barred_by(login, here);
         if has.as_ref().is_some_and(barred) {
@@ -509,6 +517,15 @@ enum Refused {
     NeedsLogin,
     /// Nobody could say; this is the answer.
     Unknown(Response),
+}
+
+/// Whether the credential of this login is there. One that is only out of reach is not gone, and
+/// neither is its account: their person can unlock the keyring, or log out.
+fn has_credential(account: &Account) -> Result<bool, Response> {
+    match credentials::stored_credential(account) {
+        Err(e) if credentials::is_out_of_reach(&e) => Err(refusal("keyring_locked")),
+        read => Ok(read.ok().flatten().is_some()),
+    }
 }
 
 /// Whether both are the same person's account; each login makes another device of it.

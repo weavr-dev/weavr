@@ -127,6 +127,7 @@
   "error.account_unknown": "No account @{login} is kept on this computer. See weavr accounts.",
   "error.account_ambiguous": "@{login} is here from several servers. Name one by its id:",
   "error.credential_unreadable": "The login of @{login} could not be read from this computer's secure store, so nothing changed. Try again.",
+  "error.keyring_locked": "The login of this computer is in the keyring of your desktop, which is locked or does not answer, so nothing changed. Unlock it and try again. If you cannot open it any more: weavr logout, then weavr login.",
   "error.too_many_accounts": "This computer keeps five accounts at most. Remove one first.",
   "error.switch_failed": "The account was not switched: {detail}",
   "whoami.local": "Local use: not logged in. Everything local works without an account.",
