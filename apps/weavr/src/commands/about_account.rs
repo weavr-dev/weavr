@@ -298,8 +298,23 @@ pub(super) async fn devices_remove(
 ) -> Outcome {
     let server = account_here(paths, m)?.server;
     let (id, name) = device(conn, m, &server, wanted).await?;
-    let texts = ("error.confirm_device_remove", "prompt.device_remove");
-    confirm(m, yes, texts, &[("name", &name)])?;
+    let refusal = "error.confirm_device_remove";
+    let known = match yes {
+        true => None,
+        false => crate::computers::before_removing(conn, m, &id).await,
+    };
+    match known {
+        Some((name, day)) => {
+            let names = [("name", &*name), ("day", &*day)];
+            confirm(m, yes, (refusal, "prompt.device_remove_known"), &names)?;
+        }
+        None => confirm(
+            m,
+            yes,
+            (refusal, "prompt.device_remove"),
+            &[("name", &name)],
+        )?,
+    }
     account_call(
         conn,
         m,
