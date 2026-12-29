@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,22 @@ pub(crate) struct Person {
     pub computers: Vec<KnownComputer>,
 }
 
+impl Person {
+    /// Whether a key of theirs is known, so that nothing goes to them or comes from them unlocked
+    /// any more (3.5). One of a computer that is not confirmed is not known to be theirs. One of a
+    /// computer that is gone, or not named any more, was.
+    pub(crate) fn has_key(&self) -> bool {
+        let was_theirs = |c: &KnownComputer| c.way.is_known() || c.way == Way::Gone;
+        let mut computers = self.computers.iter();
+        computers.any(|c| c.key.is_some() && was_theirs(c))
+    }
+
+    /// Whether every computer of theirs waits for a confirmation or is gone.
+    pub(crate) fn is_doubted(&self) -> bool {
+        !self.computers.is_empty() && self.computers.iter().all(|c| !c.way.is_known())
+    }
+}
+
 /// A registration of this computer that made a key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -229,7 +246,17 @@ pub(super) fn save(paths: &StatePaths, accounts: &All) -> io::Result<()> {
     paths.ensure_root()?;
     let version = VERSION;
     let text = serde_json::to_vec_pretty(&File { version, accounts }).map_err(io::Error::other)?;
-    crate::files::write(&file(paths), &text)
+    let written = crate::files::write(&file(paths), &text);
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+    written
+}
+
+/// Rises with every writing of a list, so that whoever keeps one in memory knows when to read it
+/// again: reading asks of every key in it whether it protects.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn changes() -> u64 {
+    CHANGES.load(Ordering::Relaxed)
 }
 
 /// What is known for `account`.
@@ -558,6 +585,16 @@ impl Known {
         let its = |c: &&KnownComputer| c.device.as_str() == device && c.way.is_known();
         let mut people = self.people.iter();
         people.find_map(|p| p.computers.iter().find(its)?.there(&p.account))
+    }
+
+    pub(crate) fn person(&self, account: &str) -> Option<&Person> {
+        self.people.iter().find(|p| p.account.as_str() == account)
+    }
+
+    /// Everybody but the account itself whom the server names in `team`.
+    pub(crate) fn members<'a>(&'a self, team: &'a str) -> impl Iterator<Item = &'a Person> {
+        let is_there = move |p: &&Person| p.teams.contains_key(team);
+        self.people.iter().filter(is_there)
     }
 
     /// Whether it can be a list that [`Known::take`] made.

@@ -23,6 +23,8 @@ use crate::ipc::{Response, refusal};
 use crate::paths::StatePaths;
 
 mod commands;
+#[cfg(feature = "lock-messages")]
+pub(crate) mod last_day;
 use commands::{Commands, Word};
 
 /// Messages kept, the newest ones. TODO(OQ-09): how long they are kept is undecided; this only

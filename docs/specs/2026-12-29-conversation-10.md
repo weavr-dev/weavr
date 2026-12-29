@@ -59,7 +59,7 @@ Expected: `Link.send` and `EnvelopeHandler` of `relay`.
 
 | # | Behaviour |
 | --- | --- |
-| K-1 | A computer makes one team key for each registration, without a question. The private key is only in the secure store. If it cannot be read, messages wait and the panel says why. If it is gone while the login is still there, no second one is made: the panel asks for a new login |
+| K-1 | A computer makes one team key for each registration, without a question. The private key is only in the secure store. If it cannot be read, messages wait and the panel says why. If it is gone while the login is still there, no second one is made: the panel asks for a new login. That login makes a new registration, also where the server still accepts the one before; the list stays. A key that can be read again is named on a new link |
 | K-2 | The key is deleted when its person logs out or removes the account here, and by K-3. That the server no longer accepts this computer deletes neither the key nor the list of K-4: it only means that a login is needed |
 | K-3 | **A new login on the same computer.** The order is: the login is confirmed; its credential and its new key are stored; the earlier key introduces the new one (N-5, without a code, since both are here) and that is written down; only then the earlier key is deleted. The list of K-4 notes the earlier registration until then, so its key is found also when nothing else here knows that login any more. Neither key nor list goes when a login merely begins. If the service stops on the way, the next start goes on |
 | K-4 | **The list of known computers belongs to the account and stays,** as its messages do: over a logout, a new login, a removal and a switch. It has nothing confidential in it. One file has a part for each account, so a switch moves nothing |
@@ -82,7 +82,7 @@ A computer on the list is known in one of these ways:
 | --- | --- |
 | N-1 | **First sight.** Where there is no list for an account yet, and none by N-13, everybody in its teams and their computers are taken as the server names them. So are one's own other computers; the app shows these once, and teammates are not told of them before they were joined by a code (N-5) |
 | N-2 | **Somebody new** in a team is taken in the same way, and its room says so |
-| N-3 | **A new computer of somebody known is not confirmed,** also if that person had left the team. Nor is one whose first key comes after the last day (3.5), nor anybody of another account that comes with a login that is known already. It gets no message. What it writes is not shown, not kept and not confirmed; the room has one line that says who it seems to be. Its messages wait at their writer and come once it is confirmed |
+| N-3 | **A new computer of somebody known is not confirmed,** also if that person had left the team. Nor is one whose first key comes after the last day (3.5), nor anybody of another account that comes with a login that is known already. It gets no message. What it writes is not shown, not kept and not confirmed; the room has one line that says who it seems to be. Its messages wait at their writer and come once it is confirmed: this computer then begins a new link, by which the server tells the writer that somebody is here |
 | N-4 | **By a press** (✅ 2026-12-29, decided by: founder). "It is elif" is offered only if the server names no other computer of elif that may introduce the new one. If there is one, the line says that elif can confirm it there. A server could stop naming that one so that the press is offered; then the room says that it is no longer named, and that is a reason to call. A press believes the server for the key; a code does not |
 | N-5 | **One's own new computer.** The earlier ones ask "Is it yours?". The new one shows a code of 16 characters, and its owner types it into an earlier one. That one then introduces it to the computers of all teammates; for whoever is away the word waits, as a message does. The new one gets the earlier one's list right after the code, once, and that counts more than what the server named. Before that it gets none of one's messages |
 | N-6 | **Comparing** with a teammate: one computer shows a code, its owner reads it out on a call, the other types it. The two computers compare their keys, not the people. It covers these two and computers that one of them introduced, not others from first sight |
@@ -101,7 +101,7 @@ A computer on the list is known in one of these ways:
 | M-1 | A message is locked for every computer of its readers and of its writer that gets messages. The room, the times and the text are inside |
 | M-2 | It is locked anew each time it is sent. One that waited reaches a computer that was confirmed meanwhile. Who joins the team later is no reader of it |
 | M-3 | A reader's computer opens it with the key that the list has for the writer's computer. Who wrote is taken from the list, room and times from inside, never from what the server adds. A message to one person has to name this account as its reader, or come from another computer of this account |
-| M-4 | What cannot be opened or breaks M-3 is not shown and not confirmed. The room says so at most once an hour for each person |
+| M-4 | What cannot be opened or breaks M-3 is not shown and not confirmed. The room says so at most once an hour for each person. Such a line goes after a day, and what is said of clocks or of something that was not locked as soon as a locked message of that person is taken. That somebody is new, has another login or a computer that the server no longer names is said for two weeks |
 | M-5 | Inside stand the time it was written, which decides its place, and the time it was locked. One locked more than a day before or after this computer's clock is not taken, and the room says that the clocks differ. It comes again when it is sent again. An id is remembered for 16 days, longer than a writer goes on sending, so no message is there twice |
 | M-6 | Only a note of a reader's computer makes "arrived". What the server says about it decides whom to try again, and nothing else. Whoever the server names as no longer in the team is shown as that, not as reached |
 | M-7 | That a message is missing is seen by its writer: it waits. Its reader is not told of gaps, because a second computer that was off rightly misses some |
@@ -126,6 +126,9 @@ A computer on the list is known in one of these ways:
 | A computer that was known without a key gets one | Taken as it is | N-3, with words of its own |
 | The server does not name `sealed.1` | As the first row, if no key of that reader is known; otherwise it waits | It waits |
 
+- **A computer that cannot keep a key (K-5)** takes what is not locked from everybody until the last day, with the mark, and never lets it start a command: nothing else can reach it. Only its own system decides that it is one, never the server, and not a store that does not answer or a key that is lost.
+- What is written there goes unlocked to everybody until the last day. If the same person has another computer with a key, everybody would refuse it, so it waits.
+- What comes unlocked in the name of one's own account is not shown and gets no line: it is one's own message to somebody without a key, and the locked copy is beside it. That copy goes to one's own other computers also where no reader gets a box.
 - So **once a key of a person is known, nothing goes to them or comes from them unlocked,** whatever a setting or the server says. An older second computer of theirs is silent until it is updated.
 
 **How the day is set.** The pull request that opens the feature for releases writes it into one place in the source: the planned day of the release and fourteen days. A build with the feature and without a day fails. The check before a release refuses the first one if fewer than ten days are left, and every later one whose day is later than that of the release before it. Only the service knows the day; surfaces show what it says.
@@ -184,6 +187,8 @@ Text 8 KiB, as before, checked at both ends. 100 boxes, so that an envelope stay
 | --- | --- |
 | `key_unreadable` | The secure store does not answer |
 | `key_lost` | It has no key for this registration any more: log in again |
+| `list_unreadable` | The list of known computers cannot be read, so nobody can tell who has a key: messages wait |
+| `not_sent_here`, `no_key_here` | This computer cannot keep a key: its person has another one that does; the last day is over |
 | `server_too_old` | The server does not name `sealed.1`, and a key is known |
 | `not_confirmed` | All computers of this person wait for a confirmation |
 | `reader_too_old` | After the last day: this person has no computer with a key |
@@ -213,6 +218,8 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | --- | --- |
 | Not locked, until the last day | Not encrypted for mert: Weavr is old there, or cannot keep a key. |
 | The same at this computer (K-5) | Not encrypted: this system does not keep a key over a restart. |
+| The same, and one's own account has a computer with a key | What you write here is not sent: this system does not keep a key over a restart. Use your other computer. |
+| The same, afterwards | Nothing can be sent or received here: this system does not keep a key over a restart. Use another computer. |
 | Not locked, afterwards | mert cannot get this yet: Weavr is old there, or cannot keep a key. |
 | Refused, as not locked | mert wrote something that was not encrypted. It is not shown. Weavr has to be updated there. |
 | Somebody new | mert is new in the team. |
@@ -228,6 +235,7 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | Compared | This computer and elif's Desktop were compared by a code. |
 | Another key | The key of elif's computer Desktop is not the one we know. Nothing is sent there. Tell elif, not in Weavr. |
 | Cannot be opened | Something came in elif's name that elif's computer did not send. It is not shown. |
+| The list cannot be read | Weavr cannot read here which computers are known, so messages wait. |
 | Clocks | The clocks here and at elif's computer differ by more than a day. The message comes when they are right. |
 
 **What is not said yet** (✅ 2026-12-29, decided by: founder). Until the last day has passed **and** somebody independent has reviewed this, no screen and no page says that the server cannot read messages. A locked message shows nothing. The sentence that messages pass through the server and are not kept there stays; it is true either way.
@@ -245,6 +253,7 @@ The words come from the catalogs, in English and Turkish.
 | D-5 | A computer confirmed by a press introduces and removes nobody; own ones from first sight are not introduced | 🟡 |
 | D-6 | What an unconfirmed computer writes is held back and not marked: its text could ask for the very press it needs | 🟡 |
 | D-7 | No new dependency | 🟡 |
+| D-8 | Of a computer that cannot keep a key, of one's own account, of a lost key, how long a line stays, and `list_unreadable`, `not_sent_here` and `no_key_here`: as in 3.1, 3.3, 3.5, 4.3 and 5 | 🟡 2026-12-29, found while building the messages |
 
 No question is open: those of v1 are answered by D-2 to D-4 and ADR-0028.
 
