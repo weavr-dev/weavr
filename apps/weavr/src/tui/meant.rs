@@ -544,6 +544,7 @@ mod tests {
             name: "Atlas".into(),
             invites: true,
             members: vec![member("deniz"), member("elif"), member("can")],
+            called: Vec::new(),
             others: Vec::new(),
         });
         app.fit_sessions(AREA);

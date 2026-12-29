@@ -763,6 +763,7 @@ mod tests {
             name: "Ödeme".into(),
             invites,
             members: vec![("elif".into(), "member".into())],
+            called: Vec::new(),
             others: vec![("t2".into(), "Öteki".into())],
         };
         let invites = |app: &App| {
@@ -812,6 +813,7 @@ mod tests {
             name: name.into(),
             invites: true,
             members: Vec::new(),
+            called: Vec::new(),
             others: Vec::new(),
         };
         app.team.overview = Some(team("t1", "Atlas"));
