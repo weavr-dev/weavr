@@ -180,6 +180,11 @@ impl Local for Service {
             false => Err(No::refused("server_unreachable")),
         }
     }
+    fn own_commands(&self, account: &str) -> Vec<String> {
+        self.note(format!("own commands {account}"));
+        let talk = self.talk.as_ref().expect("real messages");
+        talk.own_commands(account)
+    }
     fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No> {
         self.read(format!("write {}", letter.message_id));
         let phone = crate::talk::FromPhone {

@@ -417,6 +417,10 @@ impl Local for DaemonHandler {
         self.people_of(account, team)
     }
 
+    fn own_commands(&self, account: &str) -> Vec<String> {
+        self.talk.own_commands(account)
+    }
+
     fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No> {
         let phone = FromPhone {
             id: &letter.message_id,

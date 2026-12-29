@@ -1,6 +1,6 @@
 # Spec: Messages of the team on one's own phone (`conversation-9`)
 
-> Version: v1 · Slice: 9/? · Date: 2026-12-29 · Status: 🟡 Asked for by the founder (2026-12-28); approved under delegated approval (2026-12-29) but for Q-1 · Module: `conversation` (with `policy`, `remote`; surface: mobile app)
+> Version: v1.1 · Slice: 9/? · Date: 2026-12-29 · Status: 🟡 Asked for by the founder (2026-12-28); approved under delegated approval (2026-12-29) but for Q-1. v1.1, one's own commands in the list of the phone (3.3, `own` in section 4, AC-11), asked for by the founder 2026-12-29; details under delegated approval · Module: `conversation` (with `policy`, `remote`; surface: mobile app)
 > Based on: WR-ARC-02, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-SEC-14, WR-CODE-15, WR-CODE-18, WR-UI-07 – WR-UI-09, ADR-0010, ADR-0026
 
 **In short:** The phone shows and writes the messages kept on its owner's own computer, through the encrypted stream that shows terminals. It works while that computer is on. The server keeps nothing.
@@ -51,7 +51,7 @@ A paired phone can type into every terminal, but cannot write to a team: program
 | Written on the phone | Meaning |
 | --- | --- |
 | `@name`, `@all` | As at the computer. `@` offers them |
-| `/review` | As at the computer. `/` offers what teammates show, not one's own |
+| `/review` | As at the computer: `/` offers what teammates show, then one's own, marked as one's own, whether teammates see them or not. Picking one's own names oneself |
 | One's own command | As at the computer: the rules of `conversation-4` C-3 say whether it is called. It runs without a press only if its owner allowed that ([`conversation-8`](2026-12-28-conversation-8.md) B-5) and the desktop app is open (Q-2) |
 | `example/shop#12` | Can be pressed, and opens GitHub. A bare `#12` is plain text, as today. `#` opens no list: that comes from `gh` in the desktop app |
 
@@ -88,7 +88,7 @@ Inside the encrypted channel. The computer names `messages.1` in `features` of `
 | `talk` | `allowed` (the switch), `carried` (`yes`, `no`, `unknown`: does the server take messages), `rooms[]`, `truncated`. Always whole; no rooms while the switch is off |
 | `talk_page` | `id`, `room`, `messages[]` (oldest first), `more` |
 | `talk_change` | `room`, `messages[]`: new or changed ones of the room whose newest page was asked for last |
-| `talk_people` | `id`, `team`, `people[]`: `account`, `login`, `commands[]` |
+| `talk_people` | `id`, `team`, `people[]`: `account`, `login`, `commands[]`; `own[]`: the names of all one's own commands, if any |
 
 - **A room:** `room`, `team`, `name`, `to_all`, `unread`, `last_at` or `null`.
 - **A message:** `n`, `from`, `mine`, `text`, `at`, `unread`; one's own also `message_id`, `state` (`sending`, `waiting`, `arrived`, `given_up`, `refused`), `waits_for[]` (the logins that are known), `why` if refused, `written_on` if from a phone.
@@ -104,6 +104,7 @@ Inside the encrypted channel. The computer names `messages.1` in `features` of `
 | Writing | 10 a minute, from all paired devices of a computer together |
 | `talk`, `talk_change` | Once a second each, at most 50 messages in one; the others follow |
 | Rooms; people of a team | 300; 200 |
+| One's own commands | 50 shown and 50 others. They stay whole; commands of teammates are left out first |
 
 ## 5. Commands and screens
 
@@ -161,6 +162,7 @@ Room       name → messages → state of one's own → field with @ and /
 | AC-8 | With two computers nothing is mixed; each state of section 5 has its words in both languages | 3.4, 5 | Component |
 | AC-9 | No text is in a file, log, backup or the list of open apps | 3.5 | Component; by hand |
 | AC-10 | Older computers and older phones work as before | WR-CODE-18 | Contract |
+| AC-11 | The owner's phone gets all of their own command names, also hidden ones, while its switch is on. A hidden name is in no envelope, and a change of hidden ones alone sends none | 3.3, WR-SEC-03 | Core; end to end |
 
 ## 10. Known gap
 

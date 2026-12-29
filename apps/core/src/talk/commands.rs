@@ -24,6 +24,10 @@ pub(super) struct Commands {
     /// a teammate who was away would keep what was taken back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     own: Option<Vec<String>>,
+    /// The others of this computer's person, which they show nobody. They go to their own phone and
+    /// nowhere else (`conversation-9`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden: Vec<String>,
     /// The one heard of last at the end.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     theirs: Vec<Word>,
@@ -46,8 +50,15 @@ impl Commands {
         }
     }
 
-    pub fn show(&mut self, account: &str, names: Vec<String>) {
+    /// `all`: whatever this person has, also what is among `names`.
+    pub fn show(&mut self, account: &str, names: Vec<String>, all: Vec<String>) {
         self.only_of(account);
+        let shown = |name: &String| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+        let hidden = all.into_iter().filter(|name| !shown(name)).collect();
+        self.hidden = distinct(hidden);
+        if !self.hidden.is_empty() {
+            account.clone_into(&mut self.account);
+        }
         if self.own.is_some() || !names.is_empty() {
             account.clone_into(&mut self.account);
             self.own = Some(distinct(names));
@@ -89,6 +100,15 @@ impl Commands {
     /// What teammates are to be told: `None` as long as there is nothing to say.
     pub fn own(&self, account: &str) -> Option<&[String]> {
         self.own.as_deref().filter(|_| self.account == account)
+    }
+
+    /// All that the person of `account` has, for themselves.
+    pub fn mine(&self, account: &str) -> Vec<String> {
+        if self.account != account {
+            return Vec::new();
+        }
+        let shown = self.own.iter().flatten();
+        distinct(shown.chain(&self.hidden).cloned().collect())
     }
 
     /// What the teammates of `account` show.
@@ -219,20 +239,20 @@ mod tests {
     #[test]
     fn none_is_said_only_after_a_name_was_shown() {
         let mut commands = Commands::default();
-        commands.show("acc_deniz", Vec::new());
+        commands.show("acc_deniz", Vec::new(), Vec::new());
         assert_eq!(commands, Commands::default());
         let names = ["ship", "Review", "review"].map(str::to_owned);
-        commands.show("acc_deniz", names.to_vec());
+        commands.show("acc_deniz", names.to_vec(), Vec::new());
         let own = ["Review", "ship"].map(str::to_owned);
         assert_eq!(commands.own("acc_deniz"), Some(&own[..]));
-        commands.show("acc_deniz", Vec::new());
+        commands.show("acc_deniz", Vec::new(), Vec::new());
         assert_eq!(commands.own("acc_deniz"), Some(&[][..]));
     }
 
     #[test]
     fn another_account_on_this_computer_starts_without_any() {
         let mut commands = heard(&[word("acc_elif", "dev_1", &["review"], 1)]);
-        commands.show("acc_deniz", vec!["ship".to_owned()]);
+        commands.show("acc_deniz", vec!["ship".to_owned()], Vec::new());
         assert_eq!(commands.own("acc_mert"), None);
         assert_eq!(commands.shown(Some("acc_mert")), []);
         assert_eq!(commands.shown(None), []);

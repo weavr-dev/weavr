@@ -389,6 +389,11 @@ pub enum ToBrowser {
         id: u32,
         team: String,
         people: Vec<TalkPerson>,
+        /// The names of all the owner's own team commands, also of those that teammates do not
+        /// see. They go to the owner's own devices and to nobody else. None: there are none, or
+        /// the computer is from before them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        own: Vec<String>,
     },
     Ping,
     Bye {

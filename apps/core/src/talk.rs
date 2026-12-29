@@ -361,18 +361,35 @@ impl Talk {
         held(&self.store).revision += 1;
     }
 
-    /// Takes the names of all team commands that teammates may see from now on.
-    pub fn show_commands(&self, names: Vec<String>) -> Response {
-        if !are_command_names(&names) {
+    /// Takes the names of all team commands that teammates may see from now on, and of all that
+    /// this person has.
+    pub fn show_commands(&self, names: Vec<String>, all: Vec<String>) -> Response {
+        if !are_command_names(&names) || !are_command_names(&all) {
             return refusal("invalid_command_name");
         }
         let Some(account) = self.account().map(|a| a.account_id) else {
             return refusal("not_logged_in");
         };
-        if self.update_commands(&account, |c| c.show(&account, names)) {
+        let mut tells = false;
+        self.update_commands(&account, |c| {
+            let before = c.own(&account).map(<[String]>::to_vec);
+            c.show(&account, names, all);
+            // What only its owner may know changed for nobody else.
+            tells = c.own(&account) != before.as_deref();
+        });
+        if tells {
             self.tell_commands(None);
         }
         Response::Saved
+    }
+
+    /// All team commands of the person of `account`, for their own phone; none while another
+    /// account is here.
+    pub fn own_commands(&self, account: &str) -> Vec<String> {
+        match self.account().is_some_and(|a| a.account_id == account) {
+            true => held(&self.store).commands.mine(account),
+            false => Vec::new(),
+        }
     }
 
     pub fn read(&self, room: &str) -> Response {
@@ -1311,8 +1328,13 @@ mod tests {
 
     impl Desk {
         fn shows(&self, names: &[&str]) {
-            let names = names.iter().map(|&n| n.to_owned()).collect();
-            assert_eq!(self.talk.show_commands(names), Response::Saved);
+            self.has(names, &[]);
+        }
+
+        /// The same with all that this person has.
+        fn has(&self, names: &[&str], all: &[&str]) {
+            let [names, all] = [names, all].map(|l| l.iter().map(|&n| n.to_owned()).collect());
+            assert_eq!(self.talk.show_commands(names, all), Response::Saved);
         }
 
         /// The names that were sent, and to whom.
@@ -1381,6 +1403,84 @@ mod tests {
         assert_eq!(d.told_names(), Vec::<Value>::new());
     }
 
+    /// `conversation-9` AC-11: whoever has the envelopes and the lists of a teammate finds no hidden
+    /// name, whatever leads to a word: a change, a link, somebody who is back, a later turn.
+    #[test]
+    fn ac_11_a_hidden_name_leaves_for_nobody() {
+        let d = desk("elif");
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        let hears = desk("deniz");
+        let gets_all = |sent: Vec<Envelope>| {
+            for mut e in sent {
+                let whole = serde_json::to_string(&e).unwrap();
+                assert!(!whole.contains("diary"), "{whole}");
+                weavr_protocol::stamp_sender(&mut e, "acc_elif", "dev_1");
+                hears.talk.on_envelope(&e);
+            }
+            hears.sent();
+        };
+        // Whoever shows none says nothing, and neither does a change of what is hidden.
+        for all in [&["diary"][..], &["diary", "ship"], &["diary"]] {
+            d.has(&[], all);
+            assert_eq!(d.sent(), [], "{all:?}");
+        }
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        d.talk.on_envelope(&present("acc_deniz"));
+        assert_eq!(d.sent(), [], "it never showed any");
+
+        d.has(&["review"], &["diary", "review"]);
+        let sent = d.sent();
+        assert_eq!(sent[0].body, json!({"names": ["review"]}));
+        gets_all(sent);
+        d.has(&["review"], &["diary", "review", "ship"]);
+        assert_eq!(d.sent(), [], "only a hidden one changed");
+        d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
+        d.talk.on_envelope(&present("acc_deniz"));
+        gets_all(d.sent());
+        let again = open(&d.dir, &d.sent);
+        again.linked(&named(&[TALK, TALK_COMMANDS]));
+        again.turn();
+        gets_all(d.sent());
+        let (theirs, _) = hears.commands(None);
+        assert_eq!(theirs, shown("acc_elif", "review"));
+        // A shown one that is hidden from now on is taken back.
+        d.has(&[], &["diary", "review"]);
+        let sent = d.sent();
+        assert_eq!(sent[0].body, json!({"names": []}));
+        gets_all(sent);
+        assert_eq!(hears.commands(None).0, Some(Vec::new()));
+        // Nor does this computer's own list, which any surface reads, name it.
+        let listed = json!(d.talk.list(None)).to_string();
+        assert!(!listed.contains("diary"), "{listed}");
+    }
+
+    /// `conversation-9` AC-11: all of them for their owner, each once, after a restart too, and
+    /// none for another account.
+    #[test]
+    fn ac_11_an_owner_has_all_of_their_own() {
+        let d = desk("elif");
+        let mine = |talk: &Talk| talk.own_commands("acc_elif").join(" ");
+        assert_eq!(mine(&d.talk), "");
+        d.has(&["review", "Ship"], &["ship", "diary", "Review", "audit"]);
+        assert_eq!(mine(&d.talk), "audit diary review Ship");
+        assert_eq!(mine(&open(&d.dir, &d.sent)), "audit diary review Ship");
+        // An app from before says only what it shows: that is what it knows of.
+        d.shows(&["review"]);
+        assert_eq!(mine(&d.talk), "review");
+        d.has(&[], &["diary"]);
+        assert_eq!(mine(&d.talk), "diary");
+        assert!(d.talk.own_commands("acc_deniz").is_empty());
+
+        log_in(&d.dir, "mert");
+        assert!(d.talk.own_commands("acc_elif").is_empty());
+        assert!(d.talk.own_commands("acc_mert").is_empty());
+        d.talk.turn();
+        let file = std::fs::read_to_string(file_of(&StatePaths::at(d.dir.path()))).unwrap();
+        assert!(!file.contains("diary"), "{file}");
+        log_in(&d.dir, "elif");
+        assert_eq!(mine(&d.talk), "", "gone, not only out of sight");
+    }
+
     /// `conversation-5` AC-8, R-1.
     #[test]
     fn a_relay_that_does_not_know_names_is_not_sent_any_and_a_later_one_is() {
@@ -1402,11 +1502,23 @@ mod tests {
         d.talk.linked(&named(&[TALK, TALK_COMMANDS]));
         let many = vec!["review".to_owned(); weavr_protocol::MOST_COMMANDS + 1];
         for wrong in [vec!["ship".to_owned(), "code review".to_owned()], many] {
-            let said = d.talk.show_commands(wrong);
-            assert_eq!(said, refusal("invalid_command_name"));
+            for (names, all) in [(wrong.clone(), vec![]), (vec![], wrong)] {
+                let said = d.talk.show_commands(names, all);
+                assert_eq!(said, refusal("invalid_command_name"));
+            }
         }
+        // As many as may be, of each.
+        let most = |of: &str| -> Vec<String> {
+            let names = 0..weavr_protocol::MOST_COMMANDS;
+            names.map(|n| format!("{of}-{n}")).collect()
+        };
+        assert_eq!(
+            d.talk.show_commands(most("shown"), most("hidden")),
+            Response::Saved
+        );
+        d.sent();
         std::fs::remove_file(d.dir.path().join("account.json")).unwrap();
-        let said = d.talk.show_commands(vec!["review".to_owned()]);
+        let said = d.talk.show_commands(vec!["review".to_owned()], vec![]);
         assert_eq!(said, refusal("not_logged_in"));
         assert_eq!(d.told_names(), Vec::<Value>::new());
     }

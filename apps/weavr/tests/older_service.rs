@@ -153,6 +153,7 @@ async fn a_service_without_messages_between_people_goes_on_working() {
         },
         Request::TalkCommands {
             names: vec!["review".into()],
+            own: vec!["review".into(), "ship".into()],
         },
     ] {
         let code = "unsupported_request".to_owned();

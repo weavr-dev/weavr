@@ -92,7 +92,8 @@ impl Home {
 
     async fn shows(&self, names: &[&str]) {
         let names = names.iter().map(|&n| n.to_owned()).collect();
-        let saved = self.ask(Request::TalkCommands { names }).await;
+        let own = Vec::new();
+        let saved = self.ask(Request::TalkCommands { names, own }).await;
         assert!(!matches!(saved, Response::Error { .. }), "{saved:?}");
     }
 
@@ -247,8 +248,9 @@ async fn a_teammate_sees_which_commands_somebody_shows_and_no_longer_shows() {
 async fn shows_a_command_from_inside_a_session() {
     let home = PathBuf::from(std::env::var_os("WEAVR_HOME").unwrap());
     let mut service = connect(&StatePaths::at(&home)).await.unwrap();
-    let names = vec!["review".to_owned()];
-    let said = service.call(Request::TalkCommands { names }).await.unwrap();
+    let (names, own) = (Vec::new(), vec!["review".to_owned()]);
+    let request = Request::TalkCommands { names, own };
+    let said = service.call(request).await.unwrap();
     std::fs::write(home.join("said.part"), format!("{said:?}")).unwrap();
     std::fs::rename(home.join("said.part"), home.join("said.txt")).unwrap();
 }

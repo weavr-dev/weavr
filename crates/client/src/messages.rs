@@ -65,7 +65,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 21: [`Request::RemoteMessages`]; `remote_messages` in a [`RemoteBrowser`]; `written_on` in a
 /// [`TalkView`].
-pub const CONTRACT: u32 = 21;
+///
+/// 22: `own` in [`Request::TalkCommands`].
+pub const CONTRACT: u32 = 22;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -329,6 +331,11 @@ pub enum Request {
     /// [`Response::Saved`].
     TalkCommands {
         names: Vec<String>,
+        /// The names of all team commands of this person, also of those that teammates do not
+        /// see, for the list on their own phone (`conversation-9`). Nobody else is told them.
+        /// Those of `names` count as well, also where a surface from before this leaves it out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        own: Vec<String>,
     },
     /// Who may reach this computer from a browser (`remote-1`), and who does now. A new code
     /// and turning remote access on are a person's (OQ-19), the rest is not.
@@ -1386,9 +1393,13 @@ mod tests {
     /// `conversation-5` G-1 and G-3. A service from before it says nothing of commands.
     #[test]
     fn the_names_of_commands_go_to_the_service_and_come_with_the_messages() {
-        let told = r#"{"type":"TalkCommands","names":["review"]}"#;
-        let request: Request = serde_json::from_str(told).unwrap();
-        assert_eq!(serde_json::to_string(&request).unwrap(), told);
+        for told in [
+            r#"{"type":"TalkCommands","names":["review"]}"#,
+            r#"{"type":"TalkCommands","names":["review"],"own":["review","ship"]}"#,
+        ] {
+            let request: Request = serde_json::from_str(told).unwrap();
+            assert_eq!(serde_json::to_string(&request).unwrap(), told);
+        }
 
         let mut said = serde_json::json!({"revision": 7, "messages": []});
         for commands in [

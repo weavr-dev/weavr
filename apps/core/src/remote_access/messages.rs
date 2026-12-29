@@ -295,8 +295,15 @@ fn item(message: &Numbered, logins: &HashMap<String, String>) -> TalkMessage {
     }
 }
 
-/// The people of a team with the commands they show, as many as fit.
-pub fn people(id: u32, team: &str, people: Vec<Person>, commands: &[ShownCommands]) -> ToBrowser {
+/// The people of a team with the commands they show, as many as fit, and all `own` commands of
+/// their reader.
+pub fn people(
+    id: u32,
+    team: &str,
+    people: Vec<Person>,
+    commands: &[ShownCommands],
+    own: Vec<String>,
+) -> ToBrowser {
     let shows = |account: &str| {
         let theirs = commands.iter().find(|c| c.account == account);
         theirs.map(|c| c.names.clone()).unwrap_or_default()
@@ -315,8 +322,9 @@ pub fn people(id: u32, team: &str, people: Vec<Person>, commands: &[ShownCommand
         id,
         team: team.to_owned(),
         people: people.to_vec(),
+        own: own.clone(),
     };
-    // Rather a name without its commands than nobody.
+    // Rather a name without its commands than nobody. One's own are few and stay.
     let mut last = people.len();
     while size(&answer(&people)) > MAX_CONTROL_DOWN && last > 0 {
         last -= 1;
@@ -774,7 +782,9 @@ mod tests {
             account: "acc_elif".into(),
             names: vec!["review".into()],
         }];
-        let answer = people(4, TEAM, teams().people.clone(), &commands);
+        let answer = people(4, TEAM, teams().people.clone(), &commands, Vec::new());
+        let written = serde_json::to_string(&answer).unwrap();
+        assert!(!written.contains("own"), "none is not said: {written}");
         let ToBrowser::TalkPeople { people: told, .. } = answer else {
             panic!("{answer:?}");
         };
@@ -795,11 +805,19 @@ mod tests {
         };
         let crowd = (0..=MAX_PEOPLE).map(one).collect();
         let shows: Vec<ShownCommands> = (0..=MAX_PEOPLE).map(shown).collect();
-        let answer = people(5, TEAM, crowd, &shows);
+        let most = 2 * weavr_protocol::MOST_COMMANDS;
+        let own: Vec<String> = (0..most).map(|n| format!("{n:0>32}")).collect();
+        let answer = people(5, TEAM, crowd, &shows, own.clone());
         assert!(size(&answer) <= MAX_CONTROL_DOWN);
-        let ToBrowser::TalkPeople { people: told, .. } = answer else {
+        let ToBrowser::TalkPeople {
+            people: told,
+            own: kept,
+            ..
+        } = answer
+        else {
             panic!("{answer:?}");
         };
+        assert_eq!(kept, own, "those of teammates go first");
         assert_eq!(told.len(), MAX_PEOPLE);
         assert!(!told[0].commands.is_empty() && told[MAX_PEOPLE - 1].commands.is_empty());
     }
