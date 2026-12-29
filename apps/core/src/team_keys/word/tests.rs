@@ -606,6 +606,34 @@ fn n_5_a_list_makes_nobody_known_who_is_here_and_renames_nobody() {
     assert_eq!(known.way("dev_x"), Way::Code, "that was compared here");
 }
 
+/// N-5, N-11: a name in the list of another computer counts where this one is new itself. Whoever
+/// was there before has its own for them, and somebody may have changed their login since.
+#[test]
+fn n_5_another_name_counts_only_where_this_computer_is_new() {
+    const DAY: i64 = 24 * 3600 * 1000;
+    let mut renamed = person("deniz", &[("dev_d", 1)]);
+    renamed.login = "deniz-k".into();
+    for (after_ms, waits) in [(13 * DAY, true), (14 * DAY, false)] {
+        let mut known = deniz();
+        known.joins_since = NOW;
+        known.compares_list(&own(), std::slice::from_ref(&renamed), at(NOW + after_ms));
+        let doubt = Way::NotConfirmed(Doubt::SameLogin);
+        assert_eq!(known.way("dev_d") == doubt, waits);
+        let deniz = known.who("deniz");
+        assert!(deniz.login == "deniz" && deniz.has_key());
+        assert_eq!(deniz.called.is_some(), waits);
+    }
+    // Another key: of one that is there it is noted, and of one that is gone nothing is said.
+    for (way, is_said) in [(Way::Press, true), (NEW, true), (Way::Gone, false)] {
+        let mut known = deniz();
+        known.sets("dev_d", way);
+        known.compares_list(&own(), &[person("deniz", &[("dev_d", 7)])], at(NOW + 9));
+        let one = known.one("dev_d");
+        assert_eq!((one.told_other.is_some(), one.way), (is_said, way));
+        assert_eq!(one.key, Some(public(1)));
+    }
+}
+
 /// N-5: what a room says of somebody new goes only where this very list marked them.
 #[test]
 fn n_5_a_list_does_not_take_back_that_somebody_was_new() {

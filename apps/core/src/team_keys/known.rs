@@ -116,8 +116,14 @@ impl Way {
 #[serde(deny_unknown_fields)]
 pub(crate) struct KnownComputer {
     pub device: DeviceId,
-    /// As the server names it, made by [`shown_name`].
+    /// The one that it came with, for good, made by [`shown_name`].
     pub name: String,
+    /// What the server calls it now, if that is something else.
+    #[serde(default)]
+    pub called: Option<String>,
+    /// Since when it is on the list.
+    #[serde(default)]
+    pub first_ms: i64,
     /// The first one, for good (N-10).
     pub key: Option<PublicKey>,
     pub way: Way,
@@ -155,6 +161,17 @@ impl KnownComputer {
             heard: 0,
             removed_by: None,
             by_word: false,
+            called: None,
+            first_ms: now,
+        }
+    }
+
+    /// Its name as a sentence says it. The first one comes first: a server could give a computer the
+    /// name of another one.
+    pub(crate) fn in_words(&self) -> String {
+        match &self.called {
+            Some(called) => format!("{} ({called})", self.name),
+            None => self.name.clone(),
         }
     }
 
@@ -672,8 +689,11 @@ impl Known {
     /// account knows it yet.
     pub(super) fn is_new_here(&self, here: &DeviceId, now: i64) -> bool {
         let is_it = |device: &Option<DeviceId>| device.as_ref() == Some(here);
-        let is_soon = (0..TAKES_A_LIST_MS).contains(&(now - self.joins_since));
-        is_soon && is_it(&self.joins) && is_it(&self.takes_a_list)
+        self.logged_in_lately(now) && is_it(&self.joins) && is_it(&self.takes_a_list)
+    }
+
+    pub(super) fn logged_in_lately(&self, now: i64) -> bool {
+        (0..TAKES_A_LIST_MS).contains(&(now - self.joins_since))
     }
 
     /// `own` logs in, and no list goes on: whether this first day stands in the place of another one.
@@ -749,8 +769,18 @@ impl Known {
                 tracing::warn!("somebody without a possible login, or a place, is not taken");
                 continue;
             };
-            next.meet(own, who, said, (is_new, at), &mut room);
-            if let Some(team) = team.filter(|_| said.account.as_str() != own.account_id) {
+            let is_own = said.account.as_str() == own.account_id;
+            // N-2: who joined without a computer is met with their first one.
+            let person = &next.people[who];
+            let had_none = !is_own && person.computers.is_empty() && !person.had_key;
+            next.meet(own, who, said, (is_new || had_none, at), &mut room);
+            let person = &mut next.people[who];
+            let comes_now = had_none && !is_new && !person.computers.is_empty();
+            if comes_now && !person.same_login && !at.first_day {
+                let teams = person.teams.values_mut();
+                teams.for_each(|came| *came = Some(at.now));
+            }
+            if let Some(team) = team.filter(|_| !is_own) {
                 // N-2. Whoever was known already when this team was first named was there before.
                 let shown = named_before || is_new && !at.first_day;
                 let teams = &mut next.people[who].teams;
@@ -808,8 +838,9 @@ impl Known {
         Some(self.people.len() - 1)
     }
 
-    /// Compares what the server says of the person at `who` with what is known of them. So many
-    /// computers as there is `room` for become new ones.
+    /// Compares what the server says of the person at `who` with what is known of them, and whether
+    /// this is the first that is heard of a computer of theirs. So many computers as there is `room`
+    /// for become new ones.
     fn meet(&mut self, own: &Account, who: usize, said: &Said, how: (bool, At), room: &mut usize) {
         let (is_new, at) = how;
         let person = &mut self.people[who];
@@ -979,6 +1010,7 @@ impl KnownComputer {
         self.heard = self.heard.max(other.heard);
         self.removed_by = self.removed_by.take().or(other.removed_by);
         self.by_word &= other.by_word;
+        self.first_ms = self.first_ms.min(other.first_ms);
         let is_same_key = match (&self.key, other.key) {
             (Some(key), Some(other)) => *key == other,
             (None, other) => {
@@ -994,7 +1026,11 @@ impl KnownComputer {
 
     /// Compares what the server says of it with what is known. It becomes known in no better way.
     fn meet(&mut self, said: &SaidComputer, at: At) {
-        self.name = shown_name(said.name);
+        let called = shown_name(said.name);
+        match self.name.is_empty() {
+            true => self.name = called,
+            false => self.called = Some(called).filter(|c| !c.is_empty() && *c != self.name),
+        }
         (self.unnamed, self.by_word) = (None, false);
         // A key that the server does not name any more is still the known one (3.5).
         let Some(named) = &said.key else { return };

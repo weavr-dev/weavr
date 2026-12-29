@@ -241,7 +241,7 @@ fn n_3_a_new_computer_of_somebody_known_is_not_confirmed() {
     );
     assert_eq!(known.reads("deniz"), ["dev_d"]);
 
-    // Also if that person had left the team, and had no computer at all.
+    // Also if that person had left the team.
     let mut known = deniz();
     known.takes(&team(&[]), at(NOW + 1));
     assert_eq!(known.reads("deniz"), Vec::<String>::new());
@@ -257,10 +257,6 @@ fn n_3_a_new_computer_of_somebody_known_is_not_confirmed() {
         Some(NOW + 2),
         "and what is missing"
     );
-    let mut known = Known::default();
-    known.takes(&team(&[person("deniz", &[])]), first());
-    known.takes(&team(&[person("deniz", &[("dev_d", 1)])]), first());
-    assert_eq!(known.one("dev_d").way, NEW);
 }
 
 #[test]
@@ -623,6 +619,61 @@ fn the_list_has_room_for_so_many_and_forgets_nobody_for_more() {
     );
 }
 
+/// N-2: somebody who had no computer so far comes with their first one as somebody new does.
+#[test]
+fn n_2_the_first_computer_of_somebody_known_is_taken() {
+    let mut known = deniz();
+    let with = |computers: &[(&str, usize)]| {
+        team(&[person("deniz", &[("dev_d", 1)]), person("can", computers)])
+    };
+    known.takes(&with(&[]), at(NOW + 1));
+    assert_eq!(known.who("can").teams[TEAM], Some(NOW + 1));
+    known.takes(&with(&[("dev_c", 3), ("dev_c2", 4)]), at(NOW + 9));
+    assert_eq!(known.reads("can"), ["dev_c", "dev_c2"]);
+    assert_eq!(
+        known.who("can").teams[TEAM],
+        Some(NOW + 9),
+        "and it is said"
+    );
+    // Once: from then on another one waits.
+    known.takes(&with(&[("dev_c", 3), ("dev_c3", 5)]), at(NOW + 10));
+    assert_eq!(known.way("dev_c3"), NEW);
+    assert_eq!(known.who("can").teams[TEAM], Some(NOW + 9));
+
+    // Not for whoever had one, or comes with the login of somebody else, nor in one's own account.
+    let mut known = deniz();
+    let same = |computers| {
+        let can = PersonComputers {
+            login: "deniz".into(),
+            ..person("can", computers)
+        };
+        team(&[person("deniz", &[("dev_d", 1)]), can])
+    };
+    known.takes(&ours(&[("dev_1", 9)]), first());
+    known.takes(&same(&[]), at(NOW + 1));
+    known.takes(&same(&[("dev_c", 3)]), at(NOW + 2));
+    assert_eq!(known.way("dev_c"), Way::NotConfirmed(Doubt::SameLogin));
+    known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), at(NOW + 2));
+    assert_eq!(known.way("dev_2"), NEW);
+    for change in [
+        (|p| p.computers[0].way = Way::Gone) as fn(&mut Person),
+        |p| p.computers[0].way = NEW,
+        // That one left the list, and is not forgotten.
+        |p| p.computers.clear(),
+    ] {
+        let mut known = deniz();
+        change(&mut known.people[0]);
+        known.takes(&team(&[person("deniz", &[("dev_x", 5)])]), at(NOW + 1));
+        assert_eq!(known.way("dev_x"), NEW);
+    }
+    // On the first day nothing is said of it, as of nobody.
+    let mut known = Known::default();
+    known.takes(&with(&[]), first());
+    known.takes(&with(&[("dev_c", 3)]), first());
+    assert_eq!(known.reads("can"), ["dev_c"]);
+    assert_eq!(known.who("can").teams[TEAM], None);
+}
+
 /// N-5: whoever is the only computer of the account has nobody to join.
 #[test]
 fn n_5_a_computer_without_another_one_does_not_join() {
@@ -722,6 +773,11 @@ fn whatever_the_server_names_nobody_becomes_known_by_it() {
                     let same = same.expect("no computer leaves it");
                     assert!(same.key == computer.key || computer.key.is_none());
                     assert!(same.way == computer.way || !same.way.is_known());
+                }
+                // Only somebody who never had one comes with their first (N-2).
+                let had_none = person.computers.is_empty() && !person.had_key;
+                if had_none && person.account.as_str() != own().account_id {
+                    continue;
                 }
                 let is_new =
                     |c: &&KnownComputer| person.computers.iter().all(|b| b.device != c.device);
@@ -1056,7 +1112,8 @@ fn ac_19_a_key_of_somebody_stays_known_and_one_that_is_not_confirmed_is_not_thei
     known.takes(&first_day, first());
     let has = |known: &Known| ["deniz", "mert", "can"].map(|who| known.who(who).has_key());
     assert_eq!(has(&known), [true, false, false]);
-    // No key, no computer, and new ones with a key.
+    // No key, no computer, and new ones with a key. The one of can waits.
+    known.people[2].same_login = true;
     let later = team(&[
         person("deniz", &[]),
         person("mert", &[("dev_m", 0), ("dev_m2", 2)]),

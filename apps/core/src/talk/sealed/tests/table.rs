@@ -344,6 +344,8 @@ fn k_5_a_computer_without_a_key_goes_on_until_the_last_day() {
 fn n_3_nothing_goes_unlocked_to_somebody_of_whom_no_computer_is_confirmed() {
     let mut w = World::new(vec![keyed("elif", "dev_e")]);
     w.team.push("mert");
+    // They come with a login that is known already, so not even their first computer is taken.
+    w.calls = vec![("mert", "elif")];
     w.names(0);
     w.pcs.push(without("mert", "dev_m"));
     w.links(1);

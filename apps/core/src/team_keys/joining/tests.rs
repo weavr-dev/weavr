@@ -478,7 +478,9 @@ fn n_5_the_new_computer_gets_the_list_whichever_of_the_two_shows_the_code() {
         world.names();
         assert!(world.reads("dev_e3", "deniz").is_empty());
         assert_eq!(world.reads("dev_e3", "mert"), ["dev_m"]);
-        assert_eq!(world.reads("dev_e1", "deniz"), ["dev_d"]);
+        // Nor from the other one, which heard of the other key: that can be the right one, too.
+        assert!(world.reads("dev_e1", "deniz").is_empty());
+        assert_eq!(world.reads("dev_e1", "mert"), ["dev_m"]);
     }
 }
 
@@ -578,10 +580,89 @@ fn n_5_the_computer_that_was_there_before_keeps_what_it_knows() {
                 let way = if waits { NEW } else { was.way };
                 assert_eq!(one.way, way, "{what}: {device}");
             }
-            let to_mert: &[&str] = if is_open { &[] } else { &["dev_m"] };
+            // Of two keys nobody can tell the right one, so nothing goes to either.
+            let to_mert: &[&str] = match is_open || is_other_key {
+                true => &[],
+                false => &["dev_m"],
+            };
             assert_eq!(world.reads("dev_o", "mert"), to_mert, "{what}");
         }
     }
+}
+
+/// N-5: a computer that takes no list compares it all the same.
+#[test]
+fn n_5_a_list_that_is_not_taken_is_compared() {
+    for (shows, types) in [("dev_n", "dev_o"), ("dev_o", "dev_n")] {
+        let mut world = World::empty();
+        world.add("elif", "dev_o");
+        world.add("mert", "dev_m");
+        world.add("deniz", "dev_d");
+        world.names();
+        world.lies = vec![("dev_n", "dev_m", some_key())];
+        // At first it is told that it is alone in its account.
+        world.hidden = Some(("dev_n", "dev_o"));
+        world.logs_in("elif", "dev_n");
+        world.hidden = None;
+        world.add("ada", "dev_a");
+        world.pc("dev_o").keys.begins(&world.pc("dev_o").account);
+        world.names();
+        assert!(world.known("dev_n").joins.is_none());
+        assert_eq!(world.reads("dev_n", "mert"), ["dev_m"]);
+        let before = world.known("dev_n");
+
+        assert!(world.joins(shows, types));
+        world.turn();
+        let now = world.known("dev_n");
+        assert!(now.one("dev_m").told_other.is_some(), "typed at {types}");
+        assert!(world.reads("dev_n", "mert").is_empty());
+        assert_eq!(world.reads("dev_n", "deniz"), ["dev_d"]);
+        assert_eq!(now.people.len(), before.people.len(), "it adds nobody");
+        for device in ["dev_m", "dev_d", "dev_a"] {
+            let (one, was) = (now.one(device), before.one(device));
+            assert_eq!((&one.key, one.way), (&was.key, was.way), "{device}");
+        }
+    }
+}
+
+/// N-7: which computer is meant is not the server's word alone.
+#[test]
+fn n_7_a_computer_keeps_the_name_that_it_had_first() {
+    let mut world = World::new(&[("elif", "dev_1"), ("elif", "dev_2"), ("elif", "dev_3")]);
+    let names = |world: &World| {
+        let pc = world.pc("dev_3");
+        let own = pc.keys.people(&pc.account, None).unwrap().remove(0);
+        let one = |c: KnownComputer| (c.name, c.before, c.since_ms > 0);
+        own.computers.into_iter().map(one).collect::<Vec<_>>()
+    };
+    let is = |name: &str, before: Option<&str>| (name.to_owned(), before.map(str::to_owned), true);
+    assert_eq!(names(&world), [is("PC dev_1", None), is("PC dev_2", None)]);
+    let since = world.known("dev_3").one("dev_1").since_ms;
+    // The server exchanges them.
+    for (device, name) in [("dev_1", "PC dev_2"), ("dev_2", "PC dev_1")] {
+        let at = world.at(device);
+        world.pcs[at].account.device_name = name.into();
+    }
+    world.names();
+    let exchanged = [
+        is("PC dev_2", Some("PC dev_1")),
+        is("PC dev_1", Some("PC dev_2")),
+    ];
+    assert_eq!(names(&world), exchanged);
+    // A name that two have had says of neither that it is meant; an id does.
+    let pc = world.pc("dev_3");
+    assert!(pc.keys.own_computer(&pc.account, "pc dev_1").is_none());
+    let one = pc.keys.own_computer(&pc.account, "dev_1").unwrap();
+    assert_eq!(one.before.as_deref(), Some("PC dev_1"));
+    // Lines say both, the first one first; and it is not younger for what happened since.
+    assert!(pc.keys.takes_out(&pc.account, "dev_1"));
+    let known = world.known("dev_3");
+    let one = known.shown_one(&world.pc("dev_3").account, "dev_1");
+    assert_eq!(one.unwrap().2.since_ms, since);
+    let lines = known.lines(&world.pc("dev_3").account, None, now_ms());
+    let of_2 = lines.iter().find(|l| l.device.as_deref() == Some("dev_2"));
+    let called = of_2.unwrap().computer.clone();
+    assert_eq!(called.as_deref(), Some("PC dev_2 (PC dev_1)"));
 }
 
 /// N-5: so long after its login a computer takes the list of another one, by its own clock.
@@ -595,18 +676,18 @@ fn n_5_a_list_is_taken_within_a_fortnight_after_the_login() {
         let logged_in = world.now().ms() - after_ms;
         let change = |known: &mut Known| known.joins_since = logged_in;
         known::change(&new.keys.paths, &new.account, change).unwrap();
-        let right = world.pc("dev_d").public.clone();
-        let other = |known: &mut Known| {
-            let mut all = known.people.iter_mut().flat_map(|p| &mut p.computers);
-            let one = all.find(|c| c.device.as_str() == "dev_d").unwrap();
-            one.key = Some(PublicKey::read(&some_key()).unwrap());
+        // Somebody whom only the earlier one knows.
+        let ada = json!([{"account": "acc_ada", "login": "ada", "computers": []}]);
+        let ada: Vec<PersonComputers> = serde_json::from_value(ada).unwrap();
+        let old = world.pc("dev_e1");
+        let learns = |known: &mut Known| {
+            known.takes_list(&old.account, &ada, Some(0), old.keys.at(world.now()));
         };
-        known::change(&new.keys.paths, &new.account, other).unwrap();
+        known::change(&old.keys.paths, &old.account, learns).unwrap();
         assert!(world.joins("dev_e3", "dev_e1"), "compared all the same");
         world.turn();
-        let one = world.known("dev_e3").one("dev_d").clone();
-        assert!(one.key.as_ref() != Some(&PublicKey::read(&right).unwrap()));
-        assert_eq!(one.told_other.is_some(), takes, "{after_ms}");
+        let now = world.known("dev_e3");
+        assert_eq!(now.person("acc_ada").is_some(), takes, "{after_ms}");
         assert_eq!(world.way("dev_e3", "dev_e1"), Way::Code);
     }
 }
