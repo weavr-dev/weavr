@@ -267,3 +267,26 @@ fn what_goes_on_without_an_end_is_given_up_until_the_next_link() {
         assert_eq!(pc.told(), [true, false]);
     }
 }
+
+/// Nobody is named in a team: this account left it. Whoever stood there is known as before.
+#[test]
+fn a_team_without_anybody_is_one_that_this_account_left() {
+    let pc = computer();
+    pc.hears(
+        T,
+        &[person("elif", &["dev_1"]), person("mert", &["dev_m"])],
+        false,
+    );
+    assert!(!pc.keys.has_left("team_1"));
+    let before = pc.keys.known(&elif()).unwrap();
+    let there = |known: &Known| known.members("team_1").count();
+    assert_eq!(there(&before), 1, "without the account itself");
+    pc.hears(T, &[], false);
+    assert!(pc.keys.has_left("team_1") && pc.told()[0]);
+    // What was read before is not taken for how it is now.
+    let now = pc.keys.known(&elif()).unwrap();
+    assert_eq!(there(&now), 0);
+    assert!(now.person("acc_mert").is_some());
+    pc.hears(T, &[person("elif", &["dev_1"])], false);
+    assert!(!pc.keys.has_left("team_1"));
+}

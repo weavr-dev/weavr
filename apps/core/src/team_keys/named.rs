@@ -2,13 +2,14 @@
 //! to the list of known computers. What an earlier link brought does not count for the next (R-5).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use weavr_client::now_ms;
 use weavr_protocol::{ComputersBody, Envelope, Kind, PersonComputers, RELAY_ACCOUNT};
 
 use super::key::{Keeper, Own};
-use super::known::{self, At, MOST, Whole};
+use super::known::{self, At, Known, MOST, Whole};
 use crate::account::Account;
 use crate::kept;
 use crate::paths::StatePaths;
@@ -20,6 +21,8 @@ pub(crate) struct Keys {
     /// Whether the last day of messages that are not locked is over (3.5).
     last_day_over: Box<dyn Fn() -> bool + Send + Sync>,
     link: Mutex<Option<OnLink>>,
+    /// The list as it was read last, for which account, and at which count of changes.
+    read: Mutex<Option<(u64, String, Arc<Known>)>>,
 }
 
 /// A team, or, without one, the account itself.
@@ -32,6 +35,8 @@ struct OnLink {
     first_day: bool,
     /// Of whom the whole was named and taken.
     told: BTreeSet<About>,
+    /// Teams of which the server names nobody: this account is not in them any more.
+    left: BTreeSet<String>,
     /// What came so far of a whole that goes on; `None` where something of it was refused, and
     /// what is still to come of it is not the whole.
     parts: BTreeMap<About, Option<Vec<PersonComputers>>>,
@@ -48,6 +53,7 @@ impl OnLink {
             own,
             first_day: false,
             told: BTreeSet::new(),
+            left: BTreeSet::new(),
             parts: BTreeMap::new(),
             unwritten: BTreeMap::new(),
             given_up: false,
@@ -105,7 +111,29 @@ impl Keys {
             keeper: Keeper::of(paths),
             last_day_over,
             link: Mutex::new(None),
+            read: Mutex::default(),
         }
+    }
+
+    /// What is known for `account`.
+    pub(crate) fn known(&self, account: &Account) -> io::Result<Arc<Known>> {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        // Before the file: what changes meanwhile is read again the next time.
+        let (changes, id) = (known::changes(), kept::id(account));
+        if let Some((at, whose, known)) = &*read
+            && (*at, whose) == (changes, &id)
+        {
+            return Ok(Arc::clone(known));
+        }
+        *read = None;
+        let known = Arc::new(known::of(&self.paths, account)?);
+        *read = Some((changes, id, Arc::clone(&known)));
+        Ok(known)
+    }
+
+    /// Whether the server said on this link that this account is not in `team` any more.
+    pub(crate) fn has_left(&self, team: &str) -> bool {
+        self.link().as_ref().is_some_and(|l| l.left.contains(team))
     }
 
     fn link(&self) -> MutexGuard<'_, Option<OnLink>> {
@@ -199,6 +227,12 @@ impl Keys {
         match written {
             Ok(Ok(first_day)) => {
                 link.first_day = first_day;
+                if let Some(team) = &whole.team {
+                    match whole.people.is_empty() {
+                        true => drop(link.left.insert(team.clone())),
+                        false => drop(link.left.remove(team)),
+                    }
+                }
                 link.told.insert(whole.team);
             }
             Ok(Err(why)) => link.refuse(&whole.team, why),
