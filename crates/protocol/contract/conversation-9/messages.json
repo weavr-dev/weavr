@@ -35,6 +35,9 @@
    {"account": "acc_5152535455565758595a5b5c", "login": "deniz", "commands": []},
    {"account": "acc_4142434445464748494a4b4c", "login": "elif", "commands": ["review", "tests"]}
   ]},
+  {"type": "talk_people", "id": 26, "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "people": [
+   {"account": "acc_4142434445464748494a4b4c", "login": "elif", "commands": ["review"]}
+  ], "own": ["deploy-notes", "review"]},
   {"type": "ok", "id": 24},
   {"type": "error", "code": "refused", "reason": "not_allowed", "id": 25},
   {"type": "error", "code": "refused", "reason": "empty_message", "id": 25},
