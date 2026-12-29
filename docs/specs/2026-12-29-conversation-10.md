@@ -169,7 +169,7 @@ Whoever types a code does not know at which computer it is shown. So their compu
 | --- | --- |
 | R-1 | The server carries all this and keeps none, except the public key of each computer |
 | R-2 | A message goes only between people who are in that team now; a note or a check only between computers of one account or of teammates; to each computer only its own box |
-| R-3 | A box is refused for a computer that belongs neither to an account in `to` nor to the writer |
+| R-3 | A box for a computer that belongs neither to an account in `to` nor to the writer, now, is dropped alone; the others are passed on. A message of which no box is left is answered with the receipt, like one whose readers are gone, and never with an error that would end it for good: its writer locks it again for whoever has not confirmed |
 | R-4 | The first key of a computer stays. Another one is not taken; the link goes on, and `computers` names the first |
 | R-5 | A `computers` that could not be delivered is sent again; a client does not work with an old one until its next link |
 | R-6 | The receipt is that of [`conversation-4`](2026-12-25-conversation-4.md): `sent`, with `on_the_way`, `missing` and `gone`. It tells what was passed on |
@@ -195,12 +195,12 @@ The service decides what a message may start.
 | Part | New |
 | --- | --- |
 | Request for the messages | `sealed`: this surface knows what follows |
-| A message | `locked`; `may_run` (M-8); `left[]`, readers who are no longer in the team |
+| A message | `account`, who wrote it, from the list of known people and never from what the server adds; `locked`; `may_run` (M-8); `left[]`, readers who are no longer in the team |
 | The list | `lines[]`: which case of section 5, the person, the computer's name |
-| `TalkGiven` (`message`) | The owner has pressed "Give it to the agent" for it |
+| `TalkGiven` (`message`, `account`) | The owner has pressed "Give it to the agent" for it. The account of its writer goes with it, because two people's messages can have the same id. Where the service does not know it, it is absent, and the press counts only for that one message |
 | `Computers`, `ComputerConfirm`, `CodeShow`, `CodeEnter` | Section 3.2 |
 
-An app that does not send `sealed` cannot tell what may run. It does not get messages that have a word beginning with `/` and may not run; it gets them once it is updated. A newer app beside an older service works as before.
+An app that does not send `sealed` cannot tell what may run. It does not get messages that have a word beginning with `/` and may not run; it gets them once it is updated. A newer app beside an older service works as before: `may_run` is then absent, which says that the service does not decide it, and only `false` shows the card.
 
 ## 5. Commands and screens
 
