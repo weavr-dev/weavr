@@ -69,8 +69,8 @@ pub const PROTOCOL: u32 = 1;
 /// 22: `own` in [`Request::TalkCommands`].
 ///
 /// 23: the names for messages that are locked between computers (`conversation-10`): `sealed` in
-/// [`Request::Talk`]; `locked`, `may_run` and `left` in a [`TalkView`]; `lines` in a [`TalkList`];
-/// [`Request::TalkGiven`], [`Request::Computers`], [`Request::ComputerConfirm`],
+/// [`Request::Talk`]; `account`, `locked`, `may_run` and `left` in a [`TalkView`]; `lines` in a
+/// [`TalkList`]; [`Request::TalkGiven`], [`Request::Computers`], [`Request::ComputerConfirm`],
 /// [`Request::CodeShow`], [`Request::CodeEnter`]. The number says that these have a meaning, not
 /// that the service locks anything: one that does not leaves the fields out and answers the
 /// requests with `unsupported_request`. A surface goes by what it is told.
@@ -342,9 +342,11 @@ pub enum Request {
     /// [`Response::Saved`].
     TalkGiven {
         message: String,
-        /// Who wrote it, as in its [`TalkView`]: ids are their writer's, so that two messages can
-        /// have the same. Where more than one has both, the press counts for none of them.
-        login: String,
+        /// Who wrote it, as [`TalkView::account`] says: ids are their writer's, so that two
+        /// messages can have the same. `None`: that is not known, and the press counts for this one
+        /// message only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// The computers of people and how each is known (`conversation-10` §3.2);
     /// [`Response::Computers`].
@@ -755,6 +757,10 @@ pub struct TalkView {
     pub room: String,
     /// Who wrote it, as the relay knows them.
     pub login: String,
+    /// The account that wrote it, from this computer's own list of known people and never from what
+    /// the relay adds (`conversation-10` M-3). `None`: the service does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// The person of this computer wrote it, here or on another one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mine: bool,
@@ -1650,7 +1656,8 @@ mod tests {
     fn a_surface_asks_about_computers_and_codes_by_name() {
         for told in [
             r#"{"type":"Talk","known":7,"sealed":true}"#,
-            r#"{"type":"TalkGiven","message":"msg_1","login":"elif"}"#,
+            r#"{"type":"TalkGiven","message":"msg_1","account":"acc_elif"}"#,
+            r#"{"type":"TalkGiven","message":"msg_1"}"#,
             r#"{"type":"Computers","team":"team_1"}"#,
             r#"{"type":"Computers"}"#,
             r#"{"type":"ComputerConfirm","device":"dev_1"}"#,
@@ -1683,7 +1690,7 @@ mod tests {
     fn what_the_service_knows_of_a_message_reaches_the_surface() {
         let new = serde_json::json!({"revision": 8, "messages": [
             {"id": "msg_1", "team": "team_1", "room": "team_1", "login": "elif",
-             "text": "/review", "at_ms": 5, "state": {"is": "sent"}, "locked": true,
+             "account": "acc_elif", "text": "/review", "at_ms": 5, "state": {"is": "sent"}, "locked": true,
              "may_run": false, "left": ["acc_ada"]},
             {"id": "msg_2", "team": "team_1", "room": "team_1", "login": "mert",
              "text": "Hello", "at_ms": 6, "state": {"is": "sent"}, "locked": false,

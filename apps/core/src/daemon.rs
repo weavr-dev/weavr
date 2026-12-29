@@ -1674,7 +1674,7 @@ mod tests {
     fn n_12_only_a_person_confirms_and_compares_computers() {
         let device = "dev_1".to_owned();
         let code = crate::ipc::PairCode("7K3M-Q2XV-9TBD-H4NE".into());
-        let (message, login) = ("msg_1".to_owned(), "elif".to_owned());
+        let message = "msg_1".to_owned();
         for request in [
             Request::ComputerConfirm { device },
             Request::CodeShow { account: None },
@@ -1683,7 +1683,10 @@ mod tests {
                 account: None,
                 device: None,
             },
-            Request::TalkGiven { message, login },
+            Request::TalkGiven {
+                message,
+                account: None,
+            },
         ] {
             assert!(super::person::only(&request), "{request:?}");
         }

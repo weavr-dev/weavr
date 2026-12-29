@@ -375,6 +375,7 @@ mod tests {
             state: TalkState::Sent,
             waits_for: Vec::new(),
             written_on: None,
+            account: None,
             locked: None,
             may_run: None,
             left: Vec::new(),
