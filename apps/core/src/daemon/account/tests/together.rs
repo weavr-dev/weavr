@@ -26,7 +26,7 @@ impl Pc {
         let handler = Arc::clone(&self.handler);
         let asked = tokio::task::spawn_blocking(move || match request {
             Request::Teams => handler.read_account(request),
-            _ => handler.change_account(request),
+            _ => handler.person_request(request),
         });
         let reply = asked.await.unwrap();
         assert!(!matches!(reply, Response::Error { .. }), "{reply:?}");
@@ -37,7 +37,11 @@ impl Pc {
     async fn of(login: &str, server: &str) -> Pc {
         let dir = tempfile::tempdir().unwrap();
         let handler = started(&StatePaths::at(dir.path()));
-        let pc = Pc { handler, dir };
+        Pc { handler, dir }.logs_in(login, server).await
+    }
+
+    async fn logs_in(self, login: &str, server: &str) -> Pc {
+        let pc = self;
         let begun = pc.ask(Request::LoginStart {
             server: server.into(),
             name: format!("{login}s computer"),
@@ -188,4 +192,153 @@ async fn ac_8_computers_lock_messages_for_each_other_through_a_real_relay() {
     elif.write(&team, Some(&deniz.account()), "thank you");
     deniz.shows("thank you").await;
     second.shows("thank you").await;
+}
+
+impl Pc {
+    fn device(&self) -> String {
+        account::load(&self.handler.paths).unwrap().device_id
+    }
+
+    /// The computers that a message of this one to `login` is locked for.
+    fn locks_for(&self, team: &str, account: &str) -> Vec<String> {
+        let me = account::load(&self.handler.paths).unwrap();
+        let known = self.handler.team_keys.known(&me).unwrap();
+        let readers = known.readers(&me, team, account).into_iter();
+        readers.map(|t| t.computer.device.into()).collect()
+    }
+
+    fn says(&self, case: weavr_client::LineCase) -> bool {
+        match self.handler.talk.list(None) {
+            Response::Talk(list) => list.lines.unwrap().iter().any(|l| l.case == case),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+async fn until(what: &str, holds: impl Fn() -> bool) {
+    for _ in 0..300 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{what}");
+}
+
+/// N-5, N-7 and K-3 (AC-13, AC-16): a new computer joins by a code, a teammate hears of it by
+/// itself, it is taken out again, and the first one logs in anew.
+#[tokio::test(flavor = "multi_thread")]
+async fn n_5_a_new_computer_joins_and_is_taken_out_through_a_real_relay() {
+    use weavr_client::LineCase;
+    let name = "together::n_5_a_new_computer_joins_and_is_taken_out_through_a_real_relay";
+    if std::env::var_os("WEAVR_TEST_RELAY").is_none() {
+        return skipped("WEAVR_TEST_RELAY is not set");
+    }
+    let Some(store) = alone(name).await else {
+        return;
+    };
+    std::fs::create_dir_all(&store).unwrap();
+    let server = relay::fresh().await.unwrap();
+    let deniz = Pc::of("deniz", &server).await;
+    let elif = Pc::of("elif", &server).await;
+    // Each with its key before they share a team, so that no key comes as a late one.
+    for pc in [&deniz, &elif] {
+        background::start(&pc.handler);
+        let mut tries = 0..50;
+        while !pc.handler.team_keys.is_told(None) {
+            if tries.next().is_none() {
+                return skipped("this relay is from before `sealed.1`");
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    let create = Request::TeamCreate {
+        name: "Shop".into(),
+    };
+    deniz.ask(create).await;
+    let teams = serde_json::to_value(deniz.ask(Request::Teams).await).unwrap();
+    let team = find_team(&teams).unwrap();
+    let invite = deniz.ask(Request::TeamInvite {
+        team: team.clone(),
+        login: Some("elif".into()),
+        expires_in_secs: None,
+    });
+    let invite = serde_json::to_value(invite.await).unwrap();
+    let invite = invite["invite"]["code"].as_str().unwrap().to_owned();
+    elif.ask(Request::TeamJoin { invite }).await;
+    let whose = elif.account();
+    until("they know each other", || {
+        deniz.locks_for(&team, &whose) == [elif.device()]
+            && !elif.locks_for(&team, &deniz.account()).is_empty()
+    })
+    .await;
+
+    let laptop = Pc::of("elif", &server).await;
+    background::start(&laptop.handler);
+    until("it is new to both", || {
+        elif.says(LineCase::OwnNewComputer) && deniz.says(LineCase::NewComputer)
+    })
+    .await;
+    until("it says so itself", || laptop.says(LineCase::OwnNotJoined)).await;
+    assert_eq!(deniz.locks_for(&team, &whose), [elif.device()]);
+    let shown = laptop.ask(Request::CodeShow { account: None }).await;
+    let Response::CodeShown { code, .. } = shown else {
+        panic!("{shown:?}")
+    };
+    let (account, device) = (None, None);
+    let enter = Request::CodeEnter {
+        code,
+        account,
+        device,
+    };
+    let compared = elif.ask(enter).await;
+    assert!(
+        matches!(compared, Response::Compared { .. }),
+        "{compared:?}"
+    );
+    until("deniz hears of it", || {
+        deniz.locks_for(&team, &whose).len() == 2
+    })
+    .await;
+    until("it has joined", || {
+        laptop.says(LineCase::Compared) && !laptop.says(LineCase::OwnNotJoined)
+    })
+    .await;
+    assert!(!deniz.says(LineCase::NewComputer) && !elif.says(LineCase::OwnNewComputer));
+    deniz.write(&team, Some(&whose), "for both of them");
+    for pc in [&elif, &laptop] {
+        assert_eq!(pc.shows("for both of them").await.locked, Some(true));
+    }
+
+    let device = laptop.device();
+    elif.ask(Request::DeviceRemove { device }).await;
+    until("deniz hears that it is gone", || {
+        deniz.says(LineCase::ComputerRemoved) && deniz.locks_for(&team, &whose) == [elif.device()]
+    })
+    .await;
+
+    // The login of the first one is lost, with its key still there.
+    let (before, entry) = (elif.device(), std::fs::read_dir(&store).unwrap());
+    let its = |f: &PathBuf| f.to_str().unwrap().ends_with(&before);
+    let entry = { entry }.map(|f| f.unwrap().path()).find(its).unwrap();
+    std::fs::remove_file(entry).unwrap();
+    elif.handler.link.reload();
+    let elif = elif.logs_in("elif", &server).await;
+    assert_ne!(elif.device(), before);
+    // Beside the one before: the server was not told that it ended.
+    until("deniz knows the new login by itself", || {
+        deniz.locks_for(&team, &whose).contains(&elif.device())
+    })
+    .await;
+    assert!(!deniz.says(LineCase::NewComputer) && !deniz.says(LineCase::NewComputerAlone));
+    deniz.write(&team, Some(&whose), "still you");
+    elif.shows("still you").await;
+    until("the earlier key has gone", || {
+        let mut keys = store.as_os_str().to_owned();
+        keys.push(".team");
+        let keys = std::fs::read_dir(keys).unwrap();
+        let mut names = keys.map(|f| f.unwrap().file_name().into_string().unwrap());
+        names.all(|n| !n.contains(&before))
+    })
+    .await;
 }
