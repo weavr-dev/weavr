@@ -527,7 +527,7 @@ fn a_call_without_a_grant_reads_and_is_written_as_before() {
     );
 }
 
-/// `remote-2`, AC-12: what a computer will list one day, apart from its owner's own access.
+/// `remote-2`, AC-12: what a computer lists, apart from its owner's own access.
 #[test]
 fn a_computer_names_sharing_apart_from_its_owners_own_access() {
     let examples = contract("remote-2/messages");

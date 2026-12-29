@@ -13,8 +13,8 @@ use serde_json::Value;
 pub const SUBPROTOCOL: &str = "weavr-remote.1";
 /// What a device lists in `hello` when it can be called to a stream.
 pub const FEATURE: &str = "remote.1";
-/// The same for a call that names a grant (`remote-2`). No released program lists it yet, only a
-/// build to try it: a teammate's browser stays out until that design was reviewed (WR-SEC-13).
+/// The same for a call that names a grant (`remote-2`): a teammate watches a shared terminal. The
+/// relay does not learn from it whether typing is open too (D-8).
 pub const SHARE_FEATURE: &str = "remote.share.1";
 /// What a relay lists in `welcome` when it takes a [`RemoteSwitchBody`] (`remote-5`).
 pub const SWITCH_FEATURE: &str = "remote.switch.1";

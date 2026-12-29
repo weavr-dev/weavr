@@ -417,7 +417,7 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
 }
 
 /// `remote-2`, AC-11, AC-12: a call that names a grant never leads to the owner's own access,
-/// which is on here. In a released program there is no sharing it could be about.
+/// which is on here. Nothing is shared at this computer, whatever the relay says.
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_12_a_call_for_a_sharing_is_refused_while_own_access_is_on() {
     let mut relay = Relay::start().await;
