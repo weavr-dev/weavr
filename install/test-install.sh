@@ -30,7 +30,13 @@ release() { # name sha-or-empty url-or-empty [a release from before weavr-core]
     mkdir -p "$stage"
     cp "$exe" "$stage/weavr"
     programs=weavr
-    [ -n "${4:-}" ] || { cp "$core" "$stage/weavr-core"; programs="weavr weavr-core"; }
+    # Later ones hold weavr-core and the licences (ci/notices.py), too.
+    if [ -z "${4:-}" ]; then
+        cp "$core" "$stage/weavr-core"
+        cp "$here/../LICENSE" "$stage/LICENSE"
+        echo "a licence" > "$stage/THIRD-PARTY-NOTICES"
+        programs="weavr weavr-core LICENSE THIRD-PARTY-NOTICES"
+    fi
     tarball="$serve/releases/files/weavr-$1-$target.tar.gz"
     # shellcheck disable=SC2086
     tar -czf "$tarball" -C "$stage" $programs
@@ -117,6 +123,8 @@ check() { # name condition-result output
 out="$(install)"
 echo "$out" | grep -q "installed weavr " && [ -x "$bin/weavr" ] && [ -x "$bin/weavr-core" ]
 check "fresh install" $? "$out"
+[ "$(ls -A "$bin" | sort | tr '\n' ' ')" = "weavr weavr-core " ]
+check "nothing but the two programs is put there" $? "$(ls -A "$bin")"
 echo "$out" | grep -q "installing weavr 0.1.0-latest ($target)"
 check "this machine's build and its own version are named" $? "$out"
 

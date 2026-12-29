@@ -197,7 +197,12 @@ mod tests {
     #[test]
     fn programs_are_replaced_and_other_files_stay() {
         let programs = [crate::file_name("weavr-core"), crate::file_name("weavr")];
-        let new = folder(&[(&programs[0], "new core"), (&programs[1], "new")]);
+        // An archive holds the licences too (ci/notices.py). They are not installed.
+        let new = folder(&[
+            (&programs[0], "new core"),
+            (&programs[1], "new"),
+            ("LICENSE", "theirs"),
+        ]);
         let left = format!("weavr{OLD}2026{}", std::env::consts::EXE_SUFFIX);
         let place = folder(&[
             (&programs[1], "old"),
