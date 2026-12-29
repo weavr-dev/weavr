@@ -5,7 +5,7 @@
 
 **Labels:** ✅ a decision, with its date · 🟡 a proposal of this spec, becomes ✅ when approved. What has no label is 🟡.
 
-**In short:** Every computer makes a key of its own. A message leaves it locked for the computers of its readers, and shows them which computer wrote it. The server passes it on. A team has nothing to set up. Why it is done this way, what comes in later slices and what a server that was taken over can still do stand in ADR-0028. This is the first slice: the messages.
+**In short:** Every computer makes a key of its own. A message leaves it locked for the computers of its readers, and shows them which computer wrote it. The server passes it on. A team has nothing to set up. Why it is done this way, the later slices and what a server that was taken over can still do stand in ADR-0028. This is the first slice.
 
 The relay is a separate, closed service; only its protocol is described here.
 
@@ -62,7 +62,7 @@ Expected: `Link.send` and `EnvelopeHandler` of `relay`.
 | K-1 | A computer makes one team key for each registration, without a question. The private key is only in the secure store. If it cannot be read, messages wait and the panel says why. If it is gone while the login is still there, no second one is made: the panel asks for a new login |
 | K-2 | The key is deleted when its person logs out or removes the account here, and by K-3. That the server no longer accepts this computer deletes neither the key nor the list of K-4: it only means that a login is needed |
 | K-3 | **A new login on the same computer.** The order is: the login is confirmed; its credential and its new key are stored; the earlier key introduces the new one (N-5, without a code, since both are here) and that is written down; only then the earlier key is deleted. The list of K-4 notes the earlier registration until then, so its key is found also when nothing else here knows that login any more. Neither key nor list goes when a login merely begins. If the service stops on the way, the next start goes on |
-| K-4 | **The list of known computers belongs to the account and stays,** as its messages do: over a logout, a new login, a removal and a switch. It has nothing confidential in it. It is one file with a part for each account, so a switch moves nothing |
+| K-4 | **The list of known computers belongs to the account and stays,** as its messages do: over a logout, a new login, a removal and a switch. It has nothing confidential in it. One file has a part for each account, so a switch moves nothing |
 | K-5 | Where the secure store does not outlast a restart of the system, as on Linux today, no key is made. That computer goes on as in 3.5 without a key, and says so |
 
 ### 3.2 Which computers are known
@@ -85,7 +85,7 @@ A computer on the list is known in one of these ways:
 | N-3 | **A new computer of somebody known is not confirmed,** also if that person had left the team. Nor is one whose first key comes after the last day (3.5), nor anybody of another account that comes with a login that is known already. It gets no message. What it writes is not shown, not kept and not confirmed; the room has one line that says who it seems to be. Its messages wait at their writer and come once it is confirmed |
 | N-4 | **By a press** (✅ 2026-12-29, decided by: founder). "It is elif" is offered only if the server names no other computer of elif that may introduce the new one. If there is one, the line says that elif can confirm it there. A server could stop naming that one so that the press is offered; then the room says that it is no longer named, and that is a reason to call. A press believes the server for the key; a code does not |
 | N-5 | **One's own new computer.** The earlier ones ask "Is it yours?". The new one shows a code of 16 characters, and its owner types it into an earlier one. That one then introduces it to the computers of all teammates; for whoever is away the word waits, as a message does. The new one gets the earlier one's list right after the code, once, and that counts more than what the server named. Before that it gets none of one's messages |
-| N-6 | **Comparing** with a teammate: one computer shows a code, its owner reads it out on a call, the other types it. The two computers compare their keys, not the people. It says something about these two, and about computers that one of them introduced, not about others from first sight |
+| N-6 | **Comparing** with a teammate: one computer shows a code, its owner reads it out on a call, the other types it. The two computers compare their keys, not the people. It covers these two and computers that one of them introduced, not others from first sight |
 | N-7 | **Removing.** Whoever takes one of their computers out of the account has it told to all teammates' computers at once, by the computer at which they do it, and the room says so. It counts there even if the server goes on naming that computer, and over a restart. If two computers remove each other, in whatever order, both are not confirmed. Only comparing by a code brings one back |
 | N-8 | An introduction or a removal counts only from a computer that may (table above), for its own account, and if it is newer than the last one from there. The earlier key of K-3 may introduce its successor also after the server stopped naming it |
 | N-9 | A computer that the server no longer names gets nothing more, and the room says so |
@@ -114,7 +114,7 @@ A computer on the list is known in one of these ways:
 
 ### 3.5 Moving over
 
-**The last day** of messages that are not locked is two weeks after the first release that locks them (✅ two weeks: 2026-12-29, decided by: founder). It stands in the program, so nobody can prolong it by holding releases back. After it the same program refuses them; no update is needed.
+**The last day** of messages that are not locked is two weeks after the first release that locks them (✅ two weeks: 2026-12-29, decided by: founder). It stands in the program, which refuses them afterwards without an update, so nobody can prolong it by holding releases back.
 
 | | Until the last day | Afterwards |
 | --- | --- | --- |
@@ -125,12 +125,11 @@ A computer on the list is known in one of these ways:
 | A computer that was known without a key gets one | Taken as it is | N-3, with words of its own |
 | The server does not name `sealed.1` | As the first row, if no key of that reader is known; otherwise it waits | It waits |
 
-- So **once a key of a person is known, nothing goes to them or comes from them unlocked.** An older second computer of theirs is silent until it is updated.
-- No setting changes the table, and that the server calls somebody old changes nothing once their key is known.
+- So **once a key of a person is known, nothing goes to them or comes from them unlocked,** whatever a setting or the server says. An older second computer of theirs is silent until it is updated.
 
 **How the day is set.** The pull request that opens the feature for releases writes it into one place in the source: the planned day of the release and fourteen days. A build with the feature and without a day fails. The check before a release refuses the first one if fewer than ten days are left, and every later one whose day is later than that of the release before it. Only the service knows the day; surfaces show what it says.
 
-**Which clock counts.** It is over when the latest of these is past the last day: the computer's clock, the server's time in `welcome`, the day the program was built, and a time inside a message that was opened. Once over, that is written down and stays. So a clock that is behind does not keep the old way open. One that is ahead ends it early: older teammates then wait until they have updated, and nothing is less safe.
+**Which clock counts.** It is over when the latest of these is past the last day: the computer's clock, the server's time in `welcome`, the day the program was built, and a time inside a message that was opened. Once over, that is written down and stays. So a clock that is behind does not keep the old way open. One that is ahead ends it early, which is less convenient and not less safe.
 
 ## 4. Contract
 
@@ -191,7 +190,7 @@ Text 8 KiB, as before, checked at both ends. 100 boxes, so that an envelope stay
 
 ### 4.4 Between the service and its surfaces
 
-What a message may start is decided in the service, so every app gets the same answer.
+The service decides what a message may start.
 
 | Part | New |
 | --- | --- |
@@ -230,7 +229,7 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | Cannot be opened | Something came in elif's name that elif's computer did not send. It is not shown. |
 | Clocks | The clocks here and at elif's computer differ by more than a day. The message comes when they are right. |
 
-**What is not said yet** (✅ 2026-12-29, decided by: founder). Until the last day has passed **and** somebody independent has reviewed this, no screen and no page says that the server cannot read messages. Until then only the lines above are shown, and nothing where a message is locked. The sentence that messages pass through the server and are not kept there stays; it is true either way.
+**What is not said yet** (✅ 2026-12-29, decided by: founder). Until the last day has passed **and** somebody independent has reviewed this, no screen and no page says that the server cannot read messages. A locked message shows nothing. The sentence that messages pass through the server and are not kept there stays; it is true either way.
 
 The words come from the catalogs, in English and Turkish.
 
@@ -246,7 +245,7 @@ The words come from the catalogs, in English and Turkish.
 | D-6 | What an unconfirmed computer writes is held back and not marked: its text could ask for the very press it needs | 🟡 |
 | D-7 | No new dependency | 🟡 |
 
-No question is open. The five of v1 are answered by D-2 to D-4 and, for names of terminals and for keys that renew themselves, by ADR-0028.
+No question is open: those of v1 are answered by D-2 to D-4 and ADR-0028.
 
 ## 7. Acceptance criteria
 
@@ -281,7 +280,7 @@ No question is open. The five of v1 are answered by D-2 to D-4 and, for names of
 
 ## 8. What a review has to look at
 
-The rules of 3.2 and the table of 3.5 above all: every way in which a computer becomes confirmed, and every way in which something could leave unlocked. Then `K` and `XXpsk0` with these prologues, whether a proof that only the reader can check is enough for all of ADR-0028, what is left after a logout, and whether people understand what they press.
+Above all 3.2 and 3.5: every way in which a computer becomes confirmed or something could leave unlocked. Then `K` and `XXpsk0` with these prologues, point 4 of ADR-0028, what is left after a logout, and whether people understand what they press.
 
 ## 9. Known gaps
 
@@ -290,7 +289,7 @@ The rules of 3.2 and the table of 3.5 above all: every way in which a computer b
 - **Linux** has no key until its store outlasts a restart; the login is lost there in the same way. After the last day messages stand still there. No app for Linux is published yet, so this concerns phones that read through such a computer.
 - A stolen computer can introduce others, and remove the honest ones, until its owner removes it. The rooms show both; comparing puts it right.
 - An account that is kept here and not in use has no key until somebody switches to it. After the last day its teammates have to confirm it.
-- A team whose members have more than 100 computers with keys cannot write to everyone. A message in several parts is for the slice that needs it.
+- A team whose members have more than 100 computers with keys cannot write to everyone.
 - What is confirmed at one of somebody's computers is not known at their others. The length of a message can be guessed.
 - Harmful software under the owner's user reads the messages and can change the list, as with everything in the state folder.
 
