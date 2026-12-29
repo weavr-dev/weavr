@@ -47,6 +47,16 @@ impl Keeper {
         }
     }
 
+    /// With a store of a test's own, on a system that keeps it.
+    #[cfg(test)]
+    pub(super) fn in_test(paths: &StatePaths, store: PathBuf) -> Keeper {
+        Keeper {
+            paths: paths.clone(),
+            test: Some(store),
+            os: "linux",
+        }
+    }
+
     fn slot(&self, server: &str, device: &str) -> Slot {
         Slot::team_key(server, device, self.test.clone())
     }
@@ -97,13 +107,9 @@ impl Keeper {
             Some(noted) if noted == *key.public() => {}
             Some(_) => return Ok(Own::Lost),
             None => {
-                known.registrations.push(Registration {
-                    server: account.server.clone(),
-                    device: computer.device.clone(),
-                    key: key.public().clone(),
-                    ends: false,
-                    other_key: None,
-                });
+                let (server, device) = (&account.server, computer.device.clone());
+                let new = Registration::new(server, device, key.public().clone());
+                known.registrations.push(new);
                 known::save(&self.paths, all)?;
             }
         }

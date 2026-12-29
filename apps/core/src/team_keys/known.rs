@@ -16,6 +16,7 @@ use weavr_protocol::{ComputersBody, PersonComputers, is_id};
 use weavr_types::shown_text;
 
 use super::who::{AccountId, Computer, DeviceId, PublicKey, There};
+use super::word::Word;
 use crate::account::Account;
 use crate::kept;
 use crate::paths::StatePaths;
@@ -59,6 +60,8 @@ pub(crate) enum Doubt {
     LateKey,
     /// Its account came with the login of somebody else who is known.
     SameLogin,
+    /// It and another one of its account have removed each other (N-7). No press brings it back.
+    Disputed,
 }
 
 impl Way {
@@ -100,16 +103,45 @@ pub(crate) struct KnownComputer {
     pub unnamed: Option<i64>,
     /// Since when the server names another key for it (N-10).
     pub other_key: Option<i64>,
+    /// The same for another computer of its person, or for its own word while the two compared.
+    #[serde(default)]
+    pub told_other: Option<i64>,
+    /// The number of the last word that was taken from it (N-8).
+    #[serde(default)]
+    pub heard: u64,
+    /// The computer that removed it; `None` also where that was this one (N-7).
+    #[serde(default)]
+    pub removed_by: Option<DeviceId>,
 }
 
 impl KnownComputer {
+    pub(super) fn new(device: DeviceId, name: String, way: Way, now: i64) -> KnownComputer {
+        KnownComputer {
+            device,
+            name,
+            key: None,
+            way,
+            since_ms: now,
+            unnamed: None,
+            other_key: None,
+            told_other: None,
+            heard: 0,
+            removed_by: None,
+        }
+    }
+
+    /// Whether nobody names another key for it than the known one.
+    pub(super) fn is_undoubted(&self) -> bool {
+        self.other_key.is_none() && self.told_other.is_none()
+    }
+
     /// Whether messages to its person are locked for it, once it has a key.
     fn gets_messages(&self) -> bool {
-        self.way.is_known() && self.unnamed.is_none() && self.other_key.is_none()
+        self.way.is_known() && self.unnamed.is_none() && self.is_undoubted()
     }
 
     /// The computer with the key that stands here; `None` as long as it has none.
-    fn there(&self, account: &AccountId) -> Option<There> {
+    pub(super) fn there(&self, account: &AccountId) -> Option<There> {
         let computer = Computer {
             account: account.clone(),
             device: self.device.clone(),
@@ -161,6 +193,25 @@ pub(crate) struct Registration {
     pub ends: bool,
     /// Since when the server names another key for it (N-10).
     pub other_key: Option<i64>,
+    /// Of an earlier one: since when it introduces its successor, and who confirmed that (K-3).
+    #[serde(default)]
+    pub introduces: Option<i64>,
+    #[serde(default)]
+    pub confirmed: BTreeSet<DeviceId>,
+}
+
+impl Registration {
+    pub(super) fn new(server: &str, device: DeviceId, key: PublicKey) -> Registration {
+        Registration {
+            server: server.to_owned(),
+            device,
+            key,
+            ends: false,
+            other_key: None,
+            introduces: None,
+            confirmed: BTreeSet::new(),
+        }
+    }
 }
 
 /// Whose list it is, as the server said at the login.
@@ -201,6 +252,20 @@ pub(crate) struct Known {
     /// The teams that were named so far.
     pub teams: BTreeSet<String>,
     pub people: Vec<Person>,
+    /// What this computer says of the others of its account, and who confirmed which number of it.
+    #[serde(default)]
+    pub word: Word,
+    #[serde(default)]
+    pub confirmed: BTreeMap<DeviceId, u64>,
+    /// The computers that were taken out of the account here, the newest last (N-7).
+    #[serde(default)]
+    pub removed: Vec<DeviceId>,
+    /// Those that are being taken out: whether the server did it, its next list says.
+    #[serde(default)]
+    pub leaving: BTreeSet<DeviceId>,
+    /// This computer, since its login: no other one of the account has said that it knows it (N-5).
+    #[serde(default)]
+    pub joins: Option<DeviceId>,
 }
 
 /// By the name that an account has on this computer.
@@ -223,6 +288,14 @@ fn file(paths: &StatePaths) -> PathBuf {
     paths.root.join(FILE)
 }
 
+/// The files as they were read or written last: to ask of each key once more whether it protects
+/// anything takes longer than all the rest.
+static LAST: Mutex<BTreeMap<PathBuf, (Vec<u8>, All)>> = Mutex::new(BTreeMap::new());
+
+fn last() -> MutexGuard<'static, BTreeMap<PathBuf, (Vec<u8>, All)>> {
+    LAST.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Every account's part; nobody's where there is no file. An error if there is one that is not
 /// this program's, or not whole.
 pub(super) fn load(paths: &StatePaths) -> io::Result<All> {
@@ -230,6 +303,11 @@ pub(super) fn load(paths: &StatePaths) -> io::Result<All> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(All::new()),
         read => read?,
     };
+    if let Some((before, accounts)) = last().get(&file(paths))
+        && *before == text
+    {
+        return Ok(accounts.clone());
+    }
     let foreign = |why| io::Error::new(io::ErrorKind::InvalidData, why);
     // Without the words of the parser, which quotes what it found.
     let read: File<All> = serde_json::from_slice(&text).map_err(|_| foreign("not a list"))?;
@@ -237,7 +315,11 @@ pub(super) fn load(paths: &StatePaths) -> io::Result<All> {
         return Err(foreign("of another version"));
     }
     match read.accounts.values().all(Known::is_sound) {
-        true => Ok(read.accounts),
+        true => {
+            let now = (text, read.accounts.clone());
+            last().insert(file(paths), now);
+            Ok(read.accounts)
+        }
         false => Err(foreign("it contradicts itself")),
     }
 }
@@ -248,7 +330,11 @@ pub(super) fn save(paths: &StatePaths, accounts: &All) -> io::Result<()> {
     let text = serde_json::to_vec_pretty(&File { version, accounts }).map_err(io::Error::other)?;
     let written = crate::files::write(&file(paths), &text);
     CHANGES.fetch_add(1, Ordering::Relaxed);
-    written
+    written?;
+    if accounts.values().all(Known::is_sound) {
+        last().insert(file(paths), (text, accounts.clone()));
+    }
+    Ok(())
 }
 
 /// Rises with every writing of a list, so that whoever keeps one in memory knows when to read it
@@ -257,6 +343,26 @@ static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn changes() -> u64 {
     CHANGES.load(Ordering::Relaxed)
+}
+
+/// Changes what is known for `account`, and writes it down if that changed anything. After an error
+/// nothing has changed.
+pub(super) fn change<T>(
+    paths: &StatePaths,
+    account: &Account,
+    change: impl FnOnce(&mut Known) -> T,
+) -> io::Result<T> {
+    let _one = alone();
+    let mut all = load(paths)?;
+    let id = kept::id(account);
+    let mut known = all.remove(&id).unwrap_or_default();
+    let before = known.clone();
+    let done = change(&mut known);
+    if known != before {
+        all.insert(id, known);
+        save(paths, &all)?;
+    }
+    Ok(done)
 }
 
 /// What is known for `account`.
@@ -273,22 +379,22 @@ pub(super) struct Whole {
     pub people: Vec<PersonComputers>,
 }
 
-/// What the server says of one person, read: whoever has it need not ask what is an id or a key.
-struct Said<'a> {
-    account: AccountId,
-    login: &'a str,
-    computers: Vec<SaidComputer<'a>>,
+/// What somebody says of one person, read: whoever has it need not ask what is an id or a key.
+pub(super) struct Said<'a> {
+    pub account: AccountId,
+    pub login: &'a str,
+    pub computers: Vec<SaidComputer<'a>>,
 }
 
-struct SaidComputer<'a> {
-    device: DeviceId,
-    name: &'a str,
-    key: Option<PublicKey>,
+pub(super) struct SaidComputer<'a> {
+    pub device: DeviceId,
+    pub name: &'a str,
+    pub key: Option<PublicKey>,
 }
 
 impl Said<'_> {
     /// `None` if a key in it protects nothing.
-    fn read(person: &PersonComputers) -> Option<Said<'_>> {
+    pub(super) fn read(person: &PersonComputers) -> Option<Said<'_>> {
         let computers = person.computers.iter().map(|c| {
             Some(SaidComputer {
                 device: DeviceId::read(&c.device).ok()?,
@@ -464,6 +570,16 @@ impl Known {
                 }
             }
         }
+        if team.is_none() {
+            // Whether what was being taken out here is out: a stop came before the server's answer.
+            let named = people.iter().flat_map(|p| &p.computers);
+            let named: BTreeSet<_> = named.map(|c| &c.device).collect();
+            for device in std::mem::take(&mut next.leaving) {
+                if !named.contains(&device) {
+                    next.takes_out(own, &device, at.now);
+                }
+            }
+        }
         let computers = next.people.iter().map(|p| p.computers.len());
         if !fit(computers) || next.teams.len() > MOST {
             return Err("the list is full");
@@ -528,15 +644,14 @@ impl Known {
                     let its = &mut self.people[n].computers[i];
                     its.unnamed.get_or_insert(at.now);
                 }
-                None => self.people[who].computers.push(KnownComputer {
-                    device: computer.device.clone(),
-                    name: shown_name(computer.name),
-                    key: computer.key.clone(),
-                    way,
-                    since_ms: at.now,
-                    unnamed: None,
-                    other_key: None,
-                }),
+                None => {
+                    let name = shown_name(computer.name);
+                    let new = KnownComputer::new(computer.device.clone(), name, way, at.now);
+                    let key = computer.key.clone();
+                    self.people[who]
+                        .computers
+                        .push(KnownComputer { key, ..new });
+                }
             }
         }
         let named: BTreeSet<_> = said.computers.iter().map(|c| &c.device).collect();
@@ -629,7 +744,7 @@ impl Person {
 }
 
 impl KnownComputer {
-    fn is_in_doubt(&mut self, why: Doubt, now: i64) {
+    pub(super) fn is_in_doubt(&mut self, why: Doubt, now: i64) {
         if self.way != Way::Gone {
             (self.way, self.since_ms) = (Way::NotConfirmed(why), now);
         }
@@ -642,6 +757,9 @@ impl KnownComputer {
         }
         self.unnamed = self.unnamed.or(other.unnamed);
         self.other_key = self.other_key.or(other.other_key);
+        self.told_other = self.told_other.or(other.told_other);
+        self.heard = self.heard.max(other.heard);
+        self.removed_by = self.removed_by.take().or(other.removed_by);
         let is_same_key = match (&self.key, other.key) {
             (Some(key), Some(other)) => *key == other,
             (None, other) => {
@@ -673,4 +791,4 @@ impl KnownComputer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

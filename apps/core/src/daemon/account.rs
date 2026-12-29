@@ -140,9 +140,11 @@ impl DaemonHandler {
                 }
                 Request::DeviceRemove { device } => {
                     let account = account::load(paths);
-                    if devices::remove(paths, &device).await?
-                        && let Some(account) = account
-                    {
+                    #[cfg(feature = "lock-messages")]
+                    let removed = self.removes(account.as_ref(), &device).await;
+                    #[cfg(not(feature = "lock-messages"))]
+                    let removed = devices::remove(paths, &device).await;
+                    if removed? && let Some(account) = account {
                         let _alone = self.logins.alone().await;
                         self.key_ends(&account).await;
                         self.leave(&account).await;
@@ -249,6 +251,8 @@ impl DaemonHandler {
             // All that it has here belongs to the login it was kept with.
             Some(kept) => (kept, end_at_relay(&account, &credential).await),
             None => {
+                #[cfg(feature = "lock-messages")]
+                self.team_keys.is_logged_in(&account);
                 if let Err(e) = credentials::keep(&self.paths, &account, &credential) {
                     end_at_relay(&account, &credential).await;
                     return Err(not_saved(e));

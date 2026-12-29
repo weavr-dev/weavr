@@ -18,17 +18,20 @@
 )]
 
 mod check;
+mod joining;
 mod key;
 mod known;
 mod lock;
 mod named;
 mod note;
 mod who;
+mod word;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use {
+    joining::Moment,
     key::{Keeper, Own},
     known::{Known, Person},
     named::Keys,

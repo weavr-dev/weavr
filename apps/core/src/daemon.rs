@@ -4,6 +4,8 @@ mod account;
 mod agents;
 mod asking;
 mod background;
+#[cfg(feature = "lock-messages")]
+mod computers;
 mod continuing;
 mod followed;
 mod helpers;

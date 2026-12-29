@@ -80,9 +80,11 @@ impl DaemonHandler {
         });
     }
 
-    /// The list of known computers may have changed: messages that waited for that go on.
+    /// The list of known computers may have changed: others hear of it, and messages that waited for
+    /// that go on.
     #[cfg(feature = "lock-messages")]
     pub(super) fn computers_changed(&self) {
+        self.carry_notes();
         if self.talk.computers_changed() {
             self.link.reload();
         }
@@ -141,8 +143,8 @@ impl LinkHooks for Hooks {
                 return h.phones(envelope);
             }
             #[cfg(feature = "lock-messages")]
-            if h.team_keys.on_envelope(&envelope) {
-                return h.computers_changed();
+            if h.on_computers(&envelope) {
+                return;
             }
             if h.talk.on_envelope(&envelope) {
                 return;
@@ -163,6 +165,8 @@ impl LinkHooks for Hooks {
             return h.link.reload();
         }
         h.talk.turn();
+        #[cfg(feature = "lock-messages")]
+        h.carry_notes();
         h.publish();
         let runtime = h.runtime.clone();
         runtime.spawn(async move { h.compare_shares(crate::teams::grants(&h.paths)).await });

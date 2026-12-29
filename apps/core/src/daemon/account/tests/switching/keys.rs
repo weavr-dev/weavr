@@ -747,3 +747,68 @@ async fn ac_27_another_account_of_the_same_login_goes_on_with_the_list() {
     })
     .await;
 }
+
+/// N-5: a login says that this computer is new; and what the server brings goes to the right place.
+#[tokio::test(flavor = "multi_thread")]
+async fn n_5_a_login_makes_this_computer_a_new_one_of_its_account() {
+    let name = "n_5_a_login_makes_this_computer_a_new_one_of_its_account";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    pc.is_linked().unwrap();
+    let joins = |login: &str| {
+        let server = pc.said.lock().unwrap().server.clone();
+        let its = kept::id(&account_of(login, "dev_0", &server));
+        list(pc.dir.path())[its]["joins"].clone()
+    };
+    // One that was logged in before there were keys is not.
+    assert!(joins("elif").is_null());
+    logged_in(pc.added("naz", "dev_9").await);
+    assert_eq!(joins("naz"), "dev_9");
+    pc.turns_to("elif").await;
+    logged_in(pc.switch("naz").await);
+    assert_eq!(joins("naz"), "dev_9", "a switch is no login");
+}
+
+/// N-7 through the service: told to teammates, whatever became of the server's answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
+    let name = "n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let own = json!({"version": 1, "type": "computers", "message_id": "msg_c",
+        "sender_device_id": "relay", "sender_account_id": "acc_relay",
+        "sent_at": "2026-12-29T09:15:00Z", "body": {"people": [{"account": "acc_elif",
+        "login": "elif", "computers": [{"device": "dev_7", "name": "Laptop", "key": OTHER}]}]}});
+    for does_all in [true, false] {
+        fresh(&store);
+        let pc = Computer::new(&store).await;
+        pc.is_linked().unwrap();
+        let h = &pc.handler;
+        assert!(h.on_computers(&serde_json::from_value(own.clone()).unwrap()));
+        pc.said.lock().unwrap().does_all = does_all;
+        h.link.close().await;
+        let mut old = h.link.stand_in_with("acc_elif", &["talk"]);
+        let device = "dev_7".to_owned();
+        let reply = pc.ask(Request::DeviceRemove { device }).await;
+        assert_eq!(reply == Response::Saved, does_all, "{reply:?}");
+        let way = if does_all { "gone" } else { "first_sight" };
+        assert_eq!(pc.known("elif")[1], known("dev_7", way, OTHER));
+        // Never to a server that does not know what it is; and nothing counts as tried there.
+        assert!(old.try_recv().is_err());
+        let mut link = h
+            .link
+            .stand_in_with("acc_elif", &["talk", weavr_protocol::SEALED]);
+        h.carry_notes();
+        let left = left_over(&mut link);
+        assert_eq!(left.len(), usize::from(does_all), "{left:?}");
+        if does_all {
+            assert_eq!(
+                (&left[0]["type"], &left[0]["body"]["device"]),
+                (&json!("sealed_note"), &json!("dev_c"))
+            );
+        }
+    }
+}

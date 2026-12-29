@@ -208,6 +208,16 @@ impl Link {
         }
     }
 
+    /// Whether the relay of the link that stands named this feature.
+    #[cfg(feature = "lock-messages")]
+    pub fn knows(&self, feature: &str) -> bool {
+        let outbox = self.outbox.lock();
+        outbox.is_ok_and(|o| {
+            let mut named = o.iter().flat_map(|link| &link.features);
+            named.any(|f| f == feature)
+        })
+    }
+
     /// Whether an envelope of `account` could leave now.
     pub fn stands(&self, account: &str) -> bool {
         let outbox = self.outbox.lock();
