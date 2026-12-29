@@ -75,7 +75,9 @@ A mod gets what its own version asks for and you agreed to, and nothing else. If
 
 ### Lines that nobody shows you first
 
-**Lines for agents without asking** and **Starts agents without asking** are switches in the settings of one mod, and they are off at first. Think before you turn it on: an agent then works without you, and what it reads can be written by anybody. These limits hold also then, and no mod can change them:
+**Lines for agents without asking** and **Starts agents without asking** are switches in the settings of one mod, and they are off at first. The same switch stands on the card that shows you a line or a new agent, for example **From now on Triggers writes to agents without asking**. It counts once you press **Send** or **Start** on that card; with **Not now** nothing changes. Where Weavr shows you the card in any case, there is no switch on it. You turn it off again in the settings of the mod.
+
+Think before you turn it on: an agent then works without you, and what it reads can be written by anybody. These limits hold also then, and no mod can change them:
 
 - A line or a new agent is shown to you first where a teammate could see the terminal, or where Weavr cannot tell.
 - It is also shown to you first if the mod was updated or started again while it waited.
@@ -91,7 +93,7 @@ Anybody can publish. The app writes on each entry whether somebody at Weavr has 
 
 Every mod that is on and has a panel stands under **Mods** in the list of terminals. A press shows its panel or hides it. Drag a panel by its name to another side of the window, or use the three dots at its top: [the desktop app](desktop-app.md) says how. **Make it small**, there or in the head of the panel, leaves only two letters of its name at that side: point at them, and the panel opens beside them, so that you can go on to the next two letters.
 
-A panel that is only a line high, such as a status line, shows no buttons. Right-click it for the same menu: it also has **Settings of this mod** and **Show its buttons**.
+A panel that is only a line high, such as a status line, shows no buttons. Right-click it for the same menu: it also has **Settings of this mod** and **Show its buttons**. The two letters of a small panel have this menu too, by a right click, and the panel that opens beside them has it at its three dots.
 
 In the settings, under **Installed**, each mod is one row that you can turn on or off or remove. **Settings** opens its own page:
 

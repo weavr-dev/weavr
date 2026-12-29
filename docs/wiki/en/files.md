@@ -31,6 +31,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `weavr.db` | Workspaces, tabs, panes and the list of terminals |
 | `settings.json` | Settings of the terminal interface |
 | `app.json` | Settings of the desktop app, pinned terminals, team commands |
+| `app-star.json` | Whether the app has already asked for a star |
 | `account.json` | Which account and which name this computer has. No password and no key |
 | `accounts` | The other accounts kept here, each with what it shares and its paired browsers. No password and no key |
 | `grants.json` | What you share |

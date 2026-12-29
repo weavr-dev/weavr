@@ -31,6 +31,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `weavr.db` | Çalışma alanları, sekmeler, paneller ve terminallerin listesi |
 | `settings.json` | Terminal arayüzünün ayarları |
 | `app.json` | Masaüstü uygulamasının ayarları, sabitlenmiş terminaller, ekip komutları |
+| `app-star.json` | Uygulamanın yıldızı daha önce isteyip istemediği |
 | `account.json` | Bu bilgisayarda hangi hesap ve hangi ad olduğu. Parola ve anahtar yoktur |
 | `accounts` | Burada duran öteki hesaplar; her birinin paylaştıkları ve eşleştirilen tarayıcıları. Parola ve anahtar yoktur |
 | `grants.json` | Paylaştıkların |

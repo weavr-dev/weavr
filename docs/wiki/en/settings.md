@@ -38,6 +38,16 @@ Open them with `Ctrl+,`. Every change works at once.
 | **Before closing a terminal** | **Always ask**, or **Close at once** what is idle. Where something goes on, Weavr asks in any case | Close at once |
 | **Go on after a restart** | Agents and shells start again by themselves, in every workspace. No agent begins to work by itself | On |
 | **Show pasted text open** | In Claude Code, up to 50 pasted lines stand in your message as if you had typed them. Off, Claude Code folds them to one line | On |
+| **Start Weavr's service when I sign in** | The local service starts as soon as you sign in to the computer, without a window. [Remote access](browser.md), if it is on, then works before you open Weavr | Off |
+| **Open the window as well** | The app opens too. With **Go on after a restart** on, your terminals then go on by themselves | Off |
+
+About the last two:
+
+- Terminals from before wait until the window is open. With the service alone you reach your workspaces from a browser and can open new terminals there.
+- **Nothing starts before you have signed in** to Windows or to the Mac. After a power cut the computer has to come on again, and you have to sign in.
+- To turn it off, turn off the first switch: the second goes with it. Nothing that runs ends by that.
+- If you turned Weavr off in the settings of Windows, both switches stand still, and a button leads to the place where you can allow it again. A Mac does not tell Weavr about its Login Items: look there yourself.
+- A Weavr that you built yourself or that runs from another folder cannot start by itself.
 
 ### Mods and themes
 
@@ -81,7 +91,7 @@ Your own terminals in your own browser. Off until you turn it on. See [your term
 
 ### About
 
-The version, the licence, and the licences of Weavr's parts.
+The version, the licence, the licences of Weavr's parts, and **Star it on GitHub**. Weavr asks for a star once in a line over the terminals; nothing depends on it.
 
 ## In the terminal interface
 

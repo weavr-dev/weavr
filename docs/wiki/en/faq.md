@@ -43,6 +43,10 @@ No. They run in the local service. They end when you end them, when you restart 
 
 Workspaces, tabs, panes, shells and agents. Claude Code goes on with its conversation. A command that ran in a shell is not started again.
 
+### Does Weavr start with the computer?
+
+Not by itself. In the app for Windows and macOS you can turn it on under **Settings** → **Terminals**: only the local service, or the window as well. Either starts once you have signed in to the computer, also after a power cut. See [settings](settings.md).
+
 ### Can I use another shell?
 
 Yes. Without a choice Weavr takes the Command Prompt on Windows and your usual shell elsewhere. Name another one:

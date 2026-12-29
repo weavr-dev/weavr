@@ -38,6 +38,16 @@ Listenin ne gösterdiği ve küçükken ne yaptığı [masaüstü uygulaması](d
 | **Bir terminal kapanmadan önce** | **Hep sor** ya da boşta olanı **Hemen kapat**. Süren bir iş varsa Weavr her durumda sorar | Hemen kapat |
 | **Yeniden başlayınca kaldığı yerden sür** | Ajanlar ve kabuklar her çalışma alanında kendiliğinden yeniden başlar. Hiçbir ajan kendiliğinden işe koyulmaz | Açık |
 | **Yapıştırılan metni açık göster** | Claude Code'da yapıştırdığın 50 satıra kadar metin, kendin yazmışsın gibi mesajında durur. Kapalıyken Claude Code onu tek satıra katlar | Açık |
+| **Oturum açınca Weavr'ın servisi başlasın** | Bilgisayarda oturum açar açmaz yerel servis penceresiz başlar. [Uzaktan erişim](browser.md) açıksa sen Weavr'ı açmadan da çalışır | Kapalı |
+| **Pencere de açılsın** | Uygulama da açılır. **Yeniden başlayınca kaldığı yerden sür** açıksa terminallerin de kendiliğinden sürer | Kapalı |
+
+Son ikisi için:
+
+- Önceki terminaller pencere açılana kadar bekler. Yalnızca servis başladıysa bir tarayıcıdan çalışma alanlarına ulaşır, orada yeni terminal açabilirsin.
+- Windows'ta ya da Mac'te **oturum açmadan hiçbir şey başlamaz**. Elektrik kesintisinden sonra bilgisayarın yeniden açılması ve senin oturum açman gerekir.
+- Kapatmak için ilk anahtarı kapat: ikincisi de onunla kapanır. Çalışan hiçbir şey bundan dolayı bitmez.
+- Weavr'ı Windows ayarlarından kapattıysan iki anahtar da kımıldamaz; bir düğme, yeniden izin verebileceğin yere götürür. Mac, Oturum Açma Öğeleri'ni Weavr'a söylemez: oraya kendin bak.
+- Kendi derlediğin ya da başka bir klasörden çalışan bir Weavr kendiliğinden başlayamaz.
 
 ### Modlar ve temalar
 
@@ -81,7 +91,7 @@ Kendi terminallerin, kendi tarayıcında. Sen açana kadar kapalıdır. Bkz. [te
 
 ### Hakkında
 
-Sürüm, lisans ve Weavr'ın parçalarının lisansları.
+Sürüm, lisans, Weavr'ın parçalarının lisansları ve **GitHub'da yıldız ver**. Weavr yıldızı bir kez, terminallerin üstündeki bir satırda ister; hiçbir şey buna bağlı değildir.
 
 ## Terminal arayüzünde
 
