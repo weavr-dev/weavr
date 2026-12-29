@@ -336,7 +336,11 @@ mod tests {
             "watch the whole terminal live, without typing",
             true,
         ),
-        (May::Type, "watch live and type", cfg!(feature = "share-to-type")),
+        (
+            May::Type,
+            "watch live and type",
+            cfg!(feature = "share-to-type"),
+        ),
     ];
 
     /// AC-12: a program neither offers nor takes what it does not open. Where that is only

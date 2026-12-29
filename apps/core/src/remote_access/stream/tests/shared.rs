@@ -278,7 +278,11 @@ async fn ac_2_ac_11_a_teammates_phone_watches_with_the_code_and_does_nothing_els
             true => phone.typed(1, b"echo giz^li\r"),
             false => phone.say(&tries),
         }
-        assert_eq!(rest(&mut phone).await.1, Some(CloseCode::Invalid), "{tries}");
+        assert_eq!(
+            rest(&mut phone).await.1,
+            Some(CloseCode::Invalid),
+            "{tries}"
+        );
         assert_eq!(shared.process().size(), START, "{tries}");
         assert!(!shared.settles().await.contains("gizli"), "{tries}");
         assert_eq!(shared.service.calls(), Vec::<String>::new(), "{tries}");

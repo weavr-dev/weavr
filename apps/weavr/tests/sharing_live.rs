@@ -160,7 +160,10 @@ async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
         let out = run(&home, &[&["grant", "@deniz", "api"], choice].concat()).await;
         let said = text(&out.stderr);
         assert_eq!(out.status.code(), Some(3), "{choice:?}: {said}");
-        assert!(said.contains("cannot be shared with this version"), "{said}");
+        assert!(
+            said.contains("cannot be shared with this version"),
+            "{said}"
+        );
         assert_eq!(text(&out.stdout), "", "{choice:?}");
         assert_eq!(granted(&asked), None, "{choice:?}");
     }
@@ -274,7 +277,10 @@ async fn the_lists_name_the_choice_and_taking_one_back_ends_both() {
     let out = run(&home, &["grants"]).await;
     let listed = text(&out.stdout);
     let rows: Vec<&str> = listed.lines().collect();
-    assert!(rows[1].contains("\twatch live, without typing\t"), "{listed}");
+    assert!(
+        rows[1].contains("\twatch live, without typing\t"),
+        "{listed}"
+    );
     assert!(rows[3].contains("\twatch live and type\t"), "{listed}");
     for taken in ["view", "control"] {
         let out = run(&home, &["revoke", "@deniz", "api", "--capability", taken]).await;
