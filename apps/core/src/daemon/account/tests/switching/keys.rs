@@ -680,3 +680,70 @@ async fn k_1_a_key_that_can_be_read_again_is_named_on_a_new_link() {
     assert!(!keys.turn(), "once");
     assert_eq!(pc.is_linked_only(), Some(public));
 }
+
+/// AC-27: the server ends the registration of elif, and confirms the next login of elif as another
+/// account; and that at every write.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_27_another_account_of_the_same_login_goes_on_with_the_list() {
+    let name = "ac_27_another_account_of_the_same_login_goes_on_with_the_list";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    at_each_write(&store, 1, async |pc, trouble| {
+        pc.is_linked().unwrap();
+        let (key, before) = (stored(), pc.people("elif"));
+        pc.needs_login(&store, "dev_1");
+        let login = pc.change().await;
+        pc.confirms("other", "dev_9");
+        pc.said.lock().unwrap().confirmed["login"] = json!("Elif");
+        logged_in(pc.wait(&login).await);
+        let here = account::load(&pc.handler.paths).unwrap();
+        assert_eq!(
+            (here.account_id.as_str(), here.login.as_str()),
+            ("acc_other", "Elif")
+        );
+        pc.handler.team_keys.begins(&here).unwrap();
+        assert_eq!(names(), ["dev_1_team", "dev_9_team"]);
+
+        // Another key for can, somebody new, and a second computer of this very account.
+        let other = [
+            ("can", "dev_c", Some(OTHER)),
+            ("naz", "dev_n", Some(OTHER)),
+            ("other", "dev_8", Some(OTHER)),
+        ];
+        let ((), steps) = in_trouble(trouble, async { pc.hears(&other) }).await;
+        let pc = pc.starts_again();
+        pc.handler.team_keys.begins(&here).unwrap();
+        pc.hears(&other);
+        let not_confirmed = "{\"not_confirmed\":\"new\"}";
+        let now = [
+            friend()[0].clone(),
+            known("dev_n", "first_sight", OTHER),
+            known("dev_8", not_confirmed, OTHER),
+        ];
+        assert_eq!(pc.known("other"), now, "{trouble:?}");
+        let people = pc.people("other");
+        assert!(people[0]["computers"][0]["other_key"].is_i64());
+        assert!(people[0]["teams"]["team_1"].is_null());
+        assert!(people[1]["teams"]["team_1"].is_i64(), "the room can say so");
+        let its = &list(pc.dir.path())[kept::id(&here)];
+        assert!(its["went_on"].is_i64());
+        // The earlier account's own part and key stay, and introduce nobody of another account.
+        assert_eq!(
+            (pc.people("elif"), pc.noted("elif")),
+            (before, vec!["dev_1".into()])
+        );
+        assert_eq!(
+            (stored()[0].clone(), pc.noted("other")),
+            (key[0].clone(), vec!["dev_9".into()])
+        );
+        assert!(
+            Keeper::of(&pc.handler.paths)
+                .earlier(&here)
+                .unwrap()
+                .is_empty()
+        );
+        steps
+    })
+    .await;
+}
