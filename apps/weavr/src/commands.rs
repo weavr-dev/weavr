@@ -12,8 +12,8 @@ use std::process::ExitCode;
 use weavr_types::SessionState;
 
 use self::about_account::{
-    account_use, accounts_list, devices_confirm, devices_list, devices_remove, devices_rename,
-    log_in, logout, logout_all, status, whoami,
+    account_use, accounts_list, devices_code, devices_confirm, devices_list, devices_remove,
+    devices_rename, log_in, logout, logout_all, status, whoami,
 };
 use self::about_agents::{
     agents_explain, agents_features, agents_list, agents_template, agents_wait, ask_agent,
@@ -579,6 +579,10 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             action: Some(DevicesAction::Confirm { device }),
             ..
         } => devices_confirm(&mut conn, &paths, m, &device).await,
+        Command::Devices {
+            action: Some(DevicesAction::Code),
+            ..
+        } => devices_code(&mut conn, &paths, m).await,
         Command::Status { json } => status(&mut conn, &paths, m, json).await,
         Command::Grant {
             grantee,

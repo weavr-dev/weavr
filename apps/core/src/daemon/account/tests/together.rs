@@ -273,6 +273,28 @@ async fn n_5_a_new_computer_joins_and_is_taken_out_through_a_real_relay() {
     })
     .await;
 
+    // N-6: the two people compare theirs.
+    let account = Some(whose.clone());
+    let shown = deniz.ask(Request::CodeShow { account }).await;
+    let Response::CodeShown { code, .. } = shown else {
+        panic!("{shown:?}")
+    };
+    let (account, device) = (Some(deniz.account()), None);
+    let compared = Request::CodeEnter {
+        code,
+        account,
+        device,
+    };
+    let compared = elif.ask(compared).await;
+    assert!(
+        matches!(&compared, Response::Compared { login, .. } if login == "deniz"),
+        "{compared:?}"
+    );
+    until("both say so", || {
+        deniz.says(LineCase::Compared) && elif.says(LineCase::Compared)
+    })
+    .await;
+
     let laptop = Pc::of("elif", &server).await;
     background::start(&laptop.handler);
     until("it is new to both", || {

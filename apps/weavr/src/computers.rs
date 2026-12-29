@@ -1,14 +1,18 @@
-//! `weavr team computers`, `weavr team confirm` and `weavr devices confirm` (`conversation-10`
-//! section 5): whom this computer knows, and what its person may do about it. Which computer may be
+//! `weavr team computers`, `weavr team compare`, `weavr team confirm`, `weavr devices code` and
+//! `weavr devices confirm` (`conversation-10` section 5): whom this computer knows, and what its person may do about it. Which computer may be
 //! confirmed, and how, is the service's (WR-ARC-02).
 
-use weavr_client::{KnownBy, KnownComputer, KnownPerson, PairCode};
+use std::time::{Duration, Instant};
+
+use weavr_client::{
+    KnownBy, KnownComputer, KnownPerson, LineCase, PairCode, TalkLine, TalkList, now_ms,
+};
 
 use crate::account::Account;
 use crate::commands::{
-    EXIT_REFUSED, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome, account_failure,
-    ask, confirm, failure, interactive, print_json, printable, remote_failure, unexpected,
-    unknown_to_service,
+    EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
+    account_failure, ask, confirm, failure, interactive, print_json, printable, remote_failure,
+    unexpected, unknown_to_service,
 };
 use crate::ipc::{Connection, Request, Response};
 use crate::messages::Messages;
@@ -36,6 +40,7 @@ fn refused(m: &Messages, server: &str, reply: Response) -> Failure {
             "computer_not_saved" => (EXIT_UNEXPECTED, "error.computer_not_saved"),
             "list_unreadable" => (EXIT_UNEXPECTED, "error.computers_unreadable"),
             "code_not_accepted" => (EXIT_REFUSED, "error.code_not_accepted"),
+            "nobody_to_compare" => (EXIT_REFUSED, "error.nobody_to_compare"),
             "key_unreadable" => (EXIT_UNEXPECTED, "error.key_unreadable"),
             "key_lost" => (EXIT_USAGE, "error.key_lost"),
             "key_not_kept" => (EXIT_UNEXPECTED, "error.key_not_kept"),
@@ -201,14 +206,11 @@ pub(crate) async fn confirm_own(
     device: String,
     name: &str,
 ) -> Outcome {
-    if !interactive() {
-        return Err(failure(EXIT_USAGE, m.get("error.computer_code_person")));
-    }
     let name = printable(name);
     let names = [("computer", &*name)];
-    let typed = ask(&m.fmt("prompt.computer_code", &names)).unwrap_or_default();
+    let code = typed(m, &m.fmt("prompt.computer_code", &names))?;
     let request = Request::CodeEnter {
-        code: PairCode(typed),
+        code,
         account: None,
         device: Some(device),
     };
@@ -219,6 +221,139 @@ pub(crate) async fn confirm_own(
         }
         other => Err(unexpected(m, format!("{other:?}"))),
     }
+}
+
+/// What a person types. Not from the command line, where others could read it.
+fn typed(m: &Messages, prompt: &str) -> Result<PairCode, Failure> {
+    if !interactive() {
+        return Err(failure(EXIT_USAGE, m.get("error.computer_code_person")));
+    }
+    Ok(PairCode(ask(prompt).unwrap_or_default()))
+}
+
+/// With whom this computer is compared.
+pub(crate) struct Teammate {
+    pub account: String,
+    pub login: String,
+}
+
+/// Takes the code that a teammate reads out (N-6).
+pub(crate) async fn enter_theirs(
+    conn: &mut Connection,
+    m: &Messages,
+    server: &str,
+    who: &Teammate,
+) -> Outcome {
+    let login = printable(&who.login);
+    let request = Request::CodeEnter {
+        code: typed(m, &m.fmt("prompt.compare_code", &[("login", &login)]))?,
+        account: Some(who.account.clone()),
+        device: None,
+    };
+    match call(conn, m, server, request).await? {
+        Response::Compared { computer, .. } => {
+            let name = printable(&computer.name);
+            let names = [("login", &*login), ("computer", &*name)];
+            println!("{}", m.fmt("computers.compared", &names));
+            Ok(())
+        }
+        other => Err(unexpected(m, format!("{other:?}"))),
+    }
+}
+
+/// What became of a code that is shown, as far as it is over.
+#[derive(Debug, PartialEq, Eq)]
+enum Fate {
+    /// By this computer.
+    Taken(String),
+    UsedUp,
+}
+
+/// What the service says among its lines of a code that was shown `since` then for `account`.
+fn fate(lines: &[TalkLine], account: &str, since: i64) -> Option<Fate> {
+    let news = lines.iter().filter(|line| line.at_ms >= since);
+    { news }.find_map(|line| match line.case {
+        LineCase::Compared if line.account.as_deref() == Some(account) => {
+            Some(Fate::Taken(line.computer.clone().unwrap_or_default()))
+        }
+        LineCase::CodeUsedUp => Some(Fate::UsedUp),
+        _ => None,
+    })
+}
+
+/// Shows this computer's code, for a teammate or for one's own other computer, and waits until it
+/// was taken, used up or over.
+pub(crate) async fn show_code(
+    conn: &mut Connection,
+    m: &Messages,
+    here: &Account,
+    who: Option<&Teammate>,
+) -> Outcome {
+    // It can be taken as soon as the service knows it, so before its answer is here.
+    let since = now_ms();
+    let server = &here.server;
+    let account = who.map(|who| who.account.clone());
+    let shown = call(conn, m, server, Request::CodeShow { account }).await?;
+    let Response::CodeShown {
+        code,
+        expires_in_secs,
+    } = shown
+    else {
+        return Err(unexpected(m, "no code"));
+    };
+    let ends = Instant::now() + Duration::from_secs(expires_in_secs.into());
+    let login = who.map(|who| printable(&who.login)).unwrap_or_default();
+    let (me, name) = (printable(&here.login), printable(&here.device_name));
+    let minutes = expires_in_secs.div_ceil(60).to_string();
+    let what = match who {
+        Some(_) => m.fmt(
+            "computers.code_theirs",
+            &[("login", &login), ("me", &me), ("minutes", &minutes)],
+        ),
+        None => m.fmt(
+            "computers.code_own",
+            &[("computer", &name), ("minutes", &minutes)],
+        ),
+    };
+    println!(
+        "\n    {}\n\n{what}\n{}",
+        code.0,
+        m.get("computers.code_waits")
+    );
+
+    let whose = who.map_or(&here.account_id, |who| &who.account);
+    let mut known = None;
+    while Instant::now() < ends {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let sealed = true;
+        let list = match call(conn, m, server, Request::Talk { known, sealed }).await? {
+            Response::Talk(list) => list,
+            other => return Err(unexpected(m, format!("{other:?}"))),
+        };
+        let TalkList {
+            revision, lines, ..
+        } = *list;
+        known = Some(revision);
+        match fate(&lines.unwrap_or_default(), whose, since) {
+            None => {}
+            Some(Fate::UsedUp) => {
+                return Err(failure(EXIT_REFUSED, m.get("error.code_used_up")));
+            }
+            Some(Fate::Taken(computer)) => {
+                let computer = printable(&computer);
+                let names = [("login", &*login), ("computer", &*computer)];
+                println!(
+                    "{}",
+                    match who {
+                        Some(_) => m.fmt("computers.compared", &names),
+                        None => m.fmt("computers.code_taken", &names[1..]),
+                    }
+                );
+                return Ok(());
+            }
+        }
+    }
+    Err(failure(EXIT_TIMED_OUT, m.get("error.code_time_over")))
 }
 
 #[cfg(test)]
@@ -328,6 +463,32 @@ Somebody writes as @elif from \"Desk[2Jtop\". Call @elif and ask, then: weavr te
         assert!(waiting(&m, "elif", None, None).is_err());
     }
 
+    /// A line that stood there before, or about somebody else, says nothing of this code.
+    #[test]
+    fn what_became_of_a_code_is_read_from_the_lines() {
+        let line = |case: LineCase, at_ms: i64, account: &str| TalkLine {
+            case,
+            at_ms,
+            room: None,
+            account: Some(account.into()),
+            login: None,
+            device: None,
+            computer: Some("Desktop".into()),
+            other: None,
+        };
+        let of = |lines: &[TalkLine]| fate(lines, "acc_elif", 100);
+        let taken = Some(Fate::Taken("Desktop".into()));
+        assert_eq!(of(&[line(LineCase::Compared, 100, "acc_elif")]), taken);
+        assert_eq!(of(&[line(LineCase::Compared, 99, "acc_elif")]), None);
+        assert_eq!(of(&[line(LineCase::Compared, 100, "acc_mert")]), None);
+        assert_eq!(of(&[line(LineCase::OtherKey, 100, "acc_elif")]), None);
+        assert_eq!(
+            of(&[line(LineCase::CodeUsedUp, 100, "")]),
+            Some(Fate::UsedUp)
+        );
+        assert_eq!(of(&[line(LineCase::CodeUsedUp, 99, "")]), None);
+    }
+
     /// Each refusal has words of its own, and a service that does not have it is not called old.
     #[test]
     fn every_refusal_is_said_in_both_languages() {
@@ -339,6 +500,7 @@ Somebody writes as @elif from \"Desk[2Jtop\". Call @elif and ask, then: weavr te
                 "computer_not_saved",
                 "list_unreadable",
                 "code_not_accepted",
+                "nobody_to_compare",
                 "key_unreadable",
                 "key_lost",
                 "key_not_kept",

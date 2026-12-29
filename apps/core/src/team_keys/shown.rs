@@ -19,23 +19,41 @@ impl Known {
             Some(team) => p.teams.contains_key(team),
             None => p.account.as_str() == own.account_id,
         };
-        let people = self.people.iter().filter(is_meant).map(|person| {
-            // One that others only ever said to be gone has no name.
-            let named = person.computers.iter().filter(|c| !c.name.is_empty());
-            let computers = named.map(|c| weavr_client::KnownComputer {
-                device: c.device.as_str().to_owned(),
-                name: c.name.clone(),
-                known: known_by(c.way),
-                has_key: c.key.is_some(),
-                by_press: self.waits_for(own, person, c) == Some(WaitsFor::APress),
-            });
-            KnownPerson {
-                account: person.account.as_str().to_owned(),
-                login: person.login.clone(),
-                computers: computers.collect(),
-            }
+        let people = self.people.iter().filter(is_meant);
+        people
+            .map(|person| self.person_shown(own, person))
+            .collect()
+    }
+
+    /// One computer, with the account and the login of its person.
+    pub(super) fn shown_one(
+        &self,
+        own: &Account,
+        device: &str,
+    ) -> Option<(String, String, weavr_client::KnownComputer)> {
+        let mut people = self.people.iter().map(|p| self.person_shown(own, p));
+        people.find_map(|person| {
+            let mut computers = person.computers.into_iter();
+            let computer = computers.find(|c| c.device == device)?;
+            Some((person.account, person.login, computer))
+        })
+    }
+
+    fn person_shown(&self, own: &Account, person: &Person) -> KnownPerson {
+        // One that others only ever said to be gone has no name.
+        let named = person.computers.iter().filter(|c| !c.name.is_empty());
+        let computers = named.map(|c| weavr_client::KnownComputer {
+            device: c.device.as_str().to_owned(),
+            name: c.name.clone(),
+            known: known_by(c.way),
+            has_key: c.key.is_some(),
+            by_press: self.waits_for(own, person, c) == Some(WaitsFor::APress),
         });
-        people.collect()
+        KnownPerson {
+            account: person.account.as_str().to_owned(),
+            login: person.login.clone(),
+            computers: computers.collect(),
+        }
     }
 
     /// How each computer is known, as far as there is something to say. What the server names, and
