@@ -732,6 +732,15 @@ fn n_8_a_computer_that_only_a_word_gave_to_somebody_gives_way() {
         assert_eq!(known.who("mert").computers.len(), 1);
         assert_eq!(known.who("deniz").computers.len(), 1);
     }
+    // Also where a word had named it for them before.
+    let mut known = deniz();
+    known.told("dev_d", &word(1, &[("dev_x", 7)], &[]));
+    for login in ["deniz", "mert"] {
+        let whole = team(&[person(login, &[("dev_x", 7)])]);
+        known.takes(&whole, at(NOW + 80));
+        assert_eq!(known.who("deniz").computers.len(), 2, "{login}");
+    }
+    assert!(known.who("mert").computers.is_empty());
 }
 
 #[test]
