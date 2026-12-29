@@ -159,12 +159,14 @@ impl App {
         self.asking.unsent.leave();
         let target = self.share_name(&share);
         let no = match share.state.as_str() {
+            _ if !share.asks && share.live => Some("tui.asked.only_watched"),
             _ if !share.asks => Some("tui.asked.only_seen"),
             "offline" => Some("tui.asked.offline"),
             _ => None,
         };
         if let Some(key) = no {
-            let said = self.texts.fmt(key, &[("target", &target)]);
+            let named = [("target", target.as_str()), ("server", &self.team.server)];
+            let said = self.texts.fmt(key, &named);
             self.notice = Some(Notice::Text(said));
             return;
         }
@@ -508,6 +510,7 @@ mod tests {
             state: "idle".into(),
             session_id: if alias == "api" { "ses_9" } else { "ses_1" }.into(),
             asks: true,
+            live: false,
         }
     }
 
@@ -799,6 +802,16 @@ mod tests {
     fn nobody_types_a_question_that_cannot_be_asked() {
         let mut app = app();
         app.team_shares[0].asks = false;
+        for (live, says) in [(true, "to watch"), (false, "to see its state only")] {
+            app.team_shares[0].live = live;
+            app.on_team_share(0, &mut Vec::new());
+            assert!(app.overlay.is_none());
+            let Some(Notice::Text(said)) = &app.notice else {
+                panic!("{:?}", app.notice);
+            };
+            assert!(said.contains(says), "{said}");
+            assert_eq!(said.contains("browser"), live, "{said}");
+        }
         app.team_shares[1].state = "offline".into();
         for index in [0, 1] {
             app.notice = None;

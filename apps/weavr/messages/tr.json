@@ -648,6 +648,7 @@
   "tui.asked.sent": "{target} için soru gönderildi. Yanıt gelince haber verilir.",
   "tui.asked.answered": "{target} yanıtladı. Okumak için tıkla.",
   "tui.asked.not_answered": "{target} yanıt vermedi. Nedeni için tıkla.",
+  "tui.asked.only_watched": "{target} seninle izlemen için paylaşılıyor; soru sorulamaz. Tarayıcında {server} adresini aç: \"Benimle paylaşılanlar\" altında.",
   "tui.asked.only_seen": "{target} seninle yalnızca durumunu görmen için paylaşılıyor; soru sorulamaz.",
   "tui.asked.offline": "{target} bilgisayarı çevrimdışı.",
   "tui.asked.none": "Henüz bir arkadaşına soru sormadın.",

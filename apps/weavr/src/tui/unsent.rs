@@ -169,6 +169,7 @@ mod tests {
             state: "idle".into(),
             session_id: "ses_1".into(),
             asks: true,
+            live: false,
         }
     }
 

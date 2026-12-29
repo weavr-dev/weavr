@@ -648,6 +648,7 @@
   "tui.asked.sent": "Asked {target}. You will be told when it answers.",
   "tui.asked.answered": "{target} answered. Click to read.",
   "tui.asked.not_answered": "No answer from {target}. Click to see why.",
+  "tui.asked.only_watched": "{target} is shared with you to watch, not to ask. Open {server} in your browser: it is there under \"Shared with me\".",
   "tui.asked.only_seen": "{target} is shared with you to see its state only, not to ask.",
   "tui.asked.offline": "The computer of {target} is offline.",
   "tui.asked.none": "You have not asked a teammate yet.",
