@@ -1,13 +1,19 @@
 //! What other computers are to know of this one and its account, between the keys and the link
 //! (`conversation-10` N-5, N-7).
 
+use std::time::Duration;
+
 use weavr_protocol::{Envelope, Kind, PresentBody, RELAY_ACCOUNT, SEALED};
 
 use super::DaemonHandler;
 use crate::account::{self, Account};
 use crate::devices;
-use crate::ipc::{RelayError, Response};
+use crate::ipc::{PairCode, RelayError, Request, Response, refusal};
 use crate::team_keys::Moment;
+
+/// So long the other computer has to answer a code that was typed here. Those that show none are
+/// silent, so without a limit nobody would hear that it was wrong.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 
 impl DaemonHandler {
     /// Takes what is about computers and keys; `false` if somebody else is to have it, too.
@@ -55,6 +61,96 @@ impl DaemonHandler {
                 return;
             }
         }
+    }
+
+    /// Whom this computer knows, and how: to read, like the messages.
+    pub(super) fn known_people(&self, team: Option<&str>) -> Response {
+        let Some(account) = account::load(&self.paths) else {
+            return refusal("not_logged_in");
+        };
+        match self.team_keys.people(&account, team) {
+            Ok(people) => Response::Computers { people },
+            Err(_) => refusal("list_unreadable"),
+        }
+    }
+
+    /// What makes a computer known. A person's; the caller was checked (N-12).
+    pub(super) fn computer_request(&self, request: Request) -> Response {
+        let Some(account) = account::load(&self.paths) else {
+            return refusal("not_logged_in");
+        };
+        // Comparing with a teammate is a later part of the plan (N-6).
+        let is_own = |of: Option<&String>| of.is_none_or(|of| *of == account.account_id);
+        match request {
+            Request::ComputerConfirm { device } => {
+                match self.team_keys.confirms(&account, &device, Moment::now()) {
+                    None => refusal("computer_not_saved"),
+                    Some(false) => refusal("computer_not_confirmable"),
+                    Some(true) => {
+                        self.computers_changed();
+                        Response::Saved
+                    }
+                }
+            }
+            Request::CodeShow { account: of } if is_own(of.as_ref()) => {
+                if let Err(refused) = self.can_compare(&account) {
+                    return refused;
+                }
+                let shown = self.team_keys.show_code(&account.account_id, Moment::now());
+                match shown {
+                    Err(why) => refusal(why.as_str()),
+                    Ok((code, lasts)) => Response::CodeShown {
+                        code,
+                        expires_in_secs: u32::try_from(lasts.as_secs()).unwrap_or(u32::MAX),
+                    },
+                }
+            }
+            Request::CodeEnter {
+                code,
+                account: of,
+                device,
+            } if is_own(of.as_ref()) => self.enters(&account, &code, device.as_deref()),
+            _ => refusal("unsupported_request"),
+        }
+    }
+
+    /// The two speak to each other over the server alone.
+    fn can_compare(&self, account: &Account) -> Result<(), Response> {
+        match () {
+            () if !self.link.stands(&account.account_id) => Err(refusal("not_linked")),
+            () if !self.link.knows(SEALED) => Err(refusal("server_too_old")),
+            () => Ok(()),
+        }
+    }
+
+    fn enters(&self, account: &Account, code: &PairCode, device: Option<&str>) -> Response {
+        if let Err(refused) = self.can_compare(account) {
+            return refused;
+        }
+        let whose = &account.account_id;
+        let (first, compared) = match self.team_keys.enter_code(code, whose, device) {
+            Ok(begun) => begun,
+            Err(why) => return refusal(why.as_str()),
+        };
+        self.carry(first);
+        let compared = compared.recv_timeout(ANSWERS_WITHIN);
+        self.team_keys.stops_typing();
+        let Ok(compared) = compared else {
+            return refusal("code_not_accepted");
+        };
+        let people = self.team_keys.people(account, None).unwrap_or_default();
+        let me = people.into_iter().next();
+        let its = me.and_then(|me| {
+            let mut computers = me.computers.into_iter();
+            computers.find(|c| c.device == compared.as_str())
+        });
+        its.map_or(refusal("code_not_accepted"), |computer| {
+            Response::Compared {
+                account: account.account_id.clone(),
+                login: account.login.clone(),
+                computer,
+            }
+        })
     }
 
     /// Takes a computer out of the account, and tells those of teammates (N-7). `true`: it is this

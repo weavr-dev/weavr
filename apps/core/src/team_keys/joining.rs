@@ -3,11 +3,12 @@
 //! counts, `word` decides; whoever calls this carries the envelopes, for nothing here knows a link.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_client::{PairCode, now_ms};
+use weavr_client::{KnownPerson, PairCode, TalkLine, now_ms};
 use weavr_protocol::{Envelope, KeyCheckBody, Kind, PersonComputers, SealedNoteBody};
 use weavr_types::iso8601_utc;
 
@@ -156,7 +157,7 @@ impl Joins {
     }
 }
 
-/// Why no code is shown, or none is tried.
+/// Why no code is shown, or none is tried; with the code that every surface gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoCode {
     NotLinked,
@@ -167,6 +168,19 @@ pub(crate) enum NoCode {
     /// It is none, or there is no computer that could show it.
     NotAccepted,
     NotMade,
+}
+
+impl NoCode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            NoCode::NotLinked => "not_linked",
+            NoCode::KeyUnreadable => "key_unreadable",
+            NoCode::KeyLost => "key_lost",
+            NoCode::KeyNotKept => "key_not_kept",
+            NoCode::NotAccepted => "code_not_accepted",
+            NoCode::NotMade => "internal",
+        }
+    }
 }
 
 /// This computer while it is linked.
@@ -195,7 +209,7 @@ impl Keys {
 
     fn change<T>(&self, account: &Account, change: impl FnOnce(&mut Known) -> T) -> Option<T> {
         let changed = known::change(&self.paths, account, change);
-        let warn = |e: &std::io::Error| {
+        let warn = |e: &io::Error| {
             tracing::warn!(kind = ?e.kind(), "the list of known computers was not changed");
         };
         changed.inspect_err(warn).ok()
@@ -643,7 +657,32 @@ impl Keys {
         None
     }
 
-    // ---- What the person does -------------------------------------------------------------------
+    // ---- What the person sees and does -----------------------------------------------------------
+
+    /// The people of `team`, or the person of this computer alone, with all their computers and how
+    /// each is known.
+    pub(crate) fn people(
+        &self,
+        account: &Account,
+        team: Option<&str>,
+    ) -> io::Result<Vec<KnownPerson>> {
+        Ok(known::of(&self.paths, account)?.shown(account, team))
+    }
+
+    /// The lines of section 5 about computers. Those about messages, about somebody new and about
+    /// what the server names are made where messages are.
+    pub(crate) fn lines(&self, account: &Account, now: Moment) -> Vec<TalkLine> {
+        let Ok(known) = known::of(&self.paths, account) else {
+            return Vec::new();
+        };
+        let used_up = self.joins().used_up;
+        known.lines(account, used_up, now.ms)
+    }
+
+    /// "It is elif" (N-4). `None`: that could not be written down; `false`: it is not offered.
+    pub(crate) fn confirms(&self, account: &Account, device: &str, now: Moment) -> Option<bool> {
+        self.change(account, |known| known.press(account, device, now.ms))
+    }
 
     /// This computer has just been logged in: until another one of the account knows it, it says
     /// that it is new (N-5).
@@ -651,7 +690,9 @@ impl Keys {
         let Ok(device) = DeviceId::read(&account.device_id) else {
             return;
         };
-        self.change(account, |known| known.joins = Some(device));
+        self.change(account, |known| {
+            (known.joins, known.joins_since) = (Some(device), now_ms());
+        });
     }
 
     /// The person takes `device` out of the account here; the server is asked next. Noted first, so

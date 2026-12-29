@@ -1075,6 +1075,10 @@ impl DaemonHandler {
             Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
             Request::TalkRead { room } => self.talk.read(&room),
             Request::TalkCommands { names, own } => self.talk.show_commands(names, own),
+            #[cfg(feature = "lock-messages")]
+            Request::ComputerConfirm { .. }
+            | Request::CodeShow { .. }
+            | Request::CodeEnter { .. } => self.computer_request(request),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
             Request::RemoteMessages { on, browser } => self.remote_messages(on, browser.as_deref()),
             Request::RemoteNotices { on } => self.notices.set(on),
@@ -1188,6 +1192,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::Inbox
         | Request::InboxShow { .. }
         | Request::Talk { .. }
+        | Request::Computers { .. }
         // What other agents run, and what they wrote (`adapter-11` K-6).
         | Request::Work { .. }
         | Request::AgentExplain { .. } => Some(Answers::Yes),
@@ -1417,6 +1422,8 @@ impl Handler for DaemonHandler {
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
             Request::Talk { known, .. } => self.talk.list(known),
+            #[cfg(feature = "lock-messages")]
+            Request::Computers { team } => self.known_people(team.as_deref()),
             Request::Inbox => self.conversations.list_inbox(),
             Request::InboxShow { request_id } => self.conversations.show_incoming(&request_id),
             Request::Hello { .. } => refusal("already_connected"),
