@@ -65,9 +65,7 @@ impl PairSlot {
     /// A new code. The one before it no longer works.
     pub fn offer(&mut self, now: Instant) -> io::Result<PairCode> {
         self.withdraw();
-        let mut random = [0u8; 10];
-        getrandom::fill(&mut random).map_err(io::Error::other)?;
-        Ok(self.offer_from(random, now))
+        Ok(self.offer_from(random()?, now))
     }
 
     fn offer_from(&mut self, random: [u8; 10], now: Instant) -> PairCode {
@@ -79,11 +77,7 @@ impl PairSlot {
             since: now,
             tries: 0,
         });
-        let groups: Vec<String> = code
-            .chunks(4)
-            .map(|group| group.iter().copied().map(char::from).collect())
-            .collect();
-        PairCode(groups.join("-"))
+        in_groups(&code)
     }
 
     /// Whether another attempt would be taken.
@@ -128,6 +122,26 @@ impl PairSlot {
         }
         self.offer.as_mut()
     }
+}
+
+fn random() -> io::Result<[u8; 10]> {
+    let mut random = [0u8; 10];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    Ok(random)
+}
+
+fn in_groups(code: &[u8; 16]) -> PairCode {
+    let groups: Vec<String> = code
+        .chunks(4)
+        .map(|group| group.iter().copied().map(char::from).collect())
+        .collect();
+    PairCode(groups.join("-"))
+}
+
+/// A new code as it is shown, also for two computers that compare (`conversation-10` N-5).
+#[cfg(feature = "lock-messages")]
+pub(crate) fn new_code() -> io::Result<PairCode> {
+    Ok(in_groups(&code_from(random()?)))
 }
 
 /// 80 bits as 16 characters of 5 bits each.

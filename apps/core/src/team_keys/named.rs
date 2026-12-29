@@ -7,27 +7,32 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use weavr_client::now_ms;
 use weavr_protocol::{ComputersBody, Envelope, Kind, PersonComputers, RELAY_ACCOUNT};
 
+use super::joining::Joins;
 use super::key::{Keeper, Own};
 use super::known::{self, At, MOST, Whole};
+use super::who::Here;
 use crate::account::Account;
 use crate::kept;
 use crate::paths::StatePaths;
 
 /// The keys of this computer and what is known of others, for the account that is linked.
 pub(crate) struct Keys {
-    paths: StatePaths,
-    keeper: Keeper,
+    pub(super) paths: StatePaths,
+    pub(super) keeper: Keeper,
     /// Whether the last day of messages that are not locked is over (3.5).
     last_day_over: Box<dyn Fn() -> bool + Send + Sync>,
     link: Mutex<Option<OnLink>>,
+    pub(super) joins: Mutex<Joins>,
 }
 
 /// A team, or, without one, the account itself.
 type About = Option<String>;
 
-struct OnLink {
-    account: Account,
-    own: Own,
+pub(super) struct OnLink {
+    pub(super) account: Account,
+    pub(super) own: Own,
+    /// This computer as earlier registrations that have still to introduce this one (K-3).
+    pub(super) earlier: Vec<Here>,
     /// The list began on this link (N-1).
     first_day: bool,
     /// Of whom the whole was named and taken.
@@ -46,6 +51,7 @@ impl OnLink {
         OnLink {
             account,
             own,
+            earlier: Vec::new(),
             first_day: false,
             told: BTreeSet::new(),
             parts: BTreeMap::new(),
@@ -105,10 +111,11 @@ impl Keys {
             keeper: Keeper::of(paths),
             last_day_over,
             link: Mutex::new(None),
+            joins: Mutex::default(),
         }
     }
 
-    fn link(&self) -> MutexGuard<'_, Option<OnLink>> {
+    pub(super) fn link(&self) -> MutexGuard<'_, Option<OnLink>> {
         self.link.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -124,13 +131,23 @@ impl Keys {
             Own::Ready(here) => Some(here.key.public().clone().into()),
             _ => None,
         };
-        *self.link() = Some(OnLink::new(account.clone(), own));
+        let earlier = match &own {
+            Own::Ready(_) => self.keeper.earlier(account).unwrap_or_else(|e| {
+                tracing::warn!(kind = ?e.kind(), "an earlier key for the team cannot be read now");
+                Vec::new()
+            }),
+            _ => Vec::new(),
+        };
+        let link = OnLink::new(account.clone(), own);
+        *self.link() = Some(OnLink { earlier, ..link });
+        self.joins().begins();
         public
     }
 
     /// The account that was linked is not the one in use any more; its key is forgotten here.
     pub(crate) fn ends(&self) {
         *self.link() = None;
+        *self.joins() = Joins::default();
     }
 
     /// The key of the account that is linked, or why there is none; `None` before its first link.

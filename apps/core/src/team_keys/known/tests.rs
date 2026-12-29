@@ -4,19 +4,19 @@ use weavr_protocol::ComputerKey;
 
 use super::*;
 
-const NOW: i64 = 1_767_000_000_000;
-const TEAM: &str = "team_shop";
+pub(in crate::team_keys) const NOW: i64 = 1_767_000_000_000;
+pub(in crate::team_keys) const TEAM: &str = "team_shop";
 
 /// The key of the computer with this number.
-fn key(n: usize) -> String {
+pub(in crate::team_keys) fn key(n: usize) -> String {
     format!("{n:064x}").replacen("00", "09", 1)
 }
 
-fn public(n: usize) -> PublicKey {
+pub(in crate::team_keys) fn public(n: usize) -> PublicKey {
     PublicKey::read(&key(n)).unwrap()
 }
 
-fn own() -> Account {
+pub(in crate::team_keys) fn own() -> Account {
     Account {
         server: "https://weavr.example.org".into(),
         account_id: "acc_elif".into(),
@@ -34,7 +34,7 @@ fn computer(device: &str, key: Option<String>) -> ComputerKey {
 }
 
 /// Somebody with computers that have the keys of these numbers; 0: none.
-fn person(login: &str, computers: &[(&str, usize)]) -> PersonComputers {
+pub(in crate::team_keys) fn person(login: &str, computers: &[(&str, usize)]) -> PersonComputers {
     let its = |(device, n): &(&str, usize)| computer(device, (*n > 0).then(|| key(*n)));
     PersonComputers {
         account: format!("acc_{login}"),
@@ -43,7 +43,7 @@ fn person(login: &str, computers: &[(&str, usize)]) -> PersonComputers {
     }
 }
 
-fn team(people: &[PersonComputers]) -> Whole {
+pub(in crate::team_keys) fn team(people: &[PersonComputers]) -> Whole {
     Whole {
         team: Some(TEAM.into()),
         people: people.to_vec(),
@@ -51,14 +51,14 @@ fn team(people: &[PersonComputers]) -> Whole {
 }
 
 /// What the server names as the account's own.
-fn ours(computers: &[(&str, usize)]) -> Whole {
+pub(in crate::team_keys) fn ours(computers: &[(&str, usize)]) -> Whole {
     Whole {
         team: None,
         people: vec![person("elif", computers)],
     }
 }
 
-fn at(now: i64) -> At {
+pub(in crate::team_keys) fn at(now: i64) -> At {
     At {
         now,
         first_day: false,
@@ -66,14 +66,14 @@ fn at(now: i64) -> At {
     }
 }
 
-fn first() -> At {
+pub(in crate::team_keys) fn first() -> At {
     At {
         first_day: true,
         ..at(NOW)
     }
 }
 
-fn late(now: i64) -> At {
+pub(in crate::team_keys) fn late(now: i64) -> At {
     At {
         last_day_over: true,
         ..at(now)
@@ -81,23 +81,23 @@ fn late(now: i64) -> At {
 }
 
 impl Known {
-    fn takes(&mut self, whole: &Whole, at: At) {
+    pub(in crate::team_keys) fn takes(&mut self, whole: &Whole, at: At) {
         assert_eq!(self.take(&own(), whole, at), Ok(()));
         assert!(self.is_sound());
     }
 
-    fn who(&self, login: &str) -> &Person {
+    pub(in crate::team_keys) fn who(&self, login: &str) -> &Person {
         let account = format!("acc_{login}");
         let mut people = self.people.iter();
         people.find(|p| p.account.as_str() == account).unwrap()
     }
 
-    fn one(&self, device: &str) -> &KnownComputer {
+    pub(in crate::team_keys) fn one(&self, device: &str) -> &KnownComputer {
         let mut all = self.people.iter().flat_map(|p| &p.computers);
         all.find(|c| c.device.as_str() == device).unwrap()
     }
 
-    fn reads(&self, login: &str) -> Vec<String> {
+    pub(in crate::team_keys) fn reads(&self, login: &str) -> Vec<String> {
         let account = format!("acc_{login}");
         let readers = self.readers(&own(), TEAM, &account).into_iter();
         let its = readers.map(|there| {
@@ -111,13 +111,13 @@ impl Known {
 }
 
 /// deniz with one computer, known from the first day.
-fn deniz() -> Known {
+pub(in crate::team_keys) fn deniz() -> Known {
     let mut known = Known::default();
     known.takes(&team(&[person("deniz", &[("dev_d", 1)])]), first());
     known
 }
 
-const NEW: Way = Way::NotConfirmed(Doubt::New);
+pub(in crate::team_keys) const NEW: Way = Way::NotConfirmed(Doubt::New);
 
 /// The table of 3.2: each way with its two rights. And whatever the server names afterwards, none
 /// of them becomes a better one.
@@ -409,12 +409,8 @@ fn n_10_another_key_is_never_taken() {
 #[test]
 fn n_10_another_key_for_this_computer_is_noticed() {
     let mut known = Known::default();
-    let registration = |device: &str, n| Registration {
-        server: own().server,
-        device: DeviceId::read(device).unwrap(),
-        key: public(n),
-        ends: false,
-        other_key: None,
+    let registration = |device: &str, n| {
+        Registration::new(&own().server, DeviceId::read(device).unwrap(), public(n))
     };
     known.registrations = vec![registration("dev_0", 8), registration("dev_1", 9)];
     known.takes(&ours(&[("dev_0", 7), ("dev_1", 9)]), first());
@@ -680,13 +676,8 @@ fn earlier() -> Known {
     known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), first());
     let gone = &mut known.people[1].computers[1];
     gone.way = Way::Gone;
-    known.registrations = vec![Registration {
-        server: own().server,
-        device: DeviceId::read("dev_1").unwrap(),
-        key: public(9),
-        ends: false,
-        other_key: None,
-    }];
+    let device = DeviceId::read("dev_1").unwrap();
+    known.registrations = vec![Registration::new(&own().server, device, public(9))];
     known
 }
 
@@ -707,7 +698,7 @@ impl Known {
         assert!(self.is_sound());
     }
 
-    fn way(&self, device: &str) -> Way {
+    pub(in crate::team_keys) fn way(&self, device: &str) -> Way {
         self.one(device).way
     }
 }
