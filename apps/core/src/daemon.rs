@@ -1218,6 +1218,15 @@ impl Handler for DaemonHandler {
             return refusal;
         }
         match request {
+            // Its name stands in the sign and in every list of who sees what (`remote-2` R-19).
+            Request::Rename { ref target, .. } => {
+                let live = |s: SessionInfo| self.remote.shares_live(s.id.as_str());
+                let may = match self.target(target).is_ok_and(live) {
+                    true => self.person_check(&caller),
+                    false => Ok(()),
+                };
+                may.map_or_else(|refused| refused, |()| self.handle(request))
+            }
             Request::StartSession { .. } | Request::StartAgent { .. } => {
                 let by = self.session_of(&caller);
                 let start = || self.start_request(request, by.as_ref());

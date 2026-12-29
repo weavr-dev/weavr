@@ -26,6 +26,7 @@
   "error.confirm_daemon_stop": "{count} oturum hâlâ çalışıyor. Yerel servisi durdurup onları sonlandırmak için komutu --yes ile yeniden çalıştırın; içlerinden açılan programlar da kapanır.",
   "error.invalid_alias": "'{alias}' terminal adı olamaz: boşluk, görünmez karakter, '@' ve '/' içermeyen, bir terminalin kimliğine (ses_…) benzemeyen 1 ile 64 arasında karakter kullanın.",
   "error.invalid_description": "Açıklama, görünmez karakter içermeyen en çok 160 karakterlik tek bir satırdır.",
+  "error.rename_shared": "Bu terminal canlı paylaşılıyor; bu yüzden adını kişi değiştirir, bir Weavr terminalindeki program değil: kimin neyi izlediğini sana bu ad söyler. Arayüzde terminalin menüsünü kullan ya da komutu Weavr dışındaki bir terminalde çalıştır.",
   "error.describe_from_session": "Oturumu kişi açıklar, bir Weavr oturumunun içindeki program değil: metni ekip arkadaşların ve ajanları okur. Arayüzde terminalin menüsünü kullan ya da komutu Weavr oturumlarının dışındaki bir terminalde çalıştır.",
   "error.start_failed": "Program başlatılamadı: {detail}",
   "error.terminate_failed": "Süreç durmadı.",

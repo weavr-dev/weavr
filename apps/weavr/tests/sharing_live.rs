@@ -136,6 +136,31 @@ async fn ac_16_a_command_from_a_terminal_that_others_type_in_says_why() {
     }
 }
 
+/// R-19: a program in a terminal that renames one that is shared live is told who can.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_terminal_is_renamed_by_a_person_and_the_command_says_so() {
+    for (code, says) in [
+        (
+            "refused_from_session",
+            "is shared live, so a person renames it",
+        ),
+        ("caller_unverified", "could not tell which program asked"),
+    ] {
+        let home = Arc::new(TestHome::new());
+        with_account(&home);
+        play(&home, move |request| {
+            match request["type"].as_str().unwrap() {
+                "Rename" => vec![json!({"type": "Error", "code": code})],
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        let out = run(&home, &["session", "rename", "api", "web"]).await;
+        let said = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        assert!(said.contains(says), "{said}");
+    }
+}
+
 fn a_person() -> Value {
     json!({"type": "Json", "value": null})
 }

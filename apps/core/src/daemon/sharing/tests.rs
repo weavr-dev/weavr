@@ -320,6 +320,54 @@ mod live {
         }
     }
 
+    /// R-19: the sign, the lists and `weavr remote` say the name that the terminal has now. So
+    /// while it is shared live only a person gives it another one, as with the sharing itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_terminal_is_renamed_by_a_person() {
+        use crate::ipc::{Caller, Handler};
+        let (service, _window, session, ticket) = shared(VIEW);
+        let (handler, other) = (&service.handler, service.terminal());
+        let pid_of = |id: &str| {
+            let id = SessionId::parse(id).unwrap();
+            handler.registry.process(&id).unwrap().pid()
+        };
+        let name_of = |id: &str| {
+            let info = handler.registry.find(&SessionId::parse(id).unwrap());
+            info.unwrap().alias.to_string()
+        };
+        let rename = |target: &str, alias: &str, caller: Caller| {
+            let request = Request::Rename {
+                target: target.into(),
+                alias: alias.into(),
+            };
+            handler.handle_from(request, caller)
+        };
+        let before = name_of(&session);
+        for (target, by) in [(&session, &session), (&session, &other), (&before, &other)] {
+            let refused = rename(target, "vitrin", Caller::of(pid_of(by)));
+            assert_eq!(code_of(&refused), "refused_from_session");
+        }
+        let refused = rename(&session, "vitrin", Caller::default());
+        assert_eq!(code_of(&refused), "caller_unverified");
+        assert_eq!(name_of(&session), before);
+
+        // This program is a person's or not, as the tests were started.
+        let me = Caller::of(Some(std::process::id()));
+        let person = handler.person_check(&me).is_ok();
+        let done = matches!(rename(&session, "vitrin", me), Response::Session { .. });
+        assert_eq!((done, name_of(&session) == "vitrin"), (person, person));
+
+        // Any other terminal is renamed as before, and this one too once nothing is shared.
+        let inside = || Caller::of(pid_of(&other));
+        let done = rename(&other, "testler", inside());
+        assert!(matches!(done, Response::Session { .. }), "{done:?}");
+        drop(ticket);
+        service.handler.remote.keep_shares(|_| false);
+        let done = rename(&session, "depo", inside());
+        assert!(matches!(done, Response::Session { .. }), "{done:?}");
+        assert_eq!(name_of(&session), "depo");
+    }
+
     /// AC-14: who was here is told as well when they are gone again, and before the next look at
     /// it: the windows look once a second.
     #[tokio::test(flavor = "multi_thread")]
