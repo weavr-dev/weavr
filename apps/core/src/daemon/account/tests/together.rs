@@ -62,9 +62,11 @@ impl Pc {
         panic!("the login was not confirmed");
     }
 
-    fn starts_again(self) -> Pc {
+    /// The service ends, and its link with it, as when its process ends.
+    async fn starts_again(self) -> Pc {
         let Pc { handler, dir } = self;
         let paths = handler.paths.clone();
+        handler.link.close().await;
         drop(handler);
         let handler = started(&paths);
         background::start(&handler);
@@ -182,7 +184,7 @@ async fn ac_8_computers_lock_messages_for_each_other_through_a_real_relay() {
 
     // One of them starts anew, and what was written meanwhile finds it.
     let me = elif.account();
-    let elif = elif.starts_again();
+    let elif = elif.starts_again().await;
     // One computer of a reader is enough, so this one has to be there when it goes.
     let is_linked = || elif.handler.team_keys.is_told(None);
     until("it has its link again", is_linked).await;
