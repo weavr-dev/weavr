@@ -192,13 +192,30 @@ impl Keys {
         true
     }
 
-    /// Tries again what could not be written down.
-    pub(crate) fn turn(&self) {
+    /// Tries again what could not be read or written down. `true`: the key is there now, and the
+    /// server was not told of it when this link began.
+    pub(crate) fn turn(&self) -> bool {
+        let link = self
+            .link()
+            .as_ref()
+            .map(|l| (l.account.clone(), l.own.clone()));
+        let stuck = link.filter(|(_, own)| matches!(own, Own::Unreadable | Own::ListUnreadable));
+        // Not while the link is held: the secure store can take long.
+        let now = stuck.map(|(account, _)| (self.keeper.own(&account), account));
+        let is_back = now.is_some_and(|(own, account)| {
+            let mut link = self.link();
+            let its = link.as_mut().filter(|link| link.account == account);
+            its.is_some_and(|link| {
+                link.own = own;
+                matches!(link.own, Own::Ready(_))
+            })
+        });
         if let Some(link) = self.link().as_mut() {
             for (team, people) in std::mem::take(&mut link.unwritten) {
                 self.take(link, team, people);
             }
         }
+        is_back
     }
 
     fn take(&self, link: &mut OnLink, team: About, people: Vec<PersonComputers>) {

@@ -149,9 +149,12 @@ impl LinkHooks for Hooks {
             return;
         };
         h.conversations.retry_ready();
-        h.talk.turn();
         #[cfg(feature = "lock-messages")]
-        h.team_keys.turn();
+        if h.team_keys.turn() {
+            // Only the first word on a link names the key.
+            return h.link.reload();
+        }
+        h.talk.turn();
         h.publish();
         let runtime = h.runtime.clone();
         runtime.spawn(async move { h.compare_shares(crate::teams::grants(&h.paths)).await });

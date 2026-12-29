@@ -28,7 +28,10 @@ mod who;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use {key::Keeper, named::Keys};
+pub(crate) use {
+    key::{Keeper, Own},
+    named::Keys,
+};
 
 #[cfg_attr(not(test), expect(unused_imports, reason = "as above"))]
 pub(crate) use {
