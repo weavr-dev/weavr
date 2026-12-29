@@ -19,6 +19,7 @@ path = "src/main.rs"
 # See `weavr-types`.
 share-to-type = ["weavr-types/share-to-type"]
 answer-in-browser = ["weavr-types/answer-in-browser"]
+lock-messages = ["weavr-types/lock-messages"]
 
 [dependencies]
 clap.workspace = true

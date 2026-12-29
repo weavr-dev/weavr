@@ -227,19 +227,20 @@ jobs:
           exit "$result"
 
       # A teammate may watch a shared terminal; no release may let them type in it (remote-2, D-8),
-      # nor let anybody decide on a question from a browser (conversation-6). First that nothing
-      # switches one of the two on for the two programs of a release, then the tests of each. One
-      # machine is enough: what differs between systems is tested without them. Only the libraries of
-      # the two programs, which stay those of a release for the steps below.
-      - name: Typing in a shared terminal and answering in a browser are tested, and in no release
+      # nor let anybody decide on a question from a browser (conversation-6), nor lock messages before
+      # all of that is there (conversation-10). First that nothing switches one of the three on for
+      # the two programs of a release, then the tests of each. One machine is enough: what differs
+      # between systems is tested without them. Only the libraries of the two programs, which stay
+      # those of a release for the steps below.
+      - name: What is closed in every release is tested, and in no release
         if: ${{ !cancelled() && matrix.target == 'linux-x86_64' }}
         run: |
           cargo tree --locked -e features --target all -p weavr-cli -p weavr-core > release.txt
-          if grep -E 'share-to-type|answer-in-browser' release.txt; then
+          if grep -E 'share-to-type|answer-in-browser|lock-messages' release.txt; then
             echo "::error::The programs of a release would be built with something that is closed in every release."
             exit 1
           fi
-          for way in share-to-type answer-in-browser; do
+          for way in share-to-type answer-in-browser lock-messages; do
             programs="-p weavr-core -p weavr-cli --features weavr-core/$way,weavr-cli/$way"
             cargo clippy --locked -p weavr-types -p weavr-policy $programs --all-targets -- -D warnings
             cargo test --locked -p weavr-types -p weavr-policy --features $way

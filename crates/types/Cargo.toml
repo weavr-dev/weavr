@@ -15,6 +15,9 @@ share-to-type = []
 # Lets the owner decide on a teammate's question from a paired browser (`conversation-6`). Closed
 # in the same way, until somebody independent has reviewed it (WR-SEC-13).
 answer-in-browser = []
+# Locks messages of a team between the computers of its people (`conversation-10`). Closed in the
+# same way until all of it is there: the last pull request of its plan opens it for releases.
+lock-messages = []
 
 [dependencies]
 serde.workspace = true

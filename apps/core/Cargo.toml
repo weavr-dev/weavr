@@ -20,6 +20,7 @@ path = "src/main.rs"
 # See `weavr-types`.
 share-to-type = ["weavr-policy/share-to-type"]
 answer-in-browser = ["weavr-policy/answer-in-browser"]
+lock-messages = ["weavr-policy/lock-messages"]
 
 [dependencies]
 anyhow.workspace = true
