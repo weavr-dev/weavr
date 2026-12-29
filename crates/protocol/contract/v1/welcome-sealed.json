@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "type": "welcome",
+  "message_id": "msg_a002",
+  "in_reply_to": "msg_a001",
+  "sender_device_id": "relay",
+  "sender_account_id": "acc_relay",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "version": 1,
+    "server_time": "2026-12-29T09:15:00Z",
+    "account_id": "acc_elif",
+    "device_id": "dev_a",
+    "features": ["talk", "talk.kept", "sealed.1"]
+  }
+}

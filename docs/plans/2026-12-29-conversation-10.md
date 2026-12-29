@@ -38,7 +38,7 @@ flowchart LR
 ### 2. The relay (closed service)
 
 - **What:** `sealed.1`, `computers`, `sealed_talk`, `sealed_note`, `key_check`: R-1 to R-7 of the spec, against the examples of 1.
-- **First red test:** a box for a computer that belongs neither to a reader nor to the writer is refused. Then the second key of a computer, a note without a common team, and that nothing of a message is stored or logged.
+- **First red test:** a box for a computer that belongs neither to a reader nor to the writer is dropped alone: the others are passed on, and a message without any box left gets a receipt and no error (`boxes.json` of 1). Then the second key of a computer, a note without a common team, and that nothing of a message is stored or logged.
 - **Leaves working:** every program of today; none names the feature.
 - **Before it goes out:** tried with programs from before.
 
@@ -79,7 +79,7 @@ flowchart LR
 
 - **Files:** the copy of the client crate in `core/`; `crates/model/src/talk.rs`, `calls.rs`; `src/ui/talk.rs`, `talk_view.rs`, `team_view.rs`, `going_on.rs`; `locales/en.json`, `tr.json`.
 - **What:** the lines of section 5 with their buttons, the list in Settings → Team, the code in both directions; `may_run` before a command goes by itself, and `TalkGiven` after a press.
-- **First red test:** a call without `may_run` shows its card although the command runs by itself. Then: a service from before the field works as today; AC-26 in both languages; the panel in a small window and with the keyboard alone.
+- **First red test:** a call with `may_run: false` shows its card although the command runs by itself. Then: without the field, from a service that does not decide it, everything works as today; AC-26 in both languages; the panel in a small window and with the keyboard alone.
 - **Leaves working:** with today's service nothing looks different.
 
 ### 9. `weavr`: opening it

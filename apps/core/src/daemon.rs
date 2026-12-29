@@ -1409,7 +1409,7 @@ impl Handler for DaemonHandler {
             },
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
-            Request::Talk { known } => self.talk.list(known),
+            Request::Talk { known, .. } => self.talk.list(known),
             Request::Inbox => self.conversations.list_inbox(),
             Request::InboxShow { request_id } => self.conversations.show_incoming(&request_id),
             Request::Hello { .. } => refusal("already_connected"),
@@ -1654,7 +1654,10 @@ mod tests {
     /// person's, which the run that answers a question is not.
     #[test]
     fn an_answer_does_not_look_into_messages_between_people() {
-        let list = Request::Talk { known: None };
+        let list = Request::Talk {
+            known: None,
+            sealed: true,
+        };
         assert_eq!(super::refused_from(&list), Some(Answers::Yes));
         let room = "team_1".to_owned();
         assert!(super::person::only(&Request::TalkRead { room }));
@@ -1663,6 +1666,31 @@ mod tests {
         assert!(super::person::only(&Request::TalkSend { team, to, text }));
         let (names, own) = (vec!["review".to_owned()], Vec::new());
         assert!(super::person::only(&Request::TalkCommands { names, own }));
+    }
+
+    /// `conversation-10` N-12 and M-8: what makes a computer known, or lets it start work, is a
+    /// person's. Whom one knows can be read.
+    #[test]
+    fn n_12_only_a_person_confirms_and_compares_computers() {
+        let device = "dev_1".to_owned();
+        let code = crate::ipc::PairCode("7K3M-Q2XV-9TBD-H4NE".into());
+        let message = "msg_1".to_owned();
+        for request in [
+            Request::ComputerConfirm { device },
+            Request::CodeShow { account: None },
+            Request::CodeEnter {
+                code,
+                account: None,
+                device: None,
+            },
+            Request::TalkGiven {
+                message,
+                account: None,
+            },
+        ] {
+            assert!(super::person::only(&request), "{request:?}");
+        }
+        assert!(!super::person::only(&Request::Computers { team: None }));
     }
 
     /// `adapter-9` G-1: calling itself so makes no program the tool.

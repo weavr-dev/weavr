@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "type": "sealed_talk",
+  "message_id": "msg_a010",
+  "team_id": "team_shop",
+  "sender_device_id": "dev_a",
+  "sender_account_id": "acc_elif",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "content": "75e0d458fc2da40b5b8b8b614d0192e9da7fffc2d6042f33300fdb0e8a83dfb4d1988cd3019824f075f61677e1a6f54b16035868488e4051757dde53adeef80f9597d898814f165b7ed6118722c24271fec8c1254d46e437ad6ab24050763e2db910ce7ef3d90e013867bae074fcccaed29ee9262a006ef5af04c06d9b6bc1ebcabb866ab5c902410cac8f414d84700d943bfb0ee900c8f72fe150cc7e70ad655c4d07d51cc27f5f1eef4bd79e2e2db88beec0df0796ee134b31178538d0ccb3c5ef0ec65b935acdb265ab60683b0d4a136cca763bdaa8f1fc3f41abe4ccbacb943940738bfc7815a2510342f4d7ad4a079daa3580faab159b4d",
+    "box": "f16f1505eeadf52c828f0f6aba2138c3abe824f63b43aef9ce12585bf50a7a5674e61aaa36ade5be0c0318319b5c8627b53e641586201cc0a2f98e183b4363cdbc21c4309b97aedf37890ffbb25ae2499ddc1ac7fc6809976dd5cd1144d2ebd0e597327bac2f4be563f4f1d8757c1008"
+  }
+}

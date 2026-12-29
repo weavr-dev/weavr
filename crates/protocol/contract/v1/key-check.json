@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "type": "key_check",
+  "message_id": "msg_a020",
+  "sender_device_id": "dev_a",
+  "sender_account_id": "acc_elif",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "device": "dev_a2",
+    "step": 1,
+    "data": "48f9a8289493d14df116cf69116632660c5684b955aee5c2f0d41cf28232a6088f3db01c79eb76e139818585829e0a22"
+  }
+}

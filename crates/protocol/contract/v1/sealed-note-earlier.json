@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "type": "sealed_note",
+  "message_id": "msg_a031",
+  "sender_device_id": "dev_a",
+  "sender_account_id": "acc_elif",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "device": "dev_d",
+    "box": "96f8045f74685f71070da30ec2bad8b6811cf790e2a2b041a77bc205219b010cd728dd5779253a36a127256d65769d5c54bd24cc48e296c353a0a0c8a8478f7c1797eb385a9c1b594ba3bcbab0942ed65f179d90716edaf5f6bc71f7c951c8baba96467f5ee1fa5c601dfebb4d90bc4ac6f138765ad9b904d454ef9738b6b4964e759f38178100a66eb72db7092e26b07811cf0a4aed186ee6244fce4ec96c6dadb496ca01cc06080765fcc562bb0c70bc5a8b146ae94043facd72edb24864cd506cec1db19715e32a3b9549902ef6e5c3dfc072b1d420ae8d510ebb45d45afe437f18a218d0bc7c62775e5d801e48f92dc041194cd043953f458d7f9361256f5e5e1f876629ed0ca645d902",
+    "by": "dev_a0"
+  }
+}

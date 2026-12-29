@@ -67,7 +67,14 @@ pub const PROTOCOL: u32 = 1;
 /// [`TalkView`].
 ///
 /// 22: `own` in [`Request::TalkCommands`].
-pub const CONTRACT: u32 = 22;
+///
+/// 23: the names for messages that are locked between computers (`conversation-10`): `sealed` in
+/// [`Request::Talk`]; `account`, `locked`, `may_run` and `left` in a [`TalkView`]; `lines` in a
+/// [`TalkList`]; [`Request::TalkGiven`], [`Request::Computers`], [`Request::ComputerConfirm`],
+/// [`Request::CodeShow`], [`Request::CodeEnter`]. The number says that these have a meaning, not
+/// that the service locks anything: one that does not leaves the fields out and answers the
+/// requests with `unsupported_request`. A surface goes by what it is told.
+pub const CONTRACT: u32 = 23;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -313,6 +320,10 @@ pub enum Request {
         /// The revision the surface has: while it is still that one, `messages` stay out.
         #[serde(default)]
         known: Option<u64>,
+        /// The surface goes by [`TalkView::may_run`] and shows [`TalkList::lines`]. To one that
+        /// does not, a service that locks messages gives none with a command that may not run.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sealed: bool,
     },
     /// Writes to a teammate, or to the whole team. A person's; [`Response::Saved`].
     TalkSend {
@@ -325,6 +336,48 @@ pub enum Request {
     /// A person has read what is in this room. A person's.
     TalkRead {
         room: String,
+    },
+    /// The owner has pressed "Give it to the agent" on this message: from now on commands from the
+    /// computer that wrote it may run by themselves (`conversation-10` M-8). A person's;
+    /// [`Response::Saved`].
+    TalkGiven {
+        message: String,
+        /// Who wrote it, as [`TalkView::account`] says: ids are their writer's, so that two
+        /// messages can have the same. `None`: that is not known, and the press counts for this one
+        /// message only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
+    /// The computers of people and how each is known (`conversation-10` §3.2);
+    /// [`Response::Computers`].
+    Computers {
+        /// The people of this team. `None`: only the person of this computer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        team: Option<String>,
+    },
+    /// "It is elif": the person says whose computer this is (N-4), by its id. A person's, like the
+    /// two that follow; [`Response::Saved`].
+    ComputerConfirm {
+        device: String,
+    },
+    /// Shows a code for one other computer to type (N-5, N-6); [`Response::CodeShown`]. It takes
+    /// the place of one that was shown before.
+    CodeShow {
+        /// The teammate who types it. `None`: this person, at another computer of theirs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
+    /// Types the code that another computer shows. The reply comes when the two have compared:
+    /// [`Response::Compared`]; `code_not_accepted` when none that was reached took it.
+    CodeEnter {
+        /// As it was typed; the service reads it.
+        code: PairCode,
+        /// The teammate at whose computer it stands. `None`: one of this person's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        /// Only that computer of theirs. `None`: whichever shows a code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
     },
     /// The names of all team commands that teammates may see now (`conversation-5`); none takes
     /// them all back. The service keeps them and tells teammates by itself. A person's;
@@ -605,6 +658,87 @@ pub struct TalkList {
     /// beside them: the service is from before the names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<Vec<ShownCommands>>,
+    /// What else a room has to say about computers and locked messages; there when `messages` are.
+    /// `None` beside them: the service locks nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<TalkLine>>,
+}
+
+/// One line in a room, or above all of them (`conversation-10` section 5). The words, and the
+/// buttons that go with a case, are the surface's; whether a case holds is the service's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkLine {
+    pub case: LineCase,
+    /// Since when it holds, or when it came about.
+    pub at_ms: i64,
+    /// The room it stands in, as in a [`TalkView`]; one line for each. `None`: it is about this
+    /// person or this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    /// Whom it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
+    /// Which computer of theirs: its id for the requests about it, and its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+    /// The other name in the line: the computer that can confirm a [`LineCase::NewComputer`], or
+    /// the login from before an [`LineCase::OtherLogin`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
+}
+
+/// Which line it is, in the order of the table in section 5 of `conversation-10`; then the codes
+/// of its §4.3 for which nothing leaves this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineCase {
+    /// What is written to them now goes unlocked, until the last day.
+    NotLocked,
+    /// The same, because this computer cannot keep a key.
+    NotLockedHere,
+    /// After the last day: they have no computer with a key.
+    NoKey,
+    /// They wrote something that was not locked. It is not shown.
+    RefusedNotLocked,
+    NewPerson,
+    /// Not confirmed; its owner can do that at `other`.
+    NewComputer,
+    /// Not confirmed, and no other computer of theirs could do it: "It is elif" is offered, as
+    /// in the two below.
+    NewComputerAlone,
+    /// Their computer had no key, and got one after the last day.
+    FirstKeyLate,
+    /// Another account has a login that is known already.
+    OtherAccount,
+    /// A known account has another login; `other` is the one from before.
+    OtherLogin,
+    ComputerRemoved,
+    /// The relay no longer names it.
+    ComputerNotNamed,
+    /// A new computer in this person's own account waits for its code to be typed here.
+    OwnNewComputer,
+    /// This computer is the new one: a [`Request::CodeShow`] gives the code to type at another.
+    /// The code itself is never in a list.
+    OwnNotJoined,
+    Compared,
+    /// The relay names another key than the known one. Nothing is sent there.
+    OtherKey,
+    /// Something came in their name that their computer did not lock.
+    NotOpened,
+    ClocksDiffer,
+    /// The secure store does not answer.
+    KeyUnreadable,
+    /// Its key is gone: a new login is needed.
+    KeyLost,
+    /// The relay cannot carry locked messages, and a key of a reader is known.
+    ServerTooOld,
+    /// One that this surface has no words for; it shows nothing.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The names of the team commands that one teammate shows, on all their computers together: each
@@ -623,6 +757,10 @@ pub struct TalkView {
     pub room: String,
     /// Who wrote it, as the relay knows them.
     pub login: String,
+    /// The account that wrote it, from this computer's own list of known people and never from what
+    /// the relay adds (`conversation-10` M-3). `None`: the service does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// The person of this computer wrote it, here or on another one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mine: bool,
@@ -640,6 +778,52 @@ pub struct TalkView {
     /// had then (`conversation-9` M-7). Nobody else is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written_on: Option<String>,
+    /// Whether it came, or went, locked between computers (`conversation-10`). `None`: the service
+    /// does not say, or it has not left yet; only `false` gets a mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    /// Whether a command in it may run without a press (M-8). It allows and never orders: what the
+    /// surface asks for besides stays. `None`: the service does not decide that, and the surface
+    /// goes on as before. Worked out for each answer, so never kept in a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_run: Option<bool>,
+    /// Accounts it was for that are no longer in the team and never said that they have it (M-6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
+}
+
+/// A person as this computer knows them, with all their computers but this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownPerson {
+    pub account: String,
+    pub login: String,
+    pub computers: Vec<KnownComputer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownComputer {
+    pub device: String,
+    pub name: String,
+    pub known: KnownBy,
+    /// Without one Weavr is old there, or cannot keep a key.
+    pub has_key: bool,
+    /// Whether a [`Request::ComputerConfirm`] is offered for it now.
+    pub by_press: bool,
+}
+
+/// How a computer came to be known (`conversation-10` §3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnownBy {
+    FirstSight,
+    Code,
+    Introduced,
+    Press,
+    /// It was removed.
+    Gone,
+    /// Also a word that is not known here.
+    #[serde(other)]
+    NotConfirmed,
 }
 
 /// How far a message of one's own came.
@@ -849,6 +1033,19 @@ pub enum Response {
         code: String,
     },
     Talk(Box<TalkList>),
+    Computers {
+        people: Vec<KnownPerson>,
+    },
+    CodeShown {
+        code: PairCode,
+        expires_in_secs: u32,
+    },
+    /// This computer and that one have compared their keys.
+    Compared {
+        account: String,
+        login: String,
+        computer: KnownComputer,
+    },
     /// A relay answer passed on as it came.
     Json {
         value: serde_json::Value,
@@ -1452,5 +1649,133 @@ mod tests {
         said["ended_at_ms"] = 70.into();
         assert_eq!(read(&said).ended_at_ms, Some(70));
         assert_eq!(serde_json::to_value(read(&said)).unwrap(), said);
+    }
+
+    /// `conversation-10` §4.4: what a surface asks, and how it stands in a message to the service.
+    #[test]
+    fn a_surface_asks_about_computers_and_codes_by_name() {
+        for told in [
+            r#"{"type":"Talk","known":7,"sealed":true}"#,
+            r#"{"type":"TalkGiven","message":"msg_1","account":"acc_elif"}"#,
+            r#"{"type":"TalkGiven","message":"msg_1"}"#,
+            r#"{"type":"Computers","team":"team_1"}"#,
+            r#"{"type":"Computers"}"#,
+            r#"{"type":"ComputerConfirm","device":"dev_1"}"#,
+            r#"{"type":"CodeShow","account":"acc_elif"}"#,
+            r#"{"type":"CodeShow"}"#,
+            r#"{"type":"CodeEnter","code":"7K3M-Q2XV-9TBD-H4NE","account":"acc_elif"}"#,
+            r#"{"type":"CodeEnter","code":"7K3M-Q2XV-9TBD-H4NE","device":"dev_1"}"#,
+        ] {
+            let request: Request = serde_json::from_str(told).unwrap();
+            assert_ne!(request, Request::Unsupported, "{told}");
+            assert_eq!(serde_json::to_string(&request).unwrap(), told);
+            assert!(!format!("{request:?}").contains("7K3M"), "{told}");
+        }
+    }
+
+    /// AC-22: whoever is from before the fields says nothing of them, and nothing is made of that.
+    #[test]
+    fn ac_22_a_message_from_a_service_that_locks_nothing_reads_and_is_written_as_before() {
+        let old = serde_json::json!({"revision": 7, "carried": true, "messages": [
+            {"id": "msg_1", "team": "team_1", "room": "team_1", "login": "elif",
+             "text": "/review", "at_ms": 5, "state": {"is": "sent"}}], "commands": []});
+        let read: TalkList = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), old);
+        let request = r#"{"type":"Talk","known":null}"#;
+        let asked: Request = serde_json::from_str(request).unwrap();
+        assert_eq!(serde_json::to_string(&asked).unwrap(), request);
+    }
+
+    #[test]
+    fn what_the_service_knows_of_a_message_reaches_the_surface() {
+        let new = serde_json::json!({"revision": 8, "messages": [
+            {"id": "msg_1", "team": "team_1", "room": "team_1", "login": "elif",
+             "account": "acc_elif", "text": "/review", "at_ms": 5, "state": {"is": "sent"}, "locked": true,
+             "may_run": false, "left": ["acc_ada"]},
+            {"id": "msg_2", "team": "team_1", "room": "team_1", "login": "mert",
+             "text": "Hello", "at_ms": 6, "state": {"is": "sent"}, "locked": false,
+             "may_run": true}],
+            "lines": [
+                {"case": "new_computer", "at_ms": 7, "room": "acc_elif", "account": "acc_elif",
+                 "login": "elif", "device": "dev_2", "computer": "Laptop", "other": "Desktop"},
+                {"case": "key_lost", "at_ms": 8}]});
+        let read: TalkList = serde_json::from_value(new.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), new);
+    }
+
+    #[test]
+    fn the_list_of_computers_says_how_each_is_known() {
+        for told in [
+            serde_json::json!({"type": "Computers", "people": [
+                {"account": "acc_elif", "login": "elif", "computers": [
+                    {"device": "dev_1", "name": "Desktop", "known": "first_sight",
+                     "has_key": true, "by_press": false},
+                    {"device": "dev_2", "name": "Laptop", "known": "not_confirmed",
+                     "has_key": true, "by_press": true}]}]}),
+            serde_json::json!({"type": "CodeShown", "code": "7K3M-Q2XV-9TBD-H4NE",
+                "expires_in_secs": 300}),
+            serde_json::json!({"type": "Compared", "account": "acc_elif", "login": "elif",
+                "computer": {"device": "dev_1", "name": "Desktop", "known": "code",
+                             "has_key": true, "by_press": false}}),
+        ] {
+            let reply: Response = serde_json::from_value(told.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&reply).unwrap(), told);
+            assert!(!format!("{reply:?}").contains("7K3M"));
+        }
+    }
+
+    /// A newer service may have cases that this surface does not know. One of them must not cost
+    /// it the whole list, nor make a computer look confirmed.
+    #[test]
+    fn a_word_from_a_newer_service_is_read_on_the_safe_side() {
+        let line = r#"{"case": "of_tomorrow", "at_ms": 1, "later": {}}"#;
+        let line: TalkLine = serde_json::from_str(line).unwrap();
+        assert_eq!(line.case, LineCase::Unknown);
+        let known: KnownBy = serde_json::from_str(r#""of_tomorrow""#).unwrap();
+        assert_eq!(known, KnownBy::NotConfirmed);
+    }
+
+    /// The table in section 5 of `conversation-10`, and the codes that hold for this computer.
+    #[test]
+    fn every_case_has_a_name_that_stays() {
+        let names = [
+            "not_locked",
+            "not_locked_here",
+            "no_key",
+            "refused_not_locked",
+            "new_person",
+            "new_computer",
+            "new_computer_alone",
+            "first_key_late",
+            "other_account",
+            "other_login",
+            "computer_removed",
+            "computer_not_named",
+            "own_new_computer",
+            "own_not_joined",
+            "compared",
+            "other_key",
+            "not_opened",
+            "clocks_differ",
+            "key_unreadable",
+            "key_lost",
+            "server_too_old",
+        ];
+        for name in names {
+            let case: LineCase = serde_json::from_value(name.into()).unwrap();
+            assert_ne!(case, LineCase::Unknown, "{name}");
+            assert_eq!(serde_json::json!(case), name);
+        }
+        for name in [
+            "first_sight",
+            "code",
+            "introduced",
+            "press",
+            "gone",
+            "not_confirmed",
+        ] {
+            let known: KnownBy = serde_json::from_value(name.into()).unwrap();
+            assert_eq!(serde_json::json!(known), name);
+        }
     }
 }

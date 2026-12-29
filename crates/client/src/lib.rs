@@ -73,10 +73,10 @@ pub use connection::{
 pub use grants::{Held, HeldBy, grants_file, held_grants, question_ends};
 pub use messages::{
     AccountView, AgentAnswer, AgentView, Asker, CONTRACT, COUNT_QUESTION, CountView, DaemonFile,
-    FeatureView, GoingOnView, LinkState, OtherTool, PROTOCOL, PairCode, PairState, RelayError,
-    RemoteBrowser, RemoteConnected, RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request,
-    Response, SessionView, ShareWhat, ShownCommands, TalkList, TalkState, TalkView, UpdateView,
-    WentOn, WorkspaceView,
+    FeatureView, GoingOnView, KnownBy, KnownComputer, KnownPerson, LineCase, LinkState, OtherTool,
+    PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut,
+    RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView, ShareWhat,
+    ShownCommands, TalkLine, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;

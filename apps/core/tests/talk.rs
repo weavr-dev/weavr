@@ -66,7 +66,13 @@ impl Home {
     }
 
     async fn messages(&self) -> Vec<TalkView> {
-        match self.ask(Request::Talk { known: None }).await {
+        match self
+            .ask(Request::Talk {
+                known: None,
+                sealed: false,
+            })
+            .await
+        {
             Response::Talk(list) => list.messages.unwrap(),
             other => panic!("{other:?}"),
         }
@@ -99,7 +105,13 @@ impl Home {
 
     /// The names of commands that each teammate shows here.
     async fn shown(&self) -> Vec<Vec<String>> {
-        match self.ask(Request::Talk { known: None }).await {
+        match self
+            .ask(Request::Talk {
+                known: None,
+                sealed: false,
+            })
+            .await
+        {
             Response::Talk(list) => {
                 let of_each = list.commands.unwrap().into_iter();
                 of_each.map(|teammate| teammate.names).collect()
@@ -120,7 +132,12 @@ impl Home {
 
     async fn carried(&self) {
         for _ in 0..150 {
-            if let Response::Talk(list) = self.ask(Request::Talk { known: None }).await
+            if let Response::Talk(list) = self
+                .ask(Request::Talk {
+                    known: None,
+                    sealed: false,
+                })
+                .await
                 && list.carried == Some(true)
             {
                 return;

@@ -237,6 +237,7 @@ impl Talk {
             carried: *held(&self.carried),
             messages: changed.then(all),
             commands: changed.then(|| store.commands.shown(account.as_deref())),
+            lines: None,
         }))
     }
 
@@ -313,6 +314,10 @@ impl Talk {
             state: TalkState::Sending,
             waits_for: Vec::new(),
             written_on: phone.map(|p| p.device.to_owned()),
+            account: None,
+            locked: None,
+            may_run: None,
+            left: Vec::new(),
         };
         let id = view.id.clone();
         let mut taken = Ok(());
@@ -573,6 +578,10 @@ impl Talk {
             state: TalkState::Sent,
             waits_for: Vec::new(),
             written_on: None,
+            account: None,
+            locked: None,
+            may_run: None,
+            left: Vec::new(),
         };
         self.update(|all| {
             // The same id of somebody else is another message, and not a way to hide this one.

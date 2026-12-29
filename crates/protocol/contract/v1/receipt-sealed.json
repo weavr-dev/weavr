@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "type": "receipt",
+  "message_id": "msg_a011",
+  "in_reply_to": "msg_a010",
+  "sender_device_id": "relay",
+  "sender_account_id": "acc_relay",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "message_id": "msg_a010",
+    "state": "sent",
+    "missing": ["acc_mert"],
+    "on_the_way": ["acc_deniz"]
+  }
+}
