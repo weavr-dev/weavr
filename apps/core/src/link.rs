@@ -56,6 +56,9 @@ pub trait LinkHooks: Send + Sync + 'static {
     /// there is one (`conversation-10`).
     #[cfg(feature = "lock-messages")]
     fn team_key(&self, account: &Account) -> Option<String>;
+    /// What time it is, as the relay says in `welcome`.
+    #[cfg(feature = "lock-messages")]
+    fn server_time(&self, at: &str);
 }
 
 /// What this computer can do on the link. The relay calls it to a sharing only if it says so.
@@ -366,6 +369,10 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
     let features = match welcomed {
         Ok(Some(e)) if e.kind == weavr_protocol::Kind::Welcome => {
             let body = serde_json::from_value::<weavr_protocol::WelcomeBody>(e.body);
+            #[cfg(feature = "lock-messages")]
+            if let (Some(hooks), Ok(body)) = (wiring.hooks.get(), &body) {
+                hooks.server_time(&body.server_time);
+            }
             body.map(|body| body.features).unwrap_or_default()
         }
         Ok(Some(e)) if is_removal(&e) => return Ended::Removed,

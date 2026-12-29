@@ -171,6 +171,13 @@ impl LinkHooks for Hooks {
     }
 
     #[cfg(feature = "lock-messages")]
+    fn server_time(&self, at: &str) {
+        if let (Some(h), Some(at)) = (self.handler.upgrade(), weavr_types::ms_of_iso8601(at)) {
+            h.last_day.saw(at);
+        }
+    }
+
+    #[cfg(feature = "lock-messages")]
     fn team_key(&self, account: &crate::account::Account) -> Option<String> {
         self.handler.upgrade()?.team_keys.begins(account)
     }

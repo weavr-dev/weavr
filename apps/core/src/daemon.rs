@@ -185,6 +185,9 @@ struct DaemonHandler {
     talk: crate::talk::Talk,
     #[cfg(feature = "lock-messages")]
     team_keys: crate::team_keys::Keys,
+    /// Until when messages that are not locked are taken (`conversation-10` 3.5).
+    #[cfg(feature = "lock-messages")]
+    last_day: Arc<crate::talk::last_day::LastDay>,
     paths: StatePaths,
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
@@ -234,6 +237,13 @@ impl DaemonHandler {
         let registry = registry.marking(crate::platform::mark_session_process);
         let carry = Arc::clone(link);
         let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |of, e| carry.send(of, e)));
+        #[cfg(feature = "lock-messages")]
+        let last_day = Arc::new(crate::talk::last_day::LastDay::of_this_program(paths));
+        #[cfg(feature = "lock-messages")]
+        let team_keys = {
+            let day = Arc::clone(&last_day);
+            crate::team_keys::Keys::new(paths, Box::new(move || day.is_over()))
+        };
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -255,8 +265,9 @@ impl DaemonHandler {
             conversations,
             talk,
             #[cfg(feature = "lock-messages")]
-            // Nothing is locked in a release yet, so there is no last day of what is not.
-            team_keys: crate::team_keys::Keys::new(paths, Box::new(|| false)),
+            team_keys,
+            #[cfg(feature = "lock-messages")]
+            last_day,
             paths: paths.clone(),
             me: me.clone(),
             telling: Mutex::default(),
