@@ -37,9 +37,9 @@ The same list is on [weavr.dev/mods.html](https://weavr.dev/mods.html).
 | Sentences | What you tell agents again and again, one press away |
 | Left behind | What is not committed or not pushed yet, in every workspace |
 | The day | How long each agent worked today, and how long it waited for you |
-| Pull requests | Your open pull requests on GitHub with their checks, by repository. Merge from the panel |
+| Pull requests | Your open pull requests on GitHub with their checks, by repository. Merge from the panel, or have an agent review one. **History** keeps what it told you, and you can put its texts in your own words |
 | Waiting on GitHub | Reviews, issues and failing branches that wait for you |
-| Triggers | Rules you make yourself: when something happens to a pull request or an agent, do this |
+| Triggers | Rules you make yourself: when something happens to a pull request or an agent, give an agent a task, set a label, run failed checks again or tell you. It never merges |
 | Harbour, Paper, Control room | Themes: deep blue with room between the panes; light like paper; a view for many agents at once |
 
 ### Not from the gallery
@@ -66,6 +66,7 @@ A mod runs in a sandbox. It cannot open files or use the network by itself. What
 | Give a line to an agent | You see every line first, unless you turn **Lines for agents without asking** on |
 | Start agents and give them a task | You see each one first, unless you turn **Starts agents without asking** on. They work on your own plan |
 | Talk to certain addresses | What the mod knows can go there |
+| See which accounts you are logged in with, in Weavr and in GitHub's program `gh`, and work on GitHub as any of them | What it does there is done in your name |
 | Start certain programs | **These programs can do everything you can.** Agree only if you trust the author |
 
 A mod can **never** read what is written in your terminals, share something, end a program or answer a question.
@@ -96,7 +97,7 @@ In the settings, under **Installed**, each mod is one row that you can turn on o
 
 - Its own settings, and **Where it stands**: left, right, top, bottom or as a window. You can also drag the edge of its panel.
 - **Show its panel** and **Show its buttons**.
-- **Details** shows what it wrote and its errors.
+- Below them, its errors and what it wrote, if there is anything.
 - **Update** appears when there is a newer version. Nothing is replaced before you press.
 - **Remove** takes its folder and everything it kept away.
 

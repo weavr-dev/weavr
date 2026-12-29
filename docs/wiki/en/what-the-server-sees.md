@@ -16,6 +16,7 @@ Without an account no server stands between you and your terminals: they run on 
 | Once a day, by itself | weavr.dev, for the newest version | That a Weavr asks, and whether it has the app. When it gets a new version, also for which system |
 | Only if there is a newer version | GitHub, whether it names the same file | That a Weavr is about to go to this version. For the app also for which system |
 | When you open the gallery in the app | weavr.dev for the list and for the README of the entry you open, GitHub for what you install | At weavr.dev, that somebody opened the gallery, and which entries. At GitHub, what you install |
+| When you type `#` in a [message to your team](team-messages.md) | GitHub, through its program `gh` on your computer | Which repositories your workspaces belong to, up to five of them, and your login there |
 | Once a day, only if you said yes to the daily count | Weavr's server, app.weavr.dev, also without an account | Which version you have and for which system; each mod from the gallery that is on, one at a time |
 | While you are logged in | Weavr's server, app.weavr.dev | What the next table says |
 

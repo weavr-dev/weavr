@@ -90,6 +90,8 @@ Listedeki ya da panelindeki terminale sağ tıklayınca onunla yapabileceğin he
 
 **Geri git:** tekerleği çevir ya da terminalin sağ kenarındaki çubuğu sürükle. Çubuk, yukarıda kalan bir şey olunca belirir. Bütün ekranı kaplayan bir program geriye bir şey bırakmaz, onda çubuk yoktur.
 
+Sen yukarıdayken terminalin sağ altındaki bir düğme ne kadar yukarıda olduğunu söyler, örneğin "99 satır yukarıda". Ona basınca yeniden en yeni satırdasın, sonra gelenler de göz önünde kalır.
+
 **Önceki istekler:** Claude Code ve Antigravity'de son isteklerinin bu çubukta küçük işaretleri olur, en çok 20 tane. İsteğin nasıl başladığını okumak için işaretin üzerine gel, oraya gitmek için tıkla. Terminalin menüsündeki **Önceki istekler…** aynılarını listeler. OpenCode ve Codex'te, bir de Claude Code bütün ekranı kaplarken işaret yoktur.
 
 **Sabitlenen satırlar:** bir satırı sonra yeniden bulmak için sabitle. Üzerine gelip terminalin menüsünden **Bu satırı sabitle**'yi seç ya da satırda bir şey seçip `Ctrl+Shift+H`'ye bas. Çubukta yuvarlak bir işareti olur. Aynısı sabitlemeyi kaldırır. Menüdeki **Sabitlenen satırlar…** hepsini listeler. Her programda, ajan olmadan da vardırlar; paneli ya da uygulamayı kapatınca giderler. Bir satırın sözleri artık yoksa işareti de gider.
@@ -106,6 +108,7 @@ Bütün tuşlar [klavye ve fare](keyboard-and-mouse.md) sayfasında.
 
 - O anda görmediğin terminaller için pencere içinde kısa iletiler. Tıklayınca oraya gider.
 - Windows bildirimleri, yalnızca pencere önde değilken. Terminalin ya da kişinin adını söyler, içeriği asla.
+- Weavr'ın Windows görev çubuğundaki simgesi. Pencere önde değilken hareket eden bir şerit bir ajanın çalıştığını, dolu sarı bir şerit bir ajanın seni beklediğini söyler. Bir sayı da işini bitiren, ama terminaline henüz bakmadığın kaç ajan olduğunu gösterir; dokuzdan fazlası `9+` olur. Mac'te Dock'taki simgede yalnızca sayı vardır.
 
 Hangilerini istediğini **Ayarlar** → **Bildirimler** sayfasında seç.
 

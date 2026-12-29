@@ -61,6 +61,10 @@ Bir tarayıcıyı bir kez eşleştirirsin. Sonrasında app.weavr.dev adresinde g
 
 Ekranda görünen, bilgisayarınla tarayıcın arasında şifreli gider; aradan geçiren sunucu onu okuyamaz. Bunun bir sınırı var, çünkü sayfanın kendisi o sunucudan gelir: bkz. [sunucu ne görür](what-the-server-sees.md).
 
+**En yeni satıra dön:** yukarıda bir yeri okurken terminalin altındaki bir düğme ne kadar yukarıda olduğunu söyler, örneğin "99 satır yukarıda". Ona basınca yeniden sondasın. Telefonda klavye nasılsa öyle kalır, açık ya da kapalı.
+
+**Bir satırı yeniden bul:** ona sağ tıkla ya da parmağını üzerinde basılı tut ve **Bu satırı sabitle**'yi seç. Terminalin menüsündeki **Sabitlenen satırlar ve istekler…** seni sabitlediklerine ve ajana son yazdıklarına götürür. Sayfayı kapatınca sabitlediklerin gider.
+
 ### Telefonda
 
 Ekranı tek bir terminal, sığan bir boyutta doldurur. Üstteki düğme listeyi açar. Klavyenin üstünde `Esc`, `Ctrl`, **Kopyala**, **Yapıştır**, **Yeni satır** ve `Enter` olan bir sıra vardır. Yanındaki üç nokta okları, `Tab` tuşunu ve öbür tuşları açar; noktalara yeniden basana kadar açık kalırlar. **Kopyala**, terminalin metnini gösterir: seçmek için bir sözcüğe basılı tut ya da **Ekranı kopyala**ya bas.

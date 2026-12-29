@@ -24,7 +24,8 @@ Başta terminallerinin önünde açılırlar. Hep göz önünde dursunlar isters
 | `Enter` | Gönderir |
 | `Shift+Enter` | Yeni satır |
 | `@` | Adını anabileceğin kişilerin listesi; ekipteki herkes için `@all` |
-| `/` | Ekip arkadaşlarının gösterdiği komutların listesi |
+| `/` | Ekip arkadaşlarının gösterdiği komutların ve kendi komutlarının listesi |
+| `#` | Çalışma alanlarının GitHub'daki açık pull request ve issue'larının listesi. Bunun için bu bilgisayarda GitHub'ın `gh` programı, girişi yapılmış olarak gerekir |
 | `:` ve iki harf | Emoji listesi |
 
 Dosya ve resim yoktur; gönderilmiş bir mesaj değiştirilemez ya da silinemez.
@@ -80,6 +81,8 @@ Bir sözcüğü, ajanının başkaları için yaptığı bir işe bağlayabilirs
 
 Herkesin odasında Elif'in senin adını da anması gerekir: "@deniz /review sipariş sayfası". `@all` yazılınca mesaj, bu adda komutu olan herkesin komutunu çağırır; yazanınkini çağırmaz.
 
+Kendi komutunu da çağırabilirsin, ekip arkadaşlarının görmediğini de. Listeden seç, Weavr önüne senin adını yazar. Sonra kendi mesajında, bir ekip arkadaşından gelmiş gibi karar verirsin; komut kendiliğinden çalışıyorsa buna gerek kalmaz.
+
 ### Komut kendiliğinden çalışsın
 
 Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki terminal değil, belli bir terminal gerekir. Bundan sonra komutu çağıran mesaj, oradaki ajan boşa çıkar çıkmaz kart göstermeden ona gider. Kimin çağırdığını ve nereye gittiğini bir bildirim söyler, mesajın altında da yazar.
@@ -88,7 +91,8 @@ Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki termin
 
 Şu durumlarda yine kartla sorulur:
 
-- terminal biriyle canlı paylaşılıyorsa, açık değilse ya da içinde ajan yoksa
+- terminal biriyle canlı paylaşılıyorsa ya da Weavr bunu bilemiyorsa
+- terminal açık değilse ya da içinde ajan yoksa
 - yönerge dosyası yerinde yoksa
 - bir saatte, hepsi birlikte sayılarak, 10 komuttan sonra
 - ajan on dakika boşa çıkmadıysa

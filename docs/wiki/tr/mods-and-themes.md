@@ -37,9 +37,9 @@ Aynı liste [weavr.dev/modlar.html](https://weavr.dev/modlar.html) sayfasındad�
 | Hazır cümleler | Ajanlara tekrar tekrar söylediklerin, bir tık uzağında |
 | Ortada kalanlar | Her çalışma alanında henüz commit edilmeyen ya da gönderilmeyenler |
 | Günün özeti | Her ajan bugün ne kadar çalıştı, seni ne kadar bekledi |
-| Pull request'ler | GitHub'daki açık pull request'lerin, kontrolleriyle ve depolara göre. Panelden birleştirirsin |
+| Pull request'ler | GitHub'daki açık pull request'lerin, kontrolleriyle ve depolara göre. Panelden birleştirir ya da birini bir ajana incelettirirsin. **Geçmiş** sana haber verdiklerini saklar; metinlerini kendi sözlerinle değiştirebilirsin |
 | GitHub'da bekleyenler | Seni bekleyen incelemeler, kayıtlar ve kontrolleri kalan dallar |
-| Tetikler | Kendi yazdığın kurallar: bir pull request'te ya da ajanda bir şey olunca şunu yap |
+| Tetikler | Kendi yazdığın kurallar: bir pull request'te ya da ajanda bir şey olunca bir ajana görev ver, etiket koy, kalan kontrolleri yeniden çalıştır ya da sana haber ver. Hiçbir zaman birleştirmez |
 | Liman, Kâğıt, Kontrol odası | Temalar: paneller arasında boşlukla koyu mavi; kâğıt gibi açık; aynı anda çok ajan için bir görünüm |
 
 ### Galeride olmayanlar
@@ -66,6 +66,7 @@ Mod kapalı bir alanda çalışır. Kendi başına dosya açamaz, ağa çıkamaz
 | Bir ajana satır yazmak | Her satırı önce sen görürsün; **Ajanlara sormadan yazsın** ayarını açarsan görmezsin |
 | Ajan başlatmak ve ona iş vermek | Her birini önce sen görürsün; **Sormadan ajan başlatsın** ayarını açarsan görmezsin. Senin kendi planınla çalışırlar |
 | Belli adreslerle konuşmak | Modun bildikleri oraya gidebilir |
+| Weavr'da ve GitHub'ın `gh` programında hangi hesaplarla giriş yaptığını görmek, GitHub'da bunların herhangi biri olarak iş yapmak | Orada yaptığını senin adına yapar |
 | Belli programları başlatmak | **Bu programlar senin yapabildiğin her şeyi yapabilir.** Yalnızca yazana güveniyorsan kabul et |
 
 Bir mod terminallerinde yazanları **asla** okuyamaz; hiçbir şeyi paylaşamaz, bir programı bitiremez, bir soruyu yanıtlayamaz.
@@ -96,7 +97,7 @@ Ayarlarda, **Kurulu** altında her mod tek satırdır; oradan açıp kapatabilir
 
 - Modun kendi ayarları ve **Nerede dursun**: solda, sağda, üstte, altta ya da pencere olarak. Panelinin kenarını da sürükleyebilirsin.
 - **Panelini göster** ve **Düğmelerini göster**.
-- **Ayrıntılar** ne yazdığını ve hatalarını gösterir.
+- Bunların altında, varsa hataları ve yazdıkları.
 - **Güncelle**, yeni sürüm olunca belirir. Sen basmadan hiçbir şey değişmez.
 - **Kaldır**, klasörünü ve sakladığı her şeyi siler.
 

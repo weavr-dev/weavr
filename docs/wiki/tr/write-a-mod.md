@@ -59,7 +59,7 @@ Burada olanlar:
 
 `main.js` içinde bir sözcüğü değiştir ve kaydet. Panel kendiliğinden yenilenir.
 
-Şimdi bir hata yap: bir ayracı sil ve kaydet. Panel gösterdiğini korur, modun sayfası dosyayı ve satırı söyler. `console.log("hello")` aynı sayfadaki **Ayrıntılar** bölümüne yazar.
+Şimdi bir hata yap: bir ayracı sil ve kaydet. Panel gösterdiğini korur, modun sayfası dosyayı ve satırı söyler. `console.log("hello")` aynı sayfaya yazar. Sayfa, modun adının yanındaki **Ayarlar** ile açılır.
 
 ## 3. Ne kadardır beklediğini göster
 
@@ -262,7 +262,7 @@ setInterval(look, 20000);
 | "Bu modda bir hata var" | Orada yazan dosyaya ve satıra bak |
 | "Okunamıyor" | Nedeni arkasında yazar: `mod.json` yok, içinde Weavr'ın bilmediği bir alan var, `id` klasörün adıyla aynı değil ya da bu adda küçük harf, rakam ve `-` dışında bir işaret var |
 | Panel boş | Henüz izin verilmedi ya da işlevin hiçbir şey döndürmedi |
-| Basınca bir şey olmuyor | **Ayrıntılar** bölümüne bak. `weavr.go` ve benzerleri yalnızca bir basıştan hemen sonra çalışır |
+| Basınca bir şey olmuyor | Modun sayfasına bak: hataları orada yazar. `weavr.go` ve benzerleri yalnızca bir basıştan hemen sonra çalışır |
 
 ## Sırada
 

@@ -37,6 +37,7 @@ Open them with `Ctrl+,`. Every change works at once.
 | --- | --- | --- |
 | **Before closing a terminal** | **Always ask**, or **Close at once** what is idle. Where something goes on, Weavr asks in any case | Close at once |
 | **Go on after a restart** | Agents and shells start again by themselves, in every workspace. No agent begins to work by itself | On |
+| **Show pasted text open** | In Claude Code, up to 50 pasted lines stand in your message as if you had typed them. Off, Claude Code folds them to one line | On |
 
 ### Mods and themes
 
@@ -51,8 +52,12 @@ Windows notifications come only while the window of Weavr is not in front. They 
 | **An agent needs you** | On |
 | **A teammate asks something, or an answer arrives** | On |
 | **An agent has finished** | Off |
+| **Show on the taskbar icon that agents work** | On |
+| **Show on the taskbar icon how many have finished** | On |
 | **Short messages inside the window** | On |
 | **Offer the Weavr skill** | On |
+
+[The desktop app](desktop-app.md) says what the icon shows. The first of its two switches is also for the strip of an agent that waits for you. A Mac has only the second: **Show on the Dock icon how many have finished**.
 
 ### Keyboard
 

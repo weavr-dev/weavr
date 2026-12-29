@@ -1,4 +1,4 @@
-@ weavr f98337a (after 1.0.55) and weavr-app c153afc (after 1.0.41)
+@ weavr 4688dbe (after 1.0.60) and weavr-app 2f6865c (1.0.53)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -105,6 +105,7 @@ Shift+PageUp, menu key, Tab, Alt+Up | a:locales/en.json | key:keyboard.more
 Keys in the list | a:src/ui/column.rs | ("home", _)
 Ctrl and the wheel change the size of the text | a:src/ui/terminal.rs | TerminalEvent::TextSize
 Several lines into a shell: the app asks too | a:src/ui/pasting.rs | Paste::Asks
+More than 5,000 characters are folded | a:crates/model/src/open_paste.rs | pub const MOST
 Mouse in the terminal interface | w:apps/weavr/messages/en.json | key:tui.mouse.buttons
 10,000 lines | w:apps/weavr/src/tui/find.rs | HISTORY_LINES
 Several lines into a shell: a question | w:docs/specs/2026-12-23-session-7.md | P-4
@@ -116,6 +117,8 @@ Text size 9 to 28 | a:crates/model/src/settings.rs | LARGEST_TEXT
 Settings of the terminal interface | w:apps/weavr/src/settings.rs | pub struct Settings
 Texts of the terminal interface | w:apps/weavr/messages/en.json | key:tui.settings.about_going_on
 Notifications only while the window is not in front | a:locales/en.json | key:alerts.when
+The switches for the icon; a Mac has only the number | a:src/ui/settings_view.rs | A Mac has a number and no strip
+Show pasted text open | a:locales/en.json | key:terminals.open_pastes_hint
 WEAVR_LANG | w:apps/weavr/src/messages.rs | WEAVR_LANG
 WEAVR_HOME | w:crates/client/src/paths.rs | WEAVR_HOME
 Daily count and What is sent | w:apps/weavr/src/tui/count.rs | pub(super) fn count_rows
@@ -132,6 +135,9 @@ Up to 20 marks | a:crates/model/src/marks.rs | pub const MOST
 Pinned lines, and when they go | a:src/marked.rs | pub fn look
 The margin with signs beside pins and prompts | a:src/ui/margin.rs | pub const WIDTH
 Up to 50 pasted lines are open in Claude Code | a:crates/model/src/open_paste.rs | pub const LINES
+The way back to the newest line | a:src/ui/frame.rs | fn draw_way_back
+What the icon in the taskbar says, and when | a:crates/model/src/taskbar.rs | pub fn look
+More than nine are 9+ | a:crates/model/src/taskbar.rs | "9+"
 The list of earlier prompts | a:src/ui/marks.rs | pub fn open_prompts
 What the app is | a:README.md | # Weavr App
 Words that the command list knows | a:locales/en.json | key:words.alone
@@ -213,6 +219,11 @@ Team commands | w:docs/specs/2026-12-25-conversation-4.md | ### 3.3 Team command
 Nothing goes to an agent without a press | w:docs/specs/2026-12-25-conversation-4.md | C-4
 Everyone in a message | w:docs/specs/2026-12-28-conversation-8.md | E-3
 A command that runs by itself, and what it means | a:locales/en.json | key:talk.alone_what
+Ten commands an hour | a:crates/model/src/talk.rs | pub const AN_HOUR
+Where Weavr cannot tell who sees the terminal | a:crates/model/src/unseen.rs | live.as_ref().is_some_and(Vec::is_empty)
+Not free for ten minutes | a:src/ui/mods_unseen.rs | const WAITS
+One's own commands in the list, shown or not | a:crates/model/src/writing.rs | pub fn shown_in
+Pull requests and issues by # | a:src/ui/numbers.rs | pub fn look_at_numbers
 When its owner is asked after all | w:docs/specs/2026-12-28-conversation-8.md | B-8
 Teammates see the name only | a:locales/en.json | key:talk.sees_what
 The line that the agent gets | a:locales/en.json | key:talk.line
@@ -234,6 +245,8 @@ What was typed may still run | w:apps/weavr/messages/en.json | key:remote.may_go
 # mods-and-themes.md
 What a permission says | a:locales/en.json | key:mods.may_terminals
 Starting agents, seen first or not | a:locales/en.json | key:mods.starts_unasked_hint
+Working with one's logins | a:locales/en.json | key:mods.may_logins
+What a mod wrote and its errors, on its page | a:src/ui/mods_view.rs | let said = (!m.said.is_empty())
 How many lines and agents go unseen | a:docs/mods.md | six agents start unseen in an hour
 An entry opens as a page of its own | a:src/ui/gallery_view.rs | pub fn draw_entry
 Its README | a:src/ui/readme_view.rs | pub fn draw_readme
@@ -267,6 +280,15 @@ A press holds 3 seconds | a:src/ui/mods.rs | const PRESSED
 3 seconds between notices | a:src/ui/mods.rs | const BETWEEN_NOTICES
 64 calls, timers of a second | a:crates/mods/src/prelude.js | const MOST_CALLS
 Parts and what they take | a:crates/model/src/parts.rs | "column" | "row" | "scroll" =>
+A part or an icon that is not known | a:docs/mods.md | **A Weavr that does not know a part or an icon**
+A choice, several of a list, what a row says | a:docs/mods.md | **Several of a list.**
+Another order | a:docs/mods.md | **Another order.**
+A menu | a:docs/mods.md | **A menu of a part.**
+Logins of gh, and what is refused | a:crates/model/src/gh.rs | pub fn for_a_mod
+A panel that is a line | a:crates/model/src/mods.rs | const HIGHER_THAN_A_LINE
+200 choices | a:crates/model/src/parts.rs | pub const MOST: usize = 200
+12 parts of a ring | a:crates/model/src/pictures.rs | pub const MOST: usize = 12
+60 bars | a:crates/model/src/pictures.rs | pub const MOST: usize = 60
 3000 parts, 8000 bytes | a:crates/model/src/parts.rs | pub const MOST_PARTS
 Time, memory | a:crates/mods/src/lib.rs | impl Default for Limits
 A program: 30 seconds; an answer: 2 MB | a:src/mods/outside.rs | const PROGRAM
@@ -307,6 +329,7 @@ What it knows while the computer is connected | w:README.md | **What it knows wh
 What passes through it | w:README.md | **What passes through it:**
 The gallery's address | a:crates/model/src/gallery.rs | pub const ADDRESS
 The README of an entry comes from weavr.dev | a:crates/model/src/readme.rs | pub const SITE
+A list of pull requests asks GitHub about up to five repositories | a:crates/model/src/numbers.rs | const REPOSITORIES
 
 # files.md
 The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from

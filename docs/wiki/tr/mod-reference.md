@@ -38,7 +38,7 @@ Mod, `mod.json` ve en az bir betik bulunan bir klasördür. Klasörün adı `id`
 | `top`, `bottom` | Yükseklik | 48 ile 700 arası | 160 |
 | `window` | Terminallerin üstündeki pencerenin genişliği | 280 ile 1200 arası | 640 |
 
-İnsanlar yerini ve boyutunu ayarlarda değiştirebilir.
+İnsanlar yerini ve boyutunu ayarlarda değiştirebilir. Üstte ya da altta duran ve yüksekliği 80'den az olan panel bir satır sayılır: düğme göstermez, sağ tıklayınca düğmelerin yaptıkları çıkar.
 
 ### Ayarlar
 
@@ -61,6 +61,7 @@ Bir ayarın ya da komutun `id` değeri modda yalnızca bir kez kullanılabilir.
 | `"act": true` | Yeni bir terminalde, görev vererek ajan başlatmak |
 | `"net": ["api.example.com"]` | Bu sunuculara HTTPS ile istek. Yalın adlar, `https://` olmadan |
 | `"run": ["git"]` | Bu programları başlatmak. Yalın adlar, yol olmadan |
+| `"logins": true` | Weavr'ın hangi hesabı kullandığı, `gh` programında hangilerinin olduğu ve `gh`'yi bunların her biri için başlatmak. `gh` için ayrıca `"run": ["gh"]` gerekir. Uygulamanın 1.0.40 sürümünden beri |
 
 Çalışan bir modun izinleri, başladığında `mod.json` dosyasında yazan ve sahibinin kabul ettiği izinlerdir. Sonraki bir sürüm bir izni istemezse artık o izni yoktur.
 
@@ -81,8 +82,9 @@ Betik, kendi klasöründeki öteki `.js` dosyalarını `import` ile alabilir: `i
 | `weavr.settings()` | Modunun ayarları, `id` değerleriyle |
 | `weavr.language` | `"en"` ya da `"tr"` |
 | `weavr.theme` | `text`, `muted`, `accent`, `base`, `screen` ve `raised` renkleri, bir de `dark` |
-| `weavr.on(what, do)` | Bir şey değişince `do` işlevini çağırır. `what` şunlardan biridir: `terminals`, `settings`, `command`; komutta `do` onun `id` değerini alır. Bunu bitiren bir işlev döndürür |
+| `weavr.on(what, do)` | Bir şey değişince `do` işlevini çağırır. `what` şunlardan biridir: `terminals`, `settings`, `login`, `command`; komutta `do` onun `id` değerini, `login`'de yeni hesabı alır. Bunu bitiren bir işlev döndürür |
 | `weavr.agents()` | Burada başlatılabilen ajanlar, `{id, name}`; `act` ister. Mod başladıktan sonra kısa bir an boştur |
+| `weavr.login()` | Weavr'ın kullandığı hesabın adı, hesap yoksa `null`. `logins` ister |
 | `weavr.may` | `{start, lines}`: izin yoksa `"no"`, kişi her birini önce görüyorsa `"asks"`, görmüyorsa `"unseen"` |
 
 Bir terminalin alanları:
@@ -125,7 +127,8 @@ Her biri bir promise döndürür. Modun buna izni yoksa nedenini söyleyerek hat
 | `weavr.send(terminal, line)` | `send` | Ajana tek satır. Sahibi onu önce görür |
 | `weavr.start({agent, workspace, name, task})` | `act` | Yeni terminalde ajan başlatır ve `{id, name}` verir. Kişi görevi önce görür |
 | `weavr.fetch(address, {method, headers, body})` | `net` | `{status, ok, headers, text, json()}` verir. Başka bir adrese yönlenmez |
-| `weavr.exec(program, [arguments], {input, folder})` | `run` | `{code, out, err}` verir. `folder` çalışma alanlarından biri olmalıdır; yazmazsan modun klasörüdür |
+| `weavr.exec(program, [arguments], {input, folder, as})` | `run` | `{code, out, err}` verir. `folder` çalışma alanlarından biri olmalıdır; yazmazsan modun klasörüdür. `as` yalnızca `gh` içindir, aşağıda |
+| `weavr.logins()` | `logins`, `gh` ile `run` | `{logins, active}` verir: `gh`'nin github.com'daki hesapları ve kendiliğinden kullandığı. GitHub'a sorar, bu yüzden seyrek çağır |
 
 **Bir basış**, kişinin son 3 saniye içinde modunda bir şeye bastığı ya da komutlarından birini çalıştırdığı anlamına gelir. Modunun yeni bir sürümü yüklenirken basış, hâlâ çalışan sürüme gider; yeni sürüme ayrıca basılması gerekir. Durdurulmuş bir modun paneli basış almaz.
 
@@ -134,6 +137,10 @@ Her biri bir promise döndürür. Modun buna izni yoksa nedenini söyleyerek hat
 `weavr.fetch` şunları bilir: `GET`, `POST`, `PUT`, `PATCH` ve `DELETE`.
 
 `weavr.send` ile gelen satır, ajan boşken ve orada kimse yazmıyorken yazılır. On dakika içinde bu olmazsa vazgeçilir. İnsanlar bir moda **Ajanlara sormadan yazsın** iznini verebilir. O zaman da terminali bir ekip arkadaşı görebiliyorsa satır önce gösterilir. Bütün modlardan birlikte saatte en çok 20 satır gösterilmeden gider; sonraki, nedenini söyleyerek hata verir. Aynı anda en çok 8 satır bekler. Modunun yeni sürümü devraldığında hâlâ bekleyen bir satır önce gösterilir.
+
+### Belli bir hesap için `gh`
+
+`gh` programında birkaç hesap olabilir. `weavr.exec("gh", ["api", "user"], {as: "deniz"})` onu bunlardan biri için başlatır; ad, `weavr.logins()` içindeki gibi yazılır. Etkin olan, öteki programlar için olduğu gibi kalır. Panelinde kimin işini gösterdiğini söyle. Giriş, çıkış ve `gh` ayarlarını değiştirmek reddedilir: bunlar sahibine aittir.
 
 ### Ajan başlatmak
 
@@ -164,21 +171,86 @@ Bir grup önce nasıl görüneceğini, sonra içindekileri alır: `ui.row({gap: 
 
 | Parça | Nasıl görünebilir |
 | --- | --- |
-| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align`, `spread`, `back`, `border`, `radius`, `press`, `tip` |
+| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align`, `spread`, `back`, `border`, `radius`, `press`, `tip`, `menu`; sütunda `order` da |
 | `ui.text(text, how)`, `ui.badge(text, how)` | `size` (9 ile 48 arası), `colour`, `weight: "bold"`, `mono`, `cut` (tek satır), `grow` |
 | `ui.button(text, press, how)` | `main`, `danger`, `off` |
-| `ui.icon(name, how)` | `size` (8 ile 64 arası), `colour`; `label` ve `press` ile düğme olur |
-| `ui.field(id, how)` | `label`, `hint`, `value`, `change`, `enter`. İki işlev metni alır |
+| `ui.icon(name, how)` | `size` (8 ile 64 arası), `colour`; `label` ve `press` ile düğme olur. Yalnızca `label` varsa metni imlecin yanında durur, ekran okuyucu da onu söyler |
+| `ui.field(id, how)` | `label`, `hint`, `value`, `change`, `enter`. İki işlev metni alır. `wrap: true`, uygulamanın 1.0.52 sürümünden beri uzun bir metni en çok sekiz satırda gösterir; metin yine tek satırdır, yapıştırılan bir satır sonu boşluk olur |
+| `ui.choice(id, how)` | Bir listeden biri: `label`, `value`, `choices`, `change`. `many` ile birkaçı. Aşağıda |
 | `ui.switch(label, on, press)` | |
 | `ui.sign(state)` | Ajanın işareti, terminalin `state` değerine göre |
 | `ui.bar(value, how)` | 0 ile 1 arası `value`; `colour` |
+| `ui.ring([{value, label, colour}], how)` | Değerlerine göre bölünmüş bir halka. `size` (40 ile 200 arası); `text`, ortasında birkaç karakter |
+| `ui.bars([{value, label, colour}], how)` | Yan yana çubuklar. `height` (16 ile 200 arası), en yüksek değerin boyu |
 | `ui.line()`, `ui.space()` | |
 
 - `align`: `stretch`, `start`, `middle` ya da `end`. `spread`: `start`, `middle`, `end` ya da `between`.
-- Simgeler: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`.
+- Simgeler: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`, `pull-request`, `draft`, `merged`, `branch`, `check`, `cross`, `clock`, `comment`, `tag`, `bolt`, `filter`, `play`, `pause`, `bell`, `bin`.
 - Renkler: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. Her temaya uyarlar. `"#a4dc6c"` de olur.
 
-Var olmayan bir simge, renk ya da `align` hatadır; panel o zaman gösterdiğini korur.
+Var olmayan bir renk ya da `align` hatadır; panel o zaman gösterdiğini korur. Bu Weavr'ın bilmediği bir parça ya da simge hiçbir şey çizmez, modun sayfası da onu bir kez yazar: bir şey eksikse oraya bak. Modun yeni bir parça olmadan işe yaramıyorsa bunu `needs` ile söyle.
+
+### Seçim listesi
+
+`choices` bir `{id, title}` listesidir, `value` seçilenin `id` değeridir. `change` yeni `id` değerini alır. Seçilen yoksa `label` görünür. Ondan uzun bir listede insanlar yazarak arayabilir.
+
+Uygulamanın 1.0.51 sürümünden beri bir satır daha çok şey söyleyebilir:
+
+| Alan | Ne yapar |
+| --- | --- |
+| `group` | Aynı gruptaki satırlar, grubun adı altında bir arada durur. Grubu olmayanlar en üsttedir |
+| `about` | İkinci, soluk bir metin |
+| `state` | Bir ajanın işareti, `ui.sign` gibi |
+| `colour` | Başlığın önünde bir nokta |
+
+`many` ile, bu da 1.0.51'den beri, insanlar birkaçını işaretler; liste bu sırada açık kalır:
+
+```js
+ui.choice("labels", {
+  many: true,
+  label: "Labels",
+  value: chosen,
+  choices: [
+    { id: "bug", title: "bug", colour: "#d73a4a" },
+    { id: "docs", title: "documentation", colour: "accent" },
+  ],
+  change: (ids) => { chosen = ids; },
+});
+```
+
+`value` bir `id` listesidir; `change` yeni listenin tamamını `choices` sırasıyla alır. `value` içinde olup `choices` içinde olmayan bir `id`, sonraki işaretle kaybolur. Yeni değeri beklediğin bir şeyden sonra değil, `change` içinde hemen yaz. Daha eski bir uygulamada yalnızca biri seçilebilir, `change` de liste yerine onun `id` değerini alır; bu yüzden `"needs": "1.0.51"` yaz.
+
+### Başka bir sıra
+
+Bir sütunda `order` varsa, uygulamanın 1.0.51 sürümünden beri, içindeki her şeyin bir tutamağı olur. İnsanlar onu başka bir yere sürükler ya da tutamağa gidip `Alt+Up` veya `Alt+Down` tuşlarına basar:
+
+```js
+ui.column(
+  { gap: 6, order: (from, to) => { steps.splice(to, 0, ...steps.splice(from, 1)); } },
+  steps.map((step) => ui.text(step)),
+);
+```
+
+`from` ve `to`, sütunda çizilenleri 0'dan başlayarak sayar. Taşınabilenlere kendi sütunlarını ver. Tek başına duran bir şeyin tutamağı olmaz. Hiçbirini kendiliğinden değişen bir metinle başlatma: o sırada sürüklenen şey elden bırakılır. Daha eski bir uygulama tutamak göstermez; orada başka bir yol bırak ya da `needs` yaz.
+
+### Menü
+
+Bir gruptaki `menu`, uygulamanın 1.0.40 sürümünden beri, ona sağ tıklayınca ya da klavye üzerindeyken menü tuşuna basınca çıkanlardır:
+
+```js
+ui.row(
+  {
+    press: () => weavr.go(terminal),
+    menu: [
+      { title: "Copy the name", press: () => weavr.copy(terminal.name) },
+      { title: "Forget it", press: () => forget(terminal), danger: true },
+    ],
+  },
+  ui.text(terminal.name),
+);
+```
+
+`off` olan bir satır görünür ama bir şey yapmaz. Böyle bir menüyü herkes bulamaz; bu yüzden her satırı panelde de bulunsun.
 
 ## Sınırlar
 
@@ -189,6 +261,8 @@ Var olmayan bir simge, renk ya da `align` hatadır; panel o zaman gösterdiğini
 | Art arda hata | Üçüncüsü modu durdurur |
 | Tek görünümdeki parçalar | 3000, iç içe en çok 40 kat |
 | Paneldeki tek bir metin | 8000 bayt |
+| Listedeki seçenekler; menüdeki satırlar | 200; 20 |
+| Halkanın parçaları; yan yana çubuklar | 12; 60 |
 | Yanıt bekleyen çağrılar | 64 |
 | Bir istek | 20 saniye |
 | Bir program | 30 saniye |

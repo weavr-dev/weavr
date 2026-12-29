@@ -70,7 +70,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 
 İçinde satır sonu olan bir metni, her satırı hemen çalıştıracak bir kabuğa yapıştırırsan Weavr ilk satırları gösterip sorar. Ajan ya da yapıştırılanı bütün olarak alan bir kabuk, metni soru sorulmadan alır.
 
-Claude Code'da yapıştırdığın 50 satıra kadar metin, kendin yazmışsın gibi mesajında durur. **Ayarlar**, **Terminaller** altındaki **Yapıştırılan metni açık göster** bunu kapatır; o zaman Claude Code metni tek satıra katlar. Claude, açık duran metni senin sözlerinden ayıramaz; başkasından gelen bir metni göndermeden önce oku.
+Claude Code'da yapıştırdığın 50 satıra kadar metin, kendin yazmışsın gibi mesajında durur. **Ayarlar**, **Terminaller** altındaki **Yapıştırılan metni açık göster** bunu kapatır; o zaman Claude Code metni tek satıra katlar. Daha uzun ya da 5.000 karakterden fazla olan metin her durumda katlanır. Claude, açık duran metni senin sözlerinden ayıramaz; başkasından gelen bir metni göndermeden önce oku.
 
 ### Terminal listesinde
 
@@ -115,6 +115,7 @@ Terminal listesi, bir modun paneli ve ekip mesajları da menülerindeki **Taşı
 | Listeyi işaretinden ve adından, bir modun panelini ya da mesajları adından tutup sürükle | Pencerenin başka bir kenarına koyar |
 | Küçükken listenin, bir panelin ya da mesajların üzerine gel | Terminallerin üstüne açar |
 | Terminalin sağındaki çubuğu sürükle | Geçmişi okur |
+| Terminalin sağ altındaki "99 satır yukarıda" düğmesine tıkla | En yeni satıra gider |
 | O çubuktaki bir işarete tıkla | O önceki isteğe gider |
 | Metnin üzerinde sürükle | Seçer |
 | Çift tıkla, üç kez tıkla | Sözcüğü, satırı seçer |

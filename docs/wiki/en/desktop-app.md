@@ -90,6 +90,8 @@ A right click on a terminal, in the list or in its pane, opens the menu with eve
 
 **Go back:** turn the wheel, or drag the bar at the right edge of the terminal. The bar is there once something went by. A program that fills the whole screen leaves nothing to go back to, so it has no bar.
 
+While you are further up, a button at the bottom right of the terminal says how far, such as "99 lines up". Press it and you are at the newest line again, and what comes next stays in sight.
+
 **Earlier prompts:** with Claude Code and Antigravity, your last prompts have small marks on that bar, up to 20 of them. Point at a mark to read how the prompt begins, and click to go there. **Earlier prompts…** in the menu of the terminal lists the same ones. There are no marks with OpenCode and Codex, nor while Claude Code fills the whole screen.
 
 **Pinned lines:** to find a line again, pin it. Point at it and take **Pin this line** from the menu of the terminal, or select in it and press `Ctrl+Shift+H`. It gets a round mark on the bar. The same again takes the pin away. **Pinned lines…** in the menu lists them. They are there with any program, also without an agent, and go when you close the pane or the app. If the words of a line are gone, its mark goes, too.
@@ -106,6 +108,7 @@ A right click on a terminal, in the list or in its pane, opens the menu with eve
 
 - Short messages inside the window, for terminals that you do not see at that moment. A click goes there.
 - Windows notifications, only while the window is not in front. They name the terminal or the person, never the content.
+- The icon of Weavr in the taskbar of Windows. While the window is not in front, a strip that moves says that an agent works, and a full yellow one that an agent waits for you. A number says how many agents have finished whose terminals you have not looked at yet; more than nine are `9+`. On a Mac the icon in the Dock has only the number.
 
 Choose which ones you want in **Settings** → **Notifications**.
 
