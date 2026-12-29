@@ -75,7 +75,9 @@ Bir mod, kendi sürümünün istediği ve senin kabul ettiğin şeyleri alır, b
 
 ### Önce sana gösterilmeyen satırlar
 
-**Ajanlara sormadan yazsın** ve **Sormadan ajan başlatsın**, tek bir modun ayarlarındaki anahtarlardır ve başta kapalıdır. Açmadan önce düşün: ajan o zaman sensiz çalışır, okuduğu şeyi de herkes yazmış olabilir. Şu sınırlar o zaman da geçerlidir ve hiçbir mod bunları değiştiremez:
+**Ajanlara sormadan yazsın** ve **Sormadan ajan başlatsın**, tek bir modun ayarlarındaki anahtarlardır ve başta kapalıdır. Aynı anahtar, sana bir satırı ya da yeni bir ajanı gösteren kartta da durur, örneğin **Bundan sonra Tetikler ajanlara sormadan yazsın**. O kartta **Gönder** ya da **Başlat** dediğinde geçerli olur; **Şimdi değil** dersen hiçbir şey değişmez. Kart nasıl olsa gösterilecekse anahtar orada yoktur. Yeniden kapatmak için modun ayarlarına git.
+
+Açmadan önce düşün: ajan o zaman sensiz çalışır, okuduğu şeyi de herkes yazmış olabilir. Şu sınırlar o zaman da geçerlidir ve hiçbir mod bunları değiştiremez:
 
 - Terminali bir ekip arkadaşın görebilecekse ya da Weavr bunu bilemiyorsa satır da yeni ajan da önce sana gösterilir.
 - Beklerken mod güncellendiyse ya da yeniden başladıysa yine önce sana gösterilir.
@@ -91,7 +93,7 @@ Herkes yayımlayabilir. Uygulama her kaydın yanında, Weavr'dan birinin bu sür
 
 Açık olan ve paneli bulunan her mod terminal listesinde **Modlar** altında durur. Basınca paneli görünür ya da gizlenir. Bir paneli adından tutup pencerenin başka bir kenarına sürükle, ya da üstündeki üç noktayı kullan: nasıl olduğu [masaüstü uygulaması](desktop-app.md) sayfasında. Oradaki ya da panelin başlığındaki **Küçült**, o kenarda yalnızca adının iki harfini bırakır: üzerine gelince panel harflerin yanında açılır, böylece sıradaki harflere geçebilirsin.
 
-Durum çizgisi gibi yalnızca bir satır yüksekliğindeki panelde düğme görünmez. Aynı menü için panele sağ tıkla: **Bu modun ayarları** ve **Düğmelerini göster** de oradadır.
+Durum çizgisi gibi yalnızca bir satır yüksekliğindeki panelde düğme görünmez. Aynı menü için panele sağ tıkla: **Bu modun ayarları** ve **Düğmelerini göster** de oradadır. Küçük bir panelin iki harfine sağ tıklayınca da bu menü açılır; harflerin yanında açılan panelde ise üç noktadadır.
 
 Ayarlarda, **Kurulu** altında her mod tek satırdır; oradan açıp kapatabilir ya da kaldırabilirsin. **Ayarlar** düğmesi modun kendi sayfasını açar:
 

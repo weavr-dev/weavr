@@ -43,6 +43,10 @@ Hayır. Yerel serviste çalışırlar. Onları sen bitirince, Weavr'ı ya da bil
 
 Çalışma alanları, sekmeler, paneller, kabuklar ve ajanlar. Claude Code konuşmasına devam eder. Kabukta çalışan bir komut yeniden başlatılmaz.
 
+### Weavr bilgisayarla birlikte başlar mı?
+
+Kendiliğinden başlamaz. Windows ve macOS uygulamasında **Ayarlar** → **Terminaller** altından açabilirsin: yalnızca yerel servis ya da pencereyle birlikte. İkisi de sen bilgisayarda oturum açınca başlar, elektrik kesintisinden sonra da böyledir. Bkz. [ayarlar](settings.md).
+
 ### Başka bir kabuk kullanabilir miyim?
 
 Evet. Seçmezsen Weavr, Windows'ta Komut İstemi'ni, öteki sistemlerde alıştığın kabuğu açar. Başka birinin adını ver:
