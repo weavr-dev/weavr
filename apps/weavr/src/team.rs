@@ -155,6 +155,50 @@ pub(crate) async fn shared_with(
     Ok(shared.pop())
 }
 
+/// The login by which this computer knows the member that somebody means by `login`, and the one
+/// that the relay has for them now, where that is another (`conversation-10` N-11). `None` also
+/// where nobody can say it: then the relay answers for the name as it was typed.
+pub(crate) async fn called(
+    paths: &StatePaths,
+    m: &Messages,
+    team: Option<&str>,
+    login: &str,
+) -> Result<Option<(String, String)>, Failure> {
+    let mut api = Api::new(paths, m, None).await?;
+    let request = Request::TeamFind {
+        team: team.map(str::to_owned),
+        member: Some(login.to_owned()),
+    };
+    let found = api.conn.call(request).await;
+    let found = found.map_err(|e| unexpected(m, e))?;
+    let Response::TeamFound {
+        member: Some(member),
+        ..
+    } = found
+    else {
+        return Ok(None);
+    };
+    let here = text_field(&member, "login");
+    if member["called_is_another"] == true {
+        let who = format!("@{}", printable(&here));
+        let why = m.fmt("error.login_of_another", &[("login", &who)]);
+        return Err(failure(EXIT_REFUSED, why));
+    }
+    Ok(member["called"].as_str().map(|now| (here, now.to_owned())))
+}
+
+/// A member with the login that is known here, and what the relay calls them now if it differs.
+fn member_label(m: &Messages, member: &Value) -> String {
+    let login = printable(&text_field(member, "login"));
+    match member["called"].as_str() {
+        Some(now) => {
+            let names = [("login", &*login), ("called", &*printable(now))];
+            m.fmt("grant.now_called", &names)
+        }
+        None => format!("@{login}"),
+    }
+}
+
 /// The id and name of the team `wanted` names, or of the active or only one.
 pub(crate) async fn chosen(
     paths: &StatePaths,
@@ -311,8 +355,8 @@ pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: 
             println!("{}", m.get("team.members_header"));
             for p in members.as_array().into_iter().flatten() {
                 println!(
-                    "@{}\t{}\t{}",
-                    printable(&text_field(p, "login")),
+                    "{}\t{}\t{}",
+                    member_label(m, p),
                     role_text(m, &text_field(p, "role")),
                     printable(&text_field(p, "joined_at"))
                 );
@@ -406,9 +450,9 @@ pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: 
         }
         TeamAction::Remove { login, yes, team } => {
             let found = api.find(m, team.as_deref(), Some(&login)).await?;
-            let who = printable(&text_field(&found.member, "login"));
+            let who = member_label(m, &found.member);
             let name = printable(&text_field(&found.team, "name"));
-            let args = [("login", &*who), ("team", &*name)];
+            let args = [("login", who.trim_start_matches('@')), ("team", &*name)];
             confirm(m, yes, (NEEDS_YES, "prompt.team_remove"), &args)?;
             let request = Request::TeamRemove {
                 team: found.id,
@@ -430,9 +474,9 @@ pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: 
         }
         TeamAction::Transfer { login, yes, team } => {
             let found = api.find(m, team.as_deref(), Some(&login)).await?;
-            let who = printable(&text_field(&found.member, "login"));
+            let who = member_label(m, &found.member);
             let name = printable(&text_field(&found.team, "name"));
-            let args = [("login", &*who), ("team", &*name)];
+            let args = [("login", who.trim_start_matches('@')), ("team", &*name)];
             confirm(m, yes, (NEEDS_YES, "prompt.team_transfer"), &args)?;
             let request = Request::TeamTransfer {
                 team: found.id,
@@ -559,6 +603,9 @@ pub enum Overview {
         invites: bool,
         /// Login and role of each member.
         members: Vec<(String, String)>,
+        /// Whom the relay calls something else now, by their login: the new one. `None`: it is that
+        /// of somebody else here, so nothing is shared with them.
+        called: Vec<(String, Option<String>)>,
         /// The person's other teams, by id and name.
         others: Vec<(String, String)>,
     },
@@ -581,6 +628,12 @@ pub(crate) async fn overview(paths: &StatePaths, m: &Messages) -> Result<Overvie
     let request = Request::TeamMembers { team: id.clone() };
     let members = api.value(m, request).await?;
     let others = teams.iter().map(named).filter(|t| t.0 != id).collect();
+    let called = members.as_array().into_iter().flatten().filter_map(|p| {
+        let now = p["called"].as_str().map(printable);
+        let differs = now.is_some() || p["called_is_another"] == true;
+        differs.then(|| (printable(&text_field(p, "login")), now))
+    });
+    let called = called.collect();
     Ok(Overview::Team {
         id,
         name,
@@ -596,6 +649,7 @@ pub(crate) async fn overview(paths: &StatePaths, m: &Messages) -> Result<Overvie
                 )
             })
             .collect(),
+        called,
         others,
     })
 }

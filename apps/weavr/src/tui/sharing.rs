@@ -133,7 +133,11 @@ impl App {
     /// The team's id and name, and who can be shared with: each teammate, then everyone.
     fn share_with(&self) -> Option<(&str, &str, Vec<Option<String>>)> {
         let Some(Overview::Team {
-            id, name, members, ..
+            id,
+            name,
+            members,
+            called,
+            ..
         }) = &self.team.overview
         else {
             return None;
@@ -141,13 +145,30 @@ impl App {
         let me = self.team.account.as_ref().map(|(login, _)| login.as_str());
         let others = members.iter().map(|(login, _)| login);
         let others = others.filter(|l| !me.is_some_and(|me| me.eq_ignore_ascii_case(l)));
+        let has_name = |l: &&String| !called.iter().any(|(who, now)| who == *l && now.is_none());
+        let others = others.filter(has_name);
         let people = others.cloned().map(Some).chain([None]).collect();
         Some((id, name, people))
     }
 
+    /// What the relay calls the one with this login now, if that is another name.
+    fn called(&self, login: &str) -> Option<&str> {
+        let Some(Overview::Team { called, .. }) = &self.team.overview else {
+            return None;
+        };
+        let its = called.iter().find(|(who, _)| who == login);
+        its.and_then(|(_, now)| now.as_deref())
+    }
+
     fn who_label(&self, who: Option<&str>, team: &str) -> String {
         match who {
-            Some(login) => format!("@{login}"),
+            Some(login) => match self.called(login) {
+                Some(now) => {
+                    let names = [("login", login), ("called", now)];
+                    self.texts.fmt("grant.now_called", &names)
+                }
+                None => format!("@{login}"),
+            },
             None => self.texts.fmt("grant.everyone", &[("team", team)]),
         }
     }
@@ -228,8 +249,11 @@ impl App {
         let capabilities = form.may.capabilities();
         let (lengths, at) = form.lengths();
         let about = format!("{place} ({})", self.who_label(who.as_deref(), name));
+        // Under the name that the window shows beside theirs: the relay finds them by it.
+        let now = who.as_deref().and_then(|login| self.called(login));
+        let grantee = now.map(str::to_owned).or(who);
         let request = Request::Grant {
-            grantee: who,
+            grantee,
             what,
             capabilities,
             duration_secs: lengths[at].0,
@@ -547,6 +571,7 @@ mod tests {
             name: "Ödeme".into(),
             invites: true,
             members: vec![member("Deniz"), member("elif"), member("can")],
+            called: Vec::new(),
             others: Vec::new(),
         });
         app
@@ -598,6 +623,24 @@ mod tests {
         let mut effects = Vec::new();
         app.run(action, AREA, &mut effects);
         effects
+    }
+
+    /// `conversation-10` N-14: the window shows both names, and sends the one that the relay knows.
+    #[test]
+    fn somebody_with_another_name_by_now_is_shown_and_named_with_it() {
+        let mut app = app();
+        if let Some(Overview::Team { called, .. }) = &mut app.team.overview {
+            called.push(("elif".into(), Some("elif-k".into())));
+            called.push(("can".into(), None));
+        }
+        act(&mut app, Action::OpenShare(places()));
+        let (_, items) = window(&app);
+        let with = "With: @elif, now called @elif-k".to_owned();
+        assert!(items.contains(&with), "{items:?}");
+        let (.., people) = app.share_with().unwrap();
+        assert_eq!(people, [Some("elif".to_owned()), None]);
+        let effects = act(&mut app, Action::ShareNow);
+        assert_eq!(grantee(&effects).as_deref(), Some("elif-k"));
     }
 
     #[test]

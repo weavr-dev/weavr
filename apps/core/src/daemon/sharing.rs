@@ -176,10 +176,12 @@ impl DaemonHandler {
             Request::TeamRemove { team, login, .. } => (team, login.as_deref()),
             _ => return Vec::new(),
         };
-        let who = who.map(str::to_lowercase);
+        // What was shared stands under the login that the relay had for them then.
+        let who = who.map(|login| self.talk.logins_of(login));
         let meant = |held: &Held| {
-            let login = held.grantee.as_deref().map(str::to_lowercase);
-            held.team_id == *team && (who.is_none() || login == who)
+            let login = held.grantee.as_deref().unwrap_or_default();
+            let is_theirs = |all: &Vec<String>| all.iter().any(|l| l.eq_ignore_ascii_case(login));
+            held.team_id == *team && who.as_ref().is_none_or(is_theirs)
         };
         let ended = self.remote.keep_shares(|held| !meant(held));
         for grant_id in &ended {

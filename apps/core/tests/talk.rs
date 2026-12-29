@@ -92,7 +92,14 @@ impl Home {
 
     async fn write(&self, team: &str, to: Option<&str>, text: &str) {
         let (team, to, text) = (team.to_owned(), to.map(str::to_owned), text.to_owned());
-        let sent = self.ask(Request::TalkSend { team, to, text }).await;
+        let login = None;
+        let send = Request::TalkSend {
+            team,
+            to,
+            login,
+            text,
+        };
+        let sent = self.ask(send).await;
         assert!(!matches!(sent, Response::Error { .. }), "{sent:?}");
     }
 

@@ -94,6 +94,7 @@ pub(crate) fn service_failure(m: &Messages, target: &str, reply: Response) -> Fa
         "invalid_request" | "unsupported_request" => (EXIT_UNEXPECTED, "error.older_service"),
         "not_logged_in" => (EXIT_USAGE, "error.login_needed"),
         "credential_missing" => (EXIT_USAGE, "error.credential_missing"),
+        "login_changed" => (EXIT_REFUSED, "error.login_changed"),
         "server:not_teammate" => (EXIT_REFUSED, "error.grant_not_teammate"),
         "server:team_required" => (EXIT_USAGE, "error.grant_team_required"),
         "server:capability_unavailable" => (EXIT_REFUSED, "error.grant_unavailable"),
@@ -289,10 +290,34 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
         (None, false) => crate::team::shared_with(paths, m, &w.grantee).await?,
         (wanted, _) => Some(crate::team::chosen(paths, m, wanted.as_deref()).await?),
     };
-    let who = match &team {
-        Some((_, name)) if everyone => m.fmt("grant.everyone", &[("team", &printable(name))]),
-        _ => format!("@{}", printable(w.grantee.trim_start_matches('@'))),
+    let typed = w.grantee.trim_start_matches('@');
+    let id = team.as_ref().map(|(id, _)| id.as_str());
+    let called = match everyone {
+        true => None,
+        false => crate::team::called(paths, m, id, typed).await?,
     };
+    // The relay finds people by what it calls them. Nobody shares with a name that they neither
+    // typed nor were shown (`conversation-10` N-11).
+    let unread = called
+        .as_ref()
+        .is_some_and(|(_, now)| !now.eq_ignore_ascii_case(typed));
+    let who = match (&team, &called) {
+        (Some((_, name)), _) if everyone => m.fmt("grant.everyone", &[("team", &printable(name))]),
+        (_, Some((login, now))) => {
+            let names = [("login", &*printable(login)), ("called", &*printable(now))];
+            m.fmt("grant.now_called", &names)
+        }
+        _ => format!("@{}", printable(typed)),
+    };
+    if let Some((login, now)) = called
+        .as_ref()
+        .filter(|_| unread && (w.yes || !interactive()))
+    {
+        let login = format!("@{}", printable(login));
+        let names = [("login", &*login), ("called", &*printable(now))];
+        let why = m.fmt("error.confirm_called", &names);
+        return Err(failure(EXIT_USAGE, why));
+    }
     let through = team
         .as_ref()
         .filter(|_| !everyone)
@@ -339,7 +364,7 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
         }
     }
     let request = Request::Grant {
-        grantee: (!everyone).then(|| w.grantee.trim_start_matches('@').to_owned()),
+        grantee: (!everyone).then(|| called.map_or(typed.to_owned(), |(_, now)| now)),
         what: what.clone(),
         capabilities,
         duration_secs,

@@ -295,6 +295,7 @@ mod tests {
             name: "Site".into(),
             invites: true,
             members: vec![member("elif"), member("deniz"), member("can")],
+            called: Vec::new(),
             others: Vec::new(),
         });
         let places = vec![

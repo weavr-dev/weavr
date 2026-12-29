@@ -152,6 +152,7 @@ async fn a_service_without_messages_between_people_goes_on_working() {
         Request::TalkSend {
             team: "team_1".into(),
             to: None,
+            login: None,
             text: "Good morning".into(),
         },
         Request::TalkCommands {

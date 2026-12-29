@@ -7,7 +7,7 @@ use weavr_protocol::sealed::{MOST_BOXES, NotSealed, SealedTalkBody};
 use weavr_protocol::{Envelope, Kind, ReceiptBody, TalkBody};
 
 use super::super::{AT_ONCE, Kept, Talk, envelope, from_here, held, waits};
-use super::{Look, Sealing, Way, about};
+use super::{Look, Sealing, Way, about, names};
 use crate::account::Account;
 use crate::team_keys::{AccountId, Here, Person, Room, Talk as Letter, There};
 
@@ -95,12 +95,24 @@ impl Sealing {
             return (true, None);
         }
         let first = kept.view.state == TalkState::Sending;
+        let to_all = kept.view.room == team;
+        // N-11: the list came only after it was written, and has somebody else there.
+        let seen = kept.lock.seen.as_deref();
+        if first && !to_all && names::is_for_another(&look.known, &kept.view.room, seen) {
+            kept.view.state = TalkState::Refused("other_person".into());
+            return (true, None);
+        }
         if kept.lock.readers.is_none() {
-            let to_all = kept.view.room == team;
-            let has_key = |p: &Person| p.has_key();
-            if first && to_all && !look.seals && !look.known.members(&team).any(has_key) {
-                // The server does not say who reads there, and nobody needs a lock.
-                return self.as_before(look, kept);
+            if first && to_all && !look.seals {
+                if look.nobody {
+                    // The server does not say who reads there, and nobody needs a lock.
+                    return self.as_before(look, kept);
+                }
+                let is_other = |p: &Person| p.account.as_str() != look.me.account_id;
+                if !look.known.members(&team).any(is_other) {
+                    // Who reads there is not known, and this server does not say it.
+                    return (false, None);
+                }
             }
             let readers: BTreeSet<String> = match (first, to_all) {
                 (false, _) => kept.view.waits_for.iter().cloned().collect(),
@@ -292,12 +304,12 @@ impl Talk {
             return false;
         };
         let mut is_known = false;
-        held(&seal.missed).retain(|device| match look.known.writer(device) {
-            Some(there) => {
+        held(&seal.missed).retain(|(device, team)| match look.known.writer(device) {
+            Some(there) if look.is_there(there.computer.account.as_str(), team.as_deref()) => {
                 is_known |= there.computer.account.as_str() != me.account_id;
                 false
             }
-            None => true,
+            _ => true,
         });
         is_known
     }

@@ -2,34 +2,42 @@
 
 use weavr_client::{LineCase, TalkState, TalkView, now_ms};
 use weavr_protocol::sealed::{SealedNoteBody, SealedTalkRead};
-use weavr_protocol::{Envelope, Kind};
+use weavr_protocol::{Envelope, Kind, TalkBody};
 use weavr_types::shown_text;
 
 use super::super::lines::{DAY_MS, Noticed};
-use super::super::{Kept, Talk, from_here, held, insert};
-use super::{By, MOST_MISSED, Sealing, Unlocked, about};
+use super::super::{Kept, Talk, from_here, held, insert, said_login};
+use super::{By, Sealing, Unlocked, about};
 use crate::account::Account;
 use crate::team_keys::{Here, MessageId, NotOpened, Note, Room, There};
 
 impl Talk {
-    /// Whether a message that is not locked is taken. If not, the room says so, where that helps.
-    pub(in crate::talk) fn takes_unlocked(&self, seal: &Sealing, e: &Envelope) -> bool {
-        let (Some(me), Some(from), Some(team)) = (self.account(), &e.sender_account_id, &e.team_id)
-        else {
-            return false;
-        };
+    /// Under which login a message that is not locked is taken: that of the list, whatever the
+    /// server says. `None`: it is not taken, and the room says so, where that helps.
+    pub(in crate::talk) fn takes_unlocked(&self, seal: &Sealing, e: &Envelope) -> Option<String> {
+        let (me, from, team) = (
+            self.account()?,
+            e.sender_account_id.as_ref()?,
+            e.team_id.as_ref()?,
+        );
         // Without the list nobody can tell whether a key of theirs is known.
-        let Ok(look) = seal.look(&me) else {
-            return false;
-        };
-        match look.takes_unlocked(from, e.sender_device_id.as_deref()) {
-            Unlocked::Taken => true,
-            Unlocked::Silently => false,
+        let look = seal.look(&me).ok()?;
+        let to_all = e.body["to_all"] == true;
+        let device = e.sender_device_id.as_deref();
+        match look.takes_unlocked(from, device, to_all.then_some(team)) {
+            Unlocked::Taken if *from == me.account_id => Some(me.login),
+            Unlocked::Taken => match look.known.person(from) {
+                Some(person) => Some(person.login.clone()),
+                None => {
+                    let body = serde_json::from_value::<TalkBody>(e.body.clone()).ok()?;
+                    Some(said_login(body.from))
+                }
+            },
+            Unlocked::Silently => None,
             Unlocked::Refused => {
-                let to_all = e.body["to_all"] == true;
                 let room = if to_all { team } else { from };
                 self.notice(&look, LineCase::RefusedNotLocked, from, room, None);
-                false
+                None
             }
         }
     }
@@ -44,11 +52,8 @@ impl Talk {
         // not known here waits there (N-3).
         let from = e.sender_device_id.as_deref();
         let Some(from) = from.and_then(|device| look.known.writer(device)) else {
-            let mut missed = held(&seal.missed);
-            if let Some(device) = &e.sender_device_id
-                && missed.len() < MOST_MISSED
-            {
-                missed.insert(device.clone());
+            if let Some(device) = &e.sender_device_id {
+                seal.misses(device, None);
             }
             return;
         };
@@ -68,7 +73,6 @@ impl Talk {
         let Ok(letter) = letter else {
             return refused(LineCase::NotOpened);
         };
-        seal.day.saw(letter.locked_at);
         let now = seal.now();
         // Carried in whole seconds.
         if (now.div_euclid(1000) - letter.locked_at.div_euclid(1000)).abs() > DAY_MS / 1000 {
@@ -76,6 +80,11 @@ impl Talk {
         }
         let mine = author == me.account_id;
         let team = e.team_id.clone().unwrap_or_default();
+        // M-3. Its writer keeps it, and it comes once the server names them there.
+        if !mine && letter.room == Room::Everyone && !look.is_there(author, Some(&team)) {
+            seal.misses(device, Some(&team));
+            return;
+        }
         let room = match &letter.room {
             Room::Everyone => team.clone(),
             Room::With(reader) if reader.as_str() != me.account_id => reader.as_str().to_owned(),
@@ -104,7 +113,11 @@ impl Talk {
         if view.text.is_empty() {
             return;
         }
-        self.take_letter(&me, view, By::of(&from));
+        if !self.take_letter(&me, view, By::of(&from)) {
+            return;
+        }
+        // AC-20: a clock counts only with a message that was taken.
+        seal.day.saw(letter.locked_at);
         // It wrote something that was taken: the clocks agree, and Weavr is not old there.
         self.remember(|remembered| {
             let over = |n: &Noticed| {
@@ -121,12 +134,12 @@ impl Talk {
         }
     }
 
-    /// Puts it among the others, once.
-    fn take_letter(&self, me: &Account, view: TalkView, by: By) {
+    /// Puts it among the others, once. `false`: it found no place there, and is not here.
+    fn take_letter(&self, me: &Account, view: TalkView, by: By) -> bool {
         let mut store = held(&self.store);
         let author = &by.account;
         if store.seal.had(&me.account_id, author, &view.id) {
-            return;
+            return true;
         }
         let its = |k: &Kept| k.account == me.account_id && k.view.id == view.id;
         let is_same = |k: &Kept| match k.lock.author() {
@@ -137,19 +150,23 @@ impl Talk {
         let mut unread = view.unread;
         if let Some(at) = store.messages.iter().position(|k| its(k) && is_same(k)) {
             if store.messages[at].lock.by.is_some() {
-                return;
+                return true;
             }
             // An id of a message that was written here is no other computer's.
             if store.messages[at].view.mine && !store.messages[at].lock.elsewhere {
-                return;
+                return true;
             }
             let before = store.messages.remove(at);
             unread &= before.view.unread || before.view.text != view.text;
         }
         let mut kept = Kept::new(me.account_id.clone(), TalkView { unread, ..view });
+        let (id, by_whom) = (kept.view.id.clone(), by.clone());
         kept.lock.by = Some(by);
         insert(&mut store.messages, kept);
-        self.settle_store(&mut store);
+        self.settle_store(&mut store, |k| {
+            let same = k.account == me.account_id && k.view.id == id;
+            same && k.lock.by.as_ref() == Some(&by_whom)
+        })
     }
 
     /// This computer's word that it has the message, for the computer that wrote it alone.
