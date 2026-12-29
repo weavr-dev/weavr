@@ -5,21 +5,20 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
-
-use snow::params::DHChoice;
-use snow::resolvers::{CryptoResolver, DefaultResolver};
+use std::sync::Arc;
 
 use super::known::{self, All, Registration};
+use super::who::{AccountId, Computer, DeviceId, Here, NotValid, TeamKey, hex, overwrite, unhex};
 use crate::account::Account;
-use crate::credentials::{self, Slot, bytes_from, digits, key_from};
+use crate::credentials::{self, Slot};
 use crate::kept;
 use crate::paths::StatePaths;
-use crate::remote_access::noise::DeviceKey;
 
 /// The key of the account in use.
 #[derive(Debug, Clone)]
 pub(crate) enum Own {
-    Ready(DeviceKey),
+    /// Shared, not copied: a message may still be locked with it while its link ends.
+    Ready(Arc<Here>),
     /// This system does not keep one over a restart, so none was made (K-5).
     NotKept,
     /// The secure store does not answer, or what was made could not be written down.
@@ -28,23 +27,6 @@ pub(crate) enum Own {
     ListUnreadable,
     /// It was made and is gone. There is no second one for a registration (K-1).
     Lost,
-}
-
-/// Whether every exchange with this public key gives zero, so that anybody can open what is locked
-/// for it. A copy of what `remote_access::noise` asks, until the lock brings one place for both.
-pub(super) fn is_weak(public: &str) -> bool {
-    let Ok(key) = bytes_from(public) else {
-        return true;
-    };
-    let mut shared = [0u8; 32];
-    let computed = DefaultResolver
-        .resolve_dh(&DHChoice::Curve25519)
-        .is_some_and(|mut dh| {
-            // Any private key is a multiple of 8, so this one finds them all.
-            dh.set(&[0u8; 32]);
-            dh.dh(&key, &mut shared).is_ok()
-        });
-    !computed || shared == [0u8; 32]
 }
 
 /// Makes, reads and deletes the keys of this computer.
@@ -92,36 +74,40 @@ impl Keeper {
     }
 
     fn made_or_found(&self, slot: &Slot, all: &mut All, account: &Account) -> io::Result<Own> {
+        // First, so that no key is made for what cannot be the id of a computer.
+        let computer = computer(&account.account_id, &account.device_id)?;
         let known = all.entry(kept::id(account)).or_default();
         let noted = known.registration(account).map(|r| r.key.clone());
         let key = match (slot.read()?, &noted) {
             (None, Some(_)) => return Ok(Own::Lost),
             (None, None) => {
-                let key = DeviceKey::generate().map_err(io::Error::other)?;
-                slot.write(&digits(key.private()))?;
+                let key = TeamKey::generate().map_err(io::Error::other)?;
+                let digits = hex(key.private());
+                let written = slot.write(&digits);
+                overwrite(&mut digits.into_bytes());
+                written?;
                 key
             }
-            (Some(stored), _) => match key_from(&stored) {
+            (Some(stored), _) => match key_from(stored) {
                 Ok(key) => key,
-                Err(_) => return Ok(Own::Lost),
+                Err(NotValid) => return Ok(Own::Lost),
             },
         };
-        let public = digits(&key.public());
         match noted {
-            Some(noted) if noted == public => {}
+            Some(noted) if noted == *key.public() => {}
             Some(_) => return Ok(Own::Lost),
             None => {
                 known.registrations.push(Registration {
                     server: account.server.clone(),
-                    device: account.device_id.clone(),
-                    key: public,
+                    device: computer.device.clone(),
+                    key: key.public().clone(),
                     ends: false,
                     other_key: None,
                 });
                 known::save(&self.paths, all)?;
             }
         }
-        Ok(Own::Ready(key))
+        Ok(Own::Ready(Arc::new(Here { computer, key })))
     }
 
     /// The person of `account` leaves it on this computer: its keys go with it (K-2). Said before
@@ -150,30 +136,31 @@ impl Keeper {
         self.delete(|_, registration| registration.ends);
     }
 
-    /// The keys of earlier registrations of `account`, by their computer: each has still to
-    /// introduce the one in use (K-3).
-    #[cfg_attr(not(test), allow(dead_code, reason = "asked by introductions"))]
-    pub(crate) fn earlier(&self, account: &Account) -> io::Result<Vec<(String, DeviceKey)>> {
+    /// This computer as each earlier registration of `account` that has still to introduce the one
+    /// in use (K-3).
+    pub(crate) fn earlier(&self, account: &Account) -> io::Result<Vec<Here>> {
         let _one = known::alone();
         let its = known::load(&self.paths)?.remove(&kept::id(account));
-        let mut keys = Vec::new();
+        let mut earlier = Vec::new();
         for of in its.into_iter().flat_map(|known| known.registrations) {
-            if of.ends || of.device == account.device_id {
+            let device = of.device.as_str();
+            if of.ends || device == account.device_id {
                 continue;
             }
-            if let Some(stored) = self.slot(&of.server, &of.device).read()? {
-                keys.push((of.device, key_from(&stored)?));
+            if let Some(stored) = self.slot(&of.server, device).read()? {
+                let key = key_from(stored).map_err(not_ours)?;
+                let computer = computer(&account.account_id, device)?;
+                earlier.push(Here { computer, key });
             }
         }
-        Ok(keys)
+        Ok(earlier)
     }
 
     /// The earlier key of `device` has introduced the one in use: that is written down, and only
     /// then the earlier key goes (K-3).
-    #[cfg_attr(not(test), allow(dead_code, reason = "said by introductions"))]
     pub(crate) fn introduced(&self, account: &Account, device: &str) {
         self.note_the_end(account, |r| {
-            r.device == device && device != account.device_id
+            r.device.as_str() == device && device != account.device_id
         });
         self.settle();
     }
@@ -215,11 +202,11 @@ impl Keeper {
             let mut changed = false;
             for (id, known) in &mut all {
                 for of in known.registrations.iter_mut().filter(|r| these(id, r)) {
-                    if self.is_here(&of.server, &of.device) {
+                    if self.is_here(&of.server, of.device.as_str()) {
                         changed |= std::mem::take(&mut of.ends);
                         continue;
                     }
-                    match delete(&self.slot(&of.server, &of.device)) {
+                    match delete(&self.slot(&of.server, of.device.as_str())) {
                         Ok(()) => drop(gone.insert((id.clone(), of.device.clone()))),
                         Err(e) => {
                             tracing::warn!(kind = ?e.kind(), "a key for the team was not deleted");
@@ -240,6 +227,27 @@ impl Keeper {
             tracing::warn!(kind = ?e.kind(), "the list of known computers was not changed");
         }
     }
+}
+
+fn not_ours(e: NotValid) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e)
+}
+
+fn computer(account: &str, device: &str) -> io::Result<Computer> {
+    Ok(Computer {
+        account: AccountId::read(account).map_err(not_ours)?,
+        device: DeviceId::read(device).map_err(not_ours)?,
+    })
+}
+
+/// The key that was stored as `digits`, which are overwritten.
+fn key_from(digits: String) -> Result<TeamKey, NotValid> {
+    let mut bytes = unhex(&digits).unwrap_or_default();
+    overwrite(&mut digits.into_bytes());
+    let private = bytes.as_slice().try_into().map_err(|_| NotValid);
+    let key = private.and_then(TeamKey::from_private);
+    overwrite(&mut bytes);
+    key
 }
 
 fn delete(slot: &Slot) -> io::Result<()> {

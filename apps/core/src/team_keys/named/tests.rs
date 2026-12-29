@@ -60,7 +60,7 @@ impl Computer {
     fn ways(&self) -> Vec<(String, Way)> {
         let people = self.known().people.into_iter();
         let all = people.flat_map(|p| p.computers);
-        all.map(|c| (c.device, c.way)).collect()
+        all.map(|c| (c.device.into(), c.way)).collect()
     }
 
     fn told(&self) -> [bool; 2] {
@@ -101,7 +101,7 @@ fn the_whole_is_taken_once_all_of_it_is_there() {
         let people = pc.known().people;
         people
             .iter()
-            .any(|p| p.account == account && p.teams.contains_key("team_1"))
+            .any(|p| p.account.as_str() == account && p.teams.contains_key("team_1"))
     };
     assert!(is_there("mert") && pc.told()[0]);
     pc.hears(T, &[], false);

@@ -1,7 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::super::known::Known;
+use super::super::who::PublicKey;
 use super::*;
+
+/// As it stands in `hello`.
+fn digits(key: &PublicKey) -> String {
+    key.clone().into()
+}
 
 /// A computer with a store of its own, for the system `os`.
 struct Computer {
@@ -32,7 +38,7 @@ fn account(login: &str, device: &str) -> Account {
 
 fn ready(own: Own) -> String {
     match own {
-        Own::Ready(key) => digits(&key.public()),
+        Own::Ready(here) => digits(here.key.public()),
         other => panic!("{other:?}"),
     }
 }
@@ -53,7 +59,7 @@ impl Computer {
     /// The computers of the registrations that are noted, and whether their key is to go.
     fn noted(&self, of: &Account) -> Vec<(String, bool)> {
         let all = self.known(of).registrations.into_iter();
-        all.map(|r| (r.device, r.ends)).collect()
+        all.map(|r| (r.device.into(), r.ends)).collect()
     }
 
     fn list(&self) -> PathBuf {
@@ -76,10 +82,10 @@ fn k_1_a_registration_has_one_key_and_only_its_public_part_is_in_a_file() {
     let first = ready(pc.keeper.own(&elif));
     assert_eq!(ready(pc.keeper.own(&elif)), first);
     let stored = std::fs::read_to_string(pc.entry(&elif)).unwrap();
-    assert_eq!(digits(&key_from(&stored).unwrap().public()), first);
+    assert_eq!(digits(key_from(stored.clone()).unwrap().public()), first);
     let file = std::fs::read_to_string(pc.list()).unwrap();
     assert!(file.contains(&first) && !file.contains(&stored));
-    assert!(!is_weak(&first));
+    assert!(PublicKey::read(&first).is_ok());
     // Another account, and another registration of the same.
     let second = ready(pc.keeper.own(&deniz));
     let third = ready(pc.keeper.own(&account("elif", "dev_3")));
@@ -99,7 +105,7 @@ fn k_1_a_registration_has_one_key_and_only_its_public_part_is_in_a_file() {
 #[test]
 fn k_1_a_key_that_is_gone_is_lost_and_no_second_one_is_made() {
     let elif = account("elif", "dev_1");
-    let other = digits(DeviceKey::generate().unwrap().private());
+    let other = hex(TeamKey::generate().unwrap().private());
     for now in [None, Some(""), Some("00ff"), Some(other.as_str())] {
         let pc = computer();
         ready(pc.keeper.own(&elif));
@@ -261,7 +267,7 @@ fn k_3_an_earlier_key_waits_until_it_has_introduced_the_new_one() {
     ready(pc.keeper.own(&later));
     let earlier = || -> Vec<_> {
         let all = pc.keeper.earlier(&later).unwrap().into_iter();
-        all.map(|(device, key)| (device, digits(&key.public())))
+        all.map(|here| (here.computer.device.into(), digits(here.key.public())))
             .collect()
     };
     assert_eq!(earlier(), [("dev_1".to_owned(), first)]);
@@ -272,4 +278,63 @@ fn k_3_an_earlier_key_waits_until_it_has_introduced_the_new_one() {
     assert_eq!(earlier(), []);
     assert_eq!(pc.noted(&later), [("dev_2".into(), false)]);
     assert!(!pc.entry(&elif).exists() && pc.entry(&later).exists());
+}
+
+/// What the store and the list give is what the lock takes: from one computer to another, each with
+/// its own list.
+#[test]
+fn what_one_computer_locks_opens_at_the_one_it_is_known_to() {
+    use super::super::known::{At, Whole};
+    use super::super::{About, MessageId, Room, Talk, TeamId};
+    use weavr_protocol::{ComputerKey, PersonComputers, SealedTalkRead};
+
+    let accounts = [account("elif", "dev_1"), account("deniz", "dev_2")];
+    let computers = [computer(), computer()];
+    let own = |n: usize| match computers[n].keeper.own(&accounts[n]) {
+        Own::Ready(here) => here,
+        other => panic!("{other:?}"),
+    };
+    let named = |n: usize| PersonComputers {
+        account: accounts[n].account_id.clone(),
+        login: accounts[n].login.clone(),
+        computers: vec![ComputerKey {
+            device: accounts[n].device_id.clone(),
+            name: "PC".into(),
+            key: Some(digits(own(n).key.public())),
+        }],
+    };
+    let list = |n: usize| {
+        let whole = Whole {
+            team: Some("team_shop".into()),
+            people: vec![named(0), named(1)],
+        };
+        let at = At {
+            now: 1,
+            first_day: true,
+            last_day_over: false,
+        };
+        let mut known = computers[n].known(&accounts[n]);
+        known.take(&accounts[n], &whole, at).unwrap();
+        known
+    };
+    let about = About {
+        team: Some(TeamId::read("team_shop").unwrap()),
+        message: MessageId::read("msg_1").unwrap(),
+    };
+    let talk = Talk {
+        room: Room::Everyone,
+        written_at: 1,
+        locked_at: 1,
+        text: "The build is red".into(),
+    };
+    let readers = list(0).readers(&accounts[0], "team_shop", "acc_deniz");
+    let mut locked = own(0).lock_talk(&about, &readers, &talk).unwrap();
+    assert_eq!(locked.boxes[0].device, "dev_2");
+    let read = SealedTalkRead {
+        content: locked.content,
+        r#box: locked.boxes.remove(0).r#box,
+    };
+    let from = list(1).writer("dev_1").unwrap();
+    let opened = own(1).open_talk(&about, &from, &read).unwrap();
+    assert_eq!(opened.text, "The build is red");
 }

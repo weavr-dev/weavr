@@ -10,7 +10,6 @@ use weavr_protocol::{ComputersBody, Envelope, Kind, PersonComputers, RELAY_ACCOU
 use super::key::{Keeper, Own};
 use super::known::{self, At, MOST, Whole};
 use crate::account::Account;
-use crate::credentials::digits;
 use crate::kept;
 use crate::paths::StatePaths;
 
@@ -80,8 +79,9 @@ impl OnLink {
         let waiting: usize = waiting.map(|p| 1 + p.computers.len()).sum();
         if self.parts.len() + waiting > 2 * MOST {
             tracing::warn!("the server names computers without an end");
-            let (account, own) = (self.account.clone(), self.own.clone());
-            *self = OnLink::new(account, own);
+            self.told.clear();
+            self.parts.clear();
+            self.unwritten.clear();
             self.given_up = true;
         }
         None
@@ -117,11 +117,11 @@ impl Keys {
         // The store is not asked again for each new link of one login.
         let before = self.link().take().filter(|link| link.account == *account);
         let own = match before.map(|link| link.own) {
-            Some(Own::Ready(key)) => Own::Ready(key),
+            Some(Own::Ready(here)) => Own::Ready(here),
             _ => self.keeper.own(account),
         };
         let public = match &own {
-            Own::Ready(key) => Some(digits(&key.public())),
+            Own::Ready(here) => Some(here.key.public().clone().into()),
             _ => None,
         };
         *self.link() = Some(OnLink::new(account.clone(), own));
@@ -134,14 +134,12 @@ impl Keys {
     }
 
     /// The key of the account that is linked, or why there is none; `None` before its first link.
-    #[cfg_attr(not(test), allow(dead_code, reason = "asked by messages"))]
     pub(crate) fn own(&self) -> Option<Own> {
         self.link().as_ref().map(|link| link.own.clone())
     }
 
     /// Whether the server named the people of `team` on this link, or, without one, the computers
     /// of the account itself. Before that nobody can tell who reads there.
-    #[cfg_attr(not(test), allow(dead_code, reason = "asked by messages"))]
     pub(crate) fn is_told(&self, team: Option<&str>) -> bool {
         let about = team.map(str::to_owned);
         let link = self.link();

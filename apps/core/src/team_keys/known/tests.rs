@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use weavr_protocol::ComputerKey;
+
 use super::*;
 
 const NOW: i64 = 1_767_000_000_000;
@@ -10,7 +12,11 @@ fn key(n: usize) -> String {
     format!("{n:064x}").replacen("00", "09", 1)
 }
 
-pub(crate) fn own() -> Account {
+fn public(n: usize) -> PublicKey {
+    PublicKey::read(&key(n)).unwrap()
+}
+
+fn own() -> Account {
     Account {
         server: "https://weavr.example.org".into(),
         account_id: "acc_elif".into(),
@@ -82,17 +88,25 @@ impl Known {
 
     fn who(&self, login: &str) -> &Person {
         let account = format!("acc_{login}");
-        self.people.iter().find(|p| p.account == account).unwrap()
+        let mut people = self.people.iter();
+        people.find(|p| p.account.as_str() == account).unwrap()
     }
 
-    fn one(&self, device: &str) -> &Computer {
+    fn one(&self, device: &str) -> &KnownComputer {
         let mut all = self.people.iter().flat_map(|p| &p.computers);
-        all.find(|c| c.device == device).unwrap()
+        all.find(|c| c.device.as_str() == device).unwrap()
     }
 
-    fn reads(&self, login: &str) -> Vec<&str> {
-        let readers = self.readers(&own(), TEAM, &format!("acc_{login}"));
-        readers.iter().map(|c| c.device.as_str()).collect()
+    fn reads(&self, login: &str) -> Vec<String> {
+        let account = format!("acc_{login}");
+        let readers = self.readers(&own(), TEAM, &account).into_iter();
+        let its = readers.map(|there| {
+            assert_eq!(there.computer.account.as_str(), account);
+            let known = self.one(there.computer.device.as_str());
+            assert_eq!(known.key.as_ref(), Some(&there.key));
+            there.computer.device.into()
+        });
+        its.collect()
     }
 }
 
@@ -141,7 +155,7 @@ fn ac_10_each_way_has_its_two_rights_and_the_server_gives_none() {
             let mut known = known.clone();
             known.takes(&team(std::slice::from_ref(&named)), at(NOW + 2));
             assert_eq!(has(&known), (still, way), "{way:?} {named:?}");
-            assert_eq!(known.one("dev_d").key, Some(key(1)));
+            assert_eq!(known.one("dev_d").key, Some(public(1)));
             // As it was before: nothing is gained and nothing lost.
             known.takes(&team(std::slice::from_ref(&same)), at(NOW + 3));
             assert_eq!(has(&known), (gets, way), "{way:?} {named:?}");
@@ -177,11 +191,15 @@ fn n_1_on_the_first_day_everybody_is_taken_and_no_room_says_so() {
             .who("elif")
             .computers
             .iter()
-            .all(|c| c.device != "dev_1")
+            .all(|c| c.device.as_str() != "dev_1")
     );
     assert_eq!(known.reads("elif"), ["dev_2"]);
     assert_eq!(known.reads("deniz"), ["dev_d"]);
-    assert_eq!(known.reads("mert"), Vec::<&str>::new(), "not in this team");
+    assert_eq!(
+        known.reads("mert"),
+        Vec::<String>::new(),
+        "not in this team"
+    );
 }
 
 #[test]
@@ -226,7 +244,7 @@ fn n_3_a_new_computer_of_somebody_known_is_not_confirmed() {
     // Also if that person had left the team, and had no computer at all.
     let mut known = deniz();
     known.takes(&team(&[]), at(NOW + 1));
-    assert_eq!(known.reads("deniz"), Vec::<&str>::new());
+    assert_eq!(known.reads("deniz"), Vec::<String>::new());
     known.takes(&team(&[person("deniz", &[("dev_d3", 3)])]), at(NOW + 2));
     assert_eq!(known.one("dev_d3").way, NEW);
     assert_eq!(
@@ -256,7 +274,7 @@ fn n_3_a_first_key_is_taken_until_the_last_day() {
         let when = if over { late(NOW + 1) } else { at(NOW + 1) };
         known.takes(&team(&[person("deniz", &[("dev_d", 1)])]), when);
         let one = known.one("dev_d");
-        assert_eq!((one.way, one.key.clone()), (way, Some(key(1))));
+        assert_eq!((one.way, one.key.clone()), (way, Some(public(1))));
         assert_eq!(known.reads("deniz").len(), usize::from(!over));
         // It does not become better or worse by the day alone.
         known.takes(&team(&[person("deniz", &[("dev_d", 1)])]), late(NOW + 2));
@@ -348,7 +366,7 @@ fn n_9_a_computer_that_is_not_named_gets_nothing() {
     let mut elsewhere = team(&[person("mert", &[("dev_d", 1)])]);
     elsewhere.team = Some("team_two".into());
     known.takes(&elsewhere, at(NOW + 2));
-    assert_eq!(known.reads("deniz"), Vec::<&str>::new());
+    assert_eq!(known.reads("deniz"), Vec::<String>::new());
     assert!(known.who("mert").computers.is_empty());
     // It stays on the list, and is no new one when it is there again.
     known.takes(&named(&[("dev_d", 1), ("dev_d2", 2)]), at(NOW + 3));
@@ -364,9 +382,9 @@ fn n_10_another_key_is_never_taken() {
         let one = known.one("dev_d");
         assert_eq!(
             (one.key.clone(), one.other_key),
-            (Some(key(1)), Some(NOW + 1))
+            (Some(public(1)), Some(NOW + 1))
         );
-        assert_eq!(known.reads("deniz"), Vec::<&str>::new());
+        assert_eq!(known.reads("deniz"), Vec::<String>::new());
     }
     // Its own key again: that one was never in doubt.
     known.takes(&named(1), at(NOW + 4));
@@ -383,7 +401,7 @@ fn n_10_another_key_is_never_taken() {
     let one = known.one("dev_e");
     assert_eq!(
         (one.way, one.key.clone(), one.other_key),
-        (NEW, Some(key(5)), Some(NOW + 6))
+        (NEW, Some(public(5)), Some(NOW + 6))
     );
 }
 
@@ -393,8 +411,8 @@ fn n_10_another_key_for_this_computer_is_noticed() {
     let mut known = Known::default();
     let registration = |device: &str, n| Registration {
         server: own().server,
-        device: device.into(),
-        key: key(n),
+        device: DeviceId::read(device).unwrap(),
+        key: public(n),
         ends: false,
         other_key: None,
     };
@@ -406,7 +424,7 @@ fn n_10_another_key_for_this_computer_is_noticed() {
     known.takes(&ours(&[("dev_1", 7)]), at(NOW + 1));
     known.takes(&ours(&[("dev_1", 7)]), at(NOW + 2));
     assert_eq!(known.registrations[1].other_key, Some(NOW + 1));
-    assert_eq!(known.registrations[1].key, key(9));
+    assert_eq!(known.registrations[1].key, public(9));
     known.takes(
         &team(&[person("deniz", &[("dev_1", 9), ("dev_0", 8)])]),
         at(NOW + 3),
@@ -415,6 +433,38 @@ fn n_10_another_key_for_this_computer_is_noticed() {
         known.who("deniz").computers.is_empty(),
         "nor somebody else's"
     );
+}
+
+/// M-3: whose it is and with which key it opens stands in the list; an envelope gives neither.
+#[test]
+fn m_3_a_writer_is_who_the_list_says_with_the_key_that_it_has() {
+    let ways = [
+        (Way::FirstSight, true),
+        (Way::Press, true),
+        (NEW, false),
+        (Way::Gone, false),
+    ];
+    for (way, is_known) in ways {
+        let mut known = deniz();
+        known.people[0].computers[0].way = way;
+        // The server says mert, and another key.
+        let named = [
+            person("deniz", &[("dev_d", 2)]),
+            person("mert", &[("dev_m", 0)]),
+        ];
+        known.takes(&team(&named), at(NOW + 1));
+        let writer = known.writer("dev_d");
+        assert_eq!(writer.is_some(), is_known, "{way:?}");
+        if let Some(there) = writer {
+            assert_eq!(there.computer.account.as_str(), "acc_deniz");
+            assert_eq!(
+                (there.computer.device.as_str(), there.key),
+                ("dev_d", public(1))
+            );
+        }
+        assert_eq!(known.writer("dev_m"), None, "it has no key");
+        assert_eq!(known.writer("dev_x"), None);
+    }
 }
 
 #[test]
@@ -464,6 +514,14 @@ fn n_11_the_login_is_that_of_the_list() {
         known.takes(&own, first());
         assert_eq!(known.who("elif").login, if is_one { login } else { "elif" });
     }
+    // Where neither the server nor the account has one, nothing is written that cannot be read.
+    let mut nameless = own();
+    nameless.login = String::new();
+    let mut all = ours(&[("dev_2", 2)]);
+    all.people[0].login = String::new();
+    let mut known = Known::default();
+    known.take(&nameless, &all, first()).unwrap();
+    assert!(known.people.is_empty() && known.is_sound());
 }
 
 #[test]
@@ -587,7 +645,8 @@ fn whatever_the_server_names_nobody_becomes_known_by_it() {
                     assert!(same.key == computer.key || computer.key.is_none());
                     assert!(same.way == computer.way || !same.way.is_known());
                 }
-                let is_new = |c: &&Computer| person.computers.iter().all(|b| b.device != c.device);
+                let is_new =
+                    |c: &&KnownComputer| person.computers.iter().all(|b| b.device != c.device);
                 assert!(
                     now.computers
                         .iter()
@@ -618,7 +677,7 @@ fn a_list_that_is_not_ours_is_never_a_first_day() {
         let mut all = all.clone();
         let its = all.values_mut().next().unwrap();
         let mert = Person {
-            account: "acc_mert".into(),
+            account: AccountId::read("acc_mert").unwrap(),
             ..its.people[0].clone()
         };
         its.people.push(mert);
@@ -639,6 +698,7 @@ fn a_list_that_is_not_ours_is_never_a_first_day() {
         changed("\"begun\": true,", ""),
         changed("acc_deniz", "deniz"),
         changed(&key(1), "00ff"),
+        changed(&key(1), &"0".repeat(64)),
         twice,
     ] {
         std::fs::write(file(&paths), &text).unwrap();
@@ -654,6 +714,6 @@ fn a_list_that_is_not_ours_is_never_a_first_day() {
 
 #[test]
 fn a_name_has_nothing_that_cannot_be_seen() {
-    assert_eq!(name("Lap\u{1b}[2J\u{202e}top\nof"), "Lap[2Jtop of");
-    assert_eq!(name(&"ş".repeat(65)), "ş".repeat(64));
+    assert_eq!(shown_name("Lap\u{1b}[2J\u{202e}top\nof"), "Lap[2Jtop of");
+    assert_eq!(shown_name(&"ş".repeat(65)), "ş".repeat(64));
 }

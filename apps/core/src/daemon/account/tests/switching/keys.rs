@@ -313,7 +313,8 @@ async fn k_3_a_new_login_leaves_the_earlier_key_and_the_list() {
         let keeper = Keeper::of(&paths);
         let earlier = keeper.earlier(&now).unwrap();
         assert_eq!(earlier.len(), 1);
-        keeper.introduced(&now, &earlier[0].0);
+        assert_eq!(earlier[0].computer.account.as_str(), "acc_elif");
+        keeper.introduced(&now, earlier[0].computer.device.as_str());
         assert_eq!(names(), ["dev_9_team"]);
     }
 }

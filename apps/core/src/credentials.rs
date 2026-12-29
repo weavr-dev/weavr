@@ -311,32 +311,19 @@ pub fn remote_key(account: &Account) -> io::Result<DeviceKey> {
 fn remote_key_in(slot: &Slot) -> io::Result<DeviceKey> {
     let Some(kept) = slot.read()? else {
         let key = DeviceKey::generate().map_err(io::Error::other)?;
-        slot.write(&digits(key.private()))?;
+        let digits: String = key.private().iter().map(|b| format!("{b:02x}")).collect();
+        slot.write(&digits)?;
         return Ok(key);
     };
-    key_from(&kept)
-}
-
-pub(crate) fn digits(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// The key that was stored as `kept`.
-pub(crate) fn key_from(kept: &str) -> io::Result<DeviceKey> {
-    DeviceKey::from_private(bytes_from(kept)?).map_err(io::Error::other)
-}
-
-/// The 32 bytes that `kept` stands for.
-pub(crate) fn bytes_from(kept: &str) -> io::Result<[u8; 32]> {
-    let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "not a key of this computer");
+    let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "not a remote access key");
     if kept.len() != 64 || !kept.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(unreadable());
     }
-    let mut bytes = [0u8; 32];
-    for (byte, at) in bytes.iter_mut().zip((0..64).step_by(2)) {
+    let mut private = [0u8; 32];
+    for (byte, at) in private.iter_mut().zip((0..64).step_by(2)) {
         *byte = u8::from_str_radix(&kept[at..at + 2], 16).map_err(|_| unreadable())?;
     }
-    Ok(bytes)
+    DeviceKey::from_private(private).map_err(io::Error::other)
 }
 
 #[cfg(test)]
