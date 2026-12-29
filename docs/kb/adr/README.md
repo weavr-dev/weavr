@@ -16,7 +16,7 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0006](0006-technology-stack.md) | Technology stack: Rust, Clap, Ratatui, GPUI, Flutter, SQLite | Accepted |
 | [0007](0007-ctrl-c-unsafe-exception.md) | One `unsafe` exception for Ctrl+C | Accepted |
 | [0008](0008-handle-inheritance-unsafe-exception.md) | A second `unsafe` exception for inheriting standard handles | Accepted |
-| [0009](0009-b3-dependencies.md) | Network and secure-store dependencies for B3 | Accepted |
+| [0009](0009-b3-dependencies.md) | Network and secure-store dependencies for B3 | Accepted · amended by 0029 |
 | [0010](0010-calling-process-identity.md) | Identity of the calling process on the local channel | Accepted under delegated approval |
 | [0011](0011-the-weave.md) | The Weavr logo: The Weave | Accepted |
 | [0012](0012-signpath-code-signing.md) | Windows code signing with the SignPath Foundation | Superseded by 0021 |
@@ -36,3 +36,4 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0026](0026-a-command-may-run-by-itself.md) | The owner of a team command may let it run by itself | Accepted (the switch) · Proposed (details) |
 | [0027](0027-a-package-for-the-taskbar.md) | A package of its own for the calls to the taskbar | Accepted |
 | [0028](0028-the-team-is-encrypted-between-its-computers.md) | What teammates send each other is encrypted between their computers | Accepted (that it is done, and what the founder decided in it) · Proposed (the rest) |
+| [0029](0029-two-keyrings-on-linux.md) | On Linux a desktop's keyring keeps what the kernel's forgets | Accepted (the dependencies) · Proposed (the rest) |
