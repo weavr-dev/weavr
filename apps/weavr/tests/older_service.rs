@@ -133,7 +133,7 @@ async fn a_service_without_messages_between_people_goes_on_working() {
         "Hello" => vec![json!({
             "type": "Welcome", "daemon_version": "1.0.2+878af2d", "lost": [], "contract": 9,
         })],
-        "Talk" | "TalkSend" | "TalkRead" | "TalkCommands" => {
+        "Talk" | "TalkSend" | "TalkRead" | "TalkCommands" | "Computers" | "CodeShow" => {
             vec![json!({"type": "Error", "code": "unsupported_request"})]
         }
         _ => answer(request).into_iter().collect(),
@@ -142,7 +142,10 @@ async fn a_service_without_messages_between_people_goes_on_working() {
     assert_eq!(service.contract, 9);
     assert!(service.is_older(), "it lacks messages between people");
     for request in [
-        Request::Talk { known: None },
+        Request::Talk {
+            known: None,
+            sealed: true,
+        },
         Request::TalkRead {
             room: "team_1".into(),
         },
@@ -155,6 +158,8 @@ async fn a_service_without_messages_between_people_goes_on_working() {
             names: vec!["review".into()],
             own: vec!["review".into(), "ship".into()],
         },
+        Request::Computers { team: None },
+        Request::CodeShow { account: None },
     ] {
         let code = "unsupported_request".to_owned();
         assert_eq!(

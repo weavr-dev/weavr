@@ -20,6 +20,10 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TalkSend { .. }
         | Request::TalkRead { .. }
         | Request::TalkCommands { .. }
+        | Request::TalkGiven { .. }
+        | Request::ComputerConfirm { .. }
+        | Request::CodeShow { .. }
+        | Request::CodeEnter { .. }
         | Request::RemoteSet { on: true }
         | Request::RemoteApproval { on: true, .. }
         | Request::RemoteMessages { on: true, .. }
@@ -87,6 +91,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::Inbox
         | Request::InboxShow { .. }
         | Request::Talk { .. }
+        | Request::Computers { .. }
         | Request::RemoteStatus {}
         | Request::RemoteSet { on: false }
         | Request::RemoteForget { .. }

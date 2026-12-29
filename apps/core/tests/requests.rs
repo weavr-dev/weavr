@@ -756,6 +756,23 @@ async fn an_unknown_request_is_refused_by_name_and_the_connection_stays() {
     assert_eq!(said(&mut pipe, &more).await["type"], "Sessions");
 }
 
+/// `conversation-10`: a service that locks nothing does not know what only one that does can, and
+/// says nothing of it; a surface from before is told the same as ever (AC-22).
+#[tokio::test]
+async fn ac_22_a_service_that_locks_nothing_says_so_and_no_more() {
+    let home = TestHome::new();
+    ok(&home, &["sessions"]);
+    let (mut pipe, _) = plain_connection(home.path()).await;
+    let before = said(&mut pipe, &serde_json::json!({"type": "Talk"})).await;
+    let knowing = serde_json::json!({"type": "Talk", "known": null, "sealed": true});
+    assert_eq!(said(&mut pipe, &knowing).await, before);
+    assert_eq!(before["type"], "Talk");
+    assert!(before.get("lines").is_none(), "{before}");
+    let computers = serde_json::json!({"type": "Computers"});
+    let reply = said(&mut pipe, &computers).await;
+    assert_eq!(reply["code"], "unsupported_request", "{reply}");
+}
+
 /// Agents are asked through the service too, by whoever speaks to it.
 #[tokio::test]
 async fn an_agent_is_listed_and_asked_over_the_pipe() {

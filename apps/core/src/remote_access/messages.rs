@@ -375,6 +375,9 @@ mod tests {
             state: TalkState::Sent,
             waits_for: Vec::new(),
             written_on: None,
+            locked: None,
+            may_run: None,
+            left: Vec::new(),
         }
     }
 
@@ -398,6 +401,7 @@ mod tests {
             carried: Some(true),
             messages: Some(views.to_vec()),
             commands: Some(Vec::new()),
+            lines: None,
         };
         Look {
             list,
