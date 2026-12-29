@@ -305,7 +305,12 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
     }
     lines.push(m.get("grant.preview_cannot"));
     for c in &preview.cannot {
-        lines.push(format!("  ✗ {}", capability_text(m, *c)));
+        let text = match c {
+            // Who approves what is of no matter where nothing can be asked.
+            Capability::Ask => m.get("capability.ask_no"),
+            c => capability_text(m, *c),
+        };
+        lines.push(format!("  ✗ {text}"));
     }
     lines.extend(through.clone());
     if live {

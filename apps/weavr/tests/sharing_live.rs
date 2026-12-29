@@ -160,7 +160,7 @@ async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
         let out = run(&home, &[&["grant", "@deniz", "api"], choice].concat()).await;
         let said = text(&out.stderr);
         assert_eq!(out.status.code(), Some(3), "{choice:?}: {said}");
-        assert!(said.contains("not available in this version"), "{said}");
+        assert!(said.contains("cannot be shared with this version"), "{said}");
         assert_eq!(text(&out.stdout), "", "{choice:?}");
         assert_eq!(granted(&asked), None, "{choice:?}");
     }
@@ -453,7 +453,7 @@ mod trial {
                 sees("@deniz");
                 // Down to what they may do, and on to watching.
                 types(b"\x1b[B\x1b[B\x1b[B\x1b[C");
-                sees("watch only");
+                sees("watch the whole terminal live, without typing");
                 sees("They cannot type.");
                 sees("15 minutes");
                 assert_eq!(granted(&heard), None, "before it was chosen");
@@ -507,6 +507,8 @@ mod trial {
                     assert!(at.is_some_and(|at| at < question), "{text}:\n{screen}");
                 }
                 assert!(!screen.contains(other), "{screen}");
+                // What they cannot do is said in a few words, not with how it would be approved.
+                assert!(screen.contains("✗ Ask its agent questions\n"), "{screen}");
                 assert_eq!(granted(&heard), None, "before the answer");
                 view.write_input(answer.as_bytes()).unwrap();
                 if answer == "y\r" {

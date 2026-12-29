@@ -331,7 +331,11 @@ mod tests {
 
     /// What this build opens of the two choices.
     const OFFERED: [(May, &str, bool); 2] = [
-        (May::Watch, "watch only", true),
+        (
+            May::Watch,
+            "watch the whole terminal live, without typing",
+            true,
+        ),
         (May::Type, "watch and type", cfg!(feature = "share-to-type")),
     ];
 
