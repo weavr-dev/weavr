@@ -839,6 +839,12 @@ pub struct KnownComputer {
     pub has_key: bool,
     /// Whether a [`Request::ComputerConfirm`] is offered for it now.
     pub by_press: bool,
+    /// The name under which it was first known here, if the relay has another one now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Since when it is on the list here; 0: the service does not say it.
+    #[serde(default)]
+    pub since_ms: i64,
 }
 
 /// How a computer came to be known (`conversation-10` §3.2).
