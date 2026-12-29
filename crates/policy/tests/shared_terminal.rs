@@ -1,6 +1,6 @@
-//! A teammate's browser at a shared terminal (`remote-2`, AC-1, AC-8, AC-12). Each of the two
-//! choices has a build feature that opens it, `share-to-watch` and `share-to-type`, so these tests
-//! run without both, with the first and with the second, which holds the first.
+//! A teammate's browser at a shared terminal (`remote-2`, AC-1, AC-8, AC-12). Watching
+//! is open. Typing has a build feature that opens it, `share-to-type`, which no release holds, so
+//! these tests run without it and with it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use weavr_policy::*;
@@ -143,7 +143,6 @@ fn grants() -> Vec<(&'static str, Option<Grant>, Answers)> {
 
 /// Whether this build knows nothing of it: what the operation needs is closed, or the grant holds
 /// something that is.
-#[cfg(feature = "share-to-watch")]
 fn closed(grant: Option<&Grant>, operation: Operation) -> bool {
     let needs = match operation {
         Operation::Watch => Capability::View,
@@ -156,7 +155,6 @@ fn closed(grant: Option<&Grant>, operation: Operation) -> bool {
 /// AC-1, AC-11 · WR-SEC-01, 02: every row, grant and key. A browser that proved no key, the key
 /// of another sharing or that of the owner's own access reaches nothing, and what is refused
 /// anyway is refused for the same reason with any key.
-#[cfg(feature = "share-to-watch")]
 #[test]
 fn only_the_named_person_with_the_paired_browser_reaches_the_named_session() {
     let keys = [Some("grt_1"), None, Some("grt_2"), Some(OWN_DEVICE)];
@@ -203,11 +201,11 @@ fn only_the_named_person_with_the_paired_browser_reaches_the_named_session() {
     assert_eq!(allowed, [&watching[..], typing].concat());
 }
 
-/// AC-12, WR-SEC-03: where only watching is open, nobody types, whatever they hold. A grant that
-/// says so opens nothing, not even the watching in it, and none can be made.
-#[cfg(all(feature = "share-to-watch", not(feature = "share-to-type")))]
+/// AC-12, WR-SEC-03: a released program lets people watch, and nobody type, whatever they hold. A
+/// grant that says so opens nothing, not even the watching in it, and none can be made.
+#[cfg(not(feature = "share-to-type"))]
 #[test]
-fn a_build_that_only_lets_watch_lets_nobody_type() {
+fn a_released_program_lets_watch_and_lets_nobody_type() {
     assert!(Capability::View.is_open() && !Capability::Control.is_open());
     let one = Scope::Session(FRONTEND.into());
     for set in 0..1 << Capability::ALL.len() {
@@ -258,7 +256,6 @@ fn watching_never_becomes_typing() {
 
 /// AC-1, WR-TEST-02: until its end and not at it, and never for longer than an hour from now,
 /// also when the clock of the computer was set back.
-#[cfg(feature = "share-to-watch")]
 #[test]
 fn a_shared_terminal_closes_at_its_end() {
     let (whole, operations): (_, &[Operation]) = match Capability::Control.is_open() {
@@ -329,7 +326,6 @@ fn sharing_a_terminal_is_the_only_approval() {
 
 /// AC-8: one session, one person, an end within the hour or within what the team allows; each
 /// with a reason of its own.
-#[cfg(feature = "share-to-watch")]
 #[test]
 fn a_live_terminal_is_shared_with_one_person_for_an_hour_at_most() {
     use GrantError::{Duration, NotOnePerson, NotOneSession};
@@ -381,45 +377,6 @@ fn a_live_terminal_is_shared_with_one_person_for_an_hour_at_most() {
         };
         let refused = Err(GrantError::TeamPolicy(Capability::View));
         assert_eq!(under(&closed), refused, "{caps:?}");
-    }
-}
-
-/// AC-12: without a build feature both are closed: nothing can be shared, and a grant that is
-/// there anyway opens nothing, whoever asks for what with whichever key.
-#[cfg(not(feature = "share-to-watch"))]
-#[test]
-fn a_released_program_refuses_both() {
-    for (name, grant, _) in grants() {
-        for (row, session_id, operation) in ROWS {
-            for paired_grant_id in [Some("grt_1"), None] {
-                let decision = decide_shared(&SharedRequest {
-                    session_id,
-                    paired_grant_id,
-                    ..request(grant.as_ref(), operation)
-                });
-                let closed = Decision::Deny {
-                    reason: Reason::CapabilityUnavailable,
-                    checkpoint: Checkpoint::K3,
-                };
-                assert_eq!(decision, closed, "{name} · {row} · {paired_grant_id:?}");
-            }
-        }
-    }
-    let one = Scope::Session(FRONTEND.into());
-    for c in [Capability::View, Capability::Control] {
-        assert!(!c.is_open(), "{c:?}");
-        let quarter = Length::Secs(900);
-        assert_eq!(
-            check_new_grant(
-                &[c],
-                &one,
-                Some("acc_elif"),
-                quarter,
-                None,
-                &Limits::default()
-            ),
-            Err(GrantError::CapabilityUnavailable(c))
-        );
     }
 }
 

@@ -95,6 +95,7 @@ Everything works with the mouse. `≡ Weavr` at the top left, or `F1`, opens a l
 | teach my agents to use Weavr themselves | `weavr skill install`, or the line that offers it when an agent without the skill runs |
 | work with my team | `weavr login`, `weavr team create "Web"`, `weavr team invite @sam` |
 | let Sam ask one of my agents for two hours | `weavr grant @sam api --ask --duration 2h` |
+| let Sam watch one terminal live, without typing | `weavr grant @sam api --view --duration 15m` |
 | read and answer what Sam asked | `weavr inbox` |
 | reach my terminals from my browser | `weavr remote on`, `weavr remote pair` |
 
@@ -107,7 +108,9 @@ Every command has `--help`.
   <img src="assets/screens/question-light.svg" alt="A question from a teammate on top of the screen, with the buttons Yes, No and Later">
 </picture>
 
-A grant names a person or your team, what is shared, and until when. It lets them see the name and state of a terminal and ask its agent. It does not let them type, watch the screen or read your files themselves.
+A grant names a person or your team, what is shared, and until when. It lets them see the name and state of a terminal and ask its agent. It does not let them type or read your files themselves.
+
+One person can also watch one whole terminal live in their browser: `weavr grant @sam api --view`. They see everything that is on that screen until it ends, after an hour at most, and cannot type. You pass on a code yourself, a red sign shows you who is there, and one key ends it. What is on the screen is encrypted between the two of you, but the page they watch in comes from our server, and nobody outside the project has reviewed this yet; [the security document](docs/kb/60-security.md) says what that means.
 
 Questions go to the agent open in that terminal, with the rights that agent has there. You choose what you approve: each question (the default), each answer, both, or nothing (`--approve`). Think twice before you choose `answers` or `nothing`: a question then reaches your agent before you have read it, and can lead it to use a tool.
 
@@ -115,7 +118,7 @@ A program running inside a Weavr terminal is not meant to give permission in you
 
 ## Not there yet
 
-Handing work to a teammate's agent, watching or driving a teammate's terminal, the desktop app on Linux, and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
+Handing work to a teammate's agent, typing in a teammate's terminal, the desktop app on Linux, and mobile apps. [The roadmap](docs/kb/14-roadmap.md) has the order.
 
 ## Is this download genuine?
 
@@ -140,7 +143,7 @@ By itself Weavr looks for one thing: once a day it asks weavr.dev for a newer ve
 - After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`.
   - **What the server keeps:** your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom, about which terminal and when.
   - **What it knows while you are connected:** the names, descriptions and states of the terminals you shared.
-  - **What passes through it:** questions, answers and messages between you and your teammates, and the names of the team commands you show them. It could read them on the way; it does not store them. A terminal of yours that you open in a browser passes through encrypted, so the server cannot read it.
+  - **What passes through it:** questions, answers and messages between you and your teammates, and the names of the team commands you show them. It could read them on the way; it does not store them. A terminal of yours that you open in a browser, or that a teammate watches, passes through encrypted, so the server cannot read it.
 - If you say yes to the daily count, Weavr tells app.weavr.dev once a day which version you have, for which system, and which mods from the public gallery are on: no name, no identifier. It asks once, in the app or in the terminal interface. Without a yes nothing is sent. `weavr count` shows exactly what goes, and `weavr count --off` ends it.
 - In the desktop app, a mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
 - The AI tools you run in Weavr make connections of their own; what those send is up to them.

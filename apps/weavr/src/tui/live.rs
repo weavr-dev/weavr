@@ -331,8 +331,16 @@ mod tests {
 
     /// What this build opens of the two choices.
     const OFFERED: [(May, &str, bool); 2] = [
-        (May::Watch, "watch only", cfg!(feature = "share-to-watch")),
-        (May::Type, "watch and type", cfg!(feature = "share-to-type")),
+        (
+            May::Watch,
+            "watch the whole terminal live, without typing",
+            true,
+        ),
+        (
+            May::Type,
+            "watch live and type",
+            cfg!(feature = "share-to-type"),
+        ),
     ];
 
     /// AC-12: a program neither offers nor takes what it does not open. Where that is only
@@ -380,14 +388,13 @@ mod tests {
         assert_eq!(
             app.team_shares_lines()[1..4],
             [
-                "  api → @deniz · watch only",
-                "  web → @deniz · watch and type",
+                "  api → @deniz · watch live, without typing",
+                "  web → @deniz · watch live and type",
                 "  docs → @deniz",
             ]
         );
     }
 
-    #[cfg(feature = "share-to-watch")]
     mod trial {
         use std::time::Duration;
 
@@ -683,7 +690,7 @@ mod tests {
             for part in [
                 CODE,
                 "https://ornek.test",
-                "Shared with me",
+                "With me",
                 "@deniz",
                 "Time left: 4:",
                 "Copy the code",

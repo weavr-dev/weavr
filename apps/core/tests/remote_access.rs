@@ -31,9 +31,7 @@ async fn a_called_computer_joins_and_answers_the_paired_browser() {
     let (hello, mut link) = relay.link().await;
     let features = hello["body"]["features"].as_array().unwrap();
     assert!(features.contains(&json!("remote.1")), "{hello}");
-    // `remote-2` AC-12: what is released is called to no terminal that somebody shares.
-    let shares = features.contains(&json!("remote.share.1"));
-    assert_eq!(shares, cfg!(feature = "share-to-watch"), "{hello}");
+    assert!(features.contains(&json!("remote.share.1")), "{hello}");
     assert_eq!(connections(&home).len(), 1, "the link and nothing else");
 
     // Another account cannot call, and what is no stream's id is not made part of an address.
@@ -419,7 +417,7 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
 }
 
 /// `remote-2`, AC-11, AC-12: a call that names a grant never leads to the owner's own access,
-/// which is on here. In a released program there is no sharing it could be about.
+/// which is on here. Nothing is shared at this computer, whatever the relay says.
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_12_a_call_for_a_sharing_is_refused_while_own_access_is_on() {
     let mut relay = Relay::start().await;

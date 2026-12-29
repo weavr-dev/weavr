@@ -276,6 +276,23 @@ fn a_session_that_ended_before_any_layout_had_it_is_told_apart() {
     assert!(reg.unplaced().is_empty(), "its pane was closed");
 }
 
+/// The same for one that ended: a name with the shape of an id leads to nobody.
+#[test]
+fn an_ended_session_is_not_found_by_a_name_that_looks_like_an_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "i");
+    let like_an_id = format!("ses_{}", "0a".repeat(16));
+    for (name, found) in [("api", true), (like_an_id.as_str(), false)] {
+        let alias = Some(Alias::new(name).unwrap());
+        let info = reg
+            .start(alias, cmd_run(&["exit", "0"]), size80x24())
+            .unwrap();
+        let ended = || reg.ended(info.id.as_str()).is_some();
+        assert!(wait_until(secs(10), ended));
+        assert_eq!(reg.ended(name).is_some(), found, "{name}");
+    }
+}
+
 /// So many are kept, the newest; and none of a workspace that was taken off the list.
 #[test]
 fn last_screens_are_few_and_go_with_their_workspace() {

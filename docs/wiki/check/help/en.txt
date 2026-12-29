@@ -317,8 +317,9 @@ Options:
 ##### weavr grant
 Share a terminal, a workspace or everything here with your team
 
-You choose whether they see its name, its state, or may also ask its agent. Nobody can watch the
-terminal or type into it. Before anything is shared, you see what they can and cannot do.
+You choose whether they see its name, its state, or may also ask its agent. A person can also watch
+one terminal live; nobody can type into it. Before anything is shared, you see what they can and
+cannot do.
 
 Usage: weavr grant [OPTIONS] <WHO> <TERMINAL|--workspace [<FOLDER>]|--everything>
 
@@ -332,6 +333,8 @@ Options:
       --everything            Every terminal on this computer, later ones too
       --ask                   They see it and its state and may ask its agent; you accept each
                               question, and the agent's answer goes back by itself
+      --view                  They watch this one terminal live and cannot type; for 15m if you
+                              leave out --duration, 1h at most
       --capability <WHAT>     Only one thing instead of --ask: discover, status or ask;
                               repeat it for more
       --duration <TIME>       For how long: 30m, 4h, 7d or unlimited; 1h if you leave it out

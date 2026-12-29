@@ -11,13 +11,13 @@ pub enum Resolution<'a> {
     NotFound,
 }
 
-/// Resolves `query` among running sessions: an exact id first, then the alias (case-sensitive).
+/// Resolves `query` among running sessions: text with the shape of an id is that id and nothing
+/// else, whatever a session is called; other text is an alias (case-sensitive).
 pub fn resolve<'a>(sessions: &'a [SessionInfo], query: &str) -> Resolution<'a> {
     let running = || sessions.iter().filter(|s| s.state == SessionState::Running);
-    if let Ok(id) = SessionId::parse(query)
-        && let Some(found) = running().find(|s| s.id == id)
-    {
-        return Resolution::Found(found);
+    if let Ok(id) = SessionId::parse(query) {
+        let found = running().find(|s| s.id == id);
+        return found.map_or(Resolution::NotFound, Resolution::Found);
     }
     let mut matches: Vec<&SessionInfo> = running().filter(|s| s.alias.as_str() == query).collect();
     match matches.len() {
@@ -78,6 +78,25 @@ mod tests {
         assert_eq!(
             resolve(&sessions, &id_text),
             Resolution::Found(&sessions[0])
+        );
+    }
+
+    /// Whether a session has that id or not.
+    #[test]
+    fn text_with_the_shape_of_an_id_is_only_an_id() {
+        let gone = session('a', "api", SessionState::Exited);
+        let named = SessionInfo {
+            alias: Alias::new(gone.id.as_str()).unwrap(),
+            ..session('b', "x", SessionState::Running)
+        };
+        let sessions = [gone, named];
+        let id = |i: usize| sessions[i].id.as_str();
+        assert_eq!(resolve(&sessions, id(0)), Resolution::NotFound);
+        assert_eq!(resolve(&sessions[1..], id(0)), Resolution::NotFound);
+        assert_eq!(
+            resolve(&sessions, id(1)),
+            Resolution::Found(&sessions[1]),
+            "it is reached by its own"
         );
     }
 

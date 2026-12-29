@@ -870,7 +870,7 @@ impl DaemonHandler {
                 cols,
                 rows,
             } => {
-                let Ok(alias) = alias.as_deref().map(Alias::new).transpose() else {
+                let Ok(alias) = alias.as_deref().map(Alias::given).transpose() else {
                     return refusal("invalid_alias");
                 };
                 let spec = CommandSpec { program, args, cwd };
@@ -1218,6 +1218,15 @@ impl Handler for DaemonHandler {
             return refusal;
         }
         match request {
+            // Its name stands in the sign and in every list of who sees what (`remote-2` R-19).
+            Request::Rename { ref target, .. } => {
+                let live = |s: SessionInfo| self.remote.shares_live(s.id.as_str());
+                let may = match self.target(target).is_ok_and(live) {
+                    true => self.person_check(&caller),
+                    false => Ok(()),
+                };
+                may.map_or_else(|refused| refused, |()| self.handle(request))
+            }
             Request::StartSession { .. } | Request::StartAgent { .. } => {
                 let by = self.session_of(&caller);
                 let start = || self.start_request(request, by.as_ref());
@@ -1434,7 +1443,7 @@ impl Handler for DaemonHandler {
                 Err(reply) => reply,
             },
             Request::Rename { target, alias } => {
-                let Ok(alias) = Alias::new(&alias) else {
+                let Ok(alias) = Alias::given(&alias) else {
                     return refusal("invalid_alias");
                 };
                 match self.target(&target) {

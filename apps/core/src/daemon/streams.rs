@@ -346,7 +346,7 @@ impl Local for DaemonHandler {
 
     fn rename(&self, session_id: &str, name: &str) -> Result<(), RemoteError> {
         let info = self.running(session_id)?;
-        let alias = Alias::new(name).map_err(|_| RemoteError::InvalidName)?;
+        let alias = Alias::given(name).map_err(|_| RemoteError::InvalidName)?;
         reply(self.rename_session(&info.id, alias))
     }
 

@@ -44,7 +44,7 @@ Uygulama ve komut aynı çalışma alanlarını, aynı terminalleri gösterir. �
 
 Weavr daha yolun başında, bazı yerleri hâlâ değişiyor. Şunlar bugün yok:
 
-- ekip arkadaşının terminalini izlemek ya da ona yazmak
+- ekip arkadaşının terminaline yazmak; izin verirse [canlı izleyebilirsin](sharing.md)
 - ekip arkadaşının ajanına iş vermek; ona soru sorabilirsin
 - ekip arkadaşının sorusunu telefondan yanıtlamak
 - Linux için masaüstü uygulaması, telefon uygulamaları

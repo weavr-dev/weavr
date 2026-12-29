@@ -101,7 +101,7 @@ async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_aske
         false => "server:capability_unavailable",
     };
     for (capability, code) in [
-        (Capability::View, why(cfg!(feature = "share-to-watch"))),
+        (Capability::View, why(true)),
         (Capability::Control, why(cfg!(feature = "share-to-type"))),
         (Capability::Ask, "not_logged_in"),
     ] {
@@ -110,15 +110,48 @@ async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_aske
     }
 }
 
+/// The terminal that a person said yes to is held by its id: once it has ended, nothing is shared,
+/// whatever another one is called. And no way to give a name gives one with the shape of an id.
+#[tokio::test(flavor = "multi_thread")]
+async fn text_with_the_shape_of_an_id_shares_that_terminal_or_none() {
+    use crate::ipc::Handler;
+    use weavr_session::SessionId;
+    let service = service();
+    let handler = &service.handler;
+    let (meant, other) = (service.terminal(), service.terminal());
+    let scope = |target: &str| handler.share_scope(&ShareWhat::Session(target.into()));
+    assert_eq!(scope(&meant).unwrap().0, Scope::Session(meant.clone()));
+
+    let rename = |alias: &str| Request::Rename {
+        target: other.clone(),
+        alias: alias.into(),
+    };
+    let start = Request::StartSession {
+        alias: Some(meant.clone()),
+        program: None,
+        args: Vec::new(),
+        cwd: std::env::temp_dir(),
+        cols: 80,
+        rows: 24,
+    };
+    for request in [rename(&meant), start] {
+        assert_eq!(code_of(&handler.handle(request)), "invalid_alias");
+    }
+    let info = |id: &str| SessionId::parse(id).unwrap();
+    let named = weavr_types::Alias::new(&meant).unwrap();
+    // One that has such a name from before.
+    handler.registry.rename(&info(&other), named).unwrap();
+    assert_eq!(scope(&meant).unwrap().0, Scope::Session(meant.clone()));
+    handler.registry.terminate(&info(&meant)).unwrap();
+    assert_eq!(scope(&meant).unwrap_err(), Response::NotFound);
+    assert_eq!(scope(&other).unwrap().0, Scope::Session(other.clone()));
+}
+
 /// AC-12: whatever a relay would allow, a program does not ask it for what it does not open.
 #[cfg(not(feature = "share-to-type"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
     let service = service();
-    let watching = [
-        &[Capability::View][..],
-        &[Capability::Ask, Capability::View],
-    ];
     let whole = weavr_policy::bundle("control").unwrap();
     let typing = [
         &whole[..],
@@ -126,11 +159,7 @@ async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
         &[Capability::View, Capability::Control],
         &[Capability::Ask, Capability::Control],
     ];
-    let closed = match cfg!(feature = "share-to-watch") {
-        true => typing.to_vec(),
-        false => [&watching[..], &typing].concat(),
-    };
-    for capabilities in closed {
+    for capabilities in typing {
         let asked = wants(Scope::Session(NAMED.into()), capabilities);
         assert!(asked.is_live());
         let reply = service.handler.share_live(&asked, asked_nobody);
@@ -162,7 +191,6 @@ async fn ac_6_a_window_goes_on_counting_with_each_look_of_its_program() {
     assert_eq!(counts(), 0);
 }
 
-#[cfg(feature = "share-to-watch")]
 mod live {
     use std::time::Duration;
 
@@ -290,6 +318,54 @@ mod live {
             assert_eq!(told(), [], "at once, not when the stream is gone");
             drop(again);
         }
+    }
+
+    /// R-19: the sign, the lists and `weavr remote` say the name that the terminal has now. So
+    /// while it is shared live only a person gives it another one, as with the sharing itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_terminal_is_renamed_by_a_person() {
+        use crate::ipc::{Caller, Handler};
+        let (service, _window, session, ticket) = shared(VIEW);
+        let (handler, other) = (&service.handler, service.terminal());
+        let pid_of = |id: &str| {
+            let id = SessionId::parse(id).unwrap();
+            handler.registry.process(&id).unwrap().pid()
+        };
+        let name_of = |id: &str| {
+            let info = handler.registry.find(&SessionId::parse(id).unwrap());
+            info.unwrap().alias.to_string()
+        };
+        let rename = |target: &str, alias: &str, caller: Caller| {
+            let request = Request::Rename {
+                target: target.into(),
+                alias: alias.into(),
+            };
+            handler.handle_from(request, caller)
+        };
+        let before = name_of(&session);
+        for (target, by) in [(&session, &session), (&session, &other), (&before, &other)] {
+            let refused = rename(target, "vitrin", Caller::of(pid_of(by)));
+            assert_eq!(code_of(&refused), "refused_from_session");
+        }
+        let refused = rename(&session, "vitrin", Caller::default());
+        assert_eq!(code_of(&refused), "caller_unverified");
+        assert_eq!(name_of(&session), before);
+
+        // This program is a person's or not, as the tests were started.
+        let me = Caller::of(Some(std::process::id()));
+        let person = handler.person_check(&me).is_ok();
+        let done = matches!(rename(&session, "vitrin", me), Response::Session { .. });
+        assert_eq!((done, name_of(&session) == "vitrin"), (person, person));
+
+        // Any other terminal is renamed as before, and this one too once nothing is shared.
+        let inside = || Caller::of(pid_of(&other));
+        let done = rename(&other, "testler", inside());
+        assert!(matches!(done, Response::Session { .. }), "{done:?}");
+        drop(ticket);
+        service.handler.remote.keep_shares(|_| false);
+        let done = rename(&session, "depo", inside());
+        assert!(matches!(done, Response::Session { .. }), "{done:?}");
+        assert_eq!(name_of(&session), "depo");
     }
 
     /// AC-14: who was here is told as well when they are gone again, and before the next look at

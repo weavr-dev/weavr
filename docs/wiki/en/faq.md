@@ -85,11 +85,13 @@ Only what you shared. At first that is nothing. See [sharing](sharing.md).
 
 ### Can a teammate watch my screen or type in my terminal?
 
-No. This does not exist today.
+Watch, yes, if you let them: one person, one terminal, an hour at most, with a code that you give them yourself. A red sign shows you that they are there, and you can end it at any moment. [Sharing](sharing.md) says how it works and what the risk is.
+
+Type, no. This does not exist today.
 
 ### If Weavr's server is broken into, can somebody get into my terminals?
 
-If remote access is off, the server has no way for a browser into your terminals, and what is in them is not on the server. If remote access is on and you have a paired browser open, a server that was taken over could misuse that page. It could also read or invent questions to your agents. [What the server sees](what-the-server-sees.md) says it in full.
+If remote access is off, the server has no way for a browser into your terminals, except the one that you share live with a teammate while you share it, and what is in them is not on the server. If remote access is on and you have a paired browser open, a server that was taken over could misuse that page. It could also read or invent questions to your agents. [What the server sees](what-the-server-sees.md) says it in full.
 
 ### Can I answer questions of teammates on my phone?
 

@@ -137,6 +137,12 @@ pub(super) async fn rename(
             EXIT_USAGE,
             m.fmt("error.invalid_alias", &[("alias", alias)]),
         )),
+        Response::Error { code } if code == "refused_from_session" => {
+            Err(failure(EXIT_REFUSED, m.get("error.rename_shared")))
+        }
+        Response::Error { code } if code == "caller_unverified" => {
+            Err(failure(EXIT_REFUSED, m.get("error.caller_unverified")))
+        }
         Response::NotFound => Err(not_found(m, target)),
         other => Err(unexpected(m, format!("{other:?}"))),
     }

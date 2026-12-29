@@ -369,13 +369,15 @@ impl SessionRegistry {
     }
 
     /// The session that `query` names among those that ended and whose last screen is kept: by
-    /// its id, or the last one with that alias.
+    /// its id, or the last one with that alias. Text with the shape of an id is no alias.
     pub fn ended(&self, query: &str) -> Option<(SessionInfo, Arc<LastScreen>)> {
         let sessions = lock(&self.inner.sessions);
         let kept = || sessions.iter().filter(|e| e.last.is_some());
         let named = || kept().filter(|e| e.info.alias.as_str() == query);
         let found = kept().find(|e| e.info.id.as_str() == query);
-        let found = found.or_else(|| named().max_by_key(|e| e.info.ended_at_ms))?;
+        let last = || named().max_by_key(|e| e.info.ended_at_ms);
+        let is_id = SessionId::parse(query).is_ok();
+        let found = found.or_else(|| last().filter(|_| !is_id))?;
         Some((found.info.clone(), Arc::clone(found.last.as_ref()?)))
     }
 

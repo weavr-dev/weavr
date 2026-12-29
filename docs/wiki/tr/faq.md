@@ -85,11 +85,13 @@ Yalnızca paylaştığını. Başta bu hiçbir şeydir. Bkz. [paylaşım](sharin
 
 ### Bir ekip arkadaşım ekranımı izleyebilir ya da terminalime yazabilir mi?
 
-Hayır. Bu bugün yok.
+İzleyebilir, sen izin verirsen: tek kişi, tek terminal, en çok bir saat, kendin ilettiğin bir kodla. Orada olduğunu kırmızı bir işaret gösterir; istediğin an bitirirsin. Nasıl olduğunu ve neyi göze aldığını [paylaşım](sharing.md) sayfası anlatır.
+
+Yazamaz. Bu bugün yok.
 
 ### Weavr'ın sunucusuna girilirse biri terminallerime ulaşabilir mi?
 
-Uzaktan erişim kapalıysa sunucunun, bir tarayıcıyı terminallerine ulaştıracak yolu yoktur; içlerinde yazanlar da sunucuda değildir. Uzaktan erişim açıksa ve eşleşmiş bir tarayıcın açıksa, ele geçirilmiş bir sunucu o sayfayı kötüye kullanabilir. Ajanlarına gelen soruları da okuyabilir ya da uydurabilir. Tamamı [sunucu ne görür](what-the-server-sees.md) sayfasında.
+Uzaktan erişim kapalıysa bir ekip arkadaşınla canlı paylaştığın terminal dışında, o da paylaştığın sürece, sunucunun bir tarayıcıyı terminallerine ulaştıracak yolu yoktur; içlerinde yazanlar da sunucuda değildir. Uzaktan erişim açıksa ve eşleşmiş bir tarayıcın açıksa, ele geçirilmiş bir sunucu o sayfayı kötüye kullanabilir. Ajanlarına gelen soruları da okuyabilir ya da uydurabilir. Tamamı [sunucu ne görür](what-the-server-sees.md) sayfasında.
 
 ### Ekip arkadaşlarımın sorularını telefonumdan yanıtlayabilir miyim?
 

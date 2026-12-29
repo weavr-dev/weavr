@@ -7,7 +7,7 @@ group: Together
 
 # Teams
 
-In a team you can share terminals with each other, ask each other's agents and write messages. **Being in a team shares nothing by itself.** Everyone decides for their own terminals: see [sharing](sharing.md).
+In a team you can share terminals with each other, ask each other's agents, let one person watch a terminal live, and write messages. **Being in a team shares nothing by itself.** Everyone decides for their own terminals: see [sharing](sharing.md).
 
 You need an [account](account.md) first.
 

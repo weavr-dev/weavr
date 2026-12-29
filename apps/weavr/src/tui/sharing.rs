@@ -354,7 +354,7 @@ impl App {
         let may = texts.get(match form.may {
             May::See => "tui.share.may_see",
             May::Ask => "tui.share.may_ask",
-            May::Watch => "grants.view",
+            May::Watch => "tui.share.may_watch",
             May::Type => "grants.control",
         });
         let mays = form.mays();

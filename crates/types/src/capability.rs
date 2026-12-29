@@ -44,15 +44,13 @@ impl Capability {
         Capability::ALL.into_iter().find(|c| c.as_str() == text)
     }
 
-    /// Open in this release (B4): discover, status and ask. The others are catalogued and
-    /// refused with `capability_unavailable` until their step (§3.2 rule 4). `view` and `control`
-    /// are closed in every release (`remote-2` D-2): a build with `share-to-watch` opens the first,
-    /// one with `share-to-type` both.
+    /// Open in this release: discover, status, ask and view. The others are catalogued and
+    /// refused with `capability_unavailable` until their step (§3.2 rule 4). `control` is closed in
+    /// every release (`remote-2` D-2): only a build with `share-to-type` opens it.
     pub fn is_open(self) -> bool {
         match self {
-            Capability::Discover | Capability::Status | Capability::Ask => true,
+            Capability::Discover | Capability::Status | Capability::Ask | Capability::View => true,
             Capability::Task => false,
-            Capability::View => cfg!(feature = "share-to-watch"),
             Capability::Control => cfg!(feature = "share-to-type"),
         }
     }

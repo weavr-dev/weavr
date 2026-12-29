@@ -7,7 +7,7 @@ group: Birlikte
 
 # Ekipler
 
-Ekipte birbirinizle terminal paylaşabilir, birbirinizin ajanlarına sorabilir ve mesaj yazabilirsiniz. **Ekipte olmak tek başına hiçbir şey paylaşmaz.** Herkes kendi terminallerine kendi karar verir: bkz. [paylaşım](sharing.md).
+Ekipte birbirinizle terminal paylaşabilir, birbirinizin ajanlarına sorabilir, bir kişiye bir terminali canlı izletebilir ve mesaj yazabilirsiniz. **Ekipte olmak tek başına hiçbir şey paylaşmaz.** Herkes kendi terminallerine kendi karar verir: bkz. [paylaşım](sharing.md).
 
 Önce bir [hesap](account.md) gerekir.
 

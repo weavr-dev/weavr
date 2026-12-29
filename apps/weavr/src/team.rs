@@ -17,6 +17,7 @@ use crate::ipc::{self, Connection, Request, Response};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
+use weavr_types::Capability;
 
 /// What a script is told that left out `--yes`.
 const NEEDS_YES: &str = "error.confirm_team";
@@ -581,6 +582,8 @@ pub struct TeamShare {
     pub session_id: String,
     /// Its agent may be asked, not only its state seen.
     pub asks: bool,
+    /// The terminal itself is shared live; it opens in a browser (`remote-2`).
+    pub live: bool,
 }
 
 pub(crate) async fn shared_with_me(
@@ -591,14 +594,18 @@ pub(crate) async fn shared_with_me(
     let list = api.value(m, Request::TeamSessions).await?;
     let share = |s: &Value| {
         let field = |key: &str| printable(&text_field(s, key));
-        let mut may = s["capabilities"].as_array().into_iter().flatten();
+        let may = |what: Capability| {
+            let mut all = s["capabilities"].as_array().into_iter().flatten();
+            all.any(|c| c == what.as_str())
+        };
         TeamShare {
             owner: field("owner"),
             alias: field("alias"),
             device: field("device"),
             state: shown_state(s).to_owned(),
             session_id: field("session_id"),
-            asks: may.any(|c| c == "ask"),
+            asks: may(Capability::Ask),
+            live: may(Capability::View),
         }
     };
     Ok(list.as_array().into_iter().flatten().map(share).collect())

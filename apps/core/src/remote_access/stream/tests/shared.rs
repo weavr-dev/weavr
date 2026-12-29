@@ -63,6 +63,10 @@ impl Shared {
 
     /// The teammate's browser uses the code.
     async fn pairs(&self) -> Page {
+        self.pairs_as("Firefox \u{b7} Linux").await
+    }
+
+    async fn pairs_as(&self, label: &str) -> Page {
         let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
         let own = example_key("browser_static");
         let mut page = self.join(Browser::pair(&own, &self.code, &about));
@@ -70,7 +74,8 @@ impl Shared {
         page.raw(first);
         let reply = page.frame().await.unwrap();
         page.noise.read(&reply).unwrap();
-        let third = page.noise.write(br#"{"label":"Firefox \u00b7 Linux"}"#);
+        let label = json!({"label": label}).to_string();
+        let third = page.noise.write(label.as_bytes());
         page.raw(third);
         assert_eq!(page.next().await["type"], "paired");
         page.say(&json!({"type": "hello", "id": 1, "client": "0.1.0"}));
@@ -90,6 +95,12 @@ impl Shared {
     /// And shows the terminal; gives the first picture too.
     async fn watches(&self) -> (Page, String) {
         let mut page = self.pairs().await;
+        let image = Self::sees(&mut page).await;
+        (page, image)
+    }
+
+    /// The first picture of the terminal.
+    async fn sees(page: &mut Page) -> String {
         page.say(&json!({"type": "attach", "id": 2, "view": 1, "session_id": SESSION}));
         assert_eq!(page.until("attached").await["view"], 1);
         let mut image = String::new();
@@ -97,7 +108,7 @@ impl Shared {
             let next = page.next().await;
             image += next["image"].as_str().unwrap_or_default();
             if next["last"] == true {
-                return (page, image);
+                return image;
             }
         }
     }
@@ -230,6 +241,51 @@ async fn ac_2_who_may_only_watch_changes_nothing() {
         assert_eq!(rest(&mut page).await.1, Some(CloseCode::Invalid), "{tries}");
         assert_eq!(shared.process().size(), START);
         assert!(!shared.settles().await.contains("gizli"));
+    }
+}
+
+/// `mobile-2` G-3, T-7: the app on the teammate's phone. For this computer it is one more browser:
+/// a login of a phone opens nothing without the code of this sharing, and with it only shows the
+/// terminal. What the app does by itself in a terminal of one's own, such as taking the size of its
+/// screen, ends the stream here.
+#[tokio::test]
+async fn ac_2_ac_11_a_teammates_phone_watches_with_the_code_and_does_nothing_else() {
+    const PHONE: &str = "Weavr app on Pixel 8";
+    let own_of_the_phone = [
+        json!("input"),
+        json!({"type": "resize", "view": 1, "cols": 48, "rows": 30}),
+        json!({"type": "start", "id": 9, "workspace": "/is", "cols": 48, "rows": 30}),
+        json!({"type": "talk_open", "id": 9}),
+        json!({"type": "open", "id": 9, "request_id": "req_1"}),
+    ];
+    for tries in own_of_the_phone {
+        let shared = shared(VIEW);
+        shared.shows("echo mer^haba\r", "merhaba").await;
+        // Logged in as the person whom the grant names, but nothing is proved yet.
+        let about = prologue(Purpose::Share { grant_id: GRANT }, DEVICE);
+        let own = example_key("browser_static");
+        let mut early = shared.join(Browser::connect(&own, &key(), &about));
+        let first = early.noise.write(b"");
+        early.raw(first);
+        assert_eq!(early.end().await, (vec![], Some(CloseCode::NotPaired)));
+
+        let mut phone = shared.pairs_as(PHONE).await;
+        assert!(Shared::sees(&mut phone).await.contains("merhaba"));
+        let there = shared.home.access.watching();
+        let there: Vec<_> = there.iter().map(|w| (w.login.as_str(), w.types)).collect();
+        assert_eq!(there, [("deniz", false)], "the sign names the person");
+        match tries == json!("input") {
+            true => phone.typed(1, b"echo giz^li\r"),
+            false => phone.say(&tries),
+        }
+        assert_eq!(
+            rest(&mut phone).await.1,
+            Some(CloseCode::Invalid),
+            "{tries}"
+        );
+        assert_eq!(shared.process().size(), START, "{tries}");
+        assert!(!shared.settles().await.contains("gizli"), "{tries}");
+        assert_eq!(shared.service.calls(), Vec::<String>::new(), "{tries}");
     }
 }
 
@@ -476,14 +532,17 @@ async fn ac_7_the_state_follows_the_shared_terminal_and_no_other() {
     assert_eq!(page.next().await["sessions"], json!([]));
 }
 
-/// AC-5: taken back while the teammate types, and while nothing gets through.
-#[cfg(feature = "share-to-type")]
+/// AC-5: taken back while something comes, while the teammate types where this build opens that,
+/// and while nothing gets through.
 #[tokio::test]
 async fn ac_5_taking_it_back_closes_the_stream_and_stops_the_keys() {
     for stuck in [false, true] {
         let shared = shared(BOTH);
         let (mut page, _) = shared.watches().await;
-        page.typed(1, b"echo on^ce\r");
+        match TYPES {
+            true => page.typed(1, b"echo on^ce\r"),
+            false => shared.shows("echo on^ce\r", "once").await,
+        }
         page.until_shown(1, "once").await;
         if stuck {
             page.stuck.store(true, Ordering::SeqCst);
@@ -491,7 +550,9 @@ async fn ac_5_taking_it_back_closes_the_stream_and_stops_the_keys() {
         }
         let start = std::time::Instant::now();
         shared.home.access.keep_shares(|_| false);
-        page.typed(1, b"echo son^ra\r");
+        if TYPES {
+            page.typed(1, b"echo son^ra\r");
+        }
         let (said, code) = rest(&mut page).await;
         assert!(start.elapsed() < Duration::from_secs(2), "at once");
         assert_eq!(code, Some(CloseCode::EndedByOwner));

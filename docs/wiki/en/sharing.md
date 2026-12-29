@@ -31,10 +31,11 @@ Before anything is shared, Weavr shows in words what the other person will be ab
 | --- | --- | --- |
 | **only see it and its state** | See its name, and whether its agent is busy | Ask anything |
 | **see it and ask its agent** | Also ask questions, which the agent in that terminal answers | Type, or watch the screen |
+| **watch the whole terminal live, without typing** | See its name and state, and everything on its screen as it happens | Type, ask its agent, or see your other terminals |
 
-As a command: `--ask` is the second row. `--capability` gives exactly one thing: `discover`, `status` or `ask`.
+As a command: `--ask` is the second row, `--view` the third. `--capability` gives exactly one thing: `discover`, `status` or `ask`.
 
-Whatever you choose, nobody can type in your terminal, watch its screen, or open your files directly.
+Whatever you choose, nobody can type in your terminal or open your files directly.
 
 ### What asking can still lead to
 
@@ -44,7 +45,36 @@ So:
 
 - Share the terminal of the project the person may know, not every terminal.
 - Do not let people ask an agent that runs without asking you for permissions.
-- Leave the approval on, as described next.
+- Leave the approval on, as described further down.
+
+## Let somebody watch a terminal live
+
+This is for **one terminal and one person, for 15 minutes or an hour**. It goes neither to a whole workspace nor to a whole team, and it does not include asking the agent: for both, share twice.
+
+1. Share the terminal as above and choose **watch the whole terminal live, without typing**. As a command:
+
+   ```sh
+   weavr grant @elif api --view --duration 15m
+   ```
+
+2. Read what it means, to the end, and say yes. Weavr then shows a code.
+3. Give Elif the code yourself, in a call or a chat. It works once and for five minutes. If nobody uses it, the sharing ends by itself.
+4. Elif opens **app.weavr.dev**, logs in, chooses **Sharing** → **With me**, opens the terminal and types the code. After that the same browser needs no code until the sharing ends.
+5. Keep Weavr open where you can see it. While Elif is connected, a red sign says "@elif is watching api". Without an open Weavr window nobody can connect, and an open connection ends. A window of the app that is minimised does not count as open.
+
+**To end it:** right click the terminal and choose **End sharing**, or press the red sign and end it there. As a command `weavr revoke @elif api`. `Ctrl+Shift+K` in the app, or `Ctrl+B`, then `k` in the terminal interface, ends every live sharing at once and also turns remote access off. It also ends when the time is up or the program in the terminal ends. `weavr remote` lists who watches, and who was there.
+
+### What they see
+
+Everything on that screen from the moment they connect: what you type where it is shown, what your agent prints, and also keys, addresses and private files that you or your agent open there. They do not see what had left the screen before, the folder, or another terminal.
+
+### What the risk is
+
+- **What was seen cannot be taken back.** They can take a picture of the screen. So close what they should not see, and tell your agent to print no keys.
+- **The page they watch in comes from Weavr's server.** The screen travels encrypted between your computer and their browser, and the server cannot read it on the way. But somebody who took the server over could send a changed page, and see this terminal through it while it is shared. Nobody outside the project has reviewed the encryption yet.
+- **Even then nobody can type.** Your computer refuses it, whatever the page sends.
+
+More on this: [what the server sees](what-the-server-sees.md).
 
 ## What you approve
 
@@ -84,6 +114,8 @@ A workspace share follows the folder in which a terminal runs, not the place whe
 ## For how long
 
 15 minutes, 1 hour, 4 hours, 1 day, 1 week, or until you take it back. As a command any time up to 365 days, such as `30m` or `7d`, or `unlimited`. One hour is the usual choice.
+
+To watch a terminal live there are only 15 minutes and 1 hour. As a command it is 15 minutes if you name no time.
 
 A share without an end is easy to forget. Look at your list from time to time.
 

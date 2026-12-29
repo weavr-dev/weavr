@@ -35,7 +35,7 @@ Many commands take `--json`, for scripts.
 
 `weavr session start` also takes `--cwd` for the folder. What stands after `--` is the program with its own options.
 
-A name has no spaces, no `@` and no `/`. If two terminals have the same name, use the id from `weavr sessions`.
+A name has no spaces, no `@` and no `/`, and does not look like an id (`ses_…`). If two terminals have the same name, use the id from `weavr sessions`.
 
 ## Agents
 
@@ -62,6 +62,7 @@ A name has no spaces, no `@` and no `/`. If two terminals have the same name, us
 | Command | What it does | Example |
 | --- | --- | --- |
 | `weavr grant` ◆ | Shares a terminal, a workspace or everything here | `weavr grant @deniz api --ask --duration 2h` |
+| `weavr grant … --view` ◆ | Lets one person watch one terminal live, without typing | `weavr grant @deniz api --view --duration 15m` |
 | `weavr grants` | Lists what you share and what is shared with you | `weavr grants` |
 | `weavr revoke` ◆ | Stops sharing with one person, or with `--all` | `weavr revoke @deniz api` |
 | `weavr inbox` | Lists the questions teammates sent | `weavr inbox` |
@@ -81,11 +82,12 @@ Options of `weavr grant`:
 | `--workspace` | Every terminal of a workspace, later ones too. With a folder, that workspace; else this one |
 | `--everything` | Every terminal on this computer, later ones too |
 | `--ask` | They see it and its state and may ask its agent |
+| `--view` | They watch this one terminal live and cannot type; an hour at most. Not together with `--ask`, `--approve`, `--workspace` or `--everything` |
 | `--capability` | Only one thing instead: `discover`, `status` or `ask` |
-| `--duration` | `30m`, `4h`, `7d` or `unlimited`; one hour if you leave it out |
+| `--duration` | `30m`, `4h`, `7d` or `unlimited`; one hour if you leave it out, with `--view` 15 minutes |
 | `--approve` | What you are asked about: `both`, `questions`, `answers` or `nothing` |
 | `--team` | The team, if you share several with that person |
-| `--yes` | Does not ask before it shares |
+| `--yes` | Does not ask before it shares. It does not work with `--view`, whose warning a person has to read |
 
 What each choice means: [sharing](sharing.md). How a question goes: [questions and answers](questions.md).
 

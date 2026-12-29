@@ -503,6 +503,13 @@ impl RemoteAccess {
         self.inner().told(self.limits.sign_stays)
     }
 
+    /// Whether this session is shared live now, also when nobody has used the code yet.
+    pub fn shares_live(&self, session: &str) -> bool {
+        let inner = self.inner();
+        let mut standing = inner.shares.values().filter(|s| s.stands());
+        standing.any(|s| s.session() == session)
+    }
+
     /// The sessions a teammate may type in now, and those in which one did.
     pub fn others_type_in(&self) -> BTreeSet<String> {
         let inner = self.inner();
@@ -1270,7 +1277,6 @@ pub(crate) mod tests {
         }
 
         /// Nothing is shared any more, and nobody cuts the streams.
-        #[cfg(feature = "share-to-watch")]
         pub fn loses_shares(&self) {
             self.access.inner().shares.clear();
         }

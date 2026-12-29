@@ -603,7 +603,6 @@ async fn ac_5_what_is_live_ends_only_with_its_persons_yes_and_for_good() {
 }
 
 /// The same with a terminal that is shared live: its grant is taken back as well.
-#[cfg(feature = "share-to-watch")]
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_5_a_terminal_that_was_shared_live_is_not_on_return() {
     let name = "ac_5_a_terminal_that_was_shared_live_is_not_on_return";

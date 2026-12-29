@@ -26,7 +26,6 @@ use crate::ipc::SignWindows;
 
 mod messages;
 mod questions;
-#[cfg(feature = "share-to-watch")]
 mod shared;
 
 const SESSION: &str = "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";

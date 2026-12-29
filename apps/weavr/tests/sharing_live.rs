@@ -136,6 +136,31 @@ async fn ac_16_a_command_from_a_terminal_that_others_type_in_says_why() {
     }
 }
 
+/// R-19: a program in a terminal that renames one that is shared live is told who can.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_terminal_is_renamed_by_a_person_and_the_command_says_so() {
+    for (code, says) in [
+        (
+            "refused_from_session",
+            "is shared live, so a person renames it",
+        ),
+        ("caller_unverified", "could not tell which program asked"),
+    ] {
+        let home = Arc::new(TestHome::new());
+        with_account(&home);
+        play(&home, move |request| {
+            match request["type"].as_str().unwrap() {
+                "Rename" => vec![json!({"type": "Error", "code": code})],
+                _ => answer(request).into_iter().collect(),
+            }
+        });
+        let out = run(&home, &["session", "rename", "api", "web"]).await;
+        let said = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        assert!(said.contains(says), "{said}");
+    }
+}
+
 fn a_person() -> Value {
     json!({"type": "Json", "value": null})
 }
@@ -150,22 +175,20 @@ fn granted(asked: &Asked) -> Option<Value> {
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_12_a_program_refuses_the_choice_that_it_does_not_open() {
     let (home, asked) = service(weavr_client::CONTRACT, a_person());
-    let watching = [&["--view"][..], &["--capability", "view", "--yes"]];
     let typing = [
         &["--control"][..],
         &["--capability", "control", "--yes"],
         &["--view", "--capability", "control"],
         &["--ask", "--capability", "control", "--yes"],
     ];
-    let closed = match cfg!(feature = "share-to-watch") {
-        true => typing.to_vec(),
-        false => [&watching[..], &typing].concat(),
-    };
-    for choice in closed {
+    for choice in typing {
         let out = run(&home, &[&["grant", "@deniz", "api"], choice].concat()).await;
         let said = text(&out.stderr);
         assert_eq!(out.status.code(), Some(3), "{choice:?}: {said}");
-        assert!(said.contains("not available in this version"), "{said}");
+        assert!(
+            said.contains("cannot be shared with this version"),
+            "{said}"
+        );
         assert_eq!(text(&out.stdout), "", "{choice:?}");
         assert_eq!(granted(&asked), None, "{choice:?}");
     }
@@ -197,13 +220,13 @@ async fn ac_14_weavr_remote_says_who_is_there_and_who_was() {
         (
             12,
             json!({"watching": watching}),
-            &["watch only", "connected now"][..],
+            &["watch live, without typing", "connected now"][..],
         ),
         (
             weavr_client::CONTRACT,
             gone,
             &[
-                "watch and type",
+                "watch live and type",
                 "code used 5 min ago",
                 "last connected 3 min ago",
                 "typed there",
@@ -279,8 +302,11 @@ async fn the_lists_name_the_choice_and_taking_one_back_ends_both() {
     let out = run(&home, &["grants"]).await;
     let listed = text(&out.stdout);
     let rows: Vec<&str> = listed.lines().collect();
-    assert!(rows[1].contains("\twatch only\t"), "{listed}");
-    assert!(rows[3].contains("\twatch and type\t"), "{listed}");
+    assert!(
+        rows[1].contains("\twatch live, without typing\t"),
+        "{listed}"
+    );
+    assert!(rows[3].contains("\twatch live and type\t"), "{listed}");
     for taken in ["view", "control"] {
         let out = run(&home, &["revoke", "@deniz", "api", "--capability", taken]).await;
         let said = text(&out.stdout);
@@ -372,7 +398,6 @@ async fn ac_6_a_window_counts_only_where_it_is_told_who_is_there() {
     }
 }
 
-#[cfg(feature = "share-to-watch")]
 mod trial {
     use super::*;
     use weavr_client::CONTRACT;
@@ -459,7 +484,7 @@ mod trial {
                 sees("@deniz");
                 // Down to what they may do, and on to watching.
                 types(b"\x1b[B\x1b[B\x1b[B\x1b[C");
-                sees("watch only");
+                sees("watch the whole terminal live, without typing");
                 sees("They cannot type.");
                 sees("15 minutes");
                 assert_eq!(granted(&heard), None, "before it was chosen");
@@ -513,6 +538,8 @@ mod trial {
                     assert!(at.is_some_and(|at| at < question), "{text}:\n{screen}");
                 }
                 assert!(!screen.contains(other), "{screen}");
+                // What they cannot do is said in a few words, not with how it would be approved.
+                assert!(screen.contains("✗ Ask its agent questions\n"), "{screen}");
                 assert_eq!(granted(&heard), None, "before the answer");
                 view.write_input(answer.as_bytes()).unwrap();
                 if answer == "y\r" {

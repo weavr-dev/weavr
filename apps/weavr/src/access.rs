@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use weavr_client::Held;
-use weavr_types::{ApprovalMode, Capability, Scope};
+use weavr_types::{ApprovalMode, Capability, Scope, SessionId};
 
 use crate::browsers::{came_of, goes_on, shared_live};
 use crate::commands::{
@@ -305,7 +305,12 @@ pub async fn grant(conn: &mut Connection, paths: &StatePaths, m: &Messages, w: W
     }
     lines.push(m.get("grant.preview_cannot"));
     for c in &preview.cannot {
-        lines.push(format!("  ✗ {}", capability_text(m, *c)));
+        let text = match c {
+            // Who approves what is of no matter where nothing can be asked.
+            Capability::Ask => m.get("capability.ask_no"),
+            c => capability_text(m, *c),
+        };
+        lines.push(format!("  ✗ {text}"));
     }
     lines.extend(through.clone());
     if live {
@@ -614,9 +619,9 @@ fn grants_named<'a>(
         here.filter(|g| is_for(g["grantee"].as_str(), who))
             .collect()
     };
-    // An id is only ever one terminal, whatever another one is called.
+    // Text with the shape of an id is only ever that terminal, whatever another one is called.
     let mut found = theirs("session_id");
-    if found.is_empty() {
+    if found.is_empty() && SessionId::parse(named).is_err() {
         found = theirs("session_alias");
     }
     let mut terminals: Vec<(String, String)> = found
@@ -827,4 +832,35 @@ async fn say_what_still_reaches(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use serde_json::json;
+
+    use super::*;
+
+    /// A grant is taken back by the terminal's id or by its name, never by a name that another
+    /// one has and that looks like the id.
+    #[test]
+    fn text_with_the_shape_of_an_id_names_one_terminal_or_none() {
+        let m = Messages::for_language("en");
+        let id = |c: char| format!("ses_{}", c.to_string().repeat(32));
+        let grant = |session: &str, alias: &str| {
+            json!({"grantee": "deniz", "session_id": session, "session_alias": alias,
+                "owner_device": "pc"})
+        };
+        let given = [grant(&id('a'), "api"), grant(&id('b'), &id('c'))];
+        let found = |named: &str| {
+            let Ok(found) = grants_named(&m, &given, "deniz", named) else {
+                panic!("{named} is ambiguous")
+            };
+            let ids = found.iter().map(|g| text_field(g, "session_id"));
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(found("api"), [id('a')]);
+        assert_eq!(found(&id('b')), [id('b')]);
+        assert_eq!(found(&id('c')), Vec::<String>::new());
+    }
 }
