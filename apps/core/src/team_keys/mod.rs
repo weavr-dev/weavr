@@ -30,6 +30,7 @@ mod tests;
 
 pub(crate) use {
     key::{Keeper, Own},
+    known::{Known, Person},
     named::Keys,
 };
 
