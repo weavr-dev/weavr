@@ -353,6 +353,18 @@ fn n_7_two_that_remove_each_other_are_both_not_confirmed_in_either_order() {
             (vec!["dev_d".into()], DISPUTED)
         );
     }
+    // Nor does a third one's word, which may introduce others.
+    let mut known = Known::default();
+    let three = [("dev_d", 1), ("dev_e", 2), ("dev_f", 3)];
+    known.takes(&team(&[person("deniz", &three)]), first());
+    known.told("dev_d", &word(1, &[], &["dev_e"]));
+    known.told("dev_e", &word(1, &[], &["dev_d"]));
+    let both = [("dev_d", 1), ("dev_e", 2)];
+    assert_eq!(known.told("dev_f", &word(1, &both, &[])), Heard::Taken);
+    assert_eq!(
+        (known.way("dev_d"), known.way("dev_e")),
+        (DISPUTED, DISPUTED)
+    );
     // One that a third removed does not take that one with it.
     let mut known = Known::default();
     let three = [("dev_d", 1), ("dev_e", 2), ("dev_f", 3)];
