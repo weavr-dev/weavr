@@ -52,6 +52,10 @@ pub trait LinkHooks: Send + Sync + 'static {
     fn welcomed(&self, features: &[String]);
     /// The relay no longer accepts this device; the link does not come back by itself.
     fn removed(&self);
+    /// A link of this account is about to begin: the public key that `hello` names for it, if
+    /// there is one (`conversation-10`).
+    #[cfg(feature = "lock-messages")]
+    fn team_key(&self, account: &Account) -> Option<String>;
 }
 
 /// What this computer can do on the link. The relay calls it to a sharing only if it says so.
@@ -59,6 +63,7 @@ fn features() -> Vec<&'static str> {
     use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT, remote};
     let shares = weavr_policy::Capability::View.is_open();
     let shares = shares.then_some(remote::SHARE_FEATURE);
+    let seals = cfg!(feature = "lock-messages").then_some(weavr_protocol::SEALED);
     let always = [
         remote::FEATURE,
         TALK,
@@ -66,7 +71,23 @@ fn features() -> Vec<&'static str> {
         TALK_COMMANDS,
         PHONE_NOTICE,
     ];
-    always.into_iter().chain(shares).collect()
+    always.into_iter().chain(shares).chain(seals).collect()
+}
+
+/// The first word on a link.
+fn hello(team_key: Option<String>) -> serde_json::Value {
+    let mut hello = serde_json::json!({
+        "version": weavr_protocol::VERSION,
+        "type": "hello",
+        "message_id": format!("msg_{:x}", now_ms()),
+        "sent_at": weavr_types::iso8601_utc(now_ms()),
+        "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
+            "features": features()}
+    });
+    if let Some(key) = team_key {
+        hello["body"]["team_key"] = key.into();
+    }
+    hello
 }
 
 pub struct Link {
@@ -322,15 +343,15 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
         }
         Err(e) => return Ended::Failed(e.to_string()),
     };
-    let hello = serde_json::json!({
-        "version": weavr_protocol::VERSION,
-        "type": "hello",
-        "message_id": format!("msg_{:x}", now_ms()),
-        "sent_at": weavr_types::iso8601_utc(now_ms()),
-        "body": {"client_version": env!("CARGO_PKG_VERSION"), "versions": weavr_protocol::SUPPORTED,
-            "features": features()}
-    });
-    if ws.send(Message::text(hello.to_string())).await.is_err() {
+    #[cfg(feature = "lock-messages")]
+    let team_key = wiring.hooks.get().and_then(|hooks| hooks.team_key(account));
+    #[cfg(not(feature = "lock-messages"))]
+    let team_key = None;
+    if ws
+        .send(Message::text(hello(team_key).to_string()))
+        .await
+        .is_err()
+    {
         return Ended::Failed("the relay closed the link".into());
     }
     let welcomed = tokio::time::timeout(WELCOME_WAIT, async {
@@ -561,6 +582,22 @@ mod tests {
         // Nothing else about terminals, whatever this build opens.
         let named = features().into_iter().filter(|f| f.starts_with("remote."));
         assert_eq!(named.collect::<Vec<_>>(), remote);
+    }
+
+    /// `conversation-10`: a release says nothing of keys, and no other build says that there is one
+    /// where there is none.
+    #[test]
+    fn hello_names_a_key_only_where_there_is_one() {
+        let body = |key: Option<&str>| {
+            let hello = weavr_protocol::parse(&hello(key.map(str::to_owned)).to_string());
+            serde_json::from_value::<weavr_protocol::HelloBody>(hello.unwrap().body).unwrap()
+        };
+        let named = |features: &[String]| features.iter().any(|f| f == weavr_protocol::SEALED);
+        let without = hello(None);
+        assert!(without["body"].get("team_key").is_none());
+        let locks = cfg!(feature = "lock-messages");
+        assert_eq!(named(&body(None).features), locks);
+        assert_eq!(body(Some("0a")).team_key.as_deref(), Some("0a"));
     }
 
     /// `identity-3`: whatever was begun for an account that left ends with it.

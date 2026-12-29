@@ -13,6 +13,9 @@ use crate::grants::{self, NewGrant};
 use crate::remote_access::access::{Ticket, tests::call};
 use crate::remote_access::store::{Owner, Store as Paired};
 
+#[cfg(feature = "lock-messages")]
+mod keys;
+
 const TAKEN: &str = "grt_9192939495969798999a9b9c";
 /// Those who are here, each with the computer's id for them and their share.
 const ALL: [(&str, &str, &str); 3] = [

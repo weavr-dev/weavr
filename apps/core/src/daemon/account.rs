@@ -25,6 +25,8 @@ pub(super) fn put_in_order(paths: &StatePaths, runtime: &tokio::runtime::Handle)
         runtime.spawn(async move { end_at_relay(&account, &credential).await });
     }
     credentials::settle(paths);
+    #[cfg(feature = "lock-messages")]
+    crate::team_keys::Keeper::of(paths).settle();
 }
 
 impl DaemonHandler {
@@ -39,6 +41,8 @@ impl DaemonHandler {
     /// opens last: what arrives finds the account that it came for, with all that is its own.
     async fn turn<T>(&self, change: impl FnOnce() -> T) -> T {
         self.link.close().await;
+        #[cfg(feature = "lock-messages")]
+        self.team_keys.ends();
         let changed = change();
         self.drop_key(self.remote.account_changed());
         // Before those of another account take their place.
@@ -140,7 +144,9 @@ impl DaemonHandler {
                         && let Some(account) = account
                     {
                         let _alone = self.logins.alone().await;
+                        self.key_ends(&account).await;
                         self.leave(&account).await;
+                        self.key_ended(&account);
                     }
                     Ok(Response::Saved)
                 }
@@ -234,7 +240,9 @@ impl DaemonHandler {
             }
         };
         let left = match leaves {
-            Some(here) => self.part_from(&here).await,
+            // The same person logs in anew: the earlier key has still to introduce the new one.
+            Some(here) if is_same(&here, &account) => self.part_from(&here).await,
+            Some(here) => self.log_out_of(&here).await,
             None => None,
         };
         let (to, unused) = match known {
@@ -392,6 +400,8 @@ impl DaemonHandler {
         }
         let needs_login = self.active_needs_login();
         self.link.close().await;
+        #[cfg(feature = "lock-messages")]
+        self.team_keys.ends();
         let wanted = kept::id(to);
         let switch = || credentials::switch(&self.paths, &wanted, needs_login);
         let turned = self.remote.change_place(switch);
@@ -419,14 +429,17 @@ impl DaemonHandler {
         let _alone = self.logins.alone().await;
         let (here, kept) = credentials::accounts(&self.paths);
         if let Some(here) = here.filter(|a| kept::id(a) == wanted) {
-            let relay = self.part_from(&here).await;
+            let relay = self.log_out_of(&here).await;
             return Ok(Response::LoggedOut { relay });
         }
         let its = kept.into_iter().map(|k| k.account);
         let its = { its }.find(|a| kept::id(a) == wanted);
         let its = its.ok_or_else(|| refusal("account_not_found"))?;
+        #[cfg(feature = "lock-messages")]
+        crate::team_keys::Keeper::of(&self.paths).ends(&its);
         let relay = tell_the_end(&its).await;
         credentials::remove(&self.paths, &its);
+        self.key_ended(&its);
         self.conversations.account_removed(&its.account_id);
         Ok(Response::LoggedOut { relay })
     }
@@ -435,8 +448,33 @@ impl DaemonHandler {
     async fn log_out(&self) -> Reply {
         let _alone = self.logins.alone().await;
         let account = account::load(&self.paths).ok_or_else(|| refusal("not_logged_in"))?;
-        let relay = self.part_from(&account).await;
+        let relay = self.log_out_of(&account).await;
         Ok(Response::LoggedOut { relay })
+    }
+
+    /// The person of `account` leaves it. Its key for the team goes with it, unlike with a login
+    /// that only ended (`conversation-10` K-2).
+    async fn log_out_of(&self, account: &Account) -> Option<RelayError> {
+        self.key_ends(account).await;
+        let relay = self.part_from(account).await;
+        self.key_ended(account);
+        relay
+    }
+
+    /// Notes that the key of `account` is to go, before the account does.
+    async fn key_ends(&self, _account: &Account) {
+        #[cfg(feature = "lock-messages")]
+        {
+            // A new link would make one where there is none yet.
+            self.link.close().await;
+            crate::team_keys::Keeper::of(&self.paths).ends(_account);
+        }
+    }
+
+    /// `account` is not here any more: what was noted of its key is carried out.
+    fn key_ended(&self, _account: &Account) {
+        #[cfg(feature = "lock-messages")]
+        crate::team_keys::Keeper::of(&self.paths).ended(_account);
     }
 
     /// Tells the relay and leaves `account`; gives why the relay could not be told.

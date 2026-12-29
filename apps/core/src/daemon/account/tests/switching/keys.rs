@@ -1,0 +1,615 @@
+//! The key of a registration and the list of known computers (`conversation-10`), through every way
+//! in which an account comes and goes, by the service's own handler.
+
+use std::path::Path;
+
+use super::*;
+use crate::team_keys::Keeper;
+
+/// Keys that a server names for others.
+const DENIZ: &str = "05552131fda21d077320640ea0599d38628f24bbd1cd509a6b558071be690f0d";
+const OTHER: &str = "8344dfc4ac1c086a0220838050475e0cb63b969fefce146b6bfeeaf7bf4d3700";
+
+/// The computers that the server names for these people of a team: account, computer and key.
+fn computers(team: &str, named: &[(&str, &str, Option<&str>)]) -> Value {
+    let mut people: Vec<Value> = Vec::new();
+    for (login, device, key) in named {
+        let account = format!("acc_{login}");
+        let at = people.iter().position(|p| p["account"] == account);
+        let at = at.unwrap_or_else(|| {
+            people.push(json!({"account": account, "login": login, "computers": []}));
+            people.len() - 1
+        });
+        let its = json!({"device": device, "name": format!("{login} {device}"), "key": key});
+        people[at]["computers"].as_array_mut().unwrap().push(its);
+    }
+    json!({"version": 1, "type": "computers", "message_id": "msg_c", "team_id": team,
+        "sender_device_id": "relay", "sender_account_id": "acc_relay",
+        "sent_at": "2026-12-29T09:15:00Z", "body": {"people": people}})
+}
+
+/// The keys in the stand-in for the secure store: the name of each entry from its computer on, and
+/// what it holds.
+fn stored() -> Vec<(String, String)> {
+    let mut folder = std::env::var_os(STORE).unwrap();
+    folder.push(".team");
+    let files = std::fs::read_dir(folder).into_iter().flatten();
+    let mut all: Vec<_> = files
+        .map(|file| {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            let name = name[name.find("dev_").unwrap()..].to_owned();
+            (name, std::fs::read_to_string(path).unwrap())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+fn names() -> Vec<String> {
+    stored().into_iter().map(|(name, _)| name).collect()
+}
+
+/// What the list has for each account here.
+fn list(root: &Path) -> Value {
+    let text = std::fs::read(root.join("known-computers.json")).unwrap_or_default();
+    let all: Value = serde_json::from_slice(&text).unwrap_or_default();
+    all["accounts"].clone()
+}
+
+impl Computer {
+    /// The people on the list of `login`.
+    fn people(&self, login: &str) -> Vec<Value> {
+        let server = self.said.lock().unwrap().server.clone();
+        let account = account_of(login, "dev_0", &server);
+        let its = &list(self.dir.path())[kept::id(&account)];
+        its["people"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// The computers on it: their id, how each is known, and the key.
+    fn known(&self, login: &str) -> Vec<(String, String, Option<String>)> {
+        let people = self.people(login);
+        let all = people
+            .iter()
+            .flat_map(|p| p["computers"].as_array().unwrap());
+        let way = |way: &Value| match way {
+            Value::String(way) => way.clone(),
+            other => other.to_string(),
+        };
+        let one = |c: &Value| {
+            let key = c["key"].as_str().map(str::to_owned);
+            (
+                c["device"].as_str().unwrap().to_owned(),
+                way(&c["way"]),
+                key,
+            )
+        };
+        all.map(one).collect()
+    }
+
+    fn ends_registration(&self, credential: &str) {
+        let mut said = self.said.lock().unwrap();
+        said.ends.push(credential.into());
+        said.knows.remove(credential);
+        drop(said);
+        self.handler.link.reload();
+    }
+}
+
+async fn soon(what: &str, holds: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{what}");
+}
+
+fn known(device: &str, way: &str, key: &str) -> (String, String, Option<String>) {
+    (device.into(), way.into(), Some(key.into()))
+}
+
+/// Otherwise the server could bring the first day back whenever it likes (ADR-0028, point 2).
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_16_a_registration_that_the_server_ended_keeps_the_list_and_the_key() {
+    let name =
+        "switching::keys::ac_16_a_registration_that_the_server_ended_keeps_the_list_and_the_key";
+    let Some(pc) = elifs_computer(name).await else {
+        return;
+    };
+    let brings = |named: &[_]| pc.said.lock().unwrap().brings = vec![computers("team_1", named)];
+    brings(&[("deniz", "dev_d", Some(DENIZ))]);
+    background::start(&pc.handler);
+    let first = [known("dev_d", "first_sight", DENIZ)];
+    soon("the list", || pc.known("elif") == first).await;
+    let key = stored();
+    assert_eq!(names(), ["dev_1_team"]);
+
+    pc.ends_registration("first of elif");
+    soon("the end", || pc.handler.link.state() == LinkState::Removed).await;
+    assert_eq!((stored(), pc.known("elif")), (key.clone(), first.to_vec()));
+
+    // A login that begins, and is not confirmed.
+    let login = pc.change().await;
+    assert!(account::load(&pc.handler.paths).is_none());
+    assert_eq!((stored(), pc.known("elif")), (key.clone(), first.to_vec()));
+
+    // Meanwhile the server has other keys: it is no first day.
+    brings(&[
+        ("deniz", "dev_d", Some(OTHER)),
+        ("deniz", "dev_e", Some(OTHER)),
+    ]);
+    pc.confirms("elif", "dev_3");
+    logged_in(pc.wait(&login).await);
+    let not_confirmed = "{\"not_confirmed\":\"new\"}";
+    let now = [first[0].clone(), known("dev_e", not_confirmed, OTHER)];
+    soon("the second login", || pc.known("elif") == now).await;
+    assert!(pc.people("elif")[0]["computers"][0]["other_key"].is_i64());
+    // The earlier key waits until it has introduced the new one.
+    assert_eq!(names(), ["dev_1_team", "dev_3_team"]);
+    assert_eq!(stored()[0], key[0]);
+    assert_ne!(stored()[1].1, key[0].1);
+}
+
+/// Another folder of keys would be one of a computer before.
+fn fresh(store: &Path) {
+    let mut keys = store.as_os_str().to_owned();
+    keys.push(".team");
+    let _ = std::fs::remove_dir_all(keys);
+}
+
+async fn keys_store(name: &str) -> Option<PathBuf> {
+    store(&format!("keys::{name}")).await
+}
+
+impl Computer {
+    /// The account in use is linked, without a connection: what `hello` names, and deniz's friend
+    /// can, known from the first day.
+    fn is_linked(&self) -> Option<String> {
+        let here = account::load(&self.handler.paths).unwrap();
+        let public = self.handler.team_keys.begins(&here);
+        self.hears(&[("can", "dev_c", Some(DENIZ))]);
+        public
+    }
+
+    fn hears(&self, named: &[(&str, &str, Option<&str>)]) {
+        let envelope = serde_json::from_value(computers("team_1", named)).unwrap();
+        assert!(self.handler.team_keys.on_envelope(&envelope));
+    }
+
+    /// The computers of the registrations that `login` has noted here.
+    fn noted(&self, login: &str) -> Vec<String> {
+        let server = self.said.lock().unwrap().server.clone();
+        let its = &list(self.dir.path())[kept::id(&account_of(login, "dev_0", &server))];
+        let all = its["registrations"].as_array().into_iter().flatten();
+        all.map(|r| r["device"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The relay does not take this computer for `login` any more, nor does the store have what it
+    /// was logged in with.
+    fn needs_login(&self, store: &Path, device: &str) {
+        let entry = std::fs::read_dir(store).unwrap();
+        let mut entry = entry.map(|f| f.unwrap().path());
+        let its = entry.find(|f| f.to_str().unwrap().ends_with(device));
+        std::fs::remove_file(its.unwrap()).unwrap();
+        self.handler.link.reload();
+    }
+}
+
+fn friend() -> Vec<(String, String, Option<String>)> {
+    vec![known("dev_c", "first_sight", DENIZ)]
+}
+
+/// K-2 and K-4: each way in which a person takes the account off this computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn k_2_a_key_leaves_with_the_person_and_the_list_stays() {
+    let name = "k_2_a_key_leaves_with_the_person_and_the_list_stays";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    for way in ["logout", "remove", "device", "change"] {
+        fresh(&store);
+        let pc = Computer::new(&store).await;
+        pc.turns_to("deniz").await;
+        pc.is_linked().unwrap();
+        pc.turns_to("elif").await;
+        pc.is_linked().unwrap();
+        let of_deniz = stored()[1].clone();
+        assert_eq!(names(), ["dev_1_team", "dev_2_team"]);
+        match way {
+            "logout" => drop(pc.ask(Request::Logout).await),
+            "remove" => drop(pc.remove("elif").await),
+            "device" => {
+                pc.said.lock().unwrap().does_all = true;
+                let device = "dev_1".into();
+                let reply = pc.ask(Request::DeviceRemove { device }).await;
+                assert_eq!(reply, Response::Saved);
+            }
+            _ => {
+                let login = pc.change().await;
+                pc.confirms("naz", "dev_9");
+                logged_in(pc.wait(&login).await);
+            }
+        }
+        assert_eq!(stored(), [of_deniz], "{way}");
+        assert!(pc.noted("elif").is_empty() && pc.noted("deniz") == ["dev_2"]);
+        assert_eq!((pc.known("elif"), pc.known("deniz")), (friend(), friend()));
+        // Nor does the service remember it.
+        assert!(pc.handler.team_keys.own().is_none(), "{way}");
+
+        // One that is kept, and not in use.
+        assert_eq!(
+            pc.remove("deniz").await,
+            Response::LoggedOut { relay: None }
+        );
+        assert!(names().is_empty() && pc.noted("deniz").is_empty());
+        assert_eq!(pc.known("deniz"), friend(), "{way}");
+    }
+}
+
+/// K-3: a login that takes the place of one of the same person, by each way there is.
+#[tokio::test(flavor = "multi_thread")]
+async fn k_3_a_new_login_leaves_the_earlier_key_and_the_list() {
+    let name = "k_3_a_new_login_leaves_the_earlier_key_and_the_list";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    for way in ["add", "change", "kept", "elsewhere"] {
+        fresh(&store);
+        let mut pc = Computer::new(&store).await;
+        let paths = pc.handler.paths.clone();
+        pc.is_linked().unwrap();
+        let key = stored();
+        match way {
+            "add" => {
+                pc.needs_login(&store, "dev_1");
+                logged_in(pc.added("elif", "dev_9").await);
+            }
+            "change" => {
+                pc.needs_login(&store, "dev_1");
+                let login = pc.change().await;
+                assert!(account::load(&paths).is_none());
+                assert_eq!((stored(), pc.known("elif")), (key.clone(), friend()));
+                pc.confirms("elif", "dev_9");
+                logged_in(pc.wait(&login).await);
+            }
+            "kept" => {
+                pc.turns_to("deniz").await;
+                pc.said.lock().unwrap().knows.remove("dev_1 of elif");
+                assert_eq!(code(&pc.switch("elif").await), "login_needed");
+                logged_in(pc.added("elif", "dev_9").await);
+            }
+            // By a version from before, which knows nothing of the accounts that are kept.
+            _ => {
+                pc.turns_to("deniz").await;
+                let elif = account_of("elif", "dev_9", &pc.server());
+                let text = serde_json::to_vec(&elif).unwrap();
+                std::fs::write(account::account_file(&paths), text).unwrap();
+                pc = pc.starts_again();
+            }
+        }
+        let now = account::load(&paths).unwrap();
+        assert_eq!(now.device_id, "dev_9", "{way}");
+        assert_eq!(
+            (stored(), pc.known("elif")),
+            (key.clone(), friend()),
+            "{way}"
+        );
+        pc.is_linked().unwrap();
+        assert_eq!(names(), ["dev_1_team", "dev_9_team"]);
+        assert_eq!(stored()[0], key[0], "{way}");
+        assert_eq!(pc.noted("elif"), ["dev_1", "dev_9"]);
+        // It is no first day, although nothing else of elif is as it was.
+        pc.hears(&[
+            ("can", "dev_c", Some(OTHER)),
+            ("can", "dev_c2", Some(OTHER)),
+        ]);
+        assert_eq!(pc.known("elif")[0], friend()[0], "{way}");
+        assert_eq!(pc.known("elif")[1].1, "{\"not_confirmed\":\"new\"}");
+
+        // What part of K-3 is here: the earlier key does its work, and goes.
+        let keeper = Keeper::of(&paths);
+        let earlier = keeper.earlier(&now).unwrap();
+        assert_eq!(earlier.len(), 1);
+        keeper.introduced(&now, &earlier[0].0);
+        assert_eq!(names(), ["dev_9_team"]);
+    }
+}
+
+/// K-4: a switch moves neither key nor list, and each account has its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn k_4_two_accounts_on_one_computer_have_nothing_in_common() {
+    let name = "k_4_two_accounts_on_one_computer_have_nothing_in_common";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    let elif = pc.is_linked().unwrap();
+    assert_eq!(
+        names(),
+        ["dev_1_team"],
+        "one that is not in use has none yet"
+    );
+    pc.turns_to("deniz").await;
+    assert!(!pc.handler.team_keys.is_told(Some("team_1")));
+    assert!(pc.known("deniz").is_empty());
+    let deniz = pc
+        .handler
+        .team_keys
+        .begins(&account::load(&pc.handler.paths).unwrap());
+    // elif is a teammate too, with the key that this very computer made, and another server's word.
+    pc.hears(&[
+        ("elif", "dev_1", Some(&elif)),
+        ("can", "dev_c", Some(OTHER)),
+    ]);
+    assert_ne!(deniz.as_ref(), Some(&elif));
+    let of_deniz = [
+        known("dev_1", "first_sight", &elif),
+        known("dev_c", "first_sight", OTHER),
+    ];
+    assert_eq!(pc.known("deniz"), of_deniz);
+    assert_eq!(pc.known("elif"), friend());
+    let (file, keys) = (pc.dir.path().join("known-computers.json"), stored());
+    let before = std::fs::read(&file).unwrap();
+    pc.turns_to("elif").await;
+    pc.turns_to("mert").await;
+    pc.turns_to("elif").await;
+    assert_eq!((std::fs::read(&file).unwrap(), stored()), (before, keys));
+    assert_eq!(pc.is_linked(), Some(elif));
+}
+
+/// K-1, over a real link: what is made is named, and what is not there is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn k_1_the_first_word_of_each_link_names_the_same_key() {
+    let name = "k_1_the_first_word_of_each_link_names_the_same_key";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    background::start(&pc.handler);
+    let named = || {
+        let said = pc.said.lock().unwrap();
+        let hellos = said.hellos.iter();
+        let all = hellos.map(|hello| {
+            assert!(
+                hello["body"]["features"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("sealed.1"))
+            );
+            hello["body"].get("team_key").cloned()
+        });
+        all.collect::<Vec<_>>()
+    };
+    soon("a link", || named().len() == 1).await;
+    pc.handler.link.reload();
+    soon("another", || named().len() == 2).await;
+    let public = json!(list(pc.dir.path()));
+    let public = &public.as_object().unwrap().values().next().unwrap()["registrations"][0]["key"];
+    assert_eq!(named(), [Some(public.clone()), Some(public.clone())]);
+    // With another start, and without the key: no other one is made up.
+    fresh(&store);
+    let before = std::fs::read(pc.dir.path().join("known-computers.json")).unwrap();
+    let pc = pc.starts_again();
+    background::start(&pc.handler);
+    let len = || pc.said.lock().unwrap().hellos.len();
+    soon("a third", || len() == 3).await;
+    let last = pc.said.lock().unwrap().hellos[2].clone();
+    assert!(last["body"].get("team_key").is_none() && names().is_empty());
+    assert!(
+        last["body"]["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("sealed.1"))
+    );
+    let after = std::fs::read(pc.dir.path().join("known-computers.json")).unwrap();
+    assert_eq!(after, before);
+}
+
+/// AC-23 and WR-PRD-01.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_23_without_an_account_no_key_is_made() {
+    let name = "ac_23_without_an_account_no_key_is_made";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    pc.ask(Request::Logout).await;
+    let pc = pc.starts_again();
+    background::start(&pc.handler);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    pc.handler.link.reload();
+    assert_eq!(pc.handler.link.state(), LinkState::Local);
+    assert!(pc.handler.team_keys.own().is_none() && names().is_empty());
+    assert!(!pc.dir.path().join("known-computers.json").exists());
+    assert!(pc.said.lock().unwrap().hellos.is_empty());
+}
+
+/// Each write, once as one that fails while the service runs on, and once as the last moment
+/// before a stop.
+async fn at_each_write(
+    store: &Path,
+    least: usize,
+    mut round: impl AsyncFnMut(Computer, Trouble) -> usize,
+) {
+    let (said, server) = elifs_relay().await;
+    let kinds: [fn(usize) -> Trouble; 2] = [Trouble::At, Trouble::From];
+    for kind in kinds {
+        for n in 0.. {
+            fresh(store);
+            let pc = Computer::at(store, Arc::clone(&said), &server);
+            let steps = round(pc, kind(n)).await;
+            if steps <= n {
+                assert!(n >= least, "{n}");
+                break;
+            }
+        }
+    }
+}
+
+/// Does `work` with this trouble; gives how many writes there were.
+async fn in_trouble<T>(trouble: Trouble, work: impl Future<Output = T>) -> (T, usize) {
+    trouble::expect(Some(trouble));
+    let done = work.await;
+    (done, trouble::expect(None))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn k_1_a_stop_while_the_key_is_made_leaves_one_or_none() {
+    let name = "k_1_a_stop_while_the_key_is_made_leaves_one_or_none";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    at_each_write(&store, 2, async |pc, trouble| {
+        let here = account::load(&pc.handler.paths).unwrap();
+        let begins = async { pc.handler.team_keys.begins(&here) };
+        let (named, steps) = in_trouble(trouble, begins).await;
+        let before = stored();
+        // What the server got to hear is written down.
+        assert_eq!(
+            named.is_some(),
+            pc.noted("elif") == ["dev_1"],
+            "{trouble:?}"
+        );
+        let pc = pc.starts_again();
+        let now = pc.handler.team_keys.begins(&here).unwrap();
+        assert!(named.is_none_or(|named| named == now), "{trouble:?}");
+        assert!(before.is_empty() || stored() == before, "{trouble:?}");
+        assert_eq!(
+            (names(), pc.noted("elif")),
+            (vec!["dev_1_team".into()], vec!["dev_1".into()])
+        );
+        steps
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn k_2_a_stop_while_an_account_leaves_leaves_it_here_or_takes_its_key() {
+    let name = "k_2_a_stop_while_an_account_leaves_leaves_it_here_or_takes_its_key";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    for way in ["logout", "kept", "change"] {
+        at_each_write(&store, 4, async |pc, trouble| {
+            let at = format!("{way} {trouble:?}");
+            let public = pc.is_linked().unwrap();
+            let (all, here) = (stored(), account::load(&pc.handler.paths).unwrap());
+            let request = match way {
+                "logout" => Request::Logout,
+                "kept" => {
+                    let account = pc.id("elif").await;
+                    pc.turns_to("deniz").await;
+                    Request::AccountRemove { account }
+                }
+                _ => {
+                    let login = pc.change().await;
+                    pc.confirms("naz", "dev_9");
+                    Request::LoginWait { login }
+                }
+            };
+            let (_, steps) = in_trouble(trouble, pc.ask(request)).await;
+            let pc = pc.starts_again();
+            // Also with a login that does not work any more.
+            let is_here = pc.names().await.iter().any(|n| n.starts_with("elif"));
+            let now = (stored(), pc.noted("elif"));
+            match is_here {
+                true => {
+                    assert_eq!(now, (all, vec!["dev_1".into()]), "{at}");
+                    assert_eq!(pc.handler.team_keys.begins(&here), Some(public), "{at}");
+                }
+                false => assert_eq!(now, (vec![], vec![]), "{at}"),
+            }
+            assert_eq!(pc.known("elif"), friend(), "{at}");
+            steps
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_16_a_stop_at_any_write_of_a_new_login_keeps_the_earlier_key_and_the_list() {
+    let name = "ac_16_a_stop_at_any_write_of_a_new_login_keeps_the_earlier_key_and_the_list";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    for way in ["active", "kept"] {
+        at_each_write(&store, 5, async |pc, trouble| {
+            let at = format!("{way} {trouble:?}");
+            pc.is_linked().unwrap();
+            let key = stored();
+            match way {
+                "active" => pc.needs_login(&store, "dev_1"),
+                _ => {
+                    pc.turns_to("deniz").await;
+                    pc.said.lock().unwrap().knows.remove("dev_1 of elif");
+                    pc.switch("elif").await;
+                }
+            }
+            let paths = pc.handler.paths.clone();
+            let Response::LoginStarted { login, .. } = pc.adds(&pc.server()).await else {
+                panic!("no login")
+            };
+            pc.confirms("elif", "dev_9");
+            let logs_in = async {
+                let reply = pc.wait(&login).await;
+                let here = account::load(&paths);
+                if let Some(here) = here.filter(|here| here.device_id == "dev_9") {
+                    pc.handler.team_keys.begins(&here);
+                    let keeper = Keeper::of(&paths);
+                    keeper.introduced(&here, "dev_1");
+                }
+                reply
+            };
+            let (_, steps) = in_trouble(trouble, logs_in).await;
+            let pc = pc.starts_again();
+            assert_eq!(pc.known("elif"), friend(), "{at}");
+            let here = account::load(&paths);
+            let is_new = here.as_ref().is_some_and(|here| here.device_id == "dev_9");
+            if is_new {
+                let here = here.unwrap();
+                pc.handler.team_keys.begins(&here).expect(&at);
+                // Either it has still to introduce, or it has and is gone.
+                let earlier = Keeper::of(&paths).earlier(&here).unwrap().len();
+                assert_eq!(names().len(), 1 + earlier, "{at}");
+                assert_eq!(pc.noted("elif").len(), 1 + earlier, "{at}");
+                assert!(earlier == 0 || stored()[0] == key[0], "{at}");
+            } else {
+                assert_eq!(stored(), key, "{at}");
+            }
+            steps
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn n_1_a_stop_on_the_first_day_leaves_one_first_day() {
+    let name = "n_1_a_stop_on_the_first_day_leaves_one_first_day";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    at_each_write(&store, 1, async |pc, trouble| {
+        let here = account::load(&pc.handler.paths).unwrap();
+        pc.handler.team_keys.begins(&here);
+        let named = async { pc.hears(&[("can", "dev_c", Some(DENIZ))]) };
+        let ((), steps) = in_trouble(trouble, named).await;
+        let was_told = pc.handler.team_keys.is_told(Some("team_1"));
+        assert_eq!(was_told, pc.known("elif") == friend(), "{trouble:?}");
+        if let Trouble::At(_) = trouble {
+            // The service runs on, and has it at the next turn.
+            pc.handler.team_keys.turn();
+            assert_eq!(pc.known("elif"), friend());
+        }
+        let was_known = pc.known("elif") == friend();
+        let pc = pc.starts_again();
+        pc.handler.team_keys.begins(&here);
+        pc.hears(&[("can", "dev_c", Some(OTHER))]);
+        let first = if was_known { DENIZ } else { OTHER };
+        assert_eq!(pc.known("elif"), [known("dev_c", "first_sight", first)]);
+        steps
+    })
+    .await;
+}

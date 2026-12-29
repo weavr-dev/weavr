@@ -31,6 +31,13 @@ pub struct Said {
     /// it answers that it cannot, or that it did if `does_all`.
     pub rest: Vec<(String, String)>,
     pub does_all: bool,
+    pub server: String,
+    /// The first word of each link in turn.
+    pub hellos: Vec<Value>,
+    /// The credentials whose links it ends for good.
+    pub ends: Vec<String>,
+    /// What it brings every link besides, right after the welcome.
+    pub brings: Vec<Value>,
 }
 
 fn bearer(headers: &HeaderMap) -> String {
@@ -59,8 +66,23 @@ async fn link(stream: TcpStream, credential: String, said: Arc<Mutex<Said>>) {
     };
     let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
     let hello = ws.next().await;
-    assert!(matches!(hello, Some(Ok(_))), "{hello:?}");
+    let Some(Ok(Message::Text(hello))) = hello else {
+        panic!("{hello:?}");
+    };
     note("opens");
+    let (ends, brings) = {
+        let mut said = said.lock().unwrap();
+        said.hellos.push(serde_json::from_str(&hello).unwrap());
+        (said.ends.contains(&credential), said.brings.clone())
+    };
+    if ends {
+        let body = json!({"code": "unauthenticated"});
+        let end = from_relay(Kind::Error, "msg_e".into(), "x".into(), body);
+        let _ = ws
+            .send(Message::text(serde_json::to_string(&end).unwrap()))
+            .await;
+        return note("ends");
+    }
     let features = [TALK, TALK_KEPT];
     let welcome = json!({"version": 1, "server_time": "x", "account_id": "acc_1",
         "device_id": "dev_1", "features": features});
@@ -76,6 +98,9 @@ async fn link(stream: TcpStream, credential: String, said: Arc<Mutex<Said>>) {
     ] {
         let text = serde_json::to_string(&e).unwrap();
         ws.send(Message::text(text)).await.unwrap();
+    }
+    for e in brings {
+        ws.send(Message::text(e.to_string())).await.unwrap();
     }
     while let Some(Ok(message)) = ws.next().await {
         if let Message::Text(text) = message {
@@ -140,6 +165,7 @@ pub async fn relay(said: &Arc<Mutex<Said>>) -> String {
     tokio::spawn(async move { axum::serve(rest, routes).await });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
+    said.lock().unwrap().server.clone_from(&address);
     let said = Arc::clone(said);
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
