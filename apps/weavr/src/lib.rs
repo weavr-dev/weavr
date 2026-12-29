@@ -6,6 +6,7 @@ pub mod agents;
 pub mod attach;
 mod browsers;
 pub mod commands;
+mod computers;
 mod count;
 mod help;
 mod inbox;
@@ -251,6 +252,9 @@ pub enum SessionAction {
     },
 }
 
+/// What a build does not have it does not speak of in its help (`conversation-10`).
+const LOCKS_MESSAGES: bool = cfg!(feature = "lock-messages");
+
 #[derive(Debug, Subcommand)]
 pub enum DevicesAction {
     Rename {
@@ -261,6 +265,10 @@ pub enum DevicesAction {
         device: String,
         #[arg(long)]
         yes: bool,
+    },
+    #[command(hide = !LOCKS_MESSAGES)]
+    Confirm {
+        device: String,
     },
 }
 
@@ -333,6 +341,22 @@ pub enum TeamAction {
         team: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    #[command(hide = !LOCKS_MESSAGES)]
+    Computers {
+        #[arg(long)]
+        team: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    #[command(hide = !LOCKS_MESSAGES)]
+    Confirm {
+        login: String,
+        computer: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        team: Option<String>,
     },
     Invite {
         login: Option<String>,

@@ -743,6 +743,11 @@ pub enum LineCase {
     NoKeyHere,
     /// Which computers are known cannot be read here, so everything waits.
     ListUnreadable,
+    /// The code that this computer shows does not work any more: five wrong ones were tried.
+    CodeUsedUp,
+    /// The server gave this login another account, and it goes on with the list of the one before
+    /// (N-13).
+    WentOn,
     /// One that this surface has no words for; it shows nothing.
     #[serde(other)]
     Unknown,
@@ -1770,6 +1775,8 @@ mod tests {
             "not_sent_here",
             "no_key_here",
             "list_unreadable",
+            "code_used_up",
+            "went_on",
         ];
         for name in names {
             let case: LineCase = serde_json::from_value(name.into()).unwrap();

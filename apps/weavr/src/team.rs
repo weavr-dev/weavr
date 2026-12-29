@@ -244,7 +244,7 @@ pub async fn list(paths: &StatePaths, m: &Messages, json: bool, program: &Path) 
 
 /// Team changes are a person's decision (OQ-19, R-3). The service checks each of them; this asks
 /// first, before the person is asked to confirm anything.
-async fn person(conn: &mut Connection, m: &Messages) -> Outcome {
+pub(crate) async fn person(conn: &mut Connection, m: &Messages) -> Outcome {
     match call(conn, m, Request::PersonCheck).await? {
         Response::Json { .. } => Ok(()),
         Response::Error { code } if code == "refused_from_session" => {
@@ -261,11 +261,16 @@ fn changes_the_team(action: &TeamAction) -> bool {
             | TeamAction::Invites { .. }
             | TeamAction::Use { .. }
             | TeamAction::Sessions { .. }
+            | TeamAction::Computers { .. }
     )
 }
 
 pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: &Path) -> Outcome {
     let mut api = Api::new(paths, m, Some(program)).await?;
+    if let TeamAction::Computers { .. } | TeamAction::Confirm { .. } = action {
+        let server = api.account.server.clone();
+        crate::computers::are_known(&mut api.conn, m, &server).await?;
+    }
     if changes_the_team(&action) {
         person(&mut api.conn, m).await?;
     }
@@ -311,6 +316,23 @@ pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: 
                 );
             }
             Ok(())
+        }
+        TeamAction::Computers { team, json } => {
+            let team = api.find(m, team.as_deref(), None).await?.id;
+            crate::computers::list(&mut api.conn, m, &api.account, team, json).await
+        }
+        TeamAction::Confirm {
+            login,
+            computer,
+            yes,
+            team,
+        } => {
+            let found = api.find(m, team.as_deref(), Some(&login)).await?;
+            let account = text_field(&found.member, "account_id");
+            let who = (found.id, account, text_field(&found.member, "login"));
+            let server = &api.account.server;
+            let computer = computer.as_deref();
+            crate::computers::confirm_theirs(&mut api.conn, m, server, who, computer, yes).await
         }
         TeamAction::Invite {
             login,

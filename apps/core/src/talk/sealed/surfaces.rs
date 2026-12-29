@@ -20,7 +20,7 @@ impl Sealing {
             *stuck = case.map(|case| (case, now));
         }
         match look {
-            Ok(look) => lines::all(&look, noticed, now),
+            Ok(look) => lines::all(&look, noticed, self.keys.used_up(), now),
             Err(_) => stuck.iter().map(|s| lines::of_here(s.0, s.1)).collect(),
         }
     }

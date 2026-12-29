@@ -24,6 +24,7 @@ mod known;
 mod lock;
 mod named;
 mod note;
+mod shown;
 mod who;
 mod word;
 

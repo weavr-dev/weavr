@@ -266,6 +266,8 @@ pub(crate) struct Known {
     /// This computer, since its login: no other one of the account has said that it knows it (N-5).
     #[serde(default)]
     pub joins: Option<DeviceId>,
+    #[serde(default)]
+    pub joins_since: i64,
 }
 
 /// By the name that an account has on this computer.

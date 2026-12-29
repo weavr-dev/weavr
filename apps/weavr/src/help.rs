@@ -647,6 +647,32 @@ Seçenekler:
         }
     }
 
+    /// `conversation-10`: a release does not speak of what it does not have.
+    #[test]
+    fn only_a_build_that_locks_messages_names_the_commands_about_computers() {
+        let locks = cfg!(feature = "lock-messages");
+        for language in LANGUAGES {
+            let m = Messages::for_language(language);
+            for (of, name) in [
+                ("team", "computers"),
+                ("team", "confirm"),
+                ("devices", "confirm"),
+            ] {
+                let page = pages(&m)
+                    .into_iter()
+                    .find(|(path, _)| path == of)
+                    .unwrap()
+                    .1;
+                let row = format!("  {name} ");
+                assert_eq!(
+                    page.lines().any(|l| l.starts_with(&row)),
+                    locks,
+                    "{of} {name}: {page}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn help_after_a_command_and_before_it_show_the_same_page() {
         for language in LANGUAGES {

@@ -85,8 +85,15 @@ pub(super) fn of_here(case: LineCase, at_ms: i64) -> TalkLine {
 }
 
 /// All lines while the list can be read.
-pub(super) fn all(look: &Look, noticed: &[Noticed], now: i64) -> Vec<TalkLine> {
+pub(super) fn all(
+    look: &Look,
+    noticed: &[Noticed],
+    used_up: Option<i64>,
+    now: i64,
+) -> Vec<TalkLine> {
     let mut lines = of_people(look, now);
+    // What a computer waits for is decided where it is confirmed (N-4), so its line is, too.
+    lines.extend(look.known.lines(&look.me, used_up, now));
     lines.extend(noticed.iter().filter(|n| !n.is_over(now)).filter_map(|n| {
         let person = look.known.person(&n.account)?;
         let named = person.computers.iter();
