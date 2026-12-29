@@ -133,7 +133,7 @@ impl LinkHooks for Hooks {
                 return h.phones(envelope);
             }
             #[cfg(feature = "lock-messages")]
-            if h.team_keys.on_envelope(&envelope) {
+            if h.on_computers(&envelope) {
                 return;
             }
             if h.talk.on_envelope(&envelope) {
@@ -151,7 +151,10 @@ impl LinkHooks for Hooks {
         h.conversations.retry_ready();
         h.talk.turn();
         #[cfg(feature = "lock-messages")]
-        h.team_keys.turn();
+        {
+            h.team_keys.turn();
+            h.carry_notes();
+        }
         h.publish();
         let runtime = h.runtime.clone();
         runtime.spawn(async move { h.compare_shares(crate::teams::grants(&h.paths)).await });
