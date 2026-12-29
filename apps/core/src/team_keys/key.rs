@@ -19,7 +19,7 @@ use crate::paths::StatePaths;
 pub(crate) enum Own {
     /// Shared, not copied: a message may still be locked with it while its link ends.
     Ready(Arc<Here>),
-    /// This system does not keep one over a restart, so none was made (K-5).
+    /// This computer does not keep one over a restart, so none was made (K-5).
     NotKept,
     /// The secure store does not answer, or what was made could not be written down.
     Unreadable,
@@ -65,9 +65,7 @@ impl Keeper {
     /// the list, and only then to the server; so one that is not noted yet was never published.
     pub(super) fn own(&self, account: &Account) -> Own {
         let slot = self.slot(&account.server, &account.device_id);
-        if !slot.outlasts_a_restart(self.os) {
-            return Own::NotKept;
-        }
+        let lasts = slot.outlasts_a_restart(self.os);
         let _one = known::alone();
         let mut all = match known::load(&self.paths) {
             Ok(all) => all,
@@ -76,6 +74,11 @@ impl Keeper {
                 return Own::ListUnreadable;
             }
         };
+        // One that was made is looked for all the same (K-1).
+        let known = all.get_mut(&kept::id(account));
+        if !lasts && known.is_none_or(|known| known.registration(account).is_none()) {
+            return Own::NotKept;
+        }
         self.made_or_found(&slot, &mut all, account)
             .unwrap_or_else(|e| {
                 tracing::warn!(kind = ?e.kind(), "the key for the team is not there now");

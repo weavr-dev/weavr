@@ -96,16 +96,6 @@ impl Computer {
     }
 }
 
-async fn soon(what: &str, holds: impl Fn() -> bool) {
-    for _ in 0..500 {
-        if holds() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("{what}");
-}
-
 fn known(device: &str, way: &str, key: &str) -> (String, String, Option<String>) {
     (device.into(), way.into(), Some(key.into()))
 }
@@ -365,6 +355,69 @@ async fn k_4_two_accounts_on_one_computer_have_nothing_in_common() {
     pc.turns_to("elif").await;
     assert_eq!((std::fs::read(&file).unwrap(), stored()), (before, keys));
     assert_eq!(pc.is_linked(), Some(elif));
+}
+
+/// K-1, K-5: a store that does not last, then does, is locked for a while, and is open again; as the
+/// keyring of a desktop on Linux can be. What people read says which it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn k_5_a_store_that_lasts_later_or_is_locked_has_its_own_words() {
+    use weavr_client::LineCase;
+    let name = "k_5_a_store_that_lasts_later_or_is_locked_has_its_own_words";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let cases = |pc: &Computer| match pc.handler.talk.list_for(None, true) {
+        Response::Talk(list) => {
+            let lines = list.lines.unwrap().into_iter();
+            lines.map(|line| line.case).collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    // A file beside the entry of elif's key says how the store is.
+    let beside = |pc: &Computer, how: &str| {
+        let server = pc.said.lock().unwrap().server.clone();
+        let entry = format!("{server}|dev_1|team");
+        let entry = entry.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        let mut folder = store.clone().into_os_string();
+        folder.push(".team");
+        std::fs::create_dir_all(&folder).unwrap();
+        PathBuf::from(folder).join(entry).with_extension(how)
+    };
+    let pc = Computer::new(&store).await;
+    let elif = pc.is_linked_only().unwrap();
+    let (locked, forgets) = (beside(&pc, "locked"), beside(&pc, "forgets"));
+    assert_eq!(cases(&pc), []);
+
+    // After a restart nobody has unlocked it yet: neither lost nor "keeps none".
+    let pc = pc.starts_again();
+    std::fs::write(&locked, "").unwrap();
+    assert_eq!(pc.is_linked_only(), None);
+    assert_eq!(cases(&pc), [LineCase::KeyUnreadable]);
+    assert!(!pc.handler.team_keys.turn());
+    std::fs::remove_file(&locked).unwrap();
+    assert!(pc.handler.team_keys.turn(), "the link begins anew");
+    assert_eq!(
+        (pc.is_linked_only(), cases(&pc)),
+        (Some(elif.clone()), vec![])
+    );
+
+    // Of a computer on which nothing lasts any more, too: it was made, so it is looked for.
+    let pc = pc.starts_again();
+    std::fs::write(&forgets, "").unwrap();
+    assert_eq!(pc.is_linked_only(), Some(elif));
+    std::fs::remove_file(&forgets).unwrap();
+
+    // One that never had any, until its login is given to a store that lasts.
+    fresh(&store);
+    let pc = Computer::new(&store).await;
+    let forgets = beside(&pc, "forgets");
+    std::fs::write(&forgets, "").unwrap();
+    assert_eq!(pc.is_linked_only(), None);
+    assert_eq!(cases(&pc), [LineCase::NotLockedHere]);
+    assert!(!pc.handler.team_keys.turn() && pc.noted("elif").is_empty());
+    std::fs::remove_file(&forgets).unwrap();
+    assert!(pc.handler.team_keys.turn());
+    assert_eq!((names(), cases(&pc)), (vec!["dev_1_team".into()], vec![]));
 }
 
 /// K-1, over a real link: what is made is named, and what is not there is not.

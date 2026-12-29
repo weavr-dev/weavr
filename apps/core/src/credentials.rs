@@ -11,6 +11,25 @@ use crate::kept::{self, Kept};
 use crate::paths::StatePaths;
 use crate::remote_access::{self, noise::DeviceKey};
 
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux has two stores")
+)]
+mod calls;
+#[cfg(target_os = "linux")]
+mod desktop;
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux has two stores")
+)]
+mod stores;
+
+#[cfg(target_os = "linux")]
+use desktop as secure;
+use stores::Wait;
+#[cfg(not(target_os = "linux"))]
+use system as secure;
+
 /// Name of the secure store's service for Weavr device credentials.
 const STORE_SERVICE: &str = "weavr";
 
@@ -147,7 +166,9 @@ pub fn log_out(paths: &StatePaths, account: &Account) {
 fn log_out_in(paths: &StatePaths, account: &Account, test: Option<PathBuf>) {
     let _alone = alone();
     if load(paths).is_some_and(|now| same(&now, account)) {
-        let _ = Slot::credential(account, test.clone()).delete();
+        if let Err(e) = Slot::credential(account, test.clone()).delete() {
+            tracing::warn!(kind = ?e.kind(), "the credential was not deleted");
+        }
         forget_in(paths, test);
     }
 }
@@ -198,8 +219,7 @@ pub(crate) enum Slot {
 impl Slot {
     /// The credential this device logs in to the relay with.
     fn credential(account: &Account, test: Option<PathBuf>) -> Slot {
-        let user = format!("{}|{}", account.server, account.device_id);
-        Slot::named(user, test, "")
+        Slot::named(login_name(account), test, "")
     }
 
     /// This computer's lasting key for its owner's browsers (`remote-1` §3.4).
@@ -221,11 +241,20 @@ impl Slot {
         Slot::File(folder.join(user.replace(|c: char| !c.is_ascii_alphanumeric(), "_")))
     }
 
-    /// Whether what is stored here is still there after a restart of the system `os`. The store
-    /// used on Linux is the kernel's, in memory.
+    /// Whether what is stored here is still there after a restart of the system `os`. On Linux that
+    /// depends on the computer, and is known since the login.
     #[cfg(feature = "lock-messages")]
     pub(crate) fn outlasts_a_restart(&self, os: &str) -> bool {
-        matches!(self, Slot::File(_)) || matches!(os, "windows" | "macos")
+        match self {
+            #[cfg(test)]
+            Slot::File(path) if path.with_extension("forgets").exists() => false,
+            Slot::File(_) => true,
+            #[cfg(target_os = "linux")]
+            Slot::Secure(user) if os == "linux" => {
+                desktop::with(|stores| Ok(stores.lasts(user))).unwrap_or(true)
+            }
+            Slot::Secure(_) => matches!(os, "windows" | "macos"),
+        }
     }
 
     fn named(user: String, test: Option<PathBuf>, ending: &str) -> Slot {
@@ -241,10 +270,6 @@ impl Slot {
         }
     }
 
-    fn entry(user: &str) -> io::Result<keyring::Entry> {
-        keyring::Entry::new(STORE_SERVICE, user).map_err(io::Error::other)
-    }
-
     pub(crate) fn write(&self, value: &str) -> io::Result<()> {
         crate::files::may()?;
         match self {
@@ -252,23 +277,25 @@ impl Slot {
                 std::fs::create_dir_all(path.parent().unwrap_or(path))?;
                 std::fs::write(path, value)
             }
-            Slot::Secure(user) => Slot::entry(user)?
-                .set_password(value)
-                .map_err(io::Error::other),
+            Slot::Secure(user) => secure::write(user, value),
         }
     }
 
     /// `None` if nothing is stored; an error if the store cannot say.
     pub(crate) fn read(&self) -> io::Result<Option<String>> {
+        self.read_waiting(Wait::Briefly)
+    }
+
+    /// `wait`: for the keyring of a desktop on Linux; no other store is ever waited for.
+    fn read_waiting(&self, wait: Wait) -> io::Result<Option<String>> {
         match self {
+            #[cfg(test)]
+            Slot::File(path) if path.with_extension("locked").exists() => Err(stores::not_now()),
             Slot::File(path) => match std::fs::read_to_string(path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
                 read => read.map(Some),
             },
-            Slot::Secure(user) => match Slot::entry(user)?.get_password() {
-                Err(keyring::Error::NoEntry) => Ok(None),
-                read => read.map(Some).map_err(io::Error::other),
-            },
+            Slot::Secure(user) => secure::read(user, wait),
         }
     }
 
@@ -278,21 +305,85 @@ impl Slot {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 removed => removed,
             },
-            Slot::Secure(user) => match Slot::entry(user)?.delete_credential() {
-                Err(keyring::Error::NoEntry) => Ok(()),
-                removed => removed.map_err(io::Error::other),
-            },
+            Slot::Secure(user) => secure::delete(user),
         }
     }
 }
 
-pub fn credential(account: &Account) -> Option<String> {
-    stored_credential(account).ok().flatten()
+/// The store of the system; on Linux the keyring of the kernel, which is one of two.
+mod system {
+    use std::io;
+
+    use super::{STORE_SERVICE, Wait};
+
+    fn entry(user: &str) -> io::Result<keyring::Entry> {
+        keyring::Entry::new(STORE_SERVICE, user).map_err(io::Error::other)
+    }
+
+    pub(super) fn write(user: &str, value: &str) -> io::Result<()> {
+        entry(user)?.set_password(value).map_err(io::Error::other)
+    }
+
+    pub(super) fn read(user: &str, _: Wait) -> io::Result<Option<String>> {
+        match entry(user)?.get_password() {
+            Err(keyring::Error::NoEntry) => Ok(None),
+            read => read.map(Some).map_err(io::Error::other),
+        }
+    }
+
+    pub(super) fn delete(user: &str) -> io::Result<()> {
+        match entry(user)?.delete_credential() {
+            Err(keyring::Error::NoEntry) => Ok(()),
+            removed => removed.map_err(io::Error::other),
+        }
+    }
 }
 
-/// `None` if none is stored; an error if the secure store cannot say.
+/// `None` also if the store cannot say. No window opens.
+pub fn credential(account: &Account) -> Option<String> {
+    Slot::credential(account, test_store())
+        .read()
+        .ok()
+        .flatten()
+}
+
+/// `None` if none is stored; an error if the secure store cannot say. For what a person asked for
+/// just now: they may be asked to unlock their keyring.
 pub fn stored_credential(account: &Account) -> io::Result<Option<String>> {
-    Slot::credential(account, test_store()).read()
+    Slot::credential(account, test_store()).read_waiting(Wait::ForPerson)
+}
+
+/// As [`stored_credential`], without waiting for anybody: [`is_out_of_reach`] says of the error
+/// whether it is worth asking for it with [`credential`], again and again.
+pub(crate) fn credential_at_hand(account: &Account) -> io::Result<Option<String>> {
+    Slot::credential(account, test_store()).read_waiting(Wait::No)
+}
+
+/// Whether it may well be stored and cannot be read now, because the keyring of the desktop is
+/// locked or does not answer. Only Linux has that.
+pub(crate) fn is_out_of_reach(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|why| why.is::<stores::NotNow>())
+}
+
+/// Goes on with what the keyring of the desktop did not let be done before ([`stores`]).
+#[cfg(target_os = "linux")]
+pub(crate) fn tidy(paths: &StatePaths) {
+    if test_store().is_some() {
+        return;
+    }
+    let _alone = alone();
+    let (active, kept) = accounts(paths);
+    let here = active
+        .into_iter()
+        .chain(kept.into_iter().map(|k| k.account));
+    let here: Vec<_> = here.map(|account| login_name(&account)).collect();
+    if let Err(e) = desktop::with(|stores| stores.tidy(&here)) {
+        tracing::warn!(kind = ?e.kind(), "the keyring was not put in order");
+    }
+}
+
+fn login_name(account: &Account) -> String {
+    format!("{}|{}", account.server, account.device_id)
 }
 
 /// Deletes this computer's key for its owner's browsers; no browser can use it any more.

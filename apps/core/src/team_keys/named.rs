@@ -222,7 +222,8 @@ impl Keys {
             .link()
             .as_ref()
             .map(|l| (l.account.clone(), l.own.clone()));
-        let stuck = link.filter(|(_, own)| matches!(own, Own::Unreadable | Own::ListUnreadable));
+        // `NotKept` too: a login can be given to a store that lasts later on.
+        let stuck = link.filter(|(_, own)| !matches!(own, Own::Ready(_) | Own::Lost));
         // Not while the link is held: the secure store can take long.
         let now = stuck.map(|(account, _)| (self.keeper.own(&account), account));
         let is_back = now.is_some_and(|(own, account)| {
