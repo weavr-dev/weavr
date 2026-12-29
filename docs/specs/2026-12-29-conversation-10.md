@@ -188,6 +188,10 @@ Text 8 KiB, as before, checked at both ends. 100 boxes, so that an envelope stay
 | `not_confirmed` | All computers of this person wait for a confirmation |
 | `reader_too_old` | After the last day: this person has no computer with a key |
 | `too_many_computers` | M-9 |
+| `computer_not_confirmable` | 🟡 A press for a computer for which none is offered (N-4) |
+| `code_not_accepted` | 🟡 No computer took the code within ten seconds |
+| `key_not_kept` | 🟡 A code at a system that keeps no key (K-5) |
+| `list_unreadable` | 🟡 The list of K-4 cannot be read, so nobody is confirmed and the file stays as it is |
 
 ### 4.4 Between the service and its surfaces
 
@@ -206,7 +210,7 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 ## 5. Commands and screens
 
 - `weavr team computers [--json]`: the people of the team, their computers, and in which way of 3.2 each is known.
-- `weavr team confirm @elif`; `weavr team compare @elif` shows a code, with `--enter` it takes one; `weavr devices confirm "Laptop"` takes the code that the laptop shows; `weavr devices remove` as before, with N-7. All are refused inside a session with `3`.
+- `weavr team confirm @elif`, with the name of the computer if several wait; `weavr team compare @elif` shows a code, with `--enter` it takes one; `weavr devices confirm "Laptop"` takes the code that the laptop shows; `weavr devices remove` as before, with N-7. All are refused inside a session with `3`.
 - **App:** a line in the room for each case, with its button. Settings → Team has the list. The terminal interface has none of it in this slice.
 
 | Case | What people read |
@@ -226,6 +230,8 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | One's own new computer | A new computer is logged in to your account: Laptop. Is it yours? [Yes, type its code] [Log it out] |
 | At that computer | Type this code at one of your other computers, and messages come here too: 7K3M-Q2XV-9TBD-H4NE |
 | Compared | This computer and elif's Desktop were compared by a code. |
+| 🟡 The code shown here was used up by five wrong ones | This code does not work any more. |
+| 🟡 N-13 | This account came with another number. The people known here stayed known. Your other computers have to be confirmed anew. |
 | Another key | The key of elif's computer Desktop is not the one we know. Nothing is sent there. Tell elif, not in Weavr. |
 | Cannot be opened | Something came in elif's name that elif's computer did not send. It is not shown. |
 | Clocks | The clocks here and at elif's computer differ by more than a day. The message comes when they are right. |
