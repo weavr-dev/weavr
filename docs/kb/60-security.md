@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-29 (v1.12) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2026-12-29 (v1.13) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -41,7 +41,7 @@ This file holds the security and authorization principles, the data classes and 
 | --- | --- | --- | --- |
 | Local private | Terminal output, project path, environment variables, files; drafts while remote approval is off | Only the device | No |
 | The owner's own preview | The question and the unapproved draft shown on the owner's own client while remote approval is on | Target device and the owner's client; temporary in transit | In transit yes (until there is end-to-end encryption); not stored. That is why the setting is off by default (OQ-13) |
-| Shared content | Question text, approved answer, job description and result summary | Sender and target device; temporary in transit | In transit yes (until there is end-to-end encryption); not stored |
+| Shared content | Question text, approved answer, messages of a team, job description and result summary | Sender and target device; temporary in transit | In transit yes, until the slice of ADR-0028 that covers it is released: messages first, then questions and answers; not stored |
 | Live stream | The terminal picture being viewed, control input | Only the two ends | No (WR-SEC-13); for a server that was taken over, see threat 17 |
 | Account data | Account, device, team membership, grant records | Server | Yes |
 | Operating data | Message id, times, delivery state, decision records | Server and device | Yes; no content |
@@ -59,7 +59,7 @@ Transport is protected with WSS. As long as the server handles plain messages it
 | 1 | **Harmful request text.** A question or job description tries to trick the target agent with instructions | Text is presented as data (WR-SEC-06). For the ask capability the open agent answers as ADR-0013 describes, with the permissions it has there. Its owner reads the question first unless they chose otherwise, which the share window warns about (ADR-0018). The answer passes the release gate (WR-SEC-08) | T08; the adapter's read-only experiment |
 | 2 | **A grant grows silently.** Someone with an ask grant makes the agent work or sees the screen | Capabilities are separate (WR-SEC-03); one decision point (WR-ARC-02) | T08; permission matrix (WR-TEST-07) |
 | 3 | **A teammate's account is taken over.** The attacker sends requests as a legitimate member | Grants are narrow and time-limited (WR-SEC-02); manual approval; request limits (WR-SEC-14); device removal | T03, T04, T12 |
-| 4 | **A curious or compromised server.** It reads content, makes up requests or approvals | Content is not stored or recorded (WR-SEC-07); the live stream does not pass in the clear (WR-SEC-13). The target device's own check (WR-SEC-04) protects against the server only if the source of the grant is the device; that is an open decision (OQ-20). The risk of a forged approval is open too (OQ-13) | T11; OQ-07, OQ-13, OQ-20 |
+| 4 | **A curious or compromised server.** It reads content, makes up requests or approvals | Content is not stored or recorded (WR-SEC-07); the live stream does not pass in the clear (WR-SEC-13). The target device's own check (WR-SEC-04) protects against the server only if the source of the grant is the device; ADR-0028 proposes that (OQ-20). What teammates send each other gets a protection against reading and making up, slice by slice, and that record says what remains possible (ADR-0028, designed and not built yet). The risk of a forged approval is open too (OQ-13) | T11; acceptance tests of `conversation-10`; OQ-07, OQ-13, OQ-20 |
 | 5 | **A stolen or given-away device** | The device is removed from the account; the connection closes; the credential is in the secure store | T12 |
 | 6 | **Another session opened under the same name.** The old grant applies to the new process | A grant is tied to the session id (WR-SEC-02) | T10 |
 | 7 | **A repeated or replayed message.** A second model call or a double delivery | De-duplication by request id (WR-CODE-15); no second call without the user's decision (WR-SEC-15) | T07 |
@@ -81,10 +81,10 @@ Transport is protected with WSS. As long as the server handles plain messages it
 
 ## Open security topics
 
-- **End-to-end encryption (OQ-07).** Device verification, key management, several devices and revocation are designed and reviewed separately. B6 depends on this. Watching a teammate's terminal opened before that review, as an accepted risk (✅ 2026-12-29, decided by: founder); typing waits for it.
+- **End-to-end encryption (OQ-07).** Device verification, key management, several devices and revocation are designed and reviewed separately. For what teammates send each other the design is in ADR-0028. Its first slice goes out without waiting for the review, and until there was one, and nothing unlocked is taken any more, nothing we publish says that the server cannot read messages (✅ 2026-12-29, decided by: founder). B6 depends on this. Watching a teammate's terminal opened before that review, as an accepted risk (✅ 2026-12-29, decided by: founder); typing waits for it.
 - **Trust in an approval given on the web (OQ-13).** When approval is given in a browser, the target device relies on the server that it really came from the owner. For high-risk capabilities, approval only at the device, or with a signature the device can check, is being considered.
 - **Tying a decision to a person (OQ-19).** ADR-0010 refuses approval and grant commands from inside a session; a malicious program under the same user account is still not covered. For watching that is accepted (✅ 2026-12-29, decided by: founder), for typing it is not.
-- **The source of a grant (OQ-20).** As long as the source is on the server, the target device's check is not independent of the server.
+- **The source of a grant (OQ-20).** As long as the source is on the server, the target device's check is not independent of the server. 🟡 ADR-0028, slice 3: the device that gave it is the source.
 - **Where a download comes from (ADR-0021).** The files for Windows are not signed for now. An attestation lets anybody check which workflow built a file, and from which commit. The installers compare the SHA-256 that weavr.dev names, with the limits that ADR-0017 tells. An update needs GitHub to name the same one (ADR-0023). Neither checks an attestation (🟡).
 - **Retention (OQ-09).** How long decision records and de-duplication records are kept is chosen before the pilot.
 
