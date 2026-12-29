@@ -54,6 +54,7 @@ mod connection;
 pub mod frame;
 mod grants;
 pub mod messages;
+mod pair_picture;
 mod paths;
 mod platform;
 mod program_icon;
@@ -62,27 +63,29 @@ mod start;
 pub mod transport;
 mod watched;
 
-pub use account::{Account, account_file, is_safe_address, load_account};
+pub use account::{Account, Owner, account_file, is_safe_address, load_account};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
 pub use computer::{now_ms, user_home};
 pub use connection::{
     BUILD, ConnectError, Connection, built_at, commit, connect, number, other_build, read_control,
     send_control, shutdown,
 };
-pub use grants::{Held, grants_file, held_grants, question_ends};
+pub use grants::{Held, HeldBy, grants_file, held_grants, question_ends};
 pub use messages::{
-    AgentAnswer, AgentView, Asker, CONTRACT, DaemonFile, FeatureView, GoingOnView, LinkState,
-    OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
-    RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
-    ShareWhat, ShownCommands, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
+    AccountView, AgentAnswer, AgentView, Asker, CONTRACT, COUNT_QUESTION, CountView, DaemonFile,
+    FeatureView, GoingOnView, LinkState, OtherTool, PROTOCOL, PairCode, PairState, RelayError,
+    RemoteBrowser, RemoteConnected, RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request,
+    Response, SessionView, ShareWhat, ShownCommands, TalkList, TalkState, TalkView, UpdateView,
+    WentOn, WorkspaceView,
 };
+pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;
 pub use program_icon::program_icon;
 pub use search::{find, installed, search_path};
 pub use start::{
     UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service, update_alone,
 };
-pub use watched::{QuestionView, QuestionWait, QuestionWay, StageView};
+pub use watched::{Decided, QuestionView, QuestionWait, QuestionWay, StageView};
 
 /// How long the service lets the relay take over one call. A surface that stops waiting for the
 /// service waits longer than that, to hear what came of it.

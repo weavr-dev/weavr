@@ -94,7 +94,7 @@ Delivery states (`accepted`, `delivered`, `offline`, `rejected`, `unknown`) belo
 
 Rules:
 
-1. **Running out of waiting time is not cancelling.** When `--wait` ends, only the command stops waiting; the request lives on and can be asked about by its id.
+1. **Running out of waiting time is not cancelling.** When `--timeout` ends, only the command stops waiting; the request lives on and can be asked about by its id.
 2. **Cancelling is a separate command.** It does not delete an answer that was sent; delivered content cannot be taken back (WR-UI-11).
 3. **If the grant ends, the request ends.** A pending request tied to a revoked, expired or void grant does not go on; an answer approved but not sent does not leave. A new grant does not send an old draft (WR-SEC-05).
 4. **An unclear result is not run again.** If the process crashes while the agent is running, the request becomes `failed`. No second model call starts without the owner's decision (WR-SEC-15). The request stays `failed` until the owner decides or its time runs out.
@@ -128,7 +128,7 @@ The owner can always approve at the target device. Approving from another device
 
 ```sh
 # Elif asks and waits for the answer; if the time runs out, the request id stays on the screen
-weavr ask @deniz/frontend "Which fields are required in the login response?" --wait 5m
+weavr ask @deniz/frontend "Which fields are required in the login response?" --timeout 300
 weavr conversation show req_104
 weavr conversation cancel req_104
 
@@ -146,7 +146,7 @@ Tools offered to local agents (MCP); every call passes the same decision point:
 | --- | --- | --- |
 | `ask_agent` | Target, question, waiting preference | Conversation id and state. The same tool as in the local agent tools; this slice widens the target to a session on another device |
 | `get_conversation` | Conversation id | Messages open to the participants |
-| `reply_to_agent` | Request id and draft | A draft put to the owner for approval. The tool cannot send the answer itself |
+| `reply_to_agent` | Request id and draft | A draft put to the owner for approval. The tool cannot send the answer itself. **Not built:** Weavr makes the draft from the answer that the agent gives, so the agent needs no tool for it |
 
 | Screen | Components | States |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ While remote approval is off, the inbox and draft approval on the web show only 
 | AC-8 | An approved answer is not kept on the server while the sender is offline; it is delivered when the sender connects | D-2 | Component; privacy |
 | AC-9 | The answer carries the label of its source | D-6 | Component |
 | AC-10 | An incoming question does not arrive in the terminal as keystrokes, and an answer triggers no other request | WR-SEC-06, WR-SEC-14 | Component |
-| AC-11 | The `reply_to_agent` tool cannot send the answer without the owner's approval | WR-SEC-08 | Permission matrix |
+| AC-11 | The `reply_to_agent` tool cannot send the answer without the owner's approval (the tool is not built) | WR-SEC-08 | Permission matrix |
 | AC-12 | Server records contain no question or answer text | WR-SEC-07 | Privacy; end to end T11 |
 | AC-13 | While remote approval is off, the owner's other client sees only the summary of the request; while on, it sees question and draft and can run the gates. In both cases the server stores no content | D-7 | Component; privacy |
 | AC-14 | The sender can cancel a pending request; a cancelled request does not go on, and a delivered answer is not taken back | §3.2 rule 2 | Component |

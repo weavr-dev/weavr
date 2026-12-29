@@ -84,6 +84,7 @@ impl App {
                 }
             }
             Action::MoveTab(from, to) => self.move_tab(from, to, effects),
+            Action::PinTab(pane, pinned) => self.pin_tab(pane, pinned, effects),
             Action::MoveWorkspace(path, to) => {
                 self.move_workspace(&path, to, effects);
             }
@@ -174,6 +175,7 @@ impl App {
             Action::ForgetWorkspace(path) => effects.push(Effect::ForgetWorkspace { path }),
             Action::OpenPage(page) => self.open_page(page, effects),
             Action::ShowUpdates => self.open_updates(effects),
+            Action::ShowCount => self.open_count(effects),
             Action::Copy(text) => {
                 self.notice = Some(Notice::Copied(text.chars().count()));
                 effects.push(Effect::Copy { text });
@@ -184,17 +186,16 @@ impl App {
                 server: self.team.server.clone(),
             }),
             Action::CancelLogin => effects.push(Effect::CancelLogin),
-            Action::ChangeUser => {
-                if let Some((_, server)) = self.team.account.clone() {
-                    effects.push(Effect::ChangeUser { server });
-                    self.open_page(Page::Team, effects);
-                }
-            }
+            Action::AddAccount
+            | Action::UseAccount(_)
+            | Action::EndLiveAndUse(_)
+            | Action::AskRemoveAccount(_)
+            | Action::RemoveAccount(_) => self.account_action(action, effects),
             Action::AskServer => {
                 let server = self.team.server.clone();
                 self.ask_text("server", Purpose::Server, &server);
             }
-            Action::LoadTeam => effects.push(Effect::LoadTeam),
+            Action::LoadTeam => effects.extend([Effect::LoadAccounts, Effect::LoadTeam]),
             Action::UseTeam(id) => self.ask_change(Change::Use(id), effects),
             Action::AskTeamName => self.ask_text("team", Purpose::TeamName, ""),
             Action::AskJoinCode => self.ask_text("join", Purpose::JoinCode, ""),
@@ -238,10 +239,14 @@ impl App {
             | Action::PairBrowser
             | Action::CopyPairCode
             | Action::AskForgetBrowser { .. }
-            | Action::ForgetBrowser(_) => self.browser_action(action, effects),
+            | Action::ForgetBrowser(_)
+            | Action::AskLetDevice { .. }
+            | Action::LetDevice(..)
+            | Action::EndDevice(..) => self.browser_action(action, effects),
             Action::CopyLiveCode => self.copy_code(effects),
             Action::Skill { install } => effects.push(Effect::Skill { install }),
             Action::Update(ask) => self.ask_updates(ask, effects),
+            Action::Count(ask) => self.ask_count(ask, effects),
             Action::ToggleSound => {
                 self.settings.quiet = !self.settings.quiet;
                 effects.push(Effect::SaveSettings);

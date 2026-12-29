@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use ratatui::layout::Rect;
 
 use super::app::App;
+use super::count::CountAsk;
 use super::hits::{Target, contains};
 use super::keys::{KeyInput, TuiCommand};
 use super::overlay::{Action, Key, Outcome, Overlay, Purpose};
@@ -91,9 +92,15 @@ fn does_harm(action: &Action) -> bool {
         | Action::TurnBrowsersOff
         | Action::PairBrowser
         | Action::ForgetBrowser(_)
+        | Action::LetDevice(..)
+        | Action::EndDevice(..)
         | Action::CancelLogin
-        | Action::ChangeUser
+        | Action::AddAccount
+        | Action::UseAccount(_)
+        | Action::EndLiveAndUse(_)
+        | Action::RemoveAccount(_)
         | Action::Update(UpdateAsk::Install)
+        | Action::Count(CountAsk::Answer(true))
         | Action::Paste(_)
         | Action::PasteLines(..)
         | Action::ClosePane(_)
@@ -143,9 +150,12 @@ fn does_harm(action: &Action) -> bool {
             | UpdateAsk::Automatic(_)
             | UpdateAsk::Restart,
         )
+        | Action::Count(CountAsk::See | CountAsk::Question | CountAsk::Answer(false))
         | Action::CopyPairCode
         | Action::CopyLiveCode
         | Action::AskForgetBrowser { .. }
+        | Action::AskLetDevice { .. }
+        | Action::AskRemoveAccount(_)
         | Action::TakeBackClosed
         | Action::ToggleAskClosing
         | Action::ToggleGoingOn
@@ -160,6 +170,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::ChooseToContinue
         | Action::RenameTab(_)
         | Action::MoveTab(..)
+        | Action::PinTab(..)
         | Action::MoveWorkspace(..)
         | Action::ShowSession(_)
         | Action::RenameSession(_)
@@ -171,6 +182,7 @@ fn does_harm(action: &Action) -> bool {
         | Action::ToggleF1
         | Action::ToggleSkillOffer
         | Action::ShowUpdates
+        | Action::ShowCount
         | Action::MouseHelp
         | Action::FontHelp
         | Action::OpenWorkspace(_)

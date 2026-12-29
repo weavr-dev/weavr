@@ -50,9 +50,11 @@ impl Messages {
         self.language
     }
 
-    /// The text for `key`; the key itself if the catalog lacks it.
+    /// The text for `key`; the key itself if the catalog lacks it. Its end may be a word of the
+    /// relay or of a teammate's computer, so it is cleaned then (WR-SEC-06).
     pub fn get(&self, key: &str) -> String {
-        self.find(key).unwrap_or(key).to_owned()
+        let text = self.find(key).map(str::to_owned);
+        text.unwrap_or_else(|| crate::commands::printable(key))
     }
 
     /// The text for `key`, if the catalog has it.
@@ -84,6 +86,13 @@ mod tests {
         let tr: Vec<String> = parse(TR).into_keys().collect();
         assert!(!en.is_empty());
         assert_eq!(en, tr);
+    }
+
+    #[test]
+    fn a_word_that_has_no_text_is_shown_on_one_line_and_steers_nothing() {
+        let m = Messages::for_language("en");
+        assert_eq!(m.get("team.role.captain"), "team.role.captain");
+        assert_eq!(m.get("team.role.\u{1b}[2J\nx\u{202e}"), "team.role.[2Jx");
     }
 
     #[test]

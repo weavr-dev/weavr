@@ -4,9 +4,11 @@ use std::time::Duration;
 
 pub mod access;
 pub mod icons;
+pub mod messages;
 pub mod noise;
 pub mod ops;
 pub mod pair;
+pub mod questions;
 mod shares;
 pub mod state;
 pub mod store;

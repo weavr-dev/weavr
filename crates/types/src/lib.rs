@@ -20,6 +20,8 @@
 // `--all-features` switches it on too, so a program that is built to be released cannot have it.
 #[cfg(all(feature = "share-to-type", not(debug_assertions)))]
 compile_error!("share-to-type is for trying it out: no release may hold it (remote-2, D-2)");
+#[cfg(all(feature = "answer-in-browser", not(debug_assertions)))]
+compile_error!("answer-in-browser waits for a review: no release may hold it (WR-SEC-13)");
 
 mod agent;
 mod alias;
@@ -48,8 +50,8 @@ pub use feature::{Feature, Support};
 pub use finished::{Finished, HELPER_STAYS, Leaving};
 pub use id::{IdError, SessionId};
 pub use layout::{
-    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab,
-    pane_rects, split_border_at, workspace_key,
+    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Panes, Rect, SplitDir, SplitHandle,
+    Tab, pane_rects, split_border_at, workspace_key,
 };
 pub use provider::{ADD_MCP_TOOLS, Provider};
 pub use started::{Continues, below_a_shell, tool_in};

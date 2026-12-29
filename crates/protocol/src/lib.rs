@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod remote;
-pub use remote::{RefuseReason, RemoteOpenBody, RemoteRefuseBody};
+pub use remote::{RefuseReason, RemoteOpenBody, RemoteRefuseBody, RemoteSwitchBody};
 
 /// The contract version this build speaks.
 pub const VERSION: u32 = 1;
@@ -31,6 +31,9 @@ pub enum Kind {
     RemoteOpen,
     /// The device's answer when it will not join that stream.
     RemoteRefuse,
+    /// Whether remote access is on at the device (`remote-5`). Only to a relay that named
+    /// [`remote::SWITCH_FEATURE`].
+    RemoteSwitch,
     /// What a person writes to their team, or to one of it (`conversation-4`). Only between
     /// sides that named [`TALK`].
     Talk,
@@ -39,7 +42,16 @@ pub enum Kind {
     /// Which team commands a device shows to its owner's teammates, by name alone
     /// (`conversation-5`). Only between sides that named [`TALK_COMMANDS`].
     TalkCommands,
+    /// The relay says whether a phone of the owner wants notices (`notify-1`). Only between sides
+    /// that named [`PHONE_NOTICE`], as the next one.
+    Phones,
+    /// An agent of this device has finished, or waits for its owner. Which one is not said.
+    Notice,
 }
+
+/// The name of the feature with [`Kind::Phones`] and [`Kind::Notice`], in `hello` and `welcome`. A
+/// relay names it only while it can reach phones.
+pub const PHONE_NOTICE: &str = "phone.notice.1";
 
 /// The name of the feature with [`Kind::Talk`] and [`Kind::Present`], in `hello` and `welcome`.
 pub const TALK: &str = "talk";
@@ -187,6 +199,27 @@ pub struct PresentBody {
     pub account: String,
 }
 
+/// Whether at least one phone of the account of this link wants notices. Until it was said on a
+/// link, none does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhonesBody {
+    pub wanted: bool,
+}
+
+/// All that a device says for its owner's phones. It never gets a field that tells which agent,
+/// terminal or project it is about (`notify-1` D-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeBody {
+    pub kind: NoticeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    AgentDone,
+    AgentWaiting,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub code: ErrorCode,
@@ -332,6 +365,9 @@ mod tests {
             "receipt-talk",
             "receipt-kept",
             "receipt-kept-told",
+            "remote-switch",
+            "phones",
+            "notice",
         ] {
             let text = contract(name);
             let envelope = parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"));
@@ -351,6 +387,48 @@ mod tests {
         let present: PresentBody =
             serde_json::from_value(parse(&contract("present")).unwrap().body).unwrap();
         assert!(is_id(&present.account, "acc_"));
+    }
+
+    /// `remote-5` AC-4.
+    #[test]
+    fn ac_4_the_word_about_the_switch_reads_the_same_at_both_ends() {
+        let envelope = parse(&contract("remote-switch")).unwrap();
+        assert_eq!(envelope.kind, Kind::RemoteSwitch);
+        let body: RemoteSwitchBody = serde_json::from_value(envelope.body.clone()).unwrap();
+        assert_eq!(body, RemoteSwitchBody { on: false });
+        assert_eq!(serde_json::to_value(&body).unwrap(), envelope.body);
+        for unsaid in ["{}", r#"{"on": null}"#, r#"{"on": "off"}"#] {
+            assert!(serde_json::from_str::<RemoteSwitchBody>(unsaid).is_err());
+        }
+    }
+
+    /// `notify-1` D-2: both ends read the same, and the body has the kind and nothing else.
+    #[test]
+    fn what_goes_to_phones_reads_the_same_at_both_ends() {
+        let envelope = parse(&contract("phones")).unwrap();
+        assert_eq!(envelope.kind, Kind::Phones);
+        let phones: PhonesBody = serde_json::from_value(envelope.body).unwrap();
+        assert!(phones.wanted);
+        for unsaid in ["{}", r#"{"wanted": null}"#, r#"{"wanted": "yes"}"#] {
+            assert!(serde_json::from_str::<PhonesBody>(unsaid).is_err());
+        }
+
+        let envelope = parse(&contract("notice")).unwrap();
+        assert_eq!(envelope.kind, Kind::Notice);
+        for (kind, word) in [
+            (NoticeKind::AgentDone, "agent_done"),
+            (NoticeKind::AgentWaiting, "agent_waiting"),
+        ] {
+            let body = serde_json::json!({ "kind": word });
+            assert_eq!(serde_json::to_value(NoticeBody { kind }).unwrap(), body);
+            assert_eq!(
+                serde_json::from_value::<NoticeBody>(body).unwrap().kind,
+                kind
+            );
+        }
+        for unknown in ["{}", r#"{"kind": null}"#, r#"{"kind": "agent_failed"}"#] {
+            assert!(serde_json::from_str::<NoticeBody>(unknown).is_err());
+        }
     }
 
     /// `conversation-5` R-2.

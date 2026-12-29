@@ -1,6 +1,6 @@
 # ADR-0014: Four repositories and the process boundary; the server is closed source
 
-- **Status:** Accepted
+- **Status:** Accepted · the repository `weavr-cli` superseded by: ADR-0022
 - **Date:** 2026-12-22
 - **Decided by:** Founder
 - **Related:** WR-PRD-01, WR-PRD-09 (superseded), WR-ARC-02, WR-RS-01, WR-RS-04, ADR-0002, ADR-0003, ADR-0006
@@ -24,7 +24,7 @@ Option 3, with four repositories:
 | `weavr` | The core: local service, sessions, adapters, policy, protocol, client library | Yes |
 | `weavr-cli` | Command line and terminal interface | Yes |
 | `weavr-app` | Desktop app, Windows first | Yes |
-| `weavr-site` | weavr.dev, the relay, the web client | No |
+| A closed repository | weavr.dev, the relay, the web client | No |
 
 1. CLI and App talk to the core only over the local channel of a running service.
 2. The interface processes hold **no server connection, no credentials and no policy decisions**. The core does all three.

@@ -21,11 +21,19 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TalkRead { .. }
         | Request::TalkCommands { .. }
         | Request::RemoteSet { on: true }
+        | Request::RemoteApproval { on: true, .. }
+        | Request::RemoteMessages { on: true, .. }
+        | Request::RemoteNotices { on: true }
         | Request::RemotePair
+        | Request::DecidedInBrowser
         | Request::ShowsSign
         | Request::LoginStart { .. }
         | Request::LoginWait { .. }
         | Request::Logout
+        | Request::Accounts
+        | Request::AccountUse { .. }
+        | Request::AccountAdd { .. }
+        | Request::AccountRemove { .. }
         | Request::ReloadAccount
         | Request::DeviceRename { .. }
         | Request::DeviceRemove { .. }
@@ -41,7 +49,10 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::TeamRename { .. }
         | Request::TeamDelete { .. }
         | Request::UpdateNow
-        | Request::UpdateAutomatic { .. } => true,
+        | Request::UpdateAutomatic { .. }
+        | Request::CountAsk
+        | Request::CountAnswer { yes: true, .. }
+        | Request::CountApp { .. } => true,
         Request::LinkStatus
         | Request::Shutdown { .. }
         | Request::Hello { .. }
@@ -63,6 +74,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::SaveLayout { .. }
         | Request::GoingOn { .. }
         | Request::MayAsk
+        | Request::PersonHere
         | Request::Stages
         | Request::Work { .. }
         | Request::Questions
@@ -78,6 +90,9 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::RemoteStatus {}
         | Request::RemoteSet { on: false }
         | Request::RemoteForget { .. }
+        | Request::RemoteApproval { on: false, .. }
+        | Request::RemoteMessages { on: false, .. }
+        | Request::RemoteNotices { on: false }
         | Request::AccountCheck
         | Request::Devices
         | Request::DeviceFind { .. }
@@ -95,6 +110,8 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::AgentExplain { .. }
         | Request::AgentTemplate { .. }
         | Request::UpdateStatus { .. }
+        | Request::CountStatus
+        | Request::CountAnswer { yes: false, .. }
         // Refused as unknown, whoever asks.
         | Request::Unsupported => false,
     }

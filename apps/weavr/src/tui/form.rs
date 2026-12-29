@@ -37,6 +37,9 @@ pub struct Row {
     pub about: String,
     /// All values in a window of their own, when there are many.
     pub list: Option<Action>,
+    /// What is said of it is read before it is turned: a click on the row chooses it first, all
+    /// of its text has room, and where there is none, a press reads on.
+    pub read_first: bool,
 }
 
 impl Row {
@@ -47,6 +50,7 @@ impl Row {
             does,
             about: String::new(),
             list: None,
+            read_first: false,
         }
     }
 
@@ -110,7 +114,10 @@ impl Form {
             match self.rows.get(next) {
                 None => return,
                 Some(row) if row.does == Does::Heading => at = next,
-                Some(_) => {
+                Some(row) => {
+                    if row.read_first {
+                        self.scroll = 0;
+                    }
                     self.selected = next;
                     return;
                 }
@@ -153,7 +160,24 @@ impl Form {
         }
     }
 
+    /// Whether a press on the chosen row reads its text on instead of turning it.
+    fn reads_on(&mut self, area: Rect) -> bool {
+        if !self.rows.get(self.selected).is_some_and(|r| r.read_first) {
+            return false;
+        }
+        let places = self.places(area);
+        let unread = self.scroll < places.furthest;
+        if unread {
+            self.scroll = (self.scroll + places.lines.0.len().max(1)).min(places.furthest);
+        }
+        unread
+    }
+
     pub fn key(&mut self, key: Key, area: Rect) -> Outcome {
+        let turns = matches!(key, Key::Left | Key::Right | Key::Enter);
+        if turns && self.reads_on(area) {
+            return Outcome::Stay;
+        }
         match key {
             Key::Up => self.step(false),
             Key::Down | Key::Tab => self.step(true),
@@ -181,6 +205,10 @@ impl Form {
             let does = format!("{:?} {}", row.does, row.value);
             let name = match &row.does {
                 Does::Heading => return None,
+                // The second half of a double click does not turn what the first one chose.
+                Does::Turn(..) if row.read_first && index != self.selected => {
+                    format!("{index} to read")
+                }
                 Does::Turn(..) => format!("{index}"),
                 Does::Open(action) | Does::Button(action) => format!("{action:?}"),
             };
@@ -221,6 +249,15 @@ impl Form {
             };
         };
         let was = std::mem::replace(&mut self.selected, index);
+        if self.rows[index].read_first {
+            if was != index {
+                self.scroll = 0;
+                return Outcome::Stay;
+            }
+            if self.reads_on(area) {
+                return Outcome::Stay;
+            }
+        }
         match self.rows[index].does {
             Does::Heading => {
                 self.selected = was;
@@ -274,7 +311,12 @@ impl Form {
         let foot = if buttons.is_empty() { 0 } else { 1 };
         let high = area.height.saturating_sub(2);
         let mut room = usize::from(high.saturating_sub(foot));
-        let row_count = listed.len().min(room);
+        let chosen = self.rows.get(self.selected).filter(|row| row.read_first);
+        let needed = chosen.map_or(0, |row| written(&row.about, false).count());
+        let row_count = listed
+            .len()
+            .min(room.saturating_sub(needed).max(1))
+            .min(room);
         room -= row_count;
         let mut top = match &self.error {
             Some(why) => wrap(why, inner.saturating_sub(2)),

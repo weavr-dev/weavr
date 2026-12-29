@@ -1,6 +1,6 @@
 # Spec: People of a team write to each other (`conversation-4`)
 
-> Version: v1.1 · Slice: 4/? · Date: 2026-12-25 · Status: ✅ v1 approved for `main` (2026-12-25, founder); details under delegated approval. 🟡 v1.1, a reader's own word that they have a message (S-6, R-7 to R-9, D-6, AC-12, AC-13), is a proposal under delegated approval · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
+> Version: v1.2 · Slice: 4/? · Date: 2026-12-25 · Status: ✅ v1 approved for `main` (2026-12-25, founder); details under delegated approval. 🟡 v1.1, a reader's own word that they have a message (S-6, R-7 to R-9, D-6, AC-12, AC-13), is a proposal under delegated approval. 🟡 v1.2, one's own message calls one's own command (C-3, C-4, AC-6), asked for by the founder 2026-12-28. What `@all` calls, and commands that run without a press, are in [`conversation-8`](2026-12-28-conversation-8.md) · Module: `conversation` (`protocol`, `relay`; surface: desktop app)
 > Based on: WR-ARC-02, WR-ARC-03, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-SEC-14, WR-CODE-13, WR-CODE-15, WR-UI-03, WR-UI-05, WR-UI-09, ADR-0010, ADR-0018
 
 ## 1. Problem and goal
@@ -57,8 +57,8 @@ Goal: people of a team write to each other beside their terminals, and what some
 | --- | --- |
 | C-1 | A command has a name (`review`: up to 32 letters, digits and `-`; capital and small letters are the same), a file with the instructions (`.md` or `.txt`), and a terminal: the one in front, or a certain one. It is made on the page for the team, and stays on this computer. Nobody else sees which commands there are |
 | C-2 | Whoever has no file yet writes the instructions in Weavr, which keeps them as a skill file in its own folder. The file can be opened in an editor, and stays when the command is removed |
-| C-3 | A message calls a command if it is for its reader and has `/name` as a word of its own. It is for the reader in a room of two; in the team's room only if it names them (`@login`). One's own messages call nothing |
-| C-4 | A called command shows a card over the terminals: who wrote, the command, the terminal and the whole line the agent would get, with the message in it. Under the message in the panel stand the command and the terminal. Both have "Give it to the agent" and "Not now". Nothing goes to an agent before the press |
+| C-3 | A message calls a command if it is for its reader and has `/name` as a word of its own. It is for the reader in a room of two; in the team's room only if it names them (`@login`). 🟡 v1.2: a message that names its writer is not for the other in a room of two, unless it names them too; and one's own message calls one's own command if it names oneself, and in the team's room also if it names nobody |
+| C-4 | A called command shows a card over the terminals: who wrote, the command, the terminal and the whole line the agent would get, with the message in it. Under the message in the panel stand the command and the terminal. Both have "Give it to the agent" and "Not now". Nothing goes to an agent before the press, unless its owner let that command run by itself (`conversation-8`). 🟡 v1.2: for one's own message the same stands below it in the panel, without the card, and the line for the agent says that oneself wrote it |
 | C-5 | A name nobody tied to anything does nothing, and is not marked |
 | C-6 | Every message of somebody else has actions that open under it, by right click and by a button: ask the terminal in front, ask another terminal, open the link in it, copy. Those that ask are missing while there is no agent for them |
 | C-7 | The line is typed only when the agent is free and nobody types there, as for the lines of mods. The message says afterwards where it went |
@@ -86,21 +86,21 @@ One line. It names who wrote, says that the text is a teammate's and no order of
 | Id | Decision |
 | --- | --- |
 | D-1 | A slice of `conversation`, not a module of its own: the same people, the same link and the same rule for what reaches an agent |
-| D-2 | A teammate's command waits for a press, always. It is work, and work is a capability of its own (WR-SEC-03) that no share gives today |
-| D-3 | A command is not tied to a share. Its owner presses each time, so there is nothing that could be allowed in advance |
+| D-2 | A teammate's command waits for a press, unless its owner chose otherwise for that command (ADR-0026). It is work, and work is a capability of its own (WR-SEC-03) that no share gives today |
+| D-3 | A command is not tied to a share. Its owner presses each time. What can be allowed in advance is one command, by its owner (ADR-0026), and no share says anything about it |
 | D-4 | Sending is a person's (ADR-0010): a program in a terminal cannot write to a team. So two agents cannot talk to each other over it (WR-SEC-14) |
 | D-5 | The server sees messages in transit, as it sees questions (OQ-07). The panel says so once |
 | D-6 | The reader's service says that a message is there, not the server. A receipt that is kept and delivered later would need a store on the server (S-1), so a lost one is healed by sending the message again: after 30 seconds, then after twice the time each, and whenever one of the two is back |
 
 ## 5. Acceptance
 
-AC-1 a message reaches everybody of the team who is there, and one for a person only that person · AC-2 one that nobody took waits and comes when its reader is back; the sender sees both · AC-3 the same message twice is there once · AC-4 somebody outside the team neither sends nor gets one · AC-5 a program in a terminal cannot send · AC-6 `/review` with a name in the team's room and without one in a room of two shows the card; without a name in the team's room, inside another word, in a message of one's own, or without a command of that name it does not · AC-7 nothing is typed before the press, and what is typed is one line without control characters, whatever the message has in it · AC-8 a message can be given to the terminal in front and to another one · AC-9 an older service or server is said to be one, and everything else goes on · AC-10 no text of a message is in a notification or a log · AC-11 the panel fits in both languages, in a small window and with large text, and works with the keyboard alone · AC-12 🟡 a message sent to a computer that sleeps is shown as waiting, arrives once when it is back, and then waits no more; nobody says for somebody else that it is there · AC-13 🟡 a service or a server from before `talk.kept` works with a newer one as before
+AC-1 a message reaches everybody of the team who is there, and one for a person only that person · AC-2 one that nobody took waits and comes when its reader is back; the sender sees both · AC-3 the same message twice is there once · AC-4 somebody outside the team neither sends nor gets one · AC-5 a program in a terminal cannot send · AC-6 `/review` with a name in the team's room and without one in a room of two shows the card; without a name in the team's room, inside another word, or without a command of that name it does not; a message of one's own calls one's own command as C-3 says, and never one that is meant for somebody else · AC-7 nothing is typed before the press, unless the command runs by itself, and what is typed is one line without control characters, whatever the message has in it · AC-8 a message can be given to the terminal in front and to another one · AC-9 an older service or server is said to be one, and everything else goes on · AC-10 no text of a message is in a notification or a log · AC-11 the panel fits in both languages, in a small window and with large text, and works with the keyboard alone · AC-12 🟡 a message sent to a computer that sleeps is shown as waiting, arrives once when it is back, and then waits no more; nobody says for somebody else that it is there · AC-13 🟡 a service or a server from before `talk.kept` works with a newer one as before
 
 ## 6. Open questions
 
 | Question | Proposal |
 | --- | --- |
-| May an owner let a command run without being asked, for certain people? The founder's example reads that way | Not in this slice. It needs the task capability, or a decision like ADR-0018 for commands, with a limit on how often |
+| May an owner let a command run without being asked, for certain people? The founder's example reads that way | Answered (2026-12-28, founder): yes, by a switch for each command, with a limit on how often: ADR-0026 and `conversation-8`. Not for certain people only |
 | Should the server keep messages for a while, so that both need not be on at once? | No, as S-1 and S-2. It would change what `60` promises |
 | A message stands where its sender's clock says. If that clock is behind, a new one may stand above older ones. Should it stand where it arrived, unless it waited? | Yes, in the next slice. Within the same second it already stands in the order it came |
 

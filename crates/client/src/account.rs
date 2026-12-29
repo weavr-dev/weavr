@@ -20,6 +20,25 @@ pub struct Account {
     pub team: Option<String>,
 }
 
+/// One computer of one account, to say whose a file is. A new login makes another one, also of the
+/// same account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owner {
+    pub server: String,
+    pub account_id: String,
+    pub device_id: String,
+}
+
+impl Owner {
+    pub fn of(account: &Account) -> Owner {
+        Owner {
+            server: account.server.clone(),
+            account_id: account.account_id.clone(),
+            device_id: account.device_id.clone(),
+        }
+    }
+}
+
 /// Where the service keeps it.
 pub fn account_file(paths: &StatePaths) -> PathBuf {
     paths.root.join("account.json")

@@ -8,12 +8,14 @@ mod continuing;
 mod followed;
 mod helpers;
 mod idle;
+mod notices;
 #[cfg(target_os = "linux")]
 mod orphans;
 mod person;
+mod rooms;
 mod sharing;
 mod starting;
-mod streams;
+pub(crate) mod streams;
 mod typed;
 
 use std::fs::{File, OpenOptions, TryLockError};
@@ -202,8 +204,11 @@ struct DaemonHandler {
     remote: Arc<RemoteAccess>,
     /// The open interfaces that show who is connected.
     windows: SignWindows,
+    notices: notices::Switch,
+    rooms: rooms::Rooms,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
+    count: Arc<crate::count::Count>,
     /// What browsers were last shown, and when it was put together.
     listed: Mutex<Option<(std::time::Instant, StateBody)>>,
     icons: crate::remote_access::icons::Icons,
@@ -219,12 +224,14 @@ impl DaemonHandler {
         link: &Arc<crate::link::Link>,
         runtime: tokio::runtime::Handle,
     ) -> Arc<DaemonHandler> {
+        // Before anything reads a file that belongs to an account.
+        account::put_in_order(paths, &runtime);
         // Everything a session ever starts stays marked as coming from a session, even if its
         // parent exits (OQ-19). A session that cannot be marked does not run:
         // unmarked, it could pass the gates (fails closed).
         let registry = registry.marking(crate::platform::mark_session_process);
         let carry = Arc::clone(link);
-        let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |e| carry.send(e)));
+        let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |of, e| carry.send(of, e)));
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -258,8 +265,11 @@ impl DaemonHandler {
             sizes,
             remote,
             windows,
+            notices: notices::Switch::load(paths),
+            rooms: rooms::Rooms::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
+            count: Arc::new(crate::count::Count::new(paths)),
             listed: Mutex::default(),
             icons: crate::remote_access::icons::Icons::default(),
             runtime,
@@ -675,15 +685,6 @@ fn to_relay(
     }
 }
 
-fn tell_relay(paths: &StatePaths, link: &crate::link::Link, body: &SessionsBody) -> bool {
-    let envelope = to_relay(weavr_protocol::Kind::Sessions, "msg_dir", body);
-    let sent = link.send(&envelope);
-    if sent {
-        crate::grants::forget_sessions(paths, &body.ended);
-    }
-    sent
-}
-
 /// A name fit to show to others: no control characters, at most 64, never empty.
 fn short_name(text: &str) -> String {
     let name: String = text.chars().filter(|c| !c.is_control()).take(64).collect();
@@ -740,6 +741,10 @@ impl DaemonHandler {
 
     /// Tells the relay about the shared sessions; unless `always`, only when that changed.
     fn tell_shares(&self, always: bool) {
+        // Before what it shares is read: should another account come meanwhile, nothing leaves.
+        let Some(account) = crate::account::load(&self.paths) else {
+            return;
+        };
         let running = self.running_views();
         let agents = self.agents_seen().unwrap_or_default();
         let body = directory(&self.paths, &running, &agents);
@@ -747,7 +752,9 @@ impl DaemonHandler {
             .told
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if (always || told.as_ref() != Some(&body)) && tell_relay(&self.paths, &self.link, &body) {
+        let news = to_relay(weavr_protocol::Kind::Sessions, "msg_dir", &body);
+        if (always || told.as_ref() != Some(&body)) && self.link.send(&account.account_id, &news) {
+            crate::grants::forget_sessions(&self.paths, &account, &body.ended);
             *told = Some(body);
         }
     }
@@ -993,6 +1000,9 @@ impl DaemonHandler {
         match request {
             Request::UpdateNow => self.runtime.block_on(self.updates.now()),
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
+            Request::CountAsk => self.count.ask(self.updates.off()),
+            Request::CountAnswer { question, yes } => self.count.answer(question, yes),
+            Request::CountApp { version, mods } => self.count.app_open(&version, &mods),
             Request::Grant {
                 grantee,
                 what,
@@ -1044,12 +1054,7 @@ impl DaemonHandler {
                 self.shares_changed();
                 reply
             }
-            Request::ReloadAccount => {
-                self.account_changed();
-                Response::Link {
-                    state: self.link.state(),
-                }
-            }
+            Request::ReloadAccount => self.reload_account(),
             Request::PersonCheck => Response::Json {
                 value: serde_json::Value::Null,
             },
@@ -1062,8 +1067,14 @@ impl DaemonHandler {
             Request::RemoteSet { on } => self.remote_set(on),
             Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
             Request::TalkRead { room } => self.talk.read(&room),
-            Request::TalkCommands { names } => self.talk.show_commands(names),
+            Request::TalkCommands { names, own } => self.talk.show_commands(names, own),
+            Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
+            Request::RemoteMessages { on, browser } => self.remote_messages(on, browser.as_deref()),
+            Request::RemoteNotices { on } => self.notices.set(on),
             Request::RemotePair => self.remote_pair(),
+            Request::DecidedInBrowser => Response::DecidedInBrowser {
+                request_ids: self.conversations.browser_news(),
+            },
             Request::Describe {
                 target,
                 description,
@@ -1128,6 +1139,13 @@ fn typed_in(
     }
 }
 
+/// An answer that says no more than that there is one.
+fn nothing() -> Response {
+    Response::Json {
+        value: serde_json::Value::Null,
+    }
+}
+
 /// From when on `request` is refused to a caller; `None`: never for that reason.
 fn refused_from(request: &Request) -> Option<Answers> {
     match request {
@@ -1153,6 +1171,9 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::CancelRequest { .. }
         | Request::RemoteSet { .. }
         | Request::RemoteForget { .. }
+        | Request::RemoteApproval { .. }
+        | Request::RemoteMessages { .. }
+        | Request::RemoteNotices { .. }
         | Request::Conversation { .. }
         | Request::Conversations
         | Request::Questions
@@ -1205,6 +1226,12 @@ impl Handler for DaemonHandler {
             Request::RemoteStatus {} => {
                 self.windows.told(caller.pid());
                 self.remote_status()
+            }
+            Request::PersonHere => {
+                self.sizes
+                    .presence()
+                    .said(caller.pid(), std::time::Instant::now());
+                nothing()
             }
             Request::OpenWorkspace {
                 path,
@@ -1280,6 +1307,21 @@ impl Handler for DaemonHandler {
         Arc::clone(&self.sizes)
     }
 
+    fn seat(
+        &self,
+        session: &str,
+        process: &Arc<weavr_session::PtyProcess>,
+        program: Option<u32>,
+    ) -> crate::sizes::Seat {
+        if !self.sizes.shown_by(program) {
+            program.into_iter().for_each(|p| self.windows.begins(p));
+            let presence = self.sizes.presence();
+            let now = std::time::Instant::now();
+            presence.forget(now, |program| self.sizes.shown_by(program));
+        }
+        self.sizes.local_of(session, process, program)
+    }
+
     /// An agent is not to stand in for a sign that nobody sees.
     fn sign_window(&self, caller: &Caller) -> Result<SignWindow, Response> {
         let shows = || self.windows.open_for(caller.pid());
@@ -1322,12 +1364,15 @@ impl Handler for DaemonHandler {
             Request::Shutdown { .. } => refusal("not_first_message"),
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
+            Request::CountStatus => self.count.status(),
+            Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
-            // Refused in `handle_from` when it may not.
-            Request::MayAsk => Response::Json {
-                value: serde_json::Value::Null,
-            },
+            Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
+            Request::RemoteMessages { on, browser } => self.remote_messages(on, browser.as_deref()),
+            Request::RemoteNotices { on } => self.notices.set(on),
+            // The one is refused in `handle_from` when it may not, the other is noted there.
+            Request::MayAsk | Request::PersonHere => nothing(),
             Request::AskRemote {
                 owner,
                 alias,
@@ -1479,12 +1524,16 @@ impl Handler for DaemonHandler {
                 path,
                 layout,
                 revision,
-            } => match self.registry.save_layout(&path, &layout, revision) {
-                Ok(true) if revision.is_some() => Response::LayoutSaved {
-                    revision: weavr_session::revision(&layout),
+                knows_pins,
+            } => match self
+                .registry
+                .save_layout(&path, layout, revision, knows_pins)
+            {
+                Ok(Some(stored)) if revision.is_some() => Response::LayoutSaved {
+                    revision: weavr_session::revision(&stored),
                 },
-                Ok(true) => Response::Saved,
-                Ok(false) => refusal("layout_changed"),
+                Ok(Some(_)) => Response::Saved,
+                Ok(None) => refusal("layout_changed"),
                 Err(e) => refusal(&format!("save_layout_failed: {e}")),
             },
             Request::StopDaemon => {
@@ -1573,6 +1622,9 @@ mod tests {
         assert_eq!(least(Request::StopDaemon), Some(Answers::Perhaps));
         assert_eq!(least(Request::Inbox), Some(Answers::Yes));
         assert_eq!(least(Request::RemoteSet { on: false }), Some(Answers::Yes));
+        let (on, browser) = (false, None);
+        let approval = Request::RemoteApproval { on, browser };
+        assert_eq!(least(approval), Some(Answers::Yes));
         assert_eq!(least(Request::ListSessions), None);
         assert!(Answers::No < Answers::Perhaps && Answers::Perhaps < Answers::Yes);
     }
@@ -1600,8 +1652,8 @@ mod tests {
         let (team, text) = ("team_1".to_owned(), "hello".to_owned());
         let to = None;
         assert!(super::person::only(&Request::TalkSend { team, to, text }));
-        let names = vec!["review".to_owned()];
-        assert!(super::person::only(&Request::TalkCommands { names }));
+        let (names, own) = (vec!["review".to_owned()], Vec::new());
+        assert!(super::person::only(&Request::TalkCommands { names, own }));
     }
 
     /// `adapter-9` G-1: calling itself so makes no program the tool.

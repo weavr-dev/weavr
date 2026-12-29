@@ -108,6 +108,7 @@ impl Place {
             path: self.work.clone(),
             layout: Layout::new(id.map(|id| SessionId::parse(id).unwrap())),
             revision: None,
+            knows_pins: true,
         };
         assert_eq!(self.call(save).await, Response::Saved);
     }
@@ -166,7 +167,8 @@ async fn sees(view: &mut Attached, wanted: &str) {
             }
         }
     };
-    let _ = tokio::time::timeout(Duration::from_secs(15), look).await;
+    // A busy test machine can take more than 15 seconds to start PowerShell.
+    let _ = tokio::time::timeout(Duration::from_secs(60), look).await;
     assert!(seen.contains(wanted), "never {wanted}: {seen}");
 }
 
@@ -211,6 +213,7 @@ async fn a_conversation_goes_on_after_the_service_was_gone() {
         path: place.work.clone(),
         layout,
         revision: None,
+        knows_pins: true,
     };
     assert_eq!(place.call(save).await, Response::Saved);
     ok(&place.home, &["daemon", "stop", "--yes"]);
@@ -325,6 +328,7 @@ async fn what_is_no_ai_tool_starts_again_after_the_service_was_gone() {
         path: place.work.clone(),
         layout,
         revision: None,
+        knows_pins: true,
     };
     assert_eq!(place.call(save).await, Response::Saved);
     ok(&place.home, &["daemon", "stop", "--yes"]);
@@ -628,6 +632,7 @@ impl Place {
             path: folder.to_owned(),
             layout,
             revision: None,
+            knows_pins: true,
         };
         assert_eq!(self.call(save).await, Response::Saved);
     }
@@ -1159,7 +1164,8 @@ async fn what_goes_on_in_a_terminal_is_told_and_what_cannot_be_told_too() {
             panic!("no answer")
         };
         told = sessions;
-        if told.len() == 3 {
+        // Between the line and the start of `ping` the shell has no prompt and no program yet.
+        if told.len() == 3 && !told[2].what.is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1290,6 +1296,7 @@ async fn agents_go_on_in_every_workspace_and_only_one_is_opened() {
         path: web.clone(),
         layout: layout.clone(),
         revision: None,
+        knows_pins: true,
     };
     assert_eq!(place.call(save).await, Response::Saved);
     place.restart();

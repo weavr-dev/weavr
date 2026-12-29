@@ -23,6 +23,17 @@ pub struct StageView {
     pub background: Option<Vec<Child>>,
 }
 
+/// What the owner of a session once decided about a question to it (`conversation-6` A-3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    /// `accept`, `decline`, `send` or `discard`.
+    pub what: String,
+    pub at_ms: i64,
+    /// The browser it was decided in, by the label it had then; `None`: this computer.
+    #[serde(default)]
+    pub browser: Option<String>,
+}
+
 /// A teammate's question to a session of this computer (`conversation-2`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionView {
@@ -62,6 +73,14 @@ pub struct QuestionView {
     /// While it waits to be accepted: how it would be answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub way: Option<QuestionWay>,
+    /// Rises with everything that happens to the question, so that a decision can name the text
+    /// it was made on (`conversation-6` AC-7). `None`: from a service that did not count yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
+    /// Its owner's decisions, the first one first. What the share let through by itself is
+    /// nobody's decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decided: Vec<Decided>,
 }
 
 /// How a session's agent can be asked.
@@ -152,6 +171,16 @@ mod tests {
         let view: QuestionView = serde_json::from_value(queued.clone()).unwrap();
         assert_eq!(view.waits_for, Some(QuestionWait::NeedsOwner));
         assert_eq!(json!(view), queued);
+        assert_eq!((view.rev, view.decided), (None, vec![]));
+        let mut decided = queued;
+        decided["rev"] = json!(3);
+        decided["decided"] = json!([
+            {"what": "accept", "at_ms": 4, "browser": "Chrome · Android"},
+            {"what": "send", "at_ms": 5, "browser": null},
+        ]);
+        let view: QuestionView = serde_json::from_value(decided.clone()).unwrap();
+        assert_eq!((view.rev, view.decided.len()), (Some(3), 2));
+        assert_eq!(json!(view), decided);
     }
 
     /// One unknown word must not make a whole reply unreadable, which looks like a lost service.

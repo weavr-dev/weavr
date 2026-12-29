@@ -20,6 +20,8 @@ pub(super) fn start(handler: &Arc<DaemonHandler>) {
     handler.look_at_shares();
     handler.compare_shares_again();
     handler.follow_releases();
+    handler.count_daily();
+    handler.follow_for_phones();
     #[cfg(target_os = "linux")]
     handler.collect_orphans();
     // Links only while this computer is logged in (WR-ARC-03).
@@ -41,6 +43,18 @@ impl DaemonHandler {
                 updates.turn().await;
                 drop(updates);
                 tokio::time::sleep(crate::updates::TURN).await;
+            }
+        });
+    }
+
+    /// The daily count (`count-1`), which sends nothing without a yes.
+    fn count_daily(&self) {
+        let count = Arc::downgrade(&self.count);
+        self.runtime.spawn(async move {
+            while let Some(count) = count.upgrade() {
+                count.turn().await;
+                drop(count);
+                tokio::time::sleep(crate::count::TURN).await;
             }
         });
     }
@@ -76,6 +90,7 @@ impl DaemonHandler {
                 // A share also ends by itself, with its time or its session.
                 let this = Arc::clone(&h);
                 let _ = tokio::task::spawn_blocking(move || {
+                    this.finish_switch();
                     this.end_unshared();
                     this.conversations.end_ungranted();
                 })
@@ -114,6 +129,9 @@ impl LinkHooks for Hooks {
             if envelope.kind == weavr_protocol::Kind::RemoteOpen {
                 return h.called(envelope);
             }
+            if envelope.kind == weavr_protocol::Kind::Phones {
+                return h.phones(envelope);
+            }
             if h.talk.on_envelope(&envelope) {
                 return;
             }
@@ -136,6 +154,7 @@ impl LinkHooks for Hooks {
     fn welcomed(&self, features: &[String]) {
         if let Some(h) = self.handler.upgrade() {
             h.talk.linked(features);
+            h.tell_switch();
         }
     }
 

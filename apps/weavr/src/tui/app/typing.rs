@@ -9,6 +9,9 @@ use crate::tui::keys::{KeyInput, TuiCommand};
 use crate::tui::launch::{What, Where};
 use crate::tui::overlay::{self, Action, Overlay, Page};
 
+/// It counts for two minutes there.
+const HERE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
 impl App {
     /// Handles keyboard bytes; `area` is the whole terminal.
     pub fn on_keys(&mut self, bytes: &[u8], area: Rect) -> Vec<Effect> {
@@ -31,6 +34,7 @@ impl App {
         for input in inputs {
             match input {
                 KeyInput::Mouse(event) => {
+                    self.used = true;
                     if !typed.is_empty() {
                         effects.extend(self.on_typed(&std::mem::take(&mut typed), area));
                     }
@@ -43,6 +47,7 @@ impl App {
                 }
                 other => {
                     self.typed_at = Some(now);
+                    self.used = true;
                     typed.push(other);
                 }
             }
@@ -55,6 +60,18 @@ impl App {
         self.note_prefix(now, any);
         self.show_colours();
         effects
+    }
+
+    /// Whether the service is to be told that a person uses this window (`notify-1` N-3); asked
+    /// again and again, it says so at most every [`HERE_EVERY`].
+    pub fn tells_here(&mut self, now: std::time::Instant) -> bool {
+        let lately = |at| now.saturating_duration_since(at) < HERE_EVERY;
+        if !self.used || self.told_here.is_some_and(lately) {
+            return false;
+        }
+        self.used = false;
+        self.told_here = Some(now);
+        true
     }
 
     /// When a waiting escape sequence must be sent on as a key (see `on_idle`). Fixed when it
@@ -277,6 +294,11 @@ impl App {
             TuiCommand::MoveTabRight => {
                 let tab = self.layout.active_tab;
                 self.move_tab(tab, tab + 1, effects);
+            }
+            TuiCommand::PinTab => {
+                if let Some(tab) = self.layout.active() {
+                    self.pin_tab(tab.focus, !tab.pinned, effects);
+                }
             }
             TuiCommand::MoveWorkspaceUp | TuiCommand::MoveWorkspaceDown => {
                 let from = self.open_workspace();

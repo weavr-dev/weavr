@@ -2,7 +2,7 @@
 //! marker, `welcome`, and then terminals and requests until one of them ends it. Knows neither
 //! the network nor the service; it gets both.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io;
 use std::sync::Arc;
@@ -14,20 +14,26 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use weavr_policy::Operation;
 use weavr_protocol::remote::{
-    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, Record,
-    RemoteError, SizeOwner, StateBody, ToBrowser, control_records, from_browser, prologue,
+    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, MESSAGES_FEATURE,
+    OwnerDecision, QUESTIONS_FEATURE, QuestionsBody, Record, RemoteError, RoomsBody, SizeOwner,
+    StateBody, ToBrowser, control_records, from_browser, prologue,
 };
 use weavr_session::{Change, Owner};
+use weavr_types::shown_text;
 
 use super::RemoteLimits;
-use super::access::{PairError, Ticket};
+use super::access::{Gate, PairError, Standing, Ticket, within_a_minute};
+use super::messages::{self, Look, Messages, Teams};
 use super::noise::{Accepted, Channel, DeviceKey, NoiseError, Responder, Step};
-use super::ops::{self, Local, Op};
+use super::ops::{self, Letter, Local, No, Op, Press, approves};
+use super::questions;
 use super::state;
+use super::store::Switch;
 use super::timers::{Due, Timers};
 use super::typist::Typist;
 use super::view::{ForTeammate, Gauge, Shown, show};
 use super::work;
+use crate::conversation::Choice;
 use crate::sizes::Seat;
 
 /// How often the state is looked at, and whether everything the stream rests on still holds.
@@ -39,6 +45,8 @@ const THREAD_LOOKS: u32 = 20;
 const MAX_CLIENT: usize = 64;
 /// Requests that may wait while another is carried out.
 const MAX_WAITING: usize = 16;
+/// Pages of messages and lists of people within a minute (`conversation-9` §4).
+const MAX_PAGES: usize = 60;
 /// Pieces of output that may wait for the network, all views together.
 const QUEUE: usize = 4;
 
@@ -67,15 +75,20 @@ pub enum Event {
     },
     Done {
         id: u32,
-        result: Result<Option<String>, RemoteError>,
+        result: Result<Option<String>, No>,
     },
     /// What was read for a request.
     Read {
         what: Reading,
         id: u32,
-        result: Result<ToBrowser, RemoteError>,
+        result: Result<ToBrowser, No>,
     },
     State(StateBody),
+    /// How the questions of teammates stand.
+    Questions(QuestionsBody),
+    /// The messages of the team, when something about them changed. `None`: they may not be read
+    /// here any more.
+    Messages(Option<Look>),
 }
 
 /// What a browser can have read, beside the requests that change something.
@@ -83,6 +96,8 @@ pub enum Event {
 pub enum Reading {
     Work,
     Icon,
+    Question,
+    People,
 }
 
 /// Why a stream ends.
@@ -357,8 +372,74 @@ struct Talk<'a, F> {
     /// What is being read and not answered yet: one of each kind.
     reading: HashMap<Reading, JoinSet<()>>,
     state: Option<StateBody>,
+    /// How the questions of teammates stood when the browser was last told.
+    questions: Option<QuestionsBody>,
+    /// The questions whose text it got, each by the number it had then.
+    opened: HashMap<String, u64>,
+    /// The messages of the team, while the phone wants to hear of them.
+    following: Option<Following>,
+    /// When pages and people were asked for last.
+    pages: VecDeque<Instant>,
     /// Has another owner for every thread that types for this stream.
     typists: Arc<()>,
+}
+
+struct Following {
+    messages: Messages,
+    /// Whether they may be read here, as of the last look.
+    allowed: bool,
+    /// The rooms as they were told last.
+    told: Option<RoomsBody>,
+    /// More changes may be left than went into the last message.
+    more: bool,
+    _watch: JoinSet<()>,
+}
+
+/// What a look at the messages found that was there before; `None`: they may not be read.
+type Before = Option<(u64, Option<bool>, Arc<Teams>)>;
+
+fn before(look: Option<&Look>) -> Before {
+    let look = look?;
+    let list = &look.list;
+    Some((list.revision, list.carried, Arc::clone(&look.teams)))
+}
+
+/// The messages for a device that may read them. While it may not they are not even looked at.
+fn look_at_messages(
+    gate: &Gate,
+    account: &str,
+    local: &dyn Local,
+    known: Option<u64>,
+) -> Option<Look> {
+    ops::messages(gate).ok()?;
+    local.messages(account, known)
+}
+
+/// Tells of every change since `last`.
+async fn watch_messages(
+    local: Arc<dyn Local>,
+    gate: Gate,
+    account: String,
+    mut last: Before,
+    events: mpsc::Sender<Event>,
+) {
+    loop {
+        tokio::time::sleep(LOOK).await;
+        let (local, gate, account) = (Arc::clone(&local), gate.clone(), account.clone());
+        let known = last.as_ref().map(|(revision, ..)| *revision);
+        let look = move || look_at_messages(&gate, &account, &*local, known);
+        let Ok(seen) = tokio::task::spawn_blocking(look).await else {
+            continue;
+        };
+        let now = before(seen.as_ref());
+        if now == last {
+            continue;
+        }
+        last = now;
+        if events.send(Event::Messages(seen)).await.is_err() {
+            return;
+        }
+    }
 }
 
 async fn talk<F: Frames>(
@@ -382,6 +463,10 @@ async fn talk<F: Frames>(
         ops,
         reading: HashMap::new(),
         state: None,
+        questions: None,
+        opened: HashMap::new(),
+        following: None,
+        pages: VecDeque::new(),
         typists: Arc::default(),
     };
     if let Err(end) = talk.welcome(hello).await {
@@ -393,7 +478,8 @@ async fn talk<F: Frames>(
         Arc::clone(local),
         events.clone(),
     ));
-    tasks.spawn(watch_state(Arc::clone(local), events));
+    let asked = asked_here(ticket);
+    tasks.spawn(watch_state(Arc::clone(local), asked, events));
     let mut timers = Timers::new(talk.wire.limits, Instant::now());
     let mut look = tokio::time::interval(LOOK);
     loop {
@@ -414,8 +500,9 @@ async fn talk<F: Frames>(
                 Some(Due::Renew) => Err(End::Bye(ByeReason::Renew)),
                 None => Ok(()),
             },
-            _ = look.tick() => {
-                talk.may(Operation::Watch)
+            _ = look.tick() => match talk.may(Operation::Watch) {
+                Ok(()) => talk.more_messages().await,
+                over => over,
             }
         };
         if let Err(end) = went {
@@ -430,7 +517,7 @@ async fn talk<F: Frames>(
 /// Requests one after another, each asked about again right before it is carried out.
 async fn carry_out(
     mut waiting: mpsc::Receiver<(u32, Op)>,
-    gate: super::access::Gate,
+    gate: Gate,
     local: Arc<dyn Local>,
     events: mpsc::Sender<Event>,
 ) {
@@ -441,12 +528,13 @@ async fn carry_out(
         let (gate, local) = (gate.clone(), Arc::clone(&local));
         let work = move || {
             // Again: waiting for a thread can take a while.
-            gate.allows(Operation::Other).then(|| op.run(&*local))
+            let allowed = gate.allows(Operation::Other);
+            allowed.then(|| op.run(&*local, &gate))
         };
         let result = match tokio::task::spawn_blocking(work).await {
             Ok(Some(result)) => result,
             Ok(None) => return,
-            Err(_) => Err(RemoteError::Internal),
+            Err(_) => Err(RemoteError::Internal.into()),
         };
         if events.send(Event::Done { id, result }).await.is_err() {
             return;
@@ -454,14 +542,40 @@ async fn carry_out(
     }
 }
 
-async fn watch_state(local: Arc<dyn Local>, events: mpsc::Sender<Event>) {
+/// Whose questions a stream is about: `None` where it has to do with none at all.
+fn asked_here(ticket: &Ticket) -> Option<(Gate, String)> {
+    let gate = ticket.gate();
+    let any = gate.standing(Switch::Questions) != Standing::Never;
+    any.then(|| (gate, ticket.account().account_id.clone()))
+}
+
+/// The questions of teammates for a browser. While it may not decide they are not even looked at.
+fn questions(gate: &Gate, account: &str, local: &dyn Local) -> QuestionsBody {
+    match gate.standing(Switch::Questions) {
+        Standing::Allowed => questions::listed(local.questions(account)),
+        _ => QuestionsBody::default(),
+    }
+}
+
+/// `asked`: whose questions are looked at too.
+async fn watch_state(
+    local: Arc<dyn Local>,
+    asked: Option<(Gate, String)>,
+    events: mpsc::Sender<Event>,
+) {
     loop {
         tokio::time::sleep(LOOK).await;
-        let local = Arc::clone(&local);
-        if let Ok(state) = tokio::task::spawn_blocking(move || local.state()).await
-            && events.send(Event::State(state)).await.is_err()
-        {
-            return;
+        let (local, asked) = (Arc::clone(&local), asked.clone());
+        let look = move || {
+            let asked = asked.map(|(gate, account)| questions(&gate, &account, &*local));
+            let asked = asked.map(Event::Questions);
+            [Some(Event::State(local.state())), asked]
+        };
+        let seen = tokio::task::spawn_blocking(look).await;
+        for event in seen.into_iter().flatten().flatten() {
+            if events.send(event).await.is_err() {
+                return;
+            }
         }
     }
 }
@@ -480,7 +594,15 @@ fn needs(message: &FromBrowser) -> Option<Operation> {
         | FromBrowser::Rename { .. }
         | FromBrowser::Terminate { .. }
         | FromBrowser::Look { .. }
-        | FromBrowser::Icon { .. } => Some(Operation::Other),
+        | FromBrowser::Icon { .. }
+        | FromBrowser::Open { .. }
+        | FromBrowser::Decide { .. }
+        | FromBrowser::TalkOpen { .. }
+        | FromBrowser::TalkPage { .. }
+        | FromBrowser::TalkPeople { .. }
+        | FromBrowser::TalkWrite { .. }
+        | FromBrowser::TalkRead { .. }
+        | FromBrowser::TalkClose => Some(Operation::Other),
     }
 }
 
@@ -496,17 +618,30 @@ fn owner(owner: Owner, view: u64) -> SizeOwner {
 impl<F: Frames> Talk<'_, F> {
     async fn welcome(&mut self, id: u32) -> Result<(), End> {
         self.may(Operation::Watch)?;
+        let asked = asked_here(self.ticket);
+        let messages = self.ticket.gate().standing(Switch::Messages) != Standing::Never;
+        let features = asked.iter().map(|_| QUESTIONS_FEATURE.to_owned());
+        let features = features.chain(messages.then(|| MESSAGES_FEATURE.to_owned()));
         self.wire
             .tell(&ToBrowser::Welcome {
                 id,
                 device_name: self.ticket.account().device_name.clone(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
+                features: features.collect(),
             })
             .await?;
         let local = Arc::clone(self.local);
-        let state = tokio::task::spawn_blocking(move || local.state()).await;
-        self.state(state.map_err(|_| End::Bye(ByeReason::Internal))?)
-            .await
+        let look = move || {
+            let asked = asked.map(|(gate, account)| questions(&gate, &account, &*local));
+            (local.state(), asked)
+        };
+        let seen = tokio::task::spawn_blocking(look).await;
+        let (state, asked) = seen.map_err(|_| End::Bye(ByeReason::Internal))?;
+        self.state(state).await?;
+        match asked {
+            Some(asked) => self.questions(asked).await,
+            None => Ok(()),
+        }
     }
 
     /// The one decision (WR-ARC-02), before everything a browser asks for, types and is sent.
@@ -527,6 +662,21 @@ impl<F: Frames> Talk<'_, F> {
         self.may(Operation::Watch)?;
         self.wire.tell(&ToBrowser::State(state.clone())).await?;
         self.state = Some(state);
+        Ok(())
+    }
+
+    /// The switch is asked for once more: it may have gone off since they were looked at.
+    async fn questions(&mut self, seen: QuestionsBody) -> Result<(), End> {
+        let now = match approves(&self.ticket.gate()) {
+            Ok(()) => seen,
+            Err(_) => QuestionsBody::default(),
+        };
+        if self.questions.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        self.may(Operation::Watch)?;
+        self.wire.tell(&ToBrowser::Questions(now.clone())).await?;
+        self.questions = Some(now);
         Ok(())
     }
 
@@ -560,13 +710,211 @@ impl<F: Frames> Talk<'_, F> {
             },
             Event::Read { what, id, result } => {
                 self.reading.remove(&what);
+                let result = match what {
+                    Reading::Question => approves(&self.ticket.gate()).and(result),
+                    Reading::People => ops::messages(&self.ticket.gate()).and(result),
+                    Reading::Work | Reading::Icon => result,
+                };
                 match result {
-                    Ok(answer) => self.wire.tell(&answer).await,
+                    Ok(answer) => {
+                        self.wire.tell(&answer).await?;
+                        if let ToBrowser::Question {
+                            request_id, rev, ..
+                        } = answer
+                        {
+                            self.opened.insert(request_id, rev);
+                        }
+                        Ok(())
+                    }
                     Err(code) => self.refuse(code, Some(id), None).await,
                 }
             }
             Event::State(state) => self.state(state).await,
+            Event::Questions(seen) => self.questions(seen).await,
+            Event::Messages(seen) => self.messages(seen).await,
         }
+    }
+
+    // ---- The messages of the team (`conversation-9`) ----------------------------------------
+
+    fn watch_messages(&self, last: Before) -> JoinSet<()> {
+        let mut watch = JoinSet::new();
+        watch.spawn(watch_messages(
+            Arc::clone(self.local),
+            self.ticket.gate(),
+            self.ticket.account().account_id.clone(),
+            last,
+            self.events.clone(),
+        ));
+        watch
+    }
+
+    async fn open_messages(&mut self, id: u32) -> Result<(), End> {
+        if !self.ids.insert(id) {
+            return self
+                .refuse(RemoteError::InvalidRequest, Some(id), None)
+                .await;
+        }
+        let gate = self.ticket.gate();
+        if gate.standing(Switch::Messages) == Standing::Never {
+            return self.refuse(RemoteError::Unsupported, Some(id), None).await;
+        }
+        let ok = ToBrowser::Ok {
+            id,
+            session_id: None,
+        };
+        self.wire.tell(&ok).await?;
+        let account = self.ticket.account().account_id.clone();
+        let local = Arc::clone(self.local);
+        let look = move || look_at_messages(&gate, &account, &*local, None);
+        let seen = tokio::task::spawn_blocking(look).await;
+        let seen = seen.map_err(|_| End::Bye(ByeReason::Internal))?;
+        self.following = Some(Following {
+            messages: Messages::default(),
+            allowed: false,
+            told: None,
+            more: false,
+            _watch: self.watch_messages(before(seen.as_ref())),
+        });
+        self.messages(seen).await
+    }
+
+    /// The switch is asked for once more: it may have gone off since they were looked at.
+    async fn messages(&mut self, seen: Option<Look>) -> Result<(), End> {
+        let Some(following) = self.following.as_mut() else {
+            return Ok(());
+        };
+        let allowed = ops::messages(&self.ticket.gate()).is_ok();
+        match seen {
+            Some(look) if allowed => {
+                following.messages.look(look);
+                following.allowed = true;
+            }
+            seen => {
+                following.messages.forget();
+                following.allowed = false;
+                if seen.is_some() {
+                    // The watch takes it for told: it begins anew.
+                    let watch = self.watch_messages(None);
+                    if let Some(following) = self.following.as_mut() {
+                        following._watch = watch;
+                    }
+                }
+            }
+        }
+        let Some(following) = self.following.as_mut() else {
+            return Ok(());
+        };
+        let rooms = match following.allowed {
+            true => following.messages.rooms(),
+            false => RoomsBody::default(),
+        };
+        if following.told.as_ref() != Some(&rooms) {
+            following.told = Some(rooms.clone());
+            self.wire.tell(&ToBrowser::Talk(rooms)).await?;
+        }
+        self.tell_changes().await
+    }
+
+    /// What did not go into the last message.
+    async fn more_messages(&mut self) -> Result<(), End> {
+        match self.following.as_ref().is_some_and(|f| f.more) {
+            true => self.tell_changes().await,
+            false => Ok(()),
+        }
+    }
+
+    async fn tell_changes(&mut self) -> Result<(), End> {
+        let allowed = ops::messages(&self.ticket.gate()).is_ok();
+        let Some(following) = self.following.as_mut().filter(|f| f.allowed && allowed) else {
+            return Ok(());
+        };
+        let change = following.messages.change();
+        following.more = change.is_some();
+        match change {
+            Some(change) => self.wire.tell(&change).await,
+            None => Ok(()),
+        }
+    }
+
+    /// The messages, for a request that needs them and that counts.
+    fn asks_messages(&mut self) -> Result<&mut Messages, No> {
+        ops::messages(&self.ticket.gate())?;
+        let following = self.following.as_mut().filter(|f| f.allowed);
+        let following = following.ok_or(RemoteError::InvalidRequest)?;
+        if !within_a_minute(&mut self.pages, MAX_PAGES, Instant::now()) {
+            return Err(RemoteError::LimitExceeded.into());
+        }
+        Ok(&mut following.messages)
+    }
+
+    async fn page(&mut self, id: u32, room: &str, before: Option<u32>) -> Result<(), End> {
+        let page = match self.ids.insert(id) {
+            true => self.asks_messages(),
+            false => Err(RemoteError::InvalidRequest.into()),
+        };
+        let page = page.and_then(|messages| Ok(messages.page(id, room, before)?));
+        match page {
+            Ok(page) => self.wire.tell(&page).await,
+            Err(no) => self.refuse(no, Some(id), None).await,
+        }
+    }
+
+    async fn people(&mut self, id: u32, team: String) -> Result<(), End> {
+        let commands = match self.asks_messages() {
+            Ok(messages) => messages.commands().to_vec(),
+            Err(no) => return self.refuse(no, Some(id), None).await,
+        };
+        let gate = self.ticket.gate();
+        let account = self.ticket.account().account_id.clone();
+        let valid = weavr_protocol::is_id(&team, "");
+        let read = move |local: &dyn Local| {
+            ops::messages(&gate)?;
+            let people = local.people(&account, &team)?;
+            let own = local.own_commands(&account);
+            Ok(messages::people(id, &team, people, &commands, own))
+        };
+        self.read(Reading::People, id, valid, read).await
+    }
+
+    /// A message as it came, if it can be one.
+    fn letter(
+        &self,
+        team: String,
+        room: String,
+        message_id: String,
+        text: String,
+    ) -> Result<Op, No> {
+        ops::messages(&self.ticket.gate())?;
+        let is_room = room == team || weavr_protocol::is_id(&room, "acc_");
+        if !weavr_protocol::is_id(&team, "") || !is_room || !ops::is_message_id(&message_id) {
+            return Err(RemoteError::InvalidRequest.into());
+        }
+        Ok(Op::Write(Letter {
+            account: self.ticket.account().account_id.clone(),
+            team,
+            room,
+            message_id,
+            text,
+        }))
+    }
+
+    /// Without an answer. What came since, wherever it stands, was not shown and stays unread.
+    async fn read_up_to(&mut self, room: String, n: u32) -> Result<(), End> {
+        let following = self.following.as_ref().filter(|f| f.allowed);
+        let shown = following.map(|f| f.messages.unread_up_to(&room, n));
+        let Some(shown) = shown.filter(|shown| !shown.is_empty()) else {
+            return Ok(());
+        };
+        let (gate, local) = (self.ticket.gate(), Arc::clone(self.local));
+        let account = self.ticket.account().account_id.clone();
+        let read = move || {
+            if ops::messages(&gate).is_ok() {
+                local.read_these(&account, &room, &shown);
+            }
+        };
+        let read = tokio::task::spawn_blocking(read).await;
+        read.map_err(|_| End::Bye(ByeReason::Internal))
     }
 
     async fn tell_size(&mut self, view: u16, change: Change) -> Result<(), End> {
@@ -587,14 +935,21 @@ impl<F: Frames> Talk<'_, F> {
     /// An error that names a view ends that view, here as in the browser.
     async fn refuse(
         &mut self,
-        code: RemoteError,
+        no: impl Into<No>,
         id: Option<u32>,
         view: Option<u16>,
     ) -> Result<(), End> {
         if let Some(view) = view {
             self.views.remove(&view);
         }
-        self.wire.tell(&ToBrowser::Error { code, id, view }).await
+        let No { code, reason } = no.into();
+        let error = ToBrowser::Error {
+            code,
+            reason,
+            id,
+            view,
+        };
+        self.wire.tell(&error).await
     }
 
     async fn take(&mut self, frame: &[u8]) -> Result<(), End> {
@@ -718,9 +1073,13 @@ impl<F: Frames> Talk<'_, F> {
                 id,
                 session_id,
                 name,
-            } => self.request(id, Ok(Op::Rename { session_id, name })).await,
+            } => {
+                let op: Result<_, No> = Ok(Op::Rename { session_id, name });
+                self.request(id, op).await
+            }
             FromBrowser::Terminate { id, session_id } => {
-                self.request(id, Ok(Op::Terminate { session_id })).await
+                let op: Result<_, No> = Ok(Op::Terminate { session_id });
+                self.request(id, op).await
             }
             FromBrowser::Look { id, work_id } => {
                 let valid = work::is_id(&work_id);
@@ -737,7 +1096,79 @@ impl<F: Frames> Talk<'_, F> {
                 };
                 self.read(Reading::Icon, id, true, read).await
             }
+            FromBrowser::Open { id, request_id } => {
+                let gate = self.ticket.gate();
+                if let Err(no) = approves(&gate) {
+                    return self.refuse(no, Some(id), None).await;
+                }
+                let account = self.ticket.account().account_id.clone();
+                let read = move |local: &dyn Local| {
+                    approves(&gate)?;
+                    let asked = local.questions(&account);
+                    Ok(questions::opened(id, &request_id, asked)?)
+                };
+                self.read(Reading::Question, id, true, read).await
+            }
+            FromBrowser::Decide {
+                id,
+                request_id,
+                rev,
+                decision,
+                text,
+            } => {
+                let op = self.press(request_id, rev, decision, text);
+                self.request(id, op).await
+            }
+            FromBrowser::TalkOpen { id } => self.open_messages(id).await,
+            FromBrowser::TalkPage { id, room, before } => self.page(id, &room, before).await,
+            FromBrowser::TalkPeople { id, team } => self.people(id, team).await,
+            FromBrowser::TalkWrite {
+                id,
+                team,
+                room,
+                message_id,
+                text,
+            } => {
+                let op = self.letter(team, room, message_id, text);
+                self.request(id, op).await
+            }
+            FromBrowser::TalkRead { room, up_to } => self.read_up_to(room, up_to).await,
+            FromBrowser::TalkClose => {
+                self.following = None;
+                Ok(())
+            }
         }
+    }
+
+    /// A decision on a question, if the page may make this one.
+    fn press(
+        &self,
+        request_id: String,
+        rev: u64,
+        decision: OwnerDecision,
+        text: Option<String>,
+    ) -> Result<Op, No> {
+        approves(&self.ticket.gate())?;
+        let choice = match (decision, text) {
+            (OwnerDecision::Accept, None) => Choice::Accept,
+            (OwnerDecision::Decline, None) => Choice::Decline,
+            (OwnerDecision::Discard, None) => Choice::Discard,
+            (OwnerDecision::Send, None) => Choice::Send(None),
+            (OwnerDecision::Send, Some(text)) if !shown_text(&text).trim().is_empty() => {
+                Choice::Send(Some(text))
+            }
+            _ => return Err(RemoteError::InvalidRequest.into()),
+        };
+        // Nobody says yes to a text that this page did not get (AC-7).
+        if choice.says_yes() && self.opened.get(&request_id) != Some(&rev) {
+            return Err(No::refused("changed"));
+        }
+        Ok(Op::Decide(Press {
+            account: self.ticket.account().account_id.clone(),
+            request_id,
+            rev,
+            choice,
+        }))
     }
 
     /// Reads something beside the other requests: neither waits for the other. One of each kind at
@@ -747,7 +1178,7 @@ impl<F: Frames> Talk<'_, F> {
         what: Reading,
         id: u32,
         valid: bool,
-        read: impl FnOnce(&dyn Local) -> Result<ToBrowser, RemoteError> + Send + 'static,
+        read: impl FnOnce(&dyn Local) -> Result<ToBrowser, No> + Send + 'static,
     ) -> Result<(), End> {
         let refused = if !self.ids.insert(id) {
             Some(RemoteError::InvalidRequest)
@@ -771,22 +1202,22 @@ impl<F: Frames> Talk<'_, F> {
                 Ok(Some(result)) => result,
                 // The stream ends for the same reason.
                 Ok(None) => return,
-                Err(_) => Err(RemoteError::Internal),
+                Err(_) => Err(RemoteError::Internal.into()),
             };
             let _ = events.send(Event::Read { what, id, result }).await;
         });
         Ok(())
     }
 
-    async fn request(&mut self, id: u32, op: Result<Op, RemoteError>) -> Result<(), End> {
+    async fn request(&mut self, id: u32, op: Result<Op, impl Into<No>>) -> Result<(), End> {
         let op = if self.ids.insert(id) {
-            op
+            op.map_err(Into::into)
         } else {
-            Err(RemoteError::InvalidRequest)
+            Err(RemoteError::InvalidRequest.into())
         };
         let queued = op.and_then(|op| {
             let queued = self.ops.try_send((id, op));
-            queued.map_err(|_| RemoteError::LimitExceeded)
+            queued.map_err(|_| No::from(RemoteError::LimitExceeded))
         });
         match queued {
             Ok(()) => Ok(()),
@@ -829,7 +1260,11 @@ impl<F: Frames> Talk<'_, F> {
         };
         let alive = vec![Arc::clone(&self.typists), access.typist(shared)];
         let typist = Typist::start(write, alive).map_err(|_| RemoteError::Internal)?;
-        let seat = Arc::new(self.ticket.access().sizes().remote(session, &process));
+        let sizes = self.ticket.access().sizes();
+        let seat = Arc::new(match shared {
+            true => sizes.teammate(session, &process),
+            false => sizes.remote(session, &process),
+        });
         let mut changes = seat.changes();
         let told = *changes.borrow_and_update();
         let gauge = Arc::new(Gauge::default());

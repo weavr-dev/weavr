@@ -19,11 +19,11 @@ use crate::platform::ClientProcess;
 use crate::sizes::{Seat, SizeHub};
 pub(crate) use sign::{SignWindow, SignWindows};
 pub use weavr_client::{
-    AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader, AttachWriter, Attached,
-    BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView, LinkState, PROTOCOL,
-    PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut, RemoteShared,
-    RemoteStatus, RemoteWatching, Request, Response, SessionView, ShareWhat, WorkspaceView,
-    connect, frame, messages, read_control, send_control, shutdown,
+    AccountView, AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader,
+    AttachWriter, Attached, BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView,
+    LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
+    RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
+    ShareWhat, WorkspaceView, connect, frame, messages, read_control, send_control, shutdown,
 };
 
 // What a session shows when a surface attaches always fits one frame.
@@ -122,6 +122,10 @@ pub trait Handler: Send + Sync + 'static {
     /// The sizes of the terminals that something shows.
     fn sizes(&self) -> Arc<SizeHub> {
         Arc::default()
+    }
+    /// One more view on this computer, of this program.
+    fn seat(&self, session: &str, process: &Arc<PtyProcess>, program: Option<u32>) -> Seat {
+        self.sizes().local_of(session, process, program)
     }
     /// Why `caller` may not make this request now, if it may not.
     fn refuses(&self, _request: &Request, _caller: &Caller) -> Option<Response> {
@@ -333,7 +337,7 @@ async fn handle_connection<S>(
                 };
                 match found {
                     Some(Ok((session, process))) => {
-                        let seat = handler.sizes().local(&session.id, &process);
+                        let seat = handler.seat(&session.id, &process, caller.pid());
                         let (asked, id) = (Arc::clone(&handler), session.id.clone());
                         let view = View {
                             process,

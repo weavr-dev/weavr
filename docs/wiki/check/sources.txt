@@ -1,0 +1,373 @@
+@ weavr 4688dbe (after 1.0.60) and weavr-app 2f6865c (1.0.53)
+
+# what-is-weavr.md
+What Weavr does, in short | w:README.md | You see who needs you.
+What is not there yet | w:README.md | ## Not there yet
+Watching, typing and work for a teammate's agent are not available | h:grant | Nobody can watch the
+Only discover, status and ask can be given | w:apps/weavr/messages/en.json | key:error.grant_unavailable
+The app is for Windows, an early version | a:README.md | an early version
+The local service owns the terminals | w:docs/kb/01-glossary.md | Local service
+Going on after a restart | w:docs/specs/2026-12-24-adapter-13.md | G-1
+
+# install.md
+The line for Windows, what is unsigned, installing by hand, the lines for the app and Linux | s:install.html | -
+Lines and folders | w:README.md | curl -fsSL https://weavr.dev/install.sh
+Builds for both kinds of Mac; not notarized | w:README.md | only ad-hoc signed, not notarized
+Which systems have a build today | s:releases/latest.json | -
+The app: Windows x86_64 only | s:releases/app/latest.json | -
+WEAVR_VERSION, WEAVR_INSTALL_DIR, WEAVR_NO_MODIFY_PATH; ARM64 takes the x64 build; do not allow what is called malware | s:install.ps1 | -
+curl or wget, sha256sum or shasum, ~/.local/bin | s:install.sh | -
+WEAVR_NO_AUTO_UPDATE on Windows | w:install/install.ps1 | WEAVR_NO_AUTO_UPDATE  1
+WEAVR_NO_AUTO_UPDATE on Linux and macOS, in the same line | w:install/install.sh | WEAVR_NO_AUTO_UPDATE=1 sh
+It holds for the app too | a:packaging/windows/app.ps1 | WEAVR_NO_AUTO_UPDATE  1
+Inside Weavr it stays on, and the installer says so | w:install/install.ps1 | looking for new versions is still on
+What the SHA-256 shows and what not | w:README.md | It finds a damaged or mixed-up file.
+Each system may carry an older version than the newest | w:install/install.sh | A target may carry an older build than the release
+macOS: finished programs through install.sh | w:install/install.sh | system="macos"
+The installer prints the line for the PATH; which file zsh reads is of zsh, not of Weavr | w:install/install.sh | to your PATH, for example
+Every version stays, and `edge` holds the newest again | w:README.md | Every version stays on the
+How to install one certain version, and that it goes on to newer ones | w:ci/release.py | WEAVR_VERSION=
+The app always comes in its newest version | a:packaging/windows/app.ps1 | the app is always the latest
+Its zip file holds only weavr-app.exe | a:README.md | a zip that holds only `weavr-app.exe`
+Only its installer makes the entry in the Start menu | a:packaging/windows/app.ps1 | $menu "Weavr.lnk"
+The sum of the zip file is beside it | a:.github/workflows/package.yml | sha256sum "$name" > "$name.sha256"
+Proof of origin | w:README.md | gh attestation verify <file>
+The same for the app, from its repository | a:.github/workflows/release.yml | gh attestation verify <file>
+The installer compares with weavr.dev only | w:docs/specs/2026-12-26-update-3.md | **The first installation.**
+
+# first-steps.md
+The first time the app asks for a folder | a:locales/en.json | key:first.title
+Browse opens the chosen folder at once | a:src/ui/overlay.rs | this.open_found(path, window, cx)
+In the app a new folder begins without a shell | w:crates/client/src/messages.rs | A folder that is not stored yet begins without a shell.
+Then the app offers what to start | a:locales/en.json | key:empty.title
+A click on an entry starts it, where the window says | a:src/ui/dialogs.rs | None => this.start_from_list(i, window, cx)
+Open a workspace, below the list on the left | a:src/ui/column.rs | self.foot_row("open-project"
+The welcome window | w:apps/weavr/messages/en.json | key:tui.welcome.title
+F1 opens the command list | a:crates/model/src/keymap.rs | Command::Commands, &["F1"
+Open a workspace: Ctrl+Shift+O | a:crates/model/src/keymap.rs | Command::OpenProject, &[
+New terminal: Ctrl+Shift+N | a:crates/model/src/keymap.rs | Command::NewTerminal, &[
+New terminal: Ctrl+B, C | w:apps/weavr/src/tui/keymap.rs | (b"C", "C")
+Asking is a separate run that only reads | h:ask | separate read-only run
+Who can be asked | w:crates/adapter/src/features.rs | pub fn can_answer
+
+# update-and-uninstall.md
+Once a day, only if GitHub names the same file, no terminal ends | w:apps/weavr/messages/en.json | key:tui.updates.about_automatic
+Both have to name the same file, for the app too | w:docs/specs/2026-12-26-update-3.md | AC-4 the same for the App alone
+Turned off, neither is asked | w:apps/core/src/updates.rs | !state.off && (soon
+Options of the command | h:update | --check
+Only from a person: update, on, off | w:apps/core/src/daemon/person.rs | Request::UpdateNow
+Looking is allowed from anywhere | w:apps/core/src/daemon/person.rs | Request::UpdateStatus { .. }
+Hand-built and package-managed copies | w:apps/weavr/messages/en.json | key:error.update_not_a_release
+What a restart ends | a:locales/en.json | key:restart.about
+Only Claude Code goes on with its conversation | w:crates/adapter/src/lib.rs | claude_open_since
+Programs with a window close too | a:locales/en.json | key:restart.about_older
+Uninstalling on Windows | s:install.html | -
+What the uninstaller of the app leaves | a:packaging/windows/uninstall.ps1 | workspaces
+Uninstalling on Linux and macOS: derived from what the installer writes | w:install/install.sh | for name in weavr-core weavr; do
+Logging out deletes the keys from the secure store | w:apps/core/src/credentials.rs | fn log_out_in
+Stopping asks if terminals run | w:apps/weavr/messages/en.json | key:prompt.daemon_stop
+Most commands start the service | w:apps/weavr/src/commands.rs | let mut conn = match client::connect_or_start
+Taking the skill away | h:skill remove | Take the skill away
+
+# workspaces-tabs-panes.md
+The words | w:docs/kb/01-glossary.md | Workspace
+The order never depends on what an agent does | a:crates/model/src/tree.rs | The order never depends on what an
+Taking a workspace off the list | a:locales/en.json | key:project.forget_what
+Pinning | a:locales/en.json | key:menu.pin
+A description: 160 characters, only from a person | w:apps/weavr/messages/en.json | key:error.describe_from_session
+The signs | w:apps/weavr/messages/en.json | key:tui.signs
+Closing: what is idle ends, else a question | a:locales/en.json | key:terminals.closing_hint
+Undo closing: 8 seconds in the app | a:src/ui/closing.rs | TAKE_BACK
+The last screen of an ended program | w:apps/weavr/messages/en.json | key:tui.ended.no_screen
+A helper leaves 30 seconds after its end | w:docs/specs/2026-12-24-session-10.md | H-9
+
+# coding-agents.md
+A line in the app offers the skill | a:locales/en.json | key:teach.missing
+The nine tools and their commands | w:crates/adapter/templates/cursor.json | "programs"
+Who answers: only with a tested read-only way | w:crates/adapter/src/features.rs | pub fn can_answer
+Codex is not tested for it | w:crates/adapter/src/features.rs | support(codex, Feature::ReadOnly)
+The app offers four tools | a:crates/model/src/launch.rs | Provider::ALL
+Starting from the command | h:agents start | [TASK]
+States in the list | w:apps/weavr/messages/en.json | key:agents.state.background
+Words for the states in the app | a:locales/en.json | key:stage.thinking
+Background work, a click shows it: Claude Code and Antigravity | w:docs/specs/2026-12-24-adapter-11.md | K-4
+Waiting: 300 seconds | h:agents wait | 300
+Folders of the skill | w:crates/types/src/provider.rs | skills: Skills
+A copy changed by hand | h:skill install | --force
+MCP | h:mcp | the agent starts this, not you
+Templates of one's own | w:crates/client/src/paths.rs | pub fn agents_dir
+
+# keyboard-and-mouse.md
+All keys of the app (compared by check.py) | a:crates/model/src/keymap.rs | pub const TABLE
+All keys of the terminal interface (compared by check.py) | w:apps/weavr/src/tui/keymap.rs | pub const COMMANDS
+Copy, paste, new line | a:src/ui/keys.rs | pub fn press
+Shift+PageUp, menu key, Tab, Alt+Up | a:locales/en.json | key:keyboard.more
+Keys in the list | a:src/ui/column.rs | ("home", _)
+Ctrl and the wheel change the size of the text | a:src/ui/terminal.rs | TerminalEvent::TextSize
+Several lines into a shell: the app asks too | a:src/ui/pasting.rs | Paste::Asks
+More than 5,000 characters are folded | a:crates/model/src/open_paste.rs | pub const MOST
+Mouse in the terminal interface | w:apps/weavr/messages/en.json | key:tui.mouse.buttons
+10,000 lines | w:apps/weavr/src/tui/find.rs | HISTORY_LINES
+Several lines into a shell: a question | w:docs/specs/2026-12-23-session-7.md | P-4
+
+# settings.md
+What the app starts with | a:crates/model/src/settings.rs | impl Default for Settings
+What the left column is while it is small | a:crates/model/src/settings.rs | pub enum Strip
+Text size 9 to 28 | a:crates/model/src/settings.rs | LARGEST_TEXT
+Settings of the terminal interface | w:apps/weavr/src/settings.rs | pub struct Settings
+Texts of the terminal interface | w:apps/weavr/messages/en.json | key:tui.settings.about_going_on
+Notifications only while the window is not in front | a:locales/en.json | key:alerts.when
+The switches for the icon; a Mac has only the number | a:src/ui/settings_view.rs | A Mac has a number and no strip
+Show pasted text open | a:locales/en.json | key:terminals.open_pastes_hint
+WEAVR_LANG | w:apps/weavr/src/messages.rs | WEAVR_LANG
+WEAVR_HOME | w:crates/client/src/paths.rs | WEAVR_HOME
+Daily count and What is sent | w:apps/weavr/src/tui/count.rs | pub(super) fn count_rows
+WEAVR_NO_COUNT | w:apps/core/src/count.rs | WEAVR_NO_COUNT
+NO_COLOR | w:apps/weavr/src/tui/theme.rs | var("NO_COLOR")
+
+# desktop-app.md
+The field at the top left opens the command list | a:src/ui/column.rs | this.run(Command::Commands, window, cx)
+The strip still has every terminal | a:src/ui/strip.rs | pub fn draw_strip
+Pointing at it opens the column, and no terminal changes its size | a:src/ui/peek.rs | No terminal gets another size by it
+The bar through what went by, and none where a program fills the screen | a:src/ui/history_bar.rs | or the program fills the screen
+Which agents have marks for earlier prompts | a:src/earlier.rs | Provider::OpenCode | Provider::Codex => None
+Up to 20 marks | a:crates/model/src/marks.rs | pub const MOST
+Pinned lines, and when they go | a:src/marked.rs | pub fn look
+The margin with signs beside pins and prompts | a:src/ui/margin.rs | pub const WIDTH
+Up to 50 pasted lines are open in Claude Code | a:crates/model/src/open_paste.rs | pub const LINES
+The way back to the newest line | a:src/ui/frame.rs | fn draw_way_back
+What the icon in the taskbar says, and when | a:crates/model/src/taskbar.rs | pub fn look
+More than nine are 9+ | a:crates/model/src/taskbar.rs | "9+"
+The list of earlier prompts | a:src/ui/marks.rs | pub fn open_prompts
+What the app is | a:README.md | # Weavr App
+Words that the command list knows | a:locales/en.json | key:words.alone
+Messages and notifications | a:locales/en.json | key:alerts.never
+Closing the window | a:locales/en.json | key:about.keeps_running
+Stopping the service ends every terminal | h:daemon stop | every terminal it runs ends
+
+# terminal-interface.md
+Leaving | w:apps/weavr/messages/en.json | key:tui.cmd.leave
+One terminal in this window | h:session attach | Ctrl+B, then d
+Weavr inside Weavr | w:apps/weavr/messages/en.json | key:error.nested
+What only a person may do | w:apps/core/src/daemon/person.rs | pub(super) fn only
+Colours by the background of the terminal | w:apps/weavr/src/tui/theme.rs | pub fn automatic
+
+# commands.md
+All commands (compared by check.py) | h: | Start and look
+Exit codes | w:apps/weavr/src/commands.rs | EXIT_UNEXPECTED
+Which commands only a person may give | w:apps/core/src/daemon/person.rs | pub(super) fn only
+Only a person allows the daily count | w:apps/core/src/daemon/person.rs | Request::CountAnswer { yes: true
+Names | w:apps/weavr/messages/en.json | key:error.invalid_alias
+
+# account.md
+Connected, at the bottom left | a:locales/en.json | key:team.online
+Logging in with GitHub | w:apps/weavr/messages/en.json | key:tui.team.github
+What logging out ends | a:locales/en.json | key:team.log_out_what
+Several accounts: what waits, what ends | w:docs/specs/2026-12-26-identity-3.md | ### 3.1 What becomes of the account that is left
+Five accounts at most | w:apps/core/src/kept.rs | const MOST
+Switching on the Team page | a:locales/en.json | key:accounts.about
+Two accounts at GitHub | w:apps/weavr/messages/en.json | key:tui.accounts.github
+Computers of the account | h:devices | rename or remove one
+
+# teams.md
+Without a name: whoever has the link first | a:locales/en.json | key:team.invite_label
+The team one works with | a:src/ui/team_view.rs | "team.use"
+What the app does with a team: create, join, invite, use another | a:src/ui/team_view.rs | fn draw_team_itself
+Roles | w:docs/specs/2026-12-21-team-1.md | | Operation |
+A role gives no access | w:docs/kb/60-security.md | WR-SEC-09
+Who may do what | w:apps/weavr/messages/en.json | key:error.team_forbidden
+An invitation works once | a:locales/en.json | key:team.invited_who
+Whoever has the link first | h:team invite | --open
+The link holds the code | w:apps/core/src/teams.rs | The code inside an invite link
+Joining shares nothing | a:locales/en.json | key:team.joined
+The only owner | w:apps/weavr/messages/en.json | key:error.last_owner
+Leaving and removing end what was shared | w:apps/weavr/messages/en.json | key:team.removed
+
+# sharing.md
+Share, in the menu of a right click | a:locales/en.json | key:menu.share
+What they may do | a:locales/en.json | key:share.may_ask
+What they cannot do | a:locales/en.json | key:share.not_watch
+The agent has the permissions given there | a:locales/en.json | key:share.can_ask
+The four choices of what is approved | w:docs/specs/2026-12-24-policy-3.md | | Mode (`approval_mode`) |
+At most 30 an hour | a:locales/en.json | key:share.means_answers
+An answer read from the screen waits for its owner | w:docs/specs/2026-12-24-policy-3.md | A-5
+Later terminals and later members | a:locales/en.json | key:share.means_everyone
+A share follows the folder | a:crates/model/src/tree.rs | A share follows this one
+Times | h:grant | --duration
+Up to 365 days | w:apps/weavr/messages/en.json | key:error.grant_duration
+Taking back | h:revoke | --all
+
+# questions.md
+What one does with an answer before it goes | a:src/ui/questions_view.rs | "questions.send"
+Asking, 300 seconds | h:ask | 300
+What becomes of a question | a:locales/en.json | key:asked.waits_for_owner
+A question lives 24 hours | w:apps/core/src/conversation.rs | REQUEST_TTL_MS
+The computer is not connected | a:locales/en.json | key:asked.offline
+No reason is given for a no | h:inbox decline | not told why
+Yes, No, Later | a:locales/en.json | key:questions.way_live
+Write the answer | a:locales/en.json | key:questions.write
+It waits for a free agent and an empty row | a:locales/en.json | key:questions.queued
+Who can be given a question: the templates with an input row | w:crates/adapter/templates/antigravity.json | "input"
+Writing the answer oneself | h:inbox release | --text
+
+# team-messages.md
+Rooms, 2,000 messages, 14 days | w:docs/specs/2026-12-25-conversation-4.md | S-1
+Waiting for a computer that is off | w:docs/specs/2026-12-25-conversation-4.md | S-2
+Messages are not kept on the server | a:locales/en.json | key:talk.passes
+Enter and Shift+Enter | a:locales/en.json | key:talk.enter_sends
+Team commands | w:docs/specs/2026-12-25-conversation-4.md | ### 3.3 Team commands
+Nothing goes to an agent without a press | w:docs/specs/2026-12-25-conversation-4.md | C-4
+Everyone in a message | w:docs/specs/2026-12-28-conversation-8.md | E-3
+A command that runs by itself, and what it means | a:locales/en.json | key:talk.alone_what
+Ten commands an hour | a:crates/model/src/talk.rs | pub const AN_HOUR
+Where Weavr cannot tell who sees the terminal | a:crates/model/src/unseen.rs | live.as_ref().is_some_and(Vec::is_empty)
+Not free for ten minutes | a:src/ui/mods_unseen.rs | const WAITS
+One's own commands in the list, shown or not | a:crates/model/src/writing.rs | pub fn shown_in
+Pull requests and issues by # | a:src/ui/numbers.rs | pub fn look_at_numbers
+When its owner is asked after all | w:docs/specs/2026-12-28-conversation-8.md | B-8
+Teammates see the name only | a:locales/en.json | key:talk.sees_what
+The line that the agent gets | a:locales/en.json | key:talk.line
+
+# browser.md
+What a paired browser may do | w:apps/weavr/messages/en.json | key:remote.allows
+Its page comes from Weavr's server | a:locales/en.json | key:remote.page
+The code: once, five minutes | w:apps/weavr/messages/en.json | key:remote.pair_waits
+The app shows the picture too, where it fits | a:src/ui/pair_picture.rs | pub fn fits_in
+Browsers that are new enough | w:docs/specs/2026-12-22-remote-1.md | A browser without X25519
+90 days | w:docs/specs/2026-12-22-remote-1.md | D-6
+Size, phone, narrow screens | w:docs/specs/2026-12-22-remote-1.md | "Fit to this screen"
+Keys that the browser keeps, F6 | w:docs/specs/2026-12-22-remote-1.md | Keys the browser keeps
+Cutting off turns it off | w:docs/specs/2026-12-22-remote-1.md | Cutting off means turning off.
+Background work in the browser | w:docs/specs/2026-12-26-remote-3.md | what it started
+Turning on and pairing only by a person | w:apps/core/src/daemon/person.rs | Request::RemotePair
+What was typed may still run | w:apps/weavr/messages/en.json | key:remote.may_go_on
+
+# mods-and-themes.md
+What a permission says | a:locales/en.json | key:mods.may_terminals
+Starting agents, seen first or not | a:locales/en.json | key:mods.starts_unasked_hint
+Working with one's logins | a:locales/en.json | key:mods.may_logins
+What a mod wrote and its errors, on its page | a:src/ui/mods_view.rs | let said = (!m.said.is_empty())
+How many lines and agents go unseen | a:docs/mods.md | six agents start unseen in an hour
+An entry opens as a page of its own | a:src/ui/gallery_view.rs | pub fn draw_entry
+Its README | a:src/ui/readme_view.rs | pub fn draw_readme
+Mods in the left column | a:src/ui/mods_list.rs | pub fn draw_mods_part
+A small panel at the left or right | a:src/ui/mods.rs | pub fn shrink_panel
+What a mod can never do | a:locales/en.json | key:mods.may_not
+Whether somebody has looked | a:locales/en.json | key:mods.not_looked_at
+Where a mod or theme may come from | a:locales/en.json | key:mods.from_hint
+Stopped mods | a:locales/en.json | key:mods.stopped_failed
+What stands in the gallery today | s:gallery.json | -
+What a removed mod takes with it | a:locales/en.json | key:mods.remove_what
+
+# write-a-mod.md
+The interface | a:docs/mods.md | ## Your first mod
+What a script finds | a:crates/mods/src/prelude.js | const weavr = {
+An unknown field is an error | a:crates/model/src/mods.rs | struct Written {
+The folder has the name of the id | a:src/mods/store.rs | the folder is called
+Another name of the folder is shown as a mistake | a:src/mods/store.rs | const NAME
+A new permission stops the mod | a:locales/en.json | key:mods.asks_more
+
+# mod-reference.md
+Fields | a:docs/mods.md | ## mod.json
+Rules for the id | a:crates/model/src/mods.rs | pub fn id_is_good
+Sizes of a panel | a:crates/model/src/mods.rs | Side::Left | Side::Right => (160, 900)
+Calls | a:crates/mods/src/prelude.js | const weavr = {
+What each call needs | a:crates/model/src/calls.rs | pub fn read(
+Commands a mod may run | a:crates/model/src/calls.rs | pub const COMMANDS
+Starting an agent | a:docs/mods.md | **Starting an agent.**
+Six an hour, three at a time | a:docs/mods.md | six agents start unseen in an hour
+A press holds 3 seconds | a:src/ui/mods.rs | const PRESSED
+3 seconds between notices | a:src/ui/mods.rs | const BETWEEN_NOTICES
+64 calls, timers of a second | a:crates/mods/src/prelude.js | const MOST_CALLS
+Parts and what they take | a:crates/model/src/parts.rs | "column" | "row" | "scroll" =>
+A part or an icon that is not known | a:docs/mods.md | **A Weavr that does not know a part or an icon**
+A choice, several of a list, what a row says | a:docs/mods.md | **Several of a list.**
+Another order | a:docs/mods.md | **Another order.**
+A menu | a:docs/mods.md | **A menu of a part.**
+Logins of gh, and what is refused | a:crates/model/src/gh.rs | pub fn for_a_mod
+A panel that is a line | a:crates/model/src/mods.rs | const HIGHER_THAN_A_LINE
+200 choices | a:crates/model/src/parts.rs | pub const MOST: usize = 200
+12 parts of a ring | a:crates/model/src/pictures.rs | pub const MOST: usize = 12
+60 bars | a:crates/model/src/pictures.rs | pub const MOST: usize = 60
+3000 parts, 8000 bytes | a:crates/model/src/parts.rs | pub const MOST_PARTS
+Time, memory | a:crates/mods/src/lib.rs | impl Default for Limits
+A program: 30 seconds; an answer: 2 MB | a:src/mods/outside.rs | const PROGRAM
+4 MB of scripts, 1 MB kept | a:src/mods/store.rs | const LARGEST_SCRIPTS
+400 files, 20 MB | a:src/mods/bring.rs | const MOST_FILES
+
+# make-a-theme.md
+Fields | a:docs/mods.md | ## Themes
+Names of the colours | a:crates/model/src/theme.rs | pub const DARK
+What is hard to read | a:crates/model/src/theme.rs | pub fn unreadable
+Colours that are not used | a:locales/en.json | key:mods.colours_not_used
+
+# publish.md
+How the gallery fills | w:docs/specs/2026-12-26-mods-2.md | ## 2. The list
+What is shown | a:docs/mods.md | ## Give it to others
+Usually a few hours | s:mods.html | -
+Replacing a copy | a:locales/en.json | key:mods.replace_changed
+
+# what-the-server-sees.md
+Who sees what | w:docs/kb/60-security.md | ## Data classes
+Principles | w:docs/kb/60-security.md | WR-SEC-01
+A server that was taken over | w:docs/kb/60-security.md | A curious or compromised server.
+The page comes from the server | w:docs/specs/2026-12-22-remote-1.md | ### 3.11 What does it not protect against?
+An account that was taken over | w:docs/kb/60-security.md | The owner's own account is taken over.
+A gate, not a hard boundary | w:docs/kb/60-security.md | This is a gate, not a hard boundary
+Messages of the team | w:docs/specs/2026-12-25-conversation-4.md | S-1
+No connection without an account | w:apps/weavr/messages/en.json | key:status.local
+What the daily count sends, and only after a yes | w:docs/specs/2026-12-26-count-1.md | ### 3.2 What is sent
+Its connection is apart from the account | w:docs/specs/2026-12-26-count-1.md | AC-15
+What is kept of it | w:docs/specs/2026-12-26-count-1.md | ### 3.5 At the other end
+The terminal interface asks once | w:apps/weavr/src/tui/count.rs | pub fn count_due
+The looks for a new version | w:README.md | once a day it asks weavr.dev
+What GitHub learns | w:docs/specs/2026-12-26-update-3.md | ## 5. What GitHub learns
+What two places do not protect | w:docs/specs/2026-12-26-update-3.md | ## 6. What this does not protect
+What mods reach | w:README.md | a mod reaches only the addresses
+What the server keeps | w:README.md | **What the server keeps:**
+What it knows while the computer is connected | w:README.md | **What it knows while you are connected:**
+What passes through it | w:README.md | **What passes through it:**
+The gallery's address | a:crates/model/src/gallery.rs | pub const ADDRESS
+The README of an entry comes from weavr.dev | a:crates/model/src/readme.rs | pub const SITE
+A list of pull requests asks GitHub about up to five repositories | a:crates/model/src/numbers.rs | const REPOSITORIES
+
+# files.md
+The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from
+Files of the service | w:crates/client/src/paths.rs | daemon.lock
+The socket on Linux and macOS | w:apps/core/src/ipc/transport.rs | weavr.sock
+account.json | w:crates/client/src/account.rs | account.json
+count.json | w:apps/core/src/count.rs | count.json
+Messages: 2,000 | w:docs/specs/2026-12-25-conversation-4.md | S-1
+Mods and designs | a:src/mods/store.rs | const FOLDER
+The last screen is never written down | w:docs/kb/60-security.md | never written to disk
+
+# troubleshooting.md
+A blocked installation | s:install.ps1 | -
+weavr-core is missing | w:apps/weavr/messages/en.json | key:error.core_missing
+GitHub gave no answer | w:apps/weavr/messages/en.json | key:error.update_github_unreachable
+GitHub does not have it yet | w:apps/weavr/messages/en.json | key:error.update_not_at_github
+Two different files | w:apps/weavr/messages/en.json | key:error.update_sources_differ
+The line before typed commands | w:apps/weavr/messages/en.json | key:notice.update_differs
+After these it looks again within the hour | w:apps/core/src/updates.rs | const SOON
+The app shows the word only | a:src/ui/shell.rs | "refused.other"
+Where programs are looked for | w:crates/client/src/search.rs | pub fn search_path
+How an agent is read | h:agents explain | when the state shown for an agent is wrong
+An agent goes on only when it is certain | w:docs/specs/2026-12-24-adapter-13.md | G-2
+Ended with a code | a:locales/en.json | key:pane.ended_code
+Colours: COLORTERM, NO_COLOR | w:apps/weavr/src/tui/theme.rs | "COLORTERM"
+The window does not answer | a:locales/en.json | key:shut.no_answer
+As administrator | a:locales/en.json | key:shut.not_allowed
+A command from inside a terminal | w:apps/weavr/messages/en.json | key:error.refused_from_session
+HTTPS and WebSocket | w:apps/weavr/messages/en.json | key:error.server_unreachable
+Why a question waits | a:locales/en.json | key:questions.waits_typing
+States of the browser, the code | w:docs/specs/2026-12-22-remote-1.md | D-6
+
+# faq.md
+Licence | w:Cargo.toml | license =
+What the daily count tells | w:docs/specs/2026-12-26-count-1.md | ### 3.2 What is sent
+The shell without a choice | w:crates/session/src/pty.rs | new_default_prog
+An agent that answers asks nobody | w:docs/specs/2026-12-24-policy-3.md | A-8
+The server is closed | w:docs/kb/01-glossary.md | Its server side is closed source
+
+# words.md
+The words | w:docs/kb/01-glossary.md | ## Local work

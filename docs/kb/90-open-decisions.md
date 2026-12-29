@@ -1,6 +1,6 @@
 # 90 · Open decisions
 
-> Last updated: 2026-12-22 (v1.1)
+> Last updated: 2026-12-27 (v1.3)
 
 Topics that wait for a decision are kept here. Ids are not reused; a closed topic is not deleted, it stays as "Closed" with the place where the decision is written. Once the repository is public, new questions are better opened as GitHub issues (🟡); this file then stays as the index.
 
@@ -17,7 +17,7 @@ When a decision is made, the date, the options considered, the reason and the ac
 | Id | Question | Starting proposal (🟡) | Evidence that decides it | What does it block? |
 | --- | --- | --- | --- | --- |
 | OQ-06 | If the sender is offline when the owner approves the answer, where and how long does the answer wait? | It waits on the target device; the server keeps only the state; it is delivered when the sender connects while the target is online | Need for offline delivery, deletion policy | `conversation-1`, B4 |
-| OQ-09 | How long are decision records and de-duplication records kept? | De-duplication records at least as long as retries are allowed | Legal requirements, storage cost | B4 pilot |
+| OQ-09 | How long are de-duplication records kept? Decision records at the server: twelve months (✅ 2026-12-27, decided by: founder) | At least as long as retries are allowed | Legal requirements, storage cost | B4 pilot |
 | OQ-15 | What are the longest grant durations, the default request limits and the scope of team policy? Can a grant be given to a whole team? | Ask 24 hours, task 8 hours, view and control 1 hour; a team admin can only narrow; no grant to a whole team | Use seen in the first pilot | Approval of `policy-1`. `policy-2` records what the founder asked for since (longer and unlimited grants, everyone on a team) |
 | OQ-07 | How is end-to-end encryption designed? | Sample data in the pilot; a separate design and review before real use and live streams | Trust in the server, several devices, recovery needs | B6; a pilot with real data. `remote-1` proposes an answer for your own devices only |
 | OQ-13 | Should the owner be able to approve from another device or a browser? If so, how does the target device trust that approval, and is it acceptable that an unapproved draft passes the server? | Remote approval is a setting turned on at the device, off by default. While off, the web shows only who a waiting request is from, its capability, its session and the time left; approval is given at the device. While on, the question and the draft go to the owner's client in transit; the price is that, until there is encryption, the server can see the unapproved draft in transit. For task, view and control, approval only at the device or with a signature the device can check | Threat model review; whether users expect to approve from a phone | `conversation-1`, B4; B5, B6 |
@@ -27,6 +27,7 @@ When a decision is made, the date, the options considered, the reason and the ac
 | OQ-22 | What does "read-only" cover in the ask capability: which files, network and external tools? Which adapter features are mandatory; is the adapter checked before the owner accepts; how does "answer with a chosen summary" work; does a grant go on if the agent or the folder changes in the same session? | Read-only: no writing, no commands, no network or external tools, reading only inside the workspace. For a question from someone else, `read_only` and `no_context_pollution` are mandatory | Provider experiments (K0 P1) | `adapter-1`, `conversation-1`; B2, B4 |
 | OQ-23 | Missing details of the decision order: a code and request state for each refusal, one table for delivery and request states, dependencies between capabilities, duration per capability, overlapping grants, the effect of a narrower policy, which team counts when there are several, whose clock counts, what triggers delivery of a waiting answer | One table in the next version of `policy-1` and `protocol-1` | Spec review | The second version of `policy-1` and `protocol-1`; the B4 plan |
 | OQ-24 | Can someone without a grant ask the session's owner for one? The texts say "ask for permission" but there is no command and no envelope for it | A request without content, open only to teammates; in its own slice | Use in the pilot | Its own slice; after B4 |
+| OQ-26 | Does the question about the daily count (ADR-0024) say enough for a yes to hold? The page about privacy is on weavr.dev and names who is responsible and an address (✅ 2026-12-27, decided by: founder) | Ask first and send nothing without a yes (decided); change the texts if a lawyer asks for it | The answer of a lawyer, for the EU (GDPR, Article 5(3) of the ePrivacy Directive) and for Türkiye (KVKK) | Nothing; a new question to everybody if the text has to say more |
 
 ## Decisions that block a module boundary
 

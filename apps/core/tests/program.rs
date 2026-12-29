@@ -47,6 +47,7 @@ fn in_the_foreground_it_ends_with_who_started_it() {
     let child = Command::new(EXE)
         .arg(weavr_client::WITH_PARENT)
         .env("WEAVR_HOME", home.path())
+        .env("WEAVR_NO_COUNT", "1")
         .env("WEAVR_CREDENTIAL_FILE", home.path().join("credential.test"))
         .stdin(Stdio::piped())
         .spawn()

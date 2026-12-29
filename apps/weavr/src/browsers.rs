@@ -1,15 +1,20 @@
 //! `weavr remote …` (`remote-1` §4.1), and how every surface names browsers and what they do.
 //! The rules live in the local service; this surface says them.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::time::Duration;
+
+use weavr_types::Capability;
 
 use crate::account;
 use crate::commands::{
     EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
     call, confirmed, failure, interactive, logged_in, print_json, printable, unexpected,
 };
-use crate::ipc::{Connection, PairState, RemoteCut, RemoteShared, RemoteStatus, Request, Response};
+use crate::ipc::{
+    Connection, PairPicture, PairState, RemoteBrowser, RemoteCut, RemoteShared, RemoteStatus,
+    Request, Response,
+};
 use crate::messages::Messages;
 use crate::output::{iso8601_utc, now_ms};
 use crate::paths::StatePaths;
@@ -218,6 +223,16 @@ pub(crate) fn reply_failure(m: &Messages, paths: &StatePaths, reply: Response) -
         "credential_missing" => (EXIT_USAGE, "error.credential_missing"),
         "remote_off" => (EXIT_USAGE, "error.remote_off"),
         "remote_on_failed" => (EXIT_UNEXPECTED, "error.remote_on_failed"),
+        "remote_notices_failed" | "remote_notices_not_saved" => {
+            let file = paths.root.join("notices.json").display().to_string();
+            let key = format!("error.{code}");
+            return failure(EXIT_UNEXPECTED, m.fmt(&key, &[("file", &file)]));
+        }
+        "remote_messages_failed" => (EXIT_UNEXPECTED, "error.remote_messages_failed"),
+        "remote_messages_not_saved" => (EXIT_UNEXPECTED, "error.remote_messages_not_saved"),
+        "remote_approval_failed" => (EXIT_UNEXPECTED, "error.remote_approval_failed"),
+        "remote_approval_not_saved" => (EXIT_UNEXPECTED, "error.remote_approval_not_saved"),
+        "capability_unavailable" => (EXIT_REFUSED, "ask.capability_unavailable"),
         _ => return unexpected(m, code),
     };
     failure(exit, m.fmt(key, &[("file", &settings_file(paths))]))
@@ -274,21 +289,33 @@ pub(crate) async fn status(
             })
         });
         let browsers = status.browsers.iter().map(|b| {
-            serde_json::json!({
+            let mut browser = serde_json::json!({
                 "id": b.id,
                 "label": b.label,
                 "paired_at": iso8601_utc(b.paired_at_ms),
                 "last_used_at": iso8601_utc(b.last_used_at_ms),
-            })
+            });
+            // Nothing from a service that does not offer it.
+            if let Some(may) = b.remote_approval {
+                browser["remote_approval"] = may.into();
+            }
+            if let Some(may) = b.remote_messages {
+                browser["remote_messages"] = may.into();
+            }
+            browser
         });
         let (watching, shared) = live_json(&status);
-        let out = serde_json::json!({
+        let mut out = serde_json::json!({
             "on": status.on,
             "connected": connected.collect::<Vec<_>>(),
             "browsers": browsers.collect::<Vec<_>>(),
             "watching": watching,
             "shared": shared,
         });
+        // Nothing from a service that is from before the switch.
+        if let Some(on) = status.notices {
+            out["notices"] = on.into();
+        }
         return print_json(&out, m);
     }
     println!(
@@ -306,6 +333,9 @@ pub(crate) async fn status(
     for line in live_lines(m, &status) {
         println!("{line}");
     }
+    if let Some(on) = status.notices {
+        println!("{}", notices_line(m, on));
+    }
     if status.browsers.is_empty() {
         println!("{}", m.get("remote.none_paired"));
         return Ok(());
@@ -319,6 +349,154 @@ pub(crate) async fn status(
             iso8601_utc(b.last_used_at_ms)
         );
     }
+    for switch in [DeviceSwitch::Questions, DeviceSwitch::Messages] {
+        let may = status.browsers.iter();
+        let may = may.filter(|b| switch.of(b) == Some(true));
+        let names: Vec<String> = may.map(|b| shown(&b.label, &b.id)).collect();
+        if !names.is_empty() {
+            let args = [("browsers", names.join(", "))];
+            let which = switch.key("which");
+            println!("{}", crate::team::fmt_owned(m, &which, &args));
+        }
+    }
+    Ok(())
+}
+
+/// How the switch for the owner's phones stands (`notify-1` N-6).
+fn notices_line(m: &Messages, on: bool) -> String {
+    m.get(match on {
+        true => "remote.notices.on",
+        false => "remote.notices.off",
+    })
+}
+
+/// `weavr remote notices on` and `off`.
+pub(crate) async fn set_notices(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    on: bool,
+) -> Outcome {
+    change(conn, paths, m, Request::RemoteNotices { on }).await?;
+    println!("{}", notices_line(m, on));
+    Ok(())
+}
+
+/// What a paired browser or phone may do beside the terminals, each by a switch of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceSwitch {
+    /// Decide on questions of teammates (`conversation-6`).
+    Questions,
+    /// Read and write messages of the team (`conversation-9`).
+    Messages,
+}
+
+impl DeviceSwitch {
+    fn name(self) -> &'static str {
+        match self {
+            DeviceSwitch::Questions => "approval",
+            DeviceSwitch::Messages => "messages",
+        }
+    }
+
+    fn key(self, what: &str) -> String {
+        format!("remote.{}.{what}", self.name())
+    }
+
+    /// How it stands; `None`: the service or this build does not offer it.
+    pub(crate) fn of(self, browser: &RemoteBrowser) -> Option<bool> {
+        match self {
+            DeviceSwitch::Questions => browser.remote_approval,
+            DeviceSwitch::Messages => browser.remote_messages,
+        }
+    }
+
+    pub(crate) fn request(self, on: bool, browser: Option<String>) -> Request {
+        match self {
+            DeviceSwitch::Questions => Request::RemoteApproval { on, browser },
+            DeviceSwitch::Messages => Request::RemoteMessages { on, browser },
+        }
+    }
+
+    /// What a person reads before a yes, on every surface (`conversation-6` S-3, `conversation-9`
+    /// S-2).
+    pub(crate) fn before(self, m: &Messages, browser: &str) -> [String; 3] {
+        ["can", "who", "not_here"].map(|key| m.fmt(&self.key(key), &[("browser", browser)]))
+    }
+}
+
+/// `weavr remote-approval on`, `weavr remote messages on`.
+pub(crate) async fn let_device(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    switch: DeviceSwitch,
+    wanted: &str,
+) -> Outcome {
+    let closed = || match switch {
+        DeviceSwitch::Questions => failure(EXIT_REFUSED, m.get("ask.capability_unavailable")),
+        DeviceSwitch::Messages => failure(EXIT_UNEXPECTED, m.get("error.older_service")),
+    };
+    if switch == DeviceSwitch::Questions && !Capability::Ask.may_be_approved_in_browser() {
+        return Err(closed());
+    }
+    let of = |kind: &str, what: &str| format!("{kind}_{}{what}", switch.name());
+    account_needed(paths, m)?;
+    // Refused from inside a session before anything is asked or shown.
+    match call(conn, m, Request::PersonCheck).await? {
+        Response::Json { .. } => {}
+        other => return Err(reply_failure(m, paths, other)),
+    }
+    let status = status_now(conn, paths, m).await?;
+    if !status.on {
+        let key = of("error.remote", "_off");
+        return Err(failure(EXIT_USAGE, m.get(&key)));
+    }
+    let browser = one_browser(m, &status.browsers, wanted)?;
+    let Some(is_on) = switch.of(browser) else {
+        return Err(closed());
+    };
+    let name = shown(&browser.label, &browser.id);
+    let id = printable(&browser.id);
+    let args = [("browser", name.as_str()), ("id", &id)];
+    if !is_on {
+        // Nobody says yes to this without reading it: there is no option for that.
+        let said = switch.before(m, &name).join("\n");
+        if !interactive() {
+            println!("{said}");
+            let key = of("error.confirm_remote", "");
+            return Err(failure(EXIT_USAGE, m.get(&key)));
+        }
+        eprintln!("{said}");
+        if !confirmed(&m.fmt(&of("prompt.remote", ""), &args)) {
+            return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
+        }
+        let request = switch.request(true, Some(browser.id.clone()));
+        change(conn, paths, m, request).await?;
+    }
+    println!("{}", m.fmt(&switch.key("on"), &args));
+    Ok(())
+}
+
+/// The same with `off`: from one browser, or from all. Anybody may, also an agent.
+pub(crate) async fn end_device(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    switch: DeviceSwitch,
+    wanted: Option<&str>,
+) -> Outcome {
+    let Some(wanted) = wanted else {
+        change(conn, paths, m, switch.request(false, None)).await?;
+        println!("{}", m.get(&switch.key("off_all")));
+        return Ok(());
+    };
+    let status = status_now(conn, paths, m).await?;
+    let browser = one_browser(m, &status.browsers, wanted)?;
+    let request = switch.request(false, Some(browser.id.clone()));
+    change(conn, paths, m, request).await?;
+    let name = shown(&browser.label, &browser.id);
+    println!("{}", m.fmt(&switch.key("off"), &[("browser", &name)]));
     Ok(())
 }
 
@@ -405,6 +583,11 @@ fn settings_file(paths: &StatePaths) -> String {
     paths.root.join("remote.json").display().to_string()
 }
 
+/// What a person reads before a code is shown, on every surface (`remote-1` §8, question 1).
+pub(crate) fn before_pairing(m: &Messages) -> [String; 2] {
+    ["remote.allows", "remote.page"].map(|key| m.get(key))
+}
+
 /// `weavr remote pair`: says what it allows, shows a code and waits for the browser.
 pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages) -> Outcome {
     let account = logged_in(conn, paths, m).await?;
@@ -417,7 +600,7 @@ pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages
     if !on && !interactive() {
         return Err(failure(EXIT_USAGE, m.get("error.remote_off")));
     }
-    println!("{}", m.get("remote.allows"));
+    println!("{}", before_pairing(m).join("\n"));
     if !on {
         if !confirmed(&m.get("prompt.remote_on")) {
             return Err(failure(EXIT_USAGE, m.get("error.cancelled")));
@@ -440,6 +623,11 @@ pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages
         m.fmt("remote.pair_where", &args),
         code.0
     );
+    if let Some(picture) = PairPicture::new(&account, &code)
+        && let Some(lines) = for_this_terminal(&picture)
+    {
+        println!("{}\n\n{}\n", m.get("remote.pair_camera"), lines.join("\n"));
+    }
     println!("{}", m.fmt("remote.pair_waits", &[("minutes", &minutes)]));
     let _ = std::io::stdout().flush();
     loop {
@@ -464,7 +652,68 @@ pub(crate) async fn pair(conn: &mut Connection, paths: &StatePaths, m: &Messages
     }
 }
 
-/// `weavr remote forget`: `wanted` is an id or a name, whatever its case.
+/// The picture as this terminal can show it; `None` where it does not fit whole or where nobody
+/// looks at it (`remote-4` C-4). The code stands above it in any case.
+fn for_this_terminal(picture: &PairPicture) -> Option<Vec<String>> {
+    if !std::io::stdout().is_terminal() || !draws_colours() {
+        return None;
+    }
+    let size = crossterm::terminal::size().ok()?;
+    picture_lines(picture, size)
+}
+
+#[cfg(windows)]
+fn draws_colours() -> bool {
+    crossterm::ansi_support::supports_ansi()
+}
+
+#[cfg(not(windows))]
+fn draws_colours() -> bool {
+    std::env::var("TERM").is_ok_and(|term| term != "dumb")
+}
+
+/// Black on white from the part of the palette that no theme changes: a camera reads nothing else.
+fn picture_lines(picture: &PairPicture, (cols, rows): (u16, u16)) -> Option<Vec<String>> {
+    let lines = picture.lines();
+    // Below it stand an empty line, the one that says it waits (two, when it is long) and the
+    // cursor.
+    let fits = picture.width() < usize::from(cols) && lines.len() + 4 <= usize::from(rows);
+    let drawn = |line: String| format!("\x1b[38;5;16;48;5;231m{line}\x1b[0m");
+    fits.then(|| lines.into_iter().map(drawn).collect())
+}
+
+/// The paired browser that a person means: `wanted` is an id or a name, whatever its case.
+fn one_browser<'a>(
+    m: &Messages,
+    browsers: &'a [RemoteBrowser],
+    wanted: &str,
+) -> Result<&'a RemoteBrowser, Failure> {
+    let name = wanted.to_lowercase();
+    let mut found = browsers
+        .iter()
+        .filter(|b| b.id == wanted || b.label.to_lowercase() == name);
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(one),
+        (None, _) => {
+            let args = [("browser", wanted)];
+            Err(failure(
+                EXIT_UNREACHABLE,
+                m.fmt("error.remote_browser_unknown", &args),
+            ))
+        }
+        (Some(first), Some(second)) => {
+            let ids = [first, second].into_iter().chain(found);
+            let ids: Vec<String> = ids.map(|b| printable(&b.id)).collect();
+            let args = [("browser", wanted), ("ids", &ids.join(", "))];
+            Err(failure(
+                EXIT_USAGE,
+                m.fmt("error.remote_browser_ambiguous", &args),
+            ))
+        }
+    }
+}
+
+/// `weavr remote forget`.
 pub(crate) async fn forget(
     conn: &mut Connection,
     paths: &StatePaths,
@@ -473,29 +722,7 @@ pub(crate) async fn forget(
 ) -> Outcome {
     account_needed(paths, m)?;
     let browsers = status_now(conn, paths, m).await?.browsers;
-    let name = wanted.to_lowercase();
-    let mut found = browsers
-        .iter()
-        .filter(|b| b.id == wanted || b.label.to_lowercase() == name);
-    let browser = match (found.next(), found.next()) {
-        (Some(one), None) => one,
-        (None, _) => {
-            let args = [("browser", wanted)];
-            return Err(failure(
-                EXIT_UNREACHABLE,
-                m.fmt("error.remote_browser_unknown", &args),
-            ));
-        }
-        (Some(first), Some(second)) => {
-            let ids = [first, second].into_iter().chain(found);
-            let ids: Vec<String> = ids.map(|b| printable(&b.id)).collect();
-            let args = [("browser", wanted), ("ids", &ids.join(", "))];
-            return Err(failure(
-                EXIT_USAGE,
-                m.fmt("error.remote_browser_ambiguous", &args),
-            ));
-        }
-    };
+    let browser = one_browser(m, &browsers, wanted)?;
     let request = Request::RemoteForget {
         browser: browser.id.clone(),
     };
@@ -521,6 +748,29 @@ fn say_cut(text: String, saved: bool) -> Outcome {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn ac_7_the_picture_is_shown_whole_or_not_at_all() {
+        let account = account::Account {
+            server: "https://app.weavr.dev".into(),
+            account_id: "acc_1".into(),
+            login: "elif".into(),
+            device_id: "dev_1112131415161718191a1b1c".into(),
+            device_name: "desk".into(),
+            team: None,
+        };
+        let code = crate::ipc::PairCode("7K3M-Q2XV-9TBD-H4NE".into());
+        let picture = PairPicture::new(&account, &code).unwrap();
+        let (wide, high) = (picture.width() as u16, picture.lines().len() as u16);
+        let shown = picture_lines(&picture, (wide + 1, high + 4)).unwrap();
+        assert_eq!(shown.len(), picture.lines().len());
+        // Its own colours on every line, and the terminal's again after it.
+        for line in &shown {
+            assert!(line.starts_with("\x1b[38;5;16;48;5;231m") && line.ends_with("\x1b[0m"));
+        }
+        assert_eq!(picture_lines(&picture, (wide, high + 4)), None);
+        assert_eq!(picture_lines(&picture, (wide + 1, high + 3)), None);
+    }
 
     #[test]
     fn time_is_said_in_words_of_the_language() {
@@ -576,6 +826,36 @@ mod tests {
                 ..RemoteCut::default()
             };
             assert_eq!(cut(&m, &paths, &nobody, FEW), m.get("remote.turned_off"));
+        }
+    }
+
+    /// `remote-1` §3.11, item 1, is accepted only for somebody who was told.
+    #[test]
+    fn who_pairs_is_told_where_the_page_comes_from_and_what_follows() {
+        for (language, parts) in [
+            (
+                "en",
+                [
+                    "can do on this computer what you can do",
+                    "comes from Weavr's server",
+                    "changed page",
+                    "turn remote access off",
+                ],
+            ),
+            (
+                "tr",
+                [
+                    "senin yapabildiğin her şeyi yapabilir",
+                    "Weavr'ın sunucusundan gelir",
+                    "değiştirilmiş bir sayfa",
+                    "uzaktan erişimi kapat",
+                ],
+            ),
+        ] {
+            let told = before_pairing(&Messages::for_language(language)).join("\n");
+            for part in parts {
+                assert!(told.contains(part), "{part}: {told}");
+            }
         }
     }
 

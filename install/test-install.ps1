@@ -73,8 +73,27 @@ Write-Release "latest" $null $null
 Write-Release "9.9.9" ("0" * 64) $null
 Write-Release "9.9.8" $null "http://example.com/weavr.zip"
 Write-Release "0.0.1" $null $null -WithoutCore
+# The files are elsewhere, as at GitHub: once behind a forwarding, and once nobody answers there.
+Write-Release "9.9.7" $null "$base/releases/elsewhere/weavr-9.9.7-windows-x86_64.zip"
+Write-Release "9.9.6" $null "$base/releases/nowhere/weavr-9.9.6-windows-x86_64.zip"
+Write-Release "9.9.5" ("0" * 64) "$base/releases/nowhere/weavr-9.9.5-windows-x86_64.zip"
+[IO.File]::WriteAllText("$root\server.py", @'
+import functools, http.server, sys
 
-$server = Start-Process -FilePath python -ArgumentList @("-m", "http.server", $port, "--bind", "127.0.0.1", "--directory", $serve) -PassThru -WindowStyle Hidden
+
+class Files(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if not self.path.startswith("/releases/elsewhere/"):
+            return super().do_GET()
+        self.send_response(302)
+        self.send_header("Location", self.path.replace("/elsewhere/", "/files/"))
+        self.end_headers()
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), functools.partial(Files, directory=sys.argv[2])).serve_forever()
+'@)
+
+$server = Start-Process -FilePath python -ArgumentList @("`"$root\server.py`"", $port, "`"$serve`"") -PassThru -WindowStyle Hidden
 $daemon = $null
 try {
     # Until it answers: on a busy machine Python takes longer to start than any fixed pause.
@@ -92,6 +111,10 @@ try {
     $out = Invoke-Installer $common
     $corePath = Join-Path $installDir "weavr-core.exe"
     Check "fresh install" ((Test-Path $exePath) -and (Test-Path $corePath) -and $out -match "weavr \d+\.\d+\.\d+") $out
+    # Said before anything changes: where it goes, and that new versions come by themselves.
+    $before = ($out -split "installed weavr|kuruldu")[0]
+    Check "it is said beforehand that new versions come, and how to turn that off" ($before -match "weavr update --off" -and $before -notmatch "PATH") $out
+    Check "and nothing was turned off that nobody asked for" (-not (Test-Path (Join-Path $weavrHome "update.json")))
 
     # Update while the installed weavr runs as a local service: it keeps running.
     New-Item -ItemType Directory -Force $weavrHome | Out-Null
@@ -118,6 +141,14 @@ try {
 
     $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.8" })
     Check "a manifest pointing to plain HTTP is refused" ($out -match "HTTPS" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
+
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.7" })
+    Check "a download that is forwarded is followed" ($out -match "installed weavr|weavr \S+ kuruldu" -and $out -notmatch "releases/files") $out
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.6" })
+    Check "if nobody answers there, the copy beside the list is taken" ($out -match "installed weavr|weavr \S+ kuruldu" -and $out -match "$base/releases/files/weavr-9\.9\.6-") $out
+    $before = (Get-Sha256 $exePath) + (Get-Sha256 $corePath)
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.5" })
+    Check "and it is compared like any other" ($out -match "checksum|toplam" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
 
     $out = Invoke-Installer @{ WEAVR_RELEASES_URL = "http://example.com/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_NO_MODIFY_PATH = "1" }
     Check "plain HTTP releases are refused" ($out -match "HTTPS") $out
@@ -186,6 +217,24 @@ try {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($freshKey, $false)
     }
 
+    # Without the daily look: the command turns it off, before the service would look a first time.
+    # A home of its own, so that no other Weavr of this computer is asked. Inside a terminal of
+    # Weavr the service refuses this to everybody, and this check fails there. That it goes on at
+    # all is part of it: the service that was started must not keep the output open.
+    $quiet = Join-Path $root "quiet"
+    $out = Invoke-Installer ($common + @{ WEAVR_NO_AUTO_UPDATE = "1"; WEAVR_HOME = $quiet })
+    $state = Join-Path $quiet "update.json"
+    $off = (Test-Path $state) -and (Get-Content -Raw $state | ConvertFrom-Json).off
+    $env:WEAVR_HOME = $quiet
+    & $exePath daemon stop --yes | Out-Null
+    Remove-Item Env:WEAVR_HOME
+    Check "it installs without the daily look" ($off -and $out -match "installed weavr|kuruldu" -and $out -notmatch "still on|h\S+l\S+ a\S+k") $out
+    # A service that cannot start: the file stands where its folder would be.
+    $blocked = Join-Path $root "blocked"
+    Set-Content -Path $blocked -Value "a file"
+    $out = Invoke-Installer ($common + @{ WEAVR_NO_AUTO_UPDATE = "1"; WEAVR_HOME = $blocked })
+    Check "if that did not work, it is said, and Weavr is installed all the same" ($out -match "still on|h\S+l\S+ a\S+k" -and $out -match "done\.|tamam\." -and $out -match "weavr update --off") $out
+
     # The power went between the two renames of an earlier run: the next one, though it installs
     # nothing itself, gives the program its name back.
     Get-ChildItem $installDir -Filter "weavr-core.old-*.exe" | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -208,7 +257,8 @@ try {
     try {
         $key.SetValue("Path", "%USERPROFILE%\tools;C:\Other", [Microsoft.Win32.RegistryValueKind]::ExpandString)
         $pathVars = @{ WEAVR_RELEASES_URL = "$base/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_TEST_ENV_KEY = $keyName }
-        $null = Invoke-Installer $pathVars
+        $out = Invoke-Installer $pathVars
+        Check "it is said beforehand that the PATH changes" (($out -split "installed weavr|kuruldu")[0].Replace("`r`n", "") -match ([regex]::Escape($installDir) + ".*PATH")) $out
         $null = Invoke-Installer $pathVars
         $raw = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         $kind = $key.GetValueKind("Path")

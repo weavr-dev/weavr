@@ -113,8 +113,18 @@ fn no_key_is_named_on_the_screen_or_in_a_window() {
         ("commands", |a| a.open_commands(ANY)),
         ("settings", |a| a.open_page(Page::Settings, &mut Vec::new())),
         ("team", |a| a.open_page(Page::Team, &mut Vec::new())),
-        ("change user", |a| {
-            a.open_page(Page::ChangeUser, &mut Vec::new());
+        ("switch", |a| {
+            let kept = crate::ipc::AccountView {
+                id: "2".into(),
+                login: "deniz".into(),
+                server: "https://ornek.test".into(),
+                active: false,
+                login_needed: false,
+            };
+            a.team.accounts = vec![kept.clone()];
+            let ends = vec!["Firefox".into()];
+            a.open_page(Page::Team, &mut Vec::new());
+            a.switch_waits(super::switching::Waits { to: kept, ends });
         }),
         ("colours", |a| a.open_page(Page::Colours, &mut Vec::new())),
         ("remote", |a| a.open_page(Page::Browsers, &mut Vec::new())),
@@ -466,7 +476,7 @@ fn every_window_closes_by_mouse() {
         |a| a.open_commands(Rect::new(0, 0, 80, 24)),
         |a| a.open_page(Page::Settings, &mut Vec::new()),
         |a| a.open_page(Page::Team, &mut Vec::new()),
-        |a| a.open_page(Page::ChangeUser, &mut Vec::new()),
+        |a| a.open_page(Page::EndLive, &mut Vec::new()),
         |a| a.open_page(Page::Browsers, &mut Vec::new()),
         |a| drop(a.on_keys(b"\x02C", Rect::new(0, 0, 80, 24))),
     ];

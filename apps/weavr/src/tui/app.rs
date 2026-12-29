@@ -8,6 +8,7 @@ mod mouse;
 mod tests;
 mod typing;
 
+use crate::browsers::DeviceSwitch;
 use std::collections::HashMap;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -39,7 +40,7 @@ use super::tree::{Elsewhere, sidebar_width};
 use super::watch::{Mark, Watch};
 use super::welcome::Welcome;
 
-use crate::ipc::Request;
+use crate::ipc::{AccountView, Request};
 use crate::messages::Messages;
 use crate::settings::Settings;
 use crate::team::{Change, TeamShare};
@@ -180,9 +181,19 @@ pub enum Effect {
     Connect {
         server: String,
     },
-    /// The same for another account, which takes the place of the one that is here.
-    ChangeUser {
+    /// The same for another account beside those that are here.
+    AddAccount {
         server: String,
+    },
+    /// Ask the service which accounts are on this computer.
+    LoadAccounts,
+    /// Go on with an account that is kept here.
+    UseAccount {
+        account: AccountView,
+        end_live: bool,
+    },
+    RemoveAccount {
+        account: AccountView,
     },
     CancelLogin,
     Browse {
@@ -223,6 +234,8 @@ pub enum Effect {
     TurnBrowsersOn,
     /// Weavr's own updates.
     Update(super::updates::UpdateAsk),
+    /// The daily count.
+    Count(super::count::CountAsk),
     /// Cut off every browser and turn remote access off.
     CutBrowsers,
     /// Ask for a code that pairs a browser.
@@ -233,6 +246,12 @@ pub enum Effect {
     CopyLiveCode,
     ForgetBrowser {
         id: String,
+    },
+    /// Let questions be answered in this browser, or take that back.
+    LetDevice {
+        switch: DeviceSwitch,
+        id: String,
+        on: bool,
     },
     Quit,
 }
@@ -323,7 +342,7 @@ pub(super) enum Drag {
 }
 
 /// After a key, how long the person counts as typing.
-const TYPING: std::time::Duration = std::time::Duration::from_secs(5);
+pub(super) const TYPING: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct App {
     pub workspace: PathBuf,
@@ -337,6 +356,8 @@ pub struct App {
     /// How it is drawn; what was chosen is in the settings.
     pub theme: Theme,
     pub colours: Colours,
+    /// The service keeps pinned tabs.
+    pub keeps_pins: bool,
     /// What the terminal is drawn on, once it has said so.
     pub background: Option<[u8; 3]>,
     pub texts: Messages,
@@ -346,6 +367,7 @@ pub struct App {
     /// The list of people of the share window is open.
     pub(super) share_list: bool,
     pub updates: super::updates::Updates,
+    pub count: super::count::Count,
     /// AI tools found on this computer, once looked for.
     pub installed: Option<Vec<weavr_types::Provider>>,
     /// Those on this computer that only a template describes.
@@ -430,6 +452,10 @@ pub struct App {
     pub(super) synced: bool,
     /// When a key was last pressed.
     pub(super) typed_at: Option<std::time::Instant>,
+    /// A person pressed a key or moved the mouse since the service was told that one is here.
+    pub(super) used: bool,
+    /// When it was told last.
+    pub(super) told_here: Option<std::time::Instant>,
     /// It has been said how an address is opened.
     pub(super) told_of_links: bool,
     /// The colours a list shows while one moves over them.
@@ -500,12 +526,14 @@ impl App {
             overlay: None,
             theme: Theme::default(),
             colours: Colours::Full,
+            keeps_pins: true,
             background: None,
             settings: Settings::default(),
             team: TeamState::default(),
             agents: Watch::default(),
             share_list: false,
             updates: super::updates::Updates::default(),
+            count: super::count::Count::default(),
             installed: None,
             other_tools: Vec::new(),
             answering: None,
@@ -555,6 +583,8 @@ impl App {
             unattached: Vec::new(),
             synced: false,
             typed_at: None,
+            used: false,
+            told_here: None,
             told_of_links: false,
             shown_theme: None,
             workspaces: Vec::new(),
@@ -913,14 +943,26 @@ impl App {
         }
     }
 
-    /// The label of tab `index` in exactly `room` columns, its agent's sign at the end.
+    /// Whether little is known of what the terminal can show.
+    pub(super) fn is_plain(&self) -> bool {
+        self.theme.plain() || self.colours == Colours::None
+    }
+
+    /// The label of tab `index` in exactly `room` columns: the sign of a pinned one before it,
+    /// its agent's sign at the end.
     pub(super) fn tab_text(&self, index: usize, room: u16) -> String {
+        let pinned = self.layout.tabs.get(index).is_some_and(|tab| tab.pinned);
+        let pin = match (pinned, self.is_plain()) {
+            (false, _) => "",
+            (true, false) => "▲ ",
+            (true, true) => "^ ",
+        };
         let sign = self.tab_sign(index).map(|(sign, _)| format!(" {sign}"));
         let sign = sign.unwrap_or_default();
-        let left = room.saturating_sub(hits::width(&sign));
+        let left = room.saturating_sub(hits::width(&sign) + hits::width(pin));
         let label = hits::clip(&self.tab_label(index), left);
         let gap = " ".repeat(usize::from(left.saturating_sub(hits::width(&label))));
-        format!("{label}{gap}{sign}")
+        format!("{pin}{label}{gap}{sign}")
     }
 
     /// The text of tab `index`: its name, or else the session it shows (F-10). Only a tab that has
@@ -1081,6 +1123,13 @@ impl App {
 
     /// Where the panes are now.
     pub fn panes(&self, area: Rect) -> Rect {
+        let mut panes = self.panes_with_band(area);
+        panes.height -= self.count_rows_taken(area);
+        panes
+    }
+
+    /// The same with the rows of the question about the daily count, while that is asked.
+    pub(super) fn panes_with_band(&self, area: Rect) -> Rect {
         let panes = panes_area(area, !self.lost.is_empty());
         match self.settings.no_column {
             true => Rect::new(area.x, panes.y, area.width, panes.height),

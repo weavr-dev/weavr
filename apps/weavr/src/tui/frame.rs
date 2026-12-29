@@ -198,6 +198,10 @@ impl App {
         {
             parts.push((texts.get("tui.status.offline"), Target::Team));
         }
+        // Whatever room there is: nobody may miss it, and it goes once it is cleared up.
+        if self.update_differs() {
+            parts.push((texts.get("tui.updates.status_differ"), Target::Updates));
+        }
         // The least pressing of all: only where nothing else has to go for it.
         let ready = texts.get("tui.updates.status");
         if self.update_ready() && taken(&parts) + width(&ready) <= room {

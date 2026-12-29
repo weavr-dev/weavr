@@ -30,6 +30,17 @@ pub struct State {
     pub problem: Option<String>,
 }
 
+/// What stands in [`State::problem`] once weavr.dev and GitHub named different files.
+pub(crate) const SOURCES_DIFFER: &str = "update_sources_differ";
+
+impl State {
+    /// The last word on a new version is that the two places name different files for it
+    /// (`update-3`). Every surface says so.
+    pub fn sources_differ(&self) -> bool {
+        self.problem.as_deref() == Some(SOURCES_DIFFER)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     file: PathBuf,
@@ -84,11 +95,31 @@ impl Store {
         self.save(&State { off, ..self.load() })
     }
 
+    /// That the two places differ is kept until a look ends well, whoever looks; one that fails
+    /// for another reason is no all-clear (`update-3`).
+    pub(crate) fn looked<T>(&self, found: &Result<T, UpdateError>) -> io::Result<()> {
+        let mut state = self.load();
+        let before = state.sources_differ();
+        let differ = match found {
+            Ok(_) => false,
+            Err(UpdateError::SourcesDiffer(_)) => true,
+            Err(_) => before,
+        };
+        if differ == before {
+            return Ok(());
+        }
+        state.problem = differ.then(|| SOURCES_DIFFER.to_owned());
+        self.save(&state)
+    }
+
     pub(crate) fn note(&self, done: &Result<Outcome, UpdateError>) -> io::Result<()> {
         let mut state = self.load();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         state.checked_at_ms = now.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-        state.problem = done.as_ref().err().map(|e| e.code().to_owned());
+        // `looked` has taken it away already if this look ended well.
+        if !state.sources_differ() {
+            state.problem = done.as_ref().err().map(|e| e.code().to_owned());
+        }
         if let Ok(Outcome::Updated(release)) = done {
             state.installed = Some(Installed {
                 version: release.version.clone(),

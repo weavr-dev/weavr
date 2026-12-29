@@ -28,6 +28,7 @@ const THE_CORES: &[&str] = &[
     "weavr-policy",
     "weavr-adapter",
     "weavr-protocol",
+    "weavr-count",
     "tokio-tungstenite",
     "keyring",
     "snow",

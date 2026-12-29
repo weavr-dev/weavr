@@ -30,6 +30,8 @@ fn wr_code_13_every_remote_message_matches_the_contract() {
         "remote-1/messages",
         "remote-2/messages",
         "remote-3/messages",
+        "conversation-6/messages",
+        "conversation-9/messages",
     ] {
         every_message_matches(&contract(name));
     }
@@ -277,6 +279,9 @@ fn unknown_messages_are_told_apart_from_broken_ones() {
         json!({"type": "hello", "id": 4_294_967_296_u64, "client": "x"}),
         json!({"type": "hello", "id": -1, "client": "x"}),
         json!({"type": "resize", "view": 1, "cols": 100}),
+        json!({"type": "open", "id": 1}),
+        json!({"type": "decide", "id": 1, "request_id": "req_1", "decision": "accept"}),
+        json!({"type": "decide", "id": 1, "request_id": "req_1", "rev": 1, "decision": "share"}),
     ] {
         assert_eq!(read(broken.clone()), Err(Invalid), "{broken}");
     }
@@ -301,6 +306,59 @@ fn a_missing_field_reads_like_null() {
         serde_json::to_value(pane).unwrap(),
         json!({"pane": 4, "session_id": null})
     );
+}
+
+/// `conversation-6`, WR-CODE-18: what says nothing of questions is, byte by byte, what it was.
+#[test]
+fn a_welcome_without_features_and_an_error_without_a_reason_are_written_as_before() {
+    for before in [
+        r#"{"type":"welcome","id":1,"device_name":"pc","version":"0.1.0"}"#,
+        r#"{"type":"error","code":"limit_exceeded","view":1}"#,
+        r#"{"type":"error","code":"not_found","id":2,"view":1}"#,
+        r#"{"type":"error","code":"unsupported","id":9}"#,
+    ] {
+        let read: ToBrowser = serde_json::from_str(before).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), before);
+    }
+}
+
+/// `conversation-6`: a way that a later computer adds leaves the owner their own words.
+#[test]
+fn an_unknown_way_to_answer_is_the_owners_own() {
+    for (word, way) in [
+        ("live", AnswerWay::Live),
+        ("none", AnswerWay::None),
+        ("yourself", AnswerWay::Yourself),
+        ("carrier-pigeon", AnswerWay::Yourself),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<AnswerWay>(json!(word)).unwrap(),
+            way
+        );
+    }
+}
+
+/// `conversation-9`: a page is asked for with or without a number, and a later computer's word on
+/// the relay is no yes.
+#[test]
+fn what_is_left_out_about_messages_says_the_least() {
+    let page = |rest: &str| {
+        let json = format!(r#"{{"type":"talk_page","id":1,"room":"team_1"{rest}}}"#);
+        from_browser(json.as_bytes()).unwrap().unwrap()
+    };
+    assert_eq!(page(""), page(r#","before":null"#));
+    assert_ne!(page(""), page(r#","before":1"#));
+    for (word, carried) in [
+        ("yes", Carried::Yes),
+        ("no", Carried::No),
+        ("unknown", Carried::Unknown),
+        ("by-pigeon", Carried::Unknown),
+    ] {
+        let read: Carried = serde_json::from_value(json!(word)).unwrap();
+        assert_eq!(read, carried);
+    }
+    let nothing = json!({"allowed": false, "carried": "unknown", "rooms": [], "truncated": false});
+    assert_eq!(serde_json::to_value(RoomsBody::default()).unwrap(), nothing);
 }
 
 /// The table in §3.8: which codes exist, and which a device may have passed on.

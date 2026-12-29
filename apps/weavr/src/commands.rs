@@ -12,7 +12,8 @@ use std::process::ExitCode;
 use weavr_types::SessionState;
 
 use self::about_account::{
-    devices_list, devices_remove, devices_rename, log_in, logout, status, whoami,
+    account_use, accounts_list, devices_list, devices_remove, devices_rename, log_in, logout,
+    logout_all, status, whoami,
 };
 use self::about_agents::{
     agents_explain, agents_features, agents_list, agents_template, agents_wait, ask_agent,
@@ -29,9 +30,11 @@ use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
 use crate::{
-    AgentsAction, Command, DaemonAction, DevicesAction, RemoteAction, SessionAction,
-    WorkspaceAction,
+    AccountAction, AgentsAction, ApprovalAction, Command, DaemonAction, DevicesAction,
+    MessagesAction, RemoteAction, SessionAction, WorkspaceAction,
 };
+
+use crate::browsers::DeviceSwitch;
 
 /// Exit codes (`30` CLI rule 4).
 pub(crate) const EXIT_UNEXPECTED: u8 = 1;
@@ -147,9 +150,10 @@ pub(crate) fn confirm(
 }
 
 pub(crate) fn unexpected(m: &Messages, detail: impl std::fmt::Display) -> Failure {
+    let detail = weavr_types::shown_text(&detail.to_string());
     failure(
         EXIT_UNEXPECTED,
-        m.fmt("error.unexpected", &[("detail", &detail.to_string())]),
+        m.fmt("error.unexpected", &[("detail", &detail)]),
     )
 }
 
@@ -399,8 +403,12 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
     );
     if opens {
         conn = with_this_build(conn, &paths, m, program).await?;
-    } else if interactive() && conn.is_older() {
-        eprintln!("{}", m.get("notice.other_build"));
+    } else if interactive() {
+        if conn.is_older() {
+            eprintln!("{}", m.get("notice.other_build"));
+        } else if !matches!(command, Command::Update { .. }) {
+            crate::update::warn(&mut conn, m).await;
+        }
     }
     match command {
         Command::Sessions { json } => list(&mut conn, m, json).await,
@@ -506,7 +514,35 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             RemoteAction::Forget { browser } => {
                 crate::browsers::forget(&mut conn, &paths, m, &browser).await
             }
+            RemoteAction::Notices { action } => {
+                let on = matches!(action, crate::NoticesAction::On);
+                crate::browsers::set_notices(&mut conn, &paths, m, on).await
+            }
+            RemoteAction::Messages { action } => {
+                let of = DeviceSwitch::Messages;
+                match action {
+                    MessagesAction::On { browser } => {
+                        crate::browsers::let_device(&mut conn, &paths, m, of, &browser).await
+                    }
+                    MessagesAction::Off { browser } => {
+                        let browser = browser.as_deref();
+                        crate::browsers::end_device(&mut conn, &paths, m, of, browser).await
+                    }
+                }
+            }
         },
+        Command::RemoteApproval { action } => {
+            let of = DeviceSwitch::Questions;
+            match action {
+                ApprovalAction::On { browser } => {
+                    crate::browsers::let_device(&mut conn, &paths, m, of, &browser).await
+                }
+                ApprovalAction::Off { browser } => {
+                    let browser = browser.as_deref();
+                    crate::browsers::end_device(&mut conn, &paths, m, of, browser).await
+                }
+            }
+        }
         Command::Conversation { action } => crate::inbox::conversation(&mut conn, m, action).await,
         Command::Update {
             check,
@@ -517,9 +553,18 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             let ask = crate::update::Ask::of(check, on, off);
             crate::update::run(&mut conn, m, ask, json).await
         }
+        Command::Count { on, off, json } => {
+            let answer = (on || off).then_some(on);
+            crate::count::run(&mut conn, m, answer, json).await
+        }
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => log_in(&paths, m, server, name, dev).await,
-        Command::Logout => logout(&mut conn, &paths, m).await,
+        Command::Logout { all: false } => logout(&mut conn, &paths, m).await,
+        Command::Logout { all: true } => logout_all(&mut conn, m).await,
+        Command::Accounts { json } => accounts_list(&mut conn, m, json).await,
+        Command::Account {
+            action: AccountAction::Use { login, yes },
+        } => account_use(&mut conn, &paths, m, &login, yes).await,
         Command::Whoami => whoami(&mut conn, &paths, m).await,
         Command::Devices { action: None, json } => devices_list(&mut conn, &paths, m, json).await,
         Command::Devices {
@@ -799,7 +844,25 @@ pub(crate) fn account_failure(
             Some(("device", about.as_str())),
         ),
         "login_expired" => (EXIT_TIMED_OUT, "error.login_expired", None),
-        _ => return unexpected(m, code),
+        "credential_unreadable" => (
+            EXIT_UNEXPECTED,
+            "error.credential_unreadable",
+            Some(("login", about.as_str())),
+        ),
+        "account_not_found" => (
+            EXIT_UNREACHABLE,
+            "error.account_unknown",
+            Some(("login", about.as_str())),
+        ),
+        "too_many_accounts" => (EXIT_REFUSED, "error.too_many_accounts", None),
+        code => match code.strip_prefix("switch_failed: ") {
+            Some(why) => (
+                EXIT_UNEXPECTED,
+                "error.switch_failed",
+                Some(("detail", why)),
+            ),
+            None => return unexpected(m, code),
+        },
     };
     match args {
         Some(arg) => failure(exit, m.fmt(key, &[arg])),
@@ -906,6 +969,26 @@ mod safety_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WR-SEC-06: what the relay says about a failure stands in it.
+    #[test]
+    fn an_unexpected_failure_steers_no_terminal() {
+        let m = Messages::for_language("en");
+        let failed = RemoteError::Failed(500, "one\u{1b}[2J\u{202e}two".into());
+        let said = remote_failure(&m, "https://relay.example", failed).message;
+        assert!(said.contains("500 one[2Jtwo"), "{said:?}");
+    }
+
+    /// An end that this version does not know is no answer.
+    #[test]
+    fn a_question_that_ended_in_an_unknown_way_has_failed() {
+        let m = Messages::for_language("en");
+        let ending = |status: &str| crate::inbox::ending(&m, status).map(|f| f.message);
+        assert_eq!(ending("later"), Some(m.get("ask.failed")));
+        for open in ["answered", "sending", "delivered", "pending_approval"] {
+            assert_eq!(ending(open), None, "{open}");
+        }
+    }
 
     /// The two programs come from different repositories: that their builds differ says nothing.
     #[test]

@@ -22,7 +22,7 @@ fn code(reply: &Response) -> &str {
     }
 }
 
-/// Every request that changes the account, a device, a team or a share.
+/// Every request that changes the account, a device, a team or a share, or lets a browser do more.
 fn changes() -> Vec<Request> {
     let text = |t: &str| t.to_owned();
     let (team, member) = (|| text("team_1"), || text("acc_1"));
@@ -36,6 +36,20 @@ fn changes() -> Vec<Request> {
         },
         Request::LoginWait { login: text("x") },
         Request::Logout,
+        // Which other accounts are here is a person's to know as well (`identity-3` AC-11).
+        Request::Accounts,
+        Request::AccountUse {
+            account: text("0a1b2c3d4e5f0a1b2c3d4e5f"),
+            end_live: true,
+        },
+        Request::AccountAdd {
+            server: text("http://127.0.0.1:9"),
+            name: text("pc"),
+            dev: None,
+        },
+        Request::AccountRemove {
+            account: text("0a1b2c3d4e5f0a1b2c3d4e5f"),
+        },
         Request::DeviceRename {
             device: text("dev_1"),
             name: text("pc"),
@@ -83,6 +97,11 @@ fn changes() -> Vec<Request> {
         Request::RevokeSession {
             target: text("ses_1"),
         },
+        Request::RemoteApproval {
+            on: true,
+            browser: Some(text("rbr_1")),
+        },
+        Request::DecidedInBrowser,
         Request::ReloadAccount,
     ]
 }
@@ -93,6 +112,21 @@ fn updates() -> Vec<Request> {
         Request::UpdateNow,
         Request::UpdateAutomatic { on: false },
         Request::UpdateAutomatic { on: true },
+    ]
+}
+
+/// `count-1` AC-9: a program cannot allow the daily count, use up its question or name mods.
+fn counted() -> Vec<Request> {
+    vec![
+        Request::CountAnswer {
+            question: 1,
+            yes: true,
+        },
+        Request::CountAsk,
+        Request::CountApp {
+            version: "1.0.24".into(),
+            mods: vec!["weavr-dev/mod-to-do".into()],
+        },
     ]
 }
 
@@ -124,8 +158,18 @@ async fn speaks_from_inside_a_session() {
     let home = std::env::var_os("WEAVR_HOME").unwrap();
     let mut conn = connected(Path::new(&home)).await;
     let mut said = Vec::new();
-    for request in changes().into_iter().chain(updates()).chain(reads()) {
+    let refused = changes().into_iter().chain(updates()).chain(counted());
+    for request in refused.chain(reads()) {
         said.push(code(&conn.call(request).await.unwrap()).to_owned());
+    }
+    // A no is anybody's.
+    let no = Request::CountAnswer {
+        question: 1,
+        yes: false,
+    };
+    match conn.call(no).await.unwrap() {
+        Response::Count(view) => said.push(view.off_because.unwrap()),
+        other => panic!("{other:?}"),
     }
     let file = Path::new(&home).join("said.txt");
     std::fs::write(file.with_extension("part"), said.join("\n")).unwrap();
@@ -145,18 +189,22 @@ fn a_program_in_a_session_changes_nothing_over_the_pipe() {
         "--exact",
         "--ignored",
     ];
-    ok(&home, &inside);
+    // Otherwise the daily count is off for all tests, and that is what it would name.
+    let mut command = home.command(&inside);
+    let out = command.env_remove("WEAVR_NO_COUNT").output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
     let file = home.path().join("said.txt");
     assert!(wait_until(Duration::from_secs(60), || file.exists()));
     let said = std::fs::read_to_string(&file).unwrap();
     let mut said = said.lines();
-    for request in changes().into_iter().chain(updates()) {
+    for request in changes().into_iter().chain(updates()).chain(counted()) {
         assert_eq!(said.next(), Some("refused_from_session"), "{request:?}");
     }
     // Reading stays open; here there is only nothing to read.
     for request in reads() {
         assert_eq!(said.next(), Some("not_logged_in"), "{request:?}");
     }
+    assert_eq!(said.next(), Some("said_no"));
 }
 
 /// Not a test of its own: asks whether it counts as a person and writes down the answer.
@@ -306,10 +354,24 @@ async fn without_an_account_every_request_says_so_and_nothing_is_written() {
     for request in changes().into_iter().chain(reads()) {
         let expected = match &request {
             // The relay named there does not answer; no login waits.
-            Request::LoginStart { .. } => continue,
+            Request::LoginStart { .. } | Request::AccountAdd { .. } => continue,
             // It has no answer of its own: the link is as it was.
             Request::ReloadAccount => continue,
             Request::LoginWait { .. } => "login_expired",
+            Request::AccountUse { .. } | Request::AccountRemove { .. } => "account_not_found",
+            // There may be some that wait to be used.
+            Request::Accounts => {
+                let reply = conn.call(request).await.unwrap();
+                assert_eq!(reply, Response::Accounts { accounts: vec![] });
+                continue;
+            }
+            // Nobody decided on anything.
+            Request::DecidedInBrowser => {
+                let request_ids = Vec::new();
+                let reply = conn.call(request).await.unwrap();
+                assert_eq!(reply, Response::DecidedInBrowser { request_ids });
+                continue;
+            }
             _ => "not_logged_in",
         };
         let asked = format!("{request:?}");
@@ -601,6 +663,80 @@ async fn requests_of_the_released_build_are_still_understood() {
         let unread = ["invalid_request", "unsupported_request"].contains(&code);
         assert!(!unread, "{request}: {reply}");
     }
+}
+
+/// `session-11` AC-6 and AC-8. A program from before pins reads the layout, leaves out what it does
+/// not know, and saves the whole of it.
+#[tokio::test]
+async fn ac_8_an_older_program_does_not_lose_a_pin() {
+    let home = TestHome::new();
+    let work = home.path().join("shop");
+    std::fs::create_dir_all(&work).unwrap();
+    ok(&home, &["sessions"]);
+    let (mut pipe, _) = plain_connection(home.path()).await;
+    let open = serde_json::json!({"type": "OpenWorkspace", "path": work, "cols": 80, "rows": 24,
+                                  "empty": true});
+    let save = |layout: &serde_json::Value, revision: &serde_json::Value| {
+        serde_json::json!({
+            "type": "SaveLayout", "path": work, "layout": layout, "revision": revision,
+        })
+    };
+    let knowing = |layout: &serde_json::Value, revision: &serde_json::Value| {
+        let mut request = save(layout, revision);
+        request["knows_pins"] = true.into();
+        request
+    };
+
+    let opened = said(&mut pipe, &open).await;
+    let mut layout = weavr_types::Layout::new(None);
+    layout.new_tab("2");
+    layout.new_tab("3");
+    let mut mine = serde_json::to_value(&layout).unwrap();
+    mine["tabs"][0]["pinned"] = true.into();
+    let pinned = said(&mut pipe, &knowing(&mine, &opened["revision"])).await;
+    assert_eq!(pinned["type"], "LayoutSaved", "{pinned}");
+    let stored = said(&mut pipe, &open).await;
+    assert_eq!(stored["layout"], mine);
+
+    // The older program puts that tab last and gives it a name.
+    let mut theirs = mine.clone();
+    let tabs = theirs["tabs"].as_array_mut().unwrap();
+    let mut first = tabs.remove(0);
+    first.as_object_mut().unwrap().remove("pinned");
+    first["title"] = "server".into();
+    tabs.push(first);
+    theirs["active_tab"] = 1.into();
+    let reply = said(&mut pipe, &save(&theirs, &pinned["revision"])).await;
+    assert_eq!(reply["type"], "LayoutSaved", "{reply}");
+    let kept = said(&mut pipe, &open).await;
+    let shown = |opened: &serde_json::Value| -> Vec<(u64, bool)> {
+        let tabs = opened["layout"]["tabs"].as_array().unwrap().iter();
+        tabs.map(|tab| (tab["focus"].as_u64().unwrap(), tab["pinned"] == true))
+            .collect()
+    };
+    assert_eq!(shown(&kept), [(0, true), (1, false), (2, false)]);
+    assert_eq!(kept["layout"]["tabs"][0]["title"], "server");
+    assert_eq!(kept["layout"]["active_tab"], 2, "the tab it had in front");
+    // The revision is that of what is stored: with it the next change is taken.
+    assert_eq!(kept["revision"], reply["revision"]);
+    let again = said(&mut pipe, &save(&theirs, &reply["revision"])).await;
+    assert_eq!(again, reply);
+
+    ok(&home, &["daemon", "stop", "--yes"]);
+    ok(&home, &["sessions"]);
+    let (mut pipe, _) = plain_connection(home.path()).await;
+    let after = said(&mut pipe, &open).await;
+    assert_eq!(after["layout"], kept["layout"]);
+
+    // Who knows pins can take one away.
+    let mut unpinned = kept["layout"].clone();
+    unpinned["tabs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("pinned");
+    let reply = said(&mut pipe, &knowing(&unpinned, &after["revision"])).await;
+    assert_eq!(reply["type"], "LayoutSaved", "{reply}");
+    assert_eq!(said(&mut pipe, &open).await["layout"], unpinned);
 }
 
 /// A surface may be newer than the service: it is told so, and goes on.

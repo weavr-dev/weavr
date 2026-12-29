@@ -7,6 +7,7 @@ members = [
     "crates/protocol",
     "crates/update",
     "crates/policy",
+    "crates/count",
     "apps/core",
     "apps/weavr",
 ]
@@ -32,6 +33,8 @@ crossterm = "0.29"
 crossterm_winapi = "0.9"
 getrandom = "0.4"
 portable-pty = "0.9"
+# The picture of a pairing code (remote-4 D-4); without its features it needs nothing else.
+qrcode = { version = "0.15", default-features = false }
 ratatui = { version = "0.30", features = ["crossterm_0_29"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

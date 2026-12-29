@@ -18,6 +18,7 @@ path = "src/main.rs"
 [features]
 # See `weavr-types`.
 share-to-type = ["weavr-types/share-to-type"]
+answer-in-browser = ["weavr-types/answer-in-browser"]
 
 [dependencies]
 clap.workspace = true

@@ -1,6 +1,6 @@
 # 14 · Roadmap
 
-> Last updated: 2026-12-25 (v1.3) · Order: 🟡 Proposal (platform order ✅ WR-PRD-05) · Spec map: [`13`](13-modules.md)
+> Last updated: 2026-12-26 (v1.4) · Order: 🟡 Proposal (platform order ✅ WR-PRD-05) · Spec map: [`13`](13-modules.md)
 
 There is no fixed schedule or team size, so steps depend on delivery conditions, not dates. Each step leaves a product that is usable on its own; the next one does not break it. The flow is the same in every step: approved spec → approved plan → TDD → PR ([`02`](02-working-guide.md)).
 
@@ -25,7 +25,7 @@ The web starts with its shell in B3 and grows with the screens of each step. A s
 
 ## Versions
 
-- **Versions do not follow the steps (🟡).** They begin at 1.0.1, and every release has a number higher than the one before. The number says which release it is, not which step is finished. The command line and the desktop app count separately. Details: [`update-2`](../specs/2026-12-24-update-2.md).
+- **Versions do not follow the steps (🟡).** They begin at 1.0.1, and every release has a number higher than the one before, and than every tag with a number: one that was given out is not used again, also if its release was taken back. The number says which release it is, not which step is finished. The command line and the desktop app count separately. Details: [`update-2`](../specs/2026-12-24-update-2.md).
 - What a step has to pass is its acceptance condition above. The full two-device matrix T01–T12 is the condition of B4; B3 needs only T01 and T12.
 - The licence is open from the start (ADR-0003). "Open source release" is not a step of its own; the stable release is the threshold for stability and ease of installation.
 - An unverified ability is not advertised: remote control, automatic answers, a mobile client or end-to-end encryption are not described as existing until the acceptance condition of their step has passed.

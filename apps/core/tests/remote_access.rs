@@ -4,182 +4,24 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/channel.rs"]
+mod channel;
 #[path = "support/screen.rs"]
 mod screen;
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use channel::*;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use support::*;
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
-use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tokio_tungstenite::tungstenite::http::StatusCode;
-use weavr_core::remote_access::noise::{DeviceKey, psk_from_code};
+use weavr_core::remote_access::noise::psk_from_code;
 use weavr_protocol::RELAY_ACCOUNT;
-use weavr_protocol::remote::{
-    ControlReader, FrameKind, MAX_CONTROL_DOWN, Purpose, Record, SUBPROTOCOL, parse_pair_code,
-    prologue,
-};
-
-const ACCOUNT: &str = "acc_0102030405060708090a0b0c";
-const DEVICE: &str = "dev_1112131415161718191a1b1c";
-const STREAM: &str = "rst_3132333435363738393a3b3c";
-/// A stream the relay does not know, or no longer.
-const USED: &str = "rst_ffffffffffffffffffffffff";
-const SOON: Duration = Duration::from_secs(20);
-/// Private keys of nobody.
-const COMPUTER: [u8; 32] = [7; 32];
-const BROWSER: [u8; 32] = [9; 32];
-
-type Socket = WebSocketStream<TcpStream>;
-
-/// A connection the service opened: its path, credential and subprotocol, and the socket.
-struct Joined {
-    path: String,
-    bearer: String,
-    subprotocol: Option<String>,
-    socket: Socket,
-}
-
-struct Relay {
-    server: String,
-    joined: mpsc::UnboundedReceiver<Joined>,
-    /// How often [`USED`] was tried.
-    refused: Arc<AtomicUsize>,
-}
-
-impl Relay {
-    async fn start() -> Relay {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let server = format!("http://{}", listener.local_addr().unwrap());
-        let (tx, joined) = mpsc::unbounded_channel();
-        let refused = Arc::new(AtomicUsize::new(0));
-        let times = Arc::clone(&refused);
-        tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
-                let mut asked = (String::new(), String::new(), None);
-                #[allow(clippy::result_large_err)] // The library's own type.
-                let answer = |request: &Request, mut response: Response| {
-                    let header = |name: &str| {
-                        let value = request.headers().get(name)?;
-                        value.to_str().ok().map(str::to_owned)
-                    };
-                    let subprotocol = header("sec-websocket-protocol");
-                    if subprotocol.is_some() {
-                        response
-                            .headers_mut()
-                            .insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
-                    }
-                    if request.uri().path().ends_with(USED) {
-                        let mut refusal = ErrorResponse::new(None);
-                        *refusal.status_mut() = StatusCode::NOT_FOUND;
-                        refused.fetch_add(1, Ordering::SeqCst);
-                        return Err(refusal);
-                    }
-                    asked = (
-                        request.uri().path().to_owned(),
-                        header("authorization").unwrap_or_default(),
-                        subprotocol,
-                    );
-                    Ok::<_, ErrorResponse>(response)
-                };
-                let Ok(socket) = tokio_tungstenite::accept_hdr_async(tcp, answer).await else {
-                    continue;
-                };
-                let (path, bearer, subprotocol) = asked;
-                let _ = tx.send(Joined {
-                    path,
-                    bearer,
-                    subprotocol,
-                    socket,
-                });
-            }
-        });
-        Relay {
-            server,
-            joined,
-            refused: times,
-        }
-    }
-
-    async fn next(&mut self) -> Joined {
-        let next = tokio::time::timeout(SOON, self.joined.recv()).await;
-        next.expect("the service connects").unwrap()
-    }
-
-    /// Accepts the service's link; its greeting and the open link.
-    async fn link(&mut self) -> (Value, Socket) {
-        let mut joined = self.next().await;
-        assert_eq!(joined.path, "/link");
-        assert_eq!(joined.bearer, "Bearer kimlik");
-        let hello = text_of(&mut joined.socket).await;
-        say(&mut joined.socket, "welcome", RELAY_ACCOUNT, json!({})).await;
-        (hello, joined.socket)
-    }
-}
-
-/// The next envelope on the link that is not a listing of shared sessions.
-async fn text_of(socket: &mut Socket) -> Value {
-    loop {
-        let next = tokio::time::timeout(SOON, socket.next()).await;
-        if let Message::Text(text) = next.expect("the service answers").unwrap().unwrap() {
-            let envelope: Value = serde_json::from_str(text.as_str()).unwrap();
-            if envelope["type"] != "sessions" {
-                return envelope;
-            }
-        }
-    }
-}
-
-async fn say(socket: &mut Socket, kind: &str, from: &str, body: Value) {
-    let envelope = json!({"version": 1, "type": kind, "message_id": "msg_1",
-        "sent_at": "2026-12-22T10:00:00Z", "sender_account_id": from, "body": body});
-    let text = Message::text(envelope.to_string());
-    socket.send(text).await.unwrap();
-}
-
-async fn call(link: &mut Socket, from: &str, stream: &str) {
-    let body = json!({"stream_id": stream, "expires_in_secs": 15});
-    say(link, "remote_open", from, body).await;
-}
-
-/// A computer that is logged in at `server`, as it is right after `weavr login`.
-fn new_computer(server: &str) -> TestHome {
-    let home = TestHome::new();
-    let write = |name: &str, text: String| std::fs::write(home.path().join(name), text).unwrap();
-    let account = json!({"server": server, "account_id": ACCOUNT, "login": "elif",
-        "device_id": DEVICE, "device_name": "Masaustu"});
-    write("account.json", account.to_string());
-    write("credential.test", "kimlik".into());
-    home
-}
-
-/// A computer that is logged in at `server`, with one paired browser.
-fn computer(server: &str, on: bool) -> TestHome {
-    let home = new_computer(server);
-    let write = |name: &str, text: String| std::fs::write(home.path().join(name), text).unwrap();
-    let hex = |key: [u8; 32]| key.map(|b| format!("{b:02x}")).concat();
-    write("credential.test.remote", hex(COMPUTER));
-    let browser = DeviceKey::from_private(BROWSER).unwrap().public();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
-    let paired = json!({"on": on, "owner": {"server": server, "account_id": ACCOUNT,
-        "device_id": DEVICE}, "browsers": [{"id": "brw_1", "public_key": hex(browser),
-        "label": "Chrome", "paired_at": now, "last_used_at": now}]});
-    write("remote.json", paired.to_string());
-    let status = weavr(&home, &["status"]);
-    assert!(status.status.success(), "{}", text(&status.stderr));
-    home
-}
+use weavr_protocol::remote::{FrameKind, Purpose, SUBPROTOCOL, parse_pair_code, prologue};
 
 /// The whole way from the relay's call to the computer's answer.
 #[tokio::test(flavor = "multi_thread")]
@@ -212,97 +54,6 @@ async fn a_called_computer_joins_and_answers_the_paired_browser() {
         log.contains(STREAM) && !log.contains("api/devices"),
         "{log}"
     );
-}
-
-/// The paired browser on a stream.
-struct Page {
-    socket: Socket,
-    noise: snow::TransportState,
-    reader: ControlReader,
-    id: u32,
-}
-
-impl Page {
-    /// Up to its `hello`.
-    async fn open(mut stream: Joined) -> Page {
-        let device = DeviceKey::from_private(COMPUTER).unwrap().public();
-        let about = prologue(Purpose::Connect, ACCOUNT, DEVICE);
-        let mut noise = snow::Builder::new("Noise_IK_25519_AESGCM_SHA256".parse().unwrap())
-            .prologue(&about)
-            .unwrap()
-            .local_private_key(&BROWSER)
-            .unwrap()
-            .remote_public_key(&device)
-            .unwrap()
-            .build_initiator()
-            .unwrap();
-        let mut out = [0u8; 1024];
-        let n = noise.write_message(&[], &mut out).unwrap();
-        let first = [&[FrameKind::Connect as u8], &out[..n]].concat();
-        stream.socket.send(Message::binary(first)).await.unwrap();
-        let reply = binary(&mut stream.socket).await;
-        noise.read_message(&reply[1..], &mut out).unwrap();
-        let mut page = Page {
-            socket: stream.socket,
-            noise: noise.into_transport_mode().unwrap(),
-            reader: ControlReader::new(MAX_CONTROL_DOWN),
-            id: 0,
-        };
-        page.ask(json!({"type": "hello", "client": "test"})).await;
-        page
-    }
-
-    async fn record(&mut self, record: Record) {
-        let mut out = vec![0u8; 40_000];
-        let n = self.noise.write_message(&record.encode(), &mut out);
-        let frame = [&[FrameKind::Transport as u8], &out[..n.unwrap()]].concat();
-        self.socket.send(Message::binary(frame)).await.unwrap();
-    }
-
-    async fn ask(&mut self, mut message: Value) {
-        self.id += 1;
-        message["id"] = json!(self.id);
-        self.record(Record::Control(message.to_string().into_bytes()))
-            .await;
-    }
-
-    /// The next message; what terminals show is passed over.
-    async fn next(&mut self) -> Value {
-        loop {
-            let frame = binary(&mut self.socket).await;
-            let mut out = vec![0u8; 40_000];
-            let n = self.noise.read_message(&frame[1..], &mut out).unwrap();
-            let record = Record::decode(&out[..n]).unwrap();
-            if let Some(json) = self.reader.push(&record).unwrap() {
-                return serde_json::from_slice(&json).unwrap();
-            }
-        }
-    }
-
-    async fn until(&mut self, kind: &str) -> Value {
-        loop {
-            let message = self.next().await;
-            if message["type"] == kind {
-                return message;
-            }
-            assert_ne!(message["type"], "bye", "{message}");
-        }
-    }
-
-    /// Types in the session, which then shows it.
-    async fn types(&mut self, session: &str) {
-        self.ask(json!({"type": "attach", "view": 1, "session_id": session}))
-            .await;
-        self.until("attached").await;
-        let bytes = b"echo uzaktan\r".to_vec();
-        self.record(Record::Input { view: 1, bytes }).await;
-    }
-}
-
-/// Calls the computer to a new stream, on which the paired browser connects.
-async fn browser(relay: &mut Relay, link: &mut Socket, number: u32) -> Page {
-    call(link, RELAY_ACCOUNT, &format!("rst_{number:024x}")).await;
-    Page::open(relay.next().await).await
 }
 
 /// How many bells are in `output` so far; those that end a window's title do not count.
@@ -478,14 +229,6 @@ async fn ac_10_the_open_interface_shows_the_browser_and_its_key_cuts() {
     assert!(view.wait_exit(SOON).is_some());
 }
 
-async fn binary(socket: &mut Socket) -> Vec<u8> {
-    let next = tokio::time::timeout(SOON, socket.next()).await;
-    match next.expect("the service answers").unwrap().unwrap() {
-        Message::Binary(frame) => frame.into(),
-        other => panic!("{other:?}"),
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn ac_4_a_computer_with_remote_access_off_refuses_every_call() {
     let mut relay = Relay::start().await;
@@ -497,6 +240,180 @@ async fn ac_4_a_computer_with_remote_access_off_refuses_every_call() {
     let expected = json!({"stream_id": STREAM, "reason": "remote_off"});
     assert_eq!(refusal["body"], expected);
     assert!(relay.joined.try_recv().is_err(), "it joined nothing");
+}
+
+/// `remote-5`: the relay hears of the switch when a link stands and at every turn, on that link.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_2_the_relay_is_told_whether_remote_access_is_on() {
+    let mut relay = Relay::start().await;
+    let home = computer(&relay.server, true);
+    let on = json!({"on": true});
+    let off = json!({"on": false});
+    let mut link = relay.link_with(&["remote.switch.1"]).await;
+    let word = text_of(&mut link).await;
+    assert_eq!(word["type"], "remote_switch", "{word}");
+    assert_eq!(word["body"], on);
+    ok(&home, &["remote", "off"]);
+    let word = text_of(&mut link).await;
+    assert_eq!(word["type"], "remote_switch", "{word}");
+    assert_eq!(word["body"], off);
+    // It still answers for itself, and nothing else was said.
+    call(&mut link, RELAY_ACCOUNT, STREAM).await;
+    assert_eq!(text_of(&mut link).await["type"], "remote_refuse");
+    drop(link);
+    let mut link = relay.link_with(&["remote.switch.1"]).await;
+    assert_eq!(text_of(&mut link).await["body"], off, "a new link");
+    drop(link);
+
+    // A relay from before this word would answer it with an error.
+    let mut link = relay.link_with(&["talk"]).await;
+    ok(&home, &["remote", "off"]);
+    call(&mut link, RELAY_ACCOUNT, STREAM).await;
+    assert_eq!(text_of(&mut link).await["type"], "remote_refuse");
+}
+
+/// `notify-1`: the whole way from an agent's screen to the relay, with remote access off, which
+/// it does not depend on. The word holds nothing but its kind.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_waits_is_told_once_a_phone_wants_it() {
+    let mut relay = Relay::start().await;
+    let home = computer(&relay.server, false);
+    let mut link = relay.link_with(&["phone.notice.1"]).await;
+    let folder = home.path().join("agents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let tool = json!({"id": "example-agent", "name": "Example Agent", "programs": ["drawn"],
+        "rules": [{"stage": "working", "row_starts": ["Busy"]},
+            {"stage": "waiting", "row_starts": ["Yes?"]}]});
+    std::fs::write(folder.join("example-agent.json"), tool.to_string()).unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let program = bin.path().join("drawn.exe");
+    std::fs::copy(fake_provider(), &program).unwrap();
+    let program = program.display().to_string();
+    let wanted = json!({"wanted": true});
+    say(&mut link, "phones", RELAY_ACCOUNT, wanted).await;
+    let start = ["session", "start", "--name", "shop", "--", &program];
+    // Three seconds each; the last one stays.
+    let screens = ["--fake-stages", "Busy", "Busy", "Busy", "Yes?"];
+    ok(&home, &[&start[..], &screens].concat());
+    let word = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(Ok(Message::Text(text))) = link.next().await {
+                let word: Value = serde_json::from_str(text.as_str()).unwrap();
+                if word["type"] != "sessions" {
+                    return word;
+                }
+            }
+        }
+    });
+    let mut word = word.await.expect("the relay hears of it");
+    let whole = word.as_object_mut().unwrap();
+    assert!(whole.remove("message_id").is_some() && whole.remove("sent_at").is_some());
+    let kind = json!({"kind": "agent_waiting"});
+    assert_eq!(word, json!({"version": 1, "type": "notice", "body": kind}));
+
+    // Less is anybody's to ask for.
+    assert_eq!(json(&home, &["remote", "--json"])["notices"], true);
+    ok(&home, &["remote", "notices", "off"]);
+    assert_eq!(json(&home, &["remote", "--json"])["notices"], false);
+}
+
+/// `conversation-9`: the whole way between the phone and the relay, with the teams that the relay
+/// knows. The phone's words leave as the computer's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
+    let mut relay = Relay::start().await;
+    let home = paired_computer(&relay.server, true);
+    let file = home.path().join("remote.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    kept["browsers"][0]["remote_messages"] = true.into();
+    kept["browsers"][0]["label"] = "Weavr app on Pixel 8".into();
+    std::fs::write(&file, kept.to_string()).unwrap();
+    // As the app says it, which only a person may.
+    let commands = json!({"account": ACCOUNT, "own": ["review"], "hidden": ["diary"]});
+    let kept = json!({"messages": [], "commands": commands});
+    std::fs::write(home.path().join("talk.json"), kept.to_string()).unwrap();
+    assert!(weavr(&home, &["status"]).status.success());
+    let mut link = relay.link_with(&["talk", "talk.commands"]).await;
+    let mut names = text_of(&mut link).await;
+    while names["type"] != "talk_commands" {
+        names = text_of(&mut link).await;
+    }
+    assert_eq!(names["body"], json!({"names": ["review"]}), "AC-11");
+    let mut page = browser(&mut relay, &mut link, 1).await;
+    let welcome = page.until("welcome").await;
+    let features = welcome["features"].as_array().unwrap();
+    assert!(features.contains(&json!("messages.1")), "{welcome}");
+    page.ask(json!({"type": "talk_open"})).await;
+    let mut talk = page.until("talk").await;
+    while talk["rooms"].as_array().unwrap().len() < 3 {
+        talk = page.until("talk").await;
+    }
+    let rooms = talk["rooms"].as_array().unwrap();
+    let names: Vec<&str> = rooms.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Shop", "deniz", "elif"]);
+    page.ask(json!({"type": "talk_page", "room": "team_1", "before": null}))
+        .await;
+    assert_eq!(page.until("talk_page").await["messages"], json!([]));
+    page.ask(json!({"type": "talk_people", "team": "team_1"}))
+        .await;
+    let told = page.until("talk_people").await;
+    assert_eq!(told["own"], json!(["diary", "review"]), "AC-11");
+    let people = told["people"].clone();
+    assert_eq!(
+        people[1],
+        json!({"account": "acc_elif", "login": "elif", "commands": []})
+    );
+
+    let id = "msg_0102030405060708090a0b0c0d0e0f10";
+    let words = "@elif /review example/shop#12";
+    page.ask(
+        json!({"type": "talk_write", "team": "team_1", "room": "team_1",
+        "message_id": id, "text": words}),
+    )
+    .await;
+    page.until("ok").await;
+    let mut sent = text_of(&mut link).await;
+    while sent["type"] != "talk" {
+        sent = text_of(&mut link).await;
+    }
+    assert_eq!(
+        (&sent["message_id"], &sent["team_id"]),
+        (&json!(id), &json!("team_1"))
+    );
+    assert_eq!(sent["body"], json!({"text": words, "to_all": true}));
+    assert!(!sent.to_string().contains("Pixel"), "{sent}");
+    let mine = page.until("talk_change").await["messages"][0].clone();
+    assert_eq!(
+        (&mine["text"], &mine["written_on"]),
+        (&json!(words), &json!("Weavr app on Pixel 8"))
+    );
+
+    let body = json!({"from": {"login": "elif", "device": "pc"}, "text": "I look at it.",
+        "to_all": true});
+    let answer = json!({"version": 1, "type": "talk", "message_id": "msg_2", "team_id": "team_1",
+        "sent_at": "2027-01-01T10:00:00Z", "sender_account_id": "acc_elif",
+        "sender_device_id": "dev_9", "body": body});
+    link.send(Message::text(answer.to_string())).await.unwrap();
+    let heard = page.until("talk_change").await["messages"][0].clone();
+    assert_eq!(
+        (&heard["from"], &heard["text"]),
+        (&json!("elif"), &json!("I look at it."))
+    );
+
+    // Taking away is free to everyone, and an open phone gets no more. Letting it is not.
+    ok(&home, &["remote", "messages", "off"]);
+    let off = page.until("talk").await;
+    assert_eq!(
+        (&off["allowed"], &off["rooms"]),
+        (&json!(false), &json!([]))
+    );
+    let browser = &json(&home, &["remote", "--json"])["browsers"][0];
+    assert_eq!(browser["remote_messages"], false);
+    let log = std::fs::read_to_string(home.path().join("daemon.log")).unwrap_or_default();
+    assert!(
+        !log.contains("review") && !log.contains("I look at it"),
+        "{log}"
+    );
 }
 
 /// `remote-2`, AC-11, AC-12: a call that names a grant never leads to the owner's own access,
@@ -569,9 +486,11 @@ fn from_a_session(home: &TestHome, args: &[&str]) -> i64 {
     state()["exit_code"].as_i64().unwrap()
 }
 
-/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates.
+/// `weavr remote --json` with nobody and nothing: every list is there, also those of teammates,
+/// and the switch for phones as it is at first.
 fn nothing() -> Value {
-    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": []})
+    json!({"on": false, "connected": [], "browsers": [], "watching": [], "shared": [],
+        "notices": true})
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -593,6 +512,19 @@ async fn ac_4_remote_access_is_off_and_a_session_cannot_turn_it_on() {
     assert_eq!(from_a_session(&home, &["remote", "forget", "Chrome"]), 4);
     assert_eq!(from_a_session(&home, &["remote", "off"]), 0);
     assert_eq!(json(&home, &["remote", "--json"]), nothing());
+}
+
+/// `notify-1` N-6: taking away is free to everyone, and letting the phones hear again is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_can_silence_the_phones_and_not_let_them_hear_again() {
+    let relay = Relay::start().await;
+    let home = new_computer(&relay.server);
+    let notices = || json(&home, &["remote", "--json"])["notices"].clone();
+    assert_eq!(notices(), true);
+    assert_eq!(from_a_session(&home, &["remote", "notices", "off"]), 0);
+    assert_eq!(notices(), false);
+    assert_eq!(from_a_session(&home, &["remote", "notices", "on"]), 3);
+    assert_eq!(notices(), false);
 }
 
 #[test]
@@ -649,7 +581,8 @@ async fn ac_4_browsers_are_listed_and_forgotten_by_name_or_id() {
     assert_eq!(first["label"], "Chrome");
     assert!(first["paired_at"].as_str().unwrap().ends_with('Z'));
     assert!(first["last_used_at"].as_str().unwrap().ends_with('Z'));
-    assert_eq!(first.as_object().unwrap().len(), 4, "and no key");
+    assert_eq!(first["remote_messages"], false);
+    assert_eq!(first.as_object().unwrap().len(), 5, "and no key");
     let shown = ok(&home, &["remote"]);
     assert!(shown.contains("Firefox · Android"), "{shown}");
     // One without a name is shown by its id.
@@ -777,12 +710,12 @@ async fn pairing_shows_what_it_allows_and_a_code_and_waits_for_the_browser() {
     let (_, mut link) = relay.link().await;
     let mut pairing = Pairing::start(&home);
     let code = pairing.code();
-    assert!(
-        pairing
-            .said
-            .contains("can do on this computer what you can do"),
-        "before the code"
-    );
+    for told in [
+        "can do on this computer what you can do",
+        "comes from Weavr's server",
+    ] {
+        assert!(pairing.said.contains(told), "before the code");
+    }
     assert!(pairing.said.contains(&relay.server), "where to type it");
 
     call(&mut link, RELAY_ACCOUNT, STREAM).await;

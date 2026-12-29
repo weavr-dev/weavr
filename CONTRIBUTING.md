@@ -36,15 +36,29 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 | What | On | The same on your computer |
 | --- | --- | --- |
 | Format | Linux | `cargo fmt --all --check` (`cargo fmt --all` repairs it) |
+| The wiki: headers, links, both languages, commands and options | Linux | `python docs/wiki/check/check.py` |
 | The title is a Conventional Commit, and no commit message carries an attribution line (`Co-authored-by:`, `Generated with`) | Linux | `git log main..` |
 | Licences, known vulnerabilities, where packages come from | Linux | `cargo deny check` ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny), with [deny.toml](deny.toml)) |
 | Lints | every system | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Tests | every system | the two commands above |
 | Typing in a terminal that somebody shares, which is closed in every release | Linux x86_64, the command on Windows | `cargo test -p weavr-types -p weavr-policy --features share-to-type`, then `cargo test -p weavr-core -p weavr-cli --lib --features weavr-core/share-to-type,weavr-cli/share-to-type`; on Windows also `cargo test -p weavr-cli --test sharing_live --features share-to-type`, which leaves a `weavr` with it in `target` |
+| Deciding on a teammate's question from a browser, which is closed in every release: `answer-in-browser` | Linux x86_64 | `cargo test -p weavr-types -p weavr-policy --features answer-in-browser`, then `cargo test -p weavr-core -p weavr-cli --lib --features weavr-core/answer-in-browser,weavr-cli/answer-in-browser` |
 | The installer installs your build and updates one | every system | `sh install/test-install.sh target/debug/weavr`; on Windows `powershell -NoProfile -File install\test-install.ps1 -Exe target\debug\weavr.exe` |
 | The newest release becomes your build | every system | `python install/test-update.py <archive of the release> <archive of your build> <commit>` |
 
-Most tests that drive a real terminal are written for Windows and run only there; you need not have one: the checks run them, on two machines that share the work ([ci/part.py](ci/part.py)). The summary of the run names the tests with two accounts that were skipped. Rust is held at one version by [rust-toolchain.toml](rust-toolchain.toml), so a new compiler never turns your pull request red.
+Most tests that drive a real terminal are written for Windows and run only there; you need not have one: the checks run them, on three machines that share the work ([ci/part.py](ci/part.py)). The summary of the run names the tests with two accounts that were skipped. Rust is held at one version by [rust-toolchain.toml](rust-toolchain.toml), so a new compiler never turns your pull request red.
+
+## What a merge releases
+
+A merge into `main` that changes the program or its installers is a release; there is nothing to prepare. The workflow [`publish`](.github/workflows/publish.yml) builds it, tests it and puts it out twice: as a release of its own that stays, `v1.0.N`, with notes, `SHA256SUMS` and `manifest.json`, from which weavr.dev takes new versions, and then on the rolling pre-release `edge`. The build for Apple silicon is [added later](.github/workflows/apple-silicon.yml), in the same order. Each build is [attested](https://docs.github.com/en/actions/concepts/security/artifact-attestations) by the run that made it before it goes out; if that fails, it does not (ADR-0021).
+
+- **The number** counts up by itself. For a new feature or a break, raise `version` in `Cargo.toml` in the same pull request: the merge then gets that number.
+- **The list of changes** is made of the titles of the pull requests since the numbered release before, so a title is also a line that people read.
+- **A tag** `vX.Y.Z` that a maintainer pushes makes a release, too, with all five builds at once; it has to match `Cargo.toml` in that commit. One with a suffix (`v1.1.0-rc.1`) becomes a pre-release and belongs on a branch: `main` never carries a suffix. The merge after a tag gets a higher number than that tag.
+- **A run that broke off** goes on with "Re-run failed jobs". Installed copies wait until it is repaired.
+- **Names and builds never change.** From the version with `update-3` on, installed copies look for `v<number>`, `SHA256SUMS` and `weavr-<number>-<system>.zip` or `.tar.gz`, and compare the SHA-256 there with that of weavr.dev. One number has one build for each system.
+
+The rules are in [ci/release.py](ci/release.py), [ci/manifest.py](ci/manifest.py) and [install/version.py](install/version.py), with their tests beside them: `python ci/test-release.py`, `python ci/test-manifest.py`, `python install/test-version.py`.
 
 ## Branches and commits
 

@@ -1,0 +1,95 @@
+---
+title: What the server sees
+summary: What Weavr connects to, what stays on your computer, what passes through Weavr's server, what is stored there, and where protection ends.
+order: 24
+group: Safety and help
+---
+
+# What the server sees
+
+Without an account no server stands between you and your terminals: they run on your computer, and what is in them stays there. With an account your computer keeps a connection to Weavr's server until you log out. It carries questions, answers and messages between people, and finds your computer for your browser.
+
+## What Weavr connects to
+
+| When | Where to | What is learned there |
+| --- | --- | --- |
+| Once a day, by itself | weavr.dev, for the newest version | That a Weavr asks, and whether it has the app. When it gets a new version, also for which system |
+| Only if there is a newer version | GitHub, whether it names the same file | That a Weavr is about to go to this version. For the app also for which system |
+| When you open the gallery in the app | weavr.dev for the list and for the README of the entry you open, GitHub for what you install | At weavr.dev, that somebody opened the gallery, and which entries. At GitHub, what you install |
+| When you type `#` in a [message to your team](team-messages.md) | GitHub, through its program `gh` on your computer | Which repositories your workspaces belong to, up to five of them, and your login there |
+| Once a day, only if you said yes to the daily count | Weavr's server, app.weavr.dev, also without an account | Which version you have and for which system; each mod from the gallery that is on, one at a time |
+| While you are logged in | Weavr's server, app.weavr.dev | What the next table says |
+
+As with every connection, the other side also sees your network address and the time. The two looks for a new version say nothing about your account, the name of your computer, your terminals or your projects, and not which version you have. The switch **Settings** → **Updates** → **Update automatically** in the app, or `weavr update --off` [turns both off](update-and-uninstall.md).
+
+**The daily count.** Weavr asks once whether it may count this computer, in the app or in the terminal interface, wherever you see it first. One answer holds for both. Without a yes nothing is sent, and it does not ask again. After a yes it goes to app.weavr.dev, because weavr.dev only hands out files. There is no name and no identifier in it, and nothing about your account, terminals or projects. If you have an account, your computer is connected to the same address, but the count comes over a connection of its own and is not brought together with your account. Your network address is not written down with it. Only sums for each day are kept, and they stand for computers whose user said yes. Change your answer in the settings of either, in the app under **Updates**, or with `weavr count --on` and `weavr count --off`. **What is sent** in the settings and `weavr count` show the exact messages. Where `WEAVR_NO_COUNT` is `1`, Weavr neither asks nor counts.
+
+Two things in Weavr make connections of their own. A mod reaches only the addresses you [allowed it](mods-and-themes.md). Your AI tools connect to their providers.
+
+## Who sees what
+
+| What | Where it is | Does the server see it? |
+| --- | --- | --- |
+| What is in your terminals, project paths, environment variables, files | Only on your computer | No |
+| A question to a teammate, and the answer | On both computers | While it passes through, yes. It is not stored there |
+| Messages in the team | On the computers of those who wrote and read them | While they pass through, yes. They are not stored there |
+| Messages in the team, on their way between your computer and your own phone | Only at the two ends | No, they are encrypted between the two. On their way to teammates they pass through as above |
+| Your terminals in your own browser | Only at the two ends | No, they are encrypted between your computer and your browser |
+| Names, descriptions and states of the terminals you share, and the names of the team commands you show | On your computer | While you are connected, yes |
+| Whether remote access is on at your computer | On your computer | While it is connected, yes. It is not stored there |
+| That an agent on a computer has finished or waits for you, only if you turned on notices on a phone | Passes through to the phone | Yes: which computer and when, not which agent or terminal. It is not stored there |
+| Account, names of your computers and teams, members, and what is shared with whom | On the server | Yes |
+| Who asked whom, about which terminal and when, and whether it arrived | On the server and your computer | Yes, without the content |
+| Keys and login of this computer | In the secure store of your system | Only what the server issued itself |
+
+Everything on the way is encrypted. For questions, answers and messages the server is one end of that encryption, so it could read them while it passes them on. **Do not put passwords or keys into a question, an answer or a message.**
+
+**Notices on your phone.** They are off until you turn them on in the Weavr app on the phone. Before that your computer sends nothing of the kind. After it, your computer tells the server that one of your agents has finished or waits, without the name of the agent, the terminal or the workspace, and without any text. The server passes on the name of the computer and one sentence through Google's service for notifications, on an iPhone also through Apple's, so these companies can see that. For this the server keeps an address of your phone and its language until you turn notices off there, remove the phone or log out on it. To end it for one computer, whatever a phone asks for, turn it off there in the app under **Settings** → **Remote access**, or run `weavr remote notices off`.
+
+Weavr never asks for the keys of your AI tools and does not collect them. What your agent sends to its own provider is between you and that provider.
+
+## What protects you
+
+- **Private by default.** Nobody reaches a terminal that you did not share. Being in a team changes nothing about that.
+- **Narrow.** Seeing is not asking, and asking is not typing.
+- **Checked twice.** The server checks a permission, and your computer checks it again before it does anything.
+- **Taken back at once.** But what somebody has already received cannot be taken back.
+- **A role gives no access.** The owner of a team sees your terminals only if you share them.
+- **Only your user.** The local service accepts connections only from programs of your own user account on this computer. It does not listen on the network.
+
+## Where it ends
+
+A page about safety has to say this as well.
+
+**If somebody takes over Weavr's server.** What they can and cannot do:
+
+- They cannot read what is in your terminals from the data on the server, because it is not there.
+- If remote access is off, which it is until you turn it on, no browser reaches your terminals.
+- If you use your terminals in the browser: that page comes from the same server. A server that was taken over could send a changed page. While such a page is open in a browser that you paired, it could read the screen and type in your name. The encryption does not help against that. So turn remote access off when you do not need it.
+- They could read questions, answers and messages while these pass through.
+- They could pretend that you gave a permission, or that a teammate asks something, because these come over the server. How your computer can check that by itself is still open; the [security document](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md) says so too.
+
+**If somebody takes over your GitHub account or your login.** They cannot reach your terminals with it: for that a browser has to be paired with a code that is shown on your computer. But they could act in your teams in your name. Remove computers you do not know with `weavr devices remove`.
+
+**If somebody has a browser that you paired,** and it is still logged in, they can do on your computer what you can do. Remove it: see [your terminals in the browser](browser.md).
+
+**If there is harmful software on your computer** that runs under your user, Weavr cannot protect you from it. Commands that share, approve or log in are refused inside Weavr's own terminals, so that an agent does not give permission in your name. This is a gate, not a hard boundary.
+
+**If somebody changes what weavr.dev or GitHub offers.** An update needs the same file at both, so one of the two alone cannot bring you another program that way. This has limits:
+
+- The first installation, and installing by hand, compare with weavr.dev only. [Is this download genuine?](install.md) says how you check more.
+- It does not help if somebody can publish at GitHub in our name.
+- Whoever controls weavr.dev could hold new versions back, and nobody would tell you.
+
+**When a teammate asks your agent,** it works with the permissions it has in that terminal. [Sharing](sharing.md) says what that means.
+
+## Report a problem
+
+If you find a weakness, do not write it into a public issue. Use [private reporting on GitHub](https://github.com/weavr-dev/weavr/security).
+
+The full rules and the threats that were considered are in the [security document](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md).
+
+## Next
+
+- [Files that Weavr keeps](files.md)
+- [Sharing](sharing.md)

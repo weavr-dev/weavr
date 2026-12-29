@@ -185,7 +185,8 @@ mod live {
         /// The relay makes the grant under this id.
         fn made(&self, id: &str, asked: &NewGrant) -> Result<Made, Response> {
             let reply = json!({"id": id, "team_id": "team_1", "team": "Magaza"});
-            Ok(grants::keep_made(&self.handler.paths, asked, reply))
+            let owner = crate::account::load(&self.handler.paths).unwrap();
+            grants::keep_made(&self.handler.paths, &owner, asked, reply)
         }
 
         fn share(&self, id: &str, session: &str, capabilities: &[Capability]) -> Response {
@@ -212,9 +213,13 @@ mod live {
             copy.map(|held| held.id).collect()
         }
 
-        /// No relay can be asked from here on.
+        /// No relay can be asked from here on. The copy names nobody then: what names an account
+        /// that is not here is not in force.
         fn cut_off_from_the_relay(&self) {
-            std::fs::remove_file(crate::account::account_file(&self.handler.paths)).unwrap();
+            let paths = &self.handler.paths;
+            let copy = json!(grants::local_copy(paths)).to_string();
+            std::fs::write(weavr_client::grants_file(paths), copy).unwrap();
+            std::fs::remove_file(crate::account::account_file(paths)).unwrap();
         }
     }
 

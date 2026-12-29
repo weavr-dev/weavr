@@ -63,8 +63,27 @@ release latest "" ""
 release 9.9.9 "0000000000000000000000000000000000000000000000000000000000000000" ""
 release 9.9.8 "" "http://example.com/weavr.tar.gz"
 release 0.0.1 "" "" single
+# The files are elsewhere, as at GitHub: once behind a forwarding, and once nobody answers there.
+release 9.9.7 "" "$base/releases/elsewhere/weavr-9.9.7-$target.tar.gz"
+release 9.9.6 "" "$base/releases/nowhere/weavr-9.9.6-$target.tar.gz"
+release 9.9.5 "0000000000000000000000000000000000000000000000000000000000000000" "$base/releases/nowhere/weavr-9.9.5-$target.tar.gz"
 
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" >/dev/null 2>&1 &
+cat > "$root/server.py" <<'EOF'
+import functools, http.server, sys
+
+
+class Files(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if not self.path.startswith("/releases/elsewhere/"):
+            return super().do_GET()
+        self.send_response(302)
+        self.send_header("Location", self.path.replace("/elsewhere/", "/files/"))
+        self.end_headers()
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), functools.partial(Files, directory=sys.argv[2])).serve_forever()
+EOF
+python3 "$root/server.py" "$port" "$serve" >"$root/asked" 2>&1 &
 server=$!
 daemon=""
 cleanup() {
@@ -101,6 +120,23 @@ check "fresh install" $? "$out"
 echo "$out" | grep -q "installing weavr 0.1.0-latest ($target)"
 check "this machine's build and its own version are named" $? "$out"
 
+# Said before anything changes: that new versions come by themselves, and how to turn that off.
+echo "$out" | sed '/installed weavr /,$d' | grep -q "weavr update --off"
+check "it is said beforehand that new versions come" $? "$out"
+
+# Without the daily look: the command turns it off, before the service would look a first time.
+# With a home of its own, so that no other Weavr of this computer is asked. Inside a terminal of
+# Weavr the service refuses this to everybody, and this check fails there.
+out="$(install WEAVR_NO_AUTO_UPDATE=1 WEAVR_HOME="$root/quiet")"
+WEAVR_HOME="$root/quiet" "$bin/weavr" daemon stop --yes >/dev/null 2>&1
+grep -q '"off": true' "$root/quiet/update.json" && echo "$out" | grep -q "done" && ! echo "$out" | grep -q "still on"
+check "it installs without the daily look" $? "$out"
+# A service that cannot start: the file stands where its folder would be.
+echo "a file" > "$root/blocked"
+out="$(install WEAVR_NO_AUTO_UPDATE=1 WEAVR_HOME="$root/blocked")"
+echo "$out" | grep -q "still on" && echo "$out" | grep -q "done"
+check "if that did not work, it is said, and Weavr is installed all the same" $? "$out"
+
 # Update while the installed weavr runs as a local service: it keeps running.
 WEAVR_HOME="$root/home" "$bin/weavr" daemon run >/dev/null 2>&1 &
 daemon=$!
@@ -126,6 +162,18 @@ out="$(install WEAVR_VERSION=9.9.8)"
 echo "$out" | grep -q "HTTPS"
 check "a manifest pointing to plain HTTP is refused" $? "$out"
 
+out="$(install WEAVR_VERSION=9.9.7)"
+echo "$out" | grep -q "installed weavr " && grep -q "GET /releases/elsewhere/.* 302" "$root/asked" && ! echo "$out" | grep -q "copy"
+check "a download that is forwarded is followed" $? "$out"
+
+out="$(install WEAVR_VERSION=9.9.6)"
+echo "$out" | grep -q "installed weavr " && echo "$out" | grep -q "taking the copy at $base/releases/files/weavr-9.9.6-"
+check "if nobody answers there, the copy beside the list is taken" $? "$out"
+
+out="$(install WEAVR_VERSION=9.9.5)"
+echo "$out" | grep -q "checksum" && ! echo "$out" | grep -q "installed weavr "
+check "and it is compared like any other" $? "$out"
+
 # weavr cannot be copied into the folder: weavr-core is not replaced either.
 printf 'an earlier copy' > "$bin/weavr-core"
 mkdir -p "$bin/.weavr.new/weavr"
@@ -144,6 +192,30 @@ check "plain HTTP releases are refused" $? "$out"
 out="$(install LC_ALL=tr_TR.UTF-8)"
 echo "$out" | grep -q "kuruldu"
 check "Turkish messages" $? "$out"
+
+# The line for the PATH has to name a file that the shell reads. This computer says it is a Mac.
+mkdir -p "$root/mac"
+printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; *) echo %s ;; esac\n' "$(uname -m)" > "$root/mac/uname"
+chmod +x "$root/mac/uname"
+here_target="$target"
+target="macos-${target#*-}"
+release 0.0.2 "" ""
+target="$here_target"
+on_a_mac() { install WEAVR_VERSION=0.0.2 PATH="$root/mac:$PATH" "$@"; }
+out="$(on_a_mac SHELL=/bin/zsh)"
+echo "$out" | grep -q "for example: .* >> ~/\.zprofile$"
+check "zsh on a Mac: ~/.zprofile" $? "$out"
+out="$(on_a_mac SHELL=/bin/zsh LC_ALL=tr_TR.UTF-8)"
+echo "$out" | grep -q "PATH'ine ekle.* >> ~/\.zprofile$"
+check "the same in Turkish" $? "$out"
+out="$(on_a_mac SHELL=/bin/bash)"
+echo "$out" | grep -q "for example: .* >> ~/\.profile$"
+check "another shell on a Mac: ~/.profile" $? "$out"
+if [ "${target%%-*}" = linux ]; then
+    out="$(install SHELL=/bin/zsh)"
+    echo "$out" | grep -q "for example: .* >> ~/\.profile$"
+    check "Linux: ~/.profile" $? "$out"
+fi
 
 if [ "$failures" -gt 0 ]; then echo "$failures failed"; exit 1; fi
 echo "all passed"

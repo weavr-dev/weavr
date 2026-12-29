@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "type": "phones",
+  "message_id": "msg_7c01",
+  "sender_device_id": "relay",
+  "sender_account_id": "acc_relay",
+  "sent_at": "2026-12-28T09:15:00Z",
+  "body": { "wanted": true }
+}

@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-26 (v1.12) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-29 (v1.32) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -16,13 +16,15 @@ This file holds three things: which module owns what, in which direction modules
 | `protocol` | Versioned message envelopes, field validation, error codes | Shared core | Yes |
 | `relay` | The link, finding the connected device, routing envelopes, receipts | Server, and the link client on the device | Yes |
 | `conversation` | Request life cycle, inbox, draft, running the intake and release gates, conversation history | Device; state information on the server | Yes |
+| `remote` (🟡) | Reaching a terminal from a browser: turning it on, pairing browsers, the encrypted stream, what a browser may ask for (ADR-0025) | Device; the page is part of the closed service | Yes |
 | `update` (🟡) | Looking for a newer release, checking it, putting its programs in place | Device | No |
+| `count` (🟡) | The daily count: the question to its user, the answer, what is sent after a yes, and when (ADR-0024) | Device; sums at the closed service | No |
 
 **Every module is a Rust package** (`51` WR-RS-02); allowed dependencies are enforced by the Cargo dependency list. The server sides of `identity`, `team` and `relay` are part of the closed service (ADR-0014). The relay is a separate, closed service; only its protocol is described here.
 
 **Surfaces are not modules.** `cli`, `tui`, `web`, `mcp`, and later `desktop` and `mobile`, only call module commands and show the result. Each module spec defines its own commands and screens; the shared shell of a surface (navigation, responsive frame) comes with its own surface spec.
 
-**Not modules yet.** Reading audit records, notifications and usage-limit reports are candidates once there is a need. Until then `policy` writes the decision record and `relay` the delivery record. The `remote-1` spec proposes a new module, `remote` (🟡); it still needs an ADR.
+**Not modules yet.** Reading audit records, notifications and usage-limit reports are candidates once there is a need. Until then `policy` writes the decision record and `relay` the delivery record.
 
 ## Who owns a concept
 
@@ -60,12 +62,14 @@ A module knows another one (calls its queries or commands) only if this table sa
 | `protocol` | — | Pure types and validation |
 | `session` | — | The local core depends on nothing (WR-ARC-03) |
 | `identity` | — | Account and device stand on their own |
-| `update` (🟡) | — | Knows files and a public list, no session and no account; the local service calls it |
+| `update` (🟡) | — | Knows files and public lists at two places (ADR-0023), no session and no account; the local service calls it |
+| `count` (🟡) | — | Is given the version, the time and the names of mods; the local service calls it |
 | `adapter` | `session` | Finds the agent in a session |
 | `team` | `identity` | A member is an account |
 | `policy` | `identity`, `team` | A decision needs account, device and membership |
 | `relay` | `protocol`, `identity`, `policy` | Validates the envelope, knows who is connected, asks for a decision before delivery |
 | `conversation` | `protocol`, `policy`, `session`, `adapter`, `relay` | Runs the request: checks the target session, applies the gates, gets the draft from the adapter, sends the answer |
+| `remote` (🟡) | `protocol`, `identity`, `policy`, `session`, `adapter`, `relay`, `conversation` | Runs the stream of a browser: checks whose it is, asks for a decision, reads terminals and agents and passes on what is typed; hands the owner's decision on a question to the gates of `conversation` |
 
 ```mermaid
 flowchart BT
@@ -81,9 +85,16 @@ flowchart BT
   conversation --> session
   conversation --> adapter
   conversation --> relay
+  remote --> protocol
+  remote --> identity
+  remote --> policy
+  remote --> session
+  remote --> adapter
+  remote --> relay
+  remote --> conversation
 ```
 
-`relay` hands an incoming envelope to `conversation` through an extension point; it does not know `conversation`. `session` and `adapter` know none of the modules that need an account, so use without an account compiles and runs on its own.
+`relay` hands an incoming envelope to `conversation` through an extension point; it does not know `conversation`. The same holds for a stream that a browser opens and `remote`. No module knows `remote`. `session` and `adapter` know none of the modules that need an account, so use without an account compiles and runs on its own.
 
 ## Designing a module boundary
 
@@ -114,6 +125,9 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-8`](../specs/2026-12-23-session-8.md) | `session` | Moving tabs and workspaces, and their order | — | v1, implemented |
 | [`session-9`](../specs/2026-12-24-session-9.md) | `session` | Pinned terminals, in the desktop app | — | v1, implemented |
 | [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v3, implemented |
+| [`session-11`](../specs/2026-12-27-session-11.md) | `session` | A pane and a tab at another place, and a tab that is pinned | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
+| [`session-12`](../specs/2026-12-28-session-12.md) | `session` | A paste into Claude Code that can be read in the message | — | v1 (🟡, behaviour, limit and setting decided by the founder, 2026-12-28; details under delegated approval), implemented |
+| [`session-13`](../specs/2026-12-29-session-13.md) | `session` | Weavr starts when its owner signs in to the computer | — | v1 (🟡, asked for by the founder, 2026-12-29; details under delegated approval), implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -129,6 +143,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`adapter-13`](../specs/2026-12-24-adapter-13.md) | `adapter` | Agents and shells go on by themselves after a restart, in every workspace | — | v3, implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
 | [`identity-2`](../specs/2026-12-26-identity-2.md) | `identity`, `conversation` | Changing the user: the earlier account stays until the other one is confirmed | B3 | v1 (2026-12-26, asked for by the founder); details under delegated approval |
+| [`identity-3`](../specs/2026-12-26-identity-3.md) | `identity`, `policy`, `conversation`, `remote` | Accounts that stay on this computer, and switching between them without a login | B3 | v1 (2026-12-26, asked for by the founder); details under delegated approval |
 | [`protocol-1`](../specs/2026-12-21-protocol-1.md) | `protocol` | Envelope, version, error codes | B3, B4 | v1, B3 part implemented |
 | `relay` slices | `relay` | Link, routing, delivery; then the status feed of shared sessions and resolving an alias to a session id (OQ-18) | B3, B4 | not published (closed service) |
 | `web-1` | surface | Web shell: navigation, responsive frame, the browser client's identity and transport (OQ-02, OQ-21) | B3 | not published (closed client) |
@@ -139,16 +154,38 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-1`](../specs/2026-12-21-conversation-1.md) | `conversation` | Question and answer: request, inbox, draft, approval | B4 | v1, implemented |
 | [`conversation-2`](../specs/2026-12-22-conversation-2.md) | `conversation` | The question is asked on top of the screen | B4 | v1, implemented |
 | [`conversation-3`](../specs/2026-12-22-conversation-3.md) | `conversation` | The question goes to the open agent | B4 | v1, implemented |
-| [`conversation-4`](../specs/2026-12-25-conversation-4.md) | `conversation` | People of a team write to each other, and a word such as `/review` reaches an agent | B4 | ✅ v1 (2026-12-25, founder), v1.1 (🟡, a message waits until its reader's computer has it); details under delegated approval |
-| [`conversation-5`](../specs/2026-12-26-conversation-5.md) | `conversation` | While writing to the team: names, commands and emojis to pick from, and messages that are easier to read | B4 | v1 (🟡, asked for by the founder 2026-12-26); details under delegated approval |
+| [`conversation-4`](../specs/2026-12-25-conversation-4.md) | `conversation` | People of a team write to each other, and a word such as `/review` reaches an agent | B4 | ✅ v1 (2026-12-25, founder), v1.1 (🟡, a message waits until its reader's computer has it), v1.2 (🟡, one's own message calls one's own command); details under delegated approval |
+| [`conversation-5`](../specs/2026-12-26-conversation-5.md) | `conversation` | While writing to the team: names, commands and emojis to pick from, and messages that are easier to read | B4 | v1 (🟡, asked for by the founder 2026-12-26), v1.1 (🟡, one's own commands in the list, too); details under delegated approval |
 | [`conversation-6`](../specs/2026-12-26-conversation-6.md) | `conversation`, `policy`, `remote` | The owner answers a teammate's question from their own phone or browser | B4 | ✅ v1 (2026-12-26, founder), not implemented yet |
+| [`conversation-7`](../specs/2026-12-28-conversation-7.md) | `conversation` | Naming a pull request or an issue with `#` while writing to the team | B4 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
+| [`conversation-8`](../specs/2026-12-28-conversation-8.md) | `conversation` | Writing to everyone with `@all`, and commands that run by themselves | B4 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
+| [`conversation-9`](../specs/2026-12-29-conversation-9.md) | `conversation` | The messages of the team on one's own phone, through one's own computer | B8 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | ✅ v3 (2026-12-25, founder), v6 (🟡); watching may open with a risk that is accepted ([`60`](60-security.md)), typing stays closed (✅ 2026-12-26, founder) |
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
+| [`remote-4`](../specs/2026-12-26-remote-4.md) | `remote` (🟡 new) | Pairing a browser with a picture (QR code) of the code, and copying the code | B6, own devices only | ✅ v1 (2026-12-26, founder), details under delegated approval |
+| [`remote-5`](../specs/2026-12-28-remote-5.md) | `remote` (🟡 new), `protocol` | The owner's list of computers says where remote access is off, and does not offer to open it | B6, own devices only | v1 (🟡, asked for by the founder 2026-12-28; details under delegated approval), implemented |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |
 | [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
+| [`update-3`](../specs/2026-12-26-update-3.md) | `update` | An update needs the same SHA-256 at weavr.dev and at GitHub (ADR-0023) | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval), implemented |
+| [`update-4`](../specs/2026-12-27-update-4.md) | `update` | The desktop app on a Mac: its build, its place and its installer | — | v1, implemented (goal decided by the founder, 2026-12-27; details under delegated approval) |
+| [`count-1`](../specs/2026-12-26-count-1.md) | `count` (🟡 new) | The daily count: after a yes, version, system and mods of the gallery, without an identifier (ADR-0024) | — | draft v1; goal and content decided by the founder (2026-12-26) |
 | [`mods-1`](../specs/2026-12-25-mods-1.md) | surface: desktop app | Mods and designs: what they are, what they may do, how one is brought in (ADR-0019) | — | ✅ v1 (2026-12-25, founder), implemented |
 | [`mods-2`](../specs/2026-12-26-mods-2.md) | surface: desktop app | A gallery that anybody fills, a page for each entry, updates | — | v1.1 (asked for by the founder, 2026-12-26; details under delegated approval), implemented |
+| [`mods-3`](../specs/2026-12-26-mods-3.md) | surface: desktop app | What a mod does without being seen first: lines for agents, and starting one | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval) |
+| [`mods-4`](../specs/2026-12-28-mods-4.md) | surface: desktop app | A mod works on GitHub with the login that is meant, and has a menu on a part of its panel | — | v1 (goal decided by the founder, 2026-12-28; details under delegated approval), implemented |
+| [`mods-5`](../specs/2026-12-29-mods-5.md) | surface: desktop app | Parts for forms in a mod: several of a list, rows that say more, and another order by dragging | — | v1 (asked for by the founder, 2026-12-29; details under delegated approval), implemented |
+| [`arrange-1`](../specs/2026-12-26-arrange-1.md) | surface: desktop app, web client | The column that shrinks to a strip and widens when somebody points at it; mods in it | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval) |
+| [`arrange-2`](../specs/2026-12-27-arrange-2.md) | surface: desktop app | A tab or a pane is taken to another place, by mouse, by keyboard or from a menu | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
+| [`arrange-3`](../specs/2026-12-27-arrange-3.md) | surface: desktop app | How a pinned tab looks, and pinning by moving | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented. Still open, as the spec says: two names that begin the same have the same letters, and the web client does not tell a pinned tab apart |
+| [`arrange-4`](../specs/2026-12-27-arrange-4.md) | surface: desktop app | The list, the team's messages and panels of mods stand at the left, the right or the bottom, open or small | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented in part: the list and the messages at the left or right, panels at all three sides, small parts and looking at them, moving, designs and "as usual" with "Undo". Not yet: the list and the messages at the bottom, one pane at a time in a narrow window |
+| [`arrange-5`](../specs/2026-12-27-arrange-5.md) | surface: desktop app | The list shows agents only, on one line each if its owner wants, and background work of an agent in one row | — | v1, implemented (goal decided by the founder, 2026-12-27; details under delegated approval) |
+| [`arrange-6`](../specs/2026-12-28-arrange-6.md) | surface: desktop app | What is looked at stands beside its strip, a line without buttons, and a page of its own for each mod | — | v1, implemented (goal decided by the founder, 2026-12-28; details under delegated approval) |
+| [`arrange-7`](../specs/2026-12-29-arrange-7.md) | surface: desktop app | What the agents do is seen on the icon in the taskbar and the Dock; a way back to the newest line; a field of a mod that shows a long text | — | v1 (asked for by the founder, 2026-12-29; details under delegated approval; ADR-0027), implemented |
+| [`marks-1`](../specs/2026-12-28-marks-1.md) | surface: desktop app | Marks beside a terminal: signs in a margin for pinned lines and prompts, and a light on the line one goes to | — | v2 (🟡, asked for by the founder, 2026-12-28; details under delegated approval), implemented |
+| [`mobile-1`](../specs/2026-12-28-mobile-1.md) | surface: mobile app | What waits for a person, their computers and the terminals shared with them, on a phone | B8, a first part ahead of the order | v1 (🟡), implemented; its login and its way to a computer are replaced by `mobile-2` |
+| [`mobile-2`](../specs/2026-12-28-mobile-2.md) | surface: mobile app, `identity`, `remote` (🟡 new) | A phone opens the terminals of its person's computers itself; a login that returns into the app, several accounts, pairing by the camera | B8, own devices only | v1 (goal, direct connection and kinds of packages decided by the founder, 2026-12-28; details under delegated approval), not implemented yet |
+| [`notify-1`](../specs/2026-12-28-notify-1.md) | `session`, `relay`, surface: mobile app | A phone hears that an agent has finished or waits | B8 | v1 (goal decided by the founder, 2026-12-28; details under delegated approval) |
 | number to be given | `policy`, `conversation`, `adapter`, `protocol` | The task capability: scope limits and approval; accepting, executing and approving work; execution with write access; work envelopes | B5 | waiting |
 
 The task slices were first planned as `policy-2`, `conversation-2`, `adapter-2` and `protocol-2`; the first three numbers now belong to the specs above.

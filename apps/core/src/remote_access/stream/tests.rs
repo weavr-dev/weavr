@@ -16,10 +16,16 @@ use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 use super::super::RemoteLimits;
 use super::super::access::Connected;
 use super::super::access::tests::{DEVICE, Home, call, home_with};
+use super::super::messages::Person;
 use super::super::noise::{DeviceKey, psk_from_code};
+use super::super::questions::Asked;
 use super::super::testing::{Browser, example_key, prologue};
 use super::*;
+use crate::conversation::Conversations;
+use crate::ipc::SignWindows;
 
+mod messages;
+mod questions;
 mod shared;
 
 const SESSION: &str = "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";
@@ -62,8 +68,19 @@ struct Service {
     state: Mutex<StateBody>,
     work: Mutex<Option<WorkBody>>,
     icon: Mutex<Option<Vec<u8>>>,
-    /// The next look, or the next icon, waits for this.
+    questions: Mutex<Vec<Asked>>,
+    /// The questions of a real inbox instead, and decisions on them.
+    inbox: Option<Arc<Conversations>>,
+    /// Whether a window of this computer is open.
+    windows: SignWindows,
+    /// The next decision waits for this.
+    decides: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// The next look, the next icon, or the next list of questions waits for this. So does the
+    /// next message that is written, and the next list of people.
     holds: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// The real messages of the team.
+    talk: Option<crate::talk::Talk>,
+    teams: Mutex<Arc<Teams>>,
 }
 
 impl Service {
@@ -121,6 +138,69 @@ impl Local for Service {
         let icon = self.icon.lock().unwrap();
         icon.clone().ok_or(RemoteError::NotFound)
     }
+    fn questions(&self, account: &str) -> Vec<Asked> {
+        self.read(format!("questions {account}"));
+        let Some(inbox) = &self.inbox else {
+            return self.questions.lock().unwrap().clone();
+        };
+        let views = inbox.questions_of(account).into_iter();
+        let asked = views.map(|view| Asked {
+            agent: None,
+            ends_ms: view.expires_ms,
+            view,
+        });
+        asked.collect()
+    }
+    fn decide(&self, press: &Press, owner: crate::conversation::Owner<'_>) -> Result<(), No> {
+        self.note(format!("decides {}", press.request_id));
+        let holds = self.decides.lock().unwrap().take();
+        holds.map(|until| until.recv());
+        let owner = crate::conversation::Owner {
+            unseen: self.windows.count() == 0,
+            ..owner
+        };
+        let inbox = self.inbox.as_ref().expect("a real inbox");
+        let (account, id) = (&press.account, &press.request_id);
+        let decided = inbox.decide_in_browser(account, id, &press.choice, owner);
+        self.note(format!("decided {id}"));
+        decided.map_err(|code| code.map_or(RemoteError::NotFound.into(), No::refused))
+    }
+    fn messages(&self, account: &str, known: Option<u64>) -> Option<Look> {
+        self.note(format!("messages {account}"));
+        let list = self.talk.as_ref()?.list_of(account, known)?;
+        let teams = Arc::clone(&self.teams.lock().unwrap());
+        Some(Look { list, teams })
+    }
+    fn people(&self, account: &str, team: &str) -> Result<Vec<Person>, No> {
+        self.read(format!("people {account} {team}"));
+        let teams = self.teams.lock().unwrap();
+        match teams.teams.iter().any(|(id, _)| id == team) {
+            true => Ok(teams.people.clone()),
+            false => Err(No::refused("server_unreachable")),
+        }
+    }
+    fn own_commands(&self, account: &str) -> Vec<String> {
+        self.note(format!("own commands {account}"));
+        let talk = self.talk.as_ref().expect("real messages");
+        talk.own_commands(account)
+    }
+    fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No> {
+        self.read(format!("write {}", letter.message_id));
+        let phone = crate::talk::FromPhone {
+            id: &letter.message_id,
+            device,
+            may,
+        };
+        let to = Some(&*letter.room).filter(|room| *room != letter.team);
+        let talk = self.talk.as_ref().expect("real messages");
+        let written = talk.send_from(&letter.account, &letter.team, to, &letter.text, &phone);
+        written.map_err(crate::daemon::streams::not_written)
+    }
+    fn read_these(&self, account: &str, room: &str, messages: &[(String, String)]) {
+        self.note(format!("read {room}"));
+        let talk = self.talk.as_ref().expect("real messages");
+        talk.read_these(account, room, messages);
+    }
 }
 
 /// The piece of work in the example of `remote-3`, and the service that has it.
@@ -146,6 +226,10 @@ struct Page {
     reader: ControlReader,
     /// Everything that was read, as text.
     heard: String,
+    /// The same as it came, sealed.
+    wire: Vec<u8>,
+    /// How the questions of teammates stood when it connected, if that was said.
+    questions: Value,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -178,6 +262,8 @@ fn join_for(home: &Home, local: &Arc<Service>, noise: Browser, call: &RemoteOpen
         stuck,
         reader: ControlReader::new(MAX_CONTROL_DOWN),
         heard: String::new(),
+        wire: Vec::new(),
+        questions: Value::Null,
         task: tokio::spawn(run(pipe, key(), ticket, Arc::clone(local) as _)),
     }
 }
@@ -232,7 +318,9 @@ impl Page {
 
     async fn frame(&mut self) -> Option<Vec<u8>> {
         let next = tokio::time::timeout(SOON, self.rx.recv());
-        next.await.expect("the computer says something")
+        let next = next.await.expect("the computer says something");
+        self.wire.extend(next.iter().flatten());
+        next
     }
 
     /// The next message or record; terminal bytes as `{"output": …}`.
@@ -269,6 +357,17 @@ impl Page {
         }
     }
 
+    /// The next message of another type.
+    #[cfg(feature = "answer-in-browser")]
+    async fn next_beside(&mut self, kind: &str) -> Value {
+        loop {
+            let next = self.next().await;
+            if next["type"] != kind {
+                return next;
+            }
+        }
+    }
+
     /// Everything a view shows until `text` is in it.
     async fn until_shown(&mut self, view: u16, text: &str) -> String {
         let mut shown = String::new();
@@ -296,6 +395,12 @@ impl Page {
             (&json!(1), &json!("İş bilgisayarı"))
         );
         assert_eq!(self.next().await["type"], "state");
+        let features = welcome["features"].as_array().cloned();
+        let named = |feature: &str| features.iter().flatten().any(|f| f == feature);
+        if named("questions.1") {
+            self.questions = self.next().await;
+            assert_eq!(self.questions["type"], "questions");
+        }
         self
     }
 

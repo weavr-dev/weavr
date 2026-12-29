@@ -92,13 +92,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 install/test-version.py
 
-      - name: The two parts of the tests (ci/part.py)
+      - name: The parts of the tests (ci/part.py)
         if: ${{ !cancelled() }}
         run: python3 ci/test-part.py
 
       - name: The list of a release (ci/manifest.py)
         if: ${{ !cancelled() }}
         run: python3 ci/test-manifest.py
+
+      - name: The wiki, its links and both languages (docs/wiki/check/check.py)
+        if: ${{ !cancelled() }}
+        run: python3 docs/wiki/check/check.py && python3 docs/wiki/check/test-check.py
+
+      - name: The release with a number (ci/release.py)
+        if: ${{ !cancelled() }}
+        run: python3 ci/test-release.py
 
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit
@@ -157,13 +165,17 @@ jobs:
       matrix:
         # Machines by their exact name: what is behind `-latest` changes without a commit here.
         # Tests drive real terminals, so a Mac machine, which is slow, runs fewer at a time. Most of
-        # those tests are for Windows: two machines share them (ci/part.py), and the other steps.
+        # those tests are for Windows: three machines share them (ci/part.py).
+        # `tests`: all of them, one part, or none. `first`: the lints, and the caches for the others of
+        # this system. `installs`: the installer and the update.
         include:
-          - { name: Windows 1 of 2, runner: windows-2025, target: windows-x86_64, threads: 4, part: 1 }
-          - { name: Windows 2 of 2, runner: windows-2025, target: windows-x86_64, threads: 4, part: 2 }
-          - { name: Linux x86_64, runner: ubuntu-24.04, target: linux-x86_64, threads: 4 }
-          - { name: Linux ARM64, runner: ubuntu-24.04-arm, target: linux-aarch64, threads: 4 }
-          - { name: macOS x86_64, runner: macos-15-intel, target: macos-x86_64, threads: 2 }
+          - { name: Windows 1 of 3, runner: windows-2025, target: windows-x86_64, threads: 4, tests: 1, first: true }
+          - { name: Windows 2 of 3, runner: windows-2025, target: windows-x86_64, threads: 4, tests: 2, installs: true }
+          - { name: Windows 3 of 3, runner: windows-2025, target: windows-x86_64, threads: 4, tests: 3 }
+          - { name: Linux x86_64, runner: ubuntu-24.04, target: linux-x86_64, threads: 4, tests: all, first: true, installs: true }
+          - { name: Linux ARM64, runner: ubuntu-24.04-arm, target: linux-aarch64, threads: 4, tests: all, first: true, installs: true }
+          - { name: macOS 1 of 2, runner: macos-15-intel, target: macos-x86_64, threads: 2, tests: all, first: true }
+          - { name: macOS 2 of 2, runner: macos-15-intel, target: macos-x86_64, threads: 2, tests: none, installs: true }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -179,13 +191,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: checks-${{ matrix.target }}
-          # The second part on Windows has no lints: the first one builds all that both need.
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 2 }}
+          # The first one builds all that the others need.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.first == true }}
           # What was built is good, whatever a test said afterwards.
           cache-on-failure: true
 
       - name: Lints
-        if: ${{ matrix.part != 2 }}
+        if: ${{ matrix.first }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # The steps below run even after a failed one, so that one run shows all there is to repair.
@@ -195,7 +207,7 @@ jobs:
         run: cargo build --locked -p weavr-core -p weavr-cli --bins --examples
 
       - name: Tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.tests != 'none' }}
         # A test that hangs is ended here, and the steps below still run.
         timeout-minutes: 25
         run: |
@@ -205,43 +217,53 @@ jobs:
           tail -f tests.log &
           shown=$!
           result=0
-          if [ -n "${{ matrix.part }}" ]; then
+          if [ "${{ matrix.tests }}" != all ]; then
             here=$(cygpath -m "$GITHUB_WORKSPACE")
-            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER="python $here/ci/part.py ${{ matrix.part }}"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER="python $here/ci/part.py ${{ matrix.tests }}"
           fi
           cargo test --workspace --locked --no-fail-fast -- --test-threads ${{ matrix.threads }} >> tests.log 2>&1 || result=$?
           sleep 2
           kill "$shown"
           exit "$result"
 
-      # A teammate may watch a shared terminal; no release may let them type in it (remote-2, D-8).
-      # First that nothing switches typing on for the two programs of a release, then its own tests
-      # with it. One machine is enough: what differs between systems is tested without it. Only the
-      # libraries of the two programs, which stay those of a release for the steps below.
-      - name: Typing in a shared terminal is tested, and in no release
+      # A teammate may watch a shared terminal; no release may let them type in it (remote-2, D-8),
+      # nor let anybody decide on a question from a browser (conversation-6). First that nothing
+      # switches one of the two on for the two programs of a release, then the tests of each. One
+      # machine is enough: what differs between systems is tested without them. Only the libraries of
+      # the two programs, which stay those of a release for the steps below.
+      - name: Typing in a shared terminal and answering in a browser are tested, and in no release
         if: ${{ !cancelled() && matrix.target == 'linux-x86_64' }}
         run: |
           cargo tree --locked -e features --target all -p weavr-cli -p weavr-core > release.txt
-          if grep share-to-type release.txt; then
-            echo "::error::The programs of a release would be built with 'share-to-type'."
+          if grep -E 'share-to-type|answer-in-browser' release.txt; then
+            echo "::error::The programs of a release would be built with something that is closed in every release."
             exit 1
           fi
-          programs="-p weavr-core -p weavr-cli --features weavr-core/share-to-type,weavr-cli/share-to-type"
-          cargo clippy --locked -p weavr-types -p weavr-policy $programs --all-targets -- -D warnings
-          cargo test --locked -p weavr-types -p weavr-policy --features share-to-type
-          cargo test --locked $programs --lib
+          for way in share-to-type answer-in-browser; do
+            programs="-p weavr-core -p weavr-cli --features weavr-core/$way,weavr-cli/$way"
+            cargo clippy --locked -p weavr-types -p weavr-policy $programs --all-targets -- -D warnings
+            cargo test --locked -p weavr-types -p weavr-policy --features $way
+            cargo test --locked $programs --lib
+          done
 
       # The warning and the question of the command are read in a real terminal, and those tests are
       # for Windows. On the machine that installs nothing below: this leaves a `weavr` there that no
       # release is.
       - name: The command that shares a terminal is tested
-        if: ${{ !cancelled() && matrix.part == 1 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.tests == 1 && steps.build.outcome == 'success' }}
         run: cargo test --locked -p weavr-cli --test sharing_live --features share-to-type
+
+      # As above: a build that no release is, and tests that are for Windows.
+      - name: Answering a question in a browser is tested
+        if: ${{ !cancelled() && matrix.tests == 1 && steps.build.outcome == 'success' }}
+        run: |
+          cargo test --locked -p weavr-core --test answer_in_browser --features answer-in-browser
+          cargo test --locked -p weavr-cli --test remote_approval --features answer-in-browser
 
       # Tests of two accounts need the relay, a closed service: here they look at nothing and
       # pass. A maintainer has to know which ones, and runs them by hand.
       - name: What the tests did not look at
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.tests != 'none' }}
         run: |
           count() { grep -oE "[0-9]+ $1" tests.log | awk '{ n += $1 } END { print n + 0 }'; }
           grep -oE 'SKIPPED: .*' tests.log | sed -E 's/^SKIPPED: ([^:]*(::[^:]+)*): .*/\1/' | sort -u > skipped.txt || true
@@ -263,11 +285,11 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: The installer installs this build
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'Windows' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.installs && runner.os != 'Windows' }}
         run: sh install/test-install.sh target/debug/weavr
 
       - name: The installer installs this build (Windows)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' && matrix.part != 1 }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' && matrix.installs }}
         shell: powershell
         run: powershell -NoProfile -File install/test-install.ps1 -Exe target/debug/weavr.exe
 
@@ -275,7 +297,7 @@ jobs:
       # build in its place. It comes from GitHub, not from weavr.dev: the host of weavr.dev answers
       # some build machines with a page that asks for a browser.
       - name: The newest release becomes this build
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part != 1 }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.installs }}
         run: |
           edge=https://github.com/weavr-dev/weavr/releases/download/edge
           fetch() {
@@ -290,10 +312,11 @@ jobs:
           fetch manifest.json manifest.json
           "$PYTHON" - "${{ matrix.target }}" > build.txt <<'PY'
           import json, sys
-          build = json.load(open("manifest.json"))["targets"].get(sys.argv[1])
-          print(*([build["file"], build["sha256"]] if build else []))
+          live = json.load(open("manifest.json"))
+          build = live["targets"].get(sys.argv[1])
+          print(*([build["file"], build["sha256"], live["version"]] if build else []))
           PY
-          read -r file sha < build.txt || true
+          read -r file sha live < build.txt || true
           if [ -z "$file" ]; then
             # Only a Mac may be missing, until the first release that holds builds for it.
             case "${{ matrix.target }}" in
@@ -301,7 +324,7 @@ jobs:
               *) echo "::error::The newest release holds no build for ${{ matrix.target }}."; exit 1 ;;
             esac
           fi
-          file=${file%$'\r'} sha=${sha%$'\r'}
+          live=${live%$'\r'}
           fetch "$file" "$file"
           "$PYTHON" -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' "$file" "$sha" || {
             echo "::error::$file is not what the list of the newest release says. That is not the fault of this change."
@@ -313,7 +336,10 @@ jobs:
           else
             new=new.tar.gz && tar -czf "$new" -C "$built" weavr weavr-core
           fi
-          "$PYTHON" ../install/test-update.py "$file" "$new" "${GITHUB_SHA:0:7}"
+          # Listed under the number that a release of it would get: this build has none of its own.
+          number=$(cd .. && "$PYTHON" install/version.py next "$live")
+          number=${number%$'\r'}
+          "$PYTHON" ../install/test-update.py "$file" "$new" "${GITHUB_SHA:0:7}" "$number"
 
   checks:
     name: checks

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The number of a release (update-2, V-1 and V-2).
 
-    python3 install/version.py next <number of the release before, or nothing>
+    python3 install/version.py next <number of the release before, or nothing> [<tag>...]
     python3 install/version.py set <number>
 
 `next` prints the number in Cargo.toml if that is higher than the one before, else the one before
-with its last part raised by one. `set` writes a number into Cargo.toml and Cargo.lock, for the
-build of that release only: nothing commits it.
+with its last part raised by one. A tag vX.Y.Z has its number for good, whoever made it: the
+highest of them counts as the one before, too. `set` writes a number into Cargo.toml and
+Cargo.lock, for the build of that release only: nothing commits it.
 """
 
 import json
@@ -22,6 +23,12 @@ def parts(number):
     if not re.fullmatch(r"\d+\.\d+\.\d+", number):
         sys.exit(f"not a version number: {number!r}")
     return tuple(int(part) for part in number.split("."))
+
+
+def highest(before, tags):
+    """A tag with a suffix (v1.1.0-rc.1) is no release of its number."""
+    numbers = [found[1] for tag in tags if (found := re.fullmatch(r"v(\d+\.\d+\.\d+)", tag))]
+    return max([before, *numbers] if before else numbers, key=parts, default="")
 
 
 def following(ours, before):
@@ -42,12 +49,12 @@ def in_lock(lock, names, number):
     return "[[package]]".join(one(block) for block in lock.split("[[package]]"))
 
 
-def main(todo, number=""):
+def main(todo, number="", *tags):
     toml = pathlib.Path("Cargo.toml")
     text = toml.read_text(encoding="utf-8")
     if todo == "next":
-        print(following(IN_TOML.search(text)[1], number))
-    elif todo == "set":
+        print(following(IN_TOML.search(text)[1], highest(number, tags)))
+    elif todo == "set" and not tags:
         number = ".".join(map(str, parts(number)))
         toml.write_text(IN_TOML.sub(f'version = "{number}"', text, count=1), encoding="utf-8", newline="\n")
         said = subprocess.run(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"],

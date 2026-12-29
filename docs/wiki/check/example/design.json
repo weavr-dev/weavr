@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "evening-shop",
+  "name": {"en": "Evening shop", "tr": "Akşam dükkânı"},
+  "about": {"en": "Warm and dark, with some room between the panes.", "tr": "Sıcak ve koyu, paneller arasında biraz boşluk."},
+  "version": "1.0.0",
+  "author": "deniz",
+  "look": "dark",
+  "colours": {
+    "dark": {
+      "screen": "#14100c",
+      "base": "#1a1510",
+      "raised": "#211a13",
+      "select": "#2e2519",
+      "chosen": "#382d1f",
+      "tab": "#17120d",
+      "line": "#33291c",
+      "border": "#8a7452",
+      "text": "#f3e9da",
+      "muted": "#bda988",
+      "accent": "#f0b060",
+      "on-fill": "#1a1006"
+    }
+  },
+  "panes": {"gap": 6, "radius": 8}
+}

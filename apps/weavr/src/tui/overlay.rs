@@ -1,11 +1,12 @@
 //! Windows drawn over the panes: menus, lists and one-line text fields (session-4 W-5, W-7).
 //! While one is open it gets every key and click, and nothing reaches a session.
 
+use crate::browsers::DeviceSwitch;
 use std::path::PathBuf;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 use weavr_types::{PaneId, SessionId};
@@ -22,7 +23,7 @@ use super::pasting::Pasted;
 use super::questions::Decision;
 use super::sharing::Choice;
 use super::theme::Theme;
-use crate::ipc::ShareWhat;
+use crate::ipc::{AccountView, ShareWhat};
 use crate::team::{ShownTeam, TeamShare};
 
 /// Widest a centred window gets, border included.
@@ -148,8 +149,8 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Team,
-    /// What ends when the user changes, before anything does.
-    ChangeUser,
+    /// What a switch to another account would end, before it does.
+    EndLive,
     Settings,
     /// The colours by name.
     Colours,
@@ -172,6 +173,8 @@ pub enum Page {
     Connected,
     /// The code of a terminal just shared live.
     LiveCode,
+    /// What the daily count sends.
+    Count,
 }
 
 /// What a chosen menu item does.
@@ -190,7 +193,14 @@ pub enum Action {
     OpenLink(String),
     Connect,
     CancelLogin,
-    ChangeUser,
+    /// A login for another account beside those that are here.
+    AddAccount,
+    UseAccount(AccountView),
+    /// The same after the person agreed that what is live ends.
+    EndLiveAndUse(AccountView),
+    /// Asks first.
+    AskRemoveAccount(AccountView),
+    RemoveAccount(AccountView),
     AskServer,
     LoadTeam,
     UseTeam(String),
@@ -227,6 +237,8 @@ pub enum Action {
     TurnBrowsersOn,
     /// Something about Weavr's own updates.
     Update(super::updates::UpdateAsk),
+    /// Something about the daily count.
+    Count(super::count::CountAsk),
     TurnBrowsersOff,
     PairBrowser,
     CopyPairCode,
@@ -237,6 +249,14 @@ pub enum Action {
         name: String,
     },
     ForgetBrowser(String),
+    /// Whether questions may be answered in this browser. On asks first, with what that means.
+    AskLetDevice {
+        switch: DeviceSwitch,
+        id: String,
+        name: String,
+    },
+    LetDevice(DeviceSwitch, String),
+    EndDevice(DeviceSwitch, String),
     Paste(SessionId),
     /// Pastes this text, which has line breaks; asked before.
     PasteLines(SessionId, Pasted),
@@ -274,6 +294,8 @@ pub enum Action {
     CloseTab(usize),
     /// Puts the tab at the first place at the second.
     MoveTab(usize, usize),
+    /// Pins the tab that has the pane, or takes its pin away.
+    PinTab(PaneId, bool),
     MoveWorkspace(PathBuf, usize),
     ShowSession(SessionId),
     RenameSession(SessionId),
@@ -294,6 +316,8 @@ pub enum Action {
     ToggleSkillOffer,
     /// Weavr's own version, in the settings.
     ShowUpdates,
+    /// The switch of the daily count, there as well.
+    ShowCount,
     /// What the mouse does, in the help.
     MouseHelp,
     /// Who decides how the text looks.
@@ -384,6 +408,15 @@ pub struct Panel {
     pub scroll: usize,
     /// Takes the width there is: for the output of programs.
     pub wide: bool,
+    /// Beside the text, where the terminal has room for all of it; left out otherwise.
+    pub picture: Option<Picture>,
+}
+
+/// Black on white whatever the theme, for a camera: one character is two modules high.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub rows: Vec<String>,
+    pub caption: String,
 }
 
 /// Leaves out the text: it can be a pairing code.
@@ -447,6 +480,8 @@ pub struct PanelRects {
     pub items: Vec<(Rect, usize)>,
     /// The lines between groups of items.
     pub rules: Vec<Rect>,
+    /// The picture and its caption, where there is room for both.
+    pub picture: Option<(Rect, Vec<(Rect, String)>)>,
     /// Rows of text shown at once, and how far they can scroll.
     page: usize,
     furthest: usize,
@@ -524,6 +559,57 @@ pub(super) fn draw_row(
 
 impl Panel {
     pub fn rects(&self, area: Rect) -> PanelRects {
+        self.beside_picture(area)
+            .unwrap_or_else(|| self.text_rects(area))
+    }
+
+    /// The picture on the left and everything else beside it. `None`: there is none, or part of
+    /// something would not be seen.
+    fn beside_picture(&self, area: Rect) -> Option<PanelRects> {
+        let picture = self.picture.as_ref()?;
+        let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let wide = picture.rows.iter().map(|r| width(r)).max()?;
+        let high = count(picture.rows.len());
+        let room = area.width.checked_sub(wide + 1)?;
+        if room < MIN_WIDTH {
+            return None;
+        }
+        let text = self.text_rects(Rect {
+            width: room,
+            ..area
+        });
+        let caption = wrap(&picture.caption, wide.saturating_sub(2));
+        let below = high.saturating_add(count(caption.len()));
+        let height = text.outer.height.max(below.saturating_add(2));
+        if height > area.height || text.furthest > 0 || text.items.len() < self.items.len() {
+            return None;
+        }
+        let outer = centred(area, text.outer.width + wide + 1, height);
+        let moved = |rect: Rect| Rect {
+            x: outer.x + wide + 1 + (rect.x - text.outer.x),
+            y: outer.y + (rect.y - text.outer.y),
+            ..rect
+        };
+        let drawn = Rect::new(outer.x + 1, outer.y + 1, wide, high);
+        let said = caption.into_iter().enumerate().map(|(i, line)| {
+            let row = Rect::new(drawn.x, drawn.bottom() + count(i), wide, 1);
+            (row, line)
+        });
+        Some(PanelRects {
+            outer,
+            picture: Some((drawn, said.collect())),
+            lines: (text.lines.into_iter())
+                .map(|(rect, line)| (moved(rect), line))
+                .collect(),
+            rules: text.rules.into_iter().map(moved).collect(),
+            items: (text.items.into_iter())
+                .map(|(rect, index)| (moved(rect), index))
+                .collect(),
+            ..text
+        })
+    }
+
+    fn text_rects(&self, area: Rect) -> PanelRects {
         let widest = self
             .items
             .iter()
@@ -600,6 +686,7 @@ impl Panel {
         };
         PanelRects {
             outer,
+            picture: None,
             lines: lines
                 .into_iter()
                 .take(line_rows)
@@ -992,6 +1079,16 @@ impl Overlay {
                     block = block.title(title(&panel.title, theme));
                 }
                 frame.render_widget(block.style(theme.raised()), rects.outer);
+                if let (Some((rect, caption)), Some(picture)) = (rects.picture, &panel.picture) {
+                    // The part of the palette that no theme changes.
+                    let ink = Style::new().fg(Color::Indexed(16)).bg(Color::Indexed(231));
+                    let rows: Vec<Line<'_>> =
+                        picture.rows.iter().map(|r| Line::raw(r.as_str())).collect();
+                    frame.render_widget(Paragraph::new(rows).style(ink), rect);
+                    for (rect, line) in caption {
+                        frame.render_widget(Paragraph::new(format!(" {line}")), rect);
+                    }
+                }
                 for (rect, line) in rects.lines {
                     frame.render_widget(Paragraph::new(format!(" {line}")), rect);
                 }

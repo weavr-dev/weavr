@@ -3,6 +3,7 @@
 //! reconnects with growing, randomised waits, and stops for good when the device is removed.
 
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error, Message};
 use weavr_client::now_ms;
+use weavr_protocol::PHONE_NOTICE;
 use weavr_protocol::remote::{CloseCode, MAX_FRAME, SUBPROTOCOL};
 
 use crate::account::{self, Account};
@@ -57,7 +59,13 @@ fn features() -> Vec<&'static str> {
     use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT, remote};
     let shares = weavr_policy::Capability::View.is_open();
     let shares = shares.then_some(remote::SHARE_FEATURE);
-    let always = [remote::FEATURE, TALK, TALK_KEPT, TALK_COMMANDS];
+    let always = [
+        remote::FEATURE,
+        TALK,
+        TALK_KEPT,
+        TALK_COMMANDS,
+        PHONE_NOTICE,
+    ];
     always.into_iter().chain(shares).collect()
 }
 
@@ -66,10 +74,27 @@ pub struct Link {
     runtime: tokio::runtime::Handle,
     state: Arc<Mutex<LinkState>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// The open connection's queue of outgoing envelopes; `None` while not linked.
-    outbox: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>>,
+    outbox: Outbox,
     hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
+    /// Numbers the wishes of phones.
+    wishes: AtomicU64,
 }
+
+/// The link that stands.
+struct Standing {
+    /// The id of the account that is linked.
+    account: String,
+    /// What the relay at the other end can do.
+    features: Vec<String>,
+    /// The connection's queue of outgoing envelopes.
+    out: tokio::sync::mpsc::UnboundedSender<String>,
+    /// A phone of this account wants notices, as the relay said on this link; the number of that
+    /// wish. A new link begins without.
+    wanted: Option<u64>,
+}
+
+/// `None` while not linked.
+type Outbox = Arc<Mutex<Option<Standing>>>;
 
 fn set(state: &Arc<Mutex<LinkState>>, value: LinkState) {
     if let Ok(mut guard) = state.lock() {
@@ -87,6 +112,7 @@ impl Link {
             task: Mutex::new(None),
             outbox: Arc::new(Mutex::new(None)),
             hooks: Arc::new(std::sync::OnceLock::new()),
+            wishes: AtomicU64::default(),
         }
     }
 
@@ -96,20 +122,88 @@ impl Link {
         self.reload();
     }
 
-    /// Sends an envelope if linked; `false` otherwise (the caller keeps its state).
-    pub fn send(&self, envelope: &weavr_protocol::Envelope) -> bool {
+    /// Sends an envelope of `account` if that one is linked; `false` otherwise (the caller keeps
+    /// its state).
+    pub fn send(&self, account: &str, envelope: &weavr_protocol::Envelope) -> bool {
         let Ok(text) = serde_json::to_string(envelope) else {
             return false;
         };
-        self.outbox
-            .lock()
-            .ok()
-            .and_then(|o| o.as_ref().map(|tx| tx.send(text).is_ok()))
-            .unwrap_or(false)
+        let outbox = self.outbox.lock();
+        outbox.is_ok_and(|o| {
+            let its = o.as_ref().filter(|link| link.account == account);
+            its.is_some_and(|link| link.out.send(text).is_ok())
+        })
+    }
+
+    /// Sends what `word` says of the account that is linked, if the relay can do `feature`. No two
+    /// of these overlap: whichever looked last is also sent last.
+    pub fn tell(&self, feature: &str, word: impl FnOnce(&str) -> Option<weavr_protocol::Envelope>) {
+        let Ok(outbox) = self.outbox.lock() else {
+            return;
+        };
+        if let Some(link) = &*outbox
+            && link.features.iter().any(|f| f == feature)
+            && let Some(envelope) = word(&link.account)
+            && let Ok(text) = serde_json::to_string(&envelope)
+        {
+            let _ = link.out.send(text);
+        }
+    }
+
+    /// The relay said whether a phone wants notices (`notify-1`). From one that did not name the
+    /// feature that means nothing.
+    pub fn phones_want(&self, wanted: bool) {
+        let Ok(mut outbox) = self.outbox.lock() else {
+            return;
+        };
+        let Some(link) = outbox.as_mut() else {
+            return;
+        };
+        let can = link.features.iter().any(|f| f == PHONE_NOTICE);
+        link.wanted = (wanted && can).then(|| {
+            let next = || self.wishes.fetch_add(1, Ordering::Relaxed);
+            link.wanted.unwrap_or_else(next)
+        });
+    }
+
+    /// The wish of a phone of the account that is linked now; another number is another wish,
+    /// also after another link.
+    pub fn wish(&self) -> Option<u64> {
+        let outbox = self.outbox.lock().ok()?;
+        let link = outbox.as_ref().filter(|link| !link.out.is_closed())?;
+        link.wanted
+    }
+
+    /// Sends what was found for this wish, if it still stands.
+    pub fn notify(&self, wish: u64, envelope: &weavr_protocol::Envelope) {
+        if let Ok(outbox) = self.outbox.lock()
+            && let Some(link) = outbox.as_ref().filter(|link| link.wanted == Some(wish))
+            && let Ok(text) = serde_json::to_string(envelope)
+        {
+            let _ = link.out.send(text);
+        }
+    }
+
+    /// Whether an envelope of `account` could leave now.
+    pub fn stands(&self, account: &str) -> bool {
+        let outbox = self.outbox.lock();
+        outbox.is_ok_and(|o| {
+            let its = o.as_ref().filter(|link| link.account == account);
+            its.is_some_and(|link| !link.out.is_closed())
+        })
     }
 
     pub fn state(&self) -> LinkState {
         self.state.lock().map_or(LinkState::Local, |s| s.clone())
+    }
+
+    /// Ends the link, and waits until nothing that came over it is being worked on.
+    pub async fn close(&self) {
+        let task = self.task.lock().ok().and_then(|mut task| task.take());
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
     }
 
     /// Re-reads the account after `weavr login` or `logout` and links (or stops) accordingly.
@@ -158,7 +252,7 @@ fn jitter(base: Duration) -> Duration {
 /// What a connection shares with the service.
 struct Wiring {
     state: Arc<Mutex<LinkState>>,
-    outbox: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>>,
+    outbox: Outbox,
     hooks: Arc<std::sync::OnceLock<Arc<dyn LinkHooks>>>,
 }
 
@@ -259,9 +353,14 @@ async fn connect_once(account: &Account, credential: &str, wiring: &Wiring) -> E
     };
     set(state, LinkState::Connected { since_ms: now_ms() });
     tracing::info!(server = %account.server, "linked to the relay");
-    let (tx, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<String>();
     if let Ok(mut outbox) = wiring.outbox.lock() {
-        *outbox = Some(tx);
+        *outbox = Some(Standing {
+            account: account.account_id.clone(),
+            features: features.clone(),
+            out,
+            wanted: None,
+        });
     }
     let hooks = wiring.hooks.get().cloned();
     if let Some(h) = &hooks {
@@ -408,6 +507,39 @@ mod tests {
 
     use super::*;
 
+    impl Link {
+        /// Stands in for a connection of `account`: what leaves arrives here, until this is
+        /// dropped.
+        pub(crate) fn stand_in(
+            &self,
+            account: &str,
+        ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+            self.stand_in_with(account, &[])
+        }
+
+        /// The same to a relay that can do `features`.
+        pub(crate) fn stand_in_with(
+            &self,
+            account: &str,
+            features: &[&str],
+        ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+            let (out, rx) = tokio::sync::mpsc::unbounded_channel();
+            *self.outbox.lock().unwrap() = Some(Standing {
+                account: account.to_owned(),
+                features: features.iter().map(|f| (*f).to_owned()).collect(),
+                out,
+                wanted: None,
+            });
+            rx
+        }
+
+        /// The same for something that came over it and is being worked on.
+        pub(crate) fn works_on(&self, work: impl FnOnce() + Send + 'static) {
+            let task = self.runtime.spawn(async move { work() });
+            *self.task.lock().unwrap() = Some(task);
+        }
+    }
+
     /// Both ends of a joined stream, over memory.
     async fn both() -> (StreamSocket<DuplexStream>, WebSocketStream<DuplexStream>) {
         let (device, relay) = tokio::io::duplex(1 << 20);
@@ -423,9 +555,27 @@ mod tests {
     fn a_computer_says_that_it_shares_terminals() {
         let remote = ["remote.1", weavr_protocol::remote::SHARE_FEATURE];
         let talks = [TALK, TALK_KEPT, TALK_COMMANDS];
-        for always in talks.into_iter().chain(remote) {
+        for always in talks.into_iter().chain(remote).chain(["phone.notice.1"]) {
             assert!(features().contains(&always), "{always}");
         }
+    }
+
+    /// `identity-3`: whatever was begun for an account that left ends with it.
+    #[tokio::test]
+    async fn ac_8_nothing_leaves_over_the_link_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::at(dir.path());
+        let link = Link::start(paths, tokio::runtime::Handle::current());
+        let bye = |id: &str| {
+            let (kind, body) = (weavr_protocol::Kind::Cancel, serde_json::Value::Null);
+            weavr_protocol::from_relay(kind, id.into(), "x".into(), body)
+        };
+        assert!(!link.send("acc_elif", &bye("msg_1")), "nobody is linked");
+        let mut left = link.stand_in("acc_deniz");
+        assert!(!link.send("acc_elif", &bye("msg_2")));
+        assert!(link.send("acc_deniz", &bye("msg_3")));
+        assert!(left.try_recv().unwrap().contains("msg_3"));
+        assert!(left.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -475,8 +625,10 @@ mod tests {
         use tokio::io::AsyncWriteExt;
 
         use crate::remote_access::access::tests::{call, home_with};
+        use crate::remote_access::messages::{Look, Person};
         use crate::remote_access::noise::DeviceKey;
-        use crate::remote_access::ops::Local;
+        use crate::remote_access::ops::{Letter, Local, No, Press};
+        use crate::remote_access::questions::Asked;
         use crate::remote_access::{RemoteLimits, stream};
 
         /// Never asked: the browser gets nowhere.
@@ -513,6 +665,27 @@ mod tests {
                 panic!("asked")
             }
             fn icon(&self, _: &str) -> Result<Vec<u8>, weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
+            fn questions(&self, _: &str) -> Vec<Asked> {
+                panic!("asked")
+            }
+            fn decide(&self, _: &Press, _: crate::conversation::Owner<'_>) -> Result<(), No> {
+                panic!("asked")
+            }
+            fn messages(&self, _: &str, _: Option<u64>) -> Option<Look> {
+                panic!("asked")
+            }
+            fn people(&self, _: &str, _: &str) -> Result<Vec<Person>, No> {
+                panic!("asked")
+            }
+            fn own_commands(&self, _: &str) -> Vec<String> {
+                panic!("asked")
+            }
+            fn write(&self, _: &Letter, _: &str, _: &dyn Fn() -> bool) -> Result<(), No> {
+                panic!("asked")
+            }
+            fn read_these(&self, _: &str, _: &str, _: &[(String, String)]) {
                 panic!("asked")
             }
         }

@@ -340,8 +340,12 @@ mod tests {
             let table = process_table().unwrap();
             table.into_iter().find(|p| p.pid == child.id()).unwrap()
         };
-        let runs = listed();
-        assert_eq!((&*runs.name, &*runs.command_line), ("sleep", "sleep 60"));
+        // For a moment a program that just began has its name and no command line yet.
+        let begun = std::time::Instant::now();
+        while listed().command_line != "sleep 60" {
+            assert!(begun.elapsed().as_secs() < 20, "{:?}", listed());
+        }
+        assert_eq!(listed().name, "sleep");
         std::process::Command::new("kill")
             .arg(child.id().to_string())
             .status()

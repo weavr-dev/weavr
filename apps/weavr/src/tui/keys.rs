@@ -36,6 +36,8 @@ pub enum TuiCommand {
     CloseTab,
     MoveTabLeft,
     MoveTabRight,
+    /// Pins the tab in front, or takes its pin away.
+    PinTab,
     MoveWorkspaceUp,
     MoveWorkspaceDown,
     Team,

@@ -1,6 +1,6 @@
 # ADR-0012: Windows code signing with the SignPath Foundation
 
-- **Status:** Accepted ✅ 2026-12-22
+- **Status:** Superseded by: ADR-0021
 - **Date:** 2026-12-22
 - **Decided by:** Founder
 

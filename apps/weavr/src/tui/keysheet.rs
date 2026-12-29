@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Effect};
 use super::hits::{clip, contains, width};
-use super::keymap::{self, Group, ROWS};
+use super::keymap::{self, Group, ROWS, Row};
 use super::keys::{KeyInput, MouseButton, TuiCommand};
 use super::overlay::{CLOSE, Key, decode, key_in, title, wrap};
 use super::theme::Theme;
@@ -108,6 +108,17 @@ struct Help {
 }
 
 impl App {
+    /// The rows of the table; the pin is in one of them where the service keeps it.
+    fn key_rows(&self) -> impl Iterator<Item = &'static Row> {
+        let pins = self.keeps_pins;
+        let shown = move |row: &&Row| match row.name {
+            "move_tab" => !pins,
+            "pin_tab" => pins,
+            _ => true,
+        };
+        ROWS.iter().filter(shown)
+    }
+
     /// A row of the table at (`x`, `y`): its keys, each on its own, then what they do.
     fn key_row(&self, row: &keymap::Row, x: u16, y: u16) -> Vec<Piece> {
         let mut pieces = Vec::new();
@@ -166,7 +177,7 @@ impl App {
                     });
                     y += 1;
                 }
-                for row in ROWS.iter().filter(|r| r.group == *group) {
+                for row in self.key_rows().filter(|r| r.group == *group) {
                     pieces.extend(self.key_row(row, x, y));
                     y += 1;
                 }
@@ -241,8 +252,8 @@ impl App {
         pieces.retain(|p| p.y + 1 < outer.bottom());
         // What belongs to the whole program stands in the lower border.
         let mut x = outer.x + 2;
-        for row in ROWS
-            .iter()
+        for row in self
+            .key_rows()
             .filter(|r| whole && r.group == Group::Weavr && r.fixed != Some("Ctrl+B"))
         {
             let mut words = self.key_row(row, x, outer.bottom() - 1);
@@ -829,7 +840,7 @@ mod tests {
         for (language, _) in LANGUAGES {
             let told = Messages::for_language(language).get("tui.signs");
             let meanings: Vec<&str> = told.split(", ").collect();
-            assert_eq!(meanings.len(), 8);
+            assert_eq!(meanings.len(), 9);
             for wide in [120, 80, 58, 40] {
                 let mut app = app(language);
                 app.open_mouse_help();

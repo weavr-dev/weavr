@@ -23,6 +23,7 @@ pub fn run_in_terminal(
         ("WEAVR_LANG", "en"),
         // No test looks for releases on the internet.
         ("WEAVR_RELEASES_URL", "http://127.0.0.1:9"),
+        ("WEAVR_NO_COUNT", "1"),
         ("WEAVR_HOME", root.as_str()),
         ("WEAVR_CREDENTIAL_FILE", credential.as_str()),
         (SESSION_MARKER_ENV, ""),

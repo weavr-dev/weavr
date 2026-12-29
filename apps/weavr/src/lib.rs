@@ -1,10 +1,12 @@
 //! Weavr command line and terminal interface: surfaces of the local service, `weavr-core`.
 
 mod access;
+mod accounts;
 pub mod agents;
 pub mod attach;
 mod browsers;
 pub mod commands;
+mod count;
 mod help;
 mod inbox;
 mod language;
@@ -93,8 +95,19 @@ pub enum Command {
         #[arg(long, hide = true)]
         dev: Option<String>,
     },
-    Logout,
+    Logout {
+        #[arg(long)]
+        all: bool,
+    },
     Whoami,
+    Accounts {
+        #[arg(long)]
+        json: bool,
+    },
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
+    },
     Devices {
         #[command(subcommand)]
         action: Option<DevicesAction>,
@@ -163,6 +176,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    // Closed in every release (`conversation-6` D-3).
+    #[command(hide = !weavr_types::Capability::Ask.may_be_approved_in_browser())]
+    RemoteApproval {
+        #[command(subcommand)]
+        action: ApprovalAction,
+    },
     Teams {
         #[arg(long)]
         json: bool,
@@ -174,6 +193,14 @@ pub enum Command {
     Update {
         #[arg(long, conflicts_with_all = ["on", "off"])]
         check: bool,
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        #[arg(long)]
+        off: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    Count {
         #[arg(long, conflicts_with = "off")]
         on: bool,
         #[arg(long)]
@@ -279,6 +306,15 @@ pub enum ConversationAction {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum AccountAction {
+    Use {
+        login: String,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum TeamAction {
     Create {
         name: String,
@@ -367,7 +403,35 @@ pub enum RemoteAction {
     On,
     Off,
     Pair,
-    Forget { browser: String },
+    Forget {
+        browser: String,
+    },
+    Notices {
+        #[command(subcommand)]
+        action: NoticesAction,
+    },
+    Messages {
+        #[command(subcommand)]
+        action: MessagesAction,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum NoticesAction {
+    On,
+    Off,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ApprovalAction {
+    On { browser: String },
+    Off { browser: Option<String> },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MessagesAction {
+    On { browser: String },
+    Off { browser: Option<String> },
 }
 
 #[derive(Debug, Subcommand)]

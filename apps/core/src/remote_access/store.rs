@@ -4,12 +4,12 @@
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::account::Account;
 use crate::paths::StatePaths;
+pub use weavr_client::Owner;
 
 /// A pairing not used for this long ends (`remote-1` D-6), in milliseconds.
 const PAIRING_LIFE: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -23,9 +23,33 @@ pub struct Browser {
     pub label: String,
     pub paired_at: i64,
     pub last_used_at: i64,
+    /// Whether its owner may decide on questions there (`conversation-6` S-1).
+    #[serde(default)]
+    pub remote_approval: bool,
+    /// Whether they may read and write the messages of their teams there (`conversation-9` S-1);
+    /// `None`: nobody ever set it, and [`weavr_policy::messages_on`] says what that is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_messages: Option<bool>,
+}
+
+/// What a paired browser or phone may do beside the terminals, each only if its owner says so for
+/// this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    /// Deciding on questions of teammates.
+    Questions,
+    /// Reading and writing messages of the team.
+    Messages,
 }
 
 impl Browser {
+    fn turn(&mut self, switch: Switch, on: bool) {
+        match switch {
+            Switch::Questions => self.remote_approval = on,
+            Switch::Messages => self.remote_messages = Some(on),
+        }
+    }
+
     /// One that completed a pairing just now.
     pub(super) fn new(key: [u8; 32], label: &str, now: i64) -> io::Result<Browser> {
         let mut random = [0u8; 12];
@@ -36,6 +60,8 @@ impl Browser {
             label: label.to_owned(),
             paired_at: now,
             last_used_at: now,
+            remote_approval: false,
+            remote_messages: None,
         })
     }
 
@@ -51,24 +77,6 @@ impl fmt::Debug for Browser {
             .field("id", &self.id)
             .field("label", &self.label)
             .finish_non_exhaustive()
-    }
-}
-
-/// One computer of one account. A new login makes another one, also of the same account.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Owner {
-    server: String,
-    account_id: String,
-    device_id: String,
-}
-
-impl Owner {
-    pub fn of(account: &Account) -> Owner {
-        Owner {
-            server: account.server.clone(),
-            account_id: account.account_id.clone(),
-            device_id: account.device_id.clone(),
-        }
     }
 }
 
@@ -89,16 +97,48 @@ struct Kept {
     browsers: Vec<Browser>,
 }
 
+impl Kept {
+    /// The switches end with remote access and do not come back with it (`conversation-6` S-4,
+    /// `conversation-9` S-3). What somebody turned off stays what they said.
+    fn no_switches(&mut self) {
+        for browser in &mut self.browsers {
+            browser.remote_approval = false;
+            browser.remote_messages = browser.remote_messages.filter(|on| !on);
+        }
+    }
+}
+
 fn file(paths: &StatePaths) -> PathBuf {
     paths.root.join("remote.json")
 }
 
 /// Forgets every pairing and turns remote access off: this computer left its account.
 pub fn forget_all(paths: &StatePaths) -> io::Result<()> {
-    match std::fs::remove_file(file(paths)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    crate::files::remove(&file(paths))
+}
+
+/// Whose settings `file` holds; `None` if it does not say so.
+pub(crate) fn owner_in(file: &Path) -> io::Result<Option<Owner>> {
+    let kept = serde_json::from_slice::<Kept>(&std::fs::read(file)?).ok();
+    Ok(kept.and_then(|kept| kept.owner))
+}
+
+/// Turns remote access off in a file that is not in use.
+pub(crate) fn turn_off_in(file: &Path) -> io::Result<()> {
+    let kept = serde_json::from_slice::<Kept>(&std::fs::read(file)?).ok();
+    match kept.filter(|kept| kept.on) {
+        Some(mut kept) => {
+            kept.on = false;
+            kept.no_switches();
+            write(file, &kept)
+        }
+        None => Ok(()),
     }
+}
+
+fn write(file: &Path, kept: &Kept) -> io::Result<()> {
+    let text = serde_json::to_vec_pretty(kept).map_err(io::Error::other)?;
+    crate::files::write(file, &text)
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
@@ -149,10 +189,14 @@ impl Store {
     }
 
     pub fn set_on(&mut self, on: bool) -> io::Result<()> {
+        if !(on && self.kept.on) {
+            self.kept.no_switches();
+        }
         self.kept.on = on;
         let saved = self.save();
         if saved.is_err() {
             self.kept.on = false;
+            self.kept.no_switches();
         }
         saved
     }
@@ -192,6 +236,33 @@ impl Store {
         Ok(Some(browser))
     }
 
+    /// Turns a switch on for one browser; `false` if there is none with this id.
+    pub fn allow(&mut self, switch: Switch, id: &str) -> io::Result<bool> {
+        let before = self.kept.browsers.clone();
+        let Some(browser) = self.kept.browsers.iter_mut().find(|b| b.id == id) else {
+            return Ok(false);
+        };
+        browser.turn(switch, true);
+        if let Err(e) = self.save() {
+            self.kept.browsers = before;
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    /// Turns it off for one browser, or for all.
+    pub fn end(&mut self, switch: Switch, id: Option<&str>) -> io::Result<bool> {
+        let all = self.kept.browsers.iter_mut();
+        let meant = all.filter(|b| id.is_none_or(|id| b.id == id));
+        let turned = meant.map(|browser| browser.turn(switch, false)).count();
+        if turned == 0 && id.is_some() {
+            return Ok(false);
+        }
+        // Also if nothing changed: the last time it may not have been saved.
+        self.save()?;
+        Ok(true)
+    }
+
     pub fn find(&self, key: &[u8; 32]) -> Option<&Browser> {
         let key = hex(key);
         self.kept.browsers.iter().find(|b| b.public_key == key)
@@ -208,9 +279,12 @@ impl Store {
     }
 
     fn save(&self) -> io::Result<()> {
+        // What is written now would take the place of the browsers that were paired before.
+        if crate::kept::pairings_wait(&self.paths) {
+            return Err(io::Error::other("the paired browsers are not in place yet"));
+        }
         self.paths.ensure_root()?;
-        let text = serde_json::to_vec_pretty(&self.kept).map_err(io::Error::other)?;
-        crate::ipc::transport::write_private_file(&file(&self.paths), &text)
+        write(&file(&self.paths), &self.kept)
     }
 }
 
@@ -314,6 +388,61 @@ mod tests {
             store.drop_unused(NOW + unused).unwrap();
             assert_eq!(store.find(&[1; 32]).is_some(), kept, "{unused}");
         }
+    }
+
+    /// `conversation-6`: a pairing from before the switch goes on without it, and remote access
+    /// that is turned on brings back none that a file still has.
+    #[test]
+    fn a_missing_switch_is_off_and_an_old_one_does_not_come_back() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        store.add([1; 32], "Chrome", NOW).unwrap();
+        store.set_on(true).unwrap();
+        let text = std::fs::read(file(&paths)).unwrap();
+        let mut kept: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        let mut read = |on: bool, switch: Option<bool>| {
+            kept["on"] = on.into();
+            let browser = kept["browsers"][0].as_object_mut().unwrap();
+            browser.remove("remote_approval");
+            browser.extend(switch.map(|on| ("remote_approval".to_owned(), on.into())));
+            std::fs::write(file(&paths), kept.to_string()).unwrap();
+            let store = load(&paths, NOW);
+            assert_eq!(store.browsers().len(), 1);
+            store
+        };
+        assert!(!read(true, None).browsers()[0].remote_approval);
+        assert!(read(true, Some(true)).browsers()[0].remote_approval);
+        let mut store = read(false, Some(true));
+        store.set_on(true).unwrap();
+        assert!(!store.browsers()[0].remote_approval);
+        assert!(!load(&paths, NOW).browsers()[0].remote_approval);
+    }
+
+    /// `conversation-9`: a yes ends with remote access, and a no stays one, also if another
+    /// default should ever hold for those that nobody set.
+    #[test]
+    fn a_no_to_messages_outlives_remote_access_and_a_yes_does_not() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        store.set_on(true).unwrap();
+        let ids = [1, 2, 3].map(|n| store.add([n; 32], "Pixel 8", NOW).unwrap().id);
+        assert!(store.allow(Switch::Messages, &ids[0]).unwrap());
+        assert!(store.end(Switch::Messages, Some(&ids[1])).unwrap());
+        let told = |store: &Store| -> Vec<Option<bool>> {
+            store.browsers().iter().map(|b| b.remote_messages).collect()
+        };
+        assert_eq!(told(&store), [Some(true), Some(false), None]);
+        assert_eq!(told(&load(&paths, NOW)), told(&store));
+        store.set_on(false).unwrap();
+        store.set_on(true).unwrap();
+        assert_eq!(told(&store), [None, Some(false), None]);
+        let kept = std::fs::read_to_string(file(&paths)).unwrap();
+        assert_eq!(kept.matches("remote_messages").count(), 1, "{kept}");
+        // The one does not open the other (WR-SEC-03).
+        store.allow(Switch::Messages, &ids[2]).unwrap();
+        assert!(!store.browsers()[2].remote_approval);
+        store.allow(Switch::Questions, &ids[0]).unwrap();
+        assert_eq!(store.browsers()[0].remote_messages, None);
     }
 
     #[test]

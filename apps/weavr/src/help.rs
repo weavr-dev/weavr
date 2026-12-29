@@ -45,7 +45,17 @@ const GROUPS: [(&str, &[&str]); 5] = [
     (
         "help.group.computer",
         &[
-            "login", "logout", "whoami", "status", "devices", "remote", "daemon",
+            "login",
+            "logout",
+            "whoami",
+            "accounts",
+            "account",
+            "status",
+            "devices",
+            "remote",
+            "remote-approval",
+            "count",
+            "daemon",
         ],
     ),
     ("help.group.current", &["update"]),
@@ -192,12 +202,15 @@ fn page(cmd: &clap::Command, m: &Messages, name: &str) -> String {
 /// Every command of the first page under the heading of its group.
 fn groups(cmd: &clap::Command, heading: &impl Fn(&str) -> String) -> String {
     let style = cmd.get_styles().get_literal();
+    // What this build does not open is not spoken of (`conversation-6` D-3).
+    let offered = |name: &&str| cmd.find_subcommand(name).filter(|sub| !sub.is_hide_set());
     let names = GROUPS.iter().flat_map(|(_, names)| names.iter());
+    let names = names.filter(|name| offered(name).is_some());
     let wide = names.map(|name| name.len()).max().unwrap_or_default();
     let mut lines = Vec::new();
     for (group, names) in GROUPS {
         lines.push(heading(group));
-        for sub in names.iter().filter_map(|name| cmd.find_subcommand(name)) {
+        for sub in names.iter().filter_map(offered) {
             let about = sub.get_about().map(ToString::to_string);
             let name = sub.get_name();
             lines.push(format!(
@@ -299,11 +312,24 @@ fn tip(e: &clap::Error, m: &Messages, cmd: &clap::Command) -> Option<String> {
     // Clap suggests options too that the help leaves out.
     let hidden = |name: &str| {
         let mut args = cmd.get_arguments().filter(|a| a.is_hide_set());
-        args.any(|a| a.get_long() == Some(name.trim_start_matches('-')))
+        let hidden = args.any(|a| a.get_long() == Some(name.trim_start_matches('-')));
+        hidden
+            || cmd
+                .find_subcommand(name)
+                .is_some_and(clap::Command::is_hide_set)
     };
-    let similar = detail(e, ContextKind::SuggestedSubcommand)
-        .or_else(|| detail(e, ContextKind::SuggestedArg).filter(|name| !hidden(name)))
-        .map(|names| names.replace(", ", "', '"))
+    let suggested = |kind: ContextKind| {
+        let names = match e.get(kind)? {
+            ContextValue::String(one) => std::slice::from_ref(one),
+            ContextValue::Strings(several) => several.as_slice(),
+            _ => return None,
+        };
+        let names = names.iter().filter(|name| !hidden(name));
+        let names: Vec<String> = names.map(|name| printable(name)).collect();
+        (!names.is_empty()).then(|| names.join("', '"))
+    };
+    let similar = suggested(ContextKind::SuggestedSubcommand)
+        .or_else(|| suggested(ContextKind::SuggestedArg))
         .or_else(|| {
             let given = detail(e, ContextKind::InvalidSubcommand)?;
             let (_, name) = OTHER_NAMES.iter().find(|(other, _)| *other == given)?;
@@ -427,6 +453,42 @@ mod tests {
         }
     }
 
+    /// Whoever reads "see weavr …" types it.
+    #[test]
+    fn every_command_that_a_text_names_exists() {
+        // What follows the name of the program in a sentence.
+        const PROSE: [&str; 5] = ["again", "does", "in", "bunu", "yazınca"];
+        let mut plain = Cli::command();
+        plain.build();
+        let mut checked = 0;
+        for m in LANGUAGES.map(Messages::for_language) {
+            for key in m.keys() {
+                let text = m.get(key);
+                for said in text.split("weavr ").skip(1) {
+                    let mut cmd = &plain;
+                    for word in said.split_whitespace() {
+                        // Without a full stop, and in Turkish without its ending.
+                        let mut parts = word.split(|c: char| !c.is_alphanumeric() && c != '-');
+                        let name = parts.next().unwrap_or_default();
+                        let Some(sub) = cmd.find_subcommand(name) else {
+                            // Behind `weavr remote` a sentence may go on, behind `weavr team` not.
+                            let first = cmd.get_name() == plain.get_name();
+                            let ends = !first && !cmd.is_subcommand_required_set();
+                            let prose = first && (PROSE.contains(&name) || word.starts_with('{'));
+                            assert!(ends || prose, "{key}: weavr {said}");
+                            break;
+                        };
+                        (cmd, checked) = (sub, checked + 1);
+                        if !word.ends_with(char::is_alphanumeric) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 100, "{checked}");
+    }
+
     /// Clap's own "[default: …]" is hidden: the text has to say it.
     #[test]
     fn a_default_value_is_said_in_the_text() {
@@ -475,11 +537,14 @@ mod tests {
             let m = Messages::for_language(language);
             let cmd = command(&m);
             let page = cmd.clone().render_help().to_string();
-            assert!(page.lines().count() <= 40, "{}", page.lines().count());
+            // A build to try something has a command more.
+            let most = 42 + usize::from(cfg!(feature = "answer-in-browser"));
+            assert!(page.lines().count() <= most, "{}", page.lines().count());
             for sub in cmd.get_subcommands().filter(|s| s.get_name() != "help") {
                 let name = format!("  {} ", sub.get_name());
                 let rows = page.lines().filter(|l| l.starts_with(&name)).count();
-                assert_eq!(rows, 1, "{name} in {page}");
+                let offered = usize::from(!sub.is_hide_set());
+                assert_eq!(rows, offered, "{name} in {page}");
             }
             for (heading, _) in GROUPS {
                 assert!(page.contains(&m.get(heading)), "{heading}");
@@ -560,6 +625,25 @@ Seçenekler:
             for (key, said) in [("help.more.grant", !types), ("help.more.grant_type", types)] {
                 assert_eq!(page.contains(&m.get(key)), said, "{key}: {page}");
             }
+        }
+    }
+
+    /// `conversation-6` D-3, in both languages: also to somebody who mistyped it.
+    #[test]
+    fn only_a_build_to_try_it_names_the_command() {
+        let open = cfg!(feature = "answer-in-browser");
+        for language in LANGUAGES {
+            let m = Messages::for_language(language);
+            let first = command(&m).render_help().to_string();
+            assert_eq!(first.contains("remote-approval"), open, "{first}");
+            for (path, page) in pages(&m) {
+                if !path.starts_with("remote-approval") {
+                    let named = open && ["", "help"].contains(&&*path);
+                    assert_eq!(page.contains("remote-approval"), named, "{path}: {page}");
+                }
+            }
+            let said = error("weavr remote-aproval on x", language);
+            assert_eq!(said.contains("'remote-approval'"), open, "{said}");
         }
     }
 
@@ -691,6 +775,7 @@ Seçenekler:
             "weavr revoke @deniz --workspace shop",
             "weavr team invite @elif --team Web --expires 7d",
             "weavr update --check",
+            "weavr count --on",
             "weavr daemon run",
         ];
         for line in lines {

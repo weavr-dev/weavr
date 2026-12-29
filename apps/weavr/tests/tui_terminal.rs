@@ -962,6 +962,48 @@ async fn connecting_never_replaces_an_account_that_works() {
     steps.await.unwrap();
 }
 
+/// `count-1` AC-5 and AC-7: beside the work, once on this computer, and what is typed is no
+/// answer.
+#[test]
+fn the_question_about_the_daily_count_comes_once() {
+    const QUESTION: &str = "May Weavr count this computer?";
+    let home = TestHome::new();
+    let mut first = home.command(&["sessions"]);
+    let started = first.env_remove("WEAVR_NO_COUNT").output().unwrap();
+    assert!(started.status.success(), "{}", text(&started.stderr));
+    let work = home.path().join("sayim");
+    std::fs::create_dir_all(&work).unwrap();
+    let types = |view: &Terminal, word: &str| {
+        let open = wait_until(Duration::from_secs(20), || listed(&view.screen_text()) == 1);
+        assert!(open, "{}", view.screen_text());
+        std::thread::sleep(Duration::from_secs(1));
+        view.write_input(format!("echo {word}\r").as_bytes())
+            .unwrap();
+        let typed = || view.screen_text().matches(word).count() >= 2;
+        assert!(
+            wait_until(Duration::from_secs(15), typed),
+            "{}",
+            view.screen_text()
+        );
+    };
+
+    let view = open_in_terminal(&home, &work);
+    types(&view, "one");
+    sees(&view, QUESTION);
+    types(&view, "two");
+    assert!(view.screen_text().contains(QUESTION));
+    let said = json(&home, &["count", "--json"]);
+    assert_eq!(said["off_because"], "not_answered");
+    leave(&view);
+
+    let again = open_in_terminal(&home, &work);
+    types(&again, "three");
+    std::thread::sleep(Duration::from_secs(9));
+    let screen = again.screen_text();
+    assert!(!screen.contains(QUESTION), "{screen}");
+    leave(&again);
+}
+
 #[test]
 fn theme_and_language_are_chosen_in_settings_and_kept() {
     let home = TestHome::new();
@@ -1461,6 +1503,9 @@ fn a_helper_that_finished_leaves_the_list_and_undo_brings_it_back() {
     let line = format!("\"{}\" {start}\r", env!("CARGO_BIN_EXE_weavr"));
     view.write_input(line.as_bytes()).unwrap();
     sees(&view, "└ review");
+    // Where the command took longer than a person counts as typing, its tab came to the front, and
+    // one that is looked at stays.
+    view.write_input(b"\x021").unwrap();
     let seen = Instant::now();
     let gone = || !screen().contains("└ review");
     assert!(wait_until(Duration::from_secs(60), gone), "{}", screen());

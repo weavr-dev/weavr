@@ -9,13 +9,17 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use weavr_client::StatePaths;
-use weavr_session::{RandomIds, SessionRegistry, Store, SystemClock};
+use weavr_session::{CommandSpec, RandomIds, SessionRegistry, Store, SystemClock, TermSize};
 
+use super::super::background;
 use super::*;
 
 #[path = "../../../tests/support/login_relay.rs"]
 mod login_relay;
 use login_relay::{Said, relay};
+
+mod switching;
+mod told;
 
 const STORE: &str = "WEAVR_CREDENTIAL_FILE";
 const GRANT: &str = "grt_4142434445464748494a4b4c";
@@ -27,36 +31,67 @@ struct Computer {
 }
 
 /// The credential lies in the user's own secure store unless the environment names a file, and
-/// a test may not change its own. So it runs itself once more; `None`: here, and it passed.
-async fn elifs_computer(name: &str) -> Option<Computer> {
-    let Some(store) = std::env::var_os(STORE).map(PathBuf::from) else {
-        let dir = tempfile::tempdir().unwrap();
-        let mut again = tokio::process::Command::new(std::env::current_exe().unwrap());
-        again.args([&format!("daemon::account::tests::{name}"), "--exact"]);
-        let done = again.env(STORE, dir.path().join("credential"));
-        let done = done.output().await.unwrap();
-        let said = String::from_utf8_lossy(&done.stdout);
-        assert!(done.status.success(), "{said}");
-        assert!(said.contains("1 passed"), "{said}");
-        return None;
-    };
+/// a test may not change its own. So it runs itself once more, and gets the name of that file;
+/// `None`: here, and it passed.
+async fn alone(name: &str) -> Option<PathBuf> {
+    if let Some(store) = std::env::var_os(STORE) {
+        return Some(store.into());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut again = tokio::process::Command::new(std::env::current_exe().unwrap());
+    again.args([&format!("daemon::account::tests::{name}"), "--exact"]);
+    let done = again.env(STORE, dir.path().join("credential"));
+    let done = done.output().await.unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    let why = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}{why}");
+    assert!(said.contains("1 passed"), "{said}");
+    None
+}
+
+/// A relay that knows elif's computer, and its address.
+async fn elifs_relay() -> (Arc<Mutex<Said>>, String) {
+    let elif = json!({"account_id": "acc_elif", "device_id": "dev_1"});
     let said = Arc::new(Mutex::new(Said {
         confirmed: json!({"status": "pending"}),
         logout: StatusCode::NO_CONTENT,
-        asked: 0,
-        left: Vec::new(),
+        knows: [("first of elif".to_owned(), elif)].into(),
+        ..Said::default()
     }));
     let server = relay(&said).await;
-    let dir = tempfile::tempdir().unwrap();
-    let paths = StatePaths::at(dir.path());
-    let elif = Account {
-        server,
-        account_id: "acc_elif".into(),
-        login: "elif".into(),
-        device_id: "dev_1".into(),
+    (said, server)
+}
+
+fn account_of(login: &str, device: &str, server: &str) -> Account {
+    Account {
+        server: server.into(),
+        account_id: format!("acc_{login}"),
+        login: login.into(),
+        device_id: device.into(),
         device_name: "Masaustu".into(),
         team: Some("team_1".into()),
-    };
+    }
+}
+
+/// The service's own handler on what is in this folder.
+fn started(paths: &StatePaths) -> Arc<DaemonHandler> {
+    let runtime = tokio::runtime::Handle::current();
+    let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
+    let registry = SessionRegistry::new(
+        Store::open_in_memory().unwrap(),
+        Arc::new(RandomIds),
+        Arc::new(SystemClock),
+        "test".into(),
+    );
+    DaemonHandler::new(paths, registry, Arc::default(), &link, runtime)
+}
+
+async fn elifs_computer(name: &str) -> Option<Computer> {
+    let store = alone(name).await?;
+    let (said, server) = elifs_relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = StatePaths::at(dir.path());
+    let elif = account_of("elif", "dev_1", &server);
     std::fs::write(&store, "first of elif").unwrap();
     credentials::save(&paths, &elif).unwrap();
     let shares = json!([{"id": GRANT, "grantee": "can", "session_id": "ses_1",
@@ -68,15 +103,7 @@ async fn elifs_computer(name: &str) -> Option<Computer> {
         "source": null, "detail": null, "created_ms": 1, "updated_ms": 1}]});
     std::fs::write(paths.root.join("conversations.json"), asked.to_string()).unwrap();
 
-    let runtime = tokio::runtime::Handle::current();
-    let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
-    let registry = SessionRegistry::new(
-        Store::open_in_memory().unwrap(),
-        Arc::new(RandomIds),
-        Arc::new(SystemClock),
-        "test".into(),
-    );
-    let handler = DaemonHandler::new(&paths, registry, Arc::default(), &link, runtime);
+    let handler = started(&paths);
     assert_eq!(handler.remote_set(true), Response::Saved);
     Some(Computer { handler, said, dir })
 }
@@ -115,9 +142,13 @@ impl Computer {
     }
 
     fn confirms(&self, login: &str, device: &str) {
-        self.said.lock().unwrap().confirmed = json!({"status": "done", "login": login,
-            "account_id": format!("acc_{login}"), "device_id": device,
-            "credential": format!("{device} of {login}")});
+        let account = format!("acc_{login}");
+        let credential = format!("{device} of {login}");
+        let mut said = self.said.lock().unwrap();
+        said.confirmed = json!({"status": "done", "login": login, "account_id": account,
+            "device_id": device, "credential": credential});
+        let whose = json!({"account_id": account, "device_id": device});
+        said.knows.insert(credential, whose);
     }
 
     fn left(&self) -> Vec<String> {
@@ -287,6 +318,156 @@ async fn ac_7_without_the_wish_to_change_an_account_that_works_is_not_replaced()
     };
     assert_eq!(code(&pc.begin(false).await), "already_logged_in");
     assert_eq!(pc.here(), ("elif".into(), "first of elif".into()));
+}
+
+/// `identity-3`: the relay made it for elif's computer, and deniz is here when it says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_8_a_grant_made_for_an_account_that_left_is_not_kept_for_the_next() {
+    let name = "ac_8_a_grant_made_for_an_account_that_left_is_not_kept_for_the_next";
+    let Some(pc) = elifs_computer(name).await else {
+        return;
+    };
+    let paths = &pc.handler.paths;
+    let asked = crate::grants::NewGrant {
+        grantee: Some("can".into()),
+        scope: weavr_policy::Scope::Session("ses_1".into()),
+        workspace: None,
+        alias: "api".into(),
+        capabilities: vec![weavr_policy::Capability::Ask],
+        length: weavr_policy::Length::Unlimited,
+        mode: weavr_policy::ApprovalMode::Manual,
+        team: None,
+    };
+    let made = |by: &Account| {
+        let reply = json!({"id": "grt_5152535455565758595a5b5c", "team_id": "team_1"});
+        crate::grants::keep_made(paths, by, &asked, reply)
+    };
+    let elif = account::load(paths).unwrap();
+    assert!(made(&elif).is_ok());
+    assert_eq!(pc.shares(), 2);
+    let login = pc.change().await;
+    pc.confirms("deniz", "dev_2");
+    logged_in(pc.wait(&login).await);
+    let refused = made(&elif).err();
+    assert_eq!(refused, Some(refusal("server:unauthenticated")));
+    assert_eq!(pc.shares(), 0);
+    assert!(made(&account::load(paths).unwrap()).is_ok());
+    assert_eq!(pc.shares(), 1);
+}
+
+/// `identity-3`: a message that came for elif is written down as elif's, also when elif leaves in
+/// that moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_8_what_still_arrives_is_the_account_s_that_it_came_for() {
+    let name = "ac_8_what_still_arrives_is_the_account_s_that_it_came_for";
+    let Some(pc) = elifs_computer(name).await else {
+        return;
+    };
+    let login = pc.change().await;
+    pc.confirms("deniz", "dev_2");
+    let (arrives, came) = tokio::sync::oneshot::channel();
+    let (paths, seen) = (pc.handler.paths.clone(), Arc::new(Mutex::new(None)));
+    let sees = Arc::clone(&seen);
+    pc.handler.link.works_on(move || {
+        arrives.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        *sees.lock().unwrap() = account::load(&paths).map(|a| a.login);
+    });
+    came.await.unwrap();
+    logged_in(pc.wait(&login).await);
+    assert_eq!(seen.lock().unwrap().as_deref(), Some("elif"));
+    assert_eq!(pc.here().0, "deniz");
+}
+
+/// `identity-3`: over real links, one after the other. The relay brings each a message that names
+/// the login it is for.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_8_each_account_has_a_link_of_its_own() {
+    let Some(pc) = elifs_computer("ac_8_each_account_has_a_link_of_its_own").await else {
+        return;
+    };
+    background::start(&pc.handler);
+    let messages = || match pc.handler.talk.list(None) {
+        Response::Talk(list) => {
+            let all = list.messages.unwrap().into_iter();
+            all.map(|m| m.text).collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    let links = |what: &str| {
+        let said = pc.said.lock().unwrap();
+        let of = said.links.iter().filter(|(_, is)| is == what);
+        of.map(|(whose, _)| whose.clone()).collect::<Vec<_>>()
+    };
+    let soon = async |holds: &dyn Fn() -> bool| {
+        for _ in 0..500 {
+            if holds() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{:?} {:?}", messages(), pc.said.lock().unwrap().links);
+    };
+    let (elif, deniz) = ("first of elif", "dev_2 of deniz");
+    soon(&|| messages() == [elif] && links("receipt") == [elif]).await;
+    soon(&|| links("sessions").contains(&elif.into())).await;
+
+    let login = pc.change().await;
+    pc.confirms("deniz", "dev_2");
+    logged_in(pc.wait(&login).await);
+    soon(&|| messages() == [deniz] && links("receipt") == [elif, deniz]).await;
+    soon(&|| links("ends") == [elif]).await;
+    // Another surface asks for it anew: the same account, linked once.
+    let again = Arc::clone(&pc.handler);
+    let reload = move || again.person_request(Request::ReloadAccount);
+    let reply = tokio::task::spawn_blocking(reload).await.unwrap();
+    assert!(matches!(reply, Response::Link { .. }), "{reply:?}");
+    soon(&|| links("opens") == [elif, deniz, deniz] && links("ends") == [elif, deniz]).await;
+    assert_eq!(
+        (messages(), pc.here().0),
+        (vec![deniz.into()], "deniz".into())
+    );
+
+    assert_eq!(
+        pc.ask(Request::Logout).await,
+        Response::LoggedOut { relay: None }
+    );
+    soon(&|| links("ends") == [elif, deniz, deniz]).await;
+    assert_eq!(pc.handler.link.state(), LinkState::Local);
+    assert_eq!(links("opens").len(), 3);
+}
+
+/// `identity-3`: the list of what elif shares is not told as deniz's.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_8_what_an_account_shares_is_told_over_its_own_link() {
+    let name = "ac_8_what_an_account_shares_is_told_over_its_own_link";
+    let Some(pc) = elifs_computer(name).await else {
+        return;
+    };
+    for (account, told) in [("acc_deniz", 0), ("acc_elif", 1)] {
+        let mut link = pc.handler.link.stand_in(account);
+        pc.handler.tell_shares(true);
+        let left = std::iter::from_fn(|| link.try_recv().ok()).count();
+        assert_eq!(left, told, "{account}");
+    }
+}
+
+/// `identity-3`: the end of an account waits for a login that is just being confirmed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_logout_waits_for_a_login_that_ends_in_that_moment() {
+    let name = "a_logout_waits_for_a_login_that_ends_in_that_moment";
+    let Some(pc) = elifs_computer(name).await else {
+        return;
+    };
+    let confirming = pc.handler.logins.alone().await;
+    let out = pc.ask(Request::Logout);
+    tokio::pin!(out);
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut out).await;
+    assert!(early.is_err(), "{early:?}");
+    assert_eq!(pc.here().0, "elif");
+    drop(confirming);
+    assert_eq!(out.await, Response::LoggedOut { relay: None });
+    assert!(account::load(&pc.handler.paths).is_none());
 }
 
 /// U-6: somebody logged out meanwhile, in another window.

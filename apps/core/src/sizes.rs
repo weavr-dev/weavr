@@ -5,9 +5,12 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Instant;
 
 use tokio::sync::watch;
 use weavr_session::{Change, PtyProcess, SizeArbiter, TermSize};
+
+use crate::presence::Presence;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -18,12 +21,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct SizeHub {
     terminals: Mutex<HashMap<String, Weak<Terminal>>>,
     views: AtomicU64,
+    presence: Arc<Presence>,
 }
 
 struct Terminal {
     process: Arc<PtyProcess>,
     sizes: Mutex<SizeArbiter>,
     changed: watch::Sender<Change>,
+    /// By the number of the view.
+    viewers: Mutex<HashMap<u64, Viewer>>,
+}
+
+/// Who shows a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Viewer {
+    /// A program on this computer, by its process id, if the system tells it.
+    Here(Option<u32>),
+    /// A browser or a phone of the owner.
+    Browser,
+    /// The browser of a teammate with whom it is shared live.
+    Teammate,
 }
 
 impl Terminal {
@@ -47,27 +64,51 @@ impl Terminal {
 pub struct Seat {
     terminal: Arc<Terminal>,
     view: u64,
-    side: Side,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Computer,
-    Browser,
+    viewer: Viewer,
+    presence: Arc<Presence>,
 }
 
 impl SizeHub {
+    /// Who used the programs here, and when.
+    pub fn presence(&self) -> &Presence {
+        &self.presence
+    }
+
     /// A view on this computer. It counts from the first [`Seat::resize`] on.
     pub fn local(&self, session: &str, process: &Arc<PtyProcess>) -> Seat {
-        self.seat(session, process, Side::Computer)
+        self.seat(session, process, Viewer::Here(None))
+    }
+
+    /// The same of a program that is known.
+    pub fn local_of(&self, session: &str, process: &Arc<PtyProcess>, program: Option<u32>) -> Seat {
+        self.seat(session, process, Viewer::Here(program))
     }
 
     /// A browser's view; it has no say in the size until it asks.
     pub fn remote(&self, session: &str, process: &Arc<PtyProcess>) -> Seat {
-        self.seat(session, process, Side::Browser)
+        self.seat(session, process, Viewer::Browser)
     }
 
-    fn seat(&self, session: &str, process: &Arc<PtyProcess>, side: Side) -> Seat {
+    /// The same of a teammate's.
+    pub fn teammate(&self, session: &str, process: &Arc<PtyProcess>) -> Seat {
+        self.seat(session, process, Viewer::Teammate)
+    }
+
+    /// Whoever shows this terminal now.
+    pub fn viewers(&self, session: &str) -> Vec<Viewer> {
+        let terminal = lock(&self.terminals).get(session).and_then(Weak::upgrade);
+        terminal.map_or_else(Vec::new, |t| lock(&t.viewers).values().copied().collect())
+    }
+
+    /// Whether this program shows any terminal now.
+    pub fn shown_by(&self, program: Option<u32>) -> bool {
+        let its = Viewer::Here(program);
+        let terminals: Vec<_> = lock(&self.terminals).values().cloned().collect();
+        let mut terminals = terminals.iter().filter_map(Weak::upgrade);
+        terminals.any(|t| lock(&t.viewers).values().any(|viewer| *viewer == its))
+    }
+
+    fn seat(&self, session: &str, process: &Arc<PtyProcess>, viewer: Viewer) -> Seat {
         let mut terminals = lock(&self.terminals);
         let terminal = terminals.get(session).and_then(Weak::upgrade);
         let terminal = terminal.unwrap_or_else(|| {
@@ -82,14 +123,18 @@ impl SizeHub {
                 process: Arc::clone(process),
                 sizes: Mutex::new(sizes),
                 changed,
+                viewers: Mutex::default(),
             });
             terminals.insert(session.to_owned(), Arc::downgrade(&terminal));
             terminal
         });
+        let view = self.views.fetch_add(1, Ordering::Relaxed);
+        lock(&terminal.viewers).insert(view, viewer);
         Seat {
             terminal,
-            view: self.views.fetch_add(1, Ordering::Relaxed),
-            side,
+            view,
+            viewer,
+            presence: Arc::clone(&self.presence),
         }
     }
 }
@@ -102,22 +147,25 @@ impl Seat {
 
     /// On this computer: the view has this size. In a browser: the person asks for it.
     pub fn resize(&self, size: TermSize) {
-        self.terminal.settle(|s| match self.side {
-            Side::Computer => s.local_size(self.view, size),
-            Side::Browser => s.remote_claim(self.view, size),
+        self.terminal.settle(|s| match self.viewer {
+            Viewer::Here(_) => s.local_size(self.view, size),
+            Viewer::Browser | Viewer::Teammate => s.remote_claim(self.view, size),
         });
     }
 
     /// Input came from this view. What a terminal sends by itself is not typing.
     pub fn typed(&self, input: &[u8]) {
-        if self.side == Side::Computer && is_typing(input) {
+        if let Viewer::Here(program) = self.viewer
+            && is_typing(input)
+        {
+            self.presence.typed(program, Instant::now());
             self.terminal.settle(|s| s.local_typed(self.view));
         }
     }
 
     /// A browser gives the size back.
     pub fn release(&self) {
-        if self.side == Side::Browser {
+        if !matches!(self.viewer, Viewer::Here(_)) {
             self.terminal.settle(|s| s.remote_release(self.view));
         }
     }
@@ -134,9 +182,10 @@ impl Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.terminal.settle(|s| match self.side {
-            Side::Computer => s.local_left(self.view),
-            Side::Browser => s.remote_release(self.view),
+        lock(&self.terminal.viewers).remove(&self.view);
+        self.terminal.settle(|s| match self.viewer {
+            Viewer::Here(_) => s.local_left(self.view),
+            Viewer::Browser | Viewer::Teammate => s.remote_release(self.view),
         });
     }
 }
@@ -215,8 +264,12 @@ mod tests {
 
         pane.typed(b"\x1b[I");
         assert_eq!(process.size(), PHONE, "coming to the front is not typing");
+        phone.typed(b"l");
+        let used = || hub.presence().is_there(None, Instant::now());
+        assert!(!used(), "nobody typed here");
         pane.typed(b"l");
         assert_eq!(process.size(), DESK);
+        assert!(used());
         phone.resize(PHONE);
         drop(phone);
         assert_eq!(
@@ -236,6 +289,24 @@ mod tests {
         phone.typed(b"x");
         phone.release();
         assert_eq!(phone.current(), now);
+        process.kill().unwrap();
+    }
+
+    #[test]
+    fn who_shows_a_terminal_is_known_until_they_leave() {
+        let (hub, process) = (SizeHub::default(), shell());
+        assert_eq!(hub.viewers("ses_1"), []);
+        let pane = hub.local_of("ses_1", &process, Some(7));
+        let phone = hub.remote("ses_1", &process);
+        let teammate = hub.teammate("ses_1", &process);
+        let sees = |viewer| hub.viewers("ses_1").contains(&viewer);
+        assert!(sees(Viewer::Here(Some(7))) && sees(Viewer::Browser));
+        assert!(sees(Viewer::Teammate));
+        assert_eq!(hub.viewers("ses_2"), []);
+        drop((pane, phone));
+        assert_eq!(hub.viewers("ses_1"), [Viewer::Teammate]);
+        drop(teammate);
+        assert_eq!(hub.viewers("ses_1"), []);
         process.kill().unwrap();
     }
 

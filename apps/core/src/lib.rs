@@ -3,18 +3,22 @@
 //! Surfaces speak to it through `weavr-client`; none of them needs this package.
 
 mod conversation;
+mod count;
 mod credentials;
 pub mod daemon;
 mod desk;
 mod devices;
+mod files;
 mod filter;
 mod grants;
 pub mod ipc;
+mod kept;
 mod link;
 mod live;
 mod logins;
 mod own_agents;
 mod platform;
+pub mod presence;
 mod relay;
 pub mod remote_access;
 pub mod sizes;

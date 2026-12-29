@@ -5,15 +5,19 @@ use std::time::{Duration, Instant};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::{Block, Clear, Paragraph};
+use serde_json::Value;
+use weavr_types::Capability;
 
 use super::app::{App, Effect, Notice};
 use super::hits::{self, width};
-use super::overlay::{Action, Input, Item, Overlay, Page, Panel, wrap};
+use super::overlay::{Action, Input, Item, Overlay, Page, Panel, Picture, wrap};
 use super::shown::NAMES_FROM;
 use super::teammates::Sharings;
 use super::theme::Theme;
-use crate::browsers::{Arrivals, lasted, shown};
-use crate::ipc::{PairCode, PairState, RemoteConnected, RemoteStatus};
+use super::toasts::Opens;
+use crate::browsers::{Arrivals, DeviceSwitch, before_pairing, lasted, shown};
+use crate::inbox::decided_line;
+use crate::ipc::{PairCode, PairPicture, PairState, RemoteBrowser, RemoteConnected, RemoteStatus};
 use crate::output::iso8601_utc;
 use crate::output::now_ms;
 
@@ -29,6 +33,8 @@ pub struct Code {
     /// Where the browser goes, and what this computer is called there.
     pub server: String,
     pub computer: String,
+    /// For a phone's camera; it holds the code too.
+    pub picture: Option<PairPicture>,
 }
 
 /// Remote access, as far as the interface knows it.
@@ -379,6 +385,11 @@ impl App {
                 let id = b.id.clone();
                 Item::new(label, Action::AskForgetBrowser { id, name })
             }));
+            let open = Capability::Ask.may_be_approved_in_browser();
+            let browsers = status.browsers.iter().filter(|_| open);
+            items.extend(browsers.filter_map(|b| self.switch_item(DeviceSwitch::Questions, b)));
+            let browsers = status.browsers.iter();
+            items.extend(browsers.filter_map(|b| self.switch_item(DeviceSwitch::Messages, b)));
             items.push(self.item("tui.browsers.turn_off", Action::TurnBrowsersOff));
         } else if self.browsers.status.is_some() {
             items.push(self.item("tui.browsers.turn_on", Action::TurnBrowsersOn));
@@ -387,17 +398,50 @@ impl App {
         items
     }
 
+    /// A switch of one browser; none from a service that does not offer it (`conversation-6` S-1,
+    /// `conversation-9` S-1).
+    fn switch_item(&self, switch: DeviceSwitch, browser: &RemoteBrowser) -> Option<Item> {
+        let on = switch.of(browser)?;
+        let (id, name) = (browser.id.clone(), shown(&browser.label, &browser.id));
+        let state = self.texts.get(match on {
+            true => "tui.browsers.on",
+            false => "tui.browsers.off",
+        });
+        let args = [("browser", name.as_str()), ("state", &state)];
+        let label = match switch {
+            DeviceSwitch::Questions => "tui.browsers.may_answer",
+            DeviceSwitch::Messages => "tui.browsers.may_message",
+        };
+        let label = self.texts.fmt(label, &args);
+        let action = match on {
+            true => Action::EndDevice(switch, id),
+            false => Action::AskLetDevice { switch, id, name },
+        };
+        Some(Item::new(label, action))
+    }
+
+    /// Says what was decided in a browser while no window was open, and shows it on a click
+    /// (`conversation-6` A-2). `list` are those questions as the inbox has them.
+    pub fn decided_without_a_window(&mut self, count: usize, list: &[Value]) {
+        let count = count.to_string();
+        let said = self
+            .texts
+            .fmt("tui.toast.decided_in_browser", &[("count", &count)]);
+        let lines = list.iter().map(|item| decided_line(&self.texts, item));
+        let all: Vec<String> = std::iter::once(said.clone()).chain(lines).collect();
+        self.say_to_open(Opens::Text(all.join("\n")), said);
+    }
+
     /// What a paired browser may do comes before the code; then the code and where it goes;
     /// then what came of it.
     pub(super) fn pair_lines(&self) -> Vec<String> {
         let texts = &self.texts;
         let mut lines: Vec<String> = self.browsers.error.iter().cloned().collect();
         let Some(code) = &self.browsers.code else {
-            lines.extend([
-                texts.get("remote.allows"),
-                String::new(),
-                texts.get("tui.pair.only_yours"),
-            ]);
+            for said in before_pairing(texts) {
+                lines.extend([said, String::new()]);
+            }
+            lines.push(texts.get("tui.pair.only_yours"));
             return lines;
         };
         let ended = match self.browsers.outcome() {
@@ -427,6 +471,22 @@ impl App {
         };
         lines.push(texts.get(ended));
         lines
+    }
+
+    /// The picture stands beside the code as long as that works (`remote-4` C-2).
+    pub(super) fn pair_picture(&self) -> Option<Picture> {
+        let waits = matches!(self.browsers.outcome(), Some(PairState::Waiting { .. }));
+        let picture = self
+            .browsers
+            .code
+            .as_ref()
+            .filter(|_| waits)?
+            .picture
+            .as_ref()?;
+        Some(Picture {
+            rows: picture.lines(),
+            caption: self.texts.get("tui.pair.camera"),
+        })
     }
 
     pub(super) fn pair_items(&self) -> Vec<Item> {
@@ -485,6 +545,36 @@ impl App {
                     ..Panel::default()
                 }));
             }
+            Action::AskLetDevice { switch, id, name } => {
+                let said = switch.before(&self.texts, &name);
+                let [title, yes] = match switch {
+                    DeviceSwitch::Questions => {
+                        ["tui.browsers.ask_answer_title", "tui.browsers.let_answer"]
+                    }
+                    DeviceSwitch::Messages => {
+                        ["tui.browsers.ask_message_title", "tui.browsers.let_message"]
+                    }
+                };
+                let lines = said.into_iter().flat_map(|text| [text, String::new()]);
+                self.overlay = Some(Overlay::Panel(Panel {
+                    title: self.texts.get(title),
+                    lines: lines.collect(),
+                    items: vec![
+                        self.item("tui.menu.back", Action::OpenPage(Page::Browsers)),
+                        self.item(yes, Action::LetDevice(switch, id)),
+                    ],
+                    ..Panel::default()
+                }));
+            }
+            Action::LetDevice(switch, id) => {
+                let on = true;
+                effects.push(Effect::LetDevice { switch, id, on });
+                self.open_page(Page::Browsers, effects);
+            }
+            Action::EndDevice(switch, id) => {
+                let on = false;
+                effects.push(Effect::LetDevice { switch, id, on });
+            }
             Action::ForgetBrowser(id) => {
                 let mut known = self.browsers.status.iter().flat_map(|s| &s.browsers);
                 let name = known.find(|b| b.id == id).map(|b| shown(&b.label, &b.id));
@@ -501,13 +591,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use crate::tui::keys::{MouseButton, MouseEvent, MouseKind};
     use crate::tui::testing;
     use crate::tui::testing::sid;
 
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
     use weavr_types::{Layout, SplitDir};
 
     use super::*;
-    use crate::ipc::RemoteBrowser;
     use crate::messages::Messages;
 
     const AREA: Rect = Rect {
@@ -759,10 +852,11 @@ mod tests {
         // What the browser may do comes before the code.
         assert!(click(&mut app, "Tarayıcı eşleştir").is_empty());
         for part in [
-            "ajanlarının arka planda çalıştırdıklarını görür",
+            "çalıştırdıklarını görür",
             "terminallere yazar",
             "90 gün",
             "senin yapabildiğin her şeyi yapabilir",
+            "Weavr'ın sunucusundan gelir",
             "kendi tarayıcına",
         ] {
             assert!(said(&app).contains(part), "{part}: {}", said(&app));
@@ -800,6 +894,8 @@ mod tests {
             label,
             paired_at_ms: 1_766_400_000_000,
             last_used_at_ms: 1_766_400_000_000,
+            remote_approval: None,
+            remote_messages: None,
         }];
         let _ = app.browsers_told(Some(now));
         click(&mut app, "Geri");
@@ -816,6 +912,266 @@ mod tests {
         assert_eq!(click(&mut app, "Kapat ve bağlı"), CUT);
     }
 
+    const PHONE: &str = "rbr_1112131415161718191a1b1c";
+
+    /// The page of remote access with one paired browser; `may` as the service says it.
+    fn paired(may: Option<bool>) -> App {
+        let mut app = app();
+        let mut now = status(&[]);
+        now.browsers = vec![RemoteBrowser {
+            id: PHONE.into(),
+            label: "Chrome · Android".into(),
+            paired_at_ms: 1_766_400_000_000,
+            last_used_at_ms: 1_766_400_000_000,
+            remote_approval: may,
+            remote_messages: None,
+        }];
+        let _ = app.browsers_told(Some(now));
+        app.open_page(Page::Browsers, &mut Vec::new());
+        app
+    }
+
+    /// `conversation-6` S-3: the whole text stands there first, and Enter alone changes nothing.
+    #[cfg(feature = "answer-in-browser")]
+    #[test]
+    fn ac_1_a_browser_may_not_answer_before_its_text_was_shown() {
+        let mut app = paired(Some(false));
+        let row = "Soru yanıtlanabilir: Chrome · Android (kapalı)";
+        assert!(click(&mut app, row).is_empty(), "asks first");
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no text")
+        };
+        let lines = panel.lines.join(" ");
+        for part in [
+            "sorularını ve gitmeden önce yanıtları okuyabilecek",
+            "kabul edip reddedebilecek",
+            "senin adına yanıt yazıp gönderebileceksin",
+            "Paylaşmak, iş vermek ve ayar değiştirmek buna dahil değil",
+            "o tarayıcıyı eline alan herkes",
+            "bu bilgisayardaki bir tarayıcı için açma",
+        ] {
+            assert!(lines.contains(part), "{part}: {lines}");
+        }
+        // Whole, also in a small window.
+        for part in [
+            "Chrome · Android tarayıcısında ekip",
+            "çalışan bir ajan",
+            "Geri",
+        ] {
+            assert!(said(&app).contains(part), "{part}: {}", said(&app));
+        }
+        app.a_while_later(AREA);
+        assert!(app.on_keys(b"\r", AREA).is_empty());
+        assert_eq!(app.overlay_page(), Some(Page::Browsers), "back");
+        click(&mut app, row);
+        let id = || PHONE.to_owned();
+        let switch = DeviceSwitch::Questions;
+        let on = Effect::LetDevice {
+            switch,
+            id: id(),
+            on: true,
+        };
+        assert_eq!(click(&mut app, "Yanıtlanabilsin"), [on]);
+        assert_eq!(app.overlay_page(), Some(Page::Browsers));
+
+        // Taking it back asks nothing.
+        let mut app = paired(Some(true));
+        let row = "Soru yanıtlanabilir: Chrome · Android (açık)";
+        let off = Effect::LetDevice {
+            switch,
+            id: id(),
+            on: false,
+        };
+        assert_eq!(click(&mut app, row), [off]);
+    }
+
+    /// `conversation-9` S-1, S-2: the same for messages, in every build. The text stands there
+    /// first, Enter alone changes nothing, and taking it back asks nothing.
+    #[test]
+    fn a_phone_gets_the_messages_only_after_its_text_was_shown() {
+        let with = |may: Option<bool>| {
+            let mut app = paired(None);
+            let mut now = app.browsers.status.clone().unwrap();
+            now.browsers[0].remote_messages = may;
+            let _ = app.browsers_told(Some(now));
+            app.open_page(Page::Browsers, &mut Vec::new());
+            app
+        };
+        let effect = |on: bool| Effect::LetDevice {
+            switch: DeviceSwitch::Messages,
+            id: PHONE.into(),
+            on,
+        };
+        assert!(!said(&with(None)).contains("Mesaj"), "an older service");
+        let mut app = with(Some(false));
+        let row = "Mesaj okunup yazılabilir: Chrome · Android (kapalı)";
+        assert!(click(&mut app, row).is_empty(), "asks first");
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no text")
+        };
+        let lines = panel.lines.join(" ");
+        for part in [
+            "bu bilgisayarda duran ekip mesajlarını okuyabilecek",
+            "senin adına yazabileceksin",
+            "iş başlatabilir",
+            "o cihazı eline alan herkes",
+            "bu bilgisayardaki bir tarayıcı için açma",
+        ] {
+            assert!(lines.contains(part), "{part}: {lines}");
+        }
+        app.a_while_later(AREA);
+        assert!(app.on_keys(b"\r", AREA).is_empty());
+        assert_eq!(app.overlay_page(), Some(Page::Browsers), "back");
+        click(&mut app, row);
+        assert_eq!(click(&mut app, "Okunup yazılabilsin"), [effect(true)]);
+        let row = "Mesaj okunup yazılabilir: Chrome · Android (açık)";
+        assert_eq!(click(&mut with(Some(true)), row), [effect(false)]);
+    }
+
+    /// WR-SEC-13, and a service from before it.
+    #[test]
+    fn a_window_offers_no_switch_that_the_service_or_this_build_does_not_have() {
+        let open = cfg!(feature = "answer-in-browser");
+        for (may, offered) in [(None, false), (Some(false), open), (Some(true), open)] {
+            let app = paired(may);
+            let there = said(&app).contains("yanıtlanabilir");
+            assert_eq!(there, offered, "{may:?}: {}", said(&app));
+        }
+    }
+
+    /// `conversation-6` A-2: how many, and a click leads to them.
+    #[test]
+    fn ac_10_a_window_says_what_was_decided_without_one() {
+        let mut app = app();
+        let item = |id: &str, question: &str, what: &str| {
+            serde_json::json!({"request_id": id, "from": "deniz", "alias": "api",
+                "question": question, "decided": [
+                    {"what": what, "at_ms": 1_800_000_000_000_i64, "browser": "Chrome · Android"}]})
+        };
+        let list = [
+            item("r1", "Hangi port?", "send"),
+            item("r2", "Ya adres?", "decline"),
+        ];
+        app.decided_without_a_window(2, &list);
+        let news = "Tarayıcıdan karar verilen soru: 2 (pencere yoktu)";
+        assert!(said(&app).contains(news), "{}", said(&app));
+        // Not at once: a message that just came takes no press.
+        let all = rows(&app, AREA);
+        let row = all.iter().position(|r| r.contains("karar verilen"));
+        let event = MouseEvent {
+            kind: MouseKind::Press(MouseButton::Left),
+            col: 40,
+            row: u16::try_from(row.unwrap()).unwrap(),
+            mods: 0,
+        };
+        app.on_mouse_at(event, AREA, Instant::now() + Duration::from_secs(5));
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("{}", said(&app))
+        };
+        let lines = panel.lines.join(" ");
+        for part in [
+            "@deniz · api: Hangi port?",
+            "Chrome · Android tarayıcısından gönderildi (2027-01-15T08:00:00Z)",
+            "@deniz · api: Ya adres?",
+            "Chrome · Android tarayıcısından reddedildi",
+        ] {
+            assert!(lines.contains(part), "{part}: {lines}");
+        }
+    }
+
+    fn account() -> crate::account::Account {
+        crate::account::Account {
+            server: "https://weavr.example.org".into(),
+            account_id: "acc_1".into(),
+            login: "elif".into(),
+            device_id: "dev_1112131415161718191a1b1c".into(),
+            device_name: "İş bilgisayarı".into(),
+            team: None,
+        }
+    }
+
+    /// The rows of the picture as the terminal shows them, with the colours of each cell.
+    fn picture_on(app: &App, (width, height): (u16, u16)) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| crate::tui::view::render(app, f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let (black, white) = (Color::Indexed(16), Color::Indexed(231));
+        let row = |y| {
+            let cells = (0..width).map(|x| &buffer[(x, y)]);
+            let drawn = cells.filter(|c| c.fg == black && c.bg == white);
+            drawn.map(|c| c.symbol()).collect::<String>()
+        };
+        (0..height).map(row).filter(|r| !r.is_empty()).collect()
+    }
+
+    #[test]
+    fn ac_6_the_picture_stands_beside_the_code_while_that_works() {
+        let mut app = app();
+        app.open_page(Page::PairBrowser, &mut Vec::new());
+        assert!(picture_on(&app, (120, 30)).is_empty(), "no code yet");
+        offered(
+            &mut app,
+            PairState::Waiting {
+                expires_in_secs: 299,
+            },
+        );
+        let made = PairPicture::new(&account(), &PairCode(CODE.into())).unwrap();
+        // The window that a terminal of Windows opens with.
+        assert_eq!(picture_on(&app, (120, 30)), made.lines());
+        // The size that the wiki names.
+        assert_eq!(picture_on(&app, (90, 28)), made.lines());
+        let shown = said(&app);
+        assert!(shown.contains(CODE), "{shown}");
+        offered(&mut app, PairState::Expired);
+        assert!(picture_on(&app, (120, 30)).is_empty(), "it is over");
+    }
+
+    #[test]
+    fn ac_7_without_room_for_all_of_the_picture_the_code_stands_alone() {
+        let mut app = app();
+        app.open_page(Page::PairBrowser, &mut Vec::new());
+        offered(
+            &mut app,
+            PairState::Waiting {
+                expires_in_secs: 299,
+            },
+        );
+        for size in [(80, 40), (120, 22), (40, 12)] {
+            assert!(picture_on(&app, size).is_empty(), "{size:?}");
+        }
+        assert!(!format!("{:?}", app.overlay).contains("7K3M"));
+    }
+
+    /// The choices moved to the side with the text; a click still finds them.
+    #[test]
+    fn the_choices_beside_the_picture_are_where_they_are_drawn() {
+        let mut app = app();
+        app.open_page(Page::PairBrowser, &mut Vec::new());
+        offered(
+            &mut app,
+            PairState::Waiting {
+                expires_in_secs: 299,
+            },
+        );
+        let area = Rect::new(0, 0, 120, 30);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal
+            .draw(|f| crate::tui::view::render(&app, f))
+            .unwrap();
+        let Some(Overlay::Panel(panel)) = &app.overlay else {
+            panic!("no page")
+        };
+        let rects = panel.rects(area);
+        assert_eq!(rects.items.len(), panel.items.len());
+        for (rect, index) in &rects.items {
+            let buffer = terminal.backend().buffer();
+            let row: String = (rect.x..rect.right())
+                .map(|x| buffer[(x, rect.y)].symbol())
+                .collect();
+            assert!(row.contains(&panel.items[*index].label), "{row}");
+        }
+    }
+
     fn offered(app: &mut App, pairing: PairState) {
         app.browsers.busy = false;
         app.browsers.code = Some(Code {
@@ -823,6 +1179,7 @@ mod tests {
             offer: 3,
             server: "https://weavr.example.org".into(),
             computer: "İş bilgisayarı".into(),
+            picture: PairPicture::new(&account(), &PairCode(CODE.into())),
         });
         let _ = app.browsers_told(Some(RemoteStatus {
             offer: 3,
@@ -1040,6 +1397,8 @@ mod tests {
                     label: "Chrome · Android".into(),
                     paired_at_ms: 1_766_400_000_000,
                     last_used_at_ms: 1_766_400_000_000,
+                    remote_approval: None,
+                    remote_messages: None,
                 }];
                 let _ = app.browsers_told(Some(on));
                 app.open_page(Page::Browsers, &mut Vec::new());

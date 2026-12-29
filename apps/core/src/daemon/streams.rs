@@ -5,25 +5,33 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_protocol::remote::{AgentStage, AgentState, RemoteError, StateBody, WorkBody};
-use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody};
+use weavr_client::question_ends;
+use weavr_policy::Capability;
+use weavr_protocol::remote::{
+    AgentStage, AgentState, RemoteError, SWITCH_FEATURE, StateBody, WorkBody,
+};
+use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody, RemoteSwitchBody};
 use weavr_session::{
     Alias, CommandSpec, PtyProcess, SessionError, SessionId, SessionInfo, SessionState, TermSize,
 };
 
 use super::{DaemonHandler, SeenAgent, to_relay};
-use crate::account::Account;
+use crate::account::{self, Account};
+use crate::conversation::Owner;
 use crate::credentials;
 use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
+use crate::remote_access::messages::{Look, Person};
 use crate::remote_access::noise::DeviceKey;
-use crate::remote_access::ops::Local;
+use crate::remote_access::ops::{Letter, Local, No, Press};
+use crate::remote_access::questions::Asked;
 use crate::remote_access::state::{self, Inside};
-use crate::remote_access::store::Browser;
+use crate::remote_access::store::{Browser, Switch};
 use crate::remote_access::stream::{self, Frames};
 use crate::remote_access::work;
+use crate::talk::{FromPhone, NotWritten};
 
 /// How long what browsers are shown may be passed on again: all of them ask once a second.
 const LISTED: Duration = Duration::from_millis(900);
@@ -47,7 +55,9 @@ impl DaemonHandler {
                 let stream_id = body.stream_id;
                 let refusal = RemoteRefuseBody { stream_id, reason };
                 let refusal = to_relay(Kind::RemoteRefuse, "msg_remote", &refusal);
-                self.link.send(&refusal);
+                if let Some(account) = crate::account::load(&self.paths) {
+                    self.link.send(&account.account_id, &refusal);
+                }
                 return;
             }
         };
@@ -106,7 +116,18 @@ impl DaemonHandler {
             last_arrival: self.remote.last_arrival(),
             watching,
             shared,
+            notices: Some(self.notices.is_on()),
         }))
+    }
+
+    /// Tells the relay whether remote access is on, for the owner's own list of computers
+    /// (`remote-5`). It allows and refuses nothing: every call is decided on here.
+    pub(super) fn tell_switch(&self) {
+        self.link.tell(SWITCH_FEATURE, |account| {
+            let on = self.remote.is_on_for(account)?;
+            let word = RemoteSwitchBody { on };
+            Some(to_relay(Kind::RemoteSwitch, "msg_remote_switch", &word))
+        });
     }
 
     pub(super) fn remote_set(&self, on: bool) -> Response {
@@ -115,9 +136,11 @@ impl DaemonHandler {
                 return refused;
             }
             let turned = self.remote.set_on(true).map(|()| Response::Saved);
+            self.tell_switch();
             return saved(turned, "remote_on_failed");
         }
         let (left, kept) = self.remote.turn_off();
+        self.tell_switch();
         if let Err(e) = &kept {
             tracing::warn!(kind = ?e.kind(), "remote access is off, but that was not saved");
         }
@@ -147,6 +170,47 @@ impl DaemonHandler {
             expires_in_secs: o.expires_in_secs,
         });
         saved(offered, "remote_code_failed")
+    }
+
+    /// Lets the owner decide on questions in one paired browser (`conversation-6` S-2), or takes
+    /// that back from one or from all. What takes it away holds even if it cannot be saved.
+    pub(super) fn remote_approval(&self, on: bool, browser: Option<&str>) -> Response {
+        self.remote_switch(Switch::Questions, on, browser)
+    }
+
+    /// The same for the messages of the team (`conversation-9` S-2).
+    pub(super) fn remote_messages(&self, on: bool, browser: Option<&str>) -> Response {
+        self.remote_switch(Switch::Messages, on, browser)
+    }
+
+    fn remote_switch(&self, switch: Switch, on: bool, browser: Option<&str>) -> Response {
+        let [failed, not_saved] = match switch {
+            Switch::Questions => ["remote_approval_failed", "remote_approval_not_saved"],
+            Switch::Messages => ["remote_messages_failed", "remote_messages_not_saved"],
+        };
+        let (known, unsaved) = if on {
+            if account::load(&self.paths).is_none() {
+                return refusal("not_logged_in");
+            }
+            if switch == Switch::Questions && !Capability::Ask.may_be_approved_in_browser() {
+                return refusal("capability_unavailable");
+            }
+            if !self.remote.is_on() {
+                return refusal("remote_off");
+            }
+            // Never for all at once: what a browser may do is said for that one (S-1, S-3).
+            let Some(id) = browser else {
+                return refusal("invalid_request");
+            };
+            (self.remote.allow(switch, id), failed)
+        } else {
+            (self.remote.end(switch, browser), not_saved)
+        };
+        let reply = known.map(|known| match known {
+            true => Response::Saved,
+            false => Response::NotFound,
+        });
+        saved(reply, unsaved)
     }
 
     pub(super) fn remote_forget(&self, id: &str) -> Response {
@@ -303,6 +367,85 @@ impl Local for DaemonHandler {
         let file = found.and_then(|key| self.icons.file(key));
         file.ok_or(RemoteError::NotFound)
     }
+
+    fn questions(&self, account: &str) -> Vec<Asked> {
+        let views = self.conversations.questions_of(account);
+        if views.is_empty() {
+            return Vec::new();
+        }
+        let sessions = self.state().sessions;
+        let grants = crate::grants::local_copy_of(&self.paths, account).unwrap_or_default();
+        let asked = views.into_iter().map(|mut view| {
+            let session = sessions.iter().find(|s| s.id == view.session_id);
+            if let Some(session) = session {
+                // It may have another name since it was asked.
+                view.alias.clone_from(&session.name);
+            }
+            Asked {
+                agent: session.and_then(|s| Some(s.agent.as_ref()?.name.clone())),
+                ends_ms: question_ends(view.expires_ms, &view.grant_id, &grants),
+                view,
+            }
+        });
+        asked.collect()
+    }
+
+    fn decide(&self, press: &Press, owner: Owner<'_>) -> Result<(), No> {
+        let owner = Owner {
+            // Whoever has one open sees it there.
+            unseen: self.windows.count() == 0,
+            ..owner
+        };
+        let Press {
+            account,
+            request_id,
+            choice,
+            ..
+        } = press;
+        let inbox = &self.conversations;
+        let decided = inbox.decide_in_browser(account, request_id, choice, owner);
+        decided.map_err(|code| code.map_or(RemoteError::NotFound.into(), No::refused))
+    }
+
+    fn messages(&self, account: &str, known: Option<u64>) -> Option<Look> {
+        let list = self.talk.list_of(account, known)?;
+        let teams = self.teams_of(account);
+        Some(Look { list, teams })
+    }
+
+    fn people(&self, account: &str, team: &str) -> Result<Vec<Person>, No> {
+        self.people_of(account, team)
+    }
+
+    fn own_commands(&self, account: &str) -> Vec<String> {
+        self.talk.own_commands(account)
+    }
+
+    fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No> {
+        let phone = FromPhone {
+            id: &letter.message_id,
+            device,
+            may,
+        };
+        let to = Some(&*letter.room).filter(|room| *room != letter.team);
+        let (account, team, text) = (&letter.account, &letter.team, &letter.text);
+        let written = self.talk.send_from(account, team, to, text, &phone);
+        written.map_err(not_written)
+    }
+
+    fn read_these(&self, account: &str, room: &str, messages: &[(String, String)]) {
+        self.talk.read_these(account, room, messages);
+    }
+}
+
+/// Why a message from a phone was not written, in the words of the contract.
+pub(crate) fn not_written(no: NotWritten) -> No {
+    match no {
+        NotWritten::Refused(code) => No::refused(code),
+        NotWritten::NotAllowed => No::refused("not_allowed"),
+        NotWritten::Taken => RemoteError::InvalidRequest.into(),
+        NotWritten::TooMany => RemoteError::LimitExceeded.into(),
+    }
 }
 
 fn reply(result: Result<SessionInfo, SessionError>) -> Result<(), RemoteError> {
@@ -325,6 +468,9 @@ fn stage(stage: weavr_adapter::Stage) -> AgentStage {
         Stage::Idle => AgentStage::Idle,
     }
 }
+
+#[cfg(test)]
+mod approval_tests;
 
 #[cfg(all(test, windows))]
 mod tests {
@@ -546,7 +692,7 @@ mod tests {
         let saved = service
             .handler
             .registry
-            .save_layout(service.dir.path(), &layout, None);
+            .save_layout(service.dir.path(), layout, None, true);
         saved.unwrap();
         let listed = service.state().workspaces;
         assert_eq!(listed.len(), 1);
@@ -584,7 +730,23 @@ mod tests {
         let service = service();
         let id = service.shell("ajan");
         let pid = Local::process(&*service.handler, &id).unwrap().pid();
-        let more = [Request::RemoteSet { on: true }, Request::RemotePair];
+        let messages = |on: bool, browser: Option<&str>| Request::RemoteMessages {
+            on,
+            browser: browser.map(str::to_owned),
+        };
+        let approval = |on: bool, browser: &str| Request::RemoteApproval {
+            on,
+            browser: (!browser.is_empty()).then(|| browser.to_owned()),
+        };
+        let more = [
+            Request::RemoteSet { on: true },
+            Request::RemotePair,
+            approval(true, "rbr_1"),
+            messages(true, Some("rbr_1")),
+            Request::RemoteNotices { on: true },
+            // It is told once, so a program would keep it from its owner.
+            Request::DecidedInBrowser,
+        ];
         for request in more {
             let refused = |caller| service.handler.handle_from(request.clone(), caller);
             assert_eq!(refused(Caller::of(pid)), refusal("refused_from_session"));
@@ -600,6 +762,15 @@ mod tests {
         ));
         let browser = "rbr_1".to_owned();
         assert_eq!(less(Request::RemoteForget { browser }), Response::NotFound);
+        // `conversation-6` S-2.
+        assert_eq!(less(approval(false, "rbr_1")), Response::NotFound);
+        assert_eq!(less(approval(false, "")), Response::Saved);
+        // `conversation-9` S-2.
+        assert_eq!(less(messages(false, Some("rbr_1"))), Response::NotFound);
+        assert_eq!(less(messages(false, None)), Response::Saved);
+        // `notify-1` N-6.
+        let silent = less(Request::RemoteNotices { on: false });
+        assert_eq!(silent, Response::Saved);
         // Looking is free.
         let look = Request::RemoteStatus {};
         assert!(matches!(less(look.clone()), Response::Remote(_)));
@@ -658,5 +829,10 @@ fn browser_view(browser: Browser) -> RemoteBrowser {
         label: browser.label,
         paired_at_ms: browser.paired_at,
         last_used_at_ms: browser.last_used_at,
+        // Until the review no surface offers it (WR-SEC-13).
+        remote_approval: Capability::Ask
+            .may_be_approved_in_browser()
+            .then_some(browser.remote_approval),
+        remote_messages: Some(weavr_policy::messages_on(browser.remote_messages)),
     }
 }

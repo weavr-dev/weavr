@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-26 (v1.9) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-29 (v1.21) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -16,7 +16,9 @@ Code, file, message-field and command names are in English, and so are the docum
 | Starter | `started_by` | The session from inside which another one was started; that one is its helper (🟡) | `session` |
 | Home | `home` | The workspace that lists a session, where that is not the one of its folder. It says where a row stands; a share follows the folder (🟡) | `session` |
 | Pin | `pin` | A terminal that its owner keeps at the top of the list (🟡) | `session` |
+| Pinned tab | `pinned` | A tab that stands before the others of its workspace and is not closed by mistake. Not a `pin`: that is about a terminal in the list (🟡) | `session` |
 | Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
+| Start at sign-in | `at_sign_in` | The system starts the local service, or the app and with it the service, when the owner signs in to the computer. Not the login of an account (🟡) | `session` |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
 | Background work | `background` | A command, a monitor or a sub-agent that an agent's tool runs inside the agent's own terminal. Not a helper: that is a session of its own (🟡) | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
@@ -28,6 +30,8 @@ Code, file, message-field and command names are in English, and so are the docum
 | Term | Code name | Meaning | Owning module |
 | --- | --- | --- | --- |
 | Account | `account` | The identity of a logged-in user | `identity` |
+| Active account | `active_account` | The account in use on this computer; at most one (🟡) | `identity` |
+| Kept account | `kept_account` | An account that is logged in on this computer and not in use. Nothing of it is in force until its owner switches to it (🟡) | `identity` |
 | Device | `device` | A computer registered to an account that runs the local service | `identity` |
 | Device registration | `device_registration` | Adding a device to an account and giving it a credential | `identity` |
 | Team | `team` | A group of accounts that can grant each other access | `team` |
@@ -61,17 +65,48 @@ Code, file, message-field and command names are in English, and so are the docum
 | Answer source | `answer_source` | How the answer was produced: `live_session` (the live session's context) or `selected_summary` (a summary the owner chose) | `conversation` |
 | Relay | `relay` | The service that devices connect out to and that carries envelopes. Its server side is closed source (ADR-0014) | `relay` |
 | Link | `link` | The open two-way channel between a device and the relay | `relay` |
+| Notice | `notice` | One word of a computer to the phones of its own account: an agent has finished, or waits for its owner. It names no terminal and holds no text (🟡) | `relay` |
 | Receipt | `receipt` | A message saying that an envelope was received: by the relay, or by the reader's own computer (🟡) | `relay` |
 | Message | `talk` | What one person wrote to people of a team. Not a `request`: it asks no agent and has no answer of its own (🟡) | `conversation` |
 | Room | `room` | Where messages stand together: the whole team, or two people (🟡) | `conversation` |
 | Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer. Teammates see at most its name (🟡) | `conversation` |
 
+## Remote access
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Remote access | `remote_access` | The setting on a computer that lets its owner's paired browsers reach its terminals. It is off by default. Not `remote_approval`, which is about questions and drafts (🟡) | `remote` |
+| Paired browser | `paired_browser` | A browser whose key the computer knows, with its name and last use. It is not a `device` (🟡) | `remote` |
+| Pairing code | `pair_code` | A code that introduces a browser to a computer, once (🟡) | `remote` |
+| Remote stream | `remote_stream` | The encrypted channel between one tab of a browser and one computer (🟡) | `remote` |
+
 ## Updates
 
 | Term | Code name | Meaning | Owning module |
 | --- | --- | --- | --- |
-| Release | `release` | A published build of Weavr for one system, named by version and commit (🟡) | `update` |
+| Release | `release` | A published version with a number of its own. It holds one build for each system, and it stays (🟡) | `update` |
+| Build | `build` | The programs of one version for one system, as one archive (🟡) | `update` |
+| Attestation | `attestation` | A statement, signed by GitHub, of which workflow built a file. Not a signature of the program (🟡) | `update` |
 | Update | `update` | Putting the programs of a newer release in place of the installed ones (🟡) | `update` |
+
+## Parts of a window
+
+A surface concept: the desktop app and the web client know it (🟡).
+
+| Term | Code name | Meaning |
+| --- | --- | --- |
+| Column | `column` | The list of terminals, with the ways to everything else. At the left at first; in the desktop app its owner can put it at the right, and it has only terminals with an agent until they choose otherwise (🟡) |
+| Group of background work | `group_work` | One row of the column for all the background work of one agent, once it is more than a chosen number of pieces. Desktop app only (🟡) |
+| Side part | `side_part` | What can stand beside the terminals: the column, the team's messages, a panel of a mod. Each can stand at the left, the right or the bottom, open or small. Desktop app only (🟡) |
+| Strip | `strip` | What stays of a side while something at it is small. The column is there with the same rows without their words, another side part with a sign. The parts that are small at one side share one strip (🟡) |
+| Landing | `drop_place` | The place that a tab, a pane or a side part would take if it were put down now, or why it cannot. Nothing has moved yet. Desktop app only (🟡) |
+| Mark | `marks` | A sign on the bar at the right of a terminal that leads to a row of it: a prompt, a line its owner pinned, or a place text was copied from. Only in the app and only while the terminal is open there. A pinned line is not a `pin`: that is a terminal in the list. Desktop app only (🟡) |
+
+## Counting
+
+| Term | Code name | Meaning | Owning module |
+| --- | --- | --- | --- |
+| Daily count | `count` | Once a day a computer whose user said yes says which version of Weavr it has, for which system, and which mods of the gallery are on. No identifier (ADR-0024). Not a measurement of what somebody does (🟡) | `count` (🟡) |
 
 ## Mods and designs
 
@@ -82,6 +117,8 @@ A surface concept: only the desktop app knows them (ADR-0019, 🟡).
 | Mod | `mod` (in Rust `mods`) | A folder with a manifest and a script that adds a panel, commands or notices to the app |
 | Design | `design` | How the whole window looks and which mods stand where. Data only. Not a `layout`: that is the tree of tabs and panes and belongs to `session` |
 | Permission | `permission` | Something a mod may do beyond drawing, agreed to by its owner. Not a `grant`: that is between people |
+| Unseen | `unasked` | Its owner's choice, for one mod, that a line or a start is not shown to them first. Not an `approval_mode`: that is about requests of other people (🟡) |
+| What a mod did | `deeds` | The list, on this computer only, of the lines a mod gave to agents and the agents it started. The limits are counted from it (🟡) |
 | Gallery | `gallery` | The public list of mods and designs that people publish in repositories of their own. Being in it is no promise |
 
 ## Surfaces
@@ -95,7 +132,7 @@ A surface is the place where a person or an agent reaches Weavr. A surface carri
 | Web client | `web` | The interface used from a browser |
 | MCP server | `mcp` | The interface that offers local agents a narrow set of Weavr tools |
 | Desktop app | `desktop` | Windows, Linux and macOS application (next stage) |
-| Mobile app | `mobile` | iOS and Android application (last stage) |
+| Mobile app | `mobile` | iOS and Android application. A first version is with testers (🟡) |
 
 ## Words shown to people
 

@@ -1,0 +1,49 @@
+{
+ "from_browser": [
+  {"type": "talk_open", "id": 20},
+  {"type": "talk_page", "id": 21, "room": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "before": null},
+  {"type": "talk_page", "id": 22, "room": "acc_4142434445464748494a4b4c", "before": 118},
+  {"type": "talk_people", "id": 23, "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f"},
+  {"type": "talk_write", "id": 24, "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "room": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "message_id": "msg_0102030405060708090a0b0c0d0e0f10", "text": "@elif /review example/shop#12\nIt is about the prices."},
+  {"type": "talk_write", "id": 25, "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "room": "acc_4142434445464748494a4b4c", "message_id": "msg_1112131415161718191a1b1c1d1e1f20", "text": "Thank you 👍"},
+  {"type": "talk_read", "room": "acc_4142434445464748494a4b4c", "up_to": 121},
+  {"type": "talk_close"}
+ ],
+ "to_browser": [
+  {"type": "welcome", "id": 1, "device_name": "Work computer", "version": "0.1.0", "features": ["messages.1"]},
+  {"type": "ok", "id": 20},
+  {"type": "talk", "allowed": false, "carried": "unknown", "rooms": [], "truncated": false},
+  {"type": "talk", "allowed": true, "carried": "yes", "rooms": [
+   {"room": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "name": "Shop", "to_all": true, "unread": 0, "last_at": "2027-01-01T09:30:00Z"},
+   {"room": "acc_5152535455565758595a5b5c", "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "name": "deniz", "to_all": false, "unread": 0, "last_at": null},
+   {"room": "acc_4142434445464748494a4b4c", "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "name": "elif", "to_all": false, "unread": 2, "last_at": "2027-01-01T09:31:05Z"}
+  ], "truncated": false},
+  {"type": "talk", "allowed": true, "carried": "no", "rooms": [], "truncated": false},
+  {"type": "talk_page", "id": 21, "room": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "messages": [
+   {"n": 117, "from": "elif", "mine": false, "text": "Good morning! Who looks at the refunds?", "at": "2027-01-01T09:20:00Z", "unread": false},
+   {"n": 118, "from": "can", "mine": true, "text": "I do.", "at": "2027-01-01T09:21:00Z", "unread": false, "message_id": "msg_2122232425262728292a2b2c2d2e2f30", "state": "arrived"},
+   {"n": 119, "from": "can", "mine": true, "text": "@all it is ready.", "at": "2027-01-01T09:30:00Z", "unread": false, "message_id": "msg_3132333435363738393a3b3c3d3e3f40", "state": "waiting", "waits_for": ["deniz"], "written_on": "Weavr app on Pixel 8"}
+  ], "more": true},
+  {"type": "talk_page", "id": 22, "room": "acc_4142434445464748494a4b4c", "messages": [], "more": false},
+  {"type": "talk_change", "room": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "messages": [
+   {"n": 122, "from": "can", "mine": true, "text": "@elif /review example/shop#12\nIt is about the prices.", "at": "2027-01-01T09:32:00Z", "unread": false, "message_id": "msg_0102030405060708090a0b0c0d0e0f10", "state": "sending", "written_on": "Weavr app on Pixel 8"},
+   {"n": 123, "from": "can", "mine": true, "text": "Is anybody there?", "at": "2027-01-01T09:33:00Z", "unread": false, "message_id": "msg_4142434445464748494a4b4c4d4e4f50", "state": "refused", "why": "not_member"},
+   {"n": 124, "from": "can", "mine": true, "text": "See you tomorrow.", "at": "2026-12-18T17:00:00Z", "unread": false, "message_id": "msg_5152535455565758595a5b5c5d5e5f60", "state": "given_up"},
+   {"n": 125, "from": "elif", "mine": false, "text": "One moment.", "at": "2027-01-01T09:34:00Z", "unread": true}
+  ]},
+  {"type": "talk_people", "id": 23, "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "people": [
+   {"account": "acc_5152535455565758595a5b5c", "login": "deniz", "commands": []},
+   {"account": "acc_4142434445464748494a4b4c", "login": "elif", "commands": ["review", "tests"]}
+  ]},
+  {"type": "talk_people", "id": 26, "team": "team_1a2b3c4d5e6f1a2b3c4d5e6f", "people": [
+   {"account": "acc_4142434445464748494a4b4c", "login": "elif", "commands": ["review"]}
+  ], "own": ["deploy-notes", "review"]},
+  {"type": "ok", "id": 24},
+  {"type": "error", "code": "refused", "reason": "not_allowed", "id": 25},
+  {"type": "error", "code": "refused", "reason": "empty_message", "id": 25},
+  {"type": "error", "code": "invalid_request", "id": 25},
+  {"type": "error", "code": "limit_exceeded", "id": 25},
+  {"type": "error", "code": "not_found", "id": 22}
+ ],
+ "envelope_bodies": []
+}

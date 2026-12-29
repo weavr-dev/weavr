@@ -50,7 +50,28 @@ pub const PROTOCOL: u32 = 1;
 /// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
 ///
 /// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
-pub const CONTRACT: u32 = 15;
+///
+/// 16: [`Request::RemoteApproval`]; `remote_approval` in a [`RemoteBrowser`].
+///
+/// 17: [`Request::DecidedInBrowser`].
+///
+/// 18: pinned tabs: `knows_pins` in [`Request::SaveLayout`]. A service from before drops the pins
+/// of a layout, so a surface offers none with it.
+///
+/// 19: [`Request::CountStatus`] and the three below it. A service that says 16, 17 or 18 may know
+/// them, but takes no yes: a surface shows it neither the question nor a switch.
+///
+/// 20: [`Request::RemoteNotices`]; `notices` in a [`RemoteStatus`]; [`Request::PersonHere`].
+///
+/// 21: [`Request::RemoteMessages`]; `remote_messages` in a [`RemoteBrowser`]; `written_on` in a
+/// [`TalkView`].
+///
+/// 22: `own` in [`Request::TalkCommands`].
+pub const CONTRACT: u32 = 22;
+
+/// The number of the question about the daily count that this build's surfaces have the text of
+/// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
+pub const COUNT_QUESTION: u32 = 1;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +219,10 @@ pub enum Request {
         /// by now. `None`: the last one wins, and the reply is [`Response::Saved`].
         #[serde(default)]
         revision: Option<u64>,
+        /// The surface knows pinned tabs, so that a tab without a pin was unpinned by a person.
+        /// Otherwise the service keeps the pins it has stored, and puts those tabs first.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        knows_pins: bool,
     },
     /// Gives a teammate capabilities on one of this computer's sessions (`policy-1`). Refused
     /// when it comes from inside a session (OQ-19).
@@ -306,6 +331,11 @@ pub enum Request {
     /// [`Response::Saved`].
     TalkCommands {
         names: Vec<String>,
+        /// The names of all team commands of this person, also of those that teammates do not
+        /// see, for the list on their own phone (`conversation-9`). Nobody else is told them.
+        /// Those of `names` count as well, also where a surface from before this leaves it out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        own: Vec<String>,
     },
     /// Who may reach this computer from a browser (`remote-1`), and who does now. A new code
     /// and turning remote access on are a person's (OQ-19), the rest is not.
@@ -319,6 +349,33 @@ pub enum Request {
         /// Its id.
         browser: String,
     },
+    /// Whether its owner may decide on teammates' questions in a paired browser
+    /// (`conversation-6` S-2). `on` is a person's, for one browser and only while remote access is
+    /// on; [`Response::Saved`].
+    RemoteApproval {
+        on: bool,
+        /// Its id. Without one it is turned off for all.
+        #[serde(default)]
+        browser: Option<String>,
+    },
+    /// Whether its owner may read and write the messages of their teams on this paired browser or
+    /// phone (`conversation-9`); without `browser`: on all of them, which can only be turned off.
+    /// What the person has to know before a yes, a surface says itself. `on` is a person's;
+    /// [`Response::Saved`].
+    RemoteMessages {
+        on: bool,
+        #[serde(default)]
+        browser: Option<String>,
+    },
+    /// Whether this computer may tell its owner's phones that an agent has finished or waits
+    /// (`notify-1` N-6), whichever account is here. It is so until it is turned off, and says
+    /// nothing before a phone asks for it. `on` is a person's; [`Response::Saved`].
+    RemoteNotices {
+        on: bool,
+    },
+    /// The questions that were decided on in a browser while no window was open
+    /// (`conversation-6` A-2). Each is told once: [`Response::DecidedInBrowser`].
+    DecidedInBrowser,
     /// Says that this interface shows its person who is connected from elsewhere (`remote-2`
     /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
     /// window counts until the connection ends, which anything else said on it does too. An
@@ -327,6 +384,12 @@ pub enum Request {
     /// every few seconds: one that hangs shows nobody anything. A person's: a program started
     /// from a session is told so and does not count.
     ShowsSign,
+    /// Says that a person is using the window of this program now (`notify-1` N-3): keys, the
+    /// mouse, or that it came to the front. An interface says it at most every 20 seconds and
+    /// never takes it back; it counts for two minutes. Until then the owner's phones hear
+    /// nothing of the terminals that the program shows. Of a program that never says it, what is
+    /// typed into its terminals counts instead. [`Response::Json`] with nothing in it.
+    PersonHere,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.
     UpdateStatus {
@@ -337,6 +400,23 @@ pub enum Request {
     /// Whether newer versions are installed without being asked for. A person's.
     UpdateAutomatic {
         on: bool,
+    },
+    /// The daily count (`count-1`); [`Response::Count`], as for the three below. Sends nothing.
+    CountStatus,
+    /// A window in front would show the question now. `ask` in the answer is true for the first
+    /// one only, so a surface whose question has another number than `question` in a
+    /// [`CountView`] does not send this. A person's.
+    CountAsk,
+    /// The answer to the question with this number. A yes is a person's, a no anybody's.
+    CountAnswer {
+        question: u32,
+        yes: bool,
+    },
+    /// The app is open now, in this version and with these mods of the gallery on:
+    /// `owner/repository`, at most 50. A person's.
+    CountApp {
+        version: String,
+        mods: Vec<String>,
     },
     /// Starts logging this computer in; [`Response::LoginStarted`] has what to show. A person's,
     /// like everything that changes the account, its devices and its teams (OQ-19).
@@ -362,6 +442,30 @@ pub enum Request {
         login: String,
     },
     Logout,
+    /// The accounts of this computer, the active one first (`identity-3`). A person's, like the
+    /// three that follow. A service from before them answers `unsupported_request` and has done
+    /// nothing.
+    Accounts,
+    /// Makes an account of [`Request::Accounts`] the active one, by its id there.
+    AccountUse {
+        account: String,
+        /// The person agreed that connected browsers and terminals shared live end.
+        #[serde(default)]
+        end_live: bool,
+    },
+    /// Starts a login like [`Request::LoginStart`]; the active account is kept.
+    AccountAdd {
+        server: String,
+        /// This computer's name in the account.
+        name: String,
+        /// Development relays only: log in as this name.
+        #[serde(default)]
+        dev: Option<String>,
+    },
+    /// Takes an account off this computer; the active one is logged out by it.
+    AccountRemove {
+        account: String,
+    },
     /// Whether the relay still knows this computer.
     AccountCheck,
     /// The account's computers, as the relay lists them.
@@ -532,6 +636,10 @@ pub struct TalkView {
     /// Accounts of which no computer was on yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits_for: Vec<String>,
+    /// The paired phone or browser on which the person of this computer wrote it, by the label it
+    /// had then (`conversation-9` M-7). Nobody else is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_on: Option<String>,
 }
 
 /// How far a message of one's own came.
@@ -725,7 +833,8 @@ pub enum Response {
         workspaces: Vec<WorkspaceView>,
     },
     Saved,
-    /// The layout is stored; `revision` is the one to name next time.
+    /// The layout is stored; `revision` is the one to name next time. It is that of the layout as
+    /// it is stored, which can have pins that the one sent did not.
     LayoutSaved {
         revision: u64,
     },
@@ -746,6 +855,7 @@ pub enum Response {
     },
     Remote(Box<RemoteStatus>),
     Update(Box<UpdateView>),
+    Count(Box<CountView>),
     RemoteCode {
         code: PairCode,
         /// [`RemoteStatus::offer`] while the status is about this code.
@@ -764,6 +874,9 @@ pub enum Response {
     RemoteOff(RemoteCut),
     /// A browser was forgotten, and cut if it was connected.
     RemoteForgotten(RemoteCut),
+    DecidedInBrowser {
+        request_ids: Vec<String>,
+    },
     /// This window counts now.
     Counted {
         /// How many do, this one among them.
@@ -793,7 +906,7 @@ pub enum Response {
         #[serde(default)]
         same: bool,
         /// Why the relay could not be told that a login ended: that of the earlier account, or
-        /// this one if it was the `same`. The account still lists that computer.
+        /// this one where one from before stays in use. The account still lists that computer.
         #[serde(default)]
         relay: Option<RelayError>,
     },
@@ -801,9 +914,14 @@ pub enum Response {
         /// The relay's word for it.
         reason: String,
     },
-    /// This computer is in local use now. `relay`: why the relay could not be told.
+    /// The account left this computer, which is in local use if it was the active one. `relay`:
+    /// why the relay could not be told.
     LoggedOut {
         relay: Option<RelayError>,
+    },
+    /// To [`Request::Accounts`].
+    Accounts {
+        accounts: Vec<AccountView>,
     },
     /// The relay was asked and did not do it, or did not answer.
     RelayRefused {
@@ -878,6 +996,18 @@ pub struct OtherTool {
     pub program: String,
 }
 
+/// One account of this computer, as its person sees it (`identity-3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountView {
+    /// Names it in the requests about it, on this computer only.
+    pub id: String,
+    pub login: String,
+    pub server: String,
+    pub active: bool,
+    /// The relay no longer accepts this computer for it.
+    pub login_needed: bool,
+}
+
 /// Why the relay did not do what it was asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
@@ -922,6 +1052,24 @@ pub struct UpdateView {
     pub app: Option<String>,
 }
 
+/// The daily count (`count-1`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountView {
+    pub on: bool,
+    /// `not_a_release`, `other_folder`, `environment`, `said_no` or `not_answered`: the first
+    /// that holds.
+    pub off_because: Option<String>,
+    /// The number of the question that is asked now.
+    pub question: u32,
+    /// The question is to be shown now: only ever in the answer to a [`Request::CountAsk`].
+    #[serde(default)]
+    pub ask: bool,
+    /// Exactly what belongs to today, or would if it were on.
+    pub messages: Vec<String>,
+    /// The last day in UTC on which something was sent, `YYYY-MM-DD`.
+    pub last_day: Option<String>,
+}
+
 /// Remote access as this computer's surfaces show it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteStatus {
@@ -944,6 +1092,10 @@ pub struct RemoteStatus {
     /// for a minute also one whose sharing ended; the one that was shared first comes first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<RemoteShared>,
+    /// The switch of [`Request::RemoteNotices`]; it does not depend on `on`. `None`: the service
+    /// is from before it, and a surface shows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices: Option<bool>,
 }
 
 /// One live sharing, and what came of it so far (`remote-2` R-7): a short visit counts as well.
@@ -1042,6 +1194,14 @@ pub struct RemoteBrowser {
     pub label: String,
     pub paired_at_ms: i64,
     pub last_used_at_ms: i64,
+    /// Whether questions may be decided on there ([`Request::RemoteApproval`]). `None`: the
+    /// service does not offer that, so surfaces do not either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_approval: Option<bool>,
+    /// Whether messages of the team may be read and written there ([`Request::RemoteMessages`]).
+    /// `None`: the service is from before that, and a surface shows no switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_messages: Option<bool>,
 }
 
 /// What a grant is asked for (`policy-2` P-1).
@@ -1155,6 +1315,60 @@ mod tests {
         assert!(like_any(&reply));
     }
 
+    /// `identity-3`: what may end is ended only where a person said so.
+    #[test]
+    fn a_switch_ends_nothing_live_unless_it_says_so() {
+        let text = r#"{"type":"AccountUse","account":"x"}"#;
+        let request: Request = serde_json::from_str(text).unwrap();
+        let expected = Request::AccountUse {
+            account: "x".into(),
+            end_live: false,
+        };
+        assert_eq!(request, expected);
+    }
+
+    /// `conversation-9`: likewise; and to turn it off nobody has to name a device.
+    #[test]
+    fn an_earlier_service_has_no_switch_for_messages() {
+        let mut said = serde_json::json!({"id": "rbr_1", "label": "Weavr app on Pixel 8",
+            "paired_at_ms": 1, "last_used_at_ms": 2});
+        for switch in [None, Some(false), Some(true)] {
+            if let Some(on) = switch {
+                said["remote_messages"] = on.into();
+            }
+            let browser: RemoteBrowser = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(browser.remote_messages, switch);
+            assert_eq!(serde_json::json!(browser), said);
+        }
+        let all = r#"{"type":"RemoteMessages","on":false}"#;
+        let expected = Request::RemoteMessages {
+            on: false,
+            browser: None,
+        };
+        assert_eq!(serde_json::from_str::<Request>(all).unwrap(), expected);
+    }
+
+    /// `notify-1` N-6: a service from before the switch has none, which is not "off".
+    #[test]
+    fn an_earlier_service_has_no_switch_for_phones() {
+        let mut said = serde_json::json!({"on": true, "connected": [], "browsers": [],
+            "offer": 0, "pairing": {"state": "none"}});
+        for switch in [None, Some(false), Some(true)] {
+            if let Some(on) = switch {
+                said["notices"] = on.into();
+            }
+            let status: RemoteStatus = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(status.notices, switch);
+            let again = serde_json::json!(status);
+            assert_eq!(again.get("notices"), said.get("notices"));
+        }
+        let request = serde_json::json!(Request::PersonHere);
+        assert_eq!(request, serde_json::json!({"type": "PersonHere"}));
+        let request = r#"{"type":"RemoteNotices","on":false}"#;
+        let expected = Request::RemoteNotices { on: false };
+        assert_eq!(serde_json::from_str::<Request>(request).unwrap(), expected);
+    }
+
     /// `adapter-8` AC-9: a list from an earlier service names no work, and says so.
     #[test]
     fn an_agent_from_an_earlier_service_has_no_word_about_its_background() {
@@ -1179,9 +1393,13 @@ mod tests {
     /// `conversation-5` G-1 and G-3. A service from before it says nothing of commands.
     #[test]
     fn the_names_of_commands_go_to_the_service_and_come_with_the_messages() {
-        let told = r#"{"type":"TalkCommands","names":["review"]}"#;
-        let request: Request = serde_json::from_str(told).unwrap();
-        assert_eq!(serde_json::to_string(&request).unwrap(), told);
+        for told in [
+            r#"{"type":"TalkCommands","names":["review"]}"#,
+            r#"{"type":"TalkCommands","names":["review"],"own":["review","ship"]}"#,
+        ] {
+            let request: Request = serde_json::from_str(told).unwrap();
+            assert_eq!(serde_json::to_string(&request).unwrap(), told);
+        }
 
         let mut said = serde_json::json!({"revision": 7, "messages": []});
         for commands in [
@@ -1194,6 +1412,29 @@ mod tests {
             }
             let list: TalkList = serde_json::from_value(said.clone()).unwrap();
             assert_eq!(serde_json::to_value(list).unwrap(), said);
+        }
+    }
+
+    /// `conversation-6`: a service that does not offer the switch says nothing of it.
+    #[test]
+    fn a_browser_has_a_switch_only_where_the_service_offers_one() {
+        let all = r#"{"type":"RemoteApproval","on":false}"#;
+        let request: Request = serde_json::from_str(all).unwrap();
+        let expected = Request::RemoteApproval {
+            on: false,
+            browser: None,
+        };
+        assert_eq!(request, expected);
+
+        let mut said = serde_json::json!({"id": "rbr_1", "label": "Chrome · Android",
+            "paired_at_ms": 1, "last_used_at_ms": 2});
+        for switch in [None, Some(false), Some(true)] {
+            if let Some(on) = switch {
+                said["remote_approval"] = on.into();
+            }
+            let browser: RemoteBrowser = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(browser.remote_approval, switch);
+            assert_eq!(serde_json::to_value(browser).unwrap(), said);
         }
     }
 

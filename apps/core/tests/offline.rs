@@ -1,6 +1,6 @@
 //! AC-2 (WR-PRD-01, WR-ARC-03): local use needs no network. The service can log in and
 //! link to a relay, but only from its account modules and only when logged in (the behaviour is
-//! tested in `account.rs`). These tests keep network crates out of the local crates, network
+//! tested in `account.rs`), and it counts only after a yes (`count.rs`). These tests keep network crates out of the local crates, network
 //! code inside those modules, and socket types out of the sources.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -35,6 +35,7 @@ const LOCAL_CRATES: &[&str] = &[
     "weavr-session",
     "weavr-adapter",
     "weavr-protocol",
+    "weavr-count",
 ];
 
 /// Everything `package` is built with on any system, tests left out.
@@ -66,6 +67,30 @@ fn ac2_local_core_crates_have_no_network_dependencies() {
     }
 }
 
+/// WR-TEST-09: the row of `count` in the table of allowed dependencies (`13`). It is given the
+/// time, the chance and the names of mods, and gets nothing itself (WR-CODE-08).
+#[test]
+fn wr_test_09_the_daily_count_knows_no_other_module() {
+    let built = built_with("weavr-count");
+    let ours: Vec<_> = built.iter().filter(|p| p.starts_with("weavr")).collect();
+    assert_eq!(ours, ["weavr-count"]);
+    let mut files = Vec::new();
+    rust_files(&workspace_root().join("crates/count/src"), &mut files);
+    assert!(!files.is_empty());
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for outside in [
+            "std::fs",
+            "std::net",
+            "std::env::var",
+            "std::time",
+            "std::process",
+        ] {
+            assert!(!text.contains(outside), "{outside} in {}", file.display());
+        }
+    }
+}
+
 /// The service's alone (ADR-0014): the service itself, its rules, and what reaches the relay,
 /// the secure store, the database or a pseudo terminal.
 const THE_CORES: &[&str] = &[
@@ -74,6 +99,7 @@ const THE_CORES: &[&str] = &[
     "weavr-policy",
     "weavr-adapter",
     "weavr-protocol",
+    "weavr-count",
     "reqwest",
     "tokio-tungstenite",
     "keyring",
@@ -98,11 +124,16 @@ fn what_surfaces_use_holds_nothing_of_the_core() {
     }
 }
 
-/// The only modules of the service that may use network crates (account and relay link).
-const NETWORK_MODULES: &[&str] = &["apps/core/src/relay.rs", "apps/core/src/link.rs"];
+/// The only modules of the service that may use network crates: account and relay link, and the
+/// daily count, which sends nothing without a yes (ADR-0024).
+const NETWORK_MODULES: &[&str] = &[
+    "apps/core/src/relay.rs",
+    "apps/core/src/link.rs",
+    "apps/core/src/count.rs",
+];
 
 #[test]
-fn network_code_lives_only_in_the_account_modules() {
+fn network_code_lives_only_in_the_modules_named_for_it() {
     let root = workspace_root();
     let mut files = Vec::new();
     for dir in SOURCES {

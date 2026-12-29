@@ -7,6 +7,7 @@ mod begun;
 pub mod browsers;
 pub mod clipboard;
 pub mod closing;
+pub mod count;
 pub mod ended;
 pub mod field;
 pub mod find;
@@ -38,6 +39,7 @@ pub mod questions;
 pub mod shares;
 pub mod sharing;
 pub mod shown;
+mod switching;
 mod teaching;
 mod teammates;
 #[cfg(test)]
@@ -68,6 +70,7 @@ use tokio::time::MissedTickBehavior;
 use weavr_types::{Layout, PaneId, SessionId, SessionState};
 
 use crate::account;
+use crate::accounts::{self, Switch};
 use crate::attach::terminal::{self, RawTerminal};
 use crate::browsers::FEW;
 use crate::commands::{
@@ -75,11 +78,11 @@ use crate::commands::{
     start_failure, unexpected,
 };
 use crate::ipc::{
-    self, AttachEvent, AttachWriter, Connection, GoingOnView, QuestionView, RemoteStatus, Request,
-    Response, SessionView, WentOn,
+    self, AccountView, AttachEvent, AttachWriter, Connection, GoingOnView, QuestionView,
+    RemoteStatus, Request, Response, SessionView, WentOn,
 };
 use crate::language;
-use crate::login;
+use crate::login::{self, Finished};
 use crate::messages::Messages;
 use crate::paths::StatePaths;
 use crate::remote::RemoteError;
@@ -93,6 +96,7 @@ use page::Page;
 use panels::{Login, TeamState};
 use questions::Decision;
 use shares::Shares;
+use switching::Waits;
 use tree::Elsewhere;
 use watch::Sample;
 use watching::watch_agents;
@@ -103,6 +107,10 @@ const CONTINUES: u32 = 4;
 /// The service's contract from which a workspace goes on without being opened. An earlier one
 /// would open it.
 const UNSEEN: u32 = 9;
+/// The service's contract from which it keeps pinned tabs.
+const PINS: u32 = 18;
+/// The service's contract from which it is told that a person is here.
+const HERE: u32 = 20;
 /// Until the next workspace goes on, when something started in the one before (🟡 `adapter-13`
 /// D-1): a computer that has just started is not loaded with every agent at once.
 const NEXT_GOES_ON_AFTER: Duration = Duration::from_secs(1);
@@ -183,6 +191,17 @@ async fn go_on_elsewhere(
     };
     let _ = round.await;
     let _ = reports.send(Report::WentOn(done));
+}
+
+/// One request on a connection of its own, so that nothing else waits for it; the code of a
+/// refusal, or why nobody answered.
+async fn ask_beside(paths: &StatePaths, request: Request) -> Result<Response, String> {
+    let failed = |e: ipc::ConnectError| e.to_string();
+    let mut conn = ipc::connect(paths).await.map_err(failed)?;
+    match conn.call(request).await.map_err(failed)? {
+        Response::Error { code } => Err(code),
+        reply => Ok(reply),
+    }
 }
 
 /// In which of `sessions` something goes on; `None` when the service does not say.
@@ -308,6 +327,7 @@ pub(crate) async fn run(
         asking_shares: false,
         stored,
     };
+    app.keeps_pins = service.conn.contract >= PINS;
     let watcher = tokio::spawn(watch_agents(paths.clone(), service.reports.clone()));
     let drawn = Arc::new(Notify::new());
     let watches = watch_browsers(paths.clone(), service.reports.clone(), Arc::clone(&drawn));
@@ -406,10 +426,17 @@ async fn watch_browsers(
         if reports.send(Report::Browsers(said)).is_err() {
             return;
         }
-        match &open {
+        match &mut open {
             Some(conn) if told && conn.contract >= teammates::SAYS_WHO => {
                 if counts.is_none() {
-                    counts = Some(count_window(&paths).await);
+                    let counted = count_window(&paths).await;
+                    // From now on what a browser decides is seen here; this is from before.
+                    if counted.is_some()
+                        && let Some(news) = decided_without_a_window(conn).await
+                    {
+                        let _ = reports.send(news);
+                    }
+                    counts = Some(counted);
                 }
             }
             _ => counts = None,
@@ -437,6 +464,37 @@ async fn count_window(paths: &StatePaths) -> Option<Connection> {
     let mut conn = ipc::connect(paths).await.ok()?;
     let counted = conn.call(Request::ShowsSign).await;
     matches!(counted, Ok(Response::Counted { .. })).then_some(conn)
+}
+
+/// From this contract on the service keeps what was decided while no window counted.
+const KEEPS_DECISIONS: u32 = 17;
+
+/// What was decided in a browser while no window was open, which the service tells once
+/// (`conversation-6` A-2); `None` if there is nothing.
+async fn decided_without_a_window(conn: &mut Connection) -> Option<Report> {
+    if conn.contract < KEEPS_DECISIONS {
+        return None;
+    }
+    let asked = async {
+        let Ok(Response::DecidedInBrowser { request_ids }) =
+            conn.call(Request::DecidedInBrowser).await
+        else {
+            return None;
+        };
+        // How many is said also where the inbox does not say which.
+        let mut list = match conn.call(Request::Inbox).await {
+            Ok(Response::Json {
+                value: Value::Array(list),
+            }) if !request_ids.is_empty() => list,
+            _ => Vec::new(),
+        };
+        let id = |item: &Value| item["request_id"].as_str().map(str::to_owned);
+        list.retain(|item| id(item).is_some_and(|id| request_ids.contains(&id)));
+        let count = request_ids.len();
+        (count > 0).then_some(Report::DecidedWithoutAWindow { count, list })
+    };
+    let answered = tokio::time::timeout(BROWSERS_WAIT, asked).await;
+    answered.ok().flatten()
 }
 
 /// Rings the terminal's bell; most terminals also flash their window or taskbar button.
@@ -499,12 +557,14 @@ async fn event_loop(
         let mut fitted = std::mem::take(&mut app.soon);
         fitted.extend(app.closings_due(std::time::Instant::now()));
         fitted.extend(app.arrive());
+        fitted.extend(app.count_due(area, std::time::Instant::now()));
         fitted.extend(app.fit_sessions(area));
         if service.apply(app, fitted).await? {
             return Ok(());
         }
         app.tick(std::time::Instant::now());
         app.look_at_window(area, std::time::Instant::now());
+        service.tell_here(app);
         service.look_into(app);
         let waiting = !keys.is_empty() || !events.is_empty();
         if !waiting || drawn.is_none_or(|at| at.elapsed() >= DRAW_WITHIN) {
@@ -639,11 +699,30 @@ impl Stored {
 /// it may ask up to three times for one change.
 const RELAY_WAIT: Duration = weavr_client::RELAY_LIMIT.saturating_mul(4);
 
-/// What came of a login that was to change the user; empty after any other.
-#[derive(Default)]
-struct Changed {
-    told: Option<String>,
-    same: bool,
+/// What a person wants of an account that is kept here.
+enum Wanted {
+    Use { end_live: bool },
+    Remove,
+}
+
+enum Came {
+    Switched(Switch),
+    /// `told`: the relay knows it.
+    Removed {
+        told: bool,
+    },
+}
+
+/// What came of a login.
+enum LoggedIn {
+    /// Of the first one, or of one that took the place of a lost one.
+    Connected,
+    Added {
+        told: String,
+        same: bool,
+    },
+    /// The account is kept here, but a switch to it would end something live.
+    Live(Option<AccountView>, Vec<String>),
 }
 
 /// News from work that runs beside the interface. Nothing that waits for the network runs in
@@ -656,8 +735,10 @@ enum Report {
     },
     LoginEnded {
         round: u64,
-        result: Result<Changed, String>,
+        result: Result<LoggedIn, String>,
     },
+    /// What came of going on with this account, or of taking it away.
+    Account(AccountView, Result<Came, String>),
     Team(Result<Overview, String>),
     /// An answer to what was asked for this account.
     For {
@@ -701,12 +782,19 @@ enum Report {
         result: Result<Option<live::LiveCode>, String>,
     },
     TeamShares(Result<Vec<TeamShare>, String>),
+    /// The questions that were decided in a browser while no window was open.
+    DecidedWithoutAWindow {
+        count: usize,
+        list: Vec<Value>,
+    },
     /// Remote access as it is now; `None` when the service did not say.
     Browsers(Option<RemoteStatus>),
     /// The running service is from before remote access.
     NoBrowsers,
     /// How it stands with Weavr's own updates, or the code of a refusal.
     Update(updates::UpdateAsk, Result<weavr_client::UpdateView, String>),
+    /// The same for the daily count.
+    Count(count::CountAsk, Result<weavr_client::CountView, String>),
     /// What came of a change to remote access, and how it is since.
     BrowsersChanged(Result<Response, String>, Option<RemoteStatus>),
     /// A session was asked to end; the reason when it did not.
@@ -913,16 +1001,36 @@ impl Service<'_> {
     fn ask_updates(&self, ask: updates::UpdateAsk) {
         let (paths, reports) = (self.paths.clone(), self.reports.clone());
         tokio::spawn(async move {
-            let failed = |e: ipc::ConnectError| e.to_string();
-            let work = async {
-                let mut conn = ipc::connect(&paths).await.map_err(failed)?;
-                match conn.call(ask.request()).await.map_err(failed)? {
-                    Response::Update(view) => Ok(*view),
-                    Response::Error { code } => Err(code),
-                    other => Err(format!("{other:?}")),
-                }
+            let told = match ask_beside(&paths, ask.request()).await {
+                Ok(Response::Update(view)) => Ok(*view),
+                Ok(other) => Err(format!("{other:?}")),
+                Err(code) => Err(code),
             };
-            let _ = reports.send(Report::Update(ask, work.await));
+            let _ = reports.send(Report::Update(ask, told));
+        });
+    }
+
+    /// Says that somebody uses this window, if they do. Lost, it is said again soon.
+    fn tell_here(&self, app: &mut App) {
+        if self.conn.contract >= HERE && app.tells_here(std::time::Instant::now()) {
+            let paths = self.paths.clone();
+            tokio::spawn(async move { ask_beside(&paths, Request::PersonHere).await });
+        }
+    }
+
+    /// The same about the daily count, of a service that knows it.
+    fn ask_count(&self, ask: count::CountAsk) {
+        if self.conn.contract < crate::count::COUNTS {
+            return;
+        }
+        let (paths, reports) = (self.paths.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let told = match ask_beside(&paths, ask.request()).await {
+                Ok(Response::Count(view)) => Ok(*view),
+                Ok(other) => Err(format!("{other:?}")),
+                Err(code) => Err(code),
+            };
+            let _ = reports.send(Report::Count(ask, told));
         });
     }
 
@@ -970,6 +1078,9 @@ impl Service<'_> {
             }
             Ok(Response::RemoteCode { code, offer, .. }) => {
                 let account = account::load(self.paths);
+                let picture = account
+                    .as_ref()
+                    .and_then(|a| crate::ipc::PairPicture::new(a, &code));
                 let place = account.map(|a| (printable(&a.server), printable(&a.device_name)));
                 let (server, computer) = place.unwrap_or_default();
                 app.browsers.code = Some(browsers::Code {
@@ -977,6 +1088,7 @@ impl Service<'_> {
                     offer,
                     server,
                     computer,
+                    picture,
                 });
             }
             Ok(_) => {}
@@ -1041,14 +1153,14 @@ impl Service<'_> {
                 pending.finish(&texts, &paths).await.map(drop)
             };
             let result = work.await.map_err(|f: Failure| f.message);
-            let result = result.map(|()| Changed::default());
+            let result = result.map(|()| LoggedIn::Connected);
             let _ = reports.send(Report::LoginEnded { round, result });
         }));
     }
 
-    /// The account that is here stays, and so does what is known of its team, until the other one
-    /// is confirmed (`identity-2` U-1).
-    async fn change_user(&mut self, app: &mut App, server: String) {
+    /// The account that is active stays so, and what is known of its team, until the other one is
+    /// confirmed (`identity-3` A-7).
+    async fn add_account(&mut self, app: &mut App, server: String) {
         self.cancel_login(app).await;
         app.team.login = Some(Login::Starting);
         app.team.server.clone_from(&server);
@@ -1057,17 +1169,87 @@ impl Service<'_> {
         let round = self.round;
         self.login = Some(tokio::spawn(async move {
             let work = async {
-                let pending = login::begin_change(&paths, &texts, server).await?;
+                let pending = login::begin_adding(&paths, &texts, server).await?;
                 let _ = reports.send(Report::started(round, &pending));
                 pending.finish(&texts, &paths).await
             };
             let result = work.await.map_err(|f: Failure| f.message);
-            let result = result.map(|done| Changed {
-                told: Some(printable(&done.told(&texts))),
-                same: done.same,
+            let result = result.map(|finished| match finished {
+                Finished::In(done) => LoggedIn::Added {
+                    told: printable(&done.told(&texts)),
+                    same: done.same,
+                },
+                Finished::Live(account, ends) => LoggedIn::Live(account, ends),
             });
             let _ = reports.send(Report::LoginEnded { round, result });
         }));
+    }
+
+    /// Where the service tells it: not inside a session, nor from an older one. The window then
+    /// shows the active account alone (`identity-3` A-11).
+    async fn load_accounts(&mut self, app: &mut App) {
+        app.team.accounts = match self.conn.call(Request::Accounts).await {
+            Ok(Response::Accounts { accounts }) => accounts,
+            _ => Vec::new(),
+        };
+    }
+
+    /// Asks the service beside the interface: it asks the relay before it changes anything.
+    fn on_account(&self, app: &App, account: AccountView, wanted: Wanted) {
+        let (paths, texts, reports) = (self.paths.clone(), app.texts.clone(), self.reports.clone());
+        tokio::spawn(async move {
+            let work = async {
+                let conn = ipc::connect(&paths).await;
+                let mut conn = conn.map_err(|e| unexpected(&texts, e))?;
+                let (conn, texts, account) = (&mut conn, &texts, &account);
+                match wanted {
+                    Wanted::Use { end_live } => {
+                        let switch = accounts::switch(conn, texts, account, end_live);
+                        switch.await.map(Came::Switched)
+                    }
+                    Wanted::Remove => {
+                        let told = accounts::remove(conn, texts, account).await?;
+                        Ok(Came::Removed { told })
+                    }
+                }
+            };
+            let result = tokio::time::timeout(RELAY_WAIT, work).await;
+            let result = result.unwrap_or_else(|_| {
+                let late = RemoteError::Unreachable("timeout".to_owned());
+                Err(remote_failure(&texts, &account.server, late))
+            });
+            let _ = reports.send(Report::Account(account, result.map_err(|f| f.message)));
+        });
+    }
+
+    async fn account_came(
+        &mut self,
+        app: &mut App,
+        account: AccountView,
+        result: Result<Came, String>,
+    ) {
+        app.team.at_work = None;
+        self.refresh(app).await;
+        self.load_accounts(app).await;
+        let (login, server) = (printable(&account.login), printable(&account.server));
+        let named = [("login", login.as_str()), ("server", server.as_str())];
+        let said = |app: &App, key: &str| app.texts.fmt(key, &named);
+        match result {
+            Ok(Came::Switched(Switch::Done(_))) => app.say_in_team(said(app, "accounts.done")),
+            Ok(Came::Switched(Switch::Live(ends))) => {
+                app.switch_waits(Waits { to: account, ends });
+            }
+            Ok(Came::Switched(Switch::NeedsLogin)) => {
+                self.add_account(app, account.server.clone()).await;
+                app.team.note = Some(said(app, "accounts.refused"));
+            }
+            Ok(Came::Removed { told: true }) => app.say_in_team(said(app, "tui.accounts.removed")),
+            // Something is left to do.
+            Ok(Came::Removed { told: false }) => {
+                app.failed_in_team(said(app, "accounts.removed_untold"));
+            }
+            Err(reason) => app.failed_in_team(reason),
+        }
     }
 
     async fn read_link(&mut self, app: &mut App) {
@@ -1089,16 +1271,26 @@ impl Service<'_> {
             }
             // Confirmed and stored, even if it was cancelled in the same moment.
             Report::LoginEnded {
-                result: Ok(changed),
-                ..
+                result: Ok(done), ..
             } => {
                 app.team.login = None;
-                // Nothing changed otherwise, and the link stands.
-                if !changed.same {
+                // An account that is added has its link already.
+                if matches!(done, LoggedIn::Connected) {
                     let _ = self.conn.call(Request::ReloadAccount).await;
                 }
                 self.refresh(app).await;
-                (app.team.note, app.team.same) = (changed.told, changed.same);
+                self.load_accounts(app).await;
+                app.team.note = None;
+                match done {
+                    LoggedIn::Connected => app.team.same = false,
+                    LoggedIn::Added { told, same } => {
+                        app.team.same = same;
+                        app.say_in_team(told);
+                    }
+                    LoggedIn::Live(Some(to), ends) => app.switch_waits(Waits { to, ends }),
+                    // It is in the list, and its row asks.
+                    LoggedIn::Live(None, _) => app.tell(app.texts.get("tui.accounts.kept_only")),
+                }
             }
             Report::LoginEnded {
                 round,
@@ -1108,6 +1300,7 @@ impl Service<'_> {
                 app.team.error = Some(reason);
             }
             Report::LoginStarted { .. } | Report::LoginEnded { .. } | Report::For { .. } => {}
+            Report::Account(account, result) => self.account_came(app, account, result).await,
             Report::Agents(samples) => {
                 let news = app.agents_seen(samples, std::time::Instant::now());
                 app.refresh_share();
@@ -1170,12 +1363,16 @@ impl Service<'_> {
                 app.shared(&about, result);
                 self.refresh(app).await;
             }
+            Report::DecidedWithoutAWindow { count, list } => {
+                app.decided_without_a_window(count, &list);
+            }
             Report::Browsers(status) => {
                 if app.browsers_told(status) {
                     ring();
                 }
             }
             Report::Update(ask, answer) => app.updates_told(ask, answer),
+            Report::Count(ask, answer) => app.count_told(ask, answer),
             Report::NoBrowsers => app.browsers.old_service = true,
             Report::BrowsersChanged(reply, status) => {
                 if status.is_some() && app.browsers_told(status) {
@@ -1252,6 +1449,7 @@ impl Service<'_> {
         if app.team.turn_to(account) {
             app.team_shares.clear();
             (self.asking_shares, self.shares_asked) = (false, None);
+            self.load_accounts(app).await;
         }
         self.read_link(app).await;
         let team = &app.team;
@@ -1261,6 +1459,9 @@ impl Service<'_> {
         self.load_team_shares(app);
         if app.updates_due(std::time::Instant::now()) {
             self.ask_updates(updates::UpdateAsk::See);
+        }
+        if app.count_look_due(std::time::Instant::now()) {
+            self.ask_count(count::CountAsk::See);
         }
         app.refresh_page();
     }
@@ -1305,6 +1506,7 @@ impl Service<'_> {
                 path: app.workspace.clone(),
                 layout: app.layout.clone(),
                 revision: self.stored.revision,
+                knows_pins: true,
             };
             match self.conn.call(request).await.map_err(failed)? {
                 Response::LayoutSaved { revision } => {
@@ -1615,6 +1817,10 @@ impl Service<'_> {
         for effect in effects {
             match effect {
                 Effect::StartAgain { .. } | Effect::Attach { .. } if !kept => {}
+                // Another window pinned the tab that was to be closed with it.
+                Effect::Terminate { session } if !kept && app.is_pinned(&session) => {
+                    app.endings.unwanted(&session);
+                }
                 Effect::Input { session, bytes } => self.send(&session, &bytes).await,
                 Effect::Resize {
                     session,
@@ -1827,9 +2033,19 @@ impl Service<'_> {
                     self.connect(app, server).await;
                     app.refresh_page();
                 }
-                Effect::ChangeUser { server } => {
-                    self.change_user(app, server).await;
+                Effect::AddAccount { server } => {
+                    self.add_account(app, server).await;
                     app.refresh_page();
+                }
+                Effect::LoadAccounts => {
+                    self.load_accounts(app).await;
+                    app.refresh_page();
+                }
+                Effect::UseAccount { account, end_live } => {
+                    self.on_account(app, account, Wanted::Use { end_live });
+                }
+                Effect::RemoveAccount { account } => {
+                    self.on_account(app, account, Wanted::Remove);
                 }
                 Effect::CancelLogin => {
                     self.cancel_login(app).await;
@@ -1919,6 +2135,7 @@ impl Service<'_> {
                     });
                 }
                 Effect::Update(ask) => self.ask_updates(ask),
+                Effect::Count(ask) => self.ask_count(ask),
                 Effect::TurnBrowsersOn => {
                     self.change_browsers(app, Request::RemoteSet { on: true });
                 }
@@ -1926,6 +2143,9 @@ impl Service<'_> {
                     self.change_browsers(app, Request::RemoteSet { on: false });
                 }
                 Effect::PairBrowser => self.change_browsers(app, Request::RemotePair),
+                Effect::LetDevice { switch, id, on } => {
+                    self.change_browsers(app, switch.request(on, Some(id)));
+                }
                 Effect::ForgetBrowser { id } => {
                     self.change_browsers(app, Request::RemoteForget { browser: id });
                 }
