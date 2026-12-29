@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-29 (v1.21) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-29 (v1.22) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -34,6 +34,9 @@ Code, file, message-field and command names are in English, and so are the docum
 | Kept account | `kept_account` | An account that is logged in on this computer and not in use. Nothing of it is in force until its owner switches to it (🟡) | `identity` |
 | Device | `device` | A computer registered to an account that runs the local service | `identity` |
 | Device registration | `device_registration` | Adding a device to an account and giving it a credential | `identity` |
+| Team key | `team_key` | The key of one computer for one account, with which it locks and opens what teammates send each other. Not the key for browsers (🟡) | `identity` |
+| Known computers | `known_computers` | The list, on a computer, of people's computers and their keys, and how each became known (🟡) | `identity` |
+| Introduction | `introduction` | The word of a known computer that another one belongs to the same account, or no longer does (🟡) | `identity` |
 | Team | `team` | A group of accounts that can grant each other access | `team` |
 | Membership | `membership` | An account's place and role in a team | `team` |
 | Invite | `invite` | A time-limited, single-use record that calls an account to a team | `team` |
@@ -57,6 +60,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | Term | Code name | Meaning | Owning module |
 | --- | --- | --- | --- |
 | Envelope | `envelope` | A versioned message carried between devices | `protocol` |
+| Sealed message | `sealed` | An envelope whose content only the computers it is meant for can open, and that shows them which computer made it (🟡) | `protocol` |
 | Request | `request` | A message sent to use a capability (a question or work) | `conversation` |
 | Conversation | `conversation` | The series of requests and answers between a sender and a target | `conversation` |
 | Inbox | `inbox` | The list of requests waiting on the target device. It never mixes with the terminal being typed in | `conversation` |
