@@ -819,11 +819,11 @@ async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
     }
 }
 
-/// Another computer of elif, with a folder of its own, and what it named when it linked.
-fn second(dir: &Path, server: &str) -> (Arc<DaemonHandler>, String) {
+/// Another computer, with a folder of its own, and what it named when it linked.
+fn second(dir: &Path, server: &str, login: &str) -> (Arc<DaemonHandler>, String) {
     let paths = StatePaths::at(dir);
-    let account = account_of("elif", "dev_7", server);
-    credentials::keep(&paths, &account, "dev_7 of elif").unwrap();
+    let account = account_of(login, "dev_7", server);
+    credentials::keep(&paths, &account, "of dev_7").unwrap();
     credentials::switch(&paths, &kept::id(&account), false).unwrap();
     let handler = started(&paths);
     handler.team_keys.is_logged_in(&account);
@@ -841,6 +841,140 @@ fn own_computers(named: &[(&str, &str)]) -> weavr_protocol::Envelope {
     serde_json::from_value(envelope).unwrap()
 }
 
+type Sent = tokio::sync::mpsc::UnboundedReceiver<String>;
+type End<'a> = (&'a Arc<DaemonHandler>, Sent, &'static str, &'static str);
+
+/// What either of two computers sends reaches the other one, as the relay passes it on.
+fn carried(one: End, other: End) -> tokio::task::JoinHandle<()> {
+    let (to_one, to_other) = (Arc::clone(one.0), Arc::clone(other.0));
+    let ((_, mut from_one, a, d), (_, mut from_other, b, e)) = (one, other);
+    tokio::spawn(async move {
+        loop {
+            let (text, account, device, to) = tokio::select! {
+                Some(text) = from_one.recv() => (text, a, d, &to_other),
+                Some(text) = from_other.recv() => (text, b, e, &to_one),
+                else => return,
+            };
+            let mut envelope = weavr_protocol::parse(&text).unwrap();
+            weavr_protocol::stamp_sender(&mut envelope, account, device);
+            to.on_computers(&envelope);
+        }
+    })
+}
+
+/// N-6: the two computers compare, not the people. deniz knows elif's first computer; a second one
+/// is on elif's own list from the first day, by the server's word alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_11_comparing_does_not_vouch_for_a_computer_only_the_server_named() {
+    let name = "ac_11_comparing_does_not_vouch_for_a_computer_only_the_server_named";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    let first = pc.is_linked().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (deniz, second) = second(dir.path(), &pc.server(), "deniz");
+    let elif = Arc::clone(&pc.handler);
+    assert!(elif.on_computers(&own_computers(&[("dev_1", &first), ("dev_x", OTHER)])));
+    let names = |h: &Arc<DaemonHandler>, all: &[(&str, &str, Option<&str>)]| {
+        let all = serde_json::from_value(computers("team_1", all)).unwrap();
+        assert!(h.on_computers(&all));
+    };
+    let (one, two) = (
+        ("elif", "dev_1", Some(&*first)),
+        ("deniz", "dev_7", Some(&*second)),
+    );
+    let made_up = ("elif", "dev_x", Some(OTHER));
+    for h in [&elif, &deniz] {
+        h.link.close().await;
+        names(h, &[one, two]);
+        names(h, &[one, made_up, two]);
+    }
+    let of_elif = || list(dir.path()).to_string();
+    assert!(of_elif().contains("not_confirmed"));
+
+    let features = [weavr_protocol::SEALED];
+    let from_elif = elif.link.stand_in_with("acc_elif", &features);
+    let from_deniz = deniz.link.stand_in_with("acc_deniz", &features);
+    let carries = carried(
+        (&elif, from_elif, "acc_elif", "dev_1"),
+        (&deniz, from_deniz, "acc_deniz", "dev_7"),
+    );
+    let asks = |h: &Arc<DaemonHandler>, request: Request| {
+        let h = Arc::clone(h);
+        tokio::task::spawn_blocking(move || h.person_request(request))
+    };
+    let with = |login: &str| Some(format!("acc_{login}"));
+    let show = Request::CodeShow {
+        account: with("elif"),
+    };
+    let shown = asks(&deniz, show).await.unwrap();
+    let Response::CodeShown { code: shown, .. } = shown else {
+        panic!("{shown:?}")
+    };
+    let enter = |account: Option<String>| Request::CodeEnter {
+        code: shown.clone(),
+        account,
+        device: None,
+    };
+    // Typed for somebody else it is tried nowhere, and is not used up by it.
+    assert_eq!(
+        code(&asks(&elif, enter(None)).await.unwrap()),
+        "code_not_accepted"
+    );
+    let compared = asks(&elif, enter(with("deniz"))).await.unwrap();
+    let Response::Compared {
+        account,
+        login,
+        computer,
+    } = compared
+    else {
+        panic!("{compared:?}")
+    };
+    assert_eq!((account.as_str(), login.as_str()), ("acc_deniz", "deniz"));
+    assert_eq!(
+        (computer.device.as_str(), computer.known),
+        ("dev_7", weavr_client::KnownBy::Code)
+    );
+
+    // At deniz: the one that was compared, and not the other one of the same person.
+    let ways = || match deniz.known_people(Some("team_1")) {
+        Response::Computers { people } => {
+            let elif = people.into_iter().find(|p| p.login == "elif").unwrap();
+            let its = elif.computers.into_iter().map(|c| (c.device, c.known));
+            its.collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    let expected = [
+        ("dev_1".to_owned(), weavr_client::KnownBy::Code),
+        ("dev_x".to_owned(), weavr_client::KnownBy::NotConfirmed),
+    ];
+    soon("the code", || ways() == expected).await;
+    // Whatever goes on afterwards, elif says nothing of that one.
+    for h in [&elif, &deniz] {
+        h.computers_changed();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(ways(), expected);
+    // No list goes to a teammate: it is for one's own.
+    assert!(!of_elif().contains("acc_can"));
+    // The line in the room of the two, at the one that showed the code.
+    let said = match deniz.talk.list(None) {
+        Response::Talk(list) => list.lines.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let compared = weavr_client::LineCase::Compared;
+    let room = said
+        .iter()
+        .find(|l| l.case == compared)
+        .unwrap()
+        .room
+        .clone();
+    assert_eq!(room, with("elif"));
+    carries.abort();
+}
+
 /// N-5 with the requests of a surface: the code is shown at the new one, typed at the earlier one,
 /// and each says what it has to.
 #[tokio::test(flavor = "multi_thread")]
@@ -853,7 +987,7 @@ async fn n_5_a_code_that_is_shown_here_is_typed_there() {
     let server = pc.server();
     let first = pc.is_linked().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (new, second) = second(dir.path(), &server);
+    let (new, second) = second(dir.path(), &server, "elif");
     let old = Arc::clone(&pc.handler);
     assert!(old.on_computers(&own_computers(&[("dev_1", &first)])));
     for handler in [&old, &new] {
@@ -881,21 +1015,12 @@ async fn n_5_a_code_that_is_shown_here_is_typed_there() {
     );
 
     let features = [weavr_protocol::SEALED];
-    let mut from_old = old.link.stand_in_with("acc_elif", &features);
-    let mut from_new = new.link.stand_in_with("acc_elif", &features);
-    let (to_new, to_old) = (Arc::clone(&new), Arc::clone(&old));
-    let carries = tokio::spawn(async move {
-        loop {
-            let (text, sender, to) = tokio::select! {
-                Some(text) = from_old.recv() => (text, "dev_1", &to_new),
-                Some(text) = from_new.recv() => (text, "dev_7", &to_old),
-                else => return,
-            };
-            let mut envelope = weavr_protocol::parse(&text).unwrap();
-            weavr_protocol::stamp_sender(&mut envelope, "acc_elif", sender);
-            to.on_computers(&envelope);
-        }
-    });
+    let from_old = old.link.stand_in_with("acc_elif", &features);
+    let from_new = new.link.stand_in_with("acc_elif", &features);
+    let carries = carried(
+        (&old, from_old, "acc_elif", "dev_1"),
+        (&new, from_new, "acc_elif", "dev_7"),
+    );
     assert_eq!(
         code(&asks(&old, enter("7K3M")).await.unwrap()),
         "code_not_accepted"
@@ -984,13 +1109,6 @@ async fn n_4_a_press_that_is_not_offered_is_refused() {
             weavr_client::KnownBy::FirstSight,
             weavr_client::KnownBy::Press
         ]
-    );
-    // Comparing with a teammate comes later.
-    let with = || Some("acc_can".to_owned());
-    let show = Request::CodeShow { account: with() };
-    assert_eq!(
-        refused(pc.handler.person_request(show)),
-        "unsupported_request"
     );
     // A list that cannot be read confirms nobody, and says so.
     std::fs::write(pc.dir.path().join("known-computers.json"), "?").unwrap();

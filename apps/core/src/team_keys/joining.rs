@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_client::{KnownPerson, PairCode, now_ms};
+use weavr_client::{KnownComputer, KnownPerson, PairCode, now_ms};
 use weavr_protocol::{Envelope, KeyCheckBody, Kind, PersonComputers, SealedNoteBody};
 use weavr_types::iso8601_utc;
 
@@ -167,6 +167,8 @@ pub(crate) enum NoCode {
     KeyNotKept,
     /// It is none, or there is no computer that could show it.
     NotAccepted,
+    /// There is no computer that could take it.
+    Nobody,
     NotMade,
 }
 
@@ -178,6 +180,7 @@ impl NoCode {
             NoCode::KeyLost => "key_lost",
             NoCode::KeyNotKept => "key_not_kept",
             NoCode::NotAccepted => "code_not_accepted",
+            NoCode::Nobody => "nobody_to_compare",
             NoCode::NotMade => "internal",
         }
     }
@@ -495,7 +498,11 @@ impl Keys {
         whose: &str,
         now: Moment,
     ) -> Result<(PairCode, Duration), NoCode> {
-        self.linked()?;
+        let Linked { account, .. } = self.linked()?;
+        let known = known::of(&self.paths, &account).map_err(|_| NoCode::KeyUnreadable)?;
+        if known.to_compare(&account, Some(whose)).is_empty() {
+            return Err(NoCode::Nobody);
+        }
         let shown = new_code().map_err(|_| NoCode::NotMade)?;
         let code = Code::read(&shown.0).map_err(|_| NoCode::NotMade)?;
         let mut joins = self.joins();
@@ -667,6 +674,16 @@ impl Keys {
         team: Option<&str>,
     ) -> io::Result<Vec<KnownPerson>> {
         Ok(known::of(&self.paths, account)?.shown(account, team))
+    }
+
+    /// Whose computer this is, and how it is known.
+    pub(crate) fn person_of(
+        &self,
+        account: &Account,
+        device: &DeviceId,
+    ) -> Option<(String, String, KnownComputer)> {
+        let known = known::of(&self.paths, account).ok()?;
+        known.shown_one(account, device.as_str())
     }
 
     /// Since when the code that is shown here does not work any more, if wrong ones used it up.

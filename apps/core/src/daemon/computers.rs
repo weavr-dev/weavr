@@ -74,8 +74,6 @@ impl DaemonHandler {
         let Some(account) = account::load(&self.paths) else {
             return refusal("not_logged_in");
         };
-        // Comparing with a teammate is a later part of the plan (N-6).
-        let is_own = |of: Option<&String>| of.is_none_or(|of| *of == account.account_id);
         match request {
             Request::ComputerConfirm { device } => {
                 match self.team_keys.confirms(&account, &device, Moment::now()) {
@@ -87,12 +85,13 @@ impl DaemonHandler {
                     }
                 }
             }
-            Request::CodeShow { account: of } if is_own(of.as_ref()) => {
+            // For one's own other computer (N-5), or for those of a teammate (N-6).
+            Request::CodeShow { account: of } => {
                 if let Err(refused) = self.can_compare(&account) {
                     return refused;
                 }
-                let shown = self.team_keys.show_code(&account.account_id, Moment::now());
-                match shown {
+                let whose = of.as_ref().unwrap_or(&account.account_id);
+                match self.team_keys.show_code(whose, Moment::now()) {
                     Err(why) => refusal(why.as_str()),
                     Ok((code, lasts)) => Response::CodeShown {
                         code,
@@ -104,7 +103,10 @@ impl DaemonHandler {
                 code,
                 account: of,
                 device,
-            } if is_own(of.as_ref()) => self.enters(&account, &code, device.as_deref()),
+            } => {
+                let whose = of.as_ref().unwrap_or(&account.account_id);
+                self.enters(&account, &code, whose, device.as_deref())
+            }
             _ => refusal("unsupported_request"),
         }
     }
@@ -118,11 +120,16 @@ impl DaemonHandler {
         }
     }
 
-    fn enters(&self, account: &Account, code: &PairCode, device: Option<&str>) -> Response {
+    fn enters(
+        &self,
+        account: &Account,
+        code: &PairCode,
+        whose: &str,
+        device: Option<&str>,
+    ) -> Response {
         if let Err(refused) = self.can_compare(account) {
             return refused;
         }
-        let whose = &account.account_id;
         let (first, compared) = match self.team_keys.enter_code(code, whose, device) {
             Ok(begun) => begun,
             Err(why) => return refusal(why.as_str()),
@@ -133,19 +140,14 @@ impl DaemonHandler {
         let Ok(compared) = compared else {
             return refusal("code_not_accepted");
         };
-        let people = self.team_keys.people(account, None).unwrap_or_default();
-        let me = people.into_iter().next();
-        let its = me.and_then(|me| {
-            let mut computers = me.computers.into_iter();
-            computers.find(|c| c.device == compared.as_str())
-        });
-        its.map_or(refusal("code_not_accepted"), |computer| {
-            Response::Compared {
-                account: account.account_id.clone(),
-                login: account.login.clone(),
+        match self.team_keys.person_of(account, &compared) {
+            None => refusal("code_not_accepted"),
+            Some((account, login, computer)) => Response::Compared {
+                account,
+                login,
                 computer,
-            }
-        })
+            },
+        }
     }
 
     /// Takes a computer out of the account, and tells those of teammates (N-7). `true`: it is this

@@ -339,6 +339,72 @@ fn n_5_a_code_brings_a_new_computer_to_everybody() {
     assert_eq!(world.carried.len(), before);
 }
 
+/// N-6: what comes with a comparison of two people's computers, and what does not.
+#[test]
+fn n_6_comparing_covers_the_two_and_whom_one_of_them_introduces() {
+    let mut world = four();
+    let deniz = world.pc("dev_d");
+    let code = deniz.keys.show_code("acc_elif", world.now()).unwrap().0;
+    let elif = world.pc("dev_e1");
+    let (first, compared) = elif.keys.enter_code(&code, "acc_deniz", None).unwrap();
+    world.carries("dev_e1", first);
+    assert_eq!(
+        compared.try_recv().ok().map(String::from).as_deref(),
+        Some("dev_d")
+    );
+    assert_eq!(
+        (world.way("dev_e1", "dev_d"), world.way("dev_d", "dev_e1")),
+        (Way::Code, Way::Code)
+    );
+    assert_eq!(
+        world.way("dev_d", "dev_e2"),
+        Way::FirstSight,
+        "the other one of elif"
+    );
+    // Neither gets the list of the other, nor hears anything of it.
+    let pc = world.pc("dev_e1");
+    assert!(pc.keys.joins().owed.is_none() && world.pc("dev_d").keys.joins().trusted.is_none());
+    world.carried.clear();
+    world.turn();
+    assert!(world.carried.is_empty());
+    // Whom elif joins afterwards is introduced to deniz, as to everybody.
+    world.logs_in("elif", "dev_e3");
+    assert!(world.joins("dev_e3", "dev_e1"));
+    world.turn();
+    assert_eq!(world.way("dev_d", "dev_e3"), Way::Introduced);
+}
+
+/// AC-15 between two people: the server gave each a key of its own from the first day.
+#[test]
+fn n_6_comparing_shows_a_key_that_was_false_from_the_first_day() {
+    let mut world = World::empty();
+    for (login, device) in [("elif", "dev_e1"), ("deniz", "dev_d")] {
+        world.add(login, device);
+    }
+    world.lies = vec![
+        ("dev_e1", "dev_d", some_key()),
+        ("dev_d", "dev_e1", some_key()),
+    ];
+    world.names();
+    assert_eq!(world.reads("dev_e1", "deniz"), ["dev_d"], "nobody notices");
+    let code = world
+        .pc("dev_d")
+        .keys
+        .show_code("acc_elif", world.now())
+        .unwrap()
+        .0;
+    let elif = world.pc("dev_e1");
+    let (first, compared) = elif.keys.enter_code(&code, "acc_deniz", None).unwrap();
+    world.carries("dev_e1", first);
+    assert!(compared.try_recv().is_err());
+    let one = world.known("dev_e1").one("dev_d").clone();
+    assert!(one.told_other.is_some() && one.way != Way::Code);
+    assert!(
+        world.reads("dev_e1", "deniz").is_empty(),
+        "nothing goes there any more"
+    );
+}
+
 /// Neither the code nor whose computer it is worth something to the server.
 #[test]
 fn n_5_the_code_is_in_nothing_that_the_server_carries() {
@@ -866,8 +932,12 @@ fn a_code_needs_a_link_and_a_key() {
         (show(), enter()),
         (Some(NoCode::NotLinked), Some(NoCode::NotLinked))
     );
-    // Nobody there who could show one.
+    // Nobody there who could show one, or take it.
     let pc = world.pc("dev_d");
+    assert_eq!(
+        pc.keys.show_code("acc_deniz", world.now()).err(),
+        Some(NoCode::Nobody)
+    );
     assert_eq!(
         pc.keys.enter_code(&code, "acc_deniz", None).err(),
         Some(NoCode::NotAccepted)
