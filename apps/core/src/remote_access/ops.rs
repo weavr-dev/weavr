@@ -38,6 +38,8 @@ pub trait Local: Send + Sync + 'static {
     fn messages(&self, account: &str, known: Option<u64>) -> Option<Look>;
     /// The people of one of its teams. May wait for the relay.
     fn people(&self, account: &str, team: &str) -> Result<Vec<Person>, No>;
+    /// The names of all team commands of `account` itself; none while another one is here.
+    fn own_commands(&self, account: &str) -> Vec<String>;
     /// Writes a message as its person. `device`: what they wrote it on. `may`: asked right before.
     fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No>;
     /// They read these messages of a room, each by its id and its writer.

@@ -330,8 +330,17 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
     kept["browsers"][0]["remote_messages"] = true.into();
     kept["browsers"][0]["label"] = "Weavr app on Pixel 8".into();
     std::fs::write(&file, kept.to_string()).unwrap();
+    // As the app says it, which only a person may.
+    let commands = json!({"account": ACCOUNT, "own": ["review"], "hidden": ["diary"]});
+    let kept = json!({"messages": [], "commands": commands});
+    std::fs::write(home.path().join("talk.json"), kept.to_string()).unwrap();
     assert!(weavr(&home, &["status"]).status.success());
-    let mut link = relay.link_with(&["talk"]).await;
+    let mut link = relay.link_with(&["talk", "talk.commands"]).await;
+    let mut names = text_of(&mut link).await;
+    while names["type"] != "talk_commands" {
+        names = text_of(&mut link).await;
+    }
+    assert_eq!(names["body"], json!({"names": ["review"]}), "AC-11");
     let mut page = browser(&mut relay, &mut link, 1).await;
     let welcome = page.until("welcome").await;
     let features = welcome["features"].as_array().unwrap();
@@ -349,7 +358,9 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
     assert_eq!(page.until("talk_page").await["messages"], json!([]));
     page.ask(json!({"type": "talk_people", "team": "team_1"}))
         .await;
-    let people = page.until("talk_people").await["people"].clone();
+    let told = page.until("talk_people").await;
+    assert_eq!(told["own"], json!(["diary", "review"]), "AC-11");
+    let people = told["people"].clone();
     assert_eq!(
         people[1],
         json!({"account": "acc_elif", "login": "elif", "commands": []})

@@ -464,6 +464,41 @@ async fn ac_7_the_sixty_first_page_within_a_minute_is_refused() {
     assert_eq!(page.until("error").await, error("limit_exceeded", 65));
 }
 
+/// AC-11: the owner's own phone gets all of its owner's, fresh with each answer, and only while its
+/// switch is on.
+#[tokio::test]
+async fn ac_11_a_phone_hears_of_its_owners_own_commands() {
+    let team = team(Some(true));
+    let (mut page, _) = team.reading().await;
+    let has = |names: &[&str], all: &[&str]| {
+        let [names, all] = [names, all].map(|l| l.iter().map(|&n| n.to_owned()).collect());
+        team.talk().show_commands(names, all);
+    };
+    page.say(&people(4, TEAM));
+    let none = page.until("talk_people").await;
+    assert_eq!(none.get("own"), None, "{none}");
+    has(&["review"], &["review", "gizli-diary"]);
+    page.say(&people(5, TEAM));
+    let told = page.until("talk_people").await;
+    assert_eq!(told["own"], json!(["gizli-diary", "review"]));
+    has(&[], &["gizli-other"]);
+    page.say(&people(6, TEAM));
+    assert_eq!(
+        page.until("talk_people").await["own"],
+        json!(["gizli-other"])
+    );
+    let its = format!("own commands {}", account());
+    let calls = team.service.calls();
+    let asked = calls.iter().filter(|c| c.starts_with("own"));
+    assert!(asked.clone().count() == 3 && asked.clone().all(|c| *c == its));
+
+    team.set(false);
+    page.heard.clear();
+    page.say(&people(7, TEAM));
+    assert_eq!(page.until("error").await, refused("not_allowed", 7));
+    assert!(!page.heard.contains("gizli"), "{}", page.heard);
+}
+
 /// The relay may take its time over people; pages do not wait for it, and there is one list at a
 /// time.
 #[tokio::test]

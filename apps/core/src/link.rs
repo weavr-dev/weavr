@@ -680,6 +680,9 @@ mod tests {
             fn people(&self, _: &str, _: &str) -> Result<Vec<Person>, No> {
                 panic!("asked")
             }
+            fn own_commands(&self, _: &str) -> Vec<String> {
+                panic!("asked")
+            }
             fn write(&self, _: &Letter, _: &str, _: &dyn Fn() -> bool) -> Result<(), No> {
                 panic!("asked")
             }

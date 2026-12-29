@@ -871,7 +871,8 @@ impl<F: Frames> Talk<'_, F> {
         let read = move |local: &dyn Local| {
             ops::messages(&gate)?;
             let people = local.people(&account, &team)?;
-            Ok(messages::people(id, &team, people, &commands))
+            let own = local.own_commands(&account);
+            Ok(messages::people(id, &team, people, &commands, own))
         };
         self.read(Reading::People, id, valid, read).await
     }
