@@ -93,6 +93,20 @@ impl Pc {
         panic!("{text}: {:?}", self.views());
     }
 
+    /// Waits until this computer can lock for `other` and for one more of its own person.
+    async fn knows_keys(&self, team: &str, other: &str) {
+        let me = account::load(&self.handler.paths).unwrap();
+        for _ in 0..300 {
+            let known = self.handler.team_keys.known(&me).unwrap();
+            let can_lock_for = |account: &str| known.readers(&me, team, account).len() == 1;
+            if can_lock_for(other) && can_lock_for(&me.account_id) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the relay did not name the keys");
+    }
+
     fn account(&self) -> String {
         account::load(&self.handler.paths).unwrap().account_id
     }
@@ -148,6 +162,9 @@ async fn ac_8_computers_lock_messages_for_each_other_through_a_real_relay() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+
+    // Whoever has named no key yet would get it unlocked (3.5), and then it says so for good.
+    elif.knows_keys(&team, &deniz.account()).await;
 
     elif.write(&team, None, "look at the till /review");
     for pc in [&deniz, &second] {
