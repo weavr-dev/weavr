@@ -284,6 +284,9 @@ fn the_reasons_why_a_message_waits_are_no_errors_of_an_envelope() {
     let codes = [
         (NotSealed::KeyUnreadable, "key_unreadable"),
         (NotSealed::KeyLost, "key_lost"),
+        (NotSealed::ListUnreadable, "list_unreadable"),
+        (NotSealed::NotSentHere, "not_sent_here"),
+        (NotSealed::NoKeyHere, "no_key_here"),
         (NotSealed::ServerTooOld, "server_too_old"),
         (NotSealed::NotConfirmed, "not_confirmed"),
         (NotSealed::ReaderTooOld, "reader_too_old"),
