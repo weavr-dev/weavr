@@ -312,6 +312,18 @@ pub(super) async fn devices_remove(
     Ok(())
 }
 
+/// This computer is the new one: it shows its code and waits until another one took it.
+pub(super) async fn devices_code(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+) -> Outcome {
+    let account = account_here(paths, m)?;
+    crate::computers::are_known(conn, m, &account.server).await?;
+    crate::team::person(conn, m).await?;
+    crate::computers::show_code(conn, m, &account, None).await
+}
+
 /// One of the person's own that is new: the code that it shows is typed here (`conversation-10`
 /// N-5). The code is asked for and never on the command line, where others could read it.
 pub(super) async fn devices_confirm(

@@ -270,6 +270,8 @@ pub enum DevicesAction {
     Confirm {
         device: String,
     },
+    #[command(hide = !LOCKS_MESSAGES)]
+    Code,
 }
 
 #[derive(Debug, Subcommand)]
@@ -348,6 +350,14 @@ pub enum TeamAction {
         team: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    #[command(hide = !LOCKS_MESSAGES)]
+    Compare {
+        login: String,
+        #[arg(long)]
+        enter: bool,
+        #[arg(long)]
+        team: Option<String>,
     },
     #[command(hide = !LOCKS_MESSAGES)]
     Confirm {

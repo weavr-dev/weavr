@@ -267,7 +267,9 @@ fn changes_the_team(action: &TeamAction) -> bool {
 
 pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: &Path) -> Outcome {
     let mut api = Api::new(paths, m, Some(program)).await?;
-    if let TeamAction::Computers { .. } | TeamAction::Confirm { .. } = action {
+    if let TeamAction::Computers { .. } | TeamAction::Compare { .. } | TeamAction::Confirm { .. } =
+        action
+    {
         let server = api.account.server.clone();
         crate::computers::are_known(&mut api.conn, m, &server).await?;
     }
@@ -320,6 +322,23 @@ pub async fn run(paths: &StatePaths, m: &Messages, action: TeamAction, program: 
         TeamAction::Computers { team, json } => {
             let team = api.find(m, team.as_deref(), None).await?.id;
             crate::computers::list(&mut api.conn, m, &api.account, team, json).await
+        }
+        TeamAction::Compare { login, enter, team } => {
+            let found = api.find(m, team.as_deref(), Some(&login)).await?;
+            let who = crate::computers::Teammate {
+                account: text_field(&found.member, "account_id"),
+                login: text_field(&found.member, "login"),
+            };
+            match enter {
+                true => {
+                    let server = &api.account.server;
+                    crate::computers::enter_theirs(&mut api.conn, m, server, &who).await
+                }
+                false => {
+                    let account = &api.account;
+                    crate::computers::show_code(&mut api.conn, m, account, Some(&who)).await
+                }
+            }
         }
         TeamAction::Confirm {
             login,

@@ -655,7 +655,9 @@ Seçenekler:
             let m = Messages::for_language(language);
             for (of, name) in [
                 ("team", "computers"),
+                ("team", "compare"),
                 ("team", "confirm"),
+                ("devices", "code"),
                 ("devices", "confirm"),
             ] {
                 let page = pages(&m)
