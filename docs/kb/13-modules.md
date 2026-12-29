@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-29 (v1.31) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-29 (v1.32) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -127,6 +127,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-10`](../specs/2026-12-24-session-10.md) | `session` | Tabs end with their terminals; closing one, and helpers below their starter | — | v3, implemented |
 | [`session-11`](../specs/2026-12-27-session-11.md) | `session` | A pane and a tab at another place, and a tab that is pinned | — | v1 (🟡, the founder saw a draft and agreed, 2026-12-27; details under delegated approval), implemented |
 | [`session-12`](../specs/2026-12-28-session-12.md) | `session` | A paste into Claude Code that can be read in the message | — | v1 (🟡, behaviour, limit and setting decided by the founder, 2026-12-28; details under delegated approval), implemented |
+| [`session-13`](../specs/2026-12-29-session-13.md) | `session` | Weavr starts when its owner signs in to the computer | — | v1 (🟡, asked for by the founder, 2026-12-29; details under delegated approval), implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
