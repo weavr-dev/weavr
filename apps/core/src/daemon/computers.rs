@@ -150,6 +150,15 @@ impl DaemonHandler {
         }
     }
 
+    /// One of the person's own computers that the server does not tell of: it can be taken out all
+    /// the same (N-7).
+    pub(super) fn finds_on_the_list(&self, wanted: &str) -> Option<Response> {
+        let account = account::load(&self.paths)?;
+        let its = self.team_keys.own_computer(&account, wanted)?;
+        let value = serde_json::json!({"id": its.device, "name": its.name});
+        Some(Response::Json { value })
+    }
+
     /// Takes a computer out of the account, and tells those of teammates (N-7). Here it is gone with
     /// the press: what the server answers changes only what its person reads. `true`: it is this one,
     /// which then has to leave.

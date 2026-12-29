@@ -103,6 +103,6 @@ Approvals need no slice: they are given at the owner's computer or in a browser 
 
 **Good.** It works by itself, without a new dependency, and phones and browsers need no key, because they get messages through their owner's own computer (`conversation-9`).
 
-**To watch.** The secure store Weavr uses on Linux does not outlast a restart, so such a computer has no key until that is solved. The size of a message grows with the number of computers. Every rule about who counts as known is as important as the lock.
+**To watch.** The secure store Weavr uses on Linux does not outlast a restart, so such a computer has no key until that is solved. (Since ADR-0029 this holds only where no keyring of a desktop is, such as on a server.) The size of a message grows with the number of computers. Every rule about who counts as known is as important as the lock.
 
 **Updated files:** `01`, `13`, `60`, `90`, `adr/README.md`. The page for people about what the server sees changes with the release, within point 8.

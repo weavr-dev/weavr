@@ -38,6 +38,9 @@ pub(crate) use {
     named::Keys,
 };
 
+#[cfg(test)]
+pub(crate) use known::while_nobody_else;
+
 #[cfg_attr(not(test), expect(unused_imports, reason = "as above"))]
 pub(crate) use {
     check::{Code, NotCompared, Showing, Typing},

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::team_keys::Keeper;
+use crate::team_keys::{Keeper, Moment};
 
 /// Keys that a server names for others.
 const DENIZ: &str = "05552131fda21d077320640ea0599d38628f24bbd1cd509a6b558071be690f0d";
@@ -418,6 +418,33 @@ async fn k_5_a_store_that_lasts_later_or_is_locked_has_its_own_words() {
     std::fs::remove_file(&forgets).unwrap();
     assert!(pc.handler.team_keys.turn());
     assert_eq!((names(), cases(&pc)), (vec!["dev_1_team".into()], vec![]));
+}
+
+/// The keyring of a desktop can be silent for seconds. Terminals are not to wait for that.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_does_not_wait_for_what_the_secure_store_still_has_to_delete() {
+    let name = "the_start_does_not_wait_for_what_the_secure_store_still_has_to_delete";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    pc.is_linked_only().unwrap();
+    let paths = pc.handler.paths.clone();
+    let elif = account::load(&paths).unwrap();
+    // The service stopped while elif left: the key has still to go.
+    Keeper::of(&paths).ends(&elif);
+    std::fs::remove_file(weavr_client::account_file(&paths)).unwrap();
+    assert_eq!(names(), ["dev_1_team"]);
+    // Somebody waits for the store meanwhile, and nobody else gets to it.
+    let (go, waits) = std::sync::mpsc::channel::<()>();
+    let busy = crate::team_keys::while_nobody_else(move || waits.recv());
+    let runtime = tokio::runtime::Handle::current();
+    let start = tokio::task::spawn_blocking(move || put_in_order_with(&paths, &runtime, true));
+    let started = tokio::time::timeout(Duration::from_secs(20), start).await;
+    go.send(()).unwrap();
+    busy.join().unwrap().unwrap();
+    started.expect("the start waited").unwrap();
+    soon("it goes all the same", || names().is_empty()).await;
 }
 
 /// K-1, over a real link: what is made is named, and what is not there is not.
@@ -910,6 +937,15 @@ async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
         pc.said.lock().unwrap().refuses = refuses;
         h.link.close().await;
         let mut old = h.link.stand_in_with("acc_elif", &["talk"]);
+        // The server may also say that it knows no such computer.
+        let device = "laptop".to_owned();
+        let reads = Arc::clone(h);
+        let find = move || reads.read_account(Request::DeviceFind { device });
+        let found = match tokio::task::spawn_blocking(find).await.unwrap() {
+            Response::Json { value } => value["id"].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found, "dev_7");
         let device = "dev_7".to_owned();
         let reply = pc.ask(Request::DeviceRemove { device }).await;
         match refuses {
@@ -948,7 +984,7 @@ fn second(dir: &Path, server: &str, login: &str) -> (Arc<DaemonHandler>, String)
     let handler = started(&paths);
     handler
         .team_keys
-        .is_logged_in(&account, &std::collections::BTreeSet::new());
+        .is_logged_in(&account, &std::collections::BTreeSet::new(), Moment::now());
     let public = handler.team_keys.begins(&account).unwrap();
     (handler, public)
 }

@@ -666,7 +666,7 @@ impl Keys {
         now: Moment,
     ) -> Option<()> {
         let known = self.change(&own.account, |known| {
-            let takes = known.takes_a_list.as_ref() == Some(&own.here.computer.device);
+            let takes = known.is_new_here(&own.here.computer.device, now.ms);
             let is_there = known.has_compared(&own.account, with, now.ms);
             is_there.then(|| (known.clone(), takes))
         });
@@ -710,6 +710,15 @@ impl Keys {
         known.shown_one(account, device.as_str())
     }
 
+    /// The one of this person's own computers with that name or id, if the list has just one.
+    pub(crate) fn own_computer(&self, account: &Account, wanted: &str) -> Option<KnownComputer> {
+        let own = self.people(account, None).ok()?;
+        let all = own.into_iter().flat_map(|person| person.computers);
+        let wanted_name = wanted.to_lowercase();
+        let mut its = all.filter(|c| c.device == wanted || c.name.to_lowercase() == wanted_name);
+        its.next().filter(|_| its.next().is_none())
+    }
+
     /// Since when the code that is shown here does not work any more, if wrong ones used it up.
     pub(crate) fn used_up(&self) -> Option<i64> {
         self.joins().used_up
@@ -722,11 +731,11 @@ impl Keys {
 
     /// This computer has just been logged in: until another one of the account knows it, it says
     /// that it is new (N-5). `works`: the accounts of this computer whose login works.
-    pub(crate) fn is_logged_in(&self, account: &Account, works: &BTreeSet<String>) {
+    pub(crate) fn is_logged_in(&self, account: &Account, works: &BTreeSet<String>, now: Moment) {
         let Ok(device) = DeviceId::read(&account.device_id) else {
             return;
         };
-        let now = now_ms();
+        let now = now.ms;
         let noted = known::change_beside(&self.paths, account, |known, others| {
             known.begins_again(account, others, works, now);
             known.takes_a_list = (!known.begun).then(|| device.clone());

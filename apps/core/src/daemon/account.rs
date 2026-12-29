@@ -21,18 +21,26 @@ type Reply = Result<Response, Response>;
 /// At the start of the service: finishes a switch that a stop interrupted, or takes it back, and
 /// drops what an earlier version left of a login that was made anew.
 pub(super) fn put_in_order(paths: &StatePaths, runtime: &tokio::runtime::Handle) {
-    if let Some((account, credential)) = credentials::drop_earlier(paths) {
-        runtime.spawn(async move { end_at_relay(&account, &credential).await });
-    }
+    put_in_order_with(paths, runtime, credentials::can_keep_waiting());
+}
+
+/// `beside`: what needs the secure store is done beside the start, for which terminals wait.
+fn put_in_order_with(paths: &StatePaths, runtime: &tokio::runtime::Handle, beside: bool) {
     credentials::settle(paths);
-    #[cfg(target_os = "linux")]
-    {
-        // Beside the start: the keyring of a desktop can take its time.
-        let paths = paths.clone();
-        runtime.spawn_blocking(move || credentials::tidy(&paths));
+    let (paths, own) = (paths.clone(), runtime.clone());
+    let clear = move || {
+        if let Some((account, credential)) = credentials::drop_earlier(&paths) {
+            own.spawn(async move { end_at_relay(&account, &credential).await });
+        }
+        #[cfg(target_os = "linux")]
+        credentials::tidy(&paths);
+        #[cfg(feature = "lock-messages")]
+        crate::team_keys::Keeper::of(&paths).settle();
+    };
+    match beside {
+        true => drop(runtime.spawn_blocking(clear)),
+        false => clear(),
     }
-    #[cfg(feature = "lock-messages")]
-    crate::team_keys::Keeper::of(paths).settle();
 }
 
 impl DaemonHandler {
@@ -77,7 +85,12 @@ impl DaemonHandler {
             match request {
                 Request::AccountCheck => devices::check(paths).await,
                 Request::Devices => devices::list(paths).await,
-                Request::DeviceFind { device } => devices::find(paths, &device).await,
+                Request::DeviceFind { device } => {
+                    let found = devices::find(paths, &device).await;
+                    #[cfg(feature = "lock-messages")]
+                    let found = found.or_else(|no| self.finds_on_the_list(&device).ok_or(no));
+                    found
+                }
                 Request::Teams => teams::list(paths).await,
                 Request::TeamFind { team, member } => {
                     let (team, member) = (team.as_deref(), member.as_deref());
@@ -263,7 +276,10 @@ impl DaemonHandler {
             Some(kept) => (kept, end_at_relay(&account, &credential).await),
             None => {
                 #[cfg(feature = "lock-messages")]
-                self.team_keys.is_logged_in(&account, &self.working());
+                {
+                    let now = crate::team_keys::Moment::now();
+                    self.team_keys.is_logged_in(&account, &self.working(), now);
+                }
                 if let Err(e) = credentials::keep(&self.paths, &account, &credential) {
                     end_at_relay(&account, &credential).await;
                     return Err(not_saved(e));

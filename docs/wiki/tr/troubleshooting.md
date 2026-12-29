@@ -151,6 +151,14 @@ Disk dolu mu, [Weavr'ın klasörüne](files.md) yazabiliyor musun, ona bak.
 
 Komutu Weavr'ın içindeki bir terminalde verdin. Weavr dışındaki bir terminalde, uygulamada ya da terminal arayüzünde yap. Zaten öyle yaptıysan terminalin yönetici olarak çalışıyor olabilir: olağan bir terminal kullan.
 
+### "Bu bilgisayarın girişi masaüstünün anahtarlığında ve o kilitli ya da yanıt vermiyor"
+
+Bu, Linux'ta olur. Girişin kaybolmadı, terminallerin sürer. Anahtarlık açılınca Weavr kendiliğinden bağlanır.
+
+- Anahtarlığın kilidini aç; örneğin masaüstünün parolalarını gösteren programında. Bilgisayar parolanı sormadan oturum açıyorsa anahtarlık genellikle kilitli kalır.
+- Ya da yeniden `weavr login` yaz: masaüstün o zaman anahtarlığın parolasını sorabilir.
+- Artık açamıyor musun? O zaman `weavr logout`, ardından `weavr login`. Bu bilgisayardan paylaştıkların bununla biter.
+
 ### Ekip çevrimdışı
 
 Yerel iş sürer. Nedenini `weavr status` söyler, Weavr kendiliğinden yeniden dener. Şirket ağında bağlantı engellenmiş olabilir: Weavr'ın app.weavr.dev adresine HTTPS ve WebSocket ile ulaşması gerekir.

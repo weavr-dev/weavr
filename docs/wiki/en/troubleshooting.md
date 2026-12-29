@@ -151,6 +151,14 @@ Look at whether the disk is full and whether you may write into [Weavr's folder]
 
 You gave the command in a terminal inside Weavr. Do it in a terminal outside Weavr, or in the app or the terminal interface. If you did that already, the terminal may run as administrator: use a normal one.
 
+### "The login of this computer is in the keyring of your desktop, which is locked or does not answer"
+
+This is on Linux. Your login is not lost, and your terminals go on. Once the keyring is open, Weavr connects by itself.
+
+- Unlock the keyring, for example in the program of your desktop that shows your passwords. It usually stays locked when the computer logs you in without asking for your password.
+- Or give `weavr login` again: your desktop can then ask you for the password of the keyring.
+- You cannot open it any more? Then `weavr logout`, and after it `weavr login`. What you share from this computer ends with that.
+
 ### The team is offline
 
 Local work goes on. `weavr status` says why, and Weavr tries again by itself. In a company network the connection may be blocked: Weavr needs HTTPS and WebSocket to app.weavr.dev.

@@ -125,22 +125,16 @@ impl Desktop for OnDesktop {
     }
 }
 
-/// One call to the desktop. A thread that also serves others hands them on first.
+/// One call to the desktop.
 fn ask<T: Send + 'static, F: Future<Output = Result<T, Error>>>(
     wait: Wait,
     work: impl FnOnce() -> F + Send + 'static,
 ) -> io::Result<T> {
-    use tokio::runtime::{Handle, RuntimeFlavor};
     let within = match wait {
         Wait::ForPerson => Within::Person(UNLOCKS),
         Wait::No | Wait::Briefly => Within::Answer(ANSWERS),
     };
-    let make = || CALLS.make(within, work);
-    let answer = match Handle::try_current().map(|h| h.runtime_flavor()) {
-        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(make),
-        _ => make(),
-    };
-    answer?.map_err(io::Error::other)
+    super::waiting(|| CALLS.make(within, work))?.map_err(io::Error::other)
 }
 
 async fn connect() -> Result<SecretService<'static>, Error> {

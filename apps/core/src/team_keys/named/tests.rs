@@ -302,12 +302,16 @@ fn n_13_the_list_goes_on_when_a_link_begins() {
         device_id: "dev_9".into(),
         ..elif()
     };
+    pc.keys
+        .is_logged_in(&other, &BTreeSet::new(), Moment::now());
     for account in [&other, &elif()] {
         pc.keys.begins_with(account, Own::NotKept);
         let known = known::of(&pc.keys.paths, account).unwrap();
         assert!(known.begun);
         assert_eq!(known.went_on.is_some(), account == &other);
         assert_eq!(known.people[0].login, "deniz");
+        // It did not begin with this login (N-5).
+        assert!(known.takes_a_list.is_none());
     }
     let somebody_else = Account {
         login: "naz".into(),

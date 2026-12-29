@@ -650,6 +650,19 @@ fn n_5_a_computer_without_another_one_does_not_join() {
     }
 }
 
+#[test]
+fn a_list_with_a_field_that_was_dropped_can_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = StatePaths::at(dir.path());
+    let known = deniz();
+    save(&paths, &All::from([("a".to_owned(), known.clone())])).unwrap();
+    let text = std::fs::read_to_string(file(&paths)).unwrap();
+    assert!(!text.contains("leaving"));
+    let before = text.replacen("\"joins\":", "\"leaving\": [\"dev_2\"], \"joins\":", 1);
+    std::fs::write(file(&paths), before).unwrap();
+    assert!(load(&paths).unwrap()["a"] == known);
+}
+
 /// N-7: what was taken out before the server ever named it stays out.
 #[test]
 fn n_7_a_computer_that_was_taken_out_is_not_taken_on_the_first_day() {

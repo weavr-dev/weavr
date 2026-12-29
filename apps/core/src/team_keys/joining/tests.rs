@@ -93,7 +93,8 @@ impl World {
     fn logs_in(&mut self, login: &str, device: &str) {
         self.add(login, device);
         let new = self.pcs.last().unwrap();
-        new.keys.is_logged_in(&new.account, &BTreeSet::new());
+        new.keys
+            .is_logged_in(&new.account, &BTreeSet::new(), self.now());
         self.names();
     }
 
@@ -487,20 +488,33 @@ fn n_5_the_new_computer_gets_the_list_whichever_of_the_two_shows_the_code() {
 fn n_5_the_computer_that_was_there_before_keeps_what_it_knows() {
     let cases = [
         "alone",
+        "answered",
         "never answered",
         "late",
         "logged in anew",
         "switched",
     ];
-    for case in cases {
+    // What the new one is told of mert: another key, or nothing of their computer. And how long
+    // after its login the first one is asked: a list is taken within a fortnight.
+    let all = cases.map(|case| [(case, true, 13), (case, false, 13)]);
+    let long = ["never answered", "late"].map(|case| [(case, true, 14), (case, false, 14)]);
+    for (case, is_other_key, days) in all.into_iter().chain(long).flatten() {
         for is_shown_there in [true, false] {
-            let what = format!("{case}, shown there: {is_shown_there}");
+            let what = format!("{case}, {is_other_key}, {days}, shown there: {is_shown_there}");
             let mut world = World::empty();
             world.add("elif", "dev_o");
             world.add("mert", "dev_m");
             let old = world.pc("dev_o");
-            old.keys.is_logged_in(&old.account, &BTreeSet::new());
+            old.keys
+                .is_logged_in(&old.account, &BTreeSet::new(), world.now());
             match case {
+                "answered" => {
+                    world.add("elif", "dev_x");
+                    let other = world.pc("dev_x");
+                    other
+                        .keys
+                        .is_logged_in(&other.account, &BTreeSet::new(), world.now());
+                }
                 "never answered" => {
                     world.add("elif", "dev_x");
                     world.pcs.last_mut().unwrap().is_on = false;
@@ -512,20 +526,26 @@ fn n_5_the_computer_that_was_there_before_keeps_what_it_knows() {
             world.turn();
             let old = world.pc("dev_o");
             match case {
-                "logged in anew" => old.keys.is_logged_in(&old.account, &BTreeSet::new()),
+                "logged in anew" => {
+                    old.keys
+                        .is_logged_in(&old.account, &BTreeSet::new(), world.now())
+                }
                 "switched" => {
                     old.keys.ends();
                     old.keys.begins(&old.account).unwrap();
                 }
                 _ => {}
             }
-            // Weeks later, on another link: a second computer of mert that nobody confirmed.
-            world.passes(Duration::from_secs(30 * 24 * 3600));
+            // Days later, on another link: a second computer of mert that nobody confirmed.
+            world.passes(Duration::from_secs(days * 24 * 3600));
             world.unsaid = None;
             world.add("mert", "dev_p");
             world.pc("dev_o").keys.begins(&world.pc("dev_o").account);
             // The new one is told something else of mert, and of somebody whom nobody here knows.
-            world.lies = vec![("dev_n", "dev_m", some_key())];
+            match is_other_key {
+                true => world.lies = vec![("dev_n", "dev_m", some_key())],
+                false => world.hidden = Some(("dev_n", "dev_m")),
+            }
             world.logs_in("elif", "dev_n");
             let ada = json!([{"account": "acc_ada", "login": "ada", "computers": []}]);
             let ada: Vec<PersonComputers> = serde_json::from_value(ada).unwrap();
@@ -546,17 +566,48 @@ fn n_5_the_computer_that_was_there_before_keeps_what_it_knows() {
             world.turn();
             let after = world.known("dev_o");
             assert_eq!(after.way("dev_n"), Way::Code, "{what}");
+            // It does not take the list at all, but where nobody could tell that it was first.
+            let has_ada = after.people.iter().any(|p| p.login == "ada");
+            let is_open = ["never answered", "late"].contains(&case) && days < 14;
+            assert_eq!(has_ada, is_open, "{what}");
             for device in ["dev_m", "dev_p"] {
                 let (one, was) = (after.one(device), before.one(device));
-                assert_eq!((&one.key, one.way), (&was.key, was.way), "{what}: {device}");
+                assert_eq!(one.key, was.key, "{what}: {device}");
+                // There, whom the list does not name waits, and nobody becomes known.
+                let waits = is_open && !is_other_key && device == "dev_m";
+                let way = if waits { NEW } else { was.way };
+                assert_eq!(one.way, way, "{what}: {device}");
             }
-            // Nor does it take the list at all, but where nobody could tell that it was first.
-            let has_ada = after.people.iter().any(|p| p.login == "ada");
-            let is_open = ["never answered", "late"].contains(&case);
-            assert_eq!(has_ada, is_open, "{what}");
             let to_mert: &[&str] = if is_open { &[] } else { &["dev_m"] };
             assert_eq!(world.reads("dev_o", "mert"), to_mert, "{what}");
         }
+    }
+}
+
+/// N-5: so long after its login a computer takes the list of another one, by its own clock.
+#[test]
+fn n_5_a_list_is_taken_within_a_fortnight_after_the_login() {
+    const DAY: i64 = 24 * 3600 * 1000;
+    for (after_ms, takes) in [(14 * DAY - 1, true), (14 * DAY, false), (-1, false)] {
+        let mut world = four();
+        world.logs_in("elif", "dev_e3");
+        let new = world.pc("dev_e3");
+        let logged_in = world.now().ms() - after_ms;
+        let change = |known: &mut Known| known.joins_since = logged_in;
+        known::change(&new.keys.paths, &new.account, change).unwrap();
+        let right = world.pc("dev_d").public.clone();
+        let other = |known: &mut Known| {
+            let mut all = known.people.iter_mut().flat_map(|p| &mut p.computers);
+            let one = all.find(|c| c.device.as_str() == "dev_d").unwrap();
+            one.key = Some(PublicKey::read(&some_key()).unwrap());
+        };
+        known::change(&new.keys.paths, &new.account, other).unwrap();
+        assert!(world.joins("dev_e3", "dev_e1"), "compared all the same");
+        world.turn();
+        let one = world.known("dev_e3").one("dev_d").clone();
+        assert!(one.key.as_ref() != Some(&PublicKey::read(&right).unwrap()));
+        assert_eq!(one.told_other.is_some(), takes, "{after_ms}");
+        assert_eq!(world.way("dev_e3", "dev_e1"), Way::Code);
     }
 }
 
@@ -984,7 +1035,8 @@ fn n_3_a_note_under_another_name_is_answered_to_nobody() {
 fn n_5_a_computer_that_the_others_know_does_not_ask_for_a_code() {
     let mut world = four();
     let one = world.pc("dev_e2");
-    one.keys.is_logged_in(&one.account, &BTreeSet::new());
+    one.keys
+        .is_logged_in(&one.account, &BTreeSet::new(), world.now());
     world.turns("dev_e1", false);
     world.turn();
     assert!(world.known("dev_e2").joins.is_some());

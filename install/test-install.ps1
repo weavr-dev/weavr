@@ -28,7 +28,12 @@ function Write-Release($name, $sha256, $url, [switch]$WithoutCore) {
     $stage = Join-Path $root "stage-$name"
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item $Exe (Join-Path $stage "weavr.exe")
-    if (-not $WithoutCore) { Copy-Item $coreExe (Join-Path $stage "weavr-core.exe") }
+    # Later ones hold weavr-core and the licences (ci/notices.py), too.
+    if (-not $WithoutCore) {
+        Copy-Item $coreExe (Join-Path $stage "weavr-core.exe")
+        Copy-Item (Join-Path $PSScriptRoot "..\LICENSE") (Join-Path $stage "LICENSE")
+        Set-Content -Path (Join-Path $stage "THIRD-PARTY-NOTICES") -Value "a licence"
+    }
     $zip = Join-Path $files "weavr-$name-windows-x86_64.zip"
     if (Test-Path $zip) { Remove-Item $zip }
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
@@ -111,6 +116,8 @@ try {
     $out = Invoke-Installer $common
     $corePath = Join-Path $installDir "weavr-core.exe"
     Check "fresh install" ((Test-Path $exePath) -and (Test-Path $corePath) -and $out -match "weavr \d+\.\d+\.\d+") $out
+    $more = @(Get-ChildItem -Force $installDir | Where-Object { "weavr.exe", "weavr-core.exe" -notcontains $_.Name })
+    Check "nothing but the two programs is put there" ($more.Count -eq 0) "$more"
     # Said before anything changes: where it goes, and that new versions come by themselves.
     $before = ($out -split "installed weavr|kuruldu")[0]
     Check "it is said beforehand that new versions come, and how to turn that off" ($before -match "weavr update --off" -and $before -notmatch "PATH") $out
