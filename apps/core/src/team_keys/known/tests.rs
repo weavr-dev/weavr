@@ -658,6 +658,249 @@ fn whatever_the_server_names_nobody_becomes_known_by_it() {
     }
 }
 
+/// The same login, confirmed as another account.
+fn anew() -> Account {
+    Account {
+        server: "https://weavr.example.org/".into(),
+        account_id: "acc_new".into(),
+        login: "ELIF".into(),
+        device_id: "dev_9".into(),
+        ..own()
+    }
+}
+
+/// What elif knows: deniz and mert, one of whose computers is gone, and an own second one.
+fn earlier() -> Known {
+    let mut known = Known::default();
+    let team = team(&[
+        person("deniz", &[("dev_d", 1)]),
+        person("mert", &[("dev_m", 3), ("dev_m2", 4)]),
+    ]);
+    known.takes(&team, first());
+    known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), first());
+    let gone = &mut known.people[1].computers[1];
+    gone.way = Way::Gone;
+    known.registrations = vec![Registration {
+        server: own().server,
+        device: DeviceId::read("dev_1").unwrap(),
+        key: public(9),
+        ends: false,
+        other_key: None,
+    }];
+    known
+}
+
+impl Known {
+    /// The first thing that the server names for the new account.
+    fn begins(&mut self, others: &[Known], whole: &Whole, now: i64) {
+        self.goes_on(&anew(), others.iter(), now);
+        let first_day = !self.begun;
+        self.take(
+            &anew(),
+            whole,
+            At {
+                first_day,
+                ..at(now)
+            },
+        )
+        .unwrap();
+        assert!(self.is_sound());
+    }
+
+    fn way(&self, device: &str) -> Way {
+        self.one(device).way
+    }
+}
+
+const SAME: Way = Way::NotConfirmed(Doubt::SameLogin);
+
+#[test]
+fn n_13_another_account_of_the_same_login_goes_on_with_the_list() {
+    let before = earlier();
+    let mut known = Known::default();
+    let named = team(&[
+        person("deniz", &[("dev_d", 5), ("dev_d2", 6)]),
+        person("mert", &[("dev_m", 3), ("dev_m2", 4)]),
+        person("can", &[("dev_c", 7)]),
+        person("elif", &[("dev_1", 9), ("dev_2", 2)]),
+        person("new", &[("dev_9", 8), ("dev_8", 8)]),
+    ]);
+    known.begins(std::slice::from_ref(&before), &named, NOW + 9);
+    assert_eq!(known.went_on, Some(NOW + 9));
+
+    // Whoever was known is, with the first key; and nobody else by first sight in silence.
+    assert_eq!(known.way("dev_d"), Way::FirstSight);
+    let one = known.one("dev_d");
+    assert_eq!(
+        (one.key.clone(), one.other_key),
+        (Some(public(1)), Some(NOW + 9))
+    );
+    assert_eq!((known.way("dev_d2"), known.way("dev_m2")), (NEW, Way::Gone));
+    assert_eq!(known.who("can").teams[TEAM], Some(NOW + 9));
+    assert_eq!(known.who("deniz").teams[TEAM], None);
+    assert!(known.reads("deniz").is_empty());
+    assert_eq!(known.reads("mert"), ["dev_m"]);
+
+    // Its own others are not confirmed, and it is not on the list itself.
+    let own_others = &known.who("new").computers;
+    assert_eq!(own_others.len(), 1);
+    assert_eq!(known.way("dev_8"), NEW);
+    // The earlier account is somebody else with this login: that very computer, and the second.
+    assert!(known.who("elif").same_login);
+    assert_eq!((known.way("dev_1"), known.way("dev_2")), (SAME, SAME));
+    assert!(known.writer("dev_2").is_none() && known.reads("elif").is_empty());
+    // Neither its registration nor its key is this account's (K-1).
+    assert!(known.registrations.is_empty());
+
+    // Only once: from now on each list is by itself.
+    let mut later = before;
+    later.people[0].computers[0].way = Way::Gone;
+    known.begins(&[later], &named, NOW + 10);
+    assert_eq!(
+        (known.went_on, known.way("dev_d")),
+        (Some(NOW + 9), Way::FirstSight)
+    );
+}
+
+#[test]
+fn n_13_nobody_else_goes_on_with_it() {
+    let named = team(&[person("deniz", &[("dev_d", 5)])]);
+    let with = |change: &dyn Fn(&mut Known, &mut Account)| {
+        let (mut before, mut account) = (earlier(), anew());
+        change(&mut before, &mut account);
+        let mut known = Known::default();
+        known.goes_on(&account, [before].iter(), NOW + 9);
+        let first_day = !known.begun;
+        let when = At {
+            first_day,
+            ..at(NOW + 9)
+        };
+        known.take(&account, &named, when).unwrap();
+        let key = known.one("dev_d").key.clone();
+        assert_eq!(known.went_on.is_some(), key == Some(public(1)));
+        known.went_on.is_some()
+    };
+    assert!(with(&|_, _| {}));
+    assert!(!with(&|_, account| account.login = "elif-k".into()));
+    assert!(!with(
+        &|_, account| account.server = "https://other.example.org".into()
+    ));
+    // One that made a key and was named nobody has no list.
+    assert!(!with(&|before, _| {
+        let registrations = std::mem::take(&mut before.registrations);
+        *before = Known {
+            registrations,
+            ..Known::default()
+        };
+    }));
+}
+
+/// Several fit: known is what every list that has it knows, each pin and each doubt of any counts.
+#[test]
+fn n_13_of_several_lists_the_least_trust_counts() {
+    let one = |way: Way, n: usize| {
+        let mut known = deniz();
+        (
+            known.people[0].computers[0].way,
+            known.people[0].computers[0].key,
+        ) = (way, (n > 0).then(|| public(n)));
+        known
+    };
+    let both = [
+        Way::Code,
+        Way::Introduced,
+        Way::FirstSight,
+        Way::Press,
+        NEW,
+        Way::Gone,
+    ];
+    let named = team(&[person("deniz", &[("dev_d", 1)])]);
+    for (i, more) in both.into_iter().enumerate() {
+        for less in &both[i..] {
+            for lists in [[one(more, 1), one(*less, 1)], [one(*less, 1), one(more, 1)]] {
+                let mut known = Known::default();
+                known.begins(&lists, &named, NOW + 9);
+                assert_eq!(known.way("dev_d"), *less, "{more:?}");
+            }
+        }
+    }
+    // Two keys: nobody can tell which was the first.
+    for lists in [
+        [one(Way::Code, 1), one(Way::Code, 2)],
+        [one(Way::Code, 2), one(Way::Code, 1)],
+    ] {
+        let mut known = Known::default();
+        known.begins(&lists, &named, NOW + 9);
+        assert!(known.reads("deniz").is_empty() && known.writer("dev_d").is_none());
+    }
+    // One of them has it already.
+    for lists in [
+        [one(Way::Code, 1), one(Way::Code, 0)],
+        [one(Way::Code, 0), one(Way::Code, 1)],
+    ] {
+        let mut known = Known::default();
+        known.begins(&lists, &team(&[person("deniz", &[("dev_d", 2)])]), NOW + 9);
+        assert_eq!(known.one("dev_d").key, Some(public(1)));
+    }
+    // What the server does not name any more, or with another key, is so until it says otherwise.
+    let mut missing = deniz();
+    missing.people[0].computers[0].unnamed = Some(NOW + 2);
+    let mut other = deniz();
+    other.people[0].computers[0].other_key = Some(NOW + 3);
+    for lists in [[missing.clone(), other.clone()], [other, missing]] {
+        let mut known = Known::default();
+        known.goes_on(&anew(), lists.iter(), NOW + 9);
+        let one = known.one("dev_d");
+        assert_eq!((one.unnamed, one.other_key), (Some(NOW + 2), Some(NOW + 3)));
+    }
+    // A computer of two people, and people and teams that only one has.
+    let mut two = Known::default();
+    let mut of_two = team(&[
+        person("mert", &[("dev_d", 1)]),
+        person("can", &[("dev_c", 7)]),
+    ]);
+    of_two.team = Some("team_two".into());
+    two.takes(&of_two, first());
+    for lists in [[deniz(), two.clone()], [two, deniz()]] {
+        let mut known = Known::default();
+        known.begins(&lists, &named, NOW + 9);
+        assert_eq!(
+            (known.way("dev_d"), known.way("dev_c")),
+            (NEW, Way::FirstSight)
+        );
+        assert_eq!((known.people.len(), known.teams.len()), (3, 2));
+    }
+}
+
+/// It was in the earlier account's team, before this computer was logged in to it.
+#[test]
+fn n_13_an_account_that_was_known_as_somebody_becomes_ones_own() {
+    for (login, way) in [("new", Way::FirstSight), ("elif", SAME)] {
+        let mut before = earlier();
+        let mut seen = [
+            person("deniz", &[("dev_d", 1)]),
+            person("new", &[("dev_9", 8), ("dev_8", 7)]),
+        ];
+        seen[1].login = login.into();
+        before.takes(&team(&seen), at(NOW + 1));
+        assert_eq!(before.way("dev_8"), way);
+        // A second one of the earlier account was taken out of it.
+        let of_elif = before.people.iter_mut().flat_map(|p| &mut p.computers);
+        let mut second = { of_elif }.find(|c| c.device.as_str() == "dev_2");
+        second.as_mut().unwrap().way = Way::Gone;
+        let mut own_ones = ours(&[]);
+        own_ones.people = vec![person("new", &[("dev_9", 8), ("dev_8", 6)])];
+        let mut known = Known::default();
+        known.begins(&[before], &own_ones, NOW + 9);
+        let new = known.who("new");
+        assert_eq!((new.computers.len(), new.same_login), (1, false));
+        assert_eq!(known.way("dev_2"), Way::Gone);
+        let one = known.one("dev_8");
+        assert_eq!((one.way, one.key.clone()), (NEW, Some(public(7))));
+        assert!(one.other_key.is_some());
+    }
+}
+
 #[test]
 fn a_list_that_is_not_ours_is_never_a_first_day() {
     let dir = tempfile::tempdir().unwrap();
@@ -672,6 +915,12 @@ fn a_list_that_is_not_ours_is_never_a_first_day() {
     let changed = |from: &str, to: &str| {
         assert!(good.contains(from), "{from}");
         good.replacen(from, to, 1)
+    };
+    let whose_is_not_said = {
+        let mut all = all.clone();
+        all.values_mut().next().unwrap().whose = None;
+        save(&paths, &all).unwrap();
+        std::fs::read_to_string(file(&paths)).unwrap()
     };
     let twice = {
         let mut all = all.clone();
@@ -696,6 +945,8 @@ fn a_list_that_is_not_ours_is_never_a_first_day() {
         changed("first_sight", "by_a_friend"),
         changed("\"begun\": true", "\"begun\": false"),
         changed("\"begun\": true,", ""),
+        changed("\"whose\": {", "\"whose\": null, \"was\": {"),
+        whose_is_not_said,
         changed("acc_deniz", "deniz"),
         changed(&key(1), "00ff"),
         changed(&key(1), &"0".repeat(64)),

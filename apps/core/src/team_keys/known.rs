@@ -66,6 +66,18 @@ impl Way {
         !matches!(self, Way::NotConfirmed(_) | Way::Gone)
     }
 
+    /// The more, the better it is known.
+    fn trust(self) -> u8 {
+        match self {
+            Way::Gone => 0,
+            Way::NotConfirmed(_) => 1,
+            Way::Press => 2,
+            Way::FirstSight => 3,
+            Way::Introduced => 4,
+            Way::Code => 5,
+        }
+    }
+
     /// Whether it may introduce and remove others of its account.
     pub(crate) fn may_introduce(self) -> bool {
         self.is_known() && self != Way::Press
@@ -134,6 +146,29 @@ pub(crate) struct Registration {
     pub other_key: Option<i64>,
 }
 
+/// Whose list it is, as the server said at the login.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Whose {
+    server: String,
+    account: String,
+    login: String,
+}
+
+impl Whose {
+    fn of(account: &Account) -> Whose {
+        Whose {
+            server: account.server.trim_end_matches('/').to_owned(),
+            account: account.account_id.clone(),
+            login: account.login.clone(),
+        }
+    }
+
+    fn has_the_login_of(&self, other: &Whose) -> bool {
+        self.server == other.server && are_the_same(&self.login, &other.login)
+    }
+}
+
 /// The part of one account.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,6 +177,10 @@ pub(crate) struct Known {
     pub registrations: Vec<Registration>,
     /// Something was taken from the server: the first day has begun, and there is no other.
     pub begun: bool,
+    /// Said with everything that is taken; so it is there where a list has begun.
+    pub whose: Option<Whose>,
+    /// Since when it goes on with the list of another account of the same login (N-13).
+    pub went_on: Option<i64>,
     /// The teams that were named so far.
     pub teams: BTreeSet<String>,
     pub people: Vec<Person>,
@@ -300,12 +339,79 @@ impl Known {
         all.find(|r| r.device.as_str() == account.device_id)
     }
 
+    /// N-13: where `own` has no list yet, it goes on with those of other accounts of the same login.
+    /// Which of several is right nobody can tell, so all count: whoever stands in one is known, and
+    /// known no better than in any other. Their registrations stay theirs.
+    pub(super) fn goes_on<'a>(
+        &mut self,
+        own: &Account,
+        others: impl Iterator<Item = &'a Known>,
+        now: i64,
+    ) {
+        if self.begun {
+            return;
+        }
+        let here = Whose::of(own);
+        for earlier in others {
+            let whose = earlier.whose.as_ref();
+            let Some(whose) = whose.filter(|whose| whose.has_the_login_of(&here)) else {
+                continue;
+            };
+            (self.begun, self.went_on) = (true, Some(now));
+            self.teams.extend(earlier.teams.iter().cloned());
+            for person in &earlier.people {
+                let mut person = person.clone();
+                if person.account.as_str() == here.account {
+                    person.same_login = false;
+                    person.is_in_doubt(Doubt::New, now);
+                } else if person.account.as_str() == whose.account {
+                    person.same_login = true;
+                    person.is_in_doubt(Doubt::SameLogin, now);
+                }
+                self.learns(person, now);
+            }
+        }
+        for person in &mut self.people {
+            let is_here = |c: &KnownComputer| c.device.as_str() == own.device_id;
+            person.computers.retain(|c| !is_here(c));
+        }
+    }
+
+    /// Puts what another list has of a person to what stands here.
+    fn learns(&mut self, mut person: Person, now: i64) {
+        let computers = std::mem::take(&mut person.computers);
+        let there = self.people.iter().position(|p| p.account == person.account);
+        let who = match there {
+            Some(who) => {
+                let known = &mut self.people[who];
+                known.same_login |= person.same_login;
+                known.called = known.called.take().or(person.called);
+                for (team, came) in person.teams {
+                    known.teams.entry(team).or_insert(came);
+                }
+                who
+            }
+            None => {
+                self.people.push(person);
+                self.people.len() - 1
+            }
+        };
+        for computer in computers {
+            let has = |p: &Person| p.computers.iter().position(|c| c.device == computer.device);
+            let mut everybody = self.people.iter().enumerate();
+            match everybody.find_map(|(n, p)| Some((n, has(p)?))) {
+                Some((n, i)) => self.people[n].computers[i].learns(computer, n == who, now),
+                None => self.people[who].computers.push(computer),
+            }
+        }
+    }
+
     /// Takes what the server names, as far as 3.2 lets it: nobody becomes known by it but on first
     /// sight. After an error nothing of it is taken.
     pub(super) fn take(&mut self, own: &Account, all: &Whole, at: At) -> Result<(), &'static str> {
         let people = all.read(own)?;
         let mut next = self.clone();
-        next.begun = true;
+        (next.begun, next.whose) = (true, Some(Whose::of(own)));
         let team = all.team.as_ref();
         let named_before = team.is_some_and(|team| !next.teams.insert(team.clone()));
         for said in &people {
@@ -465,6 +571,7 @@ impl Known {
             && own.len() == self.registrations.len()
             && self.people.iter().all(|p| is_login(&p.login))
             && (self.begun || self.people.is_empty())
+            && self.begun == self.whose.is_some()
     }
 }
 
@@ -475,7 +582,42 @@ pub(super) fn shown_name(said: &str) -> String {
     shown.chars().take(LONGEST_NAME).collect()
 }
 
+impl Person {
+    /// None of their computers is confirmed; one that is gone stays so.
+    fn is_in_doubt(&mut self, why: Doubt, now: i64) {
+        for computer in &mut self.computers {
+            computer.is_in_doubt(why, now);
+        }
+    }
+}
+
 impl KnownComputer {
+    fn is_in_doubt(&mut self, why: Doubt, now: i64) {
+        if self.way != Way::Gone {
+            (self.way, self.since_ms) = (Way::NotConfirmed(why), now);
+        }
+    }
+
+    /// Another list has it too, for the same person if `is_theirs`.
+    fn learns(&mut self, other: KnownComputer, is_theirs: bool, now: i64) {
+        if other.way.trust() < self.way.trust() {
+            (self.way, self.since_ms) = (other.way, other.since_ms);
+        }
+        self.unnamed = self.unnamed.or(other.unnamed);
+        self.other_key = self.other_key.or(other.other_key);
+        let is_same_key = match (&self.key, other.key) {
+            (Some(key), Some(other)) => *key == other,
+            (None, other) => {
+                self.key = other;
+                true
+            }
+            (Some(_), None) => true,
+        };
+        if !is_theirs || !is_same_key {
+            self.is_in_doubt(Doubt::New, now);
+        }
+    }
+
     /// Compares what the server says of it with what is known. It becomes known in no better way.
     fn meet(&mut self, said: &SaidComputer, at: At) {
         self.name = shown_name(said.name);
