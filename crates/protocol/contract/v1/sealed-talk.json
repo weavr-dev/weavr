@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "type": "sealed_talk",
+  "message_id": "msg_a010",
+  "team_id": "team_shop",
+  "sender_device_id": "dev_a",
+  "sender_account_id": "acc_elif",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "to": ["acc_deniz", "acc_mert"],
+    "content": "75e0d458fc2da40b5b8b8b614d0192e9da7fffc2d6042f33300fdb0e8a83dfb4d1988cd3019824f075f61677e1a6f54b16035868488e4051757dde53adeef80f9597d898814f165b7ed6118722c24271fec8c1254d46e437ad6ab24050763e2db910ce7ef3d90e013867bae074fcccaed29ee9262a006ef5af04c06d9b6bc1ebcabb866ab5c902410cac8f414d84700d943bfb0ee900c8f72fe150cc7e70ad655c4d07d51cc27f5f1eef4bd79e2e2db88beec0df0796ee134b31178538d0ccb3c5ef0ec65b935acdb265ab60683b0d4a136cca763bdaa8f1fc3f41abe4ccbacb943940738bfc7815a2510342f4d7ad4a079daa3580faab159b4d",
+    "boxes": [
+      {
+        "device": "dev_d",
+        "box": "f16f1505eeadf52c828f0f6aba2138c3abe824f63b43aef9ce12585bf50a7a5674e61aaa36ade5be0c0318319b5c8627b53e641586201cc0a2f98e183b4363cdbc21c4309b97aedf37890ffbb25ae2499ddc1ac7fc6809976dd5cd1144d2ebd0e597327bac2f4be563f4f1d8757c1008"
+      },
+      {
+        "device": "dev_d2",
+        "box": "9f4e0ec341976e142f0987014310c77cf964797f65ebaa3e09beefd7ba33e9cfef71c7917007235db0562ad7b850306fe7ee8bd5ccc16027d15220b85f3ebbbffaf46ab43d04bf88c6ff3459cd7f06953b4272ba17e637e98d8000a38aaf85e290fe6fa68a6d117c2a0813dcad74707f"
+      },
+      {
+        "device": "dev_a2",
+        "box": "7d14523be0d78ddb16a204ec05184cdf79f83e85014abe47277bee9c94d99501e7cf40b28dfbf5b9a82afc432e6df687949b26297d24a464ca4cab95e82eeade5f5345a1ae688eb3d2a4a5f84df1430a81327b8d0690343c02b580d97ab88b9286e1c3c4b8df4dd7ad9317960373a7d5"
+      }
+    ]
+  }
+}

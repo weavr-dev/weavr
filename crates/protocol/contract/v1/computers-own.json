@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "type": "computers",
+  "message_id": "msg_a004",
+  "sender_device_id": "relay",
+  "sender_account_id": "acc_relay",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "people": [
+      {
+        "account": "acc_elif",
+        "login": "elif",
+        "computers": [
+          {
+            "device": "dev_a",
+            "name": "elif-laptop",
+            "key": "2241be0f0e855a9c6a6b9d3d59649442d411b9773baf7cdecbd5292634045c24"
+          },
+          {
+            "device": "dev_a2",
+            "name": "elif-desktop",
+            "key": "066cc35e9719ef3429d701407369e2edfdc81bea0f653759c8386567ec3fba6c"
+          }
+        ]
+      }
+    ]
+  }
+}

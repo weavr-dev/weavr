@@ -1,0 +1,223 @@
+//! What teammates write to each other, locked by the computer of its writer for the computers of
+//! its readers (`conversation-10` §4.2). Layout only: nothing here locks or opens anything, and
+//! the relay, which passes it on, can do neither.
+//!
+//! Bytes are written as hexadecimal digits in small letters, so that each value has one form.
+//! `is_valid` says whether a body has the right shape and keeps the limits; the side that sends
+//! it, the relay and the side that gets it each ask there. Who may write to whom it cannot tell.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::is_id;
+
+/// The name of the feature with everything here, in `hello` and `welcome`.
+pub const SEALED: &str = "sealed.1";
+
+/// The bytes of a public key.
+pub const TEAM_KEY: usize = 32;
+
+/// The bytes of the box that a [`SealedTalkBody`] has for each computer: what Noise adds, the key
+/// of the content and the SHA-256 of the content.
+pub const TALK_BOX: usize = NOISE_ADDS + 32 + 32;
+
+/// The most boxes in a [`SealedTalkBody`], and the most accounts it names.
+pub const MOST_BOXES: usize = 100;
+pub const MOST_READERS: usize = 200;
+
+/// The most bytes of a content: the longest text, the line before it, and the seal. How long the
+/// text is, only the two ends can tell.
+pub const LONGEST_CONTENT: usize = crate::LONGEST_TALK + 512 + SEAL;
+
+/// The most bytes of the message in the box of a [`SealedNoteBody`].
+pub const LONGEST_NOTE: usize = 16 * 1024;
+
+/// The most bytes of one message of a [`KeyCheckBody`].
+pub const LONGEST_CHECK: usize = 256;
+
+/// Bytes AES-GCM adds.
+const SEAL: usize = 16;
+/// Bytes a message of `Noise_K` adds: a one-time key and the seal.
+const NOISE_ADDS: usize = 32 + SEAL;
+
+/// The computers of the people of one team, or, in an envelope without `team_id`, those of the
+/// account of this link. It is always the whole and takes the place of the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComputersBody {
+    pub people: Vec<PersonComputers>,
+    /// The next envelope of this kind for the same team goes on with it. Until one comes without
+    /// this, the whole is not there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonComputers {
+    pub account: String,
+    pub login: String,
+    pub computers: Vec<ComputerKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComputerKey {
+    pub device: String,
+    pub name: String,
+    /// `null`: it has none. That is said and never left out, so that a key which was forgotten is
+    /// not taken for a computer without one.
+    #[serde(deserialize_with = "said")]
+    pub key: Option<String>,
+}
+
+/// An `Option` that has to be there (WR-CODE-13).
+fn said<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(from)
+}
+
+/// A message as its writer's computer sends it. Its id is the envelope's `message_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedTalkBody {
+    /// The accounts of all readers, also in the room of the whole team.
+    pub to: Vec<String>,
+    pub content: String,
+    pub boxes: Vec<SealedBox>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedBox {
+    pub device: String,
+    pub r#box: String,
+}
+
+/// The same message as one computer gets it: in the same [`crate::Kind::SealedTalk`], with its own
+/// box alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedTalkRead {
+    pub content: String,
+    pub r#box: String,
+}
+
+/// One of the three messages with which two computers compare their keys. Passed on as it is; from
+/// whom it comes says the envelope, for `device` is the computer it goes to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyCheckBody {
+    pub device: String,
+    /// 1 to 3.
+    pub step: u8,
+    pub data: String,
+}
+
+/// Something for one other computer, which the box holds itself. Passed on as [`KeyCheckBody`] is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedNoteBody {
+    pub device: String,
+    pub r#box: String,
+    /// The earlier registration of the same computer whose key locked it (K-3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+/// Whether `text` is the form of a public key. Whether it is one of the few that protect nothing,
+/// only somebody who computes with it can tell.
+pub fn is_team_key(text: &str) -> bool {
+    has_bytes(text, TEAM_KEY, TEAM_KEY)
+}
+
+/// Whether `text` stands for `least` to `most` bytes.
+fn has_bytes(text: &str, least: usize, most: usize) -> bool {
+    let digit = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    let (bytes, half) = (text.len() / 2, text.len() % 2);
+    half == 0 && (least..=most).contains(&bytes) && text.bytes().all(digit)
+}
+
+/// Whether these are ids with `prefix`, none of them twice.
+fn are_ids<'a>(ids: impl IntoIterator<Item = &'a String>, prefix: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    ids.into_iter()
+        .all(|id| is_id(id, prefix) && seen.insert(id))
+}
+
+impl ComputersBody {
+    /// Each account and each computer stands there once. Of one envelope: what is there twice in
+    /// two that belong together, only who joins them can see.
+    pub fn is_valid(&self) -> bool {
+        let computers = || self.people.iter().flat_map(|p| &p.computers);
+        let mut keys = computers().filter_map(|c| c.key.as_deref());
+        are_ids(self.people.iter().map(|p| &p.account), "acc_")
+            && are_ids(computers().map(|c| &c.device), "dev_")
+            && keys.all(is_team_key)
+    }
+}
+
+impl SealedTalkBody {
+    pub fn is_valid(&self) -> bool {
+        (1..=MOST_READERS).contains(&self.to.len())
+            && are_ids(&self.to, "acc_")
+            && (1..=MOST_BOXES).contains(&self.boxes.len())
+            && are_ids(self.boxes.iter().map(|b| &b.device), "dev_")
+            && self.boxes.iter().all(|b| is_talk_box(&b.r#box))
+            && is_content(&self.content)
+    }
+}
+
+impl SealedTalkRead {
+    pub fn is_valid(&self) -> bool {
+        is_content(&self.content) && is_talk_box(&self.r#box)
+    }
+}
+
+fn is_content(text: &str) -> bool {
+    has_bytes(text, SEAL + 1, LONGEST_CONTENT)
+}
+
+fn is_talk_box(text: &str) -> bool {
+    has_bytes(text, TALK_BOX, TALK_BOX)
+}
+
+impl KeyCheckBody {
+    pub fn is_valid(&self) -> bool {
+        is_id(&self.device, "dev_")
+            && (1..=3).contains(&self.step)
+            && has_bytes(&self.data, 1, LONGEST_CHECK)
+    }
+}
+
+impl SealedNoteBody {
+    pub fn is_valid(&self) -> bool {
+        is_id(&self.device, "dev_")
+            && has_bytes(&self.r#box, NOISE_ADDS + 1, NOISE_ADDS + LONGEST_NOTE)
+            && self.by.as_deref().is_none_or(|by| is_id(by, "dev_"))
+    }
+}
+
+/// Why a message does not leave, or waits, as the computer of its writer tells its surfaces
+/// (§4.3). These never stand in an `error` envelope: what is not valid is `invalid_envelope`
+/// there, and what may not be, `not_available`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotSealed {
+    /// The secure store does not answer.
+    KeyUnreadable,
+    /// It has no key for this registration any more: a new login is needed.
+    KeyLost,
+    /// The relay does not name [`SEALED`], and a key of a reader is known.
+    ServerTooOld,
+    /// All computers of this person wait for a confirmation.
+    NotConfirmed,
+    /// The last day is over, and this person has no computer with a key.
+    ReaderTooOld,
+    /// More than [`MOST_BOXES`] computers would have to read it.
+    TooManyComputers,
+}
+
+impl NotSealed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NotSealed::KeyUnreadable => "key_unreadable",
+            NotSealed::KeyLost => "key_lost",
+            NotSealed::ServerTooOld => "server_too_old",
+            NotSealed::NotConfirmed => "not_confirmed",
+            NotSealed::ReaderTooOld => "reader_too_old",
+            NotSealed::TooManyComputers => "too_many_computers",
+        }
+    }
+}

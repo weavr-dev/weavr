@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "type": "computers",
+  "message_id": "msg_a003",
+  "team_id": "team_shop",
+  "sender_device_id": "relay",
+  "sender_account_id": "acc_relay",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "people": [
+      {
+        "account": "acc_deniz",
+        "login": "deniz",
+        "computers": [
+          {
+            "device": "dev_d",
+            "name": "deniz-desktop",
+            "key": "05552131fda21d077320640ea0599d38628f24bbd1cd509a6b558071be690f0d"
+          },
+          {
+            "device": "dev_d2",
+            "name": "deniz-laptop",
+            "key": "8344dfc4ac1c086a0220838050475e0cb63b969fefce146b6bfeeaf7bf4d3700"
+          }
+        ]
+      },
+      {
+        "account": "acc_mert",
+        "login": "mert",
+        "computers": [{"device": "dev_m", "name": "mert-pc", "key": null}]
+      },
+      {"account": "acc_can", "login": "can", "computers": []}
+    ],
+    "more": true
+  }
+}

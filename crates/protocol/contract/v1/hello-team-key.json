@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "type": "hello",
+  "message_id": "msg_a001",
+  "sent_at": "2026-12-29T09:15:00Z",
+  "body": {
+    "client_version": "1.0.70",
+    "versions": [1],
+    "features": ["talk", "talk.kept", "sealed.1"],
+    "team_key": "2241be0f0e855a9c6a6b9d3d59649442d411b9773baf7cdecbd5292634045c24"
+  }
+}

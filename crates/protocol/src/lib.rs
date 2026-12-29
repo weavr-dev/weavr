@@ -5,7 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod remote;
+pub mod sealed;
 pub use remote::{RefuseReason, RemoteOpenBody, RemoteRefuseBody, RemoteSwitchBody};
+pub use sealed::{
+    ComputerKey, ComputersBody, KeyCheckBody, PersonComputers, SEALED, SealedBox, SealedNoteBody,
+    SealedTalkBody, SealedTalkRead,
+};
 
 /// The contract version this build speaks.
 pub const VERSION: u32 = 1;
@@ -47,6 +52,15 @@ pub enum Kind {
     Phones,
     /// An agent of this device has finished, or waits for its owner. Which one is not said.
     Notice,
+    /// The computers of a team or of the own account, and their public keys (`conversation-10`).
+    /// Only between sides that named [`SEALED`], as the next three.
+    Computers,
+    /// A [`Kind::Talk`] that only the computers of its readers can open.
+    SealedTalk,
+    /// Two computers compare their keys.
+    KeyCheck,
+    /// What one computer tells another, locked for that one.
+    SealedNote,
 }
 
 /// The name of the feature with [`Kind::Phones`] and [`Kind::Notice`], in `hello` and `welcome`. A
@@ -120,6 +134,10 @@ pub struct HelloBody {
     /// What else this device can do (`remote-1` §3.9); older devices send nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// The public key of this device for this registration (`conversation-10`). One that is not
+    /// valid is not taken, and the link goes on without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
