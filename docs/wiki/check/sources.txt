@@ -1,4 +1,4 @@
-@ weavr 4688dbe (after 1.0.60) and weavr-app 2f6865c (1.0.53)
+@ weavr 9ef002a (after 1.0.60) and weavr-app 2f6865c (1.0.53)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
