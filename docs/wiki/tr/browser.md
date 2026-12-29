@@ -79,7 +79,7 @@ Ekranı tek bir terminal, sığan bir boyutta doldurur. Üstteki düğme listeyi
 
 ### Telefonunda bildirim
 
-Telefondaki Weavr uygulaması, bir ajan bitince ya da seni bekleyince haber verebilir. Uygulamada açana kadar kapalıdır. Bildirimde bilgisayarın adı yazar; ajanın ya da terminalin adı yazmaz.
+Telefon uygulamasını şimdilik yalnızca küçük bir grup deniyor, başkası henüz indiremez. Uygulama, bir ajan bitince ya da seni bekleyince haber verebilir. Uygulamada açana kadar kapalıdır. Bildirimde bilgisayarın adı yazar; ajanın ya da terminalin adı yazmaz.
 
 - Biten bir ajan, en az 30 saniye çalıştıysa haber verilir.
 - Önünde duran bir terminal için bir şey gönderilmez: tarayıcıda ya da telefonda açık olan, ya da bilgisayarda son iki dakika içinde kullandığın bir penceredeki. Pencereyi açık bırakıp gidersen, bu süreden sonra oradaki ajanlardan yeniden haber alırsın.

@@ -79,7 +79,7 @@ One terminal fills the screen, at a size that fits. The button at the top opens 
 
 ### Notices on your phone
 
-The Weavr app on a phone can tell you that an agent has finished or waits for you. This is off until you turn it on in the app. The notice names the computer, not the agent or the terminal.
+The app for phones is still being tried by a small group: nobody else can get it yet. It can tell you that an agent has finished or waits for you. This is off until you turn it on in the app. The notice names the computer, not the agent or the terminal.
 
 - An agent that finished is told about if it worked for at least 30 seconds.
 - Nothing is sent about a terminal that you have in front of you: open in a browser or on the phone, or in a window on the computer that you used within the last two minutes. If you leave a window standing open, you hear of its agents again after that.

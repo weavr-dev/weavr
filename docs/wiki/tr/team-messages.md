@@ -42,7 +42,7 @@ Windows bildirimi kişinin adını söyler, metni asla.
 
 ## Telefonunda
 
-Telefondaki Weavr uygulaması, **kendi bilgisayarında** duran mesajları gösterir; oradan da yazabilirsin. O bilgisayar açıkken ve [uzaktan erişim](browser.md) açıkken çalışır. Birden çok bilgisayarın varsa telefon her seferinde birinin mesajlarını gösterir.
+Telefon uygulamasını şimdilik yalnızca küçük bir grup deniyor, başkası henüz indiremez. Uygulama, **kendi bilgisayarında** duran mesajları gösterir; oradan da yazabilirsin. O bilgisayar açıkken ve [uzaktan erişim](browser.md) açıkken çalışır. Birden çok bilgisayarın varsa telefon her seferinde birinin mesajlarını gösterir.
 
 Sen biri için açana kadar bütün telefon ve tarayıcılarda kapalıdır. Bilgisayarda açılır: uygulamada **Ayarlar** → **Uzaktan erişim** altında, telefonu eşleştirdiğinde de hemen sorulur. Ya da bu komutla:
 

@@ -42,7 +42,7 @@ A Windows notification names the person, never the text.
 
 ## On your phone
 
-The Weavr app on a phone shows the messages that are kept on **your own computer**, and you can write there. It works while that computer is on and has [remote access](browser.md) turned on. If you have several computers, the phone shows the messages of one at a time.
+The app for phones is still being tried by a small group: nobody else can get it yet. It shows the messages that are kept on **your own computer**, and you can write there. It works while that computer is on and has [remote access](browser.md) turned on. If you have several computers, the phone shows the messages of one at a time.
 
 It is off for every phone and browser until you turn it on for one, at the computer: in the app under **Settings** → **Remote access**, where you are also asked right after you paired a phone. Or with this command:
 
