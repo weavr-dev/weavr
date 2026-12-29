@@ -8,6 +8,7 @@ mod credentials;
 pub mod daemon;
 mod desk;
 mod devices;
+mod exchange;
 mod files;
 mod filter;
 mod grants;
