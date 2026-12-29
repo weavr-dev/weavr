@@ -665,6 +665,28 @@ fn n_8_a_word_fills_no_more_than_the_room_of_its_person() {
     assert_eq!(known.way("dev_new"), Way::Introduced);
 }
 
+/// Those that the server names now make no room for others: then the word is refused as a whole.
+#[test]
+fn n_8_a_word_takes_no_place_of_a_computer_that_is_there() {
+    let its = many(0, 80);
+    let its: Vec<_> = its.iter().map(|d| (d.as_str(), 5)).collect();
+    let mut known = Known::default();
+    known.takes(&team(&[person("deniz", &its)]), first());
+    let before = known.clone();
+    let gone = many(900, 1);
+    assert_eq!(
+        says(&mut known, "dev_0z", 1, &many(200, 21), &gone),
+        Heard::No
+    );
+    assert!(known == before);
+    assert_eq!(
+        says(&mut known, "dev_0z", 1, &many(200, 20), &gone),
+        Heard::Taken
+    );
+    assert_eq!(known.reads("deniz").len(), 80);
+    assert_eq!(known.way("dev_219z"), Way::Introduced);
+}
+
 /// Nobody runs out of room by logging in anew: those that nobody names any more make room, the oldest
 /// first, and that they had a key is not forgotten (3.5).
 #[test]
