@@ -479,9 +479,10 @@ fn list(people: &[PersonComputers]) -> Vec<PersonComputers> {
     people.to_vec()
 }
 
-/// N-5: what the earlier computer knows counts more than what the server named to the new one.
+/// N-5: where the earlier computer knows something else than the server named to the new one, nothing
+/// goes there. Neither of the two keys can be told to be the right one.
 #[test]
-fn n_5_the_list_of_the_earlier_computer_counts_more_than_the_servers_word() {
+fn n_5_nothing_goes_to_whom_the_list_of_the_earlier_computer_contradicts() {
     // The new computer, on its first day with a server that lies.
     let mut new = Known::default();
     let mut lies = [
@@ -504,11 +505,11 @@ fn n_5_the_list_of_the_earlier_computer_counts_more_than_the_servers_word() {
         person("mert", &[("dev_m", 3)]),
         person("can", &[("dev_q", 13)]),
     ]);
-    new.takes_list(&own(), &known, true, NOW + 9);
+    new.takes_list(&own(), &known, None, at(NOW + 9));
     let d = new.one("dev_d");
     assert_eq!(
-        (d.way, d.key.clone(), d.other_key),
-        (Way::FirstSight, Some(public(1)), Some(NOW + 9))
+        (d.way, d.key.clone(), d.told_other),
+        (Way::FirstSight, Some(public(7)), Some(NOW + 9))
     );
     assert_eq!((new.way("dev_fake"), new.way("dev_p")), (NEW, NEW));
     assert_eq!(new.reads("deniz"), Vec::<String>::new());
@@ -533,42 +534,213 @@ fn n_5_the_list_takes_nothing_back_that_was_earned_here() {
         (Way::Press, Way::Press),
         (Way::Gone, Way::Gone),
         (DISPUTED, DISPUTED),
-        (NEW, Way::FirstSight),
+        (NEW, NEW),
     ] {
         known.sets("dev_x", way);
         let mut now = known.clone();
         now.takes_list(
             &own(),
             &[person("deniz", &[("dev_d", 1), ("dev_x", 5)])],
-            true,
-            NOW + 9,
+            None,
+            at(NOW + 9),
         );
         assert_eq!(now.way("dev_x"), after, "{way:?}");
-        // Another key for one that is known by more than the server's word.
+        // Another key takes the place of none.
         let mut now = known.clone();
         now.takes_list(
             &own(),
             &[person("deniz", &[("dev_d", 1), ("dev_x", 7)])],
-            true,
-            NOW + 9,
+            None,
+            at(NOW + 9),
         );
-        assert_eq!(
-            now.one("dev_x").key.clone() == Some(public(7)),
-            way == NEW,
-            "{way:?}"
-        );
-        assert!(now.reads("deniz") == ["dev_d"] || way == NEW);
+        assert_eq!(now.one("dev_x").key, Some(public(5)), "{way:?}");
+        assert_eq!(now.way("dev_x"), after, "{way:?}");
+        assert_eq!(now.reads("deniz"), ["dev_d"]);
     }
     // Neither this computer nor one of somebody else's.
     let mut now = with(&[]);
     now.takes_list(
         &own(),
         &[person("mert", &[("dev_d", 1), ("dev_1", 9)])],
-        true,
-        NOW + 9,
+        None,
+        at(NOW + 9),
     );
     assert!(now.who("mert").computers.is_empty());
     assert_eq!(now.who("deniz").computers.len(), 1);
+}
+
+/// N-5, N-11: a list says nothing better of somebody than what stands here.
+#[test]
+fn n_5_a_list_makes_nobody_known_who_is_here_and_renames_nobody() {
+    let takes = |known: &mut Known, people: &[PersonComputers], at: At| {
+        known.takes_list(&own(), people, None, at);
+        assert_eq!(known.who("deniz").login, "deniz");
+    };
+    // Another computer of somebody who is on the list waits, as if the server had named it.
+    let mut known = deniz();
+    let more = [person("deniz", &[("dev_d", 1), ("dev_n", 5)])];
+    takes(&mut known, &more, at(NOW + 9));
+    let new = known.one("dev_n");
+    assert_eq!((new.way, new.key.clone()), (NEW, Some(public(5))));
+    assert_eq!(known.reads("deniz"), ["dev_d"]);
+
+    // The first key of one that had none, as long as the server's would be taken, too.
+    for (when, way) in [
+        (at(NOW + 9), Way::FirstSight),
+        (late(NOW + 9), Way::NotConfirmed(Doubt::LateKey)),
+    ] {
+        let mut known = Known::default();
+        known.takes(&team(&[person("deniz", &[("dev_d", 0)])]), first());
+        takes(&mut known, &[person("deniz", &[("dev_d", 1)])], when);
+        assert_eq!(known.way("dev_d"), way);
+    }
+
+    // Two lists that call an account by two names: which is right only its person can say.
+    let mut known = with(&[("dev_x", 5)]);
+    known.sets("dev_x", Way::Code);
+    let mut renamed = person("deniz", &[("dev_d", 1), ("dev_x", 5)]);
+    renamed.login = "can".into();
+    takes(&mut known, &[renamed], at(NOW + 9));
+    assert_eq!(known.who("deniz").called.as_deref(), Some("can"));
+    assert_eq!(known.way("dev_d"), Way::NotConfirmed(Doubt::SameLogin));
+    assert_eq!(known.way("dev_x"), Way::Code, "that was compared here");
+}
+
+/// N-5: what a room says of somebody new goes only where this very list marked them.
+#[test]
+fn n_5_a_list_does_not_take_back_that_somebody_was_new() {
+    let mut known = deniz();
+    let both = [
+        person("deniz", &[("dev_d", 1)]),
+        person("mert", &[("dev_m", 3)]),
+    ];
+    known.takes(&team(&both), at(NOW + 1));
+    known.takes_list(&own(), &both[..1], None, at(NOW + 9));
+    known.takes_list(&own(), &both[1..], Some(NOW + 9), at(NOW + 10));
+    assert_eq!(known.who("deniz").teams[TEAM], None);
+    assert_eq!(known.who("mert").teams[TEAM], Some(NOW + 1));
+}
+
+/// Words with this many computers, `dev_<from>` and on.
+fn many(from: usize, count: usize) -> Vec<String> {
+    (from..from + count).map(|n| format!("dev_{n}z")).collect()
+}
+
+fn says(known: &mut Known, from: &str, n: u64, here: &[String], gone: &[String]) -> Heard {
+    let here: Vec<_> = here.iter().map(|d| (d.as_str(), 5)).collect();
+    let gone: Vec<_> = gone.iter().map(String::as_str).collect();
+    known.told(from, &word(n, &here, &gone))
+}
+
+/// One person has room for so many computers of each kind. What goes beyond concerns them alone, and
+/// never keeps out that a computer is gone.
+#[test]
+fn n_8_a_word_fills_no_more_than_the_room_of_its_person() {
+    let mut known = with(&[("dev_e", 6), ("dev_l", 7)]);
+    known.sets("dev_e", Way::Introduced);
+    known.told("dev_e", &word(1, &[], &["dev_l"]));
+    // More than anybody has: nothing of it is taken, and a word of the usual size still is.
+    let before = known.clone();
+    for (here, gone) in [(many(0, 101), many(0, 0)), (many(0, 1), many(200, 101))] {
+        assert_eq!(says(&mut known, "dev_d", 9, &here, &gone), Heard::No);
+        assert!(known == before);
+    }
+    for n in 1..=9 {
+        let from = usize::try_from(n).unwrap() * 1000;
+        let (here, gone) = (many(from, 40), many(from + 500, 60));
+        assert_eq!(says(&mut known, "dev_d", n, &here, &gone), Heard::Taken);
+    }
+    let count = |known: &Known, its: fn(Way) -> bool| {
+        let computers = known.who("deniz").computers.iter();
+        computers.filter(|c| its(c.way)).count()
+    };
+    assert_eq!(count(&known, Way::is_known), 100);
+    assert_eq!(count(&known, |way| way == Way::Gone), 100);
+    // Those that were here before them are, and one of them can still take out the other.
+    assert_eq!(known.way("dev_l"), Way::Gone);
+    assert_eq!(known.reads("deniz"), ["dev_d", "dev_e"]);
+    let word = word(2, &[("dev_new", 8)], &["dev_l", "dev_d"]);
+    assert_eq!(known.told("dev_e", &word), Heard::Taken);
+    assert_eq!(known.way("dev_d"), Way::Gone);
+    assert_eq!(known.way("dev_new"), Way::Introduced);
+}
+
+/// Those that the server names now make no room for others: then the word is refused as a whole.
+#[test]
+fn n_8_a_word_takes_no_place_of_a_computer_that_is_there() {
+    let its = many(0, 80);
+    let its: Vec<_> = its.iter().map(|d| (d.as_str(), 5)).collect();
+    let mut known = Known::default();
+    known.takes(&team(&[person("deniz", &its)]), first());
+    let before = known.clone();
+    let gone = many(900, 1);
+    assert_eq!(
+        says(&mut known, "dev_0z", 1, &many(200, 21), &gone),
+        Heard::No
+    );
+    assert!(known == before);
+    assert_eq!(
+        says(&mut known, "dev_0z", 1, &many(200, 20), &gone),
+        Heard::Taken
+    );
+    assert_eq!(known.reads("deniz").len(), 80);
+    assert_eq!(known.way("dev_219z"), Way::Introduced);
+}
+
+/// Nobody runs out of room by logging in anew: those that nobody names any more make room, the oldest
+/// first, and that they had a key is not forgotten (3.5).
+#[test]
+fn n_8_computers_of_long_ago_make_room_for_new_ones() {
+    let mut known = deniz();
+    for n in 1..=150 {
+        let device = format!("dev_{n}a");
+        let now = [person("deniz", &[(&device, 5)])];
+        known.takes(&team(&now), at(NOW + n));
+        assert_eq!(known.way(&device), NEW, "{n}");
+        assert!(known.press(&own(), &device, NOW + n));
+    }
+    let deniz = known.who("deniz");
+    assert!(deniz.computers.len() <= 101 && deniz.has_key());
+    assert!(deniz.computers.iter().all(|c| c.device != dev("dev_d")));
+    assert_eq!(known.reads("deniz"), ["dev_150a"]);
+}
+
+/// N-2, N-3: whose a computer is, the server's first word of it says, not a teammate's.
+#[test]
+fn n_8_a_computer_that_only_a_word_gave_to_somebody_gives_way() {
+    let claims = [
+        word(1, &[("dev_m", 7), ("dev_2", 8)], &[]),
+        word(1, &[], &["dev_m", "dev_2"]),
+    ];
+    for claim in &claims {
+        let mut known = deniz();
+        assert_eq!(known.told("dev_d", claim), Heard::Taken);
+        let all = [
+            person("deniz", &[("dev_d", 1)]),
+            person("mert", &[("dev_m", 3)]),
+        ];
+        known.takes(&team(&all), at(NOW + 60));
+        known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), at(NOW + 60));
+        assert_eq!(known.reads("mert"), ["dev_m"]);
+        assert_eq!(known.one("dev_m").key, Some(public(3)));
+        assert_eq!(known.way("dev_2"), NEW);
+        assert_eq!(known.who("deniz").computers.len(), 1);
+
+        // Once the server has named it for somebody it stays theirs.
+        let other = [person("deniz", &[("dev_d", 1), ("dev_m", 3)])];
+        known.takes(&team(&other), at(NOW + 70));
+        assert_eq!(known.who("mert").computers.len(), 1);
+        assert_eq!(known.who("deniz").computers.len(), 1);
+    }
+    // Also where a word had named it for them before.
+    let mut known = deniz();
+    known.told("dev_d", &word(1, &[("dev_x", 7)], &[]));
+    for login in ["deniz", "mert"] {
+        let whole = team(&[person(login, &[("dev_x", 7)])]);
+        known.takes(&whole, at(NOW + 80));
+        assert_eq!(known.who("deniz").computers.len(), 2, "{login}");
+    }
+    assert!(known.who("mert").computers.is_empty());
 }
 
 #[test]
@@ -661,6 +833,12 @@ fn n_7_what_is_taken_out_here_is_said_to_others() {
     );
     assert!(known.has_compared(&own(), &dev("dev_2"), NOW + 2));
     assert_eq!(known.removed, [dev("dev_unknown")]);
+    // Neither this computer nor one of somebody else's.
+    for device in ["dev_1", "dev_d"] {
+        known.takes_out(&own(), &dev(device), NOW + 3);
+    }
+    assert_eq!(known.removed, [dev("dev_unknown")]);
+    assert_eq!(known.reads("deniz"), ["dev_d"]);
 }
 
 /// N-8: in one's own account a word gives no more than its writer has. So nobody that only the
@@ -735,7 +913,7 @@ fn n_8_a_word_gives_no_more_than_its_writer_has() {
     let mut new = Known::default();
     new.takes(&ours(&more), first());
     for part in known.list_for(&dev("dev_n")) {
-        new.takes_list(&own(), &part, true, NOW + 9);
+        new.takes_list(&own(), &part, None, at(NOW + 9));
     }
     assert_eq!(new.way("dev_y"), Way::FirstSight);
     assert!(!new.has_word(&own(), false));

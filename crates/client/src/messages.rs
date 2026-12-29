@@ -748,6 +748,11 @@ pub enum LineCase {
     /// The server gave this login another account, and it goes on with the list of the one before
     /// (N-13).
     WentOn,
+    /// Another computer of this person's own account that the server named on the first day, and
+    /// nobody confirmed since: it gets their messages.
+    OwnFirstSeen,
+    /// A login under another name came in the place of one here, so nobody is known yet.
+    FirstDayAgain,
     /// One that this surface has no words for; it shows nothing.
     #[serde(other)]
     Unknown,
@@ -1777,6 +1782,8 @@ mod tests {
             "list_unreadable",
             "code_used_up",
             "went_on",
+            "own_first_seen",
+            "first_day_again",
         ];
         for name in names {
             let case: LineCase = serde_json::from_value(name.into()).unwrap();

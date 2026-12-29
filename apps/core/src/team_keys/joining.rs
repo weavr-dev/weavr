@@ -55,6 +55,10 @@ impl Moment {
             at: Instant::now(),
         }
     }
+
+    pub(super) fn ms(self) -> i64 {
+        self.ms
+    }
 }
 
 /// Something that one computer has to confirm.
@@ -98,11 +102,15 @@ struct Owed {
     until: Instant,
 }
 
-/// The computer that took the code shown here: its list is taken, each part once.
+/// The computer of this account that was just compared: its list comes, each part once.
 struct Trusted {
     device: DeviceId,
+    /// Whether it is taken: only where this computer joins (N-5).
+    takes: bool,
     until: Instant,
     taken: BTreeSet<String>,
+    /// When the first part was taken.
+    since: Option<i64>,
 }
 
 #[derive(Default)]
@@ -461,8 +469,8 @@ impl Keys {
         true
     }
 
-    /// Takes a part of the list of a computer, right after it took the code shown here and each
-    /// part once. Whether it is to be confirmed.
+    /// Takes a part of the list of a computer, right after the two compared and each part once.
+    /// Whether it is to be confirmed.
     fn takes(
         &self,
         account: &Account,
@@ -477,14 +485,16 @@ impl Keys {
             tracing::warn!("a list that nobody asked for is not taken");
             return false;
         };
-        if trusted.taken.contains(id) {
+        // One that was there before has no use for it, and says that it need not come again.
+        if !trusted.takes || trusted.taken.contains(id) {
             return true;
         }
-        let is_first = trusted.taken.is_empty();
-        let take = |known: &mut Known| known.takes_list(account, people, is_first, now.ms);
+        let (since, at) = (trusted.since, self.at(now));
+        let take = |known: &mut Known| known.takes_list(account, people, since, at);
         let is_taken = self.change(account, take).is_some();
         if is_taken {
             trusted.taken.insert(id.to_owned());
+            trusted.since.get_or_insert(now.ms);
         }
         is_taken
     }
@@ -614,17 +624,7 @@ impl Keys {
             }
             Err(NotCompared::Failed) => return None,
         };
-        let known = self.change(&own.account, |known| {
-            let is_there = known.has_compared(&own.account, from, now.ms);
-            is_there.then(|| known.clone())
-        });
-        let known = known.flatten()?;
-        let mut mine = known.to_compare(&own.account, None).into_iter();
-        joins.owed = mine.find(|t| t.computer.device == *from).map(|to| Owed {
-            to,
-            parts: known.list_for(from).into_iter().enumerate().collect(),
-            until: now.at + CODE_LIFE,
-        });
+        self.have_compared(own, &mut joins, from, now)?;
         if let Some(typed) = joins.typed.take() {
             let _ = typed.done.send(from.clone());
         }
@@ -643,7 +643,6 @@ impl Keys {
         joins.shown.take_if(|shown| now.at >= shown.until);
         let shown = joins.shown.as_mut()?;
         let ended = shown.answered.remove(from)?.finish(third);
-        let is_own = shown.whose == own.account.account_id;
         if let Err(why) = ended {
             joins.is_used_up(now.ms);
             drop(joins);
@@ -653,15 +652,40 @@ impl Keys {
             return None;
         }
         joins.shown = None;
-        self.change(&own.account, |known| {
-            known.has_compared(&own.account, from, now.ms)
+        self.have_compared(own, &mut joins, from, now);
+        None
+    }
+
+    /// The code was right and so is the key. Two of one account give each other their list, whichever
+    /// of them showed the code: nobody can tell from that which one is new.
+    fn have_compared(
+        &self,
+        own: &Linked,
+        joins: &mut Joins,
+        with: &DeviceId,
+        now: Moment,
+    ) -> Option<()> {
+        let known = self.change(&own.account, |known| {
+            let takes = known.is_new_here(&own.here.computer.device, now.ms);
+            let is_there = known.has_compared(&own.account, with, now.ms);
+            is_there.then(|| (known.clone(), takes))
         });
-        joins.trusted = is_own.then(|| Trusted {
-            device: from.clone(),
+        let (known, takes) = known.flatten()?;
+        let mut mine = known.to_compare(&own.account, None).into_iter();
+        let to = mine.find(|t| t.computer.device == *with);
+        joins.trusted = to.is_some().then(|| Trusted {
+            device: with.clone(),
+            takes,
             until: now.at + CODE_LIFE,
             taken: BTreeSet::new(),
+            since: None,
         });
-        None
+        joins.owed = to.map(|to| Owed {
+            to,
+            parts: known.list_for(with).into_iter().enumerate().collect(),
+            until: now.at + CODE_LIFE,
+        });
+        Some(())
     }
 
     // ---- What the person sees and does -----------------------------------------------------------
@@ -686,6 +710,15 @@ impl Keys {
         known.shown_one(account, device.as_str())
     }
 
+    /// The one of this person's own computers with that name or id, if the list has just one.
+    pub(crate) fn own_computer(&self, account: &Account, wanted: &str) -> Option<KnownComputer> {
+        let own = self.people(account, None).ok()?;
+        let all = own.into_iter().flat_map(|person| person.computers);
+        let wanted_name = wanted.to_lowercase();
+        let mut its = all.filter(|c| c.device == wanted || c.name.to_lowercase() == wanted_name);
+        its.next().filter(|_| its.next().is_none())
+    }
+
     /// Since when the code that is shown here does not work any more, if wrong ones used it up.
     pub(crate) fn used_up(&self) -> Option<i64> {
         self.joins().used_up
@@ -697,33 +730,29 @@ impl Keys {
     }
 
     /// This computer has just been logged in: until another one of the account knows it, it says
-    /// that it is new (N-5).
-    pub(crate) fn is_logged_in(&self, account: &Account) {
+    /// that it is new (N-5). `works`: the accounts of this computer whose login works.
+    pub(crate) fn is_logged_in(&self, account: &Account, works: &BTreeSet<String>, now: Moment) {
         let Ok(device) = DeviceId::read(&account.device_id) else {
             return;
         };
-        self.change(account, |known| {
-            (known.joins, known.joins_since) = (Some(device), now_ms());
+        let now = now.ms;
+        let noted = known::change_beside(&self.paths, account, |known, others| {
+            known.begins_again(account, others, works, now);
+            known.takes_a_list = (!known.begun).then(|| device.clone());
+            (known.joins, known.joins_since) = (Some(device), now);
         });
-    }
-
-    /// The person takes `device` out of the account here; the server is asked next. Noted first, so
-    /// that others are told also where a stop comes between (N-7).
-    pub(crate) fn is_leaving(&self, account: &Account, device: &str) {
-        if let Ok(device) = DeviceId::read(device) {
-            self.change(account, |known| known.leaving.insert(device));
+        if let Err(e) = noted {
+            tracing::warn!(kind = ?e.kind(), "that this computer is new was not written down");
         }
     }
 
-    /// The server took it out, or did not.
-    pub(crate) fn has_left_account(&self, account: &Account, device: &str, is_out: bool) {
+    /// The person takes `device` out of the account here (N-7). Whether that is written down.
+    pub(crate) fn takes_out(&self, account: &Account, device: &str) -> bool {
         let Ok(device) = DeviceId::read(device) else {
-            return;
+            return false;
         };
-        self.change(account, |known| match is_out {
-            true => known.takes_out(account, &device, now_ms()),
-            false => drop(known.leaving.remove(&device)),
-        });
+        let taken = self.change(account, |known| known.takes_out(account, &device, now_ms()));
+        taken.is_some()
     }
 }
 

@@ -846,6 +846,11 @@ pub(crate) fn account_failure(
             "error.device_not_found",
             Some(("device", about.as_str())),
         ),
+        "removed_here_only" => (
+            EXIT_UNREACHABLE,
+            "error.removed_here_only",
+            Some(("device", about.as_str())),
+        ),
         "device_ambiguous" => (
             EXIT_USAGE,
             "error.device_ambiguous",

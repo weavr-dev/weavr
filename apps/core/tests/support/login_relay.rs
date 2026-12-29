@@ -31,6 +31,8 @@ pub struct Said {
     /// it answers that it cannot, or that it did if `does_all`.
     pub rest: Vec<(String, String)>,
     pub does_all: bool,
+    /// How it says that it cannot.
+    pub refuses: Option<StatusCode>,
     pub server: String,
     /// The first word of each link in turn.
     pub hellos: Vec<Value>,
@@ -151,7 +153,7 @@ pub async fn relay(said: &Arc<Mutex<Said>>) -> String {
         said.rest.push((bearer(&headers), what));
         match said.does_all {
             true => StatusCode::NO_CONTENT,
-            false => StatusCode::SERVICE_UNAVAILABLE,
+            false => said.refuses.unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
         }
     };
     let routes = Router::new()

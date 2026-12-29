@@ -28,6 +28,8 @@ struct World {
     lies: Vec<(&'static str, &'static str, String)>,
     /// To the first of these the server does not name the second.
     hidden: Option<(&'static str, &'static str)>,
+    /// To this one it does not say what is its account's own.
+    unsaid: Option<&'static str>,
     /// Computers that ended at the server, and those that it goes on naming all the same.
     ended: BTreeSet<&'static str>,
     start: Instant,
@@ -67,6 +69,7 @@ impl World {
             after: Duration::ZERO,
             carried: Vec::new(),
             hidden: None,
+            unsaid: None,
         }
     }
 
@@ -90,7 +93,8 @@ impl World {
     fn logs_in(&mut self, login: &str, device: &str) {
         self.add(login, device);
         let new = self.pcs.last().unwrap();
-        new.keys.is_logged_in(&new.account);
+        new.keys
+            .is_logged_in(&new.account, &BTreeSet::new(), self.now());
         self.names();
     }
 
@@ -158,6 +162,9 @@ impl World {
             let all: Vec<_> = accounts.iter().map(|a| of(a)).collect();
             let own = vec![of(&to.account.account_id)];
             for (team, people) in [(Some("team_1"), all), (None, own)] {
+                if team.is_none() && self.unsaid == Some(&*to.account.device_id) {
+                    continue;
+                }
                 let body = json!({"people": people});
                 let mut e =
                     weavr_protocol::from_relay(Kind::Computers, "msg_c".into(), "x".into(), body);
@@ -453,25 +460,186 @@ fn ac_15_with_a_false_key_a_code_confirms_nothing() {
     assert!(one.other_key.is_some() && !world.reads("dev_d", "elif").contains(&"dev_e3".into()));
 }
 
-/// What the server told the new computer on its first day does not count against the list.
+/// Wherever the code is shown and wherever it is typed: the new computer hears whom the other one
+/// knows. Where that is not what the server told it, nothing goes there, also once the server names
+/// the right key.
 #[test]
-fn n_5_the_list_puts_right_what_the_server_said_to_the_new_one() {
-    let mut world = four();
-    world.lies.push(("dev_e3", "dev_d", some_key()));
-    world.logs_in("elif", "dev_e3");
-    let believed = world.known("dev_e3").one("dev_d").key.clone();
-    assert!(world.joins("dev_e3", "dev_e1"));
+fn n_5_the_new_computer_gets_the_list_whichever_of_the_two_shows_the_code() {
+    for (shows, types) in [("dev_e3", "dev_e1"), ("dev_e1", "dev_e3")] {
+        let mut world = four();
+        world.lies.push(("dev_e3", "dev_d", some_key()));
+        world.logs_in("elif", "dev_e3");
+        assert_eq!(world.reads("dev_e3", "deniz"), ["dev_d"]);
+        assert!(world.joins(shows, types));
+        world.turn();
+        let one = world.known("dev_e3").one("dev_d").clone();
+        assert!(one.told_other.is_some(), "typed at {types}");
+        world.lies.clear();
+        world.names();
+        assert!(world.reads("dev_e3", "deniz").is_empty());
+        assert_eq!(world.reads("dev_e3", "mert"), ["dev_m"]);
+        assert_eq!(world.reads("dev_e1", "deniz"), ["dev_d"]);
+    }
+}
+
+/// A computer that was there before the new one, in each way in which it could still count as one
+/// that joins. Whichever of the two shows the code, it learns no key and nobody becomes known there.
+#[test]
+fn n_5_the_computer_that_was_there_before_keeps_what_it_knows() {
+    let cases = [
+        "alone",
+        "answered",
+        "never answered",
+        "late",
+        "logged in anew",
+        "switched",
+    ];
+    // What the new one is told of mert: another key, or nothing of their computer. And how long
+    // after its login the first one is asked: a list is taken within a fortnight.
+    let all = cases.map(|case| [(case, true, 13), (case, false, 13)]);
+    let long = ["never answered", "late"].map(|case| [(case, true, 14), (case, false, 14)]);
+    for (case, is_other_key, days) in all.into_iter().chain(long).flatten() {
+        for is_shown_there in [true, false] {
+            let what = format!("{case}, {is_other_key}, {days}, shown there: {is_shown_there}");
+            let mut world = World::empty();
+            world.add("elif", "dev_o");
+            world.add("mert", "dev_m");
+            let old = world.pc("dev_o");
+            old.keys
+                .is_logged_in(&old.account, &BTreeSet::new(), world.now());
+            match case {
+                "answered" => {
+                    world.add("elif", "dev_x");
+                    let other = world.pc("dev_x");
+                    other
+                        .keys
+                        .is_logged_in(&other.account, &BTreeSet::new(), world.now());
+                }
+                "never answered" => {
+                    world.add("elif", "dev_x");
+                    world.pcs.last_mut().unwrap().is_on = false;
+                }
+                "late" => world.unsaid = Some("dev_o"),
+                _ => {}
+            }
+            world.names();
+            world.turn();
+            let old = world.pc("dev_o");
+            match case {
+                "logged in anew" => {
+                    old.keys
+                        .is_logged_in(&old.account, &BTreeSet::new(), world.now())
+                }
+                "switched" => {
+                    old.keys.ends();
+                    old.keys.begins(&old.account).unwrap();
+                }
+                _ => {}
+            }
+            // Days later, on another link: a second computer of mert that nobody confirmed.
+            world.passes(Duration::from_secs(days * 24 * 3600));
+            world.unsaid = None;
+            world.add("mert", "dev_p");
+            world.pc("dev_o").keys.begins(&world.pc("dev_o").account);
+            // The new one is told something else of mert, and of somebody whom nobody here knows.
+            match is_other_key {
+                true => world.lies = vec![("dev_n", "dev_m", some_key())],
+                false => world.hidden = Some(("dev_n", "dev_m")),
+            }
+            world.logs_in("elif", "dev_n");
+            let ada = json!([{"account": "acc_ada", "login": "ada", "computers": []}]);
+            let ada: Vec<PersonComputers> = serde_json::from_value(ada).unwrap();
+            let new = world.pc("dev_n");
+            let learns = |known: &mut Known| {
+                known.takes_list(&new.account, &ada, Some(0), new.keys.at(world.now()));
+            };
+            known::change(&new.keys.paths, &new.account, learns).unwrap();
+            assert_eq!(world.way("dev_n", "dev_p"), Way::FirstSight, "{what}");
+
+            let before = world.known("dev_o");
+            assert_eq!(before.way("dev_p"), NEW, "{what}");
+            let (shows, types) = match is_shown_there {
+                true => ("dev_o", "dev_n"),
+                false => ("dev_n", "dev_o"),
+            };
+            assert!(world.joins(shows, types), "{what}");
+            world.turn();
+            let after = world.known("dev_o");
+            assert_eq!(after.way("dev_n"), Way::Code, "{what}");
+            // It does not take the list at all, but where nobody could tell that it was first.
+            let has_ada = after.people.iter().any(|p| p.login == "ada");
+            let is_open = ["never answered", "late"].contains(&case) && days < 14;
+            assert_eq!(has_ada, is_open, "{what}");
+            for device in ["dev_m", "dev_p"] {
+                let (one, was) = (after.one(device), before.one(device));
+                assert_eq!(one.key, was.key, "{what}: {device}");
+                // There, whom the list does not name waits, and nobody becomes known.
+                let waits = is_open && !is_other_key && device == "dev_m";
+                let way = if waits { NEW } else { was.way };
+                assert_eq!(one.way, way, "{what}: {device}");
+            }
+            let to_mert: &[&str] = if is_open { &[] } else { &["dev_m"] };
+            assert_eq!(world.reads("dev_o", "mert"), to_mert, "{what}");
+        }
+    }
+}
+
+/// N-5: so long after its login a computer takes the list of another one, by its own clock.
+#[test]
+fn n_5_a_list_is_taken_within_a_fortnight_after_the_login() {
+    const DAY: i64 = 24 * 3600 * 1000;
+    for (after_ms, takes) in [(14 * DAY - 1, true), (14 * DAY, false), (-1, false)] {
+        let mut world = four();
+        world.logs_in("elif", "dev_e3");
+        let new = world.pc("dev_e3");
+        let logged_in = world.now().ms() - after_ms;
+        let change = |known: &mut Known| known.joins_since = logged_in;
+        known::change(&new.keys.paths, &new.account, change).unwrap();
+        let right = world.pc("dev_d").public.clone();
+        let other = |known: &mut Known| {
+            let mut all = known.people.iter_mut().flat_map(|p| &mut p.computers);
+            let one = all.find(|c| c.device.as_str() == "dev_d").unwrap();
+            one.key = Some(PublicKey::read(&some_key()).unwrap());
+        };
+        known::change(&new.keys.paths, &new.account, other).unwrap();
+        assert!(world.joins("dev_e3", "dev_e1"), "compared all the same");
+        world.turn();
+        let one = world.known("dev_e3").one("dev_d").clone();
+        assert!(one.key.as_ref() != Some(&PublicKey::read(&right).unwrap()));
+        assert_eq!(one.told_other.is_some(), takes, "{after_ms}");
+        assert_eq!(world.way("dev_e3", "dev_e1"), Way::Code);
+    }
+}
+
+/// One person's computer that says more and more of its account stops nobody else.
+#[test]
+fn n_8_what_one_person_says_leaves_the_list_of_the_others_open() {
+    let mut world = World::new(&[("elif", "dev_e"), ("deniz", "dev_d"), ("mert", "dev_m")]);
     world.turn();
-    let one = world.known("dev_e3").one("dev_d").clone();
-    let right = PublicKey::read(&world.pc("dev_d").public).unwrap();
-    assert!(one.key == Some(right) && one.key != believed);
-    assert!(
-        world.reads("dev_e3", "deniz").is_empty(),
-        "the server names the false one still"
-    );
-    world.lies.clear();
+    let of = |device: &str| world.pc(device).keys.linked().unwrap().here;
+    let (from, to) = (of("dev_m"), of("dev_e"));
+    let to = There {
+        computer: to.computer.clone(),
+        key: to.key.public().clone(),
+    };
+    for n in 1..=60_u64 {
+        // More than a word can have, and then as many as one has.
+        let count = if n < 20 { 400 } else { 100 };
+        let gone = (0..count).map(|i| DeviceId::read(&format!("dev_{n}x{i}")).unwrap());
+        let note = Note::Introduction {
+            n,
+            here: vec![],
+            gone: gone.collect(),
+        };
+        let (_, note) = locked(&from, &to, &note, None).unwrap();
+        world.carries("dev_m", vec![note]);
+    }
+    world.add("can", "dev_c");
     world.names();
-    assert_eq!(world.reads("dev_e3", "deniz"), ["dev_d"]);
+    assert!(world.pc("dev_e").keys.is_told(Some("team_1")));
+    for login in ["deniz", "mert", "can"] {
+        assert_eq!(world.reads("dev_e", login).len(), 1, "{login}");
+    }
 }
 
 #[test]
@@ -647,8 +815,7 @@ fn n_7_removing_reaches_everybody_whatever_the_server_names() {
     let mut world = four();
     world.turns("dev_m", false);
     let one = world.pc("dev_e1");
-    one.keys.is_leaving(&one.account, "dev_e2");
-    one.keys.has_left_account(&one.account, "dev_e2", true);
+    assert!(one.keys.takes_out(&one.account, "dev_e2"));
     world.turn();
     assert_eq!(
         (world.way("dev_e1", "dev_e2"), world.way("dev_d", "dev_e2")),
@@ -668,7 +835,7 @@ fn n_7_two_that_remove_each_other_are_both_not_confirmed() {
         let mut world = four();
         for (by, device) in [("dev_e1", "dev_e2"), ("dev_e2", "dev_e1")] {
             let pc = world.pc(by);
-            pc.keys.has_left_account(&pc.account, device, true);
+            assert!(pc.keys.takes_out(&pc.account, device));
         }
         for by in order {
             let due = world.pc(by).keys.due(world.now());
@@ -681,32 +848,6 @@ fn n_7_two_that_remove_each_other_are_both_not_confirmed() {
             }
             assert!(world.reads(at, "elif").is_empty());
         }
-    }
-}
-
-/// What was begun and not finished: the server's next list says whether it was done.
-#[test]
-fn n_7_a_stop_while_a_computer_is_taken_out_is_put_right() {
-    for is_out in [true, false] {
-        let mut world = four();
-        let one = world.pc("dev_e1");
-        one.keys.is_leaving(&one.account, "dev_e2");
-        if is_out {
-            world.ended.insert("dev_e2");
-        }
-        world.names();
-        world.turn();
-        let way = if is_out { Way::Gone } else { Way::FirstSight };
-        assert_eq!(
-            (world.way("dev_e1", "dev_e2"), world.way("dev_d", "dev_e2")),
-            (way, way)
-        );
-        assert!(world.known("dev_e1").leaving.is_empty());
-        // One that the server refused stays.
-        let one = world.pc("dev_e1");
-        one.keys.is_leaving(&one.account, "dev_e2");
-        one.keys.has_left_account(&one.account, "dev_e2", false);
-        assert!(world.known("dev_e1").leaving.is_empty());
     }
 }
 
@@ -799,7 +940,7 @@ fn a_note_goes_again_until_it_is_confirmed_with_growing_waits() {
     assert!(world.joins("dev_e2", "dev_e1"));
     world.turn();
     let one = world.pc("dev_e1");
-    one.keys.has_left_account(&one.account, "dev_e2", true);
+    assert!(one.keys.takes_out(&one.account, "dev_e2"));
     let mut sent = Vec::new();
     for second in (0..4_000_u64).step_by(10) {
         world.after = Duration::from_secs(second);
@@ -832,7 +973,7 @@ fn a_note_goes_again_until_it_is_confirmed_with_growing_waits() {
     all.extend(logins);
     let world = World::new(&all);
     let one = world.pc("dev_e1");
-    one.keys.has_left_account(&one.account, "dev_e2", true);
+    assert!(one.keys.takes_out(&one.account, "dev_e2"));
     let turns = [(); 3].map(|()| one.keys.due(world.now()).len());
     assert_eq!(turns, [AT_A_TURN, 5, 0]);
 }
@@ -842,7 +983,7 @@ fn a_note_goes_again_until_it_is_confirmed_with_growing_waits() {
 fn n_8_a_word_is_written_down_before_it_is_said() {
     let world = four();
     let one = world.pc("dev_e1");
-    one.keys.has_left_account(&one.account, "dev_e2", true);
+    assert!(one.keys.takes_out(&one.account, "dev_e2"));
     let file = one.dir.path().join("known-computers.json");
     let text = std::fs::read(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
@@ -860,7 +1001,7 @@ fn n_3_a_computer_that_is_not_confirmed_gets_no_word_back() {
     let mut world = four();
     world.logs_in("elif", "dev_e3");
     let new = world.pc("dev_e3");
-    new.keys.has_left_account(&new.account, "dev_e1", true);
+    assert!(new.keys.takes_out(&new.account, "dev_e1"));
     let due = new.keys.due(world.now());
     assert!(!due.is_empty());
     world.carried.clear();
@@ -894,7 +1035,8 @@ fn n_3_a_note_under_another_name_is_answered_to_nobody() {
 fn n_5_a_computer_that_the_others_know_does_not_ask_for_a_code() {
     let mut world = four();
     let one = world.pc("dev_e2");
-    one.keys.is_logged_in(&one.account);
+    one.keys
+        .is_logged_in(&one.account, &BTreeSet::new(), world.now());
     world.turns("dev_e1", false);
     world.turn();
     assert!(world.known("dev_e2").joins.is_some());

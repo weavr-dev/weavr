@@ -85,7 +85,12 @@ impl DaemonHandler {
             match request {
                 Request::AccountCheck => devices::check(paths).await,
                 Request::Devices => devices::list(paths).await,
-                Request::DeviceFind { device } => devices::find(paths, &device).await,
+                Request::DeviceFind { device } => {
+                    let found = devices::find(paths, &device).await;
+                    #[cfg(feature = "lock-messages")]
+                    let found = found.or_else(|no| self.finds_on_the_list(&device).ok_or(no));
+                    found
+                }
                 Request::Teams => teams::list(paths).await,
                 Request::TeamFind { team, member } => {
                     teams::find(paths, team.as_deref(), member.as_deref()).await
@@ -268,7 +273,10 @@ impl DaemonHandler {
             Some(kept) => (kept, end_at_relay(&account, &credential).await),
             None => {
                 #[cfg(feature = "lock-messages")]
-                self.team_keys.is_logged_in(&account);
+                {
+                    let now = crate::team_keys::Moment::now();
+                    self.team_keys.is_logged_in(&account, &self.working(), now);
+                }
                 if let Err(e) = credentials::keep(&self.paths, &account, &credential) {
                     end_at_relay(&account, &credential).await;
                     return Err(not_saved(e));
@@ -319,6 +327,16 @@ impl DaemonHandler {
     fn active_needs_login(&self) -> bool {
         let state = self.link.state();
         matches!(state, LinkState::Removed | LinkState::CredentialMissing) || self.key_is_lost()
+    }
+
+    /// The accounts here whose login works, as far as that is known without asking.
+    #[cfg(feature = "lock-messages")]
+    fn working(&self) -> std::collections::BTreeSet<String> {
+        let (here, kept) = credentials::accounts(&self.paths);
+        let here = here.filter(|_| !self.active_needs_login());
+        let kept = kept.into_iter().filter(|k| !k.needs_login);
+        let all = here.into_iter().chain(kept.map(|k| k.account));
+        all.map(|account| kept::id(&account)).collect()
     }
 
     /// The key of the active account for the team is gone. A registration gets no second one, so

@@ -8,13 +8,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use weavr_client::now_ms;
 use weavr_protocol::{ComputersBody, Envelope, Kind, PersonComputers, RELAY_ACCOUNT};
 
-use super::joining::Joins;
+use super::joining::{Joins, Moment};
 use super::key::{Keeper, Own};
 use super::known::{self, At, Known, MOST, Whole};
 use super::who::Here;
 use crate::account::Account;
 use crate::kept;
 use crate::paths::StatePaths;
+
+/// The first day is over so long after the list began, and with the link if that ends sooner (N-1).
+const FIRST_DAY_MS: i64 = 10 * 60 * 1000;
 
 /// The keys of this computer and what is known of others, for the account that is linked.
 pub(crate) struct Keys {
@@ -36,8 +39,8 @@ pub(super) struct OnLink {
     pub(super) own: Own,
     /// This computer as earlier registrations that have still to introduce this one (K-3).
     pub(super) earlier: Vec<Here>,
-    /// The list began on this link (N-1).
-    first_day: bool,
+    /// When the list began, if that was on this link (N-1).
+    began_ms: Option<i64>,
     /// Of whom the whole was named and taken.
     told: BTreeSet<About>,
     /// Teams of which the server names nobody: this account is not in them any more.
@@ -57,7 +60,7 @@ impl OnLink {
             account,
             own,
             earlier: Vec::new(),
-            first_day: false,
+            began_ms: None,
             told: BTreeSet::new(),
             left: BTreeSet::new(),
             parts: BTreeMap::new(),
@@ -138,9 +141,25 @@ impl Keys {
         Ok(known)
     }
 
+    /// Whether nobody was ever known here for `account`, nor for another one with its login. Only
+    /// then can a server that does not know locked messages be taken at its word (3.5). An error:
+    /// the list cannot be read, and nobody can tell.
+    pub(crate) fn knows_nobody(&self, account: &Account) -> io::Result<bool> {
+        known::is_nobody_known(&self.paths, account)
+    }
+
     /// Whether the server said on this link that this account is not in `team` any more.
     pub(crate) fn has_left(&self, team: &str) -> bool {
         self.link().as_ref().is_some_and(|l| l.left.contains(team))
+    }
+
+    /// Now, for what is learnt from another computer and not from the server.
+    pub(super) fn at(&self, now: Moment) -> At {
+        At {
+            now: now.ms(),
+            first_day: false,
+            last_day_over: (self.last_day_over)(),
+        }
     }
 
     pub(super) fn link(&self) -> MutexGuard<'_, Option<OnLink>> {
@@ -167,15 +186,26 @@ impl Keys {
             _ => Vec::new(),
         };
         let link = OnLink::new(account.clone(), own);
-        *self.link() = Some(OnLink { earlier, ..link });
-        self.joins().begins();
+        self.is_linked_as(OnLink { earlier, ..link });
         public
+    }
+
+    /// The list goes on with the one of another account before the server says anything (N-13).
+    fn is_linked_as(&self, link: OnLink) {
+        let goes_on = known::change_beside(&self.paths, &link.account, |known, others| {
+            known.goes_on(&link.account, others.values(), now_ms());
+        });
+        if let Err(e) = goes_on {
+            tracing::warn!(kind = ?e.kind(), "whether a list goes on cannot be told now");
+        }
+        *self.link() = Some(link);
+        self.joins().begins();
     }
 
     /// As [`Keys::begins`], with a key that no store was asked for.
     #[cfg(test)]
     pub(crate) fn begins_with(&self, account: &Account, own: Own) {
-        *self.link() = Some(OnLink::new(account.clone(), own));
+        self.is_linked_as(OnLink::new(account.clone(), own));
     }
 
     /// The account that was linked is not the one in use any more; its key is forgotten here.
@@ -247,30 +277,24 @@ impl Keys {
         let whole = Whole { team, people };
         let now = now_ms();
         let last_day_over = (self.last_day_over)();
-        let _one = known::alone();
-        let written = known::load(&self.paths).and_then(|mut all| {
-            let id = kept::id(&link.account);
-            let mut known = all.remove(&id).unwrap_or_default();
-            let before = known.clone();
-            known.goes_on(&link.account, all.values(), now);
-            let first_day = link.first_day || !known.begun;
+        let written = known::change_beside(&self.paths, &link.account, |known, others| {
+            // Also here: when the link began, the lists could perhaps not be read.
+            known.goes_on(&link.account, others.values(), now);
+            let begins = !known.begun;
+            let lasts = |began: i64| (0..FIRST_DAY_MS).contains(&(now - began));
+            let first_day = begins || link.began_ms.is_some_and(lasts);
             let at = At {
                 now,
                 first_day,
                 last_day_over,
             };
-            if let Err(why) = known.take(&link.account, &whole, at) {
-                return Ok(Err(why));
-            }
-            if known != before {
-                all.insert(id, known);
-                known::save(&self.paths, &all)?;
-            }
-            Ok(Ok(first_day))
+            known.take(&link.account, &whole, at).map(|()| begins)
         });
         match written {
-            Ok(Ok(first_day)) => {
-                link.first_day = first_day;
+            Ok(Ok(begins)) => {
+                if begins {
+                    link.began_ms = Some(now);
+                }
                 if let Some(team) = &whole.team {
                     match whole.people.is_empty() {
                         true => drop(link.left.insert(team.clone())),

@@ -583,11 +583,93 @@ fn the_list_has_room_for_so_many_and_forgets_nobody_for_more() {
     let mut known = Known::default();
     let over = known.take(&own(), &team(&[many(0, MOST + 1)]), first());
     assert_eq!((over, &known), (Err("too many"), &Known::default()));
-    known.takes(&team(&[many(0, MOST)]), first());
+    // One person has room for so many; the others in the same whole are taken as they are.
+    let mert = person("mert", &[("dev_m", 3)]);
+    known.takes(&team(&[many(0, MOST - 1), mert.clone()]), first());
+    assert_eq!(known.who("deniz").computers.len(), 100);
     let before = known.clone();
-    let more = known.take(&own(), &team(&[many(1, MOST)]), at(NOW + 1));
-    assert_eq!(more, Err("the list is full"));
-    assert!(known == before);
+    known.takes(&team(&[many(1000, MOST - 1), mert]), at(NOW + 1));
+    assert_eq!(known.reads("mert"), ["dev_m"]);
+    let deniz = known.who("deniz");
+    assert_eq!(deniz.computers.len(), 200, "as many that wait");
+    let stays = |c: &KnownComputer| deniz.computers.iter().any(|n| n.device == c.device);
+    assert!(before.who("deniz").computers.iter().all(stays));
+
+    // All of them together: what is new then is left out, and what is known is still compared.
+    let full = |from: usize| -> Vec<_> {
+        let its = |n: usize| PersonComputers {
+            account: format!("acc_p{}", from + n),
+            login: format!("p{}", from + n),
+            ..many((from + n) * 100, 99)
+        };
+        (0..50).map(its).collect()
+    };
+    let mut known = Known::default();
+    known.takes(&team(&full(0)), first());
+    known.takes(&team(&full(50)), at(NOW + 1));
+    let all = known
+        .people
+        .iter()
+        .map(|p| p.computers.len())
+        .sum::<usize>();
+    assert_eq!(all, MOST);
+    known.takes(&team(&full(0)), at(NOW + 2));
+    assert!(
+        known
+            .who("p49")
+            .computers
+            .iter()
+            .all(|c| c.unnamed.is_none())
+    );
+}
+
+/// N-5: whoever is the only computer of the account has nobody to join.
+#[test]
+fn n_5_a_computer_without_another_one_does_not_join() {
+    let this = || Some(DeviceId::read("dev_1").unwrap());
+    for (named, joins) in [
+        (&[][..], false),
+        (&[("dev_1", 9)], false),
+        (&[("dev_1", 9), ("dev_0", 8)], false),
+        // Also where Weavr is old there.
+        (&[("dev_1", 9), ("dev_2", 0)], true),
+    ] {
+        let mut known = Known {
+            joins: this(),
+            ..Known::default()
+        };
+        let earlier = DeviceId::read("dev_0").unwrap();
+        known.registrations = vec![Registration::new(&own().server, earlier, public(8))];
+        known.takes(&team(&[person("deniz", &[("dev_d", 1)])]), first());
+        assert_eq!(known.joins, this(), "a team says nothing of it");
+        known.takes(&ours(named), first());
+        assert_eq!(known.joins.is_some(), joins, "{named:?}");
+        // Later there is another one: that is the new one then.
+        known.takes(&ours(&[("dev_1", 9), ("dev_3", 3)]), at(NOW + 1));
+        assert_eq!(known.joins.is_some(), joins, "{named:?}");
+    }
+}
+
+#[test]
+fn a_list_with_a_field_that_was_dropped_can_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = StatePaths::at(dir.path());
+    let known = deniz();
+    save(&paths, &All::from([("a".to_owned(), known.clone())])).unwrap();
+    let text = std::fs::read_to_string(file(&paths)).unwrap();
+    assert!(!text.contains("leaving"));
+    let before = text.replacen("\"joins\":", "\"leaving\": [\"dev_2\"], \"joins\":", 1);
+    std::fs::write(file(&paths), before).unwrap();
+    assert!(load(&paths).unwrap()["a"] == known);
+}
+
+/// N-7: what was taken out before the server ever named it stays out.
+#[test]
+fn n_7_a_computer_that_was_taken_out_is_not_taken_on_the_first_day() {
+    let mut known = Known::default();
+    known.takes_out(&own(), &DeviceId::read("dev_2").unwrap(), NOW);
+    known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), first());
+    assert_eq!(known.way("dev_2"), Way::Gone);
 }
 
 /// Whatever a server names, in whatever order: after somebody is on the list, none of their
@@ -987,4 +1069,26 @@ fn ac_19_a_key_of_somebody_stays_known_and_one_that_is_not_confirmed_is_not_thei
     // Its person took it out of their account.
     known.people[0].computers[0].way = Way::Gone;
     assert_eq!((has(&known)[0], doubted(&known)[0]), (true, true));
+
+    // Beside another one without a key: the list of an own computer does not have it, or the same
+    // person comes as somebody else (N-13). Nothing goes to the other one unlocked all the same.
+    let mut before = Known::default();
+    let both = person("deniz", &[("dev_d", 1), ("dev_o", 0)]);
+    before.takes(&team(&[both]), first());
+    let mut known = before.clone();
+    known.takes_list(
+        &own(),
+        &[person("deniz", &[("dev_o", 0)])],
+        None,
+        at(NOW + 2),
+    );
+    assert_eq!(
+        (known.way("dev_d"), known.way("dev_o")),
+        (NEW, Way::FirstSight)
+    );
+    assert!(known.who("deniz").has_key() && !known.who("deniz").is_doubted());
+    before.people[0].computers.remove(0);
+    let mut next = Known::default();
+    next.goes_on(&anew(), [before].iter(), NOW + 3);
+    assert!(next.who("deniz").has_key());
 }
