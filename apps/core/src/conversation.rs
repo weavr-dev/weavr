@@ -276,6 +276,9 @@ struct Store {
     /// What belongs to accounts that were here before, for when they are back (`identity-2`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     others: Vec<Store>,
+    /// The file there could neither be read nor put aside yet, so nothing is written over it.
+    #[serde(skip)]
+    foreign: bool,
 }
 
 /// Whether its grant going ends it. An answer already on its way is the relay's to stop.
@@ -445,10 +448,10 @@ impl Conversations {
         link: Arc<Link>,
         registry: weavr_session::SessionRegistry,
     ) -> Conversations {
-        let store = std::fs::read(Self::file_of(&paths))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Store>(&b).ok())
-            .unwrap_or_default();
+        let kept = crate::files::read_or_put_aside::<Store>(&Self::file_of(&paths));
+        let foreign = kept.is_err();
+        let mut store = kept.ok().flatten().unwrap_or_default();
+        store.foreign = foreign;
         let conversations = Conversations {
             panes: Panes::new(registry, paths.clone()),
             paths,
@@ -523,8 +526,15 @@ impl Conversations {
         let out = change(store);
         store.count(&before);
         store.drop_old();
+        let file = Self::file_of(&self.paths);
+        if store.foreign
+            && let Err(e) = crate::files::put_aside(&file)
+        {
+            return (out, Err(e));
+        }
+        store.foreign = false;
         let bytes = serde_json::to_vec_pretty(store).map_err(io::Error::other);
-        let written = bytes.and_then(|b| crate::files::write(&Self::file_of(&self.paths), &b));
+        let written = bytes.and_then(|b| crate::files::write(&file, &b));
         (out, written)
     }
 
@@ -2003,6 +2013,26 @@ pub(crate) mod tests {
         let kept: Store = serde_json::from_slice(&kept).unwrap();
         let kept: Vec<bool> = kept.sent.iter().map(|x| x.unread).collect();
         assert_eq!(kept, [false, true, false]);
+    }
+
+    /// As the messages of a team (`conversation-4` S-8).
+    #[test]
+    fn a_file_that_cannot_be_read_is_put_aside_and_not_written_over() {
+        let f = fixture();
+        let file = Conversations::file_of(&f.c.paths);
+        std::fs::write(&file, "of before").unwrap();
+        let again = started(f.c.paths.clone(), f.c.runtime.clone());
+        again.update(|s| s.sent = vec![asked("req_1", false)]);
+        let all = std::fs::read_dir(file.parent().unwrap()).unwrap();
+        let aside = all.map(|f| f.unwrap().path());
+        let aside = aside.filter(|f| {
+            f.to_string_lossy()
+                .contains("conversations.json.unreadable-")
+        });
+        let aside: Vec<_> = aside.collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read(&aside[0]).unwrap(), b"of before");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("req_1"));
     }
 
     #[test]

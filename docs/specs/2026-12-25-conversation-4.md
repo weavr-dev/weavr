@@ -44,12 +44,14 @@ Goal: people of a team write to each other beside their terminals, and what some
 
 | # | Behaviour |
 | --- | --- |
-| S-1 | The server carries a message and keeps none (WR-SEC-07 and the data classes in `60`). It is kept on the sender's and the readers' computers, the newest 2,000 |
+| S-1 | The server carries a message and keeps none (WR-SEC-07 and the data classes in `60`). It is kept on the sender's and the readers' computers, up to 2,000 for each account (S-7) |
 | S-2 | If a reader's computers are off, the message waits at the sender and goes when both are on. The sender sees for whom it waits. After 14 days it is given up, and the sender is told |
 | S-3 | A message that comes twice is there once (WR-CODE-15) |
 | S-4 | The sender's own other computers get it too |
 | S-5 | Somebody who joins later does not get earlier messages. Somebody who left gets nothing more; what they have cannot be taken back |
-| S-6 | 🟡 The message waits for a reader until it is written down on one of their computers, not only until it was sent there: a computer that fell asleep still counts as linked for a while. That it is there does not say that it was read. Whoever left the team is not waited for any more |
+| S-6 | 🟡 The message waits for a reader until it is written down on one of their computers, not only until it was sent there: a computer that fell asleep still counts as linked for a while. That it is there does not say that it was read. Whoever left the team is not waited for any more. A computer says that it has a message only while the message is in its list after that was written down |
+| S-7 | 🟡 Beyond 2,000 the oldest message of whoever wrote most goes, for each account of the computer by itself. So nobody's many messages take the place of what somebody else wrote. One's own that still waits for a reader is not counted and never goes |
+| S-8 | 🟡 A list that is there and cannot be read is put aside under another name before a new one is written. The service notes that in its log |
 
 ### 3.3 Team commands
 

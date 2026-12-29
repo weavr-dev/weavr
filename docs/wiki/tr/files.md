@@ -36,7 +36,8 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `accounts` | Burada duran öteki hesaplar; her birinin paylaştıkları ve eşleştirilen tarayıcıları. Parola ve anahtar yoktur |
 | `grants.json` | Paylaştıkların |
 | `conversations.json` | Ekip arkadaşlarınla sorular ve yanıtlar |
-| `talk.json` | Ekip mesajları, en yeni 2.000 tanesi |
+| `talk.json` | Ekip mesajları, her hesap için en çok 2.000 tanesi |
+| `talk.json.unreadable-…`, `conversations.json.unreadable-…` | Bu ikisinden okunamayan biri. Weavr onu kenara koyar ve yenisine başlar |
 | `team-commands` | Ekip komutlarının yönergeleri, Weavr oluşturduysa |
 | `remote.json` | Uzaktan erişimin açık olup olmadığı, eşleştirdiğin tarayıcı ve telefonlar, mesajlarını hangilerinin görebildiği |
 | `notices.json` | Bu bilgisayarın telefonlarına bildirim gönderip gönderemeyeceği; bir kez değiştirdiysen |
