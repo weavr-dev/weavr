@@ -38,8 +38,10 @@ impl Known {
         people.collect()
     }
 
-    /// `used_up`: since when the code that is shown here does not work any more.
-    pub(super) fn lines(&self, own: &Account, used_up: Option<i64>, now: i64) -> Vec<TalkLine> {
+    /// How each computer is known, as far as there is something to say. What the server names, and
+    /// somebody new, have their lines beside those of messages. `used_up`: since when the code that
+    /// is shown here does not work any more.
+    pub(crate) fn lines(&self, own: &Account, used_up: Option<i64>, now: i64) -> Vec<TalkLine> {
         let mut lines = Vec::new();
         for person in &self.people {
             let is_own = person.account.as_str() == own.account_id;

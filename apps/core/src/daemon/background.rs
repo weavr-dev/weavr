@@ -80,6 +80,16 @@ impl DaemonHandler {
         });
     }
 
+    /// The list of known computers may have changed: others hear of it, and messages that waited for
+    /// that go on.
+    #[cfg(feature = "lock-messages")]
+    pub(super) fn computers_changed(&self) {
+        self.carry_notes();
+        if self.talk.computers_changed() {
+            self.link.reload();
+        }
+    }
+
     /// The same for what no event tells: a changed agent state, and a share that ended by itself.
     pub(super) fn look_at_shares(&self) {
         let me = self.me.clone();
@@ -149,12 +159,14 @@ impl LinkHooks for Hooks {
             return;
         };
         h.conversations.retry_ready();
+        #[cfg(feature = "lock-messages")]
+        if h.team_keys.turn() {
+            // Only the first word on a link names the key.
+            return h.link.reload();
+        }
         h.talk.turn();
         #[cfg(feature = "lock-messages")]
-        {
-            h.team_keys.turn();
-            h.carry_notes();
-        }
+        h.carry_notes();
         h.publish();
         let runtime = h.runtime.clone();
         runtime.spawn(async move { h.compare_shares(crate::teams::grants(&h.paths)).await });
@@ -170,6 +182,13 @@ impl LinkHooks for Hooks {
     fn removed(&self) {
         if let Some(h) = self.handler.upgrade() {
             h.drop_key(h.remote.removed());
+        }
+    }
+
+    #[cfg(feature = "lock-messages")]
+    fn server_time(&self, at: &str) {
+        if let (Some(h), Some(at)) = (self.handler.upgrade(), weavr_types::ms_of_iso8601(at)) {
+            h.last_day.saw(at);
         }
     }
 

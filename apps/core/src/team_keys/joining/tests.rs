@@ -770,6 +770,22 @@ fn n_3_a_computer_that_is_not_confirmed_gets_no_word_back() {
     }
 }
 
+/// The server says from which computer a note comes. The earlier key proves who wrote it, and
+/// nobody else hears that it arrived.
+#[test]
+fn n_3_a_note_under_another_name_is_answered_to_nobody() {
+    let mut world = World::new(&[("elif", "dev_e1"), ("deniz", "dev_d")]);
+    world.logs_in_again("dev_e1", "dev_e9");
+    world.logs_in("elif", "dev_e5");
+    let due = world.pc("dev_e9").keys.due(world.now());
+    let is_its = |e: &Envelope| e.body["device"] == "dev_d" && e.body.get("by").is_some();
+    let mut note = due.into_iter().find(is_its).unwrap();
+    stamp_sender(&mut note, "acc_elif", "dev_e5");
+    let back = world.pc("dev_d").keys.on_note(&note, world.now());
+    assert_eq!(back, Some(vec![]));
+    assert_eq!(world.way("dev_d", "dev_e5"), NEW);
+}
+
 /// Two that were there before keys came are not new to each other, whichever of them logs in or is
 /// updated later: the other one answers, and nobody is asked for a code.
 #[test]

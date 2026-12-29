@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_client::{KnownPerson, PairCode, TalkLine, now_ms};
+use weavr_client::{KnownPerson, PairCode, now_ms};
 use weavr_protocol::{Envelope, KeyCheckBody, Kind, PersonComputers, SealedNoteBody};
 use weavr_types::iso8601_utc;
 
@@ -669,14 +669,9 @@ impl Keys {
         Ok(known::of(&self.paths, account)?.shown(account, team))
     }
 
-    /// The lines of section 5 about computers. Those about messages, about somebody new and about
-    /// what the server names are made where messages are.
-    pub(crate) fn lines(&self, account: &Account, now: Moment) -> Vec<TalkLine> {
-        let Ok(known) = known::of(&self.paths, account) else {
-            return Vec::new();
-        };
-        let used_up = self.joins().used_up;
-        known.lines(account, used_up, now.ms)
+    /// Since when the code that is shown here does not work any more, if wrong ones used it up.
+    pub(crate) fn used_up(&self) -> Option<i64> {
+        self.joins().used_up
     }
 
     /// "It is elif" (N-4). `None`: that could not be written down; `false`: it is not offered.

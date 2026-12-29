@@ -31,7 +31,12 @@ mod word;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use {joining::Moment, key::Keeper, named::Keys};
+pub(crate) use {
+    joining::Moment,
+    key::{Keeper, Own},
+    known::{Known, Person},
+    named::Keys,
+};
 
 #[cfg_attr(not(test), expect(unused_imports, reason = "as above"))]
 pub(crate) use {

@@ -1,0 +1,217 @@
+//! What is taken of that which comes in, and what is said about it (M-3 to M-6, 3.5).
+
+use weavr_client::{LineCase, TalkState, TalkView, now_ms};
+use weavr_protocol::sealed::{SealedNoteBody, SealedTalkRead};
+use weavr_protocol::{Envelope, Kind};
+use weavr_types::shown_text;
+
+use super::super::lines::{DAY_MS, Noticed};
+use super::super::{Kept, Talk, from_here, held, insert};
+use super::{By, MOST_MISSED, Sealing, Unlocked, about};
+use crate::account::Account;
+use crate::team_keys::{Here, MessageId, NotOpened, Note, Room, There};
+
+impl Talk {
+    /// Whether a message that is not locked is taken. If not, the room says so, where that helps.
+    pub(in crate::talk) fn takes_unlocked(&self, seal: &Sealing, e: &Envelope) -> bool {
+        let (Some(me), Some(from), Some(team)) = (self.account(), &e.sender_account_id, &e.team_id)
+        else {
+            return false;
+        };
+        // Without the list nobody can tell whether a key of theirs is known.
+        let Ok(look) = seal.look(&me) else {
+            return false;
+        };
+        match look.takes_unlocked(from, e.sender_device_id.as_deref()) {
+            Unlocked::Taken => true,
+            Unlocked::Silently => false,
+            Unlocked::Refused => {
+                let to_all = e.body["to_all"] == true;
+                let room = if to_all { team } else { from };
+                self.notice(&look, LineCase::RefusedNotLocked, from, room, None);
+                false
+            }
+        }
+    }
+
+    /// A message that a computer locked for this one.
+    pub(in crate::talk) fn on_sealed(&self, e: &Envelope) {
+        let (Some(seal), Some(me)) = (&self.seal, self.account()) else {
+            return;
+        };
+        let Ok(look) = seal.look(&me) else { return };
+        // Whose it is says the list, whatever the server adds (M-3). What a computer writes that is
+        // not known here waits there (N-3).
+        let from = e.sender_device_id.as_deref();
+        let Some(from) = from.and_then(|device| look.known.writer(device)) else {
+            let mut missed = held(&seal.missed);
+            if let Some(device) = &e.sender_device_id
+                && missed.len() < MOST_MISSED
+            {
+                missed.insert(device.clone());
+            }
+            return;
+        };
+        let Some(own) = &look.own else { return };
+        let author = from.computer.account.as_str();
+        let device = from.computer.device.as_str();
+        let refused = |case| self.notice(&look, case, author, author, Some(device));
+        let read = serde_json::from_value::<SealedTalkRead>(e.body.clone());
+        let about = e
+            .team_id
+            .as_deref()
+            .and_then(|t| about(Some(t), &e.message_id));
+        let letter = read.map_err(|_| NotOpened).and_then(|read| {
+            let about = about.as_ref().ok_or(NotOpened)?;
+            own.open_talk(about, &from, &read)
+        });
+        let Ok(letter) = letter else {
+            return refused(LineCase::NotOpened);
+        };
+        seal.day.saw(letter.locked_at);
+        let now = seal.now();
+        // Carried in whole seconds.
+        if (now.div_euclid(1000) - letter.locked_at.div_euclid(1000)).abs() > DAY_MS / 1000 {
+            return refused(LineCase::ClocksDiffer);
+        }
+        let mine = author == me.account_id;
+        let team = e.team_id.clone().unwrap_or_default();
+        let room = match &letter.room {
+            Room::Everyone => team.clone(),
+            Room::With(reader) if reader.as_str() != me.account_id => reader.as_str().to_owned(),
+            Room::With(_) => author.to_owned(),
+        };
+        let text = shown_text(&letter.text).trim().to_owned();
+        let login = look.known.person(author).map(|p| p.login.clone());
+        let view = TalkView {
+            id: e.message_id.clone(),
+            team,
+            room,
+            login: login.unwrap_or_default(),
+            account: None,
+            mine,
+            text,
+            // Another computer's clock may be ahead.
+            at_ms: letter.written_at.min(now),
+            unread: !mine,
+            state: TalkState::Sent,
+            waits_for: Vec::new(),
+            written_on: None,
+            locked: Some(true),
+            may_run: None,
+            left: Vec::new(),
+        };
+        if view.text.is_empty() {
+            return;
+        }
+        self.take_letter(&me, view, By::of(&from));
+        // It wrote something that was taken: the clocks agree, and Weavr is not old there.
+        self.remember(|remembered| {
+            let over = |n: &Noticed| {
+                let cases = [LineCase::ClocksDiffer, LineCase::RefusedNotLocked];
+                n.of == me.account_id && n.account == author && cases.contains(&n.case)
+            };
+            let before = remembered.noticed.len();
+            remembered.noticed.retain(|n| !over(n));
+            remembered.noticed.len() != before
+        });
+        // Also for one that was here already: the word on it may have got lost.
+        if !mine && self.is_written() {
+            self.tell_kept(own, &from, &e.message_id);
+        }
+    }
+
+    /// Puts it among the others, once.
+    fn take_letter(&self, me: &Account, view: TalkView, by: By) {
+        let mut store = held(&self.store);
+        let author = &by.account;
+        if store.seal.had(&me.account_id, author, &view.id) {
+            return;
+        }
+        let its = |k: &Kept| k.account == me.account_id && k.view.id == view.id;
+        let is_same = |k: &Kept| match k.lock.author() {
+            Some(account) => account == author,
+            // It came unlocked before, in that person's name: this one is surely theirs.
+            None => k.view.login.eq_ignore_ascii_case(&view.login),
+        };
+        let mut unread = view.unread;
+        if let Some(at) = store.messages.iter().position(|k| its(k) && is_same(k)) {
+            if store.messages[at].lock.by.is_some() {
+                return;
+            }
+            // An id of a message that was written here is no other computer's.
+            if store.messages[at].view.mine && !store.messages[at].lock.elsewhere {
+                return;
+            }
+            let before = store.messages.remove(at);
+            unread &= before.view.unread || before.view.text != view.text;
+        }
+        let mut kept = Kept::new(me.account_id.clone(), TalkView { unread, ..view });
+        kept.lock.by = Some(by);
+        insert(&mut store.messages, kept);
+        self.settle_store(&mut store);
+    }
+
+    /// This computer's word that it has the message, for the computer that wrote it alone.
+    fn tell_kept(&self, own: &Here, to: &There, id: &str) {
+        let note_id = crate::conversation::new_id("msg");
+        let (Some(about), Ok(message_id)) = (about(None, &note_id), MessageId::read(id)) else {
+            return;
+        };
+        let Ok(r#box) = own.lock_note(&about, to, &Note::Kept { message_id }) else {
+            return;
+        };
+        let body = serde_json::to_value(SealedNoteBody {
+            device: to.computer.device.as_str().to_owned(),
+            r#box,
+            by: None,
+        });
+        let body = body.unwrap_or_default();
+        let note = from_here(Kind::SealedNote, note_id, None, now_ms(), body);
+        (self.carry)(own.computer.account.as_str(), &note);
+    }
+
+    /// A reader's word that they have a message of this computer (M-6); `false` for any other note.
+    pub(in crate::talk) fn on_note(&self, e: &Envelope) -> bool {
+        let (Some(seal), Some(me)) = (&self.seal, self.account()) else {
+            return false;
+        };
+        let Ok(look) = seal.look(&me) else {
+            return false;
+        };
+        let from = e.sender_device_id.as_deref();
+        let from = from.and_then(|device| look.known.writer(device));
+        let body = serde_json::from_value::<SealedNoteBody>(e.body.clone());
+        let about = about(None, &e.message_id);
+        let (Some(own), Some(from), Ok(body), Some(about)) = (&look.own, from, body, about) else {
+            return false;
+        };
+        let Ok(Note::Kept { message_id }) = own.open_note(&about, &from, &body.r#box) else {
+            return false;
+        };
+        let reader = from.computer.account.as_str();
+        let its = |k: &&mut Kept| {
+            let mine = k.view.mine && k.lock.by.is_none() && k.account == me.account_id;
+            mine && k.view.id == message_id.as_str()
+        };
+        let mut is_message = false;
+        self.update(|all| {
+            let Some(kept) = all.iter_mut().find(its) else {
+                return false;
+            };
+            is_message = true;
+            let waiting = kept.view.waits_for.len();
+            kept.view.waits_for.retain(|a| a != reader);
+            kept.may_be_there.remove(reader);
+            if kept.view.waits_for.len() == waiting {
+                return false;
+            }
+            let ended = kept.view.state == TalkState::GivenUp && kept.view.waits_for.is_empty();
+            if ended || kept.view.state == TalkState::Sending {
+                kept.view.state = TalkState::Sent;
+            }
+            true
+        });
+        is_message
+    }
+}

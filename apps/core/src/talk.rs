@@ -23,6 +23,12 @@ use crate::ipc::{Response, refusal};
 use crate::paths::StatePaths;
 
 mod commands;
+#[cfg(feature = "lock-messages")]
+pub(crate) mod last_day;
+#[cfg(feature = "lock-messages")]
+mod lines;
+#[cfg(feature = "lock-messages")]
+mod sealed;
 use commands::{Commands, Word};
 
 /// Messages kept, the newest ones. TODO(OQ-09): how long they are kept is undecided; this only
@@ -84,6 +90,9 @@ struct Kept {
     /// How often it was sent since the last news of them.
     #[serde(skip)]
     tries: u32,
+    #[cfg(feature = "lock-messages")]
+    #[serde(default, skip_serializing_if = "sealed::Locked::is_empty")]
+    lock: sealed::Locked,
 }
 
 impl Kept {
@@ -94,6 +103,8 @@ impl Kept {
             tried_ms: 0,
             may_be_there: BTreeSet::new(),
             tries: 0,
+            #[cfg(feature = "lock-messages")]
+            lock: sealed::Locked::default(),
         }
     }
 
@@ -113,6 +124,9 @@ struct Store {
     messages: Vec<Kept>,
     #[serde(default)]
     commands: Commands,
+    #[cfg(feature = "lock-messages")]
+    #[serde(default, skip_serializing_if = "sealed::Remembered::is_empty")]
+    seal: sealed::Remembered,
     #[serde(skip)]
     revision: u64,
     /// The file does not have the last change.
@@ -134,6 +148,9 @@ pub struct Talk {
     names_again: Mutex<bool>,
     /// When the last ones came from paired phones and browsers.
     from_phones: Mutex<VecDeque<i64>>,
+    /// What locks the messages; `None`: nothing does.
+    #[cfg(feature = "lock-messages")]
+    seal: Option<sealed::Sealing>,
 }
 
 fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -160,6 +177,8 @@ impl Talk {
             carries_names: Mutex::default(),
             names_again: Mutex::default(),
             from_phones: Mutex::default(),
+            #[cfg(feature = "lock-messages")]
+            seal: None,
         }
     }
 
@@ -169,11 +188,19 @@ impl Talk {
         if !change(&mut store.messages) {
             return false;
         }
-        let surplus = store.messages.len().saturating_sub(KEPT);
-        store.messages.drain(..surplus);
-        store.revision += 1;
-        self.write(&mut store);
+        self.settle_store(&mut store);
         true
+    }
+
+    /// The messages changed: the oldest ones beyond the limit go, and the rest is written down.
+    fn settle_store(&self, store: &mut Store) {
+        let surplus = store.messages.len().saturating_sub(KEPT);
+        let _gone = store.messages.drain(..surplus);
+        #[cfg(feature = "lock-messages")]
+        store.seal.note_past(_gone.as_slice().iter(), now_ms());
+        drop(_gone);
+        store.revision += 1;
+        self.write(store);
     }
 
     /// Changes the names of commands for `account`, and writes them down if that changed any. A
@@ -223,8 +250,20 @@ impl Talk {
     // ---- For surfaces -----------------------------------------------------------------------
 
     pub fn list(&self, known: Option<u64>) -> Response {
+        self.list_for(known, true)
+    }
+
+    /// `sealed`: the surface goes by what the service says a message may start (`conversation-10`
+    /// 4.4). One that does not is not given what could start something there.
+    pub fn list_for(&self, known: Option<u64>, sealed: bool) -> Response {
         self.forget_commands();
-        let account = self.account().map(|a| a.account_id);
+        let account = self.account();
+        #[cfg(feature = "lock-messages")]
+        if let (Some(seal), Some(account)) = (&self.seal, &account) {
+            return self.list_sealed(seal, account, known, sealed);
+        }
+        let _ = sealed;
+        let account = account.map(|a| a.account_id);
         let store = held(&self.store);
         let changed = known != Some(store.revision);
         let mine = |kept: &&Kept| Some(&kept.account) == account.as_ref();
@@ -247,7 +286,11 @@ impl Talk {
             return None;
         }
         match self.list(known) {
-            Response::Talk(list) => Some(*list),
+            Response::Talk(list) => {
+                #[cfg(feature = "lock-messages")]
+                let list = self.for_a_phone(list);
+                Some(*list)
+            }
             _ => None,
         }
     }
@@ -301,6 +344,10 @@ impl Talk {
         }
         if *held(&self.carried) == Some(false) {
             return refused("server_too_old");
+        }
+        #[cfg(feature = "lock-messages")]
+        if self.has_too_many_readers(&account, team, to) {
+            return refused("too_many_computers");
         }
         let view = TalkView {
             id: phone.map_or_else(|| crate::conversation::new_id("msg"), |p| p.id.to_owned()),
@@ -435,6 +482,10 @@ impl Talk {
         if *held(&self.carried) != Some(true) {
             return;
         }
+        #[cfg(feature = "lock-messages")]
+        if let Some(seal) = &self.seal {
+            return self.carry_sealed(seal, which, only, most);
+        }
         let now = now_ms();
         let these: Vec<Kept> = {
             let mut store = held(&self.store);
@@ -499,6 +550,12 @@ impl Talk {
         *held(&self.carried) = Some(named(TALK));
         *held(&self.confirmed) = named(TALK_KEPT);
         *held(&self.carries_names) = named(TALK_COMMANDS);
+        #[cfg(feature = "lock-messages")]
+        if let Some(seal) = &self.seal {
+            seal.linked(features);
+            let mut store = held(&self.store);
+            store.messages.iter_mut().for_each(|k| k.lock.forget_ways());
+        }
         self.try_again(None);
         self.tell_commands(None);
     }
@@ -511,9 +568,13 @@ impl Talk {
             let late = all.iter_mut().filter(late);
             late.map(|k| k.view.state = TalkState::GivenUp).count() > 0
         });
+        #[cfg(feature = "lock-messages")]
+        self.forget_lines();
         let unanswered = |k: &Kept| k.view.state == TalkState::Sending;
         self.carry_these(|k| unanswered(k) && k.is_due(now), None, AT_ONCE);
         self.carry_these(|k| !unanswered(k) && k.is_due(now), None, AT_A_TURN);
+        #[cfg(feature = "lock-messages")]
+        self.take_new_ways();
         self.forget_commands();
         if std::mem::take(&mut *held(&self.names_again)) {
             self.tell_commands(None);
@@ -525,7 +586,17 @@ impl Talk {
     /// Whether this envelope was for here.
     pub fn on_envelope(&self, e: &Envelope) -> bool {
         match e.kind {
+            #[cfg(feature = "lock-messages")]
+            Kind::Talk
+                if self
+                    .seal
+                    .as_ref()
+                    .is_some_and(|s| !self.takes_unlocked(s, e)) => {}
             Kind::Talk => self.on_talk(e),
+            #[cfg(feature = "lock-messages")]
+            Kind::SealedTalk => self.on_sealed(e),
+            #[cfg(feature = "lock-messages")]
+            Kind::SealedNote => return self.on_note(e),
             Kind::TalkCommands => self.on_commands(e),
             Kind::Present if e.sender_account_id.as_deref() == Some(RELAY_ACCOUNT) => {
                 if let Ok(body) = serde_json::from_value::<PresentBody>(e.body.clone()) {
@@ -589,11 +660,16 @@ impl Talk {
             if all.iter().any(|k| k.account == me.account_id && same(k)) {
                 return false;
             }
-            // One that waited for this computer stands where it was written. Its time came in whole
-            // seconds: within the same one it stands last, or an answer would precede its question.
-            let second = |ms: i64| ms.div_euclid(1000);
-            let at = all.partition_point(|k| second(k.view.at_ms) <= second(view.at_ms));
-            all.insert(at, Kept::new(me.account_id.clone(), view));
+            #[allow(unused_mut, reason = "only what locks messages changes it")]
+            let mut kept = Kept::new(me.account_id.clone(), view);
+            #[cfg(feature = "lock-messages")]
+            if self.seal.is_some() {
+                kept.view.locked = Some(false);
+                if mine {
+                    kept.lock.set_elsewhere();
+                }
+            }
+            insert(all, kept);
             true
         });
         // Also for one that was here already: the word on it may have got lost.
@@ -664,6 +740,10 @@ impl Talk {
             let Some(kept) = all.iter_mut().find(known) else {
                 return false;
             };
+            #[cfg(feature = "lock-messages")]
+            if sealed::on_receipt(kept, &body) {
+                return true;
+            }
             let first = kept.view.state == TalkState::Sending;
             if first && body.state == STATE_KEPT {
                 // Who else is to get it, only the relay's own answer says.
@@ -683,6 +763,14 @@ impl Talk {
             true
         })
     }
+}
+
+/// One that waited for this computer stands where it was written. Its time came in whole seconds:
+/// within the same one it stands last, or an answer would precede its question.
+fn insert(all: &mut Vec<Kept>, kept: Kept) {
+    let second = |ms: i64| ms.div_euclid(1000);
+    let at = all.partition_point(|k| second(k.view.at_ms) <= second(kept.view.at_ms));
+    all.insert(at, kept);
 }
 
 /// Whether somebody is still to get it.

@@ -173,6 +173,12 @@ impl Computer {
         public
     }
 
+    /// The same without anything from the server.
+    fn is_linked_only(&self) -> Option<String> {
+        let here = account::load(&self.handler.paths).unwrap();
+        self.handler.team_keys.begins(&here)
+    }
+
     fn hears(&self, named: &[(&str, &str, Option<&str>)]) {
         let envelope = serde_json::from_value(computers("team_1", named)).unwrap();
         assert!(self.handler.team_keys.on_envelope(&envelope));
@@ -615,6 +621,66 @@ async fn n_1_a_stop_on_the_first_day_leaves_one_first_day() {
     .await;
 }
 
+/// K-1: without its key this registration is good for nothing in the team, so the login that the
+/// panel asks for has to be a new one, although the relay still accepts the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn k_1_a_login_after_the_key_was_lost_brings_a_new_registration_and_a_new_key() {
+    let name = "k_1_a_login_after_the_key_was_lost_brings_a_new_registration_and_a_new_key";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    pc.is_linked().unwrap();
+    let log_in = async |pc: &Computer| {
+        let login = pc.change().await;
+        pc.confirms("elif", "dev_9");
+        logged_in(pc.wait(&login).await)
+    };
+    // While it is there, the login in use stays.
+    let (account, same, _) = log_in(&pc).await;
+    assert_eq!((account.device_id.as_str(), same), ("dev_1", true));
+    assert_eq!(names(), ["dev_1_team"]);
+
+    fresh(&store);
+    let pc = pc.starts_again();
+    assert_eq!(pc.is_linked(), None);
+    let needed = |reply: Response| match reply {
+        Response::Accounts { accounts } => accounts.iter().any(|a| a.active && a.login_needed),
+        other => panic!("{other:?}"),
+    };
+    assert!(needed(pc.ask(Request::Accounts).await));
+    let (account, same, _) = log_in(&pc).await;
+    assert_eq!((account.device_id.as_str(), same), ("dev_9", false));
+    assert_eq!(pc.known("elif"), friend(), "the list stays");
+    pc.is_linked().unwrap();
+    assert_eq!(names(), ["dev_9_team"]);
+    assert_eq!(pc.known("elif"), friend(), "and it is no first day");
+    assert!(!needed(pc.ask(Request::Accounts).await));
+}
+
+/// K-1: messages wait only as long as the key or the list cannot be read. The server hears of the
+/// key in the first word of a link, so there has to be a new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn k_1_a_key_that_can_be_read_again_is_named_on_a_new_link() {
+    let name = "k_1_a_key_that_can_be_read_again_is_named_on_a_new_link";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    let public = pc.is_linked().unwrap();
+    let file = pc.dir.path().join("known-computers.json");
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "{").unwrap();
+    let pc = pc.starts_again();
+    assert_eq!(pc.is_linked_only(), None);
+    let keys = &pc.handler.team_keys;
+    assert!(!keys.turn(), "it still cannot be read");
+    std::fs::write(&file, good).unwrap();
+    assert!(keys.turn());
+    assert!(!keys.turn(), "once");
+    assert_eq!(pc.is_linked_only(), Some(public));
+}
+
 /// AC-27: the server ends the registration of elif, and confirms the next login of elif as another
 /// account; and that at every write.
 #[tokio::test(flavor = "multi_thread")]
@@ -852,15 +918,12 @@ async fn n_5_a_code_that_is_shown_here_is_typed_there() {
     );
 
     // The one that showed it says so by its line, and has the list of the other.
-    let account = account::load(&new.paths).unwrap();
-    let says = || {
-        new.team_keys
-            .lines(&account, crate::team_keys::Moment::now())
-    };
     let is_said = || {
-        says()
-            .iter()
-            .any(|l| l.case == weavr_client::LineCase::Compared && l.room.is_none())
+        let Response::Talk(list) = new.talk.list(None) else {
+            panic!("no list")
+        };
+        let mut lines = list.lines.unwrap().into_iter();
+        lines.any(|l| l.case == weavr_client::LineCase::Compared && l.room.is_none())
     };
     soon("the line", is_said).await;
     let knows_can = || match new.known_people(None) {
