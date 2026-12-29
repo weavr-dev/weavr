@@ -156,6 +156,12 @@ impl Keys {
         public
     }
 
+    /// As [`Keys::begins`], with a key that no store was asked for.
+    #[cfg(test)]
+    pub(crate) fn begins_with(&self, account: &Account, own: Own) {
+        *self.link() = Some(OnLink::new(account.clone(), own));
+    }
+
     /// The account that was linked is not the one in use any more; its key is forgotten here.
     pub(crate) fn ends(&self) {
         *self.link() = None;

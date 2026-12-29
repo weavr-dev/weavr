@@ -80,6 +80,14 @@ impl DaemonHandler {
         });
     }
 
+    /// The list of known computers may have changed: messages that waited for that go on.
+    #[cfg(feature = "lock-messages")]
+    pub(super) fn computers_changed(&self) {
+        if self.talk.computers_changed() {
+            self.link.reload();
+        }
+    }
+
     /// The same for what no event tells: a changed agent state, and a share that ended by itself.
     pub(super) fn look_at_shares(&self) {
         let me = self.me.clone();
@@ -134,7 +142,7 @@ impl LinkHooks for Hooks {
             }
             #[cfg(feature = "lock-messages")]
             if h.team_keys.on_envelope(&envelope) {
-                return;
+                return h.computers_changed();
             }
             if h.talk.on_envelope(&envelope) {
                 return;

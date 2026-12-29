@@ -19,6 +19,8 @@ mod login_relay;
 use login_relay::{Said, relay};
 
 mod switching;
+#[cfg(feature = "lock-messages")]
+mod together;
 mod told;
 
 const STORE: &str = "WEAVR_CREDENTIAL_FILE";
@@ -46,6 +48,10 @@ async fn alone(name: &str) -> Option<PathBuf> {
     let why = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{said}{why}");
     assert!(said.contains("1 passed"), "{said}");
+    for skipped in why.lines().filter(|line| line.starts_with("SKIPPED")) {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "{skipped}");
+    }
     None
 }
 

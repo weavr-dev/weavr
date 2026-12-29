@@ -480,6 +480,9 @@ async fn ac_2_nothing_of_an_account_that_is_not_active_is_in_force() {
     assert_eq!(pc.has(), its);
     h.link.close().await;
     let mut link = h.link.stand_in("acc_elif");
+    // As each link begins.
+    #[cfg(feature = "lock-messages")]
+    h.team_keys.begins(&account::load(&h.paths).unwrap());
     h.talk.linked(&[weavr_protocol::TALK.into()]);
     h.tell_shares(true);
     let left = left_over(&mut link);
