@@ -365,6 +365,21 @@ pub(crate) fn is_out_of_reach(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|why| why.is::<stores::NotNow>())
 }
 
+/// Whether the secure store can take seconds for an answer: the keyring of a desktop on Linux.
+pub(crate) fn can_keep_waiting() -> bool {
+    cfg!(target_os = "linux") && test_store().is_none()
+}
+
+/// Does `work`, which may wait. A thread that also serves others hands them on first.
+#[cfg(any(target_os = "linux", feature = "lock-messages"))]
+pub(crate) fn waiting<T>(work: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(work),
+        _ => work(),
+    }
+}
+
 /// Goes on with what the keyring of the desktop did not let be done before ([`stores`]).
 #[cfg(target_os = "linux")]
 pub(crate) fn tidy(paths: &StatePaths) {

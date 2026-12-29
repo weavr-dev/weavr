@@ -210,7 +210,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 33
 | What the page says | Source |
 | --- | --- |
 | Connected, at the bottom left | weavr-app `locales/en.json:763` (`key:team.online`) |
-| On Linux a login ends with a restart of the computer | weavr `apps/core/src/credentials.rs:225` (`used on Linux is the kernel's, in memory`) |
+| On Linux a login outlasts a restart where the desktop has a keyring | weavr `apps/core/src/credentials/stores.rs:1` (`The keyring of the kernel is on every computer and is empty after a`) |
 | Logging in with GitHub | weavr `apps/weavr/messages/en.json:493` (`key:tui.team.github`) |
 | What logging out ends | weavr-app `locales/en.json:751` (`key:team.log_out_what`) |
 | Several accounts: what waits, what ends | weavr `docs/specs/2026-12-26-identity-3.md:39` (`### 3.1 What becomes of the account that is left`) |
@@ -432,6 +432,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 33
 | Files of the service | weavr `crates/client/src/paths.rs:39` (`daemon.lock`) |
 | The socket on Linux and macOS | weavr `apps/core/src/ipc/transport.rs:81` (`weavr.sock`) |
 | account.json | weavr `crates/client/src/account.rs:44` (`account.json`) |
+| in-keyring.json | weavr `apps/core/src/credentials/desktop.rs:21` (`"in-keyring.json"`) |
 | app-star.json | weavr-app `src/ui/star.rs:32` (`-star.json`) |
 | count.json | weavr `apps/core/src/count.rs:39` (`count.json`) |
 | Messages: 2,000 | weavr `docs/specs/2026-12-25-conversation-4.md:47` (`S-1`) |
@@ -449,6 +450,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 33
 | Two different files | weavr `apps/weavr/messages/en.json:882` (`key:error.update_sources_differ`) |
 | The line before typed commands | weavr `apps/weavr/messages/en.json:25` (`key:notice.update_differs`) |
 | After these it looks again within the hour | weavr `apps/core/src/updates.rs:21` (`const SOON`) |
+| A keyring that is locked, and what helps | weavr `apps/weavr/messages/en.json:130` (`key:error.keyring_locked`) |
 | The app shows the word only | weavr-app `src/ui/shell.rs:2101` (`"refused.other"`) |
 | Where programs are looked for | weavr `crates/client/src/search.rs:16` (`pub fn search_path`) |
 | How an agent is read | `weavr agents explain --help`: when the state shown for an agent is wrong |

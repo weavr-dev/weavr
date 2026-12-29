@@ -395,7 +395,23 @@ struct File<A> {
 /// Held while the list is read and written, and with it the keys that it notes.
 pub(super) fn alone() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
-    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+    // Whoever holds it can be waiting for the secure store.
+    crate::credentials::waiting(|| ONE.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Does `work` on a thread of its own while the list and its keys are held.
+#[cfg(test)]
+pub(crate) fn while_nobody_else<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    let (tell, held) = std::sync::mpsc::channel();
+    let working = std::thread::spawn(move || {
+        let _one = alone();
+        let _ = tell.send(());
+        work()
+    });
+    let _ = held.recv();
+    working
 }
 
 fn file(paths: &StatePaths) -> PathBuf {

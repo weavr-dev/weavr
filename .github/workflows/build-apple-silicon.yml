@@ -89,7 +89,8 @@ jobs:
       - name: Package
         run: |
           mkdir -p out/files
-          tar -czf "out/files/$NAME-macos-aarch64.tar.gz" -C target/release weavr weavr-core
+          python3 ci/notices.py aarch64-apple-darwin target/release
+          tar -czf "out/files/$NAME-macos-aarch64.tar.gz" -C target/release weavr weavr-core LICENSE THIRD-PARTY-NOTICES
 
       - name: The program in the archive starts and says its number
         run: |
