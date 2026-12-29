@@ -160,19 +160,32 @@ fn ac_19_ones_own_other_computer_gets_a_locked_copy_where_no_reader_can() {
     assert!(waits(&w).is_empty());
 }
 
-/// The clock of whoever locked a message that opened.
+/// The clock of whoever locked a message that was taken: at most a day ahead of this one.
 #[test]
 fn ac_20_a_time_inside_a_message_ends_it_too() {
-    let soon = weavr_types::iso8601_utc(now_ms() + 3 * DAY_MS);
+    // Nearly a day ahead has to be tomorrow.
+    while now_ms() % DAY_MS < 90_000 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let soon = weavr_types::iso8601_utc(now_ms());
     let of = |login, device| Pc::new(login, device, with_key(login, device), &soon[..10]);
     let mut w = World::new(vec![of("elif", "dev_e"), of("deniz", "dev_d")]);
     let is_over = |w: &World| w.pc("dev_e").talk.seal.as_ref().unwrap().day.is_over();
-    w.pc("dev_d").ahead.store(5 * DAY_MS, Ordering::Relaxed);
+    w.pc("dev_d")
+        .ahead
+        .store(DAY_MS - 60_000, Ordering::Relaxed);
     assert!(!is_over(&w));
-    w.pc("dev_d").write(None, "from next week");
+    // One that is not taken says nothing: deniz is not in the team, as far as elif was told.
+    w.team = vec!["elif"];
+    w.names(0);
+    w.team.push("deniz");
+    w.pc("dev_d").write(None, "from tomorrow");
+    w.pump();
+    assert!(!is_over(&w) && w.pc("dev_e").texts().is_empty());
+    w.links(0);
     w.pump();
     assert!(is_over(&w));
-    assert!(w.pc("dev_e").texts().is_empty());
+    assert_eq!(w.pc("dev_e").texts(), ["from tomorrow"]);
 }
 
 #[test]

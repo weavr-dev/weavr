@@ -1,15 +1,20 @@
 //! What the owner's own phone is told of the messages of their teams (`conversation-9` §4), made
 //! from what this computer's windows are told. Pure: it neither asks the service nor sends.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use weavr_client::{ShownCommands, TalkList, TalkState, TalkView};
+use weavr_client::{LineCase, ShownCommands, TalkList, TalkState, TalkView};
 use weavr_protocol::remote::{
     Carried, MAX_CONTROL_DOWN, MAX_PAGE, MAX_PEOPLE, MAX_ROOMS, MessageState, RemoteError,
     RoomsBody, TalkMessage, TalkPerson, TalkRoom, ToBrowser,
 };
 use weavr_types::{iso8601_utc, shown_text};
+
+/// Stands before the text of a message that came or went without a lock, and behind the name of a
+/// room to which one would go so (`conversation-10` 3.5). The phone has no words for it, and the
+/// service has no language, so it is a sign.
+const NOT_LOCKED: &str = "\u{1F513}";
 
 /// A person of a team, without the owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +58,8 @@ pub struct Messages {
     all: Vec<Numbered>,
     carried: Option<bool>,
     commands: Vec<ShownCommands>,
+    /// The rooms to which something goes without a lock now; `None` among them: to all.
+    not_locked: BTreeSet<Option<String>>,
     teams: Arc<Teams>,
     open: Option<Open>,
 }
@@ -89,6 +96,11 @@ impl Messages {
             .list
             .commands
             .unwrap_or(std::mem::take(&mut self.commands));
+        if let Some(lines) = look.list.lines {
+            let cases = [LineCase::NotLocked, LineCase::NotLockedHere];
+            let its = lines.into_iter().filter(|l| cases.contains(&l.case));
+            self.not_locked = its.map(|line| line.room).collect();
+        }
         let Some(views) = look.list.messages else {
             return;
         };
@@ -120,10 +132,15 @@ impl Messages {
         let room = |id: &str, team: &str, name: &str| {
             let unread = self.of_room(id).filter(|m| m.view.unread).count();
             let last = self.of_room(id).next_back();
+            let mut name = shown_text(name);
+            let rooms = [None, Some(id.to_owned())];
+            if rooms.iter().any(|room| self.not_locked.contains(room)) {
+                name = format!("{name} {NOT_LOCKED}");
+            }
             TalkRoom {
                 room: id.to_owned(),
                 team: team.to_owned(),
-                name: shown_text(name),
+                name,
                 to_all: id == team,
                 unread: u32::try_from(unread).unwrap_or(u32::MAX),
                 last_at: last.map(|m| iso8601_utc(m.view.at_ms)),
@@ -281,7 +298,10 @@ fn item(message: &Numbered, logins: &HashMap<String, String>) -> TalkMessage {
         n: message.n,
         from: shown_text(&view.login),
         mine,
-        text: view.text.clone(),
+        text: match view.locked {
+            Some(false) => format!("{NOT_LOCKED} {}", view.text),
+            _ => view.text.clone(),
+        },
         at: iso8601_utc(view.at_ms),
         unread: view.unread,
         message_id: mine.then(|| view.id.clone()),
@@ -718,6 +738,49 @@ mod tests {
     }
 
     /// AC-6 of M-4: each state by its name, and never "arrived" while somebody is waited for.
+    /// `conversation-10` 3.4: the phone has no words for it. What the service does not say, and what
+    /// was locked, has no sign.
+    #[test]
+    fn what_goes_without_a_lock_has_its_sign_before_and_after() {
+        let mut views = [view("a", TEAM, 1), view("b", TEAM, 2), view("c", TEAM, 3)];
+        (views[0].locked, views[1].locked) = (Some(false), Some(true));
+        let line = |case, room: Option<&str>| {
+            let line = serde_json::json!({"case": case, "at_ms": 1, "room": room});
+            serde_json::from_value::<weavr_client::TalkLine>(line).unwrap()
+        };
+        let mut look = look(&views);
+        look.list.lines = Some(vec![
+            line("not_locked", Some("acc_elif")),
+            line("not_locked", Some(TEAM)),
+            line("new_person", Some("team_2")),
+        ]);
+        let mut messages = Messages::default();
+        messages.look(look.clone());
+        let page = messages.page(1, TEAM, None).unwrap();
+        let texts: Vec<String> = told(&page).0.into_iter().map(|(_, text)| text).collect();
+        assert_eq!(texts, ["\u{1F513} text a", "text b", "text c"]);
+        let names = |messages: &Messages| -> Vec<String> {
+            let rooms = messages.rooms().rooms.into_iter();
+            rooms.map(|room| room.name).collect()
+        };
+        let signed = ["Shop \u{1F513}", "Lab", "Deniz", "elif \u{1F513}"];
+        assert_eq!(names(&messages), signed);
+        // As long as nothing is said about them, they are as they were.
+        (look.list.messages, look.list.lines) = (None, None);
+        messages.look(look.clone());
+        assert_eq!(names(&messages), signed);
+        look.list.lines = Some(vec![line("not_locked_here", None)]);
+        messages.look(look.clone());
+        assert!(
+            names(&messages)
+                .iter()
+                .all(|name| name.ends_with('\u{1F513}'))
+        );
+        look.list.lines = Some(Vec::new());
+        messages.look(look);
+        assert_eq!(names(&messages), ["Shop", "Lab", "Deniz", "elif"]);
+    }
+
     #[test]
     fn the_state_of_ones_own_message_is_told() {
         let cases = [

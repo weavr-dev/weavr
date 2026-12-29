@@ -80,9 +80,12 @@ impl DaemonHandler {
                 Request::DeviceFind { device } => devices::find(paths, &device).await,
                 Request::Teams => teams::list(paths).await,
                 Request::TeamFind { team, member } => {
-                    teams::find(paths, team.as_deref(), member.as_deref()).await
+                    let (team, member) = (team.as_deref(), member.as_deref());
+                    teams::find(paths, team, member, |all| self.talk.name_members(all)).await
                 }
-                Request::TeamMembers { team } => teams::members(paths, &team).await,
+                Request::TeamMembers { team } => {
+                    teams::members(paths, &team, |all| self.talk.name_members(all)).await
+                }
                 Request::TeamInvites { team } => teams::invites(paths, &team).await,
                 Request::TeamSessions => teams::sessions(paths).await,
                 Request::Grants => teams::grants(paths).await,

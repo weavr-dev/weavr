@@ -2,6 +2,7 @@
 //! 4.2 says, or lies.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod by_list;
 mod surfaces;
 mod table;
 
@@ -112,8 +113,11 @@ impl Pc {
         self.views().into_iter().map(|v| v.text).collect()
     }
 
+    /// Without those about one's own computers from the first day, which most of these have (N-1).
     fn lines(&self) -> Vec<TalkLine> {
-        self.list(true).lines.unwrap()
+        let mut lines = self.list(true).lines.unwrap();
+        lines.retain(|l| l.case != LineCase::OwnFirstSeen);
+        lines
     }
 
     fn cases(&self) -> Vec<LineCase> {
@@ -143,6 +147,8 @@ struct World {
     seals: bool,
     /// The keys and names it lies about: a computer and what it says of its key.
     lies: Vec<(&'static str, Option<String>)>,
+    /// What it calls somebody, instead of their login.
+    calls: Vec<(&'static str, &'static str)>,
     /// Computers it does not name.
     hides: Vec<&'static str>,
     /// Everything that it ever got.
@@ -153,14 +159,19 @@ struct World {
 
 impl World {
     fn new(pcs: Vec<Pc>) -> World {
+        World::of(pcs, true)
+    }
+
+    fn of(pcs: Vec<Pc>, seals: bool) -> World {
         let mut team: Vec<&str> = pcs.iter().map(|pc| pc.login).collect();
         team.sort_unstable();
         team.dedup();
         let mut world = World {
             pcs,
             team,
-            seals: true,
+            seals,
             lies: Vec::new(),
+            calls: Vec::new(),
             hides: Vec::new(),
             got: Vec::new(),
             meddles: Box::new(|_| {}),
@@ -189,7 +200,9 @@ impl World {
             let key = lie.map_or_else(|| pc.public(), |(_, key)| key.clone());
             json!({"device": pc.device, "name": pc.device, "key": key})
         });
-        json!({"account": acc(login), "login": login, "computers": its.collect::<Vec<_>>()})
+        let called = self.calls.iter().find(|(who, _)| *who == login);
+        let called = called.map_or(login, |(_, now)| now);
+        json!({"account": acc(login), "login": called, "computers": its.collect::<Vec<_>>()})
     }
 
     fn computers(&self, about: Option<&str>, people: Vec<Value>) -> Envelope {

@@ -192,17 +192,22 @@ impl Talk {
         if !change(&mut store.messages) {
             return false;
         }
-        self.settle_store(&mut store);
+        self.settle_store(&mut store, |_| false);
         true
     }
 
-    /// The messages changed: those beyond the limit go, and the rest is written down.
-    fn settle_store(&self, store: &mut Store) {
-        let _gone = make_room(&mut store.messages);
+    /// The messages changed: those beyond the limit go, and the rest is written down. `false`: the
+    /// one that `is_new` names found no place, and was never here.
+    fn settle_store(&self, store: &mut Store, is_new: impl Fn(&Kept) -> bool) -> bool {
+        let mut gone = make_room(&mut store.messages);
+        let all = gone.len();
+        gone.retain(|kept| !is_new(kept));
+        let has_place = gone.len() == all;
         #[cfg(feature = "lock-messages")]
-        store.seal.note_past(_gone.iter(), now_ms());
+        store.seal.note_past(gone.iter(), now_ms());
         store.revision += 1;
         self.write(store);
+        has_place
     }
 
     /// Changes the names of commands for `account`, and writes them down if that changed any. A
@@ -301,9 +306,20 @@ impl Talk {
         }
     }
 
-    /// Writes to `to`, or to everybody in the team.
-    pub fn send(&self, team: &str, to: Option<&str>, text: &str) -> Response {
-        match self.write_to(None, team, to, text, None) {
+    #[cfg(test)]
+    pub(crate) fn send(&self, team: &str, to: Option<&str>, text: &str) -> Response {
+        self.send_to(team, to, None, text)
+    }
+
+    /// Writes to `to`, whom the surface showed under the login `seen`, or to everybody in the team.
+    pub fn send_to(
+        &self,
+        team: &str,
+        to: Option<&str>,
+        seen: Option<&str>,
+        text: &str,
+    ) -> Response {
+        match self.write_to(None, team, (to, seen), text, None) {
             Ok(()) => Response::Saved,
             Err(NotWritten::Refused(code)) => refusal(code),
             // Only what comes from a phone.
@@ -320,14 +336,15 @@ impl Talk {
         text: &str,
         phone: &FromPhone<'_>,
     ) -> Result<(), NotWritten> {
-        self.write_to(Some(account), team, to, text, Some(phone))
+        // Its names are the ones that the service gave it.
+        self.write_to(Some(account), team, (to, None), text, Some(phone))
     }
 
     fn write_to(
         &self,
         of: Option<&str>,
         team: &str,
-        to: Option<&str>,
+        (to, _seen): (Option<&str>, Option<&str>),
         text: &str,
         phone: Option<&FromPhone<'_>>,
     ) -> Result<(), NotWritten> {
@@ -350,6 +367,11 @@ impl Talk {
         }
         if *held(&self.carried) == Some(false) {
             return refused("server_too_old");
+        }
+        #[cfg(feature = "lock-messages")]
+        if let (Some(seal), Some(to)) = (&self.seal, to) {
+            let may = self.may_write_to(seal, &account, to, _seen);
+            may.map_err(NotWritten::Refused)?;
         }
         #[cfg(feature = "lock-messages")]
         if self.has_too_many_readers(&account, team, to) {
@@ -393,7 +415,13 @@ impl Talk {
                     return false;
                 }
             }
-            all.push(Kept::new(account.account_id.clone(), view));
+            #[allow(unused_mut, reason = "only what locks messages changes it")]
+            let mut kept = Kept::new(account.account_id.clone(), view);
+            #[cfg(feature = "lock-messages")]
+            if to.is_some() {
+                kept.lock.set_seen(_seen);
+            }
+            all.push(kept);
             true
         });
         if is_new {
@@ -412,6 +440,35 @@ impl Talk {
             last.push_back(now);
         }
         fits
+    }
+
+    /// Members of a team as the server gives them, for a surface: under the logins of the list of
+    /// known computers, where there is one (`conversation-10` N-11).
+    pub(crate) fn name_members(&self, _members: &mut Value) {
+        #[cfg(feature = "lock-messages")]
+        if let Some(seal) = &self.seal {
+            self.name_by_list(seal, _members);
+        }
+    }
+
+    /// Whether a login that goes to the server says there whom a person here means by it.
+    pub(crate) fn is_one_person(&self, _login: &str) -> bool {
+        #[cfg(feature = "lock-messages")]
+        if let Some(seal) = &self.seal {
+            return self.names_one(seal, _login);
+        }
+        true
+    }
+
+    /// The logins that the person with `login` has or had here, and that one.
+    pub(crate) fn logins_of(&self, login: &str) -> Vec<String> {
+        #[allow(unused_mut, reason = "only what locks messages changes it")]
+        let mut all = vec![login.to_owned()];
+        #[cfg(feature = "lock-messages")]
+        if let Some(seal) = &self.seal {
+            all.extend(self.logins_like(seal, login));
+        }
+        all
     }
 
     /// Another account may be here now: what a surface has is not to be shown as this one's.
@@ -593,12 +650,13 @@ impl Talk {
     pub fn on_envelope(&self, e: &Envelope) -> bool {
         match e.kind {
             #[cfg(feature = "lock-messages")]
-            Kind::Talk
-                if self
-                    .seal
-                    .as_ref()
-                    .is_some_and(|s| !self.takes_unlocked(s, e)) => {}
-            Kind::Talk => self.on_talk(e),
+            Kind::Talk if self.seal.is_some() => {
+                let seal = self.seal.as_ref();
+                if let Some(login) = seal.and_then(|seal| self.takes_unlocked(seal, e)) {
+                    self.on_talk(e, Some(login));
+                }
+            }
+            Kind::Talk => self.on_talk(e, None),
             #[cfg(feature = "lock-messages")]
             Kind::SealedTalk => self.on_sealed(e),
             #[cfg(feature = "lock-messages")]
@@ -617,7 +675,8 @@ impl Talk {
         true
     }
 
-    fn on_talk(&self, e: &Envelope) {
+    /// `login`: who wrote it, where this computer knows that better than the relay.
+    fn on_talk(&self, e: &Envelope, login: Option<String>) {
         let (Some(me), Some(from), Some(team)) = (self.account(), &e.sender_account_id, &e.team_id)
         else {
             return;
@@ -646,7 +705,7 @@ impl Talk {
             id: e.message_id.clone(),
             team: team.clone(),
             room: room.clone(),
-            login: shown_text(&body.from.map(|f| f.login).unwrap_or_default()),
+            login: login.unwrap_or_else(|| said_login(body.from)),
             mine,
             text,
             // Another computer's clock may be ahead.
@@ -811,6 +870,11 @@ fn make_room(all: &mut Vec<Kept>) -> Vec<Kept> {
     let (out, left): (Vec<_>, Vec<_>) = of.partition(|(at, _)| gone.contains(at));
     *all = left.into_iter().map(|(_, kept)| kept).collect();
     out.into_iter().map(|(_, kept)| kept).collect()
+}
+
+/// The login that the relay says of a writer.
+fn said_login(from: Option<weavr_protocol::From>) -> String {
+    shown_text(&from.map(|f| f.login).unwrap_or_default())
 }
 
 /// Whether somebody is still to get it.

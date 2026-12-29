@@ -17,6 +17,7 @@ use super::{Kept, Talk, held};
 use crate::account::Account;
 use crate::team_keys::{About, Here, Keys, Known, MessageId, Own, Person, TeamId, There};
 
+mod names;
 mod sending;
 mod surfaces;
 mod taking;
@@ -40,8 +41,9 @@ pub(super) struct Sealing {
     /// Why nothing leaves here at all, and since when.
     stuck: Mutex<Option<(LineCase, i64)>>,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
-    /// Computers that wrote before they were known here.
-    missed: Mutex<BTreeSet<String>>,
+    /// Computers that wrote before they were known here, or, with a team, before their person was
+    /// named there.
+    missed: Mutex<BTreeSet<(String, Option<String>)>>,
     /// The lines and permissions of the last answer: when they change, so does its number.
     shown: Mutex<Shown>,
 }
@@ -64,6 +66,9 @@ pub(super) struct Locked {
     /// It is this person's, and was not locked at another computer of theirs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     elsewhere: bool,
+    /// The login under which its writer saw the person it is for (N-11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<String>,
     /// The computers it went to on this link, and the accounts it went to unlocked.
     #[serde(skip)]
     went: BTreeSet<String>,
@@ -145,6 +150,8 @@ pub(super) struct Look {
     own: Option<Arc<Here>>,
     pub seals: bool,
     over: bool,
+    /// Nobody was ever named here to this person: all is as it was before there were keys.
+    nobody: bool,
 }
 
 impl Look {
@@ -169,12 +176,13 @@ impl Look {
     /// The table of 3.5, for one reader.
     pub fn way(&self, team: &str, account: &str) -> Way {
         let person = self.known.person(account);
+        // Of somebody who is not on the list nobody can say whether they have a key.
+        if person.is_none() && (self.seals || !self.nobody) {
+            return Way::Waits;
+        }
         if self.seals {
-            match person {
-                Some(person) if !person.teams.contains_key(team) => return Way::Left,
-                // The server names them with a login that is none (N-11).
-                None => return Way::Waits,
-                _ => {}
+            if person.is_some_and(|p| !p.teams.contains_key(team)) {
+                return Way::Left;
             }
             let computers = self.known.readers(&self.me, team, account);
             if self.own.is_some() && !computers.is_empty() {
@@ -185,7 +193,7 @@ impl Look {
             Some(case) => case == LineCase::NotLockedHere,
             None => !person.is_some_and(Person::has_key),
         };
-        match goes && !self.over && !person.is_some_and(Person::is_doubted) {
+        match goes && !self.over && !person.is_some_and(is_doubted) {
             true => Way::Unlocked,
             false => Way::Waits,
         }
@@ -199,8 +207,9 @@ impl Look {
         }
     }
 
-    /// Whether what comes unlocked in the name of `account` is taken (3.5).
-    fn takes_unlocked(&self, account: &str, device: Option<&str>) -> Unlocked {
+    /// Whether what comes unlocked in the name of `account` is taken (3.5), to everybody in `team`
+    /// or, without one, to this person alone.
+    fn takes_unlocked(&self, account: &str, device: Option<&str>, team: Option<&str>) -> Unlocked {
         let is_own = account == self.me.account_id;
         // The own system decides that, never the server: a computer without a key gets nothing else.
         let keeps_none = self.own.is_none();
@@ -213,17 +222,36 @@ impl Look {
                 Unlocked::Refused
             };
         }
+        if !is_own && !self.nobody && !self.is_there(account, team) {
+            return Unlocked::Silently;
+        }
         // N-3: nothing of a computer that is not confirmed.
         let named = person.and_then(|p| {
             let mut all = p.computers.iter();
             all.find(|c| Some(c.device.as_str()) == device)
         });
-        let doubted = person.is_some_and(Person::is_doubted);
+        let doubted = person.is_some_and(is_doubted);
         match doubted || named.is_some_and(|c| !c.way.is_known()) {
             true => Unlocked::Silently,
             false => Unlocked::Taken,
         }
     }
+}
+
+impl Look {
+    /// Whether `account` is on the list, and in `team` if there is one, as the list was last told
+    /// (M-3). What somebody else writes to everybody waits at its writer.
+    fn is_there(&self, account: &str, team: Option<&str>) -> bool {
+        let person = self.known.person(account);
+        person.is_some_and(|p| team.is_none_or(|team| p.teams.contains_key(team)))
+    }
+}
+
+/// Whether nobody confirmed yet that any computer of theirs is theirs. Of somebody who came with the
+/// login of another person that holds without a computer, too.
+fn is_doubted(person: &Person) -> bool {
+    let is_known = || person.computers.iter().any(|c| c.way.is_known());
+    person.is_doubted() || person.same_login && !is_known()
 }
 
 enum Unlocked {
@@ -236,6 +264,14 @@ enum Unlocked {
 }
 
 impl Sealing {
+    /// What `device` wrote was not taken yet, so its writer keeps it.
+    fn misses(&self, device: &str, team: Option<&str>) {
+        let mut missed = held(&self.missed);
+        if missed.len() < MOST_MISSED {
+            missed.insert((device.to_owned(), team.map(str::to_owned)));
+        }
+    }
+
     fn new(keys: Arc<Keys>, day: Arc<LastDay>) -> Sealing {
         Sealing {
             keys,
@@ -269,14 +305,27 @@ impl Sealing {
         let Ok(known) = self.keys.known(me) else {
             return stuck(LineCase::ListUnreadable);
         };
+        let Ok(nobody) = self.is_nobody_known(me, &known) else {
+            return stuck(LineCase::ListUnreadable);
+        };
         Ok(Look {
             me: me.clone(),
             known,
             own,
-            // Until a link says otherwise.
-            seals: held(&self.seals).unwrap_or(true),
+            seals: self.names_people(),
             over: self.day.is_over(),
+            nobody,
         })
+    }
+
+    /// Whether nobody was ever named here to this person.
+    fn is_nobody_known(&self, me: &Account, known: &Known) -> std::io::Result<bool> {
+        Ok(!known.begun && self.keys.knows_nobody(me)?)
+    }
+
+    /// Whether the server of the last link names computers. Until a link says otherwise, it does.
+    fn names_people(&self) -> bool {
+        held(&self.seals).unwrap_or(true)
     }
 
     /// Whether the server named on this link who reads in `team`. Before that nobody can tell.
@@ -343,6 +392,10 @@ impl Locked {
 
     pub fn set_elsewhere(&mut self) {
         self.elsewhere = true;
+    }
+
+    pub fn set_seen(&mut self, login: Option<&str>) {
+        self.seen = login.map(str::to_owned);
     }
 }
 

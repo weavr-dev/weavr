@@ -118,8 +118,11 @@ impl DaemonHandler {
     }
 }
 
+/// Without those whom this computer does not know: they cannot be written to alone yet, and the
+/// phone could not say so (`conversation-10` N-11).
 fn people_in(members: &Value, account: &str) -> Vec<Person> {
     let all = members.as_array().into_iter().flatten();
+    let all = all.filter(|m| m["known"] != false);
     let all = all.map(|m| Person {
         account: text(m, "account_id"),
         login: text(m, "login"),
@@ -153,7 +156,7 @@ mod tests {
     fn people_are_the_others_who_have_a_name() {
         let members = json!([{"account_id": "acc_1", "login": "can", "role": "owner"},
             {"account_id": "acc_2", "login": "elif"}, {"account_id": "acc_3"},
-            {"login": "deniz"}, 7]);
+            {"login": "deniz"}, {"account_id": "acc_4", "login": "mert", "known": false}, 7]);
         let elif = Person {
             account: "acc_2".into(),
             login: "elif".into(),

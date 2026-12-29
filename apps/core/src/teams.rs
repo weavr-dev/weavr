@@ -56,23 +56,38 @@ pub async fn list(paths: &StatePaths) -> Reply {
     Ok(Response::Teams { teams, active })
 }
 
+/// The member whom a person means by `login`: whoever has it on the list of known people, and
+/// otherwise whom the relay calls that now (`conversation-10` N-11).
+fn member<'a>(members: &'a Value, login: &str) -> Option<&'a Value> {
+    let login = login.trim_start_matches('@').to_lowercase();
+    let all = || members.as_array().into_iter().flatten();
+    let has = |p: &Value, field: &str| text(p, field).to_lowercase() == login;
+    let is_known = |p: &&Value| p["known"] != false;
+    let known = all().filter(is_known).find(|p| has(p, "login"));
+    let called = || all().find(|p| has(p, "called"));
+    known
+        .or_else(called)
+        .or_else(|| all().find(|p| has(p, "login")))
+}
+
 /// The team `wanted` names, by name or id, or the active one; and in it the member with a
-/// login (`@` optional).
-pub async fn find(paths: &StatePaths, wanted: Option<&str>, member: Option<&str>) -> Reply {
+/// login (`@` optional). `name` puts the logins that are known here into the relay's answer.
+pub async fn find(
+    paths: &StatePaths,
+    wanted: Option<&str>,
+    login: Option<&str>,
+    name: impl Fn(&mut Value),
+) -> Reply {
     let desk = Desk::open(paths)?;
     let team = pick(&desk.account, &all(&desk).await?, wanted)?;
-    let member = match member {
+    let member = match login {
         None => None,
         Some(login) => {
-            let login = login.trim_start_matches('@').to_lowercase();
             let path = format!("/api/teams/{}/members", id_in_url(&text(&team, "id"))?);
-            let members = desk.get(&path).await?;
-            let found = members
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|p| text(p, "login").to_lowercase() == login);
-            Some(found.cloned().ok_or_else(|| refusal("member_not_found"))?)
+            let mut members = desk.get(&path).await?;
+            name(&mut members);
+            let found = member(&members, login).cloned();
+            Some(found.ok_or_else(|| refusal("member_not_found"))?)
         }
     };
     Ok(Response::TeamFound { team, member })
@@ -90,8 +105,9 @@ async fn of(
     Desk::open(paths)?.call(method, &path, body).await
 }
 
-pub async fn members(paths: &StatePaths, team: &str) -> Reply {
-    let value = of(paths, team, "/members", Method::GET, Value::Null).await?;
+pub async fn members(paths: &StatePaths, team: &str, name: impl Fn(&mut Value)) -> Reply {
+    let mut value = of(paths, team, "/members", Method::GET, Value::Null).await?;
+    name(&mut value);
     Ok(Response::Json { value })
 }
 
@@ -221,6 +237,31 @@ mod tests {
         let link = "https://app.weavr.dev/join/wvi_ab12/";
         assert_eq!(invite_code(link), "wvi_ab12");
         assert_eq!(invite_code(" wvi_ab12 "), "wvi_ab12");
+    }
+
+    /// `conversation-10` N-11: a name that somebody has here is theirs, whoever else the relay calls
+    /// so.
+    #[test]
+    fn which_member_a_person_means() {
+        let members = json!([
+            {"account_id": "acc_new", "login": "Deniz", "known": false},
+            {"account_id": "acc_mert", "login": "mert", "called": "mert-k"},
+            {"account_id": "acc_deniz", "login": "deniz"},
+            {"account_id": "acc_can", "login": "can", "called": "elif"},
+            {"account_id": "acc_elif", "login": "elif"},
+            {"account_id": "acc_ada", "login": "ada", "known": false},
+        ]);
+        for (login, account) in [
+            ("@deniz", Some("acc_deniz")),
+            ("mert", Some("acc_mert")),
+            ("Mert-K", Some("acc_mert")),
+            ("elif", Some("acc_elif")),
+            ("ada", Some("acc_ada")),
+            ("umut", None),
+        ] {
+            let found = member(&members, login).map(|p| text(p, "account_id"));
+            assert_eq!(found.as_deref(), account, "{login}");
+        }
     }
 
     #[test]

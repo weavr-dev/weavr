@@ -1032,6 +1032,11 @@ impl DaemonHandler {
                 mode,
                 team,
             } => {
+                // The server finds people by their login (`conversation-10` N-11).
+                let names_one = |login: &String| self.talk.is_one_person(login);
+                if !grantee.as_ref().is_none_or(names_one) {
+                    return refusal("login_changed");
+                }
                 let (scope, workspace, alias) = match self.share_scope(&what) {
                     Ok(found) => found,
                     Err(reply) => return reply,
@@ -1086,7 +1091,12 @@ impl DaemonHandler {
                 self.conversations.release(&request_id, text)
             }
             Request::RemoteSet { on } => self.remote_set(on),
-            Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
+            Request::TalkSend {
+                team,
+                to,
+                login,
+                text,
+            } => (self.talk).send_to(&team, to.as_deref(), login.as_deref(), &text),
             Request::TalkRead { room } => self.talk.read(&room),
             Request::TalkCommands { names, own } => self.talk.show_commands(names, own),
             #[cfg(feature = "lock-messages")]
@@ -1695,8 +1705,14 @@ mod tests {
         let room = "team_1".to_owned();
         assert!(super::person::only(&Request::TalkRead { room }));
         let (team, text) = ("team_1".to_owned(), "hello".to_owned());
-        let to = None;
-        assert!(super::person::only(&Request::TalkSend { team, to, text }));
+        let (to, login) = (None, None);
+        let send = Request::TalkSend {
+            team,
+            to,
+            login,
+            text,
+        };
+        assert!(super::person::only(&send));
         let (names, own) = (vec!["review".to_owned()], Vec::new());
         assert!(super::person::only(&Request::TalkCommands { names, own }));
     }

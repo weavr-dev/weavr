@@ -143,7 +143,9 @@ fn a_surface_hears_of_every_change_and_of_nothing_else() {
     w.names(0);
     assert_eq!(number(&w), lied, "named again, nothing new");
     // Lines are always there, also none.
-    assert_eq!(w.pc("dev_d").list(true).lines, Some(vec![]));
+    let lines = w.pc("dev_d").list(true).lines.unwrap();
+    let own = |l: &TalkLine| l.case == LineCase::OwnFirstSeen;
+    assert!(lines.iter().all(own), "{lines:?}");
 }
 
 /// AC-3, M-4: the line comes once in an hour, and goes after a day.
