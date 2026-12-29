@@ -195,8 +195,15 @@ impl Known {
             return Heard::Before;
         }
         speaker.heard = *n;
+        // A word gives no more than its writer has. For teammates both ways are one; but of this
+        // account they are told only who was joined by a code, over however many steps.
+        let is_own = self.people[who].account.as_str() == own.account_id;
+        let gives = match self.people[who].computers[its].way {
+            Way::FirstSight if is_own => Way::FirstSight,
+            _ => Way::Introduced,
+        };
         for computer in here.iter().filter(|c| c.device != *from) {
-            self.is_introduced(own, who, computer, now);
+            self.is_introduced(own, who, computer, gives, now);
         }
         for device in gone.iter().filter(|d| *d != from) {
             self.is_removed(own, who, device, Some(from), now);
@@ -204,14 +211,22 @@ impl Known {
         Heard::Taken
     }
 
-    fn is_introduced(&mut self, own: &Account, who: usize, said: &Introduced, now: i64) {
+    fn is_introduced(
+        &mut self,
+        own: &Account,
+        who: usize,
+        said: &Introduced,
+        gives: Way,
+        now: i64,
+    ) {
         if self.is_here(own, &said.device) {
             return;
         }
         let name = shown_name(&said.name);
+        let is_own = self.people[who].account.as_str() == own.account_id;
         let Some((owner, its)) = self.place(&said.device) else {
             let device = said.device.clone();
-            let new = KnownComputer::new(device, name, Way::Introduced, now);
+            let new = KnownComputer::new(device, name, gives, now);
             self.people[who].computers.push(KnownComputer {
                 key: Some(said.key.clone()),
                 // So far the server does not name it.
@@ -233,8 +248,13 @@ impl Known {
             computer.other_key = Some(now);
         }
         computer.key = Some(said.key.clone());
-        if matches!(computer.way, Way::Press | Way::NotConfirmed(_)) {
-            (computer.way, computer.since_ms) = (Way::Introduced, now);
+        let is_better = match computer.way {
+            Way::Press | Way::NotConfirmed(_) => true,
+            Way::FirstSight => is_own && gives == Way::Introduced,
+            _ => false,
+        };
+        if is_better {
+            (computer.way, computer.since_ms) = (gives, now);
         }
         if !name.is_empty() {
             computer.name = name;

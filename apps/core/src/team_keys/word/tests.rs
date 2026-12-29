@@ -662,3 +662,81 @@ fn n_7_what_is_taken_out_here_is_said_to_others() {
     assert!(known.has_compared(&own(), &dev("dev_2"), NOW + 2));
     assert_eq!(known.removed, [dev("dev_unknown")]);
 }
+
+/// N-8: in one's own account a word gives no more than its writer has. So nobody that only the
+/// server named gets to teammates by a step in between, and whoever was joined by a code does.
+#[test]
+fn n_8_a_word_gives_no_more_than_its_writer_has() {
+    let says = |known: &mut Known| -> Vec<String> {
+        known.has_word(&own(), false);
+        let Note::Introduction { here, .. } = known.note(&own(), None) else {
+            panic!("no word")
+        };
+        here.into_iter().map(|c| c.device.into()).collect()
+    };
+    let mut before = deniz();
+    before.takes(&ours(&[("dev_1", 9), ("dev_x", 2), ("dev_c", 3)]), first());
+    let more = [("dev_1", 9), ("dev_x", 2), ("dev_c", 3), ("dev_y", 4)];
+    before.takes(&ours(&more), at(NOW + 1));
+    assert_eq!(
+        (before.way("dev_x"), before.way("dev_y")),
+        (Way::FirstSight, NEW)
+    );
+
+    // From first sight, over two steps: one that waited for a confirmation, and one never seen.
+    let mut known = before.clone();
+    assert_eq!(
+        known.told("dev_x", &word(1, &[("dev_y", 4)], &[])),
+        Heard::Taken
+    );
+    assert_eq!(
+        known.told("dev_y", &word(1, &[("dev_z", 5)], &[])),
+        Heard::Taken
+    );
+    for device in ["dev_y", "dev_z"] {
+        assert_eq!(known.way(device), Way::FirstSight, "{device}");
+    }
+    // It reads along, and teammates hear nothing of it.
+    assert_eq!(known.reads("elif"), ["dev_x", "dev_c", "dev_y"]);
+    assert_eq!(says(&mut known), Vec::<String>::new());
+    // Later somebody joined by a code says the same: then it is introduced.
+    known.sets("dev_c", Way::Code);
+    known.told("dev_c", &word(1, &[("dev_y", 4)], &[]));
+    assert_eq!(
+        (known.way("dev_y"), known.way("dev_z")),
+        (Way::Introduced, Way::FirstSight)
+    );
+    assert_eq!(says(&mut known), ["dev_c", "dev_y"]);
+    // And what that one introduces from then on. A weaker word takes nothing back.
+    known.told("dev_y", &word(2, &[("dev_z", 5)], &[]));
+    known.told("dev_x", &word(2, &[("dev_y", 4), ("dev_z", 5)], &[]));
+    assert_eq!(
+        (known.way("dev_y"), known.way("dev_z")),
+        (Way::Introduced, Way::Introduced)
+    );
+
+    // That one from first sight says that others are gone is not passed on as this one's word.
+    let mut known = before.clone();
+    known.sets("dev_c", Way::Code);
+    known.told("dev_x", &word(1, &[], &["dev_c"]));
+    assert_eq!(known.way("dev_c"), Way::Gone);
+    says(&mut known);
+    assert!(!known.says_something());
+
+    // Of teammates this computer says nothing to others, so there it is as before.
+    let mut known = with(&[("dev_x", 5)]);
+    known.told("dev_d", &word(1, &[("dev_x", 5)], &[]));
+    assert_eq!(known.way("dev_x"), Way::Introduced);
+    assert!(!known.has_word(&own(), false));
+
+    // The list for a new computer has them, and there they are known from first sight (N-5).
+    let mut known = before;
+    known.told("dev_x", &word(1, &[("dev_y", 4)], &[]));
+    let mut new = Known::default();
+    new.takes(&ours(&more), first());
+    for part in known.list_for(&dev("dev_n")) {
+        new.takes_list(&own(), &part, true, NOW + 9);
+    }
+    assert_eq!(new.way("dev_y"), Way::FirstSight);
+    assert!(!new.has_word(&own(), false));
+}

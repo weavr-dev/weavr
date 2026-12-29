@@ -26,6 +26,8 @@ struct World {
     pcs: Vec<Pc>,
     /// Another key that the server names to the first for the second.
     lies: Vec<(&'static str, &'static str, String)>,
+    /// To the first of these the server does not name the second.
+    hidden: Option<(&'static str, &'static str)>,
     /// Computers that ended at the server, and those that it goes on naming all the same.
     ended: BTreeSet<&'static str>,
     start: Instant,
@@ -48,19 +50,24 @@ fn account(login: &str, device: &str) -> Account {
 impl World {
     /// All of these from the first day: login and computer, each on.
     fn new(all: &[(&'static str, &'static str)]) -> World {
-        let mut world = World {
+        let mut world = World::empty();
+        for (login, device) in all {
+            world.add(login, device);
+        }
+        world.names();
+        world
+    }
+
+    fn empty() -> World {
+        World {
             pcs: Vec::new(),
             lies: Vec::new(),
             ended: BTreeSet::new(),
             start: Instant::now(),
             after: Duration::ZERO,
             carried: Vec::new(),
-        };
-        for (login, device) in all {
-            world.add(login, device);
+            hidden: None,
         }
-        world.names();
-        world
     }
 
     fn now(&self) -> Moment {
@@ -128,6 +135,10 @@ impl World {
                     .iter()
                     .filter(|pc| pc.account.account_id == *account);
                 let its = its.filter(|pc| !self.ended.contains(&*pc.account.device_id));
+                let hidden = self
+                    .hidden
+                    .filter(|(from, _)| *from == to.account.device_id);
+                let its = its.filter(|pc| hidden.is_none_or(|(_, d)| d != pc.account.device_id));
                 let login = account.trim_start_matches("acc_");
                 let computers: Vec<_> = its
                     .map(|pc| {
@@ -306,10 +317,10 @@ fn n_5_a_code_brings_a_new_computer_to_everybody() {
     );
     assert!(world.known("dev_e3").joins.is_none());
     world.turn();
-    // Teammates, and the other one of elif, by themselves.
-    for at in ["dev_e2", "dev_d"] {
-        assert_eq!(world.way(at, "dev_e3"), Way::Introduced, "{at}");
-    }
+    // Teammates by themselves; and the other one of elif, as it knows the first one.
+    assert_eq!(world.way("dev_d", "dev_e3"), Way::Introduced);
+    assert_eq!(world.way("dev_e2", "dev_e3"), Way::FirstSight);
+    assert!(!world.known("dev_e2").says_something());
     assert_eq!(world.reads("dev_d", "elif"), ["dev_e1", "dev_e2", "dev_e3"]);
     // Nobody is told of the second one: at the first it is known by the server's word alone.
     assert_eq!(world.way("dev_d", "dev_e2"), Way::FirstSight);
@@ -541,6 +552,29 @@ fn n_5_a_list_is_taken_right_after_the_code_and_once() {
     }
 }
 
+/// AC-11: on the first day the server names elif a computer of its own as one of elif's, and that one
+/// brings another. Teammates, whose first day was without either, hear nothing of them from elif.
+#[test]
+fn ac_11_teammates_are_not_told_of_one_that_the_server_brought_over_a_step() {
+    let mut world = World::empty();
+    for (login, device) in [("elif", "dev_e1"), ("elif", "dev_x"), ("deniz", "dev_d")] {
+        world.add(login, device);
+    }
+    world.hidden = Some(("dev_d", "dev_x"));
+    world.names();
+    assert_eq!(world.way("dev_e1", "dev_x"), Way::FirstSight);
+    world.hidden = None;
+    world.logs_in("elif", "dev_y");
+    assert!(world.joins("dev_y", "dev_x"));
+    world.turn();
+    // For elif it is as good as the one that brought it, which only the server had named.
+    assert_eq!(world.way("dev_e1", "dev_y"), Way::FirstSight);
+    for device in ["dev_x", "dev_y"] {
+        assert_eq!(world.way("dev_d", device), NEW, "{device}");
+    }
+    assert_eq!(world.reads("dev_d", "elif"), ["dev_e1"]);
+}
+
 /// AC-13, and the server goes on naming what was removed.
 #[test]
 fn n_7_removing_reaches_everybody_whatever_the_server_names() {
@@ -624,9 +658,9 @@ fn k_3_the_earlier_key_introduces_the_new_one_and_goes() {
     world.names();
     assert_eq!(world.way("dev_d", "dev_e9"), NEW);
     world.turn();
-    for at in ["dev_d", "dev_e2"] {
-        assert_eq!(world.way(at, "dev_e9"), Way::Introduced, "{at}");
-    }
+    assert_eq!(world.way("dev_d", "dev_e9"), Way::Introduced);
+    // The other one of elif knew it from first sight, and does so now (N-8).
+    assert_eq!(world.way("dev_e2", "dev_e9"), Way::FirstSight);
     // The second one of elif has answered, so this computer is not new in the account.
     assert!(world.known("dev_e9").joins.is_none());
     // mert is away, so the earlier key stays: just within 14 days, and mert is back.
@@ -651,6 +685,8 @@ fn k_3_the_earlier_key_introduces_the_new_one_and_goes() {
 #[test]
 fn k_3_after_fourteen_days_the_earlier_key_goes_and_who_was_away_asks() {
     let mut world = four();
+    assert!(world.joins("dev_e2", "dev_e1"));
+    world.turn();
     world.turns("dev_m", false);
     world.logs_in_again("dev_e1", "dev_e9");
     world.names();
@@ -661,11 +697,11 @@ fn k_3_after_fourteen_days_the_earlier_key_goes_and_who_was_away_asks() {
     assert_eq!(files.unwrap().count(), 1);
     world.turns("dev_m", true);
     world.turn();
-    // The second one of elif knows it by a word, so it says so: nobody has to press.
+    // The second one of elif was compared by a code with the first, so it says it, too.
     assert_eq!(world.way("dev_m", "dev_e9"), Way::Introduced);
 
-    // With one computer alone there is nobody else to say it.
-    let mut world = World::new(&[("elif", "dev_e1"), ("mert", "dev_m")]);
+    // One that knows it from first sight alone does not.
+    let mut world = four();
     world.turns("dev_m", false);
     world.logs_in_again("dev_e1", "dev_e9");
     world.names();
