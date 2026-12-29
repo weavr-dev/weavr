@@ -184,12 +184,12 @@ pub(crate) fn forget_in(paths: &StatePaths, test: Option<PathBuf>) {
 
 /// Tests point this at a file of their own instead of the user's real secure store, or at a
 /// folder, which has an entry for each login as that store has.
-fn test_store() -> Option<PathBuf> {
+pub(crate) fn test_store() -> Option<PathBuf> {
     std::env::var_os("WEAVR_CREDENTIAL_FILE").map(PathBuf::from)
 }
 
 /// One value in the operating system's secure store, or in a test's own file.
-enum Slot {
+pub(crate) enum Slot {
     /// The entry's user name.
     Secure(String),
     File(PathBuf),
@@ -206,6 +206,26 @@ impl Slot {
     fn remote_key(account: &Account, test: Option<PathBuf>) -> Slot {
         let user = format!("{}|{}|remote", account.server, account.device_id);
         Slot::named(user, test, ".remote")
+    }
+
+    /// The key of the computer `device` for what its teams write to each other
+    /// (`conversation-10` K-1). A test's own are in a folder beside its credentials, one for each
+    /// registration.
+    #[cfg(feature = "lock-messages")]
+    pub(crate) fn team_key(server: &str, device: &str, test: Option<PathBuf>) -> Slot {
+        let user = format!("{server}|{device}|team");
+        let Some(mut folder) = test else {
+            return Slot::Secure(user);
+        };
+        folder.as_mut_os_string().push(".team");
+        Slot::File(folder.join(user.replace(|c: char| !c.is_ascii_alphanumeric(), "_")))
+    }
+
+    /// Whether what is stored here is still there after a restart of the system `os`. The store
+    /// used on Linux is the kernel's, in memory.
+    #[cfg(feature = "lock-messages")]
+    pub(crate) fn outlasts_a_restart(&self, os: &str) -> bool {
+        matches!(self, Slot::File(_)) || matches!(os, "windows" | "macos")
     }
 
     fn named(user: String, test: Option<PathBuf>, ending: &str) -> Slot {
@@ -225,10 +245,13 @@ impl Slot {
         keyring::Entry::new(STORE_SERVICE, user).map_err(io::Error::other)
     }
 
-    fn write(&self, value: &str) -> io::Result<()> {
+    pub(crate) fn write(&self, value: &str) -> io::Result<()> {
         crate::files::may()?;
         match self {
-            Slot::File(path) => std::fs::write(path, value),
+            Slot::File(path) => {
+                std::fs::create_dir_all(path.parent().unwrap_or(path))?;
+                std::fs::write(path, value)
+            }
             Slot::Secure(user) => Slot::entry(user)?
                 .set_password(value)
                 .map_err(io::Error::other),
@@ -236,7 +259,7 @@ impl Slot {
     }
 
     /// `None` if nothing is stored; an error if the store cannot say.
-    fn read(&self) -> io::Result<Option<String>> {
+    pub(crate) fn read(&self) -> io::Result<Option<String>> {
         match self {
             Slot::File(path) => match std::fs::read_to_string(path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -249,7 +272,7 @@ impl Slot {
         }
     }
 
-    fn delete(&self) -> io::Result<()> {
+    pub(crate) fn delete(&self) -> io::Result<()> {
         match self {
             Slot::File(path) => match std::fs::remove_file(path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -288,19 +311,32 @@ pub fn remote_key(account: &Account) -> io::Result<DeviceKey> {
 fn remote_key_in(slot: &Slot) -> io::Result<DeviceKey> {
     let Some(kept) = slot.read()? else {
         let key = DeviceKey::generate().map_err(io::Error::other)?;
-        let digits: String = key.private().iter().map(|b| format!("{b:02x}")).collect();
-        slot.write(&digits)?;
+        slot.write(&digits(key.private()))?;
         return Ok(key);
     };
-    let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "not a remote access key");
+    key_from(&kept)
+}
+
+pub(crate) fn digits(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The key that was stored as `kept`.
+pub(crate) fn key_from(kept: &str) -> io::Result<DeviceKey> {
+    DeviceKey::from_private(bytes_from(kept)?).map_err(io::Error::other)
+}
+
+/// The 32 bytes that `kept` stands for.
+pub(crate) fn bytes_from(kept: &str) -> io::Result<[u8; 32]> {
+    let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "not a key of this computer");
     if kept.len() != 64 || !kept.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(unreadable());
     }
-    let mut private = [0u8; 32];
-    for (byte, at) in private.iter_mut().zip((0..64).step_by(2)) {
+    let mut bytes = [0u8; 32];
+    for (byte, at) in bytes.iter_mut().zip((0..64).step_by(2)) {
         *byte = u8::from_str_radix(&kept[at..at + 2], 16).map_err(|_| unreadable())?;
     }
-    DeviceKey::from_private(private).map_err(io::Error::other)
+    Ok(bytes)
 }
 
 #[cfg(test)]

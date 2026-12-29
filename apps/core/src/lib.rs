@@ -23,6 +23,8 @@ mod relay;
 pub mod remote_access;
 pub mod sizes;
 mod talk;
+#[cfg(feature = "lock-messages")]
+mod team_keys;
 mod teams;
 mod updates;
 
