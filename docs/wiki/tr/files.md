@@ -34,6 +34,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `app-star.json` | Uygulamanın yıldızı daha önce isteyip istemediği |
 | `account.json` | Bu bilgisayarda hangi hesap ve hangi ad olduğu. Parola ve anahtar yoktur |
 | `accounts` | Burada duran öteki hesaplar; her birinin paylaştıkları ve eşleştirilen tarayıcıları. Parola ve anahtar yoktur |
+| `in-keyring.json`, Linux'ta | Hangi girişlerinin masaüstünün anahtarlığında olduğu, adlarıyla. Parola ve anahtar yoktur |
 | `grants.json` | Paylaştıkların |
 | `conversations.json` | Ekip arkadaşlarınla sorular ve yanıtlar |
 | `talk.json` | Ekip mesajları, en yeni 2.000 tanesi |

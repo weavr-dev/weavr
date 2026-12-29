@@ -34,6 +34,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `app-star.json` | Whether the app has already asked for a star |
 | `account.json` | Which account and which name this computer has. No password and no key |
 | `accounts` | The other accounts kept here, each with what it shares and its paired browsers. No password and no key |
+| `in-keyring.json`, on Linux | Which of your logins are in the keyring of your desktop, by name. No password and no key |
 | `grants.json` | What you share |
 | `conversations.json` | Questions and answers with teammates |
 | `talk.json` | Messages in the team, the newest 2,000 |

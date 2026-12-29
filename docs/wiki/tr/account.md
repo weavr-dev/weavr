@@ -37,7 +37,7 @@ weavr whoami
 weavr status
 ```
 
-**Linux'ta** giriş, bilgisayar yeniden başlayana kadar sürer: Weavr'ın orada kullandığı depo onu o zaman unutur. Aynı komutla bir kez daha giriş yap. Terminallerin için giriş gerekmez.
+**Linux'ta** masaüstünün GNOME'daki gibi bir anahtarlığı varsa giriş, bilgisayar yeniden başlasa da kalır. Anahtarlık genellikle masaüstünde oturum açınca açılır; Weavr onu bekler ([kilitli kalırsa](troubleshooting.md)). Anahtarlık yoksa, örneğin bir sunucuda, giriş yeniden başlatmaya kadar sürer: o zaman aynı komutla bir kez daha giriş yap. Terminallerin için giriş gerekmez.
 
 Bağlantı koparsa yalnızca ekibe ulaşamazsın. Terminallerin etkilenmez.
 

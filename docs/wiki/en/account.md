@@ -37,7 +37,7 @@ weavr whoami
 weavr status
 ```
 
-**On Linux** a login lasts until the computer restarts: the store that Weavr uses there forgets it then. Log in once more, with the same command. Your terminals do not need it.
+**On Linux** a login outlasts a restart of the computer if your desktop has a keyring, as GNOME does. The keyring usually opens when you log in to the desktop, and Weavr waits for it ([if it stays locked](troubleshooting.md)). Where there is none, such as on a server, a login lasts until the restart: log in once more then, with the same command. Your terminals do not need it.
 
 If the connection breaks, only the team is out of reach. Your terminals are not affected.
 

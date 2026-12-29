@@ -171,7 +171,7 @@ Names | w:apps/weavr/messages/en.json | key:error.invalid_alias
 
 # account.md
 Connected, at the bottom left | a:locales/en.json | key:team.online
-On Linux a login ends with a restart of the computer | w:apps/core/src/credentials.rs | used on Linux is the kernel's, in memory
+On Linux a login outlasts a restart where the desktop has a keyring | w:apps/core/src/credentials/stores.rs | The keyring of the kernel is on every computer and is empty after a
 Logging in with GitHub | w:apps/weavr/messages/en.json | key:tui.team.github
 What logging out ends | a:locales/en.json | key:team.log_out_what
 Several accounts: what waits, what ends | w:docs/specs/2026-12-26-identity-3.md | ### 3.1 What becomes of the account that is left
@@ -357,6 +357,7 @@ The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from
 Files of the service | w:crates/client/src/paths.rs | daemon.lock
 The socket on Linux and macOS | w:apps/core/src/ipc/transport.rs | weavr.sock
 account.json | w:crates/client/src/account.rs | account.json
+in-keyring.json | w:apps/core/src/credentials/desktop.rs | "in-keyring.json"
 app-star.json | a:src/ui/star.rs | -star.json
 count.json | w:apps/core/src/count.rs | count.json
 Messages: 2,000 | w:docs/specs/2026-12-25-conversation-4.md | S-1
@@ -371,6 +372,7 @@ GitHub does not have it yet | w:apps/weavr/messages/en.json | key:error.update_n
 Two different files | w:apps/weavr/messages/en.json | key:error.update_sources_differ
 The line before typed commands | w:apps/weavr/messages/en.json | key:notice.update_differs
 After these it looks again within the hour | w:apps/core/src/updates.rs | const SOON
+A keyring that is locked, and what helps | w:apps/weavr/messages/en.json | key:error.keyring_locked
 The app shows the word only | a:src/ui/shell.rs | "refused.other"
 Where programs are looked for | w:crates/client/src/search.rs | pub fn search_path
 How an agent is read | h:agents explain | when the state shown for an agent is wrong
