@@ -132,6 +132,10 @@ impl LinkHooks for Hooks {
             if envelope.kind == weavr_protocol::Kind::Phones {
                 return h.phones(envelope);
             }
+            #[cfg(feature = "lock-messages")]
+            if h.team_keys.on_envelope(&envelope) {
+                return;
+            }
             if h.talk.on_envelope(&envelope) {
                 return;
             }
@@ -146,6 +150,8 @@ impl LinkHooks for Hooks {
         };
         h.conversations.retry_ready();
         h.talk.turn();
+        #[cfg(feature = "lock-messages")]
+        h.team_keys.turn();
         h.publish();
         let runtime = h.runtime.clone();
         runtime.spawn(async move { h.compare_shares(crate::teams::grants(&h.paths)).await });
@@ -162,5 +168,10 @@ impl LinkHooks for Hooks {
         if let Some(h) = self.handler.upgrade() {
             h.drop_key(h.remote.removed());
         }
+    }
+
+    #[cfg(feature = "lock-messages")]
+    fn team_key(&self, account: &crate::account::Account) -> Option<String> {
+        self.handler.upgrade()?.team_keys.begins(account)
     }
 }

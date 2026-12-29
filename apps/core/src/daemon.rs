@@ -183,6 +183,8 @@ struct DaemonHandler {
     link: Arc<crate::link::Link>,
     conversations: Arc<crate::conversation::Conversations>,
     talk: crate::talk::Talk,
+    #[cfg(feature = "lock-messages")]
+    team_keys: crate::team_keys::Keys,
     paths: StatePaths,
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
@@ -252,6 +254,9 @@ impl DaemonHandler {
             link: Arc::clone(link),
             conversations,
             talk,
+            #[cfg(feature = "lock-messages")]
+            // Nothing is locked in a release yet, so there is no last day of what is not.
+            team_keys: crate::team_keys::Keys::new(paths, Box::new(|| false)),
             paths: paths.clone(),
             me: me.clone(),
             telling: Mutex::default(),

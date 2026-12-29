@@ -1,0 +1,216 @@
+//! What the server names on this link (`conversation-10` 4.2 `computers`): put together, and given
+//! to the list of known computers. What an earlier link brought does not count for the next (R-5).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use weavr_client::now_ms;
+use weavr_protocol::{ComputersBody, Envelope, Kind, PersonComputers, RELAY_ACCOUNT};
+
+use super::key::{Keeper, Own};
+use super::known::{self, At, MOST, Whole};
+use crate::account::Account;
+use crate::kept;
+use crate::paths::StatePaths;
+
+/// The keys of this computer and what is known of others, for the account that is linked.
+pub(crate) struct Keys {
+    paths: StatePaths,
+    keeper: Keeper,
+    /// Whether the last day of messages that are not locked is over (3.5).
+    last_day_over: Box<dyn Fn() -> bool + Send + Sync>,
+    link: Mutex<Option<OnLink>>,
+}
+
+/// A team, or, without one, the account itself.
+type About = Option<String>;
+
+struct OnLink {
+    account: Account,
+    own: Own,
+    /// The list began on this link (N-1).
+    first_day: bool,
+    /// Of whom the whole was named and taken.
+    told: BTreeSet<About>,
+    /// What came so far of a whole that goes on; `None` where something of it was refused, and
+    /// what is still to come of it is not the whole.
+    parts: BTreeMap<About, Option<Vec<PersonComputers>>>,
+    /// What could not be written down; the next turn tries again.
+    unwritten: BTreeMap<About, Vec<PersonComputers>>,
+    /// It named more than any server has: nothing more is taken on this link.
+    given_up: bool,
+}
+
+impl OnLink {
+    fn new(account: Account, own: Own) -> OnLink {
+        OnLink {
+            account,
+            own,
+            first_day: false,
+            told: BTreeSet::new(),
+            parts: BTreeMap::new(),
+            unwritten: BTreeMap::new(),
+            given_up: false,
+        }
+    }
+
+    /// Puts an envelope to those before it; the people once all of them are there.
+    fn join(&mut self, about: &About, body: serde_json::Value) -> Option<Vec<PersonComputers>> {
+        if self.given_up {
+            return None;
+        }
+        // Said also where the rest cannot be read, so that the end of it is found.
+        let more = body["more"] == true;
+        let body = serde_json::from_value::<ComputersBody>(body);
+        let body = body.ok().filter(ComputersBody::is_valid);
+        let before = self.parts.remove(about).unwrap_or(Some(Vec::new()));
+        let people = before.zip(body).map(|(mut people, body)| {
+            people.extend(body.people);
+            people
+        });
+        if people.is_none() {
+            self.refuse(about, "not valid");
+        }
+        if !more {
+            return people;
+        }
+        self.parts.insert(about.clone(), people);
+        let waiting = self.parts.values().flatten().flatten();
+        let waiting: usize = waiting.map(|p| 1 + p.computers.len()).sum();
+        if self.parts.len() + waiting > 2 * MOST {
+            tracing::warn!("the server names computers without an end");
+            self.told.clear();
+            self.parts.clear();
+            self.unwritten.clear();
+            self.given_up = true;
+        }
+        None
+    }
+
+    /// What was named before is not how it is now, and how it is now nobody knows.
+    fn refuse(&mut self, about: &About, why: &str) {
+        tracing::warn!(why, "what the server names as computers is not taken");
+        self.told.remove(about);
+        self.unwritten.remove(about);
+    }
+}
+
+impl Keys {
+    pub(crate) fn new(
+        paths: &StatePaths,
+        last_day_over: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> Keys {
+        Keys {
+            paths: paths.clone(),
+            keeper: Keeper::of(paths),
+            last_day_over,
+            link: Mutex::new(None),
+        }
+    }
+
+    fn link(&self) -> MutexGuard<'_, Option<OnLink>> {
+        self.link.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A link of `account` is about to begin. Gives the public key that it names, if there is one.
+    pub(crate) fn begins(&self, account: &Account) -> Option<String> {
+        // The store is not asked again for each new link of one login.
+        let before = self.link().take().filter(|link| link.account == *account);
+        let own = match before.map(|link| link.own) {
+            Some(Own::Ready(here)) => Own::Ready(here),
+            _ => self.keeper.own(account),
+        };
+        let public = match &own {
+            Own::Ready(here) => Some(here.key.public().clone().into()),
+            _ => None,
+        };
+        *self.link() = Some(OnLink::new(account.clone(), own));
+        public
+    }
+
+    /// The account that was linked is not the one in use any more; its key is forgotten here.
+    pub(crate) fn ends(&self) {
+        *self.link() = None;
+    }
+
+    /// The key of the account that is linked, or why there is none; `None` before its first link.
+    pub(crate) fn own(&self) -> Option<Own> {
+        self.link().as_ref().map(|link| link.own.clone())
+    }
+
+    /// Whether the server named the people of `team` on this link, or, without one, the computers
+    /// of the account itself. Before that nobody can tell who reads there.
+    pub(crate) fn is_told(&self, team: Option<&str>) -> bool {
+        let about = team.map(str::to_owned);
+        let link = self.link();
+        link.as_ref().is_some_and(|link| link.told.contains(&about))
+    }
+
+    /// Takes what the server names; `false` if the envelope is about something else.
+    pub(crate) fn on_envelope(&self, envelope: &Envelope) -> bool {
+        if envelope.kind != Kind::Computers {
+            return false;
+        }
+        // Only the server's own word: a teammate names no computers.
+        if envelope.sender_account_id.as_deref() != Some(RELAY_ACCOUNT) {
+            tracing::warn!("computers that somebody else names are not taken");
+            return true;
+        }
+        if let Some(link) = self.link().as_mut()
+            && let Some(people) = link.join(&envelope.team_id, envelope.body.clone())
+        {
+            self.take(link, envelope.team_id.clone(), people);
+        }
+        true
+    }
+
+    /// Tries again what could not be written down.
+    pub(crate) fn turn(&self) {
+        if let Some(link) = self.link().as_mut() {
+            for (team, people) in std::mem::take(&mut link.unwritten) {
+                self.take(link, team, people);
+            }
+        }
+    }
+
+    fn take(&self, link: &mut OnLink, team: About, people: Vec<PersonComputers>) {
+        link.unwritten.remove(&team);
+        let whole = Whole { team, people };
+        let now = now_ms();
+        let last_day_over = (self.last_day_over)();
+        let _one = known::alone();
+        let written = known::load(&self.paths).and_then(|mut all| {
+            let known = all.entry(kept::id(&link.account)).or_default();
+            let before = known.clone();
+            let first_day = link.first_day || !before.begun;
+            let at = At {
+                now,
+                first_day,
+                last_day_over,
+            };
+            if let Err(why) = known.take(&link.account, &whole, at) {
+                return Ok(Err(why));
+            }
+            if *known != before {
+                known::save(&self.paths, &all)?;
+            }
+            Ok(Ok(first_day))
+        });
+        match written {
+            Ok(Ok(first_day)) => {
+                link.first_day = first_day;
+                link.told.insert(whole.team);
+            }
+            Ok(Err(why)) => link.refuse(&whole.team, why),
+            // Nobody becomes known by what a restart would forget.
+            Err(e) => {
+                tracing::warn!(kind = ?e.kind(), "the list of known computers was not written");
+                link.told.remove(&whole.team);
+                link.unwritten.insert(whole.team, whole.people);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
