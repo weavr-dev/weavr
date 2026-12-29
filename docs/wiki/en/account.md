@@ -37,6 +37,8 @@ weavr whoami
 weavr status
 ```
 
+**On Linux** a login lasts until the computer restarts: the store that Weavr uses there forgets it then. Log in once more, with the same command. Your terminals do not need it.
+
 If the connection breaks, only the team is out of reach. Your terminals are not affected.
 
 ## Log out

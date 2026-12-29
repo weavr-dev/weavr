@@ -1,4 +1,4 @@
-@ weavr 052e4cf (after 1.0.60) and weavr-app 2f6865c (1.0.53)
+@ weavr 33af8ce (1.0.65) and weavr-app af6e352 (1.0.58)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -51,6 +51,9 @@ Asking is a separate run that only reads | h:ask | separate read-only run
 Who can be asked | w:crates/adapter/src/features.rs | pub fn can_answer
 
 # update-and-uninstall.md
+The entry for the start at sign-in goes with the app on Windows | a:packaging/windows/uninstall.ps1 | StartupApproved
+And on a Mac | a:packaging/macos/uninstall.sh | dev.weavr.app.plist
+An uninstaller from before does not know it | w:docs/specs/2026-12-29-session-13.md | has the uninstaller of that time
 Once a day, only if GitHub names the same file, no terminal ends | w:apps/weavr/messages/en.json | key:tui.updates.about_automatic
 Both have to name the same file, for the app too | w:docs/specs/2026-12-26-update-3.md | AC-4 the same for the App alone
 Turned off, neither is asked | w:apps/core/src/updates.rs | !state.off && (soon
@@ -119,6 +122,13 @@ Texts of the terminal interface | w:apps/weavr/messages/en.json | key:tui.settin
 Notifications only while the window is not in front | a:locales/en.json | key:alerts.when
 The switches for the icon; a Mac has only the number | a:src/ui/settings_view.rs | A Mac has a number and no strip
 Show pasted text open | a:locales/en.json | key:terminals.open_pastes_hint
+The two switches for the start at sign-in | a:locales/en.json | key:sign_in.service_hint
+The window as well | a:locales/en.json | key:sign_in.window_hint
+Turned off in the settings of Windows | a:locales/en.json | key:sign_in.off
+A Mac does not tell of its Login Items | a:locales/en.json | key:sign_in.service_hint_mac
+Only an installed Weavr starts by itself | a:locales/en.json | key:sign_in.not_installed
+What starts, and what waits for the window | w:docs/specs/2026-12-29-session-13.md | does not go on by the service alone
+A star is asked for once | w:docs/specs/2026-12-29-arrange-7.md | one kind request
 WEAVR_LANG | w:apps/weavr/src/messages.rs | WEAVR_LANG
 WEAVR_HOME | w:crates/client/src/paths.rs | WEAVR_HOME
 Daily count and What is sent | w:apps/weavr/src/tui/count.rs | pub(super) fn count_rows
@@ -161,6 +171,7 @@ Names | w:apps/weavr/messages/en.json | key:error.invalid_alias
 
 # account.md
 Connected, at the bottom left | a:locales/en.json | key:team.online
+On Linux a login ends with a restart of the computer | w:apps/core/src/credentials.rs | used on Linux is the kernel's, in memory
 Logging in with GitHub | w:apps/weavr/messages/en.json | key:tui.team.github
 What logging out ends | a:locales/en.json | key:team.log_out_what
 Several accounts: what waits, what ends | w:docs/specs/2026-12-26-identity-3.md | ### 3.1 What becomes of the account that is left
@@ -254,6 +265,9 @@ What a permission says | a:locales/en.json | key:mods.may_terminals
 Starting agents, seen first or not | a:locales/en.json | key:mods.starts_unasked_hint
 Working with one's logins | a:locales/en.json | key:mods.may_logins
 What a mod wrote and its errors, on its page | a:src/ui/mods_view.rs | let said = (!m.said.is_empty())
+The switch on the card | a:locales/en.json | key:mods.line_lets
+It counts once its owner says yes to the card, and is not there where the card comes in any case | a:src/ui/mods_unseen.rs | fn lets(&self, line: &Line) -> Lets
+The menu of a small panel | a:src/ui/part_menu.rs | from the sign in a strip
 How many lines and agents go unseen | a:docs/mods.md | six agents start unseen in an hour
 An entry opens as a page of its own | a:src/ui/gallery_view.rs | pub fn draw_entry
 Its README | a:src/ui/readme_view.rs | pub fn draw_readme
@@ -343,6 +357,7 @@ The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from
 Files of the service | w:crates/client/src/paths.rs | daemon.lock
 The socket on Linux and macOS | w:apps/core/src/ipc/transport.rs | weavr.sock
 account.json | w:crates/client/src/account.rs | account.json
+app-star.json | a:src/ui/star.rs | -star.json
 count.json | w:apps/core/src/count.rs | count.json
 Messages: 2,000 | w:docs/specs/2026-12-25-conversation-4.md | S-1
 Mods and designs | a:src/mods/store.rs | const FOLDER

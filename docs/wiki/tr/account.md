@@ -37,6 +37,8 @@ weavr whoami
 weavr status
 ```
 
+**Linux'ta** giriş, bilgisayar yeniden başlayana kadar sürer: Weavr'ın orada kullandığı depo onu o zaman unutur. Aynı komutla bir kez daha giriş yap. Terminallerin için giriş gerekmez.
+
 Bağlantı koparsa yalnızca ekibe ulaşamazsın. Terminallerin etkilenmez.
 
 ## Çıkış yap

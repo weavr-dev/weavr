@@ -47,6 +47,8 @@ The app, the command and the terminal interface show a picture (a QR code) with 
 
 Opening the address alone pairs nothing. If you see no picture, make the window or the terminal larger: the terminal interface needs at least 90 columns and 28 rows. You can also type the code.
 
+Should your computer be reachable after a restart, before you open Weavr there? Turn on **Start Weavr's service when I sign in** in the [settings](settings.md) of the app.
+
 You pair a browser once. After that logging in at app.weavr.dev is enough. A browser that you have not used for 90 days is forgotten.
 
 ## What you can do there

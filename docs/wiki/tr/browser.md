@@ -47,6 +47,8 @@ Uygulama, komut ve terminal arayüzü kodu bir resim (QR kod) olarak da gösteri
 
 Adresi açmak tek başına hiçbir şeyi eşleştirmez. Resmi görmüyorsan pencereyi ya da terminali büyüt: terminal arayüzü en az 90 sütun ve 28 satır ister. Kodu elle de yazabilirsin.
 
+Bilgisayarın yeniden başladıktan sonra, sen orada Weavr'ı açmadan da ulaşılabilir olsun mu? Uygulamanın [ayarlarında](settings.md) **Oturum açınca Weavr'ın servisi başlasın** anahtarını aç.
+
 Bir tarayıcıyı bir kez eşleştirirsin. Sonrasında app.weavr.dev adresinde giriş yapmak yeter. 90 gün kullanmadığın tarayıcı unutulur.
 
 ## Orada ne yapabilirsin

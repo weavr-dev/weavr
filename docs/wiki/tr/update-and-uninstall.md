@@ -72,7 +72,9 @@ Bir ajana [Weavr'ın araçlarını](coding-agents.md) kendin verdiysen o girdiyi
 1. Windows'un yüklü uygulamalar listesini aç ve Weavr'ı oradan kaldır.
 2. O sırada çalışan terminaller varsa yerel servisin dosyası yerinde kalır. Terminaller bitince ya da Windows'u yeniden başlattıktan sonra `%LOCALAPPDATA%\Programs\weavr` klasörünü sil.
 
-Uygulama, komut ve servis gider. Çalışma alanların ve ayarların kalır.
+Uygulama, komut ve servis gider; açtıysan, oturum açınca Weavr'ı başlatan kayıt da gider. Çalışma alanların ve ayarların kalır.
+
+Uygulama bu bilgisayara 1.0.54 sürümünden önce geldiyse kaldırma programı bu kaydı henüz bilmez. O zaman önce [ayarlardan](settings.md) **Oturum açınca Weavr'ın servisi başlasın** anahtarını kapat.
 
 ### Windows, yalnızca komut
 
@@ -89,7 +91,7 @@ Programları oraya elle koyduysan da böyledir:
 
 ### Uygulamayla birlikte macOS
 
-Yukarıdaki gibi beceriyi kaldır ve çıkış yap. Sonra bu satır uygulamayı, komutu ve yerel servisi kaldırır, çalışma alanların ve ayarların kalır:
+Yukarıdaki gibi beceriyi kaldır ve çıkış yap. Sonra bu satır uygulamayı, komutu, yerel servisi ve oturum açınca Weavr'ı başlatan kaydı kaldırır. Çalışma alanların ve ayarların kalır:
 
 ```sh
 curl -fsSL https://weavr.dev/app-uninstall.sh | sh
@@ -118,7 +120,7 @@ Bir kaldırma programı yoktur. Elle birkaç adım sürer:
 
 4. PATH'ine `~/.local/bin` için yalnızca Weavr yüzünden bir satır eklediysen onu çıkar: `~/.profile` dosyasından, Mac'te `~/.zprofile` dosyasından. Başka programların da ona ihtiyacı olabilir.
 
-Weavr sistemle birlikte başlamaz, yani orada kapatacağın bir şey yoktur. Çalışma alanların ve ayarların kalır.
+Uygulama olmadan Weavr sistemle birlikte başlamaz, yani orada kapatacağın bir şey yoktur. Çalışma alanların ve ayarların kalır.
 
 ### Çalışma alanlarını ve ayarlarını da kaldır
 

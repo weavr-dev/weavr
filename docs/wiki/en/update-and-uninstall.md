@@ -72,7 +72,9 @@ If you gave an agent [Weavr's tools](coding-agents.md) yourself, take the entry 
 1. Open Windows' list of installed apps and uninstall Weavr there.
 2. If terminals still ran, the file of the local service is left. Delete `%LOCALAPPDATA%\Programs\weavr` when they have ended, or after you restarted Windows.
 
-The app, the command and the service go. Your workspaces and settings stay.
+The app, the command and the service go, and with them the entry that starts Weavr when you sign in, if you turned that on. Your workspaces and settings stay.
+
+If the app came to this computer before version 1.0.54, its uninstaller does not know that entry yet. Then turn off **Start Weavr's service when I sign in** in the [settings](settings.md) first.
 
 ### Windows, only the command
 
@@ -89,7 +91,7 @@ Also if you put the programs there by hand:
 
 ### macOS, with the app
 
-Take the skill away and log out, as above. Then this line removes the app, the command and the local service, and keeps your workspaces and settings:
+Take the skill away and log out, as above. Then this line removes the app, the command, the local service and the entry that starts Weavr when you sign in. It keeps your workspaces and settings:
 
 ```sh
 curl -fsSL https://weavr.dev/app-uninstall.sh | sh
@@ -118,7 +120,7 @@ There is no uninstaller. It takes a few steps by hand:
 
 4. If you added a line for `~/.local/bin` to your PATH only for Weavr, take it out again: from `~/.profile`, or on a Mac from `~/.zprofile`. Other programs may need it too.
 
-Weavr is not started with the system, so there is nothing to turn off there. Your workspaces and settings stay.
+Without the app Weavr is not started with the system, so there is nothing to turn off there. Your workspaces and settings stay.
 
 ### Remove your workspaces and settings too
 
