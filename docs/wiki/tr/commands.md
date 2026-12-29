@@ -62,6 +62,7 @@ Adda boşluk, `@` ve `/` olmaz. İki terminalin adı aynıysa `weavr sessions` �
 | Komut | Ne yapar | Örnek |
 | --- | --- | --- |
 | `weavr grant` ◆ | Bir terminali, çalışma alanını ya da buradaki her şeyi paylaşır | `weavr grant @deniz api --ask --duration 2h` |
+| `weavr grant … --view` ◆ | Tek kişi tek bir terminali canlı izler, yazamaz | `weavr grant @deniz api --view --duration 15m` |
 | `weavr grants` | Paylaştıklarını ve seninle paylaşılanları listeler | `weavr grants` |
 | `weavr revoke` ◆ | Paylaşmayı tek kişiyle ya da `--all` ile herkesle bitirir | `weavr revoke @deniz api` |
 | `weavr inbox` | Ekip arkadaşlarından gelen soruları listeler | `weavr inbox` |
@@ -81,11 +82,12 @@ Adda boşluk, `@` ve `/` olmaz. İki terminalin adı aynıysa `weavr sessions` �
 | `--workspace` | Bir çalışma alanının bütün terminalleri, sonradan açılanlar da. Klasör yazarsan o çalışma alanı, yazmazsan bu |
 | `--everything` | Bu bilgisayardaki bütün terminaller, sonradan açılanlar da |
 | `--ask` | Terminali ve durumunu görür, ajanına soru sorabilir |
+| `--view` | Bu tek terminali canlı izler, yazamaz; en çok bir saat. `--ask`, `--approve`, `--workspace` ya da `--everything` ile birlikte verilmez |
 | `--capability` | Onun yerine tek bir şey: `discover`, `status` ya da `ask` |
-| `--duration` | `30m`, `4h`, `7d` ya da `unlimited`; yazmazsan bir saat |
+| `--duration` | `30m`, `4h`, `7d` ya da `unlimited`; yazmazsan bir saat, `--view` ile 15 dakika |
 | `--approve` | Sana ne sorulacağı: `both`, `questions`, `answers` ya da `nothing` |
 | `--team` | O kişiyle birden çok ortak ekibin varsa hangisi |
-| `--yes` | Paylaşmadan önce sormaz |
+| `--yes` | Paylaşmadan önce sormaz. `--view` ile çalışmaz; onun uyarısını bir insanın okuması gerekir |
 
 Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve yanıtlar](questions.md).
 

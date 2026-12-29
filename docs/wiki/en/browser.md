@@ -7,7 +7,7 @@ group: From elsewhere
 
 # Your terminals in the browser
 
-You can open the terminals of your computer in your own browser, for example on your phone. This is **off until you turn it on**. It is for you alone: teammates cannot use it.
+You can open the terminals of your computer in your own browser, for example on your phone. This is **off until you turn it on**. It is for you alone: teammates cannot use it. To let a teammate watch one terminal, [share it](sharing.md).
 
 > **Know what it is.** Whoever uses a paired browser that is logged in can do on this computer what you can do: see every terminal, type, and start any program. Pair only browsers that are yours.
 

@@ -31,10 +31,11 @@ Hiçbir şey paylaşılmadan önce Weavr, karşındakinin neyi yapabileceğini, 
 | --- | --- | --- |
 | **yalnızca kendisini ve durumunu görsün** | Adını ve ajanının meşgul olup olmadığını görür | Soru soramaz |
 | **görsün ve ajanına soru sorsun** | Soru da sorar; o terminaldeki ajan yanıtlar | Yazamaz, ekranı izleyemez |
+| **tüm terminali canlı izlesin, yazamasın** | Adını, durumunu ve ekranında olan her şeyi o anda görür | Yazamaz, ajanına soramaz, öbür terminallerini göremez |
 
-Komutta `--ask` ikinci satırdır. `--capability` tam olarak tek bir şey verir: `discover`, `status` ya da `ask`.
+Komutta `--ask` ikinci satır, `--view` üçüncü satırdır. `--capability` tam olarak tek bir şey verir: `discover`, `status` ya da `ask`.
 
-Ne seçersen seç, kimse terminaline yazamaz, ekranını izleyemez, dosyalarını doğrudan açamaz.
+Ne seçersen seç, kimse terminaline yazamaz, dosyalarını doğrudan açamaz.
 
 ### Soru sormak yine de neye yol açabilir
 
@@ -44,7 +45,36 @@ Soru, o terminalde açık olan ajana verilir. **Ajan, orada ona verdiğin izinle
 
 - Her terminali değil, kişinin bilmesinde sakınca olmayan projenin terminalini paylaş.
 - Sana izin sormadan çalışan bir ajana başkalarının soru sormasına izin verme.
-- Onayı açık bırak; hemen aşağıda anlatılıyor.
+- Onayı açık bırak; daha aşağıda anlatılıyor.
+
+## Biri terminalini canlı izlesin
+
+Bu, **tek terminal ve tek kişi için, 15 dakika ya da bir saat** geçerlidir. Bütün bir çalışma alanına ya da bütün ekibe verilmez. Ajana soru sormayı da içermez: ikisi birden gerekiyorsa iki kez paylaş.
+
+1. Terminali yukarıdaki gibi paylaş ve **tüm terminali canlı izlesin, yazamasın** seçeneğini seç. Komutla:
+
+   ```sh
+   weavr grant @elif api --view --duration 15m
+   ```
+
+2. Ne demek olduğunu sonuna kadar oku ve evet de. Weavr sana bir kod gösterir.
+3. Kodu Elif'e kendin ilet; arayarak ya da yazarak. Bir kez ve beş dakika çalışır. Kimse kullanmazsa paylaşım kendiliğinden biter.
+4. Elif **app.weavr.dev** adresini açar, giriş yapar, **Paylaşım** → **Benimle paylaşılan** altından terminali açar ve kodu yazar. Aynı tarayıcı, paylaşım bitene kadar bir daha kod istemez.
+5. Weavr gördüğün bir yerde açık kalsın. Elif bağlıyken kırmızı bir işaret "@elif izliyor: api" der. Açık bir Weavr penceresi yoksa kimse bağlanamaz, kurulmuş bağlantı da biter. Uygulamanın simge durumuna küçültülmüş penceresi açık sayılmaz.
+
+**Bitirmek için:** terminale sağ tıkla ve **Paylaşımı bitir** seçeneğine bas ya da kırmızı işarete basıp oradan bitir. Komutla `weavr revoke @elif api`. Uygulamada `Ctrl+Shift+K`, terminal arayüzünde `Ctrl+B`, sonra `k` bütün canlı paylaşımları hemen bitirir, uzaktan erişimi de kapatır. Süre dolunca ya da terminaldeki program bitince de biter. Kimin izlediğini ve kimin uğradığını `weavr remote` listeler.
+
+### Ne görür
+
+Bağlandığı andan sonra o ekranda olan her şeyi: ekranda görünüyorsa yazdıklarını, ajanının yazdırdıklarını, senin ya da ajanının orada açtığı anahtarları, adresleri ve özel dosyaları da. Daha önce ekrandan çıkmış olanı, klasörü ya da başka bir terminali görmez.
+
+### Neyi göze alırsın
+
+- **Görülen geri alınamaz.** Ekranın fotoğrafını çekebilir. Görmemesi gerekeni kapat, ajanına da anahtar yazdırmamasını söyle.
+- **İzlediği sayfa Weavr'ın sunucusundan gelir.** Ekran, bilgisayarınla onun tarayıcısı arasında şifreli gider; sunucu yolda okuyamaz. Ama sunucuyu ele geçiren biri değiştirilmiş bir sayfa gönderip paylaşıldığı sürece bu terminali onun üzerinden görebilir. Şifrelemeyi proje dışından kimse henüz incelemedi.
+- **O zaman bile kimse yazamaz.** Sayfa ne gönderirse göndersin bilgisayarın reddeder.
+
+Daha fazlası: [sunucu ne görür](what-the-server-sees.md).
 
 ## Neyi onaylarsın
 
@@ -84,6 +114,8 @@ weavr grant @elif --workspace --ask --duration 4h
 ## Ne kadar süreyle
 
 15 dakika, 1 saat, 4 saat, 1 gün, 1 hafta ya da sen geri alana kadar. Komutta en çok 365 gün olmak üzere `30m` ya da `7d` gibi bir süre, ya da `unlimited`. Alışılmış olan bir saattir.
+
+Canlı izletmek için yalnızca 15 dakika ve 1 saat vardır. Komutta süre yazmazsan 15 dakikadır.
 
 Sonu olmayan bir paylaşım kolay unutulur. Arada bir listene bak.
 

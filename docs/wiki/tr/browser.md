@@ -7,7 +7,7 @@ group: Başka yerden
 
 # Terminallerin tarayıcıda
 
-Bilgisayarının terminallerini kendi tarayıcında, örneğin telefonunda açabilirsin. Bu, **sen açana kadar kapalıdır**. Yalnızca senin içindir: ekip arkadaşların kullanamaz.
+Bilgisayarının terminallerini kendi tarayıcında, örneğin telefonunda açabilirsin. Bu, **sen açana kadar kapalıdır**. Yalnızca senin içindir: ekip arkadaşların kullanamaz. Bir arkadaşın tek bir terminali izlesin istiyorsan onu [paylaş](sharing.md).
 
 > **Ne olduğunu bil.** Eşleşmiş ve giriş yapılmış bir tarayıcıyı kullanan kişi, bu bilgisayarda senin yapabildiğini yapabilir: her terminali görür, yazar, istediği programı başlatır. Yalnızca kendi tarayıcılarını eşleştir.
 

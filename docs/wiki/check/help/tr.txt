@@ -317,8 +317,9 @@ Seçenekler:
 ##### weavr grant
 Bir terminali, çalışma alanını ya da buradaki her şeyi ekibinle paylaş
 
-Adını mı, durumunu mu görecekler, ajanına da sorabilecekler mi, sen seçersin. Kimse terminali
-izleyemez ve ona yazamaz. Paylaşmadan önce ne yapıp ne yapamayacaklarını görürsün.
+Adını mı, durumunu mu görecekler, ajanına da sorabilecekler mi, sen seçersin. Bir kişi tek bir
+terminali canlı da izleyebilir; kimse ona yazamaz. Paylaşmadan önce ne yapıp ne
+yapamayacaklarını görürsün.
 
 Kullanım: weavr grant [SEÇENEKLER] <KİM> <TERMİNAL|--workspace [<KLASÖR>]|--everything>
 
@@ -332,6 +333,8 @@ Seçenekler:
       --everything            Bu bilgisayardaki bütün terminaller, sonra açılanlar da
       --ask                   Kendisini ve durumunu görürler, ajanına sorabilirler; her soruyu
                               sen kabul edersin, ajanın yanıtı kendiliğinden gider
+      --view                  Bu tek terminali canlı izler, yazamaz; --duration yazmazsan 15m,
+                              en çok 1h
       --capability <NE>       --ask yerine tek bir şey: discover, status ya da ask;
                               daha fazlası için yinele
       --duration <SÜRE>       Ne kadar süreyle: 30m, 4h, 7d ya da unlimited; yazmazsan 1h

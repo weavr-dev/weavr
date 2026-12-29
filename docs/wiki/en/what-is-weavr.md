@@ -44,7 +44,7 @@ The app and the command show the same workspaces and the same terminals. You can
 
 Weavr is early, and parts of it still change. These do not exist today:
 
-- watching a teammate's terminal, or typing in it
+- typing in a teammate's terminal; you can [watch it live](sharing.md) if they let you
 - giving work to a teammate's agent; you can ask it questions
 - answering a teammate's question from your phone
 - the desktop app for Linux, and apps for phones

@@ -3,8 +3,8 @@
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
 What is not there yet | w:README.md | ## Not there yet
-Watching, typing and work for a teammate's agent are not available | h:grant | Nobody can watch the
-Only discover, status and ask can be given | w:apps/weavr/messages/en.json | key:error.grant_unavailable
+Typing and work for a teammate's agent are not available | h:grant | nobody can type into it
+What can always be shared | w:apps/weavr/messages/en.json | key:error.grant_unavailable
 The app is for Windows, an early version | a:README.md | an early version
 The local service owns the terminals | w:docs/kb/01-glossary.md | Local service
 Going on after a restart | w:docs/specs/2026-12-24-adapter-13.md | G-1
@@ -187,6 +187,13 @@ Leaving and removing end what was shared | w:apps/weavr/messages/en.json | key:t
 Share, in the menu of a right click | a:locales/en.json | key:menu.share
 What they may do | a:locales/en.json | key:share.may_ask
 What they cannot do | a:locales/en.json | key:share.not_watch
+Watching live: one terminal, one person, an hour at most | w:apps/weavr/messages/en.json | key:error.live_alone
+15 minutes without a time | h:grant | --view
+The code: once, five minutes, and what comes of it | w:apps/weavr/messages/en.json | key:grant.live_code
+Nobody connects without an open window; the red sign | w:apps/weavr/messages/en.json | key:tui.live.window
+What is seen, and what is not | w:docs/specs/2026-12-24-remote-2.md | R-5
+The key ends every live sharing | w:docs/specs/2026-12-24-remote-2.md | R-8
+The page comes from the server; no review yet | w:docs/specs/2026-12-24-remote-2.md | ## Known gaps
 The agent has the permissions given there | a:locales/en.json | key:share.can_ask
 The four choices of what is approved | w:docs/specs/2026-12-24-policy-3.md | | Mode (`approval_mode`) |
 At most 30 an hour | a:locales/en.json | key:share.means_answers

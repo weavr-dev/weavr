@@ -35,6 +35,7 @@ Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin
 | Ekip mesajları | Yazanların ve okuyanların bilgisayarlarında | Geçerken evet. Orada saklanmaz |
 | Bilgisayarınla kendi telefonun arasında giden ekip mesajları | Yalnızca iki uçta | Hayır, ikisinin arasında şifrelidir. Ekip arkadaşlarına giderken yukarıdaki gibi geçerler |
 | Kendi tarayıcındaki terminallerin | Yalnızca iki uçta | Hayır, bilgisayarınla tarayıcın arasında şifrelidir |
+| Bir ekip arkadaşının [canlı izlediği](sharing.md) terminal | Yalnızca iki uçta | Hayır, bilgisayarınla onun tarayıcısı arasında şifrelidir. Kimin hangi terminale bağlı olduğunu, ne zaman ve ne kadar veri geçtiğini görür |
 | Paylaştığın terminallerin adı, açıklaması ve durumu; gösterdiğin ekip komutlarının adları | Bilgisayarında | Bağlıyken evet |
 | Bilgisayarında uzaktan erişimin açık olup olmadığı | Bilgisayarında | Bağlıyken evet. Orada saklanmaz |
 | Bir bilgisayardaki bir ajanın bittiği ya da seni beklediği; yalnızca bir telefonda bildirimleri açtıysan | Telefona geçer | Evet: hangi bilgisayar ve ne zaman; hangi ajan ya da terminal olduğunu görmez. Orada saklanmaz |
@@ -51,7 +52,7 @@ Weavr, AI araçlarının anahtarlarını asla sormaz ve toplamaz. Ajanının ken
 ## Seni ne korur
 
 - **Başta kapalı.** Paylaşmadığın terminale kimse ulaşamaz. Ekipte olmak bunu değiştirmez.
-- **Dar.** Görmek sormak değildir, sormak yazmak değildir.
+- **Dar.** Görmek sormak değildir, sormak izlemek değildir, izlemek yazmak değildir.
 - **İki kez denetlenir.** İzni önce sunucu, sonra bir şey yapmadan önce bilgisayarın denetler.
 - **Geri almak hemen geçerlidir.** Ama birine ulaşmış olan geri alınamaz.
 - **Rol erişim vermez.** Ekibin sahibi terminallerini yalnızca sen paylaşırsan görür.
@@ -64,12 +65,13 @@ Güvenlik üzerine bir sayfa bunu da söylemelidir.
 **Biri Weavr'ın sunucusunu ele geçirirse.** Neyi yapabilir, neyi yapamaz:
 
 - Terminallerinde yazanları sunucudaki verilerden okuyamaz, çünkü orada yoktur.
-- Uzaktan erişim kapalıysa hiçbir tarayıcı terminallerine ulaşmaz; sen açana kadar da kapalıdır.
+- Uzaktan erişim kapalıysa hiçbir tarayıcın terminallerine ulaşmaz; sen açana kadar da kapalıdır. Bir ekip arkadaşının tarayıcısı yalnızca canlı paylaştığın o tek terminale, paylaştığın sürece ulaşır.
 - Terminallerini tarayıcıda kullanıyorsan: o sayfa aynı sunucudan gelir. Ele geçirilmiş bir sunucu değiştirilmiş bir sayfa gönderebilir. Böyle bir sayfa, eşleştirdiğin bir tarayıcıda açıkken ekranı okuyabilir ve senin adına yazabilir. Şifreleme buna karşı korumaz. Bu yüzden gerekmediğinde uzaktan erişimi kapat.
+- Bir ekip arkadaşın bir terminalini canlı izliyorsa: o sayfa da aynı sunucudan gelir. Değiştirilmiş bir sayfa, arkadaşının gördüğünü saldırgana gösterebilir; bu, paylaşıldığı sürece o tek terminaldir. Şifreleme buna karşı korumaz; onu proje dışından kimse de henüz incelemedi. Bu riski izleme için göze alıyoruz, çünkü bu yolla kimse yazamaz: bilgisayarın reddeder. Bu yüzden yalnızca görülmesinde sakınca olmayanı canlı paylaş, işin bitince de bitir.
 - Soruları, yanıtları ve mesajları geçerken okuyabilir.
 - Sen izin vermişsin ya da bir ekip arkadaşın soru sormuş gibi gösterebilir, çünkü bunlar sunucu üzerinden gelir. Bilgisayarının bunu kendi başına nasıl denetleyeceği hâlâ açık bir sorudur; [güvenlik belgesi](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md) de bunu söyler.
 
-**Biri GitHub hesabını ya da girişini ele geçirirse.** Bununla terminallerine ulaşamaz: onun için bir tarayıcının, bilgisayarında gösterilen kodla eşleşmesi gerekir. Ama ekiplerinde senin adına davranabilir. Tanımadığın bilgisayarları `weavr devices remove` ile çıkar.
+**Biri GitHub hesabını ya da girişini ele geçirirse.** Bununla terminallerine ulaşamaz: onun için bir tarayıcının, bilgisayarında gösterilen kodla eşleşmesi gerekir. Terminalini canlı paylaştığın ekip arkadaşının girişi için de böyledir: senden kodu almadan hiçbir şey açmaz. Ama ekiplerinde senin adına davranabilir. Tanımadığın bilgisayarları `weavr devices remove` ile çıkar.
 
 **Biri eşleştirdiğin bir tarayıcıyı eline geçirirse** ve orada giriş hâlâ açıksa, bilgisayarında senin yapabildiğini yapabilir. Onu kaldır: bkz. [terminallerin tarayıcıda](browser.md).
 

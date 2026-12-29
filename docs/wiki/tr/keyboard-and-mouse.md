@@ -53,7 +53,7 @@ Bu tuşlar klavye nerede olursa olsun çalışır. Öteki bütün tuşlar termin
 | `Ctrl+-` | Yazıyı küçült |
 | `Ctrl+Shift+B` | Terminal listesini küçült ya da aç |
 | `Ctrl+Shift+L` | Klavyeyi terminal listesine geçir |
-| `Ctrl+Shift+K` | Herkesi kes, uzaktan erişimi kapat |
+| `Ctrl+Shift+K` | Herkesi kes, canlı paylaşımı bitir, uzaktan erişimi kapat |
 
 Şunların tuşu yoktur, komut listesindedirler: terminalin ne için olduğunu yazmak, onu listenin en üstüne sabitlemek, arka plana almak, sekmeyi sabitlemek ya da sabitlemesini kaldırmak, paneli kendi sekmesine almak ya da bir yana taşımak, sekmeyi oklarla taşımak, sekmeyi yeniden adlandırmak ya da kapatmak, son taşımayı ya da kapatmayı geri almak, listeyi, bir modun panelini ya da mesajları başka bir kenara taşımak, kenarları alışılmış yerlerine koymak, biten sekmeleri kapatmak, açık olan ajanlara devam etmek, çalışma alanını yukarı ya da aşağı taşımak, önceki ya da sonraki isteğe gitmek.
 
@@ -191,7 +191,7 @@ Terminal listesi, bir modun paneli ve ekip mesajları da menülerindeki **Taşı
 | `?` | Yardım, bütün tuşlarla |
 | `s` | Ayarlar |
 | `b` | Sol sütunu gizle ya da göster |
-| `k` | Bağlı olan herkesi kes, uzaktan erişimi kapat |
+| `k` | Bağlı olan herkesi kes, canlı paylaşımı bitir, uzaktan erişimi kapat |
 | `d` | Weavr'dan çık; her şey çalışmaya devam eder |
 | `Ctrl+B` | Programa `Ctrl+B` gönderir |
 | `Esc` | Vazgeç |
