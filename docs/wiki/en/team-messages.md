@@ -24,7 +24,8 @@ Choose **Everyone in** your team, or one person. Then write.
 | `Enter` | Sends |
 | `Shift+Enter` | A new line |
 | `@` | A list of people to name, and `@all` for everyone in the team |
-| `/` | A list of the commands your teammates show |
+| `/` | A list of the commands your teammates show, and of your own |
+| `#` | A list of the open pull requests and issues of your workspaces at GitHub. It needs GitHub's program `gh`, logged in on this computer |
 | `:` and two letters | A list of emojis |
 
 There are no files and no pictures, and a message that was sent cannot be changed or deleted.
@@ -41,7 +42,7 @@ A Windows notification names the person, never the text.
 
 ## On your phone
 
-The Weavr app on a phone shows the messages that are kept on **your own computer**, and you can write there. It works while that computer is on and has [remote access](browser.md) turned on. If you have several computers, the phone shows the messages of one at a time.
+The app for phones is still being tried by a small group: nobody else can get it yet. It shows the messages that are kept on **your own computer**, and you can write there. It works while that computer is on and has [remote access](browser.md) turned on. If you have several computers, the phone shows the messages of one at a time.
 
 It is off for every phone and browser until you turn it on for one, at the computer: in the app under **Settings** → **Remote access**, where you are also asked right after you paired a phone. Or with this command:
 
@@ -80,6 +81,8 @@ Now Elif writes to you: "/review the order page, please". You see a card with th
 
 In the room for everyone, Elif also has to name you: "@deniz /review the order page". With `@all` the message calls the command of everyone who has one of that name, except that of whoever wrote it.
 
+You can call your own command, too, also one that teammates do not see. Choose it from the list, and Weavr puts your name before it. At your message you then decide as with one from a teammate, unless the command runs by itself.
+
 ### Let a command run by itself
 
 Turn **Runs by itself** on at the command. It needs a certain terminal, not the one in front. From then on a message that calls it goes to the agent there without a card, as soon as the agent is free. A notice says who called it and where it went, and so does the message.
@@ -88,7 +91,8 @@ Turn **Runs by itself** on at the command. It needs a certain terminal, not the 
 
 You are asked with a card as before:
 
-- if the terminal is shared live with somebody, is not open, or has no agent
+- if the terminal is shared live with somebody, or Weavr cannot tell
+- if the terminal is not open or has no agent
 - if the file with the instructions is gone
 - after 10 commands in an hour, all of them counted together
 - if the agent was not free for ten minutes

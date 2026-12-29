@@ -61,6 +61,10 @@ You pair a browser once. After that logging in at app.weavr.dev is enough. A bro
 
 What is on the screen travels encrypted between your computer and your browser, and the server that passes it on cannot read it. This has a limit, because the page itself comes from that server: see [what the server sees](what-the-server-sees.md).
 
+**Back to the newest line:** while you read further up, a button at the bottom of the terminal says how far, such as "99 lines up". Press it and you are at the end again. On a phone the keyboard stays as it is, open or closed.
+
+**Find a line again:** right click on it, or hold a finger on it, and choose **Pin this line**. **Pinned lines and prompts…** in the menu of the terminal leads to your pins and to what you last wrote to the agent. The pins go when you close the page.
+
 ### On a phone
 
 One terminal fills the screen, at a size that fits. The button at the top opens the list. Above the keyboard is a row with `Esc`, `Ctrl`, **Copy**, **Paste**, **New line** and `Enter`. The dots beside it open the arrows, `Tab` and the other keys, and they stay until you press the dots again. **Copy** shows the text of the terminal: hold a word to choose it, or press **Copy the screen**.
@@ -75,7 +79,7 @@ One terminal fills the screen, at a size that fits. The button at the top opens 
 
 ### Notices on your phone
 
-The Weavr app on a phone can tell you that an agent has finished or waits for you. This is off until you turn it on in the app. The notice names the computer, not the agent or the terminal.
+The app for phones is still being tried by a small group: nobody else can get it yet. It can tell you that an agent has finished or waits for you. This is off until you turn it on in the app. The notice names the computer, not the agent or the terminal.
 
 - An agent that finished is told about if it worked for at least 30 seconds.
 - Nothing is sent about a terminal that you have in front of you: open in a browser or on the phone, or in a window on the computer that you used within the last two minutes. If you leave a window standing open, you hear of its agents again after that.

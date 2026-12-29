@@ -59,7 +59,7 @@ What happened here:
 
 Change a word in `main.js` and save. The panel follows by itself.
 
-Now make a mistake: delete a bracket and save. The panel keeps what it showed, and the page of the mod names the file and the line. `console.log("hello")` writes to **Details** on the same page.
+Now make a mistake: delete a bracket and save. The panel keeps what it showed, and the page of the mod names the file and the line. `console.log("hello")` writes to the same page. It opens with **Settings** beside the name of the mod.
 
 ## 3. Show how long
 
@@ -262,7 +262,7 @@ setInterval(look, 20000);
 | "There is an error in this mod" | Look at the file and line that stand there |
 | "It cannot be read" | The reason stands behind it: there is no `mod.json`, it has a field that Weavr does not know, its `id` is not the name of the folder, or that name has other signs than small letters, digits and `-` |
 | The panel is empty | No permission yet, or your function returned nothing |
-| Nothing happens after a press | Look at **Details**. `weavr.go` and others only work right after a press |
+| Nothing happens after a press | Look at the page of the mod: its errors stand there. `weavr.go` and others only work right after a press |
 
 ## Next
 

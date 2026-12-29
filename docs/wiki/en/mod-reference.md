@@ -38,7 +38,7 @@ A mod is a folder with `mod.json` and at least one script. The folder has the na
 | `top`, `bottom` | The height | 48 to 700 | 160 |
 | `window` | The width of a window over the terminals | 280 to 1200 | 640 |
 
-People can change the side and the size in the settings.
+People can change the side and the size in the settings. A panel at the top or bottom that is lower than 80 is a line: it shows no buttons, and a right click on it has them.
 
 ### Settings
 
@@ -61,6 +61,7 @@ The `id` of a setting and of a command may be used only once in a mod.
 | `"act": true` | Starting an agent in a new terminal, with a task |
 | `"net": ["api.example.com"]` | Requests to these servers, over HTTPS. Plain names, without `https://` |
 | `"run": ["git"]` | Starting these programs. Plain names, without a path |
+| `"logins": true` | Which login Weavr uses and which ones `gh` has, and `gh` for each of them. For `gh` also `"run": ["gh"]`. From app 1.0.40 on |
 
 A running mod has what stood in its `mod.json` when it started and its owner agreed to. If a later version leaves a permission out, it no longer has it.
 
@@ -81,8 +82,9 @@ A script can `import` other `.js` files of its own folder: `import { words } fro
 | `weavr.settings()` | The settings of your mod, by their `id` |
 | `weavr.language` | `"en"` or `"tr"` |
 | `weavr.theme` | The colours `text`, `muted`, `accent`, `base`, `screen` and `raised`, and `dark` |
-| `weavr.on(what, do)` | Calls `do` when something changed. `what` is `terminals`, `settings` or `command`; for a command `do` gets its `id`. It returns a function that ends it |
+| `weavr.on(what, do)` | Calls `do` when something changed. `what` is `terminals`, `settings`, `login` or `command`; for a command `do` gets its `id`, for `login` the new one. It returns a function that ends it |
 | `weavr.agents()` | The agents that can be started here, `{id, name}`; needs `act`. Empty for a moment after the start of your mod |
+| `weavr.login()` | The login of the account that Weavr uses, or `null` without one. Needs `logins` |
 | `weavr.may` | `{start, lines}`: `"no"` without the permission, `"asks"` if the person sees each one first, or `"unseen"` |
 
 A terminal has these fields:
@@ -125,7 +127,8 @@ Each of these returns a promise. It fails with a reason if the mod may not do it
 | `weavr.send(terminal, line)` | `send` | One line for an agent. Its owner sees it first |
 | `weavr.start({agent, workspace, name, task})` | `act` | Starts an agent in a new terminal and gives `{id, name}`. The person sees the task first |
 | `weavr.fetch(address, {method, headers, body})` | `net` | Gives `{status, ok, headers, text, json()}`. Follows to no other address |
-| `weavr.exec(program, [arguments], {input, folder})` | `run` | Gives `{code, out, err}`. `folder` has to be one of the workspaces; else it is the folder of the mod |
+| `weavr.exec(program, [arguments], {input, folder, as})` | `run` | Gives `{code, out, err}`. `folder` has to be one of the workspaces; else it is the folder of the mod. `as` is for `gh`, see below |
+| `weavr.logins()` | `logins`, `run` with `gh` | Gives `{logins, active}`: the logins that `gh` has at github.com, and the one it uses by itself. It asks GitHub, so ask seldom |
 
 **A press** means that the person pressed something of your mod, or ran one of its commands, within the last 3 seconds. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own. The panel of a mod that was stopped takes no press.
 
@@ -134,6 +137,10 @@ Each of these returns a promise. It fails with a reason if the mod may not do it
 `weavr.fetch` knows `GET`, `POST`, `PUT`, `PATCH` and `DELETE`.
 
 A line from `weavr.send` is typed when the agent is free and nobody types there. If that does not happen within ten minutes, it is given up. People can allow a mod to send **Lines for agents without asking**. Even then a line is shown first where a teammate can see the terminal, and at most 20 an hour go unseen, from all mods together: the next one fails with a reason. At most 8 lines wait at the same time. A line that still waits when a new version of your mod takes over is shown first.
+
+### `gh` for a certain login
+
+`gh` can have several logins. `weavr.exec("gh", ["api", "user"], {as: "deniz"})` starts it for one of them, written as in `weavr.logins()`. The active one stays as it is for other programs. Say in your panel whose work it shows. Logging in and out and changing the settings of `gh` are refused: they belong to its owner.
 
 ### Starting an agent
 
@@ -164,21 +171,86 @@ A group takes how it looks first, and then what is in it: `ui.row({gap: 8}, ui.t
 
 | Part | How it can look |
 | --- | --- |
-| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align`, `spread`, `back`, `border`, `radius`, `press`, `tip` |
+| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align`, `spread`, `back`, `border`, `radius`, `press`, `tip`, `menu`; a column also `order` |
 | `ui.text(text, how)`, `ui.badge(text, how)` | `size` (9 to 48), `colour`, `weight: "bold"`, `mono`, `cut` (one line), `grow` |
 | `ui.button(text, press, how)` | `main`, `danger`, `off` |
-| `ui.icon(name, how)` | `size` (8 to 64), `colour`; with `label` and `press` it is a button |
-| `ui.field(id, how)` | `label`, `hint`, `value`, `change`, `enter`. The two functions get the text |
+| `ui.icon(name, how)` | `size` (8 to 64), `colour`; with `label` and `press` it is a button. With `label` alone it stands beside the pointer, and a screen reader says it |
+| `ui.field(id, how)` | `label`, `hint`, `value`, `change`, `enter`. The two functions get the text. `wrap: true` shows a long text in up to eight rows, from app 1.0.52 on; it stays one line, and a line break that is pasted becomes a space |
+| `ui.choice(id, how)` | One of a list: `label`, `value`, `choices`, `change`. With `many` several of them. See below |
 | `ui.switch(label, on, press)` | |
 | `ui.sign(state)` | The sign of an agent, for the `state` of a terminal |
 | `ui.bar(value, how)` | `value` from 0 to 1; `colour` |
+| `ui.ring([{value, label, colour}], how)` | A ring that is cut by its values. `size` (40 to 200); `text`, a few signs in its middle |
+| `ui.bars([{value, label, colour}], how)` | Bars beside each other. `height` (16 to 200), which the highest value has |
 | `ui.line()`, `ui.space()` | |
 
 - `align` is `stretch`, `start`, `middle` or `end`. `spread` is `start`, `middle`, `end` or `between`.
-- Icons: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`.
+- Icons: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`, `pull-request`, `draft`, `merged`, `branch`, `check`, `cross`, `clock`, `comment`, `tag`, `bolt`, `filter`, `play`, `pause`, `bell`, `bin`.
 - Colours: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. They fit every theme. `"#a4dc6c"` works as well.
 
-An icon, a colour or an `align` that does not exist is an error, and the panel keeps what it showed.
+A colour or an `align` that does not exist is an error, and the panel keeps what it showed. A part or an icon that this Weavr does not know draws nothing, and the page of the mod names it once: look there if something is missing. If your mod is of no use without a new part, say so with `needs`.
+
+### A list to choose from
+
+`choices` is a list of `{id, title}`, and `value` the `id` of the chosen one. `change` gets the new `id`. Without a chosen one the `label` is shown. In a list of more than ten people can type to find.
+
+From app 1.0.51 on a row can say more:
+
+| Field | What it does |
+| --- | --- |
+| `group` | Rows with the same one stand together below its name. Rows without one stand first |
+| `about` | A second, muted text |
+| `state` | The sign of an agent, as `ui.sign` |
+| `colour` | A dot before the title |
+
+With `many`, also from 1.0.51 on, people tick several, and the list stays open meanwhile:
+
+```js
+ui.choice("labels", {
+  many: true,
+  label: "Labels",
+  value: chosen,
+  choices: [
+    { id: "bug", title: "bug", colour: "#d73a4a" },
+    { id: "docs", title: "documentation", colour: "accent" },
+  ],
+  change: (ids) => { chosen = ids; },
+});
+```
+
+`value` is a list of ids, and `change` gets the whole new list, in the order of `choices`. An `id` in `value` that is not among the `choices` is lost with the next tick. Set the new value in `change` itself, not after something you wait for. An older app lets people choose a single one and gives `change` its `id` instead of a list, so write `"needs": "1.0.51"`.
+
+### Another order
+
+With `order` on a column, from app 1.0.51 on, each thing in it gets a handle. People drag it to another place, or go to the handle and press `Alt+Up` or `Alt+Down`:
+
+```js
+ui.column(
+  { gap: 6, order: (from, to) => { steps.splice(to, 0, ...steps.splice(from, 1)); } },
+  steps.map((step) => ui.text(step)),
+);
+```
+
+`from` and `to` count what is drawn in the column, from 0. Give the things that can be moved a column of their own. One thing alone has no handle. Do not begin a thing with a text that changes by itself: what somebody is dragging is then let go. An older app shows no handles, so keep another way there or say `needs`.
+
+### A menu
+
+`menu` on a group, from app 1.0.40 on, is what a right click on it offers, or the menu key while the keyboard is on it:
+
+```js
+ui.row(
+  {
+    press: () => weavr.go(terminal),
+    menu: [
+      { title: "Copy the name", press: () => weavr.copy(terminal.name) },
+      { title: "Forget it", press: () => forget(terminal), danger: true },
+    ],
+  },
+  ui.text(terminal.name),
+);
+```
+
+A row that is `off` is seen and does nothing. Not everybody finds such a menu, so have each of its rows in the panel as well.
 
 ## Limits
 
@@ -189,6 +261,8 @@ An icon, a colour or an `align` that does not exist is an error, and the panel k
 | Errors in a row | The third one stops the mod |
 | Parts in one view | 3000, lying up to 40 deep in each other |
 | One text in a panel | 8000 bytes |
+| Choices in a list; rows in a menu | 200; 20 |
+| Parts of a ring; bars beside each other | 12; 60 |
 | Calls that wait for an answer | 64 |
 | A request | 20 seconds |
 | A program | 30 seconds |

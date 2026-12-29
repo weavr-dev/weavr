@@ -70,7 +70,7 @@ These have no key and stand in the command list: say what a terminal is for, pin
 
 If you paste text with a line break into a shell that would run each line at once, Weavr shows the first lines and asks. An agent, or a shell that takes a paste as a whole, gets the text without a question.
 
-In Claude Code, up to 50 pasted lines stand in your message as if you had typed them. **Show pasted text open** in **Settings**, **Terminals** turns this off; then Claude Code folds them to one line. Claude cannot tell open text from your own words, so read what came from somebody else before you send it.
+In Claude Code, up to 50 pasted lines stand in your message as if you had typed them. **Show pasted text open** in **Settings**, **Terminals** turns this off; then Claude Code folds them to one line. Longer text, or more than 5,000 characters, is folded in any case. Claude cannot tell open text from your own words, so read what came from somebody else before you send it.
 
 ### In the list of terminals
 
@@ -115,6 +115,7 @@ The list of terminals, a panel or the team messages move in the same way after *
 | Drag the list by its sign and name, or a panel or the messages by their name | Puts it at another side of the window |
 | Point at the list, a panel or the messages while they are small | Opens it over the terminals |
 | Drag the bar at the right of a terminal | Reads what went by |
+| Click on "99 lines up" at the bottom right of a terminal | Goes to the newest line |
 | Click on a mark on that bar | Goes to that earlier prompt |
 | Drag over text | Selects it |
 | Double click, triple click | Selects a word, a line |

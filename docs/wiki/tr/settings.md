@@ -37,6 +37,7 @@ Listenin ne gösterdiği ve küçükken ne yaptığı [masaüstü uygulaması](d
 | --- | --- | --- |
 | **Bir terminal kapanmadan önce** | **Hep sor** ya da boşta olanı **Hemen kapat**. Süren bir iş varsa Weavr her durumda sorar | Hemen kapat |
 | **Yeniden başlayınca kaldığı yerden sür** | Ajanlar ve kabuklar her çalışma alanında kendiliğinden yeniden başlar. Hiçbir ajan kendiliğinden işe koyulmaz | Açık |
+| **Yapıştırılan metni açık göster** | Claude Code'da yapıştırdığın 50 satıra kadar metin, kendin yazmışsın gibi mesajında durur. Kapalıyken Claude Code onu tek satıra katlar | Açık |
 
 ### Modlar ve temalar
 
@@ -51,8 +52,12 @@ Windows bildirimleri yalnızca Weavr'ın penceresi önde değilken gelir. Termin
 | **Bir ajan seni bekliyor** | Açık |
 | **Bir ekip arkadaşın soru sordu ya da yanıt geldi** | Açık |
 | **Bir ajan işini bitirdi** | Kapalı |
+| **Ajanların çalıştığını görev çubuğu simgesinde göster** | Açık |
+| **Kaç ajanın bitirdiğini görev çubuğu simgesinde göster** | Açık |
 | **Pencere içinde kısa iletiler** | Açık |
 | **Weavr becerisini öner** | Açık |
+
+Simgenin ne gösterdiği [masaüstü uygulaması](desktop-app.md) sayfasındadır. İki anahtarından ilki, seni bekleyen bir ajanın şeridi için de geçerlidir. Mac'te yalnızca ikincisi vardır: **Kaç ajanın bitirdiğini Dock simgesinde göster**.
 
 ### Klavye
 
