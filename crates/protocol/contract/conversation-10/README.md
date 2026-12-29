@@ -1,6 +1,6 @@
 # Messages that only the computers of their readers can open: the envelopes
 
-What a second implementation of `conversation-10` checks its envelopes against. The accepted examples are in [`v1`](../v1), what has to be refused is in `refused.json`. Nothing here can be opened: the boxes and contents are made-up bytes of the right length. Examples of the lock itself come with the lock.
+What a second implementation of `conversation-10` checks its envelopes against. The accepted examples are in [`v1`](../v1), what has to be refused is in `refused.json`, and what becomes of boxes that go nowhere in `boxes.json`. Nothing here can be opened: the boxes and contents are made-up bytes of the right length. Examples of the lock itself come with the lock.
 
 Both sides name `sealed.1` in `hello` and `welcome`. The four new types go only between sides that did.
 
@@ -37,6 +37,18 @@ Both sides name `sealed.1` in `hello` and `welcome`. The four new types go only 
 | `step` | 1 | 3 |
 
 With ids of 64 letters the largest of them stays below the 64 KiB of an envelope.
+
+## `boxes.json`
+
+Between the locking of a message and its arrival at the server a computer can leave an account, or a person the team. That is no fault of the message:
+
+- **The server drops only the box** of a computer that now belongs neither to an account in `to` nor to the writer. All others are passed on.
+- **The answer is the receipt,** as always: `on_the_way` has the readers who were sent it, `missing` those in the team who were not, `gone` those who are no longer in it.
+- **It is the receipt also when no box is left,** never an `error`: with an error the message would end for good. So its writer can lock it again for whoever has not said that they have it. Only a reader's own note says that.
+
+`computers_now` has the people of the team and their computers when the message arrives; all of them are linked. Each case has the message as it was `sent`, the computers it is `passed_on` to, and the body of the `receipt`.
+
+`not_available` is the answer to a message for a team that its writer is not in, and to a note or a check for a computer that is neither one's own nor a teammate's.
 
 ## `refused.json`
 

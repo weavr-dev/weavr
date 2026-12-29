@@ -122,6 +122,50 @@ fn what_does_not_follow_the_contract_is_refused() {
     }
 }
 
+/// R-3: such a box is no fault of the message. The others go on, and the answer is a receipt also
+/// where none is left, so that the writer can lock it again.
+#[test]
+fn r_3_a_box_for_a_computer_of_nobody_named_is_dropped_alone() {
+    let examples = contract("conversation-10/boxes");
+    let cases = examples["cases"].as_array().unwrap();
+    for case in cases {
+        let sent = parse(&case["sent"].to_string()).unwrap();
+        let body: SealedTalkBody = serde_json::from_value(sent.body.clone()).unwrap();
+        assert!(body.is_valid(), "{}", case["why"]);
+        let team = examples["computers_now"][sent.team_id.unwrap()].clone();
+        let writer = sent.sender_account_id.unwrap();
+        let has = |account: &String, device: &str| {
+            let computers = team.get(account).and_then(Value::as_array);
+            computers.is_some_and(|all| all.iter().any(|d| d == device))
+        };
+        let goes = |device: &str| body.to.iter().chain([&writer]).any(|a| has(a, device));
+        let passed: Vec<&String> = body.boxes.iter().map(|b| &b.device).collect();
+        let passed: Vec<_> = passed.into_iter().filter(|d| goes(d)).collect();
+        assert_eq!(json!(passed), case["passed_on"], "{}", case["why"]);
+
+        let receipt: ReceiptBody = serde_json::from_value(case["receipt"].clone()).unwrap();
+        assert_eq!(json!(receipt), case["receipt"], "{}", case["why"]);
+        assert_eq!(
+            (receipt.message_id, receipt.state),
+            (sent.message_id, "sent".into())
+        );
+        let got = |a: &&String| passed.iter().any(|d| has(a, d));
+        let named = |wanted: &dyn Fn(&&String) -> bool| -> Vec<String> {
+            body.to.iter().filter(wanted).cloned().collect()
+        };
+        let is_member = |a: &&String| team.get(a.as_str()).is_some();
+        assert_eq!(receipt.on_the_way, named(&got), "{}", case["why"]);
+        assert_eq!(
+            receipt.missing,
+            named(&|a| is_member(a) && !got(a)),
+            "{}",
+            case["why"]
+        );
+        assert_eq!(receipt.gone, named(&|a| !is_member(a)), "{}", case["why"]);
+    }
+    assert!(cases.iter().any(|case| case["passed_on"] == json!([])));
+}
+
 /// AC-4, the part of this crate: such a key has the right form, so whoever computes with keys has to
 /// look for it.
 #[test]

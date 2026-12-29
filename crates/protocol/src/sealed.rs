@@ -80,6 +80,8 @@ pub struct SealedTalkBody {
     /// The accounts of all readers, also in the room of the whole team.
     pub to: Vec<String>,
     pub content: String,
+    /// The relay passes each to its computer, and drops one for a computer that belongs neither to
+    /// an account in `to` nor to the writer.
     pub boxes: Vec<SealedBox>,
 }
 
@@ -191,8 +193,11 @@ impl SealedNoteBody {
 }
 
 /// Why a message does not leave, or waits, as the computer of its writer tells its surfaces
-/// (§4.3). These never stand in an `error` envelope: what is not valid is `invalid_envelope`
-/// there, and what may not be, `not_available`.
+/// (§4.3). These never stand in an `error` envelope. There, what is not valid is
+/// `invalid_envelope`; a message to a team its writer is not in, and a note or a check for a
+/// computer they may not reach, is `not_available`. A box for a computer that belongs neither to
+/// an account in `to` nor to the writer is no error: the relay drops that box alone, and answers
+/// with the receipt also where none is left (R-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotSealed {
     /// The secure store does not answer.
