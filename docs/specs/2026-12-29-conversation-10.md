@@ -195,6 +195,7 @@ Text 8 KiB, as before, checked at both ends. 100 boxes, so that an envelope stay
 | `too_many_computers` | M-9 |
 | `computer_not_confirmable` | 🟡 A press for a computer for which none is offered (N-4) |
 | `code_not_accepted` | 🟡 No computer took the code within ten seconds |
+| `nobody_to_compare` | 🟡 No computer is there that could take a code |
 | `key_not_kept` | 🟡 A code at a system that keeps no key (K-5) |
 
 ### 4.4 Between the service and its surfaces
@@ -214,7 +215,7 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 ## 5. Commands and screens
 
 - `weavr team computers [--json]`: the people of the team, their computers, and in which way of 3.2 each is known.
-- `weavr team confirm @elif`, with the name of the computer if several wait; `weavr team compare @elif` shows a code, with `--enter` it takes one; `weavr devices confirm "Laptop"` takes the code that the laptop shows; `weavr devices remove` as before, with N-7. All are refused inside a session with `3`.
+- `weavr team confirm @elif`, with the name of the computer if several wait; `weavr team compare @elif` shows a code, with `--enter` it takes one; `weavr devices confirm "Laptop"` takes the code that the laptop shows; 🟡 `weavr devices code` shows it there, says where to type it, and waits until it was taken, used up or over; `weavr devices remove` as before, with N-7. All are refused inside a session with `3`.
 - **App:** a line in the room for each case, with its button. Settings → Team has the list. The terminal interface has none of it in this slice.
 
 | Case | What people read |
