@@ -110,6 +110,43 @@ async fn ac_12_a_request_for_a_live_terminal_is_refused_before_the_relay_is_aske
     }
 }
 
+/// The terminal that a person said yes to is held by its id: once it has ended, nothing is shared,
+/// whatever another one is called. And no way to give a name gives one with the shape of an id.
+#[tokio::test(flavor = "multi_thread")]
+async fn text_with_the_shape_of_an_id_shares_that_terminal_or_none() {
+    use crate::ipc::Handler;
+    use weavr_session::SessionId;
+    let service = service();
+    let handler = &service.handler;
+    let (meant, other) = (service.terminal(), service.terminal());
+    let scope = |target: &str| handler.share_scope(&ShareWhat::Session(target.into()));
+    assert_eq!(scope(&meant).unwrap().0, Scope::Session(meant.clone()));
+
+    let rename = |alias: &str| Request::Rename {
+        target: other.clone(),
+        alias: alias.into(),
+    };
+    let start = Request::StartSession {
+        alias: Some(meant.clone()),
+        program: None,
+        args: Vec::new(),
+        cwd: std::env::temp_dir(),
+        cols: 80,
+        rows: 24,
+    };
+    for request in [rename(&meant), start] {
+        assert_eq!(code_of(&handler.handle(request)), "invalid_alias");
+    }
+    let info = |id: &str| SessionId::parse(id).unwrap();
+    let named = weavr_types::Alias::new(&meant).unwrap();
+    // One that has such a name from before.
+    handler.registry.rename(&info(&other), named).unwrap();
+    assert_eq!(scope(&meant).unwrap().0, Scope::Session(meant.clone()));
+    handler.registry.terminate(&info(&meant)).unwrap();
+    assert_eq!(scope(&meant).unwrap_err(), Response::NotFound);
+    assert_eq!(scope(&other).unwrap().0, Scope::Session(other.clone()));
+}
+
 /// AC-12: whatever a relay would allow, a program does not ask it for what it does not open.
 #[cfg(not(feature = "share-to-type"))]
 #[tokio::test(flavor = "multi_thread")]

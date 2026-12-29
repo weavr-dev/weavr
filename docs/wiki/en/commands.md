@@ -35,7 +35,7 @@ Many commands take `--json`, for scripts.
 
 `weavr session start` also takes `--cwd` for the folder. What stands after `--` is the program with its own options.
 
-A name has no spaces, no `@` and no `/`. If two terminals have the same name, use the id from `weavr sessions`.
+A name has no spaces, no `@` and no `/`, and does not look like an id (`ses_…`). If two terminals have the same name, use the id from `weavr sessions`.
 
 ## Agents
 

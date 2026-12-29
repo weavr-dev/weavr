@@ -870,7 +870,7 @@ impl DaemonHandler {
                 cols,
                 rows,
             } => {
-                let Ok(alias) = alias.as_deref().map(Alias::new).transpose() else {
+                let Ok(alias) = alias.as_deref().map(Alias::given).transpose() else {
                     return refusal("invalid_alias");
                 };
                 let spec = CommandSpec { program, args, cwd };
@@ -1434,7 +1434,7 @@ impl Handler for DaemonHandler {
                 Err(reply) => reply,
             },
             Request::Rename { target, alias } => {
-                let Ok(alias) = Alias::new(&alias) else {
+                let Ok(alias) = Alias::given(&alias) else {
                     return refusal("invalid_alias");
                 };
                 match self.target(&target) {

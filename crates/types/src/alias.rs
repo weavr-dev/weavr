@@ -5,6 +5,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::SessionId;
+
 const MAX_CHARS: usize = 64;
 
 /// A name the owner gives a session. Not unique and not an identity (D-2).
@@ -18,6 +20,7 @@ pub enum AliasError {
     Empty,
     TooLong,
     InvalidCharacter,
+    LooksLikeId,
 }
 
 impl fmt::Display for AliasError {
@@ -28,6 +31,7 @@ impl fmt::Display for AliasError {
             AliasError::InvalidCharacter => {
                 "an alias cannot contain spaces, invisible characters, '@' or '/'"
             }
+            AliasError::LooksLikeId => "an alias cannot have the shape of a session id",
         })
     }
 }
@@ -96,7 +100,16 @@ impl Alias {
     pub fn from_text(text: &str) -> Option<Alias> {
         let words: Vec<&str> = text.split(|c| !fits(c)).filter(|w| !w.is_empty()).collect();
         let name: String = words.join("-").chars().take(MAX_CHARS).collect();
-        Alias::new(&name).ok()
+        Alias::given(&name).ok()
+    }
+
+    /// A name that is given now: text with the shape of an id is no name. One that a session
+    /// has from before stays, and that session is reached by its id.
+    pub fn given(text: &str) -> Result<Alias, AliasError> {
+        match SessionId::parse(text) {
+            Ok(_) => Err(AliasError::LooksLikeId),
+            Err(_) => Alias::new(text),
+        }
     }
 
     /// A name saved by an earlier version, whose rules allowed more.
@@ -143,7 +156,7 @@ impl Alias {
         program
             .as_deref()
             .and_then(|p| Path::new(p).file_stem())
-            .and_then(|stem| Alias::new(&stem.to_string_lossy()).ok())
+            .and_then(|stem| Alias::given(&stem.to_string_lossy()).ok())
             .unwrap_or_else(Alias::fallback)
     }
 
@@ -193,6 +206,27 @@ mod tests {
             64
         );
         assert_eq!(Alias::new(&"a".repeat(65)), Err(AliasError::TooLong));
+    }
+
+    #[test]
+    fn text_with_the_shape_of_an_id_is_not_given_as_a_name() {
+        let id = format!("ses_{}", "0a".repeat(16));
+        assert_eq!(Alias::given(&id), Err(AliasError::LooksLikeId));
+        assert_eq!(
+            Alias::of_program(Some(&format!("C:/bin/{id}.exe"))),
+            Alias::fallback()
+        );
+        assert_eq!(
+            Alias::from_text(&id),
+            None,
+            "nor made from the title of a tab"
+        );
+        // A session that has such a name goes on, and what is no id is a name as before.
+        assert_eq!(Alias::new(&id).unwrap().as_str(), id);
+        for name in ["ses_1", "ses_", "session", &id[..35], &id.to_uppercase()] {
+            assert_eq!(Alias::given(name).unwrap().as_str(), name);
+        }
+        assert_eq!(Alias::given("a b"), Err(AliasError::InvalidCharacter));
     }
 
     /// A name must not turn, hide or join what is written around it.

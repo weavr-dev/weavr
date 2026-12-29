@@ -35,7 +35,7 @@ Birçok komut, betikler için `--json` alır.
 
 `weavr session start` klasör için `--cwd` de alır. `--` işaretinden sonra gelen, programın kendisi ve kendi seçenekleridir.
 
-Adda boşluk, `@` ve `/` olmaz. İki terminalin adı aynıysa `weavr sessions` çıktısındaki kimliği kullan.
+Adda boşluk, `@` ve `/` olmaz; ad bir kimliğe (`ses_…`) de benzemez. İki terminalin adı aynıysa `weavr sessions` çıktısındaki kimliği kullan.
 
 ## Ajanlar
 

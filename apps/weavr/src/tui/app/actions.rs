@@ -296,7 +296,7 @@ impl App {
                 return;
             }
             Purpose::SessionName(session) => {
-                if Alias::new(&text).is_err() {
+                if Alias::given(&text).is_err() {
                     let error = self.texts.fmt("error.invalid_alias", &[("alias", &text)]);
                     self.input_error(error);
                     return;

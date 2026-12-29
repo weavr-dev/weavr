@@ -24,7 +24,7 @@
   "notice.other_build": "Weavr was updated, but its local service is still another build. Run `weavr` to restart it.",
   "notice.update_differs": "weavr.dev and GitHub name different files for a new version of Weavr, so it was not installed. `weavr update` says what to do.",
   "error.confirm_daemon_stop": "{count} sessions are still running. Run the command again with --yes to stop the local service and terminate them; programs opened from them close too.",
-  "error.invalid_alias": "'{alias}' cannot be used as a terminal's name: use 1 to 64 characters without spaces, invisible characters, '@' or '/'.",
+  "error.invalid_alias": "'{alias}' cannot be used as a terminal's name: use 1 to 64 characters without spaces, invisible characters, '@' or '/', and nothing that looks like a terminal's id (ses_…).",
   "error.invalid_description": "A description is one line of at most 160 characters, without invisible ones.",
   "error.describe_from_session": "A session is described by a person, not from inside a Weavr session: teammates and their agents read the text. In the interface, use the terminal's menu; or run this in a terminal outside your Weavr sessions.",
   "error.start_failed": "The program could not be started: {detail}",

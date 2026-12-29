@@ -91,7 +91,12 @@ pub(crate) async fn shared_session(
         .into_iter()
         .flatten()
         .filter(|s| text_field(s, "owner").to_lowercase() == owner)
-        .filter(|s| text_field(s, "alias") == name || text_field(s, "session_id") == name)
+        .filter(|s| {
+            // As here: text with the shape of an id is no name.
+            let named =
+                weavr_types::SessionId::parse(name).is_err() && text_field(s, "alias") == name;
+            named || text_field(s, "session_id") == name
+        })
         .cloned()
         .collect();
     match found.as_slice() {

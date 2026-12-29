@@ -95,7 +95,7 @@ impl DaemonHandler {
             (None, None) => return refusal("unknown_tool"),
         };
         let alias = wanted.alias.as_deref().unwrap_or(name);
-        let Ok(alias) = Alias::new(alias) else {
+        let Ok(alias) = Alias::given(alias) else {
             return refusal("invalid_alias");
         };
         if !wanted.cwd.is_dir() {
