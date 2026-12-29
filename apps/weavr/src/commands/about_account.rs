@@ -312,6 +312,21 @@ pub(super) async fn devices_remove(
     Ok(())
 }
 
+/// One of the person's own that is new: the code that it shows is typed here (`conversation-10`
+/// N-5). The code is asked for and never on the command line, where others could read it.
+pub(super) async fn devices_confirm(
+    conn: &mut Connection,
+    paths: &StatePaths,
+    m: &Messages,
+    wanted: &str,
+) -> Outcome {
+    let server = account_here(paths, m)?.server;
+    crate::computers::are_known(conn, m, &server).await?;
+    crate::team::person(conn, m).await?;
+    let (id, name) = device(conn, m, &server, wanted).await?;
+    crate::computers::confirm_own(conn, m, &server, id, &name).await
+}
+
 pub(super) async fn status(
     conn: &mut Connection,
     paths: &StatePaths,
