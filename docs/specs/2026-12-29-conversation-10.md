@@ -128,7 +128,7 @@ A computer on the list is known in one of these ways:
 - So **once a key of a person is known, nothing goes to them or comes from them unlocked.** An older second computer of theirs is silent until it is updated.
 - No setting changes the table, and that the server calls somebody old changes nothing once their key is known.
 
-**How the day is set.** The pull request that opens the feature for releases writes it into one place in the source: the planned day of the release and fourteen days. A build with the feature and without a day fails. The check before a release refuses the first one if fewer than ten days are left, and every later one whose day is later than that of the release before it. The command line and the app take it from the same source.
+**How the day is set.** The pull request that opens the feature for releases writes it into one place in the source: the planned day of the release and fourteen days. A build with the feature and without a day fails. The check before a release refuses the first one if fewer than ten days are left, and every later one whose day is later than that of the release before it. Only the service knows the day; surfaces show what it says.
 
 **Which clock counts.** It is over when the latest of these is past the last day: the computer's clock, the server's time in `welcome`, the day the program was built, and a time inside a message that was opened. Once over, that is written down and stays. So a clock that is behind does not keep the old way open. One that is ahead ends it early: older teammates then wait until they have updated, and nothing is less safe.
 
