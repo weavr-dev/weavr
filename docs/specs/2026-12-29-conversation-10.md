@@ -90,9 +90,10 @@ A computer on the list is known in one of these ways:
 | N-8 | An introduction or a removal counts only from a computer that may (table above), for its own account, and if it is newer than the last one from there. The earlier key of K-3 may introduce its successor also after the server stopped naming it. 🟡 In one's own account it gives no more than its writer has: whom a computer from first sight introduces is known from first sight too, reads along, and is not told to teammates (N-1), also over several steps. 🟡 Whose a computer is, the server's first word of it says: one that only an introduction or a removal gave to somebody gives way when the server names it for somebody else, for whom N-2 and N-3 hold then. 🟡 Each person has room on the list for 100 known computers, 100 that are not confirmed and 100 that are gone. What does not fit is left out for this person alone; an introduction that names more is refused as a whole. The first to go are removed ones that were never seen here, and those that were not named for the longest time; a new one that only the server names takes the place of no known one. That somebody had a key stays noted (3.5). A computer on the list can always be removed |
 | N-9 | A computer that the server no longer names gets nothing more, and the room says so |
 | N-10 | **Another key for a computer that is known is never taken.** Nothing goes to that computer, and the room says so |
-| N-11 | The login of a person is that of the list. If the server gives the account another one, the room says so. One that is not 1 to 39 letters, digits, `-` or `_` is not taken |
+| N-11 | The login of a person is that of the list, wherever a surface shows one to write to or beside a message; what the server calls them otherwise stands beside it, and the room says so. One that is not 1 to 39 letters, digits, `-` or `_` is not taken. 🟡 Once a list has begun, nobody writes alone to an account that is not on it. The surface sends the login that it showed along with a message to one person; where the list has another one there, the message is refused, also if the list came only afterwards |
 | N-12 | Only a person confirms, compares and removes, at a computer (ADR-0010): no program in a terminal, no phone, no browser |
 | N-13 | 🟡 **Another account with the same login on this computer.** Where an account has no list yet, but another account of the same server and login has one here (capital and small letters are the same), it goes on with that list instead of a first day, and the app can say so. Whoever was known stays so with the first key, and the account's own other computers are not confirmed. The earlier account keeps its own part and its key; on the new list it is somebody else with this login, not confirmed. Where several lists fit, the least trust in any of them counts. 🟡 That is settled when a link begins, before the server has said anything |
+| N-14 | 🟡 The server finds people by their login. Where it is to do something for a person of the list whom it calls something else now, the surface shows both names before the yes, and sends that second one. A login that the server has for somebody else now, or that two people have, is refused |
 
 ### 3.3 Messages
 
@@ -100,17 +101,17 @@ A computer on the list is known in one of these ways:
 | --- | --- |
 | M-1 | A message is locked for every computer of its readers and of its writer that gets messages. The room, the times and the text are inside |
 | M-2 | It is locked anew each time it is sent. One that waited reaches a computer that was confirmed meanwhile. Who joins the team later is no reader of it |
-| M-3 | A reader's computer opens it with the key that the list has for the writer's computer. Who wrote is taken from the list, room and times from inside, never from what the server adds. A message to one person has to name this account as its reader, or come from another computer of this account |
+| M-3 | A reader's computer opens it with the key that the list has for the writer's computer. Who wrote is taken from the list, room and times from inside, never from what the server adds. A message to one person has to name this account as its reader, or come from another computer of this account. 🟡 One to everybody has to come from somebody whom the server last named in that team; otherwise it is not taken and waits at its writer |
 | M-4 | What cannot be opened or breaks M-3 is not shown and not confirmed. The room says so at most once an hour for each person. Such a line goes after a day, and what is said of clocks or of something that was not locked as soon as a locked message of that person is taken. That somebody is new, has another login or a computer that the server no longer names is said for two weeks |
 | M-5 | Inside stand the time it was written, which decides its place, and the time it was locked. One locked more than a day before or after this computer's clock is not taken, and the room says that the clocks differ. It comes again when it is sent again. An id is remembered for 16 days, longer than a writer goes on sending, so no message is there twice |
-| M-6 | Only a note of a reader's computer makes "arrived". What the server says about it decides whom to try again, and nothing else. Whoever the server names as no longer in the team is shown as that, not as reached |
+| M-6 | Only a note of a reader's computer makes "arrived". It goes out only for a message that found its place there ([`conversation-4`](2026-12-25-conversation-4.md) S-6, S-7). What the server says about it decides whom to try again, and nothing else. Whoever the server names as no longer in the team is shown as that, not as reached |
 | M-7 | That a message is missing is seen by its writer: it waits. Its reader is not told of gaps, because a second computer that was off rightly misses some |
 | M-8 | **A command runs by itself (ADR-0026) only for a computer, with its key, whose card its owner has pressed "Give it to the agent" on here before.** Until then each call shows the card. This holds for one's own other computers too, and anew after a new login there. What is not locked never runs by itself. What is written at this computer, or on a phone through it, stays as it is |
 | M-9 | More than 100 reading computers: the message is refused |
 
 ### 3.4 Phone, browser, notices
 
-- A phone or browser shows and writes messages through its owner's own computer ([`conversation-9`](2026-12-29-conversation-9.md)). That computer locks and opens; they need no team key and no newer version. A message whose readers have all left reads there as given up. A phone in the list of an account is no reader.
+- A phone or browser shows and writes messages through its owner's own computer ([`conversation-9`](2026-12-29-conversation-9.md)). That computer locks and opens; they need no team key and no newer version. A message whose readers have all left reads there as given up. A phone in the list of an account is no reader. 🟡 The phone has no words for what is not locked yet, and the service has no language: the sign 🔓 stands before the text of such a message, and behind the name of a room to which one would go so. Whoever is not on the list yet is not among the people for a phone.
 - A notification for a person's phone has no text and no name ([`notify-1`](2026-12-28-notify-1.md)). One on the computer names the person of the list, as M-3.
 
 ### 3.5 Moving over
@@ -121,19 +122,20 @@ A computer on the list is known in one of these ways:
 | --- | --- | --- |
 | No computer of a reader has a key | As before, readable for the server. The field says so before sending | It waits until one has a key |
 | One of them has a key | Locked for those that have one, nothing for the others | The same |
-| Something not locked comes from a person without a known key | Shown with a mark | Refused, with a line |
+| Something not locked comes from a person without a known key | Shown with a mark, under the login of the list. 🟡 From an account that is not on the list, once one has begun: not shown | Refused, with a line |
 | It comes from a person with one | Refused, with a line | The same |
 | A computer that was known without a key gets one | Taken as it is | N-3, with words of its own |
-| The server does not name `sealed.1` | As the first row, if no key of that reader is known; otherwise it waits | It waits |
+| The server does not name `sealed.1` | As the first row, if that reader is on the list and no key of theirs is known, or if nobody was ever named here to this person; otherwise it waits | It waits |
 
 - **A computer that cannot keep a key (K-5)** takes what is not locked from everybody until the last day, with the mark, and never lets it start a command: nothing else can reach it. Only its own system decides that it is one, never the server, and not a store that does not answer or a key that is lost.
 - What is written there goes unlocked to everybody until the last day. If the same person has another computer with a key, everybody would refuse it, so it waits.
 - What comes unlocked in the name of one's own account is not shown and gets no line: it is one's own message to somebody without a key, and the locked copy is beside it. That copy goes to one's own other computers also where no reader gets a box.
+- 🟡 **What was named once counts on every later link.** Whether anybody was ever named here is asked of the lists of all accounts with this server and login (N-13), not of the link that stands. A second person with a login that is known already gets nothing unlocked, also without a computer.
 - So **once a key of a person is known, nothing goes to them or comes from them unlocked,** whatever a setting or the server says. An older second computer of theirs is silent until it is updated.
 
 **How the day is set.** The pull request that opens the feature for releases writes it into one place in the source: the planned day of the release and fourteen days. A build with the feature and without a day fails. The check before a release refuses the first one if fewer than ten days are left, and every later one whose day is later than that of the release before it. Only the service knows the day; surfaces show what it says.
 
-**Which clock counts.** It is over when the latest of these is past the last day: the computer's clock, the server's time in `welcome`, the day the program was built, and a time inside a message that was opened. Once over, that is written down and stays. So a clock that is behind does not keep the old way open. One that is ahead ends it early, which is less convenient and not less safe.
+**Which clock counts.** It is over when the latest of these is past the last day: the computer's clock, the server's time in `welcome`, the day the program was built, and the time inside a message that was taken. Once over, that is written down and stays. So a clock that is behind does not keep the old way open. One that is ahead ends it early, which is less convenient and not less safe.
 
 ## 4. Contract
 
@@ -193,6 +195,9 @@ Text 8 KiB, as before, checked at both ends. 100 boxes, so that an envelope stay
 | `not_confirmed` | All computers of this person wait for a confirmation |
 | `reader_too_old` | After the last day: this person has no computer with a key |
 | `too_many_computers` | M-9 |
+| `person_not_known` | 🟡 A message to one person who is not on the list yet (N-11) |
+| `other_person` | 🟡 The list has another login for whom it is than the one that was shown (N-11) |
+| `login_changed` | 🟡 A login that does not say to the server whom somebody means here (N-14) |
 | `computer_not_confirmable` | 🟡 A press for a computer for which none is offered (N-4) |
 | `code_not_accepted` | 🟡 No computer took the code within ten seconds |
 | `nobody_to_compare` | 🟡 No computer is there that could take a code |
@@ -208,6 +213,8 @@ The service decides what a message may start.
 | Request for the messages | `sealed`: this surface knows what follows |
 | A message | `account`, who wrote it, from the list of known people and never from what the server adds; `locked`; `may_run` (M-8); `left[]`, readers who are no longer in the team |
 | The list | `lines[]`: which case of section 5, the person, the computer's name |
+| 🟡 `TalkSend` | `login`: under which the surface showed the one person it is for |
+| 🟡 A member of a team | `login` is that of the list; `called`: what the server calls them now, if that differs, or `called_is_another` where it is the login of somebody else here; `known: false`: not on the list yet |
 | `TalkGiven` (`message`, `account`) | The owner has pressed "Give it to the agent" for it. The account of its writer goes with it, because two people's messages can have the same id. Where the service does not know it, it is absent, and the press counts only for that one message |
 | `Computers`, `ComputerConfirm`, `CodeShow`, `CodeEnter` | Section 3.2 |
 
@@ -245,7 +252,7 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | 🟡 Taken out here, and not by the server | “Laptop” gets no more messages from here, and your teammates' computers are told so. But the server did not log it out of your account. |
 | Another key | The key of elif's computer Desktop is not the one we know. Nothing is sent there. Tell elif, not in Weavr. |
 | Cannot be opened | Something came in elif's name that elif's computer did not send. It is not shown. |
-| The list cannot be read | Weavr cannot read here which computers are known, so messages wait. |
+| The list cannot be read | 🟡 Weavr cannot read here which computers are known, so messages wait. The page "If something goes wrong" says what helps. |
 | Clocks | The clocks here and at elif's computer differ by more than a day. The message comes when they are right. |
 
 **What is not said yet** (✅ 2026-12-29, decided by: founder). Until the last day has passed **and** somebody independent has reviewed this, no screen and no page says that the server cannot read messages. A locked message shows nothing. The sentence that messages pass through the server and are not kept there stays; it is true either way.
@@ -302,6 +309,7 @@ No question is open: those of v1 are answered by D-2 to D-4 and ADR-0028.
 | AC-29 | 🟡 After any number of introductions and removals by one person, the server's list for everybody else is taken as before; a computer that was removed is gone; whoever had a key gets nothing unlocked | N-8, 3.5 | Core |
 | AC-30 | 🟡 A computer that somebody's introduction or removal named first, and the server then for somebody else, is that one's | N-8 | Core |
 | AC-31 | 🟡 Taking a computer out, whether the server does it or refuses: gone here, and teammates are told | N-7 | Component |
+| AC-32 | 🟡 A server that gives a member the login of somebody else: every surface shows the login of the list, and a message to the one is not taken for the other. Of two links that say different things, in either order and over a restart, neither opens a way for something unlocked, out or in | N-11, M-3, 3.5 | Component |
 
 ## 8. What a review has to look at
 
@@ -317,6 +325,9 @@ Above all 3.2 and 3.5: every way in which a computer becomes confirmed or someth
 - 🟡 Where the list of the earlier computer has another name for somebody than the server says now, as after a change of their login, they wait for a press or a code at the new computer.
 - An account that is kept here and not in use has no key until somebody switches to it. After the last day its teammates have to confirm it.
 - A team whose members have more than 100 computers with keys cannot write to everyone.
+- 🟡 The bound of 100 counts every computer of a person. The server lets an account have 20, so five such accounts in a team can bring it there.
+- 🟡 **An earlier version of Weavr** put in place of one that locks reads the messages but not what they were locked with, and sends unlocked what still waits. No release goes back (AC-21), and the update installs none that is older; by hand it is possible.
+- 🟡 Shares, requests and the names above shared terminals still have the login that the server says.
 - What is confirmed at one of somebody's computers is not known at their others. The length of a message can be guessed.
 - Harmful software under the owner's user reads the messages and can change the list, as with everything in the state folder.
 
