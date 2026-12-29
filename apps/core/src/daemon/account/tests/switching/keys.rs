@@ -810,6 +810,12 @@ async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
                 (&json!("sealed_note"), &json!("dev_c"))
             );
         }
+        if does_all {
+            // The next one at once, and not only at the next turn of the link.
+            let device = "dev_8".to_owned();
+            pc.ask(Request::DeviceRemove { device }).await;
+            assert_eq!(left_over(&mut link)[0]["type"], "sealed_note");
+        }
     }
 }
 

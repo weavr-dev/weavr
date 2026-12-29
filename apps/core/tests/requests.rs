@@ -770,7 +770,14 @@ async fn ac_22_a_service_that_locks_nothing_says_so_and_no_more() {
     assert!(before.get("lines").is_none(), "{before}");
     let computers = serde_json::json!({"type": "Computers"});
     let reply = said(&mut pipe, &computers).await;
-    assert_eq!(reply["code"], "unsupported_request", "{reply}");
+    // A build with the feature does know it, and nobody is logged in here.
+    let locks = cfg!(feature = "lock-messages");
+    let code = if locks {
+        "not_logged_in"
+    } else {
+        "unsupported_request"
+    };
+    assert_eq!(reply["code"], code, "{reply}");
 }
 
 /// Agents are asked through the service too, by whoever speaks to it.
