@@ -1,6 +1,6 @@
-# Messages that only the computers of their readers can open: the envelopes
+# Messages that only the computers of their readers can open
 
-What a second implementation of `conversation-10` checks its envelopes against. The accepted examples are in [`v1`](../v1), what has to be refused is in `refused.json`, and what becomes of boxes that go nowhere in `boxes.json`. Nothing here can be opened: the boxes and contents are made-up bytes of the right length. Examples of the lock itself come with the lock.
+What a second implementation of `conversation-10` checks its envelopes against. The accepted examples are in [`v1`](../v1), what has to be refused is in `refused.json`, and what becomes of boxes that go nowhere in `boxes.json`. The boxes and contents in these are made-up bytes of the right length that nobody can open. What can be opened is in `vectors.json`, for the two ends: the server needs nothing of it.
 
 Both sides name `sealed.1` in `hello` and `welcome`. The four new types go only between sides that did.
 
@@ -49,6 +49,28 @@ Between the locking of a message and its arrival at the server a computer can le
 `computers_now` has the people of the team and their computers when the message arrives; all of them are linked. Each case has the message as it was `sent`, the computers it is `passed_on` to, and the body of the `receipt`.
 
 `not_available` is the answer to a message for a team that its writer is not in, and to a note or a check for a computer that is neither one's own nor a teammate's.
+
+## `vectors.json`
+
+The lock of section 4.1: the same input gives the same bytes in every implementation. These were made by a second program, written from the specification of Noise and the text of 4.1, and Weavr has to come to the same.
+
+| Part | What it is |
+| --- | --- |
+| `computers` | Five made-up computers with both halves of their keys |
+| `published_k` | Two examples of `Noise_K_25519_AESGCM_SHA256` that others published, each its first message. `source` says whose |
+| `talks` | Messages: what is `inside`, the locked content, its digest, and for each reader the prologue and the box |
+| `notes` | One of each kind |
+| `check` | The code, the key it stands for, and the three messages |
+| `refused` | Locked with the right keys, and still not to be taken. `why` says what is wrong |
+
+**One-time keys and content keys are fixed here and nowhere else.** A program makes new ones for each box and for each locking, and has no way to be given them.
+
+What 4.1 leaves open, and these settle:
+
+- **The line before the text** has either `"to_all":true` or `"to":"acc_…"`, never both. Times are UTC in whole seconds. Everything after the first line end is the text.
+- **A note** names its kind in `type`: `kept`, `introduction` or `known`. A kind that is not known is passed over, and is no box that somebody made up. A key in a note is as good as one in `computers`: one that protects nothing makes the whole note invalid. An introduction names each computer once, as there or as gone.
+- **The prologue of a check** has five line ends: name, `check`, account and device of the computer at which the code is typed, account and device of the one that shows it. It has no team and no message id. None of the three messages carries anything.
+- **A one-time key** with which every exchange gives zero is refused too, in a box and in the first two messages of a check.
 
 ## `refused.json`
 

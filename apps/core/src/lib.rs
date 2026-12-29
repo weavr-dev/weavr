@@ -24,6 +24,9 @@ mod relay;
 pub mod remote_access;
 pub mod sizes;
 mod talk;
+// Closed in every release until all of `conversation-10` is there.
+#[cfg(feature = "lock-messages")]
+mod team_keys;
 mod teams;
 mod updates;
 
