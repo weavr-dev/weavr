@@ -558,6 +558,9 @@ mod tests {
         for always in talks.into_iter().chain(remote).chain(["phone.notice.1"]) {
             assert!(features().contains(&always), "{always}");
         }
+        // Nothing else about terminals, whatever this build opens.
+        let named = features().into_iter().filter(|f| f.starts_with("remote."));
+        assert_eq!(named.collect::<Vec<_>>(), remote);
     }
 
     /// `identity-3`: whatever was begun for an account that left ends with it.
