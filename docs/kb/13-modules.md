@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-29 (v1.33) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-29 (v1.34) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -10,7 +10,7 @@ This file holds three things: which module owns what, in which direction modules
 | --- | --- | --- | --- |
 | `session` | Workspace, tab, pane, session life cycle, virtual terminal, local service | Device | No |
 | `adapter` | Provider adapters, adapter feature reports, tools offered to local agents | Device | No |
-| `identity` | Account, login, device registration, device removal, keeping credentials | Server and device | Yes |
+| `identity` | Account, login, device registration, device removal, keeping credentials; the keys of computers and which ones are known (🟡, ADR-0028) | Server and device | Yes |
 | `team` | Team, invite, membership, team roles | Server | Yes |
 | `policy` | Capability catalogue, grants, approval modes, team policy, decisions and decision records | Shared core; server and device run the same rule | Yes |
 | `protocol` | Versioned message envelopes, field validation, error codes | Shared core | Yes |
@@ -68,7 +68,7 @@ A module knows another one (calls its queries or commands) only if this table sa
 | `team` | `identity` | A member is an account |
 | `policy` | `identity`, `team` | A decision needs account, device and membership |
 | `relay` | `protocol`, `identity`, `policy` | Validates the envelope, knows who is connected, asks for a decision before delivery |
-| `conversation` | `protocol`, `policy`, `session`, `adapter`, `relay` | Runs the request: checks the target session, applies the gates, gets the draft from the adapter, sends the answer |
+| `conversation` | `protocol`, `policy`, `session`, `adapter`, `relay`, `identity` (🟡) | Runs the request: checks the target session, applies the gates, gets the draft from the adapter, sends the answer. Has what people write locked and opened with the keys of `identity` (ADR-0028) |
 | `remote` (🟡) | `protocol`, `identity`, `policy`, `session`, `adapter`, `relay`, `conversation` | Runs the stream of a browser: checks whose it is, asks for a decision, reads terminals and agents and passes on what is typed; hands the owner's decision on a question to the gates of `conversation` |
 
 ```mermaid
@@ -85,6 +85,7 @@ flowchart BT
   conversation --> session
   conversation --> adapter
   conversation --> relay
+  conversation --> identity
   remote --> protocol
   remote --> identity
   remote --> policy
@@ -160,6 +161,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-7`](../specs/2026-12-28-conversation-7.md) | `conversation` | Naming a pull request or an issue with `#` while writing to the team | B4 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
 | [`conversation-8`](../specs/2026-12-28-conversation-8.md) | `conversation` | Writing to everyone with `@all`, and commands that run by themselves | B4 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
 | [`conversation-9`](../specs/2026-12-29-conversation-9.md) | `conversation` | The messages of the team on one's own phone, through one's own computer | B8 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
+| [`conversation-10`](../specs/2026-12-29-conversation-10.md) | `conversation` (with `identity`) | What teammates write to each other is encrypted between their computers (ADR-0028) | B4 | v2 (goal decided by the founder, 2026-12-29; details under delegated approval), not implemented yet |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | ✅ v3 (2026-12-25, founder), v8 (🟡); watching opens with a risk that is accepted and without an independent review ([`60`](60-security.md); ✅ 2026-12-29, founder), typing stays closed (✅ 2026-12-26, founder) |
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
