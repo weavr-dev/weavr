@@ -192,13 +192,13 @@ async fn ac_14_weavr_remote_says_who_is_there_and_who_was() {
         (
             12,
             json!({"watching": watching}),
-            &["watch only", "connected now"][..],
+            &["watch live, without typing", "connected now"][..],
         ),
         (
             weavr_client::CONTRACT,
             gone,
             &[
-                "watch and type",
+                "watch live and type",
                 "code used 5 min ago",
                 "last connected 3 min ago",
                 "typed there",
@@ -274,8 +274,8 @@ async fn the_lists_name_the_choice_and_taking_one_back_ends_both() {
     let out = run(&home, &["grants"]).await;
     let listed = text(&out.stdout);
     let rows: Vec<&str> = listed.lines().collect();
-    assert!(rows[1].contains("\twatch only\t"), "{listed}");
-    assert!(rows[3].contains("\twatch and type\t"), "{listed}");
+    assert!(rows[1].contains("\twatch live, without typing\t"), "{listed}");
+    assert!(rows[3].contains("\twatch live and type\t"), "{listed}");
     for taken in ["view", "control"] {
         let out = run(&home, &["revoke", "@deniz", "api", "--capability", taken]).await;
         let said = text(&out.stdout);

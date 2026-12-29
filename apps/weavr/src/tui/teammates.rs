@@ -871,7 +871,7 @@ mod tests {
             ),
         ] {
             let _ = app.browsers_told(Some(known(shared)));
-            let line = format!("  api → @deniz · watch only{says}");
+            let line = format!("  api → @deniz · watch live, without typing{says}");
             assert_eq!(app.team_shares_lines()[1], line);
         }
     }
