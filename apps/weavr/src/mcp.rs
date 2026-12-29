@@ -35,7 +35,7 @@ fn tools(startable: &[String]) -> Value {
         },
         {
             "name": "ask_agent",
-            "description": "Ask the agent in another Weavr session a question. A session on this computer answers read-only: it changes no file and runs no command. For a teammate's session (@login/alias) the owner approves the question first, so this returns a request id and state; read the answer later with get_conversation.",
+            "description": "Ask the agent in another Weavr session a question. A session on this computer answers read-only: it changes no file and runs no command. A teammate's session (@login/alias) takes questions only if it is shared for that, not if it is shared to be seen or watched; its owner may have to approve the question first, so this returns a request id and state; read the answer later with get_conversation.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
