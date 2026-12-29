@@ -397,7 +397,8 @@ fn ac_8_a_message_is_locked_for_1_to_100_other_computers() {
     );
 }
 
-/// Not a limit, a number for the pull request: `--release -- --ignored --nocapture`.
+/// Not a limit, a number for the pull request: `-- --ignored --nocapture`, with
+/// `CARGO_PROFILE_DEV_OPT_LEVEL=3`. A release build refuses the feature.
 #[test]
 #[ignore = "measures how long 100 boxes take"]
 fn how_long_100_boxes_take() {
