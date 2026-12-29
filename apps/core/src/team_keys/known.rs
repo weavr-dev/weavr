@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 use weavr_protocol::{ComputersBody, PersonComputers, is_id};
 use weavr_types::shown_text;
 
@@ -32,6 +33,9 @@ pub(super) const MOST: usize = 5_000;
 /// Room for the computers of one person, for each [`Kind`] by itself. What goes beyond it is theirs
 /// alone and shuts nobody else out.
 pub(super) const MOST_OF_ONE: usize = 100;
+
+/// So long after its login a computer takes the list of another one of its account (N-5).
+const TAKES_A_LIST_MS: i64 = 14 * 24 * 3600 * 1000;
 
 /// The longest name of a computer that is kept, in characters.
 const LONGEST_NAME: usize = 64;
@@ -362,13 +366,20 @@ pub(crate) struct Known {
     pub joins: Option<DeviceId>,
     #[serde(default)]
     pub joins_since: i64,
-    /// This registration, if its list began with it: once, right after a code, it takes the list of
-    /// another one of the account (N-5). Whoever was there before has nothing to learn from it.
+    /// This registration, if its list began with it: see [`Known::is_new_here`]. Whoever was there
+    /// before has nothing to learn from the list of another one.
     #[serde(default)]
     pub takes_a_list: Option<DeviceId>,
     /// Since when the first day of this login stands in the place of a list of another login.
     #[serde(default)]
     pub first_day_again: Option<i64>,
+    /// Of an earlier state of this version; it says nothing any more.
+    #[serde(default, skip_serializing, deserialize_with = "nothing")]
+    leaving: (),
+}
+
+fn nothing<'de, D: Deserializer<'de>>(from: D) -> Result<(), D::Error> {
+    IgnoredAny::deserialize(from).map(|_| ())
 }
 
 /// By the name that an account has on this computer.
@@ -618,6 +629,7 @@ impl Known {
                 continue;
             };
             (self.begun, self.went_on) = (true, Some(now));
+            self.takes_a_list = None;
             self.whose = Some(here.clone());
             self.teams.extend(earlier.teams.iter().cloned());
             for person in &earlier.people {
@@ -637,6 +649,15 @@ impl Known {
             person.computers.retain(|c| !is_here(c));
             person.is_within_its_room();
         }
+    }
+
+    /// Whether the computer `here` takes the list of another one of its account right after a code
+    /// (N-5): it logged in not long ago, its list began with that login, and no other one of the
+    /// account knows it yet.
+    pub(super) fn is_new_here(&self, here: &DeviceId, now: i64) -> bool {
+        let is_it = |device: &Option<DeviceId>| device.as_ref() == Some(here);
+        let is_soon = (0..TAKES_A_LIST_MS).contains(&(now - self.joins_since));
+        is_soon && is_it(&self.joins) && is_it(&self.takes_a_list)
     }
 
     /// `own` logs in, and no list goes on: whether this first day stands in the place of another one.

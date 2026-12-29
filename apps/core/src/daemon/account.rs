@@ -77,7 +77,12 @@ impl DaemonHandler {
             match request {
                 Request::AccountCheck => devices::check(paths).await,
                 Request::Devices => devices::list(paths).await,
-                Request::DeviceFind { device } => devices::find(paths, &device).await,
+                Request::DeviceFind { device } => {
+                    let found = devices::find(paths, &device).await;
+                    #[cfg(feature = "lock-messages")]
+                    let found = found.or_else(|no| self.finds_on_the_list(&device).ok_or(no));
+                    found
+                }
                 Request::Teams => teams::list(paths).await,
                 Request::TeamFind { team, member } => {
                     teams::find(paths, team.as_deref(), member.as_deref()).await
@@ -260,7 +265,10 @@ impl DaemonHandler {
             Some(kept) => (kept, end_at_relay(&account, &credential).await),
             None => {
                 #[cfg(feature = "lock-messages")]
-                self.team_keys.is_logged_in(&account, &self.working());
+                {
+                    let now = crate::team_keys::Moment::now();
+                    self.team_keys.is_logged_in(&account, &self.working(), now);
+                }
                 if let Err(e) = credentials::keep(&self.paths, &account, &credential) {
                     end_at_relay(&account, &credential).await;
                     return Err(not_saved(e));

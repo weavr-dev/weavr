@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::team_keys::Keeper;
+use crate::team_keys::{Keeper, Moment};
 
 /// Keys that a server names for others.
 const DENIZ: &str = "05552131fda21d077320640ea0599d38628f24bbd1cd509a6b558071be690f0d";
@@ -910,6 +910,15 @@ async fn n_7_a_computer_that_is_taken_out_here_is_gone_and_said_to_be() {
         pc.said.lock().unwrap().refuses = refuses;
         h.link.close().await;
         let mut old = h.link.stand_in_with("acc_elif", &["talk"]);
+        // The server may also say that it knows no such computer.
+        let device = "laptop".to_owned();
+        let reads = Arc::clone(h);
+        let find = move || reads.read_account(Request::DeviceFind { device });
+        let found = match tokio::task::spawn_blocking(find).await.unwrap() {
+            Response::Json { value } => value["id"].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found, "dev_7");
         let device = "dev_7".to_owned();
         let reply = pc.ask(Request::DeviceRemove { device }).await;
         match refuses {
@@ -948,7 +957,7 @@ fn second(dir: &Path, server: &str, login: &str) -> (Arc<DaemonHandler>, String)
     let handler = started(&paths);
     handler
         .team_keys
-        .is_logged_in(&account, &std::collections::BTreeSet::new());
+        .is_logged_in(&account, &std::collections::BTreeSet::new(), Moment::now());
     let public = handler.team_keys.begins(&account).unwrap();
     (handler, public)
 }

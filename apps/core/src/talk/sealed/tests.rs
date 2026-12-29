@@ -112,8 +112,11 @@ impl Pc {
         self.views().into_iter().map(|v| v.text).collect()
     }
 
+    /// Without those about one's own computers from the first day, which most of these have (N-1).
     fn lines(&self) -> Vec<TalkLine> {
-        self.list(true).lines.unwrap()
+        let mut lines = self.list(true).lines.unwrap();
+        lines.retain(|l| l.case != LineCase::OwnFirstSeen);
+        lines
     }
 
     fn cases(&self) -> Vec<LineCase> {
