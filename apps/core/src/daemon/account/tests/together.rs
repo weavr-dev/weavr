@@ -35,16 +35,25 @@ impl Pc {
 
     /// Logged in, and not linked with a key yet.
     async fn of(login: &str, server: &str) -> Pc {
+        Pc::called(&format!("{login}s computer"), login, server).await
+    }
+
+    async fn called(name: &str, login: &str, server: &str) -> Pc {
         let dir = tempfile::tempdir().unwrap();
         let handler = started(&StatePaths::at(dir.path()));
-        Pc { handler, dir }.logs_in(login, server).await
+        Pc { handler, dir }.logs_in_as(name, login, server).await
     }
 
     async fn logs_in(self, login: &str, server: &str) -> Pc {
+        let name = format!("{login}s computer");
+        self.logs_in_as(&name, login, server).await
+    }
+
+    async fn logs_in_as(self, name: &str, login: &str, server: &str) -> Pc {
         let pc = self;
         let begun = pc.ask(Request::LoginStart {
             server: server.into(),
-            name: format!("{login}s computer"),
+            name: name.into(),
             dev: Some(login.into()),
             replace_removed: false,
             change: false,
@@ -96,7 +105,9 @@ impl Pc {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("{text}: {:?}", self.views());
+        let me = account::load(&self.handler.paths).unwrap();
+        let (which, views) = (me.device_name, self.views());
+        panic!("{which} does not show {text}: {views:?}");
     }
 
     /// Waits until this computer can lock for `other` and for one more of its own person.
@@ -141,7 +152,7 @@ async fn ac_8_computers_lock_messages_for_each_other_through_a_real_relay() {
     let server = relay::fresh().await.unwrap();
     let deniz = Pc::of("deniz", &server).await;
     let elif = Pc::of("elif", &server).await;
-    let second = Pc::of("elif", &server).await;
+    let second = Pc::called("elifs second one", "elif", &server).await;
     deniz
         .ask(Request::TeamCreate {
             name: "Shop".into(),
