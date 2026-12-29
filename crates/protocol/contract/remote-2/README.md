@@ -2,7 +2,7 @@
 
 What a second implementation of [`remote-2`](../../../../docs/specs/2026-12-24-remote-2.md) checks itself against. The messages, frames and records are those of [`remote-1`](../../../../docs/specs/2026-12-22-remote-1.md) (§3.3 and §3.8); only what is written here is different. Copy both files as they are.
 
-**Nothing here is open.** No released program lists `remote.share.1` among its features (WR-SEC-13). Only a build that is made to try it does.
+**Watching is open, typing is not** (D-8 of the spec). Every computer lists `remote.share.1` among its features. That says nothing about typing: a grant that holds `control` opens nothing at a released program.
 
 ## What is different
 
