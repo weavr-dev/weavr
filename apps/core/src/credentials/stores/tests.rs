@@ -361,3 +361,58 @@ fn notes_that_cannot_be_read_make_nothing_lost() {
     assert!(pc.lasts());
     assert!(pc.with(|s| s.delete(LOGIN)).is_err());
 }
+
+/// Notes that were damaged are written anew from what the keyring has.
+#[test]
+fn notes_that_were_damaged_are_put_aside_and_made_anew() {
+    let pc = computer(Is::Open);
+    for entry in [LOGIN, KEY, TEAM_KEY] {
+        pc.write(entry, "value").unwrap();
+    }
+    let whole = std::fs::read_to_string(pc.notes()).unwrap();
+    pc.restarts(Is::Silent);
+    std::fs::write(pc.notes(), "?").unwrap();
+    // Out of reach, and not lost; also after another start.
+    pc.starts();
+    assert!(is_not_now(pc.read(LOGIN)));
+    pc.restarts(Is::Locked);
+    pc.starts();
+    assert!(is_not_now(pc.read(LOGIN)) && is_not_now(pc.read(KEY)));
+    assert!(pc.lasts());
+    let files = std::fs::read_dir(pc.dir.path()).unwrap();
+    let names = files.map(|f| f.unwrap().file_name().into_string().unwrap());
+    let aside = names.filter(|name| name.contains("unreadable-"));
+    assert_eq!(aside.count(), 1);
+
+    // Once it is open it says what is there, whoever asks first.
+    pc.is.set(Is::Open);
+    assert_eq!(pc.read(LOGIN).unwrap().as_deref(), Some("value"));
+    pc.restarts(Is::Silent);
+    assert!(is_not_now(pc.read(LOGIN)));
+    pc.is.set(Is::Open);
+    pc.starts();
+    assert_eq!(std::fs::read_to_string(pc.notes()).unwrap(), whole);
+
+    // From then on what is not noted is not there, and the keyring is not asked for it.
+    let called = pc.called.get();
+    assert_eq!(pc.read("https://weavr.example.org|dev_2").unwrap(), None);
+    assert_eq!(pc.called.get(), called);
+}
+
+/// A login of the time in between is given to the keyring with everything of it.
+#[test]
+fn what_came_while_the_notes_were_not_whole_lasts_too() {
+    let pc = computer(Is::Silent);
+    std::fs::write(pc.notes(), "?").unwrap();
+    pc.write(LOGIN, "credential").unwrap();
+    pc.write(KEY, "key").unwrap();
+    pc.is.set(Is::Open);
+    pc.starts();
+    pc.restarts(Is::Open);
+    assert_eq!(pc.read(LOGIN).unwrap().as_deref(), Some("credential"));
+    assert_eq!(pc.read(KEY).unwrap().as_deref(), Some("key"));
+    // What is to go is looked for there also where nothing is noted of it.
+    std::fs::write(pc.notes(), "?").unwrap();
+    pc.with(|s| s.delete(LOGIN)).unwrap();
+    assert!(!pc.desktop.borrow().contains_key(LOGIN));
+}
