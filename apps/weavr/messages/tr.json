@@ -153,6 +153,7 @@
   "error.too_many_devices": "Bu hesapta olabilecek en çok sayıda bilgisayar var. Kullanılmayan birini başka bir bilgisayarda weavr devices remove ile ya da tarayıcıdan kaldır, sonra yeniden giriş yap.",
   "error.login_failed": "Giriş tamamlanmadı ({reason}). weavr login komutunu yeniden çalıştır.",
   "error.device_not_found": "Bu hesapta \"{device}\" adlı ya da kimlikli bir bilgisayar yok. Bkz. weavr devices.",
+  "error.removed_here_only": "\"{device}\" buradan artık mesaj almaz, ekip arkadaşlarının bilgisayarlarına da bu bildirilir. Ama sunucu onu hesabından çıkarmadı: komutu yeniden çalıştır.",
   "error.device_ambiguous": "\"{device}\" adında birden fazla bilgisayar var. weavr devices --json çıktısındaki kimliği kullan.",
   "error.confirm_device_remove": "\"{name}\" çıkarılması onay ister. Komutu --yes ile yeniden çalıştır.",
   "status.credential_missing": "Giriş yapılmış, ancak bu bilgisayarın kimlik bilgisi güvenli depodan okunamadı. Yeniden bağlanmak için weavr login çalıştır; yerel kullanım sürüyor.",
