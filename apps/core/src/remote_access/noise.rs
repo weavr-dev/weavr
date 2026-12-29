@@ -6,12 +6,11 @@ use std::fmt;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use snow::params::DHChoice;
-use snow::resolvers::{CryptoResolver, DefaultResolver};
-use snow::types::Dh;
 
 use weavr_protocol::remote::{FrameKind, MAX_FRAME, MAX_RECORD};
 use weavr_session::is_shown;
+
+use crate::exchange::{public_of, weak};
 
 const CONNECT_PROTOCOL: &str = "Noise_IK_25519_AESGCM_SHA256";
 const PAIR_PROTOCOL: &str = "Noise_XXpsk0_25519_AESGCM_SHA256";
@@ -60,9 +59,7 @@ impl DeviceKey {
 
     /// The key kept in the secure store.
     pub fn from_private(private: [u8; 32]) -> Result<Self, NoiseError> {
-        let mut dh = x25519()?;
-        dh.set(&private);
-        let public = dh.pubkey().try_into().map_err(|_| NoiseError::Setup)?;
+        let public = public_of(&private).ok_or(NoiseError::Setup)?;
         Ok(DeviceKey { private, public })
     }
 
@@ -74,24 +71,6 @@ impl DeviceKey {
     pub(crate) fn private(&self) -> &[u8; 32] {
         &self.private
     }
-}
-
-fn x25519() -> Result<Box<dyn Dh>, NoiseError> {
-    DefaultResolver
-        .resolve_dh(&DHChoice::Curve25519)
-        .ok_or(NoiseError::Setup)
-}
-
-/// Whether every Diffie-Hellman with this public key gives zero. `snow` goes on with such a
-/// result; the browser's side refuses it, and so does this one. Any clamped private key is a
-/// multiple of 8, so one fixed key finds them all.
-fn weak(key: &[u8; 32]) -> bool {
-    let mut shared = [0u8; 32];
-    let computed = x25519().and_then(|mut dh| {
-        dh.set(&[0u8; 32]);
-        dh.dh(key, &mut shared).map_err(|_| NoiseError::Setup)
-    });
-    computed.is_err() || shared == [0u8; 32]
 }
 
 /// The pre-shared key a pairing code stands for: 16 upper-case characters, no dashes.
