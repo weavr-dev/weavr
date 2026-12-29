@@ -360,6 +360,7 @@ account.json | w:crates/client/src/account.rs | account.json
 app-star.json | a:src/ui/star.rs | -star.json
 count.json | w:apps/core/src/count.rs | count.json
 Messages: 2,000 | w:docs/specs/2026-12-25-conversation-4.md | S-1
+talk.json.unreadable, conversations.json.unreadable | w:apps/core/src/files.rs | .unreadable-
 Mods and designs | a:src/mods/store.rs | const FOLDER
 The last screen is never written down | w:docs/kb/60-security.md | never written to disk
 

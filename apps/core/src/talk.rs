@@ -5,7 +5,7 @@
 //! computer that fell asleep still counts as linked for a while.
 //! Beside the messages: which team commands each side shows, by name (`conversation-5`).
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -31,8 +31,8 @@ mod lines;
 mod sealed;
 use commands::{Commands, Word};
 
-/// Messages kept, the newest ones. TODO(OQ-09): how long they are kept is undecided; this only
-/// bounds the file.
+/// Messages kept for each account of this computer, besides those that still wait for a reader.
+/// TODO(OQ-09): how long they are kept is undecided; this only bounds the file.
 const KEPT: usize = 2_000;
 /// So long a message waits for a reader whose computers are off.
 const WAITS_MS: i64 = 14 * 24 * 3600 * 1000;
@@ -132,6 +132,9 @@ struct Store {
     /// The file does not have the last change.
     #[serde(skip)]
     unwritten: bool,
+    /// The file there could neither be read nor put aside yet, so nothing is written over it.
+    #[serde(skip)]
+    foreign: bool,
 }
 
 pub struct Talk {
@@ -163,9 +166,10 @@ fn file_of(paths: &StatePaths) -> PathBuf {
 
 impl Talk {
     pub fn new(paths: StatePaths, carry: Carry) -> Talk {
-        let kept = std::fs::read(file_of(&paths)).ok();
-        let kept = kept.and_then(|b| serde_json::from_slice::<Store>(&b).ok());
-        let mut store = kept.unwrap_or_default();
+        let kept = crate::files::read_or_put_aside::<Store>(&file_of(&paths));
+        let foreign = kept.is_err();
+        let mut store = kept.ok().flatten().unwrap_or_default();
+        store.foreign = foreign;
         // Not the number a surface may still have from an earlier service.
         store.revision = now_ms().unsigned_abs();
         Talk {
@@ -192,13 +196,11 @@ impl Talk {
         true
     }
 
-    /// The messages changed: the oldest ones beyond the limit go, and the rest is written down.
+    /// The messages changed: those beyond the limit go, and the rest is written down.
     fn settle_store(&self, store: &mut Store) {
-        let surplus = store.messages.len().saturating_sub(KEPT);
-        let _gone = store.messages.drain(..surplus);
+        let _gone = make_room(&mut store.messages);
         #[cfg(feature = "lock-messages")]
-        store.seal.note_past(_gone.as_slice().iter(), now_ms());
-        drop(_gone);
+        store.seal.note_past(_gone.iter(), now_ms());
         store.revision += 1;
         self.write(store);
     }
@@ -228,9 +230,13 @@ impl Talk {
     }
 
     fn write(&self, store: &mut Store) {
-        let bytes = serde_json::to_vec(store).map_err(std::io::Error::from);
         let file = file_of(&self.paths);
-        let written = bytes.and_then(|b| crate::ipc::transport::write_private_file(&file, &b));
+        store.foreign = store.foreign && crate::files::put_aside(&file).is_err();
+        let bytes = serde_json::to_vec(store).map_err(std::io::Error::from);
+        let written = bytes.and_then(|b| match store.foreign {
+            true => Err(std::io::ErrorKind::AlreadyExists.into()),
+            false => crate::ipc::transport::write_private_file(&file, &b),
+        });
         store.unwritten = written.is_err();
     }
 
@@ -654,10 +660,12 @@ impl Talk {
             may_run: None,
             left: Vec::new(),
         };
+        // The same id of somebody else is another message, and not a way to hide this one.
+        let (id, login) = (view.id.clone(), view.login.clone());
+        let same =
+            |k: &Kept| k.account == me.account_id && (&k.view.id, &k.view.login) == (&id, &login);
         self.update(|all| {
-            // The same id of somebody else is another message, and not a way to hide this one.
-            let same = |k: &Kept| k.view.id == view.id && k.view.login == view.login;
-            if all.iter().any(|k| k.account == me.account_id && same(k)) {
+            if all.iter().any(same) {
                 return false;
             }
             #[allow(unused_mut, reason = "only what locks messages changes it")]
@@ -672,8 +680,10 @@ impl Talk {
             insert(all, kept);
             true
         });
-        // Also for one that was here already: the word on it may have got lost.
-        if !mine && *held(&self.confirmed) && self.is_written() {
+        // Also for one that was here already: the word on it may have got lost. Not for one that
+        // found no place (S-7).
+        let is_here = || held(&self.store).messages.iter().any(same);
+        if !mine && *held(&self.confirmed) && self.is_written() && is_here() {
             (self.carry)(&me.account_id, &word);
         }
     }
@@ -771,6 +781,36 @@ fn insert(all: &mut Vec<Kept>, kept: Kept) {
     let second = |ms: i64| ms.div_euclid(1000);
     let at = all.partition_point(|k| second(k.view.at_ms) <= second(kept.view.at_ms));
     all.insert(at, kept);
+}
+
+/// Takes out what is beyond the limit, for each account of this computer by itself (S-7): the oldest
+/// message of whoever wrote most, so that nobody's many messages take the place of another one's.
+/// What still waits for a reader is not counted and stays.
+fn make_room(all: &mut Vec<Kept>) -> Vec<Kept> {
+    // By account, then by who wrote it; `None` is the person here, whatever their login was.
+    let mut accounts: BTreeMap<&str, BTreeMap<Option<&str>, VecDeque<usize>>> = BTreeMap::new();
+    for (at, kept) in all.iter().enumerate().filter(|(_, k)| !waits(k)) {
+        let by = (!kept.view.mine).then_some(kept.view.login.as_str());
+        let its = accounts.entry(&kept.account).or_default();
+        its.entry(by).or_default().push_back(at);
+    }
+    let mut gone = BTreeSet::new();
+    for mut by in accounts.into_values() {
+        let kept: usize = by.values().map(VecDeque::len).sum();
+        for _ in KEPT..kept {
+            let most = by.values_mut();
+            // Of two with as many, whose oldest one is older.
+            let most = most.max_by_key(|its| (its.len(), std::cmp::Reverse(its.front().copied())));
+            gone.extend(most.and_then(VecDeque::pop_front));
+        }
+    }
+    if gone.is_empty() {
+        return Vec::new();
+    }
+    let of = std::mem::take(all).into_iter().enumerate();
+    let (out, left): (Vec<_>, Vec<_>) = of.partition(|(at, _)| gone.contains(at));
+    *all = left.into_iter().map(|(_, kept)| kept).collect();
+    out.into_iter().map(|(_, kept)| kept).collect()
 }
 
 /// Whether somebody is still to get it.
@@ -1717,6 +1757,175 @@ mod tests {
         let now: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(now["messages"], of_before["messages"]);
         assert_eq!(now["commands"]["theirs"][0]["names"], json!(["review"]));
+    }
+
+    /// What `from` wrote to everybody at `at_ms`, as it is kept.
+    fn heard(account: &str, from: &str, n: usize, at_ms: i64) -> Kept {
+        let view = json!({"id": format!("msg_{from}{n}"), "team": "team_1", "room": "team_1",
+            "login": from, "text": from, "at_ms": at_ms, "state": {"is": "sent"}});
+        Kept::new(account.into(), serde_json::from_value(view).unwrap())
+    }
+
+    /// As much as is kept, from `from` to `account`.
+    fn fills(d: &Desk, account: &str, from: &str, at_ms: i64) {
+        let all = (0..KEPT).map(|n| heard(account, from, n, at_ms));
+        let all: Vec<_> = all.collect();
+        d.talk.update(|kept| {
+            kept.extend(all);
+            true
+        });
+    }
+
+    fn ids(d: &Desk) -> Vec<String> {
+        d.views().into_iter().map(|v| v.id).collect()
+    }
+
+    /// S-7: whoever writes much takes the place of their own messages, not of anybody else's.
+    #[test]
+    fn beyond_the_limit_the_oldest_of_whoever_wrote_most_goes() {
+        let d = desk("elif");
+        let all = json!({"text": "hello", "to_all": true});
+        d.hears("deniz", "msg_d1", all.clone());
+        d.talk.send("team_1", Some("acc_can"), "waits for can");
+        d.talk.send("team_1", Some("acc_can"), "can has it");
+        let sent = d.sent();
+        let (waits, done) = (&sent[1].message_id, &sent[2].message_id);
+        d.receipt(done, &["acc_can"], &[]);
+        fills(&d, "acc_elif", "mert", now_ms());
+        d.hears("deniz", "msg_d2", all);
+        let left = ids(&d);
+        for id in ["msg_d1", "msg_d2", waits, done] {
+            assert!(left.iter().any(|l| l == id), "{id}");
+        }
+        assert!(!left.contains(&"msg_mert0".to_owned()));
+        assert!(left.contains(&format!("msg_mert{}", KEPT - 1)));
+        assert_eq!(left.len(), KEPT + 1, "what waits is not counted");
+        // Once it has arrived it counts as any other.
+        d.receipt(waits, &["acc_can"], &[]);
+        assert_eq!(ids(&d).len(), KEPT);
+        assert!(ids(&d).contains(waits));
+    }
+
+    /// S-7: neither does it go when there is nothing else, nor does the last of somebody else.
+    #[test]
+    fn what_waits_never_goes_to_make_room() {
+        let d = desk("elif");
+        let waiting = (0..KEPT + 10).map(|n| {
+            let mut kept = heard("acc_elif", "elif", n, 1);
+            kept.view.mine = true;
+            kept.view.waits_for = vec!["acc_can".into()];
+            kept
+        });
+        let all: Vec<_> = [heard("acc_elif", "deniz", 0, 0)]
+            .into_iter()
+            .chain(waiting)
+            .collect();
+        d.talk.update(|kept| {
+            *kept = all;
+            true
+        });
+        assert_eq!(ids(&d).len(), KEPT + 11);
+    }
+
+    /// S-7: two who wrote much make room in turn, the older message first.
+    #[test]
+    fn of_two_who_wrote_as_much_the_older_message_goes() {
+        let d = desk("elif");
+        for from in ["mert", "can"] {
+            let half = (0..KEPT / 2).map(|n| heard("acc_elif", from, n, 1_000));
+            let half: Vec<_> = half.collect();
+            d.talk.update(|kept| {
+                kept.extend(half);
+                true
+            });
+        }
+        let new = json!({"text": "hello", "to_all": true});
+        d.hears("deniz", "msg_d1", new.clone());
+        let is_there = |id: &str| ids(&d).contains(&id.to_owned());
+        assert_eq!((is_there("msg_mert0"), is_there("msg_can0")), (false, true));
+        d.hears("deniz", "msg_d2", new);
+        assert_eq!((is_there("msg_mert1"), is_there("msg_can0")), (true, false));
+        assert_eq!(ids(&d).len(), KEPT);
+    }
+
+    /// S-7: the limit is of each account that is here.
+    #[test]
+    fn what_comes_for_one_account_takes_nothing_from_another() {
+        let d = desk("deniz");
+        d.hears("elif", "msg_e", json!({"text": "hello", "to_all": true}));
+        log_in(&d.dir, "mert");
+        fills(&d, "acc_mert", "can", now_ms());
+        fills(&d, "acc_mert", "can", now_ms());
+        assert_eq!(ids(&d).len(), KEPT);
+        log_in(&d.dir, "deniz");
+        assert_eq!(ids(&d), ["msg_e"]);
+    }
+
+    /// S-6: the word says that it is there, so it is not said of one that found no place.
+    #[test]
+    fn a_message_that_found_no_place_is_not_confirmed() {
+        let d = desk("elif");
+        fills(&d, "acc_elif", "mert", now_ms());
+        let hears = |from: &str, id: &str| {
+            let before = "2026-12-01T09:15:00Z";
+            d.hears_at(before, from, id, json!({"text": "before", "to_all": true}));
+            let words = d.sent().into_iter().filter(|e| e.kind == Kind::Receipt);
+            let its: Vec<_> = words.filter_map(|e| e.in_reply_to).collect();
+            (ids(&d).contains(&id.to_owned()), its)
+        };
+        assert_eq!(hears("mert", "msg_m"), (false, vec![]));
+        assert_eq!(hears("deniz", "msg_d"), (true, vec!["msg_d".to_owned()]));
+        assert_eq!(hears("deniz", "msg_d"), (true, vec!["msg_d".to_owned()]));
+    }
+
+    fn files_aside(d: &Desk) -> Vec<PathBuf> {
+        let all = std::fs::read_dir(d.dir.path()).unwrap();
+        let all = all.map(|f| f.unwrap().path());
+        let is = |f: &PathBuf| f.to_string_lossy().contains("talk.json.unreadable-");
+        all.filter(is).collect()
+    }
+
+    /// S-8: what was kept is still there for whoever can read it.
+    #[test]
+    fn a_file_that_cannot_be_read_is_put_aside_and_not_written_over() {
+        let d = desk("elif");
+        assert!(files_aside(&d).is_empty());
+        let file = file_of(&StatePaths::at(d.dir.path()));
+        std::fs::write(&file, "{\"messages\": [").unwrap();
+        let talk = open(&d.dir, &d.sent);
+        talk.linked(&named(&[TALK]));
+        assert_eq!(talk.send("team_1", None, "hello"), Response::Saved);
+        let aside = files_aside(&d);
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read(&aside[0]).unwrap(), b"{\"messages\": [");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("hello"));
+        // The new one is an ordinary one.
+        drop(open(&d.dir, &d.sent));
+        assert_eq!(files_aside(&d).len(), 1);
+    }
+
+    /// S-8: as long as it cannot be put aside, nothing is written over it and nothing confirmed.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_cannot_be_put_aside_stays_as_it_is() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = desk("elif");
+        let file = file_of(&StatePaths::at(d.dir.path()));
+        std::fs::write(&file, "of before").unwrap();
+        let mut alone = std::fs::OpenOptions::new();
+        let alone = alone.read(true).share_mode(0).open(&file).unwrap();
+        let mut d = d;
+        d.talk = open(&d.dir, &d.sent);
+        d.talk.linked(&named(&[TALK, TALK_KEPT]));
+        let said = json!({"text": "look", "to_all": true});
+        d.hears("deniz", "msg_1", said.clone());
+        assert!(d.sent().is_empty() && files_aside(&d).is_empty());
+        drop(alone);
+        assert_eq!(std::fs::read(&file).unwrap(), b"of before");
+        d.hears("deniz", "msg_1", said);
+        assert_eq!(d.sent().len(), 1);
+        assert_eq!(std::fs::read(&files_aside(&d)[0]).unwrap(), b"of before");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("look"));
     }
 
     /// Nobody but the relay says who is there and what came of a message.
