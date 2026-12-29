@@ -420,6 +420,33 @@ async fn k_5_a_store_that_lasts_later_or_is_locked_has_its_own_words() {
     assert_eq!((names(), cases(&pc)), (vec!["dev_1_team".into()], vec![]));
 }
 
+/// The keyring of a desktop can be silent for seconds. Terminals are not to wait for that.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_does_not_wait_for_what_the_secure_store_still_has_to_delete() {
+    let name = "the_start_does_not_wait_for_what_the_secure_store_still_has_to_delete";
+    let Some(store) = keys_store(name).await else {
+        return;
+    };
+    let pc = Computer::new(&store).await;
+    pc.is_linked_only().unwrap();
+    let paths = pc.handler.paths.clone();
+    let elif = account::load(&paths).unwrap();
+    // The service stopped while elif left: the key has still to go.
+    Keeper::of(&paths).ends(&elif);
+    std::fs::remove_file(weavr_client::account_file(&paths)).unwrap();
+    assert_eq!(names(), ["dev_1_team"]);
+    // Somebody waits for the store meanwhile, and nobody else gets to it.
+    let (go, waits) = std::sync::mpsc::channel::<()>();
+    let busy = crate::team_keys::while_nobody_else(move || waits.recv());
+    let runtime = tokio::runtime::Handle::current();
+    let start = tokio::task::spawn_blocking(move || put_in_order_with(&paths, &runtime, true));
+    let started = tokio::time::timeout(Duration::from_secs(20), start).await;
+    go.send(()).unwrap();
+    busy.join().unwrap().unwrap();
+    started.expect("the start waited").unwrap();
+    soon("it goes all the same", || names().is_empty()).await;
+}
+
 /// K-1, over a real link: what is made is named, and what is not there is not.
 #[tokio::test(flavor = "multi_thread")]
 async fn k_1_the_first_word_of_each_link_names_the_same_key() {
