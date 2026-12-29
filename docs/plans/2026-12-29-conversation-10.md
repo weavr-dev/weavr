@@ -51,7 +51,7 @@ flowchart LR
 ### 4. `weavr`: keys, and the list of known computers
 
 - **Files:** `apps/core/src/team_keys/known.rs`, `key.rs` (new); `credentials.rs`, `logins.rs`, `daemon/account.rs`, `daemon/background.rs`, `link.rs`.
-- **What:** K-1, K-2, K-4, K-5, N-1 to N-3, N-9 to N-11. The key has a place of its own in the secure store, under its registration. What today forgets an account does not touch it: it goes only by the two ways of K-2. The list notes an earlier registration whose key still waits for its introduction. So the order in which credentials are stored and deleted stays as it is.
+- **What:** K-1, K-2, K-4, K-5, N-1 to N-3, N-9 to N-11. The key has a place of its own in the secure store, under its registration. What today forgets an account does not touch it: it goes only by the two ways of K-2. The list notes an earlier registration whose key still waits for its introduction. So the order in which credentials, shares and pairings go stays as it is.
 - **First red test:** `ac_16_a_registration_that_the_server_ended_keeps_the_list_and_the_key`. Then the table of 3.2 (AC-10), a changed key, a switch, a stop at each write, AC-23.
 - **Leaves working:** login, logout and switching as before; their tests pass unchanged, with and without the feature.
 

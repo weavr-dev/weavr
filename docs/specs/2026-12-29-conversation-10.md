@@ -61,7 +61,7 @@ Expected: `Link.send` and `EnvelopeHandler` of `relay`.
 | --- | --- |
 | K-1 | A computer makes one team key for each registration, without a question. The private key is only in the secure store. If it cannot be read, messages wait and the panel says why. If it is gone while the login is still there, no second one is made: the panel asks for a new login |
 | K-2 | The key is deleted when its person logs out or removes the account here, and by K-3. That the server no longer accepts this computer deletes neither the key nor the list of K-4: it only means that a login is needed |
-| K-3 | **A new login on the same computer.** The order is: the login is confirmed; its credential and its new key are stored; the earlier key introduces the new one (N-5, without a code, since both are here) and that is written down; only then the earlier key is deleted. Nothing goes when a login merely begins. If the service stops on the way, the next start goes on |
+| K-3 | **A new login on the same computer.** The order is: the login is confirmed; its credential and its new key are stored; the earlier key introduces the new one (N-5, without a code, since both are here) and that is written down; only then the earlier key is deleted. The list of K-4 notes the earlier registration until then, so its key is found also when nothing else here knows that login any more. Neither key nor list goes when a login merely begins. If the service stops on the way, the next start goes on |
 | K-4 | **The list of known computers belongs to the account and stays,** as its messages do: over a logout, a new login, a removal and a switch. It has nothing confidential in it. It is one file with a part for each account, so a switch moves nothing |
 | K-5 | Where the secure store does not outlast a restart of the system, as on Linux today, no key is made. That computer goes on as in 3.5 without a key, and says so |
 
@@ -83,12 +83,12 @@ A computer on the list is known in one of these ways:
 | N-1 | **First sight.** Where there is no list for an account yet, everybody in its teams and their computers are taken as the server names them. So are one's own other computers; the app shows these once, and teammates are not told of them before they were joined by a code (N-5) |
 | N-2 | **Somebody new** in a team is taken in the same way, and its room says so |
 | N-3 | **A new computer of somebody known is not confirmed,** also if that person had left the team. Nor is one whose first key comes after the last day (3.5), nor anybody of another account that comes with a login that is known already. It gets no message. What it writes is not shown, not kept and not confirmed; the room has one line that says who it seems to be. Its messages wait at their writer and come once it is confirmed |
-| N-4 | **By a press** (✅ 2026-12-29, decided by: founder). "It is elif" is offered only if the server names no other computer of elif that may introduce the new one. If there is one, the line says that elif can confirm it there. A press believes the server for the key; a code does not |
+| N-4 | **By a press** (✅ 2026-12-29, decided by: founder). "It is elif" is offered only if the server names no other computer of elif that may introduce the new one. If there is one, the line says that elif can confirm it there. A server could stop naming that one so that the press is offered; then the room says that it is no longer named, and that is a reason to call. A press believes the server for the key; a code does not |
 | N-5 | **One's own new computer.** The earlier ones ask "Is it yours?". The new one shows a code of 16 characters, and its owner types it into an earlier one. That one then introduces it to the computers of all teammates; for whoever is away the word waits, as a message does. The new one gets the earlier one's list right after the code, once, and that counts more than what the server named. Before that it gets none of one's messages |
 | N-6 | **Comparing** with a teammate: one computer shows a code, its owner reads it out on a call, the other types it. The two computers compare their keys, not the people. It says something about these two, and about computers that one of them introduced, not about others from first sight |
 | N-7 | **Removing.** Whoever takes one of their computers out of the account has it told to all teammates' computers at once, by the computer at which they do it, and the room says so. It counts there even if the server goes on naming that computer, and over a restart. If two computers remove each other, in whatever order, both are not confirmed. Only comparing by a code brings one back |
 | N-8 | An introduction or a removal counts only from a computer that may (table above), for its own account, and if it is newer than the last one from there. The earlier key of K-3 may introduce its successor also after the server stopped naming it |
-| N-9 | A computer that the server no longer names gets nothing more |
+| N-9 | A computer that the server no longer names gets nothing more, and the room says so |
 | N-10 | **Another key for a computer that is known is never taken.** Nothing goes to that computer, and the room says so |
 | N-11 | The login of a person is that of the list. If the server gives the account another one, the room says so. One that is not 1 to 39 letters, digits, `-` or `_` is not taken |
 | N-12 | Only a person confirms, compares and removes, at a computer (ADR-0010): no program in a terminal, no phone, no browser |
@@ -118,7 +118,7 @@ A computer on the list is known in one of these ways:
 
 | | Until the last day | Afterwards |
 | --- | --- | --- |
-| No computer of a reader has a key | As before, readable for the server. The field says so before sending | It waits: Weavr has to be updated there |
+| No computer of a reader has a key | As before, readable for the server. The field says so before sending | It waits until one has a key |
 | One of them has a key | Locked for those that have one, nothing for the others | The same |
 | Something not locked comes from a person without a known key | Shown with a mark | Refused, with a line |
 | It comes from a person with one | Refused, with a line | The same |
@@ -145,7 +145,7 @@ A computer on the list is known in one of these ways:
 | What is in the box of a message | The key of the content (32 random bytes, for one sending only) and the SHA-256 of the locked content |
 | **Content** | AES-256-GCM with that key, a nonce of 12 zero bytes, no additional data. Inside: a line of JSON (`to_all`, or `to` with one account; `written_at`, `locked_at`), `\n`, the text |
 | **Note** | A box that holds a JSON message itself: `kept` (`message_id`, of a message or a note); `introduction` (`n`, a number that rises; `here[]` with `device`, `name`, `key`; `gone[]`); `known` (`people[]` as in `computers`), taken once from the computer whose code was just checked, within five minutes |
-| **Check** | The three messages of `Noise_XXpsk0_25519_AESGCM_SHA256`. The pre-shared key is the SHA-256 of `weavr-team/1 code`, `\n` and the 16 characters; the prologue has the purpose `check` and account and device of both, the one that types first. A code lives five minutes, for five attempts and one success, as in [`remote-1`](2026-12-22-remote-1.md) |
+| **Check** | The three messages of `Noise_XXpsk0_25519_AESGCM_SHA256`. The pre-shared key is the SHA-256 of `weavr-team/1 code`, `\n` and the 16 characters; the prologue has the purpose `check` and account and device of both, the one that types first. The lasting keys in it are the team keys, and each side compares the one it received with its list. A code lives five minutes, for five attempts and one success, as in [`remote-1`](2026-12-22-remote-1.md) |
 
 A public key with which every exchange gives zero is refused: when it is published, when it is learnt, when locking and when opening. Another version of the lock has another name in the prologue; a program takes the names it knows, not a list from the server.
 
@@ -211,9 +211,9 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 
 | Case | What people read |
 | --- | --- |
-| Not locked, until the last day | Not encrypted for mert: Weavr is old there. |
+| Not locked, until the last day | Not encrypted for mert: Weavr is old there, or cannot keep a key. |
 | The same at this computer (K-5) | Not encrypted: this system does not keep a key over a restart. |
-| Not locked, afterwards | mert gets this once Weavr is updated there. |
+| Not locked, afterwards | mert cannot get this yet: Weavr is old there, or cannot keep a key. |
 | Refused, as not locked | mert wrote something that was not encrypted. It is not shown. Weavr has to be updated there. |
 | Somebody new | mert is new in the team. |
 | A new computer, and elif has another | elif has a new computer: Laptop. elif can confirm it at Desktop. |
@@ -222,6 +222,7 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | Another account with a known login | Another account calls itself elif. It is not the elif you know. [It is elif] [Compare by a code] |
 | Another login of a known account | elif is now called elif-k. |
 | A computer was removed | elif has removed the computer Laptop. |
+| The server no longer names one | elif's computer Desktop is no longer in the server's list. |
 | One's own new computer | A new computer is logged in to your account: Laptop. Is it yours? [Yes, type its code] [Log it out] |
 | At that computer | Type this code at one of your other computers, and messages come here too: 7K3M-Q2XV-9TBD-H4NE |
 | Compared | This computer and elif's Desktop have compared. Nobody stands between these two. |
@@ -245,6 +246,8 @@ The words come from the catalogs, in English and Turkish.
 | D-6 | What an unconfirmed computer writes is held back and not marked: its text could ask for the very press it needs | 🟡 |
 | D-7 | No new dependency | 🟡 |
 
+No question is open. The five of v1 are answered by D-2 to D-4 and, for names of terminals and for keys that renew themselves, by ADR-0028.
+
 ## 7. Acceptance criteria
 
 | Id | Criterion | Based on | Test level |
@@ -260,7 +263,7 @@ The words come from the catalogs, in English and Turkish.
 | AC-9 | A message that waits reaches a computer confirmed meanwhile and nobody who joined later; a second computer that was off hears of no gap | M-2, M-7 | Component |
 | AC-10 | Each way of the table in 3.2 with each of its two rights; an older introduction after a newer one; a computer that is gone and still named, also after a restart | 3.2 | Core |
 | AC-11 | An own computer that only the server named, and then comparing: the other side does not confirm it | N-1, N-6 | Component |
-| AC-12 | "It is elif" is not offered while another computer of elif may introduce. After a press that computer introduces and removes nobody | N-4, N-8 | Permission matrix |
+| AC-12 | "It is elif" is not offered while the server names another computer of elif that may introduce; once it stops naming that one, the room says so. After a press that computer introduces and removes nobody | N-4, N-8 | Permission matrix |
 | AC-13 | Removing tells teammates although the server goes on naming the computer. Two that remove each other are both not confirmed, in either order | N-7 | Component |
 | AC-14 | An unconfirmed computer gets no box; its text is in no answer to a surface or a phone; after the confirmation its message comes | N-3 | Permission matrix |
 | AC-15 | A false key for a new computer: with a code nothing is confirmed and the line for another key stands there. A code after a success, after five minutes, after five attempts; several computers of the other person, one of which shows it; a `known` that comes a second time or later | N-5, N-6, 4.1 | Component |
@@ -284,9 +287,10 @@ The rules of 3.2 and the table of 3.5 above all: every way in which a computer b
 
 - **Lies from the first day** are seen only by comparing, an invented person only by the line in the room. ADR-0028 has the whole list.
 - **Reinstalling, or losing the state folder, is a new first day** for that computer.
-- **Linux** has no key until its store outlasts a restart. After the last day messages stand still there. No app for Linux is published yet, so this concerns phones that read through such a computer.
+- **Linux** has no key until its store outlasts a restart; the login is lost there in the same way. After the last day messages stand still there. No app for Linux is published yet, so this concerns phones that read through such a computer.
 - A stolen computer can introduce others, and remove the honest ones, until its owner removes it. The rooms show both; comparing puts it right.
 - An account that is kept here and not in use has no key until somebody switches to it. After the last day its teammates have to confirm it.
+- A team whose members have more than 100 computers with keys cannot write to everyone. A message in several parts is for the slice that needs it.
 - What is confirmed at one of somebody's computers is not known at their others. The length of a message can be guessed.
 - Harmful software under the owner's user reads the messages and can change the list, as with everything in the state folder.
 
