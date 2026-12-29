@@ -959,3 +959,32 @@ fn a_name_has_nothing_that_cannot_be_seen() {
     assert_eq!(shown_name("Lap\u{1b}[2J\u{202e}top\nof"), "Lap[2Jtop of");
     assert_eq!(shown_name(&"ş".repeat(65)), "ş".repeat(64));
 }
+
+/// 3.5: once a key of a person is known, nothing goes to them or comes from them unlocked. Whatever
+/// the server names afterwards does not take that back, and a computer that it adds does not bring
+/// it about.
+#[test]
+fn ac_19_a_key_of_somebody_stays_known_and_one_that_is_not_confirmed_is_not_theirs() {
+    let mut known = Known::default();
+    let first_day = team(&[
+        person("deniz", &[("dev_d", 1)]),
+        person("mert", &[("dev_m", 0)]),
+        person("can", &[]),
+    ]);
+    known.takes(&first_day, first());
+    let has = |known: &Known| ["deniz", "mert", "can"].map(|who| known.who(who).has_key());
+    assert_eq!(has(&known), [true, false, false]);
+    // No key, no computer, and new ones with a key.
+    let later = team(&[
+        person("deniz", &[]),
+        person("mert", &[("dev_m", 0), ("dev_m2", 2)]),
+        person("can", &[("dev_c", 3)]),
+    ]);
+    known.takes(&later, at(NOW + 1));
+    assert_eq!(has(&known), [true, false, false]);
+    let doubted = |known: &Known| ["deniz", "mert", "can"].map(|w| known.who(w).is_doubted());
+    assert_eq!(doubted(&known), [false, false, true]);
+    // Its person took it out of their account.
+    known.people[0].computers[0].way = Way::Gone;
+    assert_eq!((has(&known)[0], doubted(&known)[0]), (true, true));
+}

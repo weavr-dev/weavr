@@ -186,7 +186,10 @@ struct DaemonHandler {
     conversations: Arc<crate::conversation::Conversations>,
     talk: crate::talk::Talk,
     #[cfg(feature = "lock-messages")]
-    team_keys: crate::team_keys::Keys,
+    team_keys: Arc<crate::team_keys::Keys>,
+    /// Until when messages that are not locked are taken (`conversation-10` 3.5).
+    #[cfg(feature = "lock-messages")]
+    last_day: Arc<crate::talk::last_day::LastDay>,
     paths: StatePaths,
     /// Itself, for work that goes on after a request.
     me: std::sync::Weak<DaemonHandler>,
@@ -236,6 +239,16 @@ impl DaemonHandler {
         let registry = registry.marking(crate::platform::mark_session_process);
         let carry = Arc::clone(link);
         let talk = crate::talk::Talk::new(paths.clone(), Box::new(move |of, e| carry.send(of, e)));
+        #[cfg(feature = "lock-messages")]
+        let last_day = Arc::new(crate::talk::last_day::LastDay::of_this_program(paths));
+        #[cfg(feature = "lock-messages")]
+        let team_keys = {
+            let day = Arc::clone(&last_day);
+            let keys = crate::team_keys::Keys::new(paths, Box::new(move || day.is_over()));
+            Arc::new(keys)
+        };
+        #[cfg(feature = "lock-messages")]
+        let talk = talk.sealing(Arc::clone(&team_keys), Arc::clone(&last_day));
         let conversations = Arc::new(crate::conversation::Conversations::new(
             paths.clone(),
             runtime.clone(),
@@ -257,8 +270,9 @@ impl DaemonHandler {
             conversations,
             talk,
             #[cfg(feature = "lock-messages")]
-            // Nothing is locked in a release yet, so there is no last day of what is not.
-            team_keys: crate::team_keys::Keys::new(paths, Box::new(|| false)),
+            team_keys,
+            #[cfg(feature = "lock-messages")]
+            last_day,
             paths: paths.clone(),
             me: me.clone(),
             telling: Mutex::default(),
@@ -1075,6 +1089,11 @@ impl DaemonHandler {
             Request::TalkSend { team, to, text } => self.talk.send(&team, to.as_deref(), &text),
             Request::TalkRead { room } => self.talk.read(&room),
             Request::TalkCommands { names, own } => self.talk.show_commands(names, own),
+            #[cfg(feature = "lock-messages")]
+            Request::TalkGiven { message, account } => {
+                self.talk.given(&message, account.as_deref());
+                Response::Saved
+            }
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
             Request::RemoteMessages { on, browser } => self.remote_messages(on, browser.as_deref()),
             Request::RemoteNotices { on } => self.notices.set(on),
@@ -1416,7 +1435,7 @@ impl Handler for DaemonHandler {
             },
             Request::Conversations => self.conversations.list_sent(),
             Request::CancelRequest { request_id } => self.conversations.cancel(&request_id),
-            Request::Talk { known, .. } => self.talk.list(known),
+            Request::Talk { known, sealed } => self.talk.list_for(known, sealed),
             Request::Inbox => self.conversations.list_inbox(),
             Request::InboxShow { request_id } => self.conversations.show_incoming(&request_id),
             Request::Hello { .. } => refusal("already_connected"),

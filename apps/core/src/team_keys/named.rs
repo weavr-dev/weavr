@@ -2,14 +2,15 @@
 //! to the list of known computers. What an earlier link brought does not count for the next (R-5).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use weavr_client::now_ms;
 use weavr_protocol::{ComputersBody, Envelope, Kind, PersonComputers, RELAY_ACCOUNT};
 
 use super::joining::Joins;
 use super::key::{Keeper, Own};
-use super::known::{self, At, MOST, Whole};
+use super::known::{self, At, Known, MOST, Whole};
 use super::who::Here;
 use crate::account::Account;
 use crate::kept;
@@ -22,6 +23,8 @@ pub(crate) struct Keys {
     /// Whether the last day of messages that are not locked is over (3.5).
     last_day_over: Box<dyn Fn() -> bool + Send + Sync>,
     link: Mutex<Option<OnLink>>,
+    /// The list as it was read last, for which account, and at which count of changes.
+    read: Mutex<Option<(u64, String, Arc<Known>)>>,
     pub(super) joins: Mutex<Joins>,
 }
 
@@ -37,6 +40,8 @@ pub(super) struct OnLink {
     first_day: bool,
     /// Of whom the whole was named and taken.
     told: BTreeSet<About>,
+    /// Teams of which the server names nobody: this account is not in them any more.
+    left: BTreeSet<String>,
     /// What came so far of a whole that goes on; `None` where something of it was refused, and
     /// what is still to come of it is not the whole.
     parts: BTreeMap<About, Option<Vec<PersonComputers>>>,
@@ -54,6 +59,7 @@ impl OnLink {
             earlier: Vec::new(),
             first_day: false,
             told: BTreeSet::new(),
+            left: BTreeSet::new(),
             parts: BTreeMap::new(),
             unwritten: BTreeMap::new(),
             given_up: false,
@@ -111,8 +117,30 @@ impl Keys {
             keeper: Keeper::of(paths),
             last_day_over,
             link: Mutex::new(None),
+            read: Mutex::default(),
             joins: Mutex::default(),
         }
+    }
+
+    /// What is known for `account`.
+    pub(crate) fn known(&self, account: &Account) -> io::Result<Arc<Known>> {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        // Before the file: what changes meanwhile is read again the next time.
+        let (changes, id) = (known::changes(), kept::id(account));
+        if let Some((at, whose, known)) = &*read
+            && (*at, whose) == (changes, &id)
+        {
+            return Ok(Arc::clone(known));
+        }
+        *read = None;
+        let known = Arc::new(known::of(&self.paths, account)?);
+        *read = Some((changes, id, Arc::clone(&known)));
+        Ok(known)
+    }
+
+    /// Whether the server said on this link that this account is not in `team` any more.
+    pub(crate) fn has_left(&self, team: &str) -> bool {
+        self.link().as_ref().is_some_and(|l| l.left.contains(team))
     }
 
     pub(super) fn link(&self) -> MutexGuard<'_, Option<OnLink>> {
@@ -142,6 +170,12 @@ impl Keys {
         *self.link() = Some(OnLink { earlier, ..link });
         self.joins().begins();
         public
+    }
+
+    /// As [`Keys::begins`], with a key that no store was asked for.
+    #[cfg(test)]
+    pub(crate) fn begins_with(&self, account: &Account, own: Own) {
+        *self.link() = Some(OnLink::new(account.clone(), own));
     }
 
     /// The account that was linked is not the one in use any more; its key is forgotten here.
@@ -181,13 +215,30 @@ impl Keys {
         true
     }
 
-    /// Tries again what could not be written down.
-    pub(crate) fn turn(&self) {
+    /// Tries again what could not be read or written down. `true`: the key is there now, and the
+    /// server was not told of it when this link began.
+    pub(crate) fn turn(&self) -> bool {
+        let link = self
+            .link()
+            .as_ref()
+            .map(|l| (l.account.clone(), l.own.clone()));
+        let stuck = link.filter(|(_, own)| matches!(own, Own::Unreadable | Own::ListUnreadable));
+        // Not while the link is held: the secure store can take long.
+        let now = stuck.map(|(account, _)| (self.keeper.own(&account), account));
+        let is_back = now.is_some_and(|(own, account)| {
+            let mut link = self.link();
+            let its = link.as_mut().filter(|link| link.account == account);
+            its.is_some_and(|link| {
+                link.own = own;
+                matches!(link.own, Own::Ready(_))
+            })
+        });
         if let Some(link) = self.link().as_mut() {
             for (team, people) in std::mem::take(&mut link.unwritten) {
                 self.take(link, team, people);
             }
         }
+        is_back
     }
 
     fn take(&self, link: &mut OnLink, team: About, people: Vec<PersonComputers>) {
@@ -219,6 +270,12 @@ impl Keys {
         match written {
             Ok(Ok(first_day)) => {
                 link.first_day = first_day;
+                if let Some(team) = &whole.team {
+                    match whole.people.is_empty() {
+                        true => drop(link.left.insert(team.clone())),
+                        false => drop(link.left.remove(team)),
+                    }
+                }
                 link.told.insert(whole.team);
             }
             Ok(Err(why)) => link.refuse(&whole.team, why),

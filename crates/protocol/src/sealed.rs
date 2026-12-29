@@ -204,6 +204,12 @@ pub enum NotSealed {
     KeyUnreadable,
     /// It has no key for this registration any more: a new login is needed.
     KeyLost,
+    /// The list of known computers cannot be read.
+    ListUnreadable,
+    /// This system keeps no key, and its person has another computer that does.
+    NotSentHere,
+    /// This system keeps no key, and the last day is over.
+    NoKeyHere,
     /// The relay does not name [`SEALED`], and a key of a reader is known.
     ServerTooOld,
     /// All computers of this person wait for a confirmation.
@@ -219,6 +225,9 @@ impl NotSealed {
         match self {
             NotSealed::KeyUnreadable => "key_unreadable",
             NotSealed::KeyLost => "key_lost",
+            NotSealed::ListUnreadable => "list_unreadable",
+            NotSealed::NotSentHere => "not_sent_here",
+            NotSealed::NoKeyHere => "no_key_here",
             NotSealed::ServerTooOld => "server_too_old",
             NotSealed::NotConfirmed => "not_confirmed",
             NotSealed::ReaderTooOld => "reader_too_old",

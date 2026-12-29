@@ -33,11 +33,6 @@ impl DaemonHandler {
         true
     }
 
-    /// Somebody may be known now who was not, or not any more: also for messages that wait.
-    pub(super) fn computers_changed(&self) {
-        self.carry_notes();
-    }
-
     /// Sends what others have still to hear. It is asked for at each turn of the link.
     pub(super) fn carry_notes(&self) {
         // Nothing counts as tried on a link that cannot carry it.

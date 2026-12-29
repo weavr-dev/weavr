@@ -302,7 +302,16 @@ impl DaemonHandler {
 
     fn active_needs_login(&self) -> bool {
         let state = self.link.state();
-        matches!(state, LinkState::Removed | LinkState::CredentialMissing)
+        matches!(state, LinkState::Removed | LinkState::CredentialMissing) || self.key_is_lost()
+    }
+
+    /// The key of the active account for the team is gone. A registration gets no second one, so
+    /// only a new login helps (`conversation-10` K-1).
+    fn key_is_lost(&self) -> bool {
+        #[cfg(feature = "lock-messages")]
+        return matches!(self.team_keys.own(), Some(crate::team_keys::Own::Lost));
+        #[cfg(not(feature = "lock-messages"))]
+        false
     }
 
     /// For their person alone: nobody is asked, neither the relay nor the secure store.
