@@ -35,11 +35,38 @@ There are no files and no pictures, and a message that was sent cannot be change
 They stay on the computers of the people who wrote and read them, up to 2,000 for each account. Beyond that the oldest one of whoever wrote most goes. What you wrote and what still waits for somebody stays.
 
 - They pass through Weavr's server. If a teammate's computer is off, an encrypted message may **wait there for up to three days**. It goes on when that computer is on, also if yours is off by then, and is deleted at the server.
-- It also waits on your computer and goes from there when both are on. You see how far it came. After 14 days it is given up, and you are told.
+- It also waits on your computer and goes from there when both are on. You see how far it came, as told below. After 14 days it is given up, and you are told.
 - Your other computers get your messages too.
 - Somebody who joins later does not see what was written before.
 
 A Windows notification names the person, never the text.
+
+## How far your message came
+
+Below each message of your own stands a sign. Rest the pointer on it, and Weavr says it in a sentence.
+
+| Sign | It means |
+| --- | --- |
+| A clock | It is still on your computer, and goes as soon as it can |
+| One tick | It waits at the server until their computer is on |
+| Two ticks | It is at everybody's computer |
+| Two ticks with a line below, in colour | Everybody has read it |
+| A triangle | Three days are over and somebody does not have it yet. Weavr goes on trying for 14 days in all. After that the same sign says that it does not try any more |
+
+In a team the one who is furthest behind decides: if four of five have it, there are not two ticks yet. Whoever left the team does not count. Weavr does not show who has it and who does not.
+
+Where you or a teammate have to do something, that stands in words beside the sign, for example that Weavr is old there. A message that was refused has only words. So has every message while the local service is from before the signs.
+
+### Tell that I read
+
+When you open a room and its window is in front, your computer tells the computers of those who wrote there that you have read it. A notification, the number in the list or a command that ran by itself do not count as reading. The word goes encrypted, like a message.
+
+If you do not want that, turn off **Tell that I read** in **Settings** → **Team**. It works both ways:
+
+- Nobody hears any more that you read something. Their message then stays at two ticks, and nothing says why.
+- You do not see it of others either.
+
+It holds at once, for this computer and for the phones that read through it, so set it at each of your computers. What you read while it is off is not told later. What was told before stays told.
 
 ## How a message travels
 
@@ -128,6 +155,8 @@ Weavr says first what that means. Whoever holds the phone can then read your mes
 - `@name`, `@all` and commands mean the same as at the computer, also your own command.
 - The phone keeps no messages.
 - The sign 🔓 before a message says that it was not encrypted. Behind the name of a room it says that what you write there would go that way.
+- Below your own messages stand the same signs as at the computer. A press on one says what it means.
+- What you see there counts as read. **Tell that I read** at the computer decides whether its writer hears of it.
 - For a new message there is no notice on the phone yet.
 
 ## Give a message to your agent

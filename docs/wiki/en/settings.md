@@ -79,6 +79,8 @@ All keys, to look up. They cannot be changed yet.
 
 Your account, your teams, invitations, members and what you share. See [teams](teams.md).
 
+**Tell that I read** says whether whoever wrote a message hears that you read it. On at first. When it is off, you do not see it of others either. See [messages in the team](team-messages.md).
+
 ### Remote access
 
 Your own terminals in your own browser. Off until you turn it on. See [your terminals in the browser](browser.md).

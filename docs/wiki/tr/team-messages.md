@@ -35,11 +35,38 @@ Dosya ve resim yoktur; gönderilmiş bir mesaj değiştirilemez ya da silinemez.
 Mesajlar yazanların ve okuyanların bilgisayarlarında durur, her hesap için en çok 2.000 tanesi. Daha fazlası olunca en çok yazan kişinin en eski mesajı gider. Senin yazdığın ve hâlâ birini bekleyen mesaj kalır.
 
 - Weavr'ın sunucusundan geçerler. Ekip arkadaşının bilgisayarı kapalıysa şifreli bir mesaj **orada en çok üç gün bekleyebilir**. O bilgisayar açılınca, seninki o sırada kapalı olsa da, ona gider ve sunucudan silinir.
-- Mesaj senin bilgisayarında da bekler, ikisi de açık olunca oradan gider. Nereye kadar ulaştığını görürsün. 14 gün sonra vazgeçilir ve sana söylenir.
+- Mesaj senin bilgisayarında da bekler, ikisi de açık olunca oradan gider. Nereye kadar ulaştığını aşağıda anlatılan işaretten görürsün. 14 gün sonra vazgeçilir ve sana söylenir.
 - Öteki bilgisayarların da mesajlarını alır.
 - Sonradan katılan biri, önceden yazılanları görmez.
 
 Windows bildirimi kişinin adını söyler, metni asla.
+
+## Mesajın nereye kadar ulaştı
+
+Kendi mesajlarının altında bir işaret durur. İmleci üzerinde beklet; Weavr onu bir cümleyle söyler.
+
+| İşaret | Anlamı |
+| --- | --- |
+| Saat | Hâlâ bilgisayarında, ilk fırsatta gider |
+| Tek tik | Karşı bilgisayar açılana kadar sunucuda bekliyor |
+| Çift tik | Herkesin bilgisayarında |
+| Altı çizgili, renkli çift tik | Herkes okudu |
+| Üçgen | Üç gün geçti ve birine henüz ulaşmadı. Weavr toplam 14 gün dener. Ondan sonra aynı işaret artık denenmediğini söyler |
+
+Ekipte en geride kalan kişi belirler: beş kişiden dördünde varsa henüz çift tik olmaz. Ekipten ayrılan sayılmaz. Weavr mesajın kimde olup kimde olmadığını göstermez.
+
+Senin ya da bir ekip arkadaşının bir şey yapması gerekiyorsa bu, işaretin yanında yazıyla durur; örneğin oradaki Weavr'ın eski olduğu. Geri çevrilen bir mesajda yalnızca yazı vardır. Yerel servis işaretlerden önceki bir sürümse bütün mesajlarda da öyledir.
+
+### Okuduğumu bildir
+
+Bir odayı açtığında ve pencere öndeyken bilgisayarın, orada yazanların bilgisayarlarına okuduğunu bildirir. Bildirim, listedeki sayı ya da kendiliğinden çalışan bir komut okumak sayılmaz. Bu haber de mesaj gibi şifreli gider.
+
+İstemiyorsan **Ayarlar** → **Ekip** altında **Okuduğumu bildir** anahtarını kapat. İki yönlü çalışır:
+
+- Artık kimse bir şeyi okuduğunu öğrenmez. Onların mesajı çift tikte kalır, nedeni hiçbir yerde yazmaz.
+- Başkalarının okuduğunu sen de görmezsin.
+
+Hemen geçerli olur; bu bilgisayar ve onun üzerinden okuyan telefonlar içindir, bu yüzden her bilgisayarında ayrı ayarla. Kapalıyken okudukların sonradan bildirilmez. Daha önce bildirilen geri alınmaz.
 
 ## Mesaj nasıl gider
 
@@ -128,6 +155,8 @@ Weavr önce bunun ne demek olduğunu söyler. Telefonu eline alan biri artık me
 - `@ad`, `@all` ve komutlar bilgisayardakiyle aynı anlama gelir; kendi komutun da.
 - Telefon hiçbir mesajı saklamaz.
 - Bir mesajın önündeki 🔓 işareti onun şifreli olmadığını söyler. Bir odanın adının arkasındaysa oraya yazdığın da öyle gider.
+- Kendi mesajlarının altında bilgisayardaki işaretler durur. Birine basınca ne anlama geldiğini söyler.
+- Orada gördüklerin okunmuş sayılır. Yazanın bunu öğrenip öğrenmeyeceğini bilgisayardaki **Okuduğumu bildir** anahtarı belirler.
 - Yeni mesaj için telefona henüz bildirim gelmez.
 
 ## Mesajı ajanına ver
