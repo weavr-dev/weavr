@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-29 (v1.22) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-30 (v1.23) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -19,6 +19,7 @@ Code, file, message-field and command names are in English, and so are the docum
 | Pinned tab | `pinned` | A tab that stands before the others of its workspace and is not closed by mistake. Not a `pin`: that is about a terminal in the list (🟡) | `session` |
 | Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
 | Start at sign-in | `at_sign_in` | The system starts the local service, or the app and with it the service, when the owner signs in to the computer. Not the login of an account (🟡) | `session` |
+| History bar | `history_bar` | The bar at the right of a terminal, on which what went by, one's own prompts and the pinned lines stand. As a setting: whether Claude Code draws so that the terminal keeps this history (🟡) | `session` (the setting), surface: desktop app (the bar) |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
 | Background work | `background` | A command, a monitor or a sub-agent that an agent's tool runs inside the agent's own terminal. Not a helper: that is a session of its own (🟡) | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
