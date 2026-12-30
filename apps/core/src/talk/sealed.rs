@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use weavr_client::{LineCase, TalkLine, now_ms};
+use weavr_client::{LineCase, TalkLine, TalkSign, now_ms};
 use weavr_protocol::Envelope;
 use weavr_protocol::sealed::SEALED;
 
@@ -67,6 +67,7 @@ pub(super) struct Sealing {
 struct Shown {
     lines: Vec<TalkLine>,
     permissions: Vec<Option<bool>>,
+    signs: Vec<Option<TalkSign>>,
     own_logins: Vec<String>,
 }
 

@@ -91,7 +91,7 @@ Inside the encrypted channel. The computer names `messages.1` in `features` of `
 | `talk_people` | `id`, `team`, `people[]`: `account`, `login`, `commands[]`; `own[]`: the names of all one's own commands, if any |
 
 - **A room:** `room`, `team`, `name`, `to_all`, `unread`, `last_at` or `null`.
-- **A message:** `n`, `from`, `mine`, `text`, `at`, `unread`; one's own also `message_id`, `state` (`sending`, `waiting`, `arrived`, `given_up`, `refused`), `waits_for[]` (the logins that are known), `why` if refused, `written_on` if from a phone.
+- **A message:** `n`, `from`, `mine`, `text`, `at`, `unread`; one's own also `message_id`, `state` (`sending`, `waiting`, `arrived`, `given_up`, `refused`), `waits_for[]` (the logins that are known), `why` if refused, `written_on` if from a phone. 🟡 Also `sign` (`here`, `server`, `arrived`, `read`, `late`, `given_up`), which says the same by the reader who is furthest behind ([`conversation-12`](2026-12-30-conversation-12.md) 4.1); not there from an older computer, and where only words can say it.
 - **`n`** numbers a message for as long as the stream lasts, rising as they come. Messages stand by the second of `at`, then by `n`: one that waited stands where it was written.
 - **`message_id`** is `msg_` and 32 hexadecimal digits. The same id with the same text is answered `ok` and not sent again; with another text it is `invalid_request`.
 - **Errors:** `limit_exceeded`, `not_found`, or `refused` with a `reason`: `not_allowed`, or the one the computer's own surfaces get.

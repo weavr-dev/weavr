@@ -4,6 +4,7 @@
 
 mod by_list;
 mod for_people;
+mod signs;
 mod surfaces;
 mod table;
 

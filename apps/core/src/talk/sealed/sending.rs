@@ -227,7 +227,7 @@ fn leaves(kept: &mut Kept, account: &str) {
 
 /// The server's receipt for a message whose readers are written down. It says whom to try again and
 /// who left the team; that somebody has it, only of those who got it unlocked (M-6).
-pub(in crate::talk) fn on_receipt(kept: &mut Kept, body: &ReceiptBody) -> bool {
+pub(in crate::talk) fn on_receipt(kept: &mut Kept, body: &ReceiptBody, now: i64) -> bool {
     let Some(readers) = &kept.lock.readers else {
         return false;
     };
@@ -238,9 +238,11 @@ pub(in crate::talk) fn on_receipt(kept: &mut Kept, body: &ReceiptBody) -> bool {
             leaves(kept, account);
         }
     });
-    let reached: Vec<&String> = body.reached.iter().collect();
-    let has_it = |a: &String| reached.contains(&a) && kept.lock.unlocked.contains(a);
-    kept.view.waits_for.retain(|a| !has_it(a));
+    let unlocked = |a: &&String| kept.lock.unlocked.contains(*a);
+    let reached: Vec<&String> = body.reached.iter().filter(unlocked).collect();
+    for account in reached {
+        kept.has(account, now);
+    }
     if kept.view.state == TalkState::Sending {
         kept.view.state = TalkState::Sent;
         kept.tries = 1;

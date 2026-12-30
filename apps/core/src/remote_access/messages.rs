@@ -4,10 +4,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use weavr_client::{LineCase, ShownCommands, TalkList, TalkState, TalkView};
+use weavr_client::{LineCase, ShownCommands, TalkList, TalkSign, TalkState, TalkView};
 use weavr_protocol::remote::{
-    Carried, MAX_CONTROL_DOWN, MAX_PAGE, MAX_PEOPLE, MAX_ROOMS, MessageState, RemoteError,
-    RoomsBody, TalkMessage, TalkPerson, TalkRoom, ToBrowser,
+    Carried, MAX_CONTROL_DOWN, MAX_PAGE, MAX_PEOPLE, MAX_ROOMS, MessageSign, MessageState,
+    RemoteError, RoomsBody, TalkMessage, TalkPerson, TalkRoom, ToBrowser,
 };
 use weavr_types::{iso8601_utc, shown_text};
 
@@ -310,6 +310,7 @@ fn item(message: &Numbered, logins: &HashMap<String, String>) -> TalkMessage {
         unread: view.unread,
         message_id: mine.then(|| view.id.clone()),
         state: mine.then_some(state),
+        sign: view.sign.filter(|_| mine).and_then(sign),
         waits_for: match state {
             MessageState::Waiting if mine => waits,
             _ => Vec::new(),
@@ -317,6 +318,18 @@ fn item(message: &Numbered, logins: &HashMap<String, String>) -> TalkMessage {
         why: why.filter(|_| mine),
         written_on: view.written_on.as_deref().filter(|_| mine).map(shown_text),
     }
+}
+
+fn sign(of: TalkSign) -> Option<MessageSign> {
+    Some(match of {
+        TalkSign::Here => MessageSign::Here,
+        TalkSign::Server => MessageSign::Server,
+        TalkSign::Arrived => MessageSign::Arrived,
+        TalkSign::Read => MessageSign::Read,
+        TalkSign::Late => MessageSign::Late,
+        TalkSign::GivenUp => MessageSign::GivenUp,
+        TalkSign::Unknown => return None,
+    })
 }
 
 /// The people of a team with the commands they show, as many as fit, and all `own` commands of
@@ -403,6 +416,8 @@ mod tests {
             locked: None,
             may_run: None,
             left: Vec::new(),
+            sign: None,
+            tries_until_ms: None,
         }
     }
 
@@ -783,6 +798,26 @@ mod tests {
         look.list.lines = Some(Vec::new());
         messages.look(look);
         assert_eq!(names(&messages), ["Shop", "Lab", "Deniz", "elif"]);
+    }
+
+    /// `conversation-12` 4.7: beside the state, which stays for older phones.
+    #[test]
+    fn the_sign_of_ones_own_message_is_told() {
+        let signs = [Some(TalkSign::Here), Some(TalkSign::Late), None];
+        for (sign, mine) in signs.into_iter().flat_map(|s| [(s, true), (s, false)]) {
+            let mut one = view("1", TEAM, 1);
+            (one.mine, one.sign) = (mine, sign);
+            let page = with(&[one]).page(1, TEAM, None).unwrap();
+            let ToBrowser::TalkPage { messages, .. } = page else {
+                panic!("{page:?}");
+            };
+            let told = sign.filter(|_| mine).map(|sign| match sign {
+                TalkSign::Here => MessageSign::Here,
+                _ => MessageSign::Late,
+            });
+            assert_eq!(messages[0].sign, told);
+            assert_eq!(messages[0].state.is_some(), mine);
+        }
     }
 
     #[test]
