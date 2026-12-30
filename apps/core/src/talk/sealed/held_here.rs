@@ -24,6 +24,14 @@ impl Sealing {
     }
 }
 
+#[cfg(test)]
+impl Talk {
+    /// Whether the relay of this link holds what is for a computer that is away.
+    pub(crate) fn is_held_for_others(&self) -> bool {
+        self.seal.as_ref().is_some_and(Sealing::does_hold)
+    }
+}
+
 impl Talk {
     /// Asks for what waits, once on a link and not before the server named one's own computers. `now`:
     /// also if it named no team yet; what comes from somebody who is not named then waits a moment.
