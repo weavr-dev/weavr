@@ -35,6 +35,7 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0025](0025-remote-is-a-module.md) | Reaching a terminal from a browser is a module of its own | Proposed |
 | [0026](0026-a-command-may-run-by-itself.md) | The owner of a team command may let it run by itself | Accepted (the switch) · Proposed (details) |
 | [0027](0027-a-package-for-the-taskbar.md) | A package of its own for the calls to the taskbar | Accepted |
-| [0028](0028-the-team-is-encrypted-between-its-computers.md) | What teammates send each other is encrypted between their computers | Accepted (that it is done, and what the founder decided in it) · Proposed (the rest) |
+| [0028](0028-the-team-is-encrypted-between-its-computers.md) | What teammates send each other is encrypted between their computers | Accepted (that it is done, and what the founder decided in it) · Proposed (the rest) · amended by 0031 |
 | [0029](0029-two-keyrings-on-linux.md) | On Linux a desktop's keyring keeps what the kernel's forgets | Accepted (the dependencies) · Proposed (the rest) |
 | [0030](0030-instructions-of-a-teammate.md) | A teammate's instructions reach an agent only after its owner read them | Accepted (points 1 to 4) · Proposed (the rest) |
+| [0031](0031-a-locked-message-may-wait-at-the-server.md) | A locked message may wait at the server for a computer that is away | Accepted (points 1, 2 and 5) · Proposed (the rest) |

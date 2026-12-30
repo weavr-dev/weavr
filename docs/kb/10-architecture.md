@@ -1,6 +1,6 @@
 # 10 · Architecture
 
-> Last updated: 2026-12-27 (v1.5) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0022, ADR-0023, ADR-0024 · Technology stack: ADR-0006
+> Last updated: 2026-12-30 (v1.6) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0022, ADR-0023, ADR-0024, ADR-0031 · Technology stack: ADR-0006
 
 ## Summary
 
@@ -61,7 +61,7 @@ CLI and core are installed together; App and core are installed together. A fix 
 | WR-ARC-02 | **A surface carries no rules.** CLI, TUI, web and MCP call the same command and pass the same decision point. What one surface refuses, no other surface can accept | 🟡 · for the interface processes ✅ (ADR-0014) |
 | WR-ARC-03 | **Local work does not depend on the network.** When the server cannot be reached, local sessions and local commands keep working. Without an account no connection to the server is opened | ✅ local commands work without an account (WR-PRD-01) · 🟡 no connection at all without an account; the update check of ADR-0017 is the one exception that comes by itself, and it can be turned off. It asks weavr.dev, and GitHub only when weavr.dev lists something newer (ADR-0023). After a yes of its user there is a second one, the daily count: it tells the server, at app.weavr.dev, version, system and mods of the gallery, without an identifier and on a connection that has nothing to do with an account (✅ 2026-12-26, decided by: founder: what it says, and that it is off until somebody says yes; 🟡 the rest, ADR-0024) |
 | WR-ARC-04 | **The device opens the connection.** The local service does not listen for connections from an outside network. Every device connects out to the server | ✅ WR-PRD-07 |
-| WR-ARC-05 | **The relay carries, it does not execute.** The relay runs no commands of its own, makes nothing up and stores no content. It carries permitted, approved requests; execution happens on the target device | 🟡 |
+| WR-ARC-05 | **The relay carries, it does not execute.** The relay runs no commands of its own, makes nothing up and stores no content, with one exception: a locked message may wait there for a computer that is away, for three days at most (ADR-0031). It carries permitted, approved requests; execution happens on the target device | 🟡 |
 | WR-ARC-06 | **Checked twice.** The server checks permission before delivery; the target device checks before execution and before sending. Neither replaces the other | 🟡 |
 | WR-ARC-07 | **The core does not depend on a provider.** Everything specific to a provider is in its adapter. An adapter reports what it does not support, with the reason | 🟡 |
 | WR-ARC-08 | **A state change is a command.** Accepting a request, approving an answer, granting and revoking are explicit commands; each passes the permission check and produces a decision record | 🟡 |
@@ -78,8 +78,8 @@ CLI and core are installed together; App and core are installed together. A fix 
 | MCP server | A narrow set of Weavr tools for local agents | Every tool call passes the same permission check |
 | Web client | Screens for account, devices, team, inbox, approval and sharing | Holds no rules; sees terminal content only as far as the granted capability allows |
 | Identity and team API | Account, device registration, team membership, grant records, revoking access | Does not collect users' keys for the agent provider |
-| Message relay | Finding the connected device, checking permission, receipts | Runs no remote shell command; stores no content |
-| What the service keeps | Lasting ids, memberships, grants, delivery state, decision records | Holds neither terminal screens nor message content |
+| Message relay | Finding the connected device, checking permission, receipts | Runs no remote shell command; stores no content but locked messages that wait, for three days at most (ADR-0031) |
+| What the service keeps | Lasting ids, memberships, grants, delivery state, decision records | Holds neither terminal screens nor content that it could open |
 
 How components map to modules is in [`13`](13-modules.md).
 
@@ -97,8 +97,8 @@ How components map to modules is in [`13`](13-modules.md).
 | Place | What is there? |
 | --- | --- |
 | Local | Project path, view, process id, user preferences, drafts, approved answers not delivered yet, receipts. Saving terminal history to disk is a separate user preference |
-| Central | Account, device, team membership, alias and id of a shared session, grant records, message id, times, delivery state, decision records. Of the daily count, which needs a yes, only sums by day (🟡, ADR-0024) |
-| In transit | The content of the request and of the approved answer; if remote approval is on, the question and draft on their way to the owner's own client (🟡, OQ-13). The server keeps no lasting content queue (🟡, OQ-06) |
+| Central | Account, device, team membership, alias and id of a shared session, grant records, message id, times, delivery state, decision records. Of the daily count, which needs a yes, only sums by day (🟡, ADR-0024). For three days at most, a locked message that waits for a computer, with its writer, its time, its team and the computers it is for (ADR-0031) |
+| In transit | The content of the request and of the approved answer; if remote approval is on, the question and draft on their way to the owner's own client (🟡, OQ-13). The server keeps no lasting content queue (🟡, OQ-06); only a locked message may wait (ADR-0031) |
 
 Data classes and how they are protected are in [`60`](60-security.md).
 
