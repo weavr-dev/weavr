@@ -32,9 +32,10 @@ There are no files and no pictures, and a message that was sent cannot be change
 
 ## Where messages are kept
 
-They pass through Weavr's server and **are not kept there**. They stay on the computers of the people who wrote and read them, up to 2,000 for each account. Beyond that the oldest one of whoever wrote most goes. What you wrote and what still waits for somebody stays.
+They stay on the computers of the people who wrote and read them, up to 2,000 for each account. Beyond that the oldest one of whoever wrote most goes. What you wrote and what still waits for somebody stays.
 
-- If a teammate's computer is off, the message waits on yours and goes when both are on. You see for whom it waits. After 14 days it is given up, and you are told.
+- They pass through Weavr's server. If a teammate's computer is off, an encrypted message may **wait there for up to three days**. It goes on when that computer is on, also if yours is off by then, and is deleted at the server.
+- It also waits on your computer and goes from there when both are on. You see how far it came. After 14 days it is given up, and you are told.
 - Your other computers get your messages too.
 - Somebody who joins later does not see what was written before.
 

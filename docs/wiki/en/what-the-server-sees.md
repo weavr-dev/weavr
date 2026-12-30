@@ -32,7 +32,7 @@ Two things in Weavr make connections of their own. A mod reaches only the addres
 | --- | --- | --- |
 | What is in your terminals, project paths, environment variables, files | Only on your computer | No |
 | A question to a teammate, and the answer | On both computers | They pass through it and are not stored there. Below the table stands more |
-| Messages in the team | On the computers of those who wrote and read them | They pass through it and are not stored there. Below the table stands more |
+| Messages in the team | On the computers of those who wrote and read them | They pass through it and may wait there for up to three days. Below the table stands more |
 | Messages in the team, on their way between your computer and your own phone | Only at the two ends | No, they are encrypted between the two. On their way to teammates they pass through as above |
 | Your terminals in your own browser | Only at the two ends | No, they are encrypted between your computer and your browser |
 | A terminal that a teammate [watches live](sharing.md) | Only at the two ends | No, it is encrypted between your computer and their browser. It sees who is connected to which terminal, when and how much passes |
@@ -45,6 +45,8 @@ Two things in Weavr make connections of their own. A mod reaches only the addres
 | Keys and login of this computer | In the secure store of your system | Only what the server issued itself |
 
 **Questions, answers and messages.** On the way all of them are protected like a page with a lock in the browser. A message is also encrypted on the computer of whoever writes it, for the computers of those who are to read it. In the first two weeks after this began, a message still goes without that to somebody whose Weavr is older or cannot keep a key; [messages in the team](team-messages.md) says how you see it. Nobody outside the project has reviewed this encryption. So assume that the server could read all of these while they pass: **passwords and keys do not belong in a question, an answer or a message.** The server also needs to know who writes to whom, when and from which computer, and it sees about how long a message is.
+
+It stores no questions and no answers. An encrypted message to a computer that is off may wait there for up to three days. Until then the server also keeps who wrote it and when, for which people and computers it is, and in which team, and can read these. It deletes all of that as soon as the computer has the message, or when the three days are over.
 
 **Notices on your phone.** They are off until you turn them on in the Weavr app on the phone. Before that your computer sends nothing of the kind. After it, your computer tells the server that one of your agents has finished or waits, without the name of the agent, the terminal or the workspace, and without any text. The server passes on the name of the computer and one sentence through Google's service for notifications, on an iPhone also through Apple's, so these companies can see that. For this the server keeps an address of your phone and its language until you turn notices off there, remove the phone or log out on it. To end it for one computer, whatever a phone asks for, turn it off there in the app under **Settings** → **Remote access**, or run `weavr remote notices off`.
 

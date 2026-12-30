@@ -282,7 +282,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr 12
 | --- | --- |
 | Rooms, 2,000 messages, 14 days | weavr `docs/specs/2026-12-25-conversation-4.md:47` (`S-1`) |
 | Waiting for a computer that is off | weavr `docs/specs/2026-12-25-conversation-4.md:48` (`S-2`) |
-| Messages are not kept on the server | weavr-app `locales/en.json:1189` (`key:talk.passes`) |
+| A message may wait at the server | weavr-app `locales/en.json:1189` (`key:talk.passes`) |
 | For whom a message is encrypted | weavr `docs/specs/2026-12-29-conversation-10.md:102` (`M-1`) |
 | What goes as before, and until when | weavr `docs/specs/2026-12-29-conversation-10.md:123` (`No computer of a reader has a key`) |
 | The words "not encrypted" | weavr-app `locales/en.json:1264` (`key:sealed.not_locked`) |

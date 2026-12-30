@@ -32,9 +32,10 @@ Dosya ve resim yoktur; gönderilmiş bir mesaj değiştirilemez ya da silinemez.
 
 ## Mesajlar nerede durur
 
-Weavr'ın sunucusundan geçerler ama **orada saklanmazlar**. Yazanların ve okuyanların bilgisayarlarında dururlar, her hesap için en çok 2.000 tanesi. Daha fazlası olunca en çok yazan kişinin en eski mesajı gider. Senin yazdığın ve hâlâ birini bekleyen mesaj kalır.
+Mesajlar yazanların ve okuyanların bilgisayarlarında durur, her hesap için en çok 2.000 tanesi. Daha fazlası olunca en çok yazan kişinin en eski mesajı gider. Senin yazdığın ve hâlâ birini bekleyen mesaj kalır.
 
-- Ekip arkadaşının bilgisayarı kapalıysa mesaj seninkinde bekler, ikisi de açık olunca gider. Kimi beklediğini görürsün. 14 gün sonra vazgeçilir ve sana söylenir.
+- Weavr'ın sunucusundan geçerler. Ekip arkadaşının bilgisayarı kapalıysa şifreli bir mesaj **orada en çok üç gün bekleyebilir**. O bilgisayar açılınca, seninki o sırada kapalı olsa da, ona gider ve sunucudan silinir.
+- Mesaj senin bilgisayarında da bekler, ikisi de açık olunca oradan gider. Nereye kadar ulaştığını görürsün. 14 gün sonra vazgeçilir ve sana söylenir.
 - Öteki bilgisayarların da mesajlarını alır.
 - Sonradan katılan biri, önceden yazılanları görmez.
 

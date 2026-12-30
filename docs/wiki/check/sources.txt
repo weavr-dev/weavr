@@ -231,7 +231,7 @@ Writing the answer oneself | h:inbox release | --text
 # team-messages.md
 Rooms, 2,000 messages, 14 days | w:docs/specs/2026-12-25-conversation-4.md | S-1
 Waiting for a computer that is off | w:docs/specs/2026-12-25-conversation-4.md | S-2
-Messages are not kept on the server | a:locales/en.json | key:talk.passes
+A message may wait at the server | a:locales/en.json | key:talk.passes
 For whom a message is encrypted | w:docs/specs/2026-12-29-conversation-10.md | M-1
 What goes as before, and until when | w:docs/specs/2026-12-29-conversation-10.md | No computer of a reader has a key
 The words "not encrypted" | a:locales/en.json | key:sealed.not_locked

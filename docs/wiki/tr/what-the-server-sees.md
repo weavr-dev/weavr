@@ -32,7 +32,7 @@ Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin
 | --- | --- | --- |
 | Terminallerinde yazanlar, proje yolları, ortam değişkenleri, dosyalar | Yalnızca bilgisayarında | Hayır |
 | Ekip arkadaşına soru ve yanıtı | İki bilgisayarda | Ondan geçerler ve orada saklanmazlar. Fazlası tablonun altında |
-| Ekip mesajları | Yazanların ve okuyanların bilgisayarlarında | Ondan geçerler ve orada saklanmazlar. Fazlası tablonun altında |
+| Ekip mesajları | Yazanların ve okuyanların bilgisayarlarında | Ondan geçerler ve orada en çok üç gün bekleyebilirler. Fazlası tablonun altında |
 | Bilgisayarınla kendi telefonun arasında giden ekip mesajları | Yalnızca iki uçta | Hayır, ikisinin arasında şifrelidir. Ekip arkadaşlarına giderken yukarıdaki gibi geçerler |
 | Kendi tarayıcındaki terminallerin | Yalnızca iki uçta | Hayır, bilgisayarınla tarayıcın arasında şifrelidir |
 | Bir ekip arkadaşının [canlı izlediği](sharing.md) terminal | Yalnızca iki uçta | Hayır, bilgisayarınla onun tarayıcısı arasında şifrelidir. Kimin hangi terminale bağlı olduğunu, ne zaman ve ne kadar veri geçtiğini görür |
@@ -45,6 +45,8 @@ Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin
 | Bu bilgisayarın anahtarları ve girişi | Sisteminin güvenli deposunda | Yalnızca kendisinin verdiklerini |
 
 **Sorular, yanıtlar ve mesajlar.** Yolda hepsi, tarayıcıdaki kilitli bir sayfa gibi korunur. Mesajlar ayrıca yazanın bilgisayarında, okuyacak olanların bilgisayarları için şifrelenir. Bu başladıktan sonraki ilk iki hafta boyunca, Weavr'ı daha eski olan ya da anahtar saklayamayan birine giden mesaj yine bu şifreleme olmadan gider; bunu nasıl göreceğin [ekip mesajları](team-messages.md) sayfasında. Bu şifrelemeyi proje dışından kimse incelemedi. Bu yüzden sunucunun bunların hepsini geçerken okuyabileceğini varsay: **bir soruya, yanıta ya da mesaja parola ve anahtar yazma.** Sunucu ayrıca kimin kime, ne zaman, hangi bilgisayardan yazdığını bilir ve bir mesajın aşağı yukarı ne kadar uzun olduğunu görür.
+
+Soruları ve yanıtları saklamaz. Kapalı bir bilgisayara giden şifreli bir mesaj orada en çok üç gün bekleyebilir. Sunucu o zamana kadar mesajı kimin ne zaman yazdığını, hangi kişilere ve bilgisayarlara gittiğini, hangi ekipte yazıldığını da tutar ve bunları okuyabilir. Bilgisayar mesajı alınca ya da üç gün dolunca hepsini siler.
 
 **Telefonundaki bildirimler.** Telefondaki Weavr uygulamasında açana kadar kapalıdırlar. Ondan önce bilgisayarın böyle bir şey göndermez. Açınca bilgisayarın sunucuya ajanlarından birinin bittiğini ya da beklediğini söyler; ajanın, terminalin ya da çalışma alanının adı ve hiçbir metin gitmez. Sunucu bilgisayarın adını ve tek bir cümleyi Google'ın bildirim servisiyle, iPhone'da Apple'ınkiyle de iletir; bu şirketler bunu görebilir. Bunun için sunucu telefonunun bir adresini ve dilini tutar: orada bildirimleri kapatana, telefonu kaldırana ya da telefonda çıkış yapana kadar. Bir telefon istese de tek bir bilgisayar için bitirmek istersen orada uygulamadaki **Ayarlar** → **Uzaktan erişim** altından kapat ya da `weavr remote notices off` çalıştır.
 
