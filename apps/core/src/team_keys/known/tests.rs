@@ -653,6 +653,7 @@ fn n_2_the_first_computer_of_somebody_known_is_taken() {
     known.takes(&same(&[]), at(NOW + 1));
     known.takes(&same(&[("dev_c", 3)]), at(NOW + 2));
     assert_eq!(known.way("dev_c"), Way::NotConfirmed(Doubt::SameLogin));
+    assert_eq!(known.who("can").teams[TEAM], Some(NOW + 1));
     known.takes(&ours(&[("dev_1", 9), ("dev_2", 2)]), at(NOW + 2));
     assert_eq!(known.way("dev_2"), NEW);
     for change in [
