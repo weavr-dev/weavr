@@ -35,6 +35,8 @@ Listenin ne gösterdiği ve küçükken ne yaptığı [masaüstü uygulaması](d
 
 | Ayar | Ne yapar | Başlangıçta |
 | --- | --- | --- |
+| **Konuşma geçmişi çubuğu** | Claude Code hep sağda mesajlarının durduğu çubukla açılır, tam ekran moduyla açılmaz. Bu yalnızca Weavr'da geçerlidir: kendi ayarı olduğu gibi kalır. Açık terminallere, yeniden açılınca gelir | Açık |
+| **Çubuk kapalıysa söyle** | Claude Code yine de bütün ekranı kaplarsa terminalin başlığında yazar. Tıklayınca bu ayarlara gelirsin | Açık |
 | **Bir terminal kapanmadan önce** | **Hep sor** ya da boşta olanı **Hemen kapat**. Süren bir iş varsa Weavr her durumda sorar | Hemen kapat |
 | **Yeniden başlayınca kaldığı yerden sür** | Ajanlar ve kabuklar her çalışma alanında kendiliğinden yeniden başlar. Hiçbir ajan kendiliğinden işe koyulmaz | Açık |
 | **Yapıştırılan metni açık göster** | Claude Code'da yapıştırdığın 50 satıra kadar metin, kendin yazmışsın gibi mesajında durur. Kapalıyken Claude Code onu tek satıra katlar | Açık |
@@ -122,6 +124,7 @@ Yazı tipi ve boyutu Weavr'da değil, terminal programında ayarlanır.
 | `WEAVR_LANG` | `en` ya da `tr`: komutun ve terminal arayüzünün dili |
 | `WEAVR_HOME` | Weavr'ın tuttuğu her şey için başka bir klasör. Kendi klasörü olan bir Weavr'ın kendi servisi ve kendi terminalleri olur |
 | `WEAVR_NO_COUNT` | Değeri `1` ise, ne yanıt verilmiş olursa olsun [günlük sayım](what-the-server-sees.md) kapalı kalır, Weavr da sormaz. Yerel servis başlarken okunur |
+| `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN` | Claude Code'un bir değişkeni. Kendin ayarladıysan o geçerlidir, **Konuşma geçmişi çubuğu** bir şey değiştirmez. Değeri `0` ise Claude Code bütün ekranı kaplayabilir. Yerel servis başlarken okunur |
 | `NO_COLOR` | Terminal arayüzü renk kullanmaz |
 
 ## Sırada

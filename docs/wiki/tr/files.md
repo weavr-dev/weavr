@@ -44,6 +44,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `team-commands` | Ekip komutlarının yönergeleri, Weavr oluşturduysa |
 | `remote.json` | Uzaktan erişimin açık olup olmadığı, eşleştirdiğin tarayıcı ve telefonlar, mesajlarını hangilerinin görebildiği |
 | `notices.json` | Bu bilgisayarın telefonlarına bildirim gönderip gönderemeyeceği; bir kez değiştirdiysen |
+| `history-bar.json` | Claude Code'un geçmiş çubuğuyla açılıp açılmayacağı, bir kez değiştirdiysen |
 | `update.json`, `update-app.json` | Güncellemelerin kendiliğinden gelip gelmediği ve hangi sürümün hazır olduğu |
 | `count.json` | Günlük sayım için verdiğin yanıt ve bugün ne gittiği |
 | `mods`, `designs` | Kurduğun ya da yazdığın modlar ve temalar |

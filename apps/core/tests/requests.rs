@@ -106,12 +106,14 @@ fn changes() -> Vec<Request> {
     ]
 }
 
-/// What changes the installed programs (`update-1` D-4).
+/// What changes the installed programs (`update-1` D-4), and how terminals start (`session-14` AC-7).
 fn updates() -> Vec<Request> {
     vec![
         Request::UpdateNow,
         Request::UpdateAutomatic { on: false },
         Request::UpdateAutomatic { on: true },
+        Request::HistoryBarSet { on: false },
+        Request::HistoryBarSet { on: true },
     ]
 }
 

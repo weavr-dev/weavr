@@ -19,6 +19,10 @@ use crate::record::{Event, inside, string, texts};
 use crate::start::{NewAgent, NoStart};
 use crate::{Feature, Stage, Support};
 
+/// With this variable it draws below what is there and not on a screen of its own, so that its history
+/// is the terminal's. It wins over what a person has set in its settings (tried with 2.1.358).
+pub const CLASSIC_SCREEN: (&str, &str) = ("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN", "1");
+
 /// Tools it may use for a question: reading only.
 const READ_TOOLS: &str = "Read,Grep,Glob";
 

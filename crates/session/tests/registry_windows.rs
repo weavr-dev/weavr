@@ -66,6 +66,41 @@ fn exit_without_client_is_recorded() {
     assert_eq!(stored, vec![ended]);
 }
 
+/// `session-14`, AC-2: whatever starts it, a new session is told, and so is what is typed in it. One
+/// that runs already keeps what it has.
+#[test]
+fn every_new_session_is_told_and_those_that_run_are_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = registry(&dir, "instance-a");
+    let says = |id: &SessionId, wanted: &str| {
+        let process = reg.process(id).unwrap();
+        process.write_input(b"cls & echo [%WEAVR_TOLD%]\r").unwrap();
+        let shown = wait_until(secs(20), || process.screen_text().contains(wanted));
+        assert!(shown, "{wanted}: {}", process.screen_text());
+    };
+    let before = reg.start(None, cmd_shell(), size80x24()).unwrap().id;
+    reg.tell_new_ones(vec![("WEAVR_TOLD".into(), Some("classic".into()))]);
+    let typed = reg.start(None, cmd_shell(), size80x24()).unwrap().id;
+    // One that goes on runs something else than it is remembered by.
+    let run = cmd_shell();
+    let goes_on = reg.start_as(
+        None,
+        cmd_run(&["exit"]),
+        Some(&run),
+        size80x24(),
+        Some(&before),
+    );
+    says(&typed, "[classic]");
+    says(&goes_on.unwrap().id, "[classic]");
+    says(&before, "[%WEAVR_TOLD%]");
+    reg.tell_new_ones(Vec::new());
+    let after = reg.start(None, cmd_shell(), size80x24()).unwrap().id;
+    says(&after, "[%WEAVR_TOLD%]");
+    for session in reg.list() {
+        let _ = reg.terminate(&session.id);
+    }
+}
+
 /// A session whose process could not be marked never begins, and leaves nothing behind.
 #[test]
 fn a_process_is_marked_before_its_session_is_written_down() {
