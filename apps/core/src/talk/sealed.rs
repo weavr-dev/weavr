@@ -33,9 +33,15 @@ const MOST_MISSED: usize = 1_000;
 /// change within seconds, or some ten where there were many.
 const MOST_EARLY: usize = 100;
 const EARLY_MS: i64 = 10 * 60 * 1000;
-/// So long the id of a message is known after it left the list (M-5): longer than its writer goes
-/// on sending it.
-const REMEMBERED_MS: i64 = 16 * DAY_MS;
+/// So long ago a message may have been locked (`conversation-12` L-1): it may have waited for three
+/// days on its way, and clocks differ by up to one. That one alone counts for what is ahead.
+const LOCKED_BEFORE_MS: i64 = 4 * DAY_MS;
+const LOCKED_AHEAD_MS: i64 = DAY_MS;
+/// So long the id of a message is known after it left the list (L-2): its writer locks it for the last
+/// time after 14 days, it can be taken for [`LOCKED_BEFORE_MS`], and two days are left for clocks.
+const REMEMBERED_MS: i64 = 20 * DAY_MS;
+/// What was written so long before it came does not start anything by itself (L-3).
+const LATE_MS: i64 = 3600 * 1000;
 /// The most of these. What the server repeats does not hang on them: it was locked too long ago.
 const MOST_REMEMBERED: usize = 20_000;
 
@@ -80,6 +86,9 @@ pub(super) struct Locked {
     /// It is this person's, and was not locked at another computer of theirs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     elsewhere: bool,
+    /// It came long after it was written: a command in it shows its card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    late: bool,
     /// The login under which its writer saw the person it is for (N-11).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seen: Option<String>,

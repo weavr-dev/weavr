@@ -1,6 +1,6 @@
 # Spec: A message waits at the server, and signs say how far it came (`conversation-12`)
 
-> Version: v1 · Slice: 12/? · Date: 2026-12-30 · Status: 🟡 Draft. Both wishes and the points marked ✅ decided by the founder (2026-12-30); the rest waits for approval · Module: `conversation` (with `relay`, `protocol`, `identity`; surfaces: desktop app, phone) · Step: B4
+> Version: v1 · Slice: 12/? · Date: 2026-12-30 · Status: 🟡 Draft. Both wishes and the points marked ✅ decided by the founder (2026-12-30); details under delegated approval · Module: `conversation` (with `relay`, `protocol`, `identity`; surfaces: desktop app, phone) · Step: B4
 > Based on: WR-ARC-02, WR-SEC-03, WR-SEC-06, WR-SEC-07, WR-CODE-13, WR-CODE-15, WR-CODE-18, WR-UI-05, WR-UI-09, ADR-0010, ADR-0026, ADR-0028 · threats 4, 5, 10
 
 **Labels:** ✅ a decision, with its date · 🟡 a proposal of this spec, becomes ✅ when approved. What has no label is 🟡.
@@ -237,6 +237,8 @@ It says in which form a message waits, and not that the server cannot read it (A
 
 ## 7. What the founder has to decide
 
+🟡 Built with these answers since 2026-12-30, under the founder's yes to the plan; each can still be changed.
+
 | # | Question | Advice |
 | --- | --- | --- |
 | Q-1 | Does the writer's computer go on after three days, up to fourteen, without asking? | **Yes.** It costs nothing, and somebody back from a week off still gets it |
@@ -244,7 +246,7 @@ It says in which form a message waits, and not that the server cannot read it (A
 | Q-3 | Whoever does not tell that they read: do they see it of others? | **No.** It is fair, and people know it so from elsewhere |
 | Q-4 | In a team, one reader who is behind keeps the whole sign back. Is that wanted? | **Yes.** The other way round, two ticks would be wrong for somebody. |
 | Q-5 | May the privacy page say that a message waits "encrypted", before the review? | **Yes.** People have to know what is stored and in which form |
-| Q-6 | May the wider time (3.5) go into the first release that locks messages? | **Yes, if it still can.** It is small, and then every computer with a key understands a message that waited |
+| Q-6 | May the wider time (3.5) go into the first release that locks messages? | It did not: that release was through its tests. It is the first change after it. So R-1 is what keeps a message from a computer that would refuse it |
 
 ## 8. Decisions
 
