@@ -41,7 +41,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `talk.json.unreadable-…`, `conversations.json.unreadable-…`, Linux'ta `in-keyring.json.unreadable-…` | Bunlardan okunamayan biri. Weavr onu kenara koyar ve yenisine başlar. Önceki mesajların, soruların ve yanıtların hâlâ onun içindedir. Her türden en yeni üçü kalır |
 | `known-computers.json` | Ekip arkadaşlarının ve senin bilgisayarların, açık anahtarları ve her birinin nasıl tanındığı |
 | `only-locked.json` | [Şifreli olmayan](team-messages.md) mesajlar artık alınmıyorsa vardır |
-| `team-commands` | Ekip komutlarının yönergeleri, Weavr oluşturduysa |
+| `team-commands` | Ekip komutlarının yönergeleri, Weavr oluşturduysa. Ekip arkadaşlarından alıp açtıkların `from-teammates` içindedir |
 | `remote.json` | Uzaktan erişimin açık olup olmadığı, eşleştirdiğin tarayıcı ve telefonlar, mesajlarını hangilerinin görebildiği |
 | `notices.json` | Bu bilgisayarın telefonlarına bildirim gönderip gönderemeyeceği; bir kez değiştirdiysen |
 | `history-bar.json` | Claude Code'un geçmiş çubuğuyla açılıp açılmayacağı, bir kez değiştirdiysen |

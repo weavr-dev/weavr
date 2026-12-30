@@ -172,7 +172,35 @@ Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki termin
 - ajan on dakika boşa çıkmadıysa
 - mesaj uygulama kapalıyken geldiyse
 
-Ekip arkadaşların komutun yalnızca adını görür; dosyasını ve terminalini görmez.
+Ekip arkadaşların komutun yalnızca adını görür; dosyasını ve terminalini görmez. Komutu ekibe verirsen yönergesini de görürler.
+
+### Komutu ekibe ver
+
+Herkeste aynı `/review` olsun istiyorsan kimsenin dosya kopyalaması gerekmez. **Ekip komutları** altında kendi komutunda **Ekibe ver** düğmesine bas. Gidecek metnin tamamını görürsün; onaylayınca ekibin odasında durur.
+
+- **İçine parola, anahtar ya da özel dosya yolu yazma.** Metnin tamamını ekipteki herkes alır.
+- Metinde adı geçen dosyalar birlikte gitmez. Weavr böyle bir dosya bulursa söyler.
+- En çok dört mesaj olarak gider; her mesaj gibi şifrelenir ve bekler. Hepsine birlikte 30 KB metin sığar.
+- Yönergeyi değiştirirsen ya da ekibe sonradan biri katılırsa komutu yeniden ver.
+
+Ekip arkadaşların bir kart görür: "deniz, ekibe /review komutunu verdi."
+
+### Ekip arkadaşının komutunu aç
+
+1. Kartta **Oku ve aç** düğmesine bas.
+2. Metni sonuna kadar oku. Ajanın, terminalindeki izinleriyle buna uyacak.
+3. Hangi terminale gideceğini ve **Ekip arkadaşların adını görür** ayarını seç.
+4. **Komutu aç** düğmesine bas.
+
+Bundan sonra kendi komutun gibi çalışır, üç farkla:
+
+- **Asla kendiliğinden çalışmaz.** Her seferinde kartta sen karar verirsin.
+- Metnini değiştiremezsin. Yazan kişi değiştirirse yeni bir kart bunu söyler ve **sen yenisine evet diyene kadar açtığın metin çalışır**.
+- Yalnızca geldiği ekibin mesajlarına yanıt verir.
+
+Bir addan tek komutun olur. Zaten bir `/review` komutun varsa önce onun adını değiştir ya da onu kaldır; ya da **Kendi komutum yap** seçeneğini kullan: başka adla bir kopya oluşur, onu istediğin gibi değiştirirsin.
+
+Weavr'ın daha eski bir sürümünde, telefonda ve tarayıcıda komut, metniyle birlikte sıradan bir mesaj olarak görünür.
 
 ## Sırada
 

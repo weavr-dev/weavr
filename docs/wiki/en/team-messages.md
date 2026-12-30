@@ -172,7 +172,35 @@ You are asked with a card as before:
 - if the agent was not free for ten minutes
 - for messages that came while the app was closed
 
-Teammates see only the name of a command, not its file and not its terminal.
+Teammates see only the name of a command, not its file and not its terminal. They see the instructions if you give them the command.
+
+### Give a command to the team
+
+If everybody is to have the same `/review`, nobody has to copy files about. Under **Team commands** choose **Give it to the team** at your command. You see the whole text that goes, and after your press it stands in the room of the team.
+
+- **Do not put passwords, keys or private paths into it.** Everybody in the team gets the whole text.
+- Files that the text names do not go with it. Weavr says so if it finds some.
+- It goes as up to four messages, with the same encryption and the same waiting as every message. Together they hold 30 KB of text.
+- If you change the instructions, or somebody joins the team later, give the command again.
+
+Your teammates see a card: "deniz gave the team /review."
+
+### Turn on a command from a teammate
+
+1. Choose **Read and turn on** at the card.
+2. Read the text to its end. Your agent will follow it with the permissions that it has in your terminal.
+3. Choose which terminal gets it, and whether your **Teammates see its name**.
+4. Press **Turn it on**.
+
+From then on it works like a command of your own, with three differences:
+
+- **It never runs by itself.** You decide at a card each time.
+- You cannot change its text. If its maker changes it, a new card says so, and **the text that you turned on works until you say yes to the new one**.
+- It answers only to messages of the team it came from.
+
+You have one command of a name. If you have a `/review` already, rename or remove it first, or choose **Make it my own**: that makes a copy under another name, which is yours to change.
+
+In an earlier version of Weavr, on a phone and in a browser the command stands there as an ordinary message with its text.
 
 ## Next
 
