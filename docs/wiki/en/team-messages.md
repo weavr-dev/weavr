@@ -157,7 +157,7 @@ You can call your own command, too, also one that teammates do not see. Choose i
 
 ### Let a command run by itself
 
-Turn **Runs by itself** on at the command. It needs a certain terminal, not the one in front. The first call from each computer still shows you a card. Once you have pressed **Give it to the agent** there, the next messages from that computer that call the command go to the agent without a card, as soon as the agent is free. A notice says who called it and where it went, and so does the message.
+Turn **Runs by itself** on at the command. It needs a certain terminal, not the one in front. The first call from each computer still shows you a card. Once you have pressed **Give it to the agent** there, the next messages from that computer that call the command go to the agent without a card, as soon as the agent is free. A message that reaches you more than an hour after it was written always shows the card: what it asks for may no longer fit. A notice says who called it and where it went, and so does the message.
 
 > Know what you allow: anybody in your teams who writes this command to you starts work on your computer. You have not read the message then, and the agent works with the permissions it has in that terminal.
 

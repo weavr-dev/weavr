@@ -5,9 +5,9 @@ use weavr_protocol::sealed::{SealedNoteBody, SealedTalkRead};
 use weavr_protocol::{Envelope, Kind, TalkBody};
 use weavr_types::shown_text;
 
-use super::super::lines::{DAY_MS, Noticed};
+use super::super::lines::Noticed;
 use super::super::{Kept, Talk, from_here, held, insert, said_login};
-use super::{By, Sealing, Unlocked, about};
+use super::{By, LATE_MS, LOCKED_AHEAD_MS, LOCKED_BEFORE_MS, Sealing, Unlocked, about};
 use crate::account::Account;
 use crate::team_keys::{Here, MessageId, NotOpened, Note, Room, There};
 
@@ -77,7 +77,8 @@ impl Talk {
         };
         let now = seal.now();
         // Carried in whole seconds.
-        if (now.div_euclid(1000) - letter.locked_at.div_euclid(1000)).abs() > DAY_MS / 1000 {
+        let since = (now.div_euclid(1000) - letter.locked_at.div_euclid(1000)) * 1000;
+        if !(-LOCKED_AHEAD_MS..=LOCKED_BEFORE_MS).contains(&since) {
             return refused(LineCase::ClocksDiffer);
         }
         let mine = author == me.account_id;
@@ -115,7 +116,8 @@ impl Talk {
         if view.text.is_empty() {
             return;
         }
-        if !self.take_letter(&me, view, By::of(&from)) {
+        let late = now - letter.written_at > LATE_MS;
+        if !self.take_letter(&me, view, By::of(&from), late) {
             return;
         }
         // AC-20: a clock counts only with a message that was taken.
@@ -137,7 +139,7 @@ impl Talk {
     }
 
     /// Puts it among the others, once. `false`: it found no place there, and is not here.
-    fn take_letter(&self, me: &Account, view: TalkView, by: By) -> bool {
+    fn take_letter(&self, me: &Account, view: TalkView, by: By, late: bool) -> bool {
         let mut store = held(&self.store);
         let author = &by.account;
         if store.seal.had(&me.account_id, author, &view.id) {
@@ -164,6 +166,7 @@ impl Talk {
         let mut kept = Kept::new(me.account_id.clone(), TalkView { unread, ..view });
         let (id, by_whom) = (kept.view.id.clone(), by.clone());
         kept.lock.by = Some(by);
+        kept.lock.late = late;
         insert(&mut store.messages, kept);
         self.settle_store(&mut store, |k| {
             let same = k.account == me.account_id && k.view.id == id;

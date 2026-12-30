@@ -43,6 +43,32 @@ fn ac_17_a_command_runs_by_itself_only_from_a_computer_whose_card_was_pressed() 
     }
 }
 
+/// `conversation-12` L-3 (AC-8): what was written more than an hour before it came shows its card. That
+/// it was in time when it came stays, however late somebody asks.
+#[test]
+fn l_3_a_command_that_comes_late_does_not_run_by_itself() {
+    for from in ["dev_d", "dev_e2"] {
+        for (late, runs) in [(HOUR - 5 * SECOND, true), (HOUR + 5 * SECOND, false)] {
+            let mut w = four();
+            w.pc(from).write(None, "/first");
+            w.pump();
+            press(w.pc("dev_e"), "/first");
+            w.pc("dev_e").ahead.store(late, Ordering::Relaxed);
+            w.pc(from).write(None, "/review");
+            w.pump();
+            let of = |w: &World, text: &str| {
+                let views = w.pc("dev_e").views();
+                views.iter().find(|v| v.text == text).unwrap().may_run
+            };
+            assert_eq!(of(&w, "/review"), Some(runs), "{from} {late}");
+            w.restarts("dev_e");
+            w.pc("dev_e").ahead.store(5 * HOUR, Ordering::Relaxed);
+            assert_eq!(of(&w, "/review"), Some(runs), "{from} {late}, later");
+            assert_eq!(of(&w, "/first"), Some(true));
+        }
+    }
+}
+
 /// What is written here stays as it is; what is not locked never runs, also after a press on it.
 #[test]
 fn ac_17_what_is_not_locked_never_runs_by_itself() {

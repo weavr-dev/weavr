@@ -157,7 +157,7 @@ Kendi komutunu da çağırabilirsin, ekip arkadaşlarının görmediğini de. Li
 
 ### Komut kendiliğinden çalışsın
 
-Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki terminal değil, belli bir terminal gerekir. Her bilgisayardan gelen ilk çağrı yine bir kart gösterir. Orada **Ajana ver** dedikten sonra, o bilgisayardan gelen ve komutu çağıran sonraki mesajlar, oradaki ajan boşa çıkar çıkmaz kart göstermeden ona gider. Kimin çağırdığını ve nereye gittiğini bir bildirim söyler, mesajın altında da yazar.
+Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki terminal değil, belli bir terminal gerekir. Her bilgisayardan gelen ilk çağrı yine bir kart gösterir. Orada **Ajana ver** dedikten sonra, o bilgisayardan gelen ve komutu çağıran sonraki mesajlar, oradaki ajan boşa çıkar çıkmaz kart göstermeden ona gider. Yazıldıktan bir saatten uzun süre sonra sana ulaşan bir mesaj her zaman kart gösterir: istediği şey artık uygun olmayabilir. Kimin çağırdığını ve nereye gittiğini bir bildirim söyler, mesajın altında da yazar.
 
 > Neye izin verdiğini bil: ekiplerinden biri sana bu komutu yazınca bilgisayarında iş başlar. Mesajı o an okumamış olursun ve ajan, o terminaldeki izinleriyle çalışır.
 

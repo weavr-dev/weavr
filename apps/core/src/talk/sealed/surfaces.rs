@@ -176,7 +176,7 @@ impl Talk {
     }
 }
 
-/// Whether a command in it may run without a press (M-8). `None`: it was written here, and stays as
+/// Whether a command in it may run without a press (M-8, `conversation-12` L-3). `None`: it was written here, and stays as
 /// it was.
 fn may_run(kept: &Kept, known: Option<&Known>, pressed: &[(String, By)]) -> Option<bool> {
     let Some(by) = &kept.lock.by else {
@@ -189,7 +189,7 @@ fn may_run(kept: &Kept, known: Option<&Known>, pressed: &[(String, By)]) -> Opti
         let there = known.and_then(|known| known.writer(&by.device));
         there.is_some_and(|there| By::of(&there) == *by)
     };
-    Some(is_pressed && is_known())
+    Some(is_pressed && !kept.lock.late && is_known())
 }
 
 /// Whether a surface that does not go by `may_run` could start something with it.

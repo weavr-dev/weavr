@@ -664,16 +664,19 @@ fn ac_5_what_the_server_adds_changes_nothing_that_is_shown() {
 
 const SECOND: i64 = 1000;
 
-/// AC-6, M-5: a day either way, by the clock of the reader and of the writer.
+/// `conversation-12` L-1 (AC-7): four days back and one ahead, by the clock of the reader and of the
+/// writer.
 #[test]
-fn ac_6_a_message_that_was_locked_more_than_a_day_away_waits_until_the_clocks_agree() {
-    for who in ["dev_e", "dev_d"] {
-        for (ahead, taken) in [
-            (DAY_MS - 5 * SECOND, true),
-            (DAY_MS + 5 * SECOND, false),
+fn l_1_a_message_that_was_locked_too_long_ago_waits_until_the_clocks_agree() {
+    // How much later the reader's clock is, if the other one is right.
+    for (who, later) in [("dev_e", -1), ("dev_d", 1)] {
+        for (since, taken) in [
+            (4 * DAY_MS - 5 * SECOND, true),
+            (4 * DAY_MS + 5 * SECOND, false),
             (5 * SECOND - DAY_MS, true),
             (-DAY_MS - 5 * SECOND, false),
         ] {
+            let ahead = later * since;
             let mut w = World::new(vec![keyed("elif", "dev_e"), keyed("deniz", "dev_d")]);
             w.pc(who).ahead.store(ahead, Ordering::Relaxed);
             w.pc("dev_e").write(None, "hello");
@@ -749,6 +752,23 @@ fn ac_6_the_same_message_twice_is_there_once() {
     w.restarts("dev_d");
     again(&w);
     assert!(!has(&w), "nor after a restart");
+}
+
+/// `conversation-12` L-2 (AC-7): its writer locks it for the last time after 14 days, and for four more
+/// it could be taken.
+#[test]
+fn l_2_the_id_of_a_message_is_known_for_twenty_days() {
+    let mut w = World::new(vec![keyed("elif", "dev_e"), keyed("deniz", "dev_d")]);
+    w.pc("dev_e").write(None, "once");
+    w.pump();
+    let kept = held(&w.pc("dev_d").talk.store).messages.remove(0);
+    let had = |remembered: &Remembered| remembered.had("acc_deniz", "acc_elif", &kept.view.id);
+    let mut remembered = Remembered::default();
+    remembered.note_past([&kept].into_iter(), 0);
+    for (days, known) in [(19, true), (20, true), (21, false)] {
+        remembered.note_past(std::iter::empty(), days * DAY_MS);
+        assert_eq!(had(&remembered), known, "{days}");
+    }
 }
 
 /// AC-8, M-9: with one's own others, 100 computers are the most.
