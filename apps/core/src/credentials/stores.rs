@@ -5,18 +5,22 @@
 //!
 //! What was given to the desktop is noted in a file by its name, first. Without that note a
 //! computer that has no such keyring is not to be told from one whose keyring is locked, and what
-//! is only out of reach would be taken for lost.
+//! is only out of reach would be taken for lost. A file that was damaged is put aside, and the next
+//! one says that it is not whole until the keyring was asked for all that belongs to a login here.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 /// How the entries of a registration end that are not its login.
 const REMOTE: &str = "|remote";
 const TEAM: &str = "|team";
+
+/// Noted in the place of an entry: something may be missing in the notes.
+const NOT_WHOLE: &str = "";
 
 /// How long whoever reads can wait for the keyring of the desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +83,12 @@ pub(crate) struct Stores<'a> {
     pub notes: PathBuf,
 }
 
+/// Held while the notes are read and written.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The name of the login that belongs to the same registration.
 fn login_of(entry: &str) -> &str {
     let other = entry.strip_suffix(REMOTE);
@@ -93,7 +103,7 @@ impl Stores<'_> {
             if let Some(value) = self.kernel.read(entry)? {
                 return Ok(Some(value));
             }
-            if !self.is_noted(entry)? {
+            if !self.may_be_there(entry)? {
                 return Ok(None);
             }
         }
@@ -139,7 +149,7 @@ impl Stores<'_> {
             true => Ok(()),
             false => self.kernel.delete(entry),
         };
-        let desktop = match self.is_noted(entry) {
+        let desktop = match self.may_be_there(entry) {
             // Whoever deletes a key for the team has a note of its own that there is one.
             Ok(false) if !team => Ok(()),
             noted => {
@@ -156,7 +166,7 @@ impl Stores<'_> {
     /// was given something of it.
     #[cfg(any(test, feature = "lock-messages"))]
     pub(crate) fn lasts(&self, entry: &str) -> bool {
-        let noted = |entry| self.is_noted(entry).unwrap_or(true);
+        let noted = |entry| self.may_be_there(entry).unwrap_or(true);
         noted(entry) || noted(login_of(entry))
     }
 
@@ -164,6 +174,9 @@ impl Stores<'_> {
     /// deleted is, and a login that is `here` and only in the kernel's keyring is given to the
     /// desktop.
     pub(crate) fn tidy(&self, here: &[String]) -> io::Result<()> {
+        if self.is_noted(NOT_WHOLE)? {
+            self.notes_what_is_there(here)?;
+        }
         let notes = self.noted()?;
         for (entry, _) in notes.iter().filter(|(_, note)| **note == Note::Leaves) {
             if let Err(e) = self.delete(entry) {
@@ -185,6 +198,27 @@ impl Stores<'_> {
         Ok(())
     }
 
+    /// Makes the notes whole again, if the keyring says of everything whether it is there. What it
+    /// has not and the kernel has, it is given.
+    fn notes_what_is_there(&self, here: &[String]) -> io::Result<()> {
+        for login in here {
+            for of in ["", REMOTE, TEAM] {
+                let entry = format!("{login}{of}");
+                match self.desktop.read(&entry, Wait::Briefly) {
+                    Said::Here(_) => drop(self.note(&entry, Some(Note::Kept))?),
+                    Said::NotHere if of == TEAM => {}
+                    Said::NotHere => {
+                        if let Some(value) = self.kernel.read(&entry)? {
+                            self.write_lasting(&entry, &value, Wait::Briefly)?;
+                        }
+                    }
+                    Said::Nothing => return Ok(()),
+                }
+            }
+        }
+        self.note(NOT_WHOLE, None).map(drop)
+    }
+
     fn write_lasting(&self, entry: &str, value: &str, wait: Wait) -> io::Result<()> {
         let before = self.note(entry, Some(Note::Kept))?;
         let written = self.desktop.write(entry, value, wait);
@@ -200,25 +234,45 @@ impl Stores<'_> {
         Ok(self.noted()?.contains_key(entry))
     }
 
+    /// Whether the desktop was given it, or nobody can say because the notes are not whole.
+    fn may_be_there(&self, entry: &str) -> io::Result<bool> {
+        let notes = self.noted()?;
+        Ok(notes.contains_key(entry) || notes.contains_key(NOT_WHOLE))
+    }
+
     fn noted(&self) -> io::Result<BTreeMap<String, Note>> {
-        match std::fs::read(&self.notes) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-            read => serde_json::from_slice(&read?).map_err(io::Error::from),
+        let _alone = alone();
+        self.noted_alone()
+    }
+
+    /// While nobody else changes the notes.
+    fn noted_alone(&self) -> io::Result<BTreeMap<String, Note>> {
+        let is_there = self.notes.exists();
+        if let Some(notes) = crate::files::read_or_put_aside(&self.notes)? {
+            return Ok(notes);
         }
+        let mut notes = BTreeMap::new();
+        if is_there {
+            notes.insert(NOT_WHOLE.to_owned(), Note::Kept);
+            self.save(&notes)?;
+        }
+        Ok(notes)
+    }
+
+    fn save(&self, notes: &BTreeMap<String, Note>) -> io::Result<()> {
+        crate::files::write(&self.notes, &serde_json::to_vec_pretty(notes)?)
     }
 
     /// Notes this about `entry`, or with `None` nothing any more. Gives what was noted before.
     fn note(&self, entry: &str, note: Option<Note>) -> io::Result<Option<Note>> {
-        static ALONE: Mutex<()> = Mutex::new(());
-        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut notes = self.noted()?;
+        let _alone = alone();
+        let mut notes = self.noted_alone()?;
         let before = match note {
             Some(note) => notes.insert(entry.to_owned(), note),
             None => notes.remove(entry),
         };
         if before != note {
-            let text = serde_json::to_vec_pretty(&notes)?;
-            crate::files::write(&self.notes, &text)?;
+            self.save(&notes)?;
         }
         Ok(before)
     }

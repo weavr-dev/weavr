@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use weavr_client::{LineCase, TalkLine};
 
 use super::sealed::{Look, Way};
-use crate::team_keys::Person;
+use crate::team_keys::{KnownComputer, Person};
 
 const HOUR_MS: i64 = 3600 * 1000;
 pub(super) const DAY_MS: i64 = 24 * HOUR_MS;
@@ -101,7 +101,7 @@ pub(super) fn all(
         let mut line = about(person, n.case, n.at_ms);
         line.room.clone_from(&n.room);
         line.device.clone_from(&n.device);
-        line.computer = named.next().map(|c| c.name.clone());
+        line.computer = named.next().map(KnownComputer::in_words);
         if let Some(called) = &n.called {
             line.other = line.login.replace(called.clone());
         }
@@ -128,7 +128,7 @@ fn of_people(look: &Look, now: i64) -> Vec<TalkLine> {
             let of_it = |case, at_ms| TalkLine {
                 room: own_room.clone(),
                 device: Some(computer.device.as_str().to_owned()),
-                computer: Some(computer.name.clone()),
+                computer: Some(computer.in_words()),
                 ..about(person, case, at_ms)
             };
             if let Some(at) = computer.other_key {

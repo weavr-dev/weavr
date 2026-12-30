@@ -145,7 +145,7 @@ impl DaemonHandler {
             Some((account, login, computer)) => Response::Compared {
                 account,
                 login,
-                computer,
+                computer: Box::new(computer),
             },
         }
     }

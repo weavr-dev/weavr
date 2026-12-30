@@ -839,6 +839,12 @@ pub struct KnownComputer {
     pub has_key: bool,
     /// Whether a [`Request::ComputerConfirm`] is offered for it now.
     pub by_press: bool,
+    /// The name under which it was first known here, if the relay has another one now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Since when it is on the list here; 0: the service does not say it.
+    #[serde(default)]
+    pub since_ms: i64,
 }
 
 /// How a computer came to be known (`conversation-10` §3.2).
@@ -1074,7 +1080,7 @@ pub enum Response {
     Compared {
         account: String,
         login: String,
-        computer: KnownComputer,
+        computer: Box<KnownComputer>,
     },
     /// A relay answer passed on as it came.
     Json {
@@ -1739,19 +1745,24 @@ mod tests {
             serde_json::json!({"type": "Computers", "people": [
                 {"account": "acc_elif", "login": "elif", "computers": [
                     {"device": "dev_1", "name": "Desktop", "known": "first_sight",
-                     "has_key": true, "by_press": false},
+                     "has_key": true, "by_press": false, "before": "Work", "since_ms": 7},
                     {"device": "dev_2", "name": "Laptop", "known": "not_confirmed",
-                     "has_key": true, "by_press": true}]}]}),
+                     "has_key": true, "by_press": true, "since_ms": 8}]}]}),
             serde_json::json!({"type": "CodeShown", "code": "7K3M-Q2XV-9TBD-H4NE",
                 "expires_in_secs": 300}),
             serde_json::json!({"type": "Compared", "account": "acc_elif", "login": "elif",
                 "computer": {"device": "dev_1", "name": "Desktop", "known": "code",
-                             "has_key": true, "by_press": false}}),
+                             "has_key": true, "by_press": false, "since_ms": 9}}),
         ] {
             let reply: Response = serde_json::from_value(told.clone()).unwrap();
             assert_eq!(serde_json::to_value(&reply).unwrap(), told);
             assert!(!format!("{reply:?}").contains("7K3M"));
         }
+        // From a service that does not say since when it knows it.
+        let before = r#"{"device": "dev_1", "name": "Desktop", "known": "code",
+            "has_key": true, "by_press": false}"#;
+        let before: KnownComputer = serde_json::from_str(before).unwrap();
+        assert_eq!((before.before, before.since_ms), (None, 0));
     }
 
     /// A newer service may have cases that this surface does not know. One of them must not cost
