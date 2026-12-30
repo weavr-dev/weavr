@@ -1,4 +1,4 @@
-@ weavr 12727af (after 1.0.75) and weavr-app 9c1baf6 (1.0.63)
+@ weavr fed77b3 (1.0.80) and weavr-app 3f0b079 (1.0.66)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -123,7 +123,7 @@ Notifications only while the window is not in front | a:locales/en.json | key:al
 The switches for the icon; a Mac has only the number | a:src/ui/settings_view.rs | A Mac has a number and no strip
 Show pasted text open | a:locales/en.json | key:terminals.open_pastes_hint
 The two switches for the start at sign-in | a:locales/en.json | key:sign_in.service_hint
-Tell that I read | a:locales/en.json | key:team.tells_read
+Tell that I read | w:docs/specs/2026-12-30-conversation-12.md | "Tell that I read"
 The window as well | a:locales/en.json | key:sign_in.window_hint
 Turned off in the settings of Windows | a:locales/en.json | key:sign_in.off
 A Mac does not tell of its Login Items | a:locales/en.json | key:sign_in.service_hint_mac
@@ -237,7 +237,7 @@ The signs below one's own message | a:crates/model/src/talk.rs | pub fn picture
 What each sign says | a:locales/en.json | key:talk.sign_here
 The one who is furthest behind decides | w:docs/specs/2026-12-30-conversation-12.md | One sign for many readers
 What counts as read | w:docs/specs/2026-12-30-conversation-12.md | A message is read when it stops being unread
-Tell that I read, both ways | a:locales/en.json | key:team.tells_read_hint
+Tell that I read, both ways | w:docs/specs/2026-12-30-conversation-12.md | It works both ways
 For whom a message is encrypted | w:docs/specs/2026-12-29-conversation-10.md | M-1
 What goes as before, and until when | w:docs/specs/2026-12-29-conversation-10.md | No computer of a reader has a key
 The words "not encrypted" | a:locales/en.json | key:sealed.not_locked
