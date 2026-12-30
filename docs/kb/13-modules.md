@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-29 (v1.34) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-30 (v1.35) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -162,6 +162,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`conversation-8`](../specs/2026-12-28-conversation-8.md) | `conversation` | Writing to everyone with `@all`, and commands that run by themselves | B4 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
 | [`conversation-9`](../specs/2026-12-29-conversation-9.md) | `conversation` | The messages of the team on one's own phone, through one's own computer | B8 | v1 (🟡, asked for by the founder 2026-12-28); details under delegated approval |
 | [`conversation-10`](../specs/2026-12-29-conversation-10.md) | `conversation` (with `identity`) | What teammates write to each other is encrypted between their computers (ADR-0028) | B4 | v2 (goal decided by the founder, 2026-12-29; details under delegated approval), not implemented yet |
+| [`conversation-11`](../specs/2026-12-30-conversation-11.md) | `conversation` | Giving a command to the team as a message (ADR-0030) | B4 | v2 (the way decided by the founder, 2026-12-30; details 🟡), not implemented yet |
 | [`remote-1`](../specs/2026-12-22-remote-1.md) | `remote` (🟡 new) | Reaching your own computer from a browser | B6, own devices only | draft v1 |
 | [`remote-2`](../specs/2026-12-24-remote-2.md) | `remote` (🟡 new), `policy` | A teammate watches a terminal, or types in it | B6 | ✅ v3 (2026-12-25, founder), v8 (🟡); watching opens with a risk that is accepted and without an independent review ([`60`](60-security.md); ✅ 2026-12-29, founder), typing stays closed (✅ 2026-12-26, founder) |
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
