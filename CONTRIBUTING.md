@@ -43,7 +43,7 @@ The workflow [`checks`](.github/workflows/checks.yml) runs on Windows, on Linux 
 | Tests | every system | the two commands above |
 | Typing in a terminal that somebody shares, which is closed in every release | Linux x86_64, the command on Windows | `cargo test -p weavr-types -p weavr-policy --features share-to-type`, then `cargo test -p weavr-core -p weavr-cli --lib --features weavr-core/share-to-type,weavr-cli/share-to-type`; on Windows also `cargo test -p weavr-cli --test sharing_live --features share-to-type`, which leaves a `weavr` with it in `target` |
 | Deciding on a teammate's question from a browser, which is closed in every release: `answer-in-browser` | Linux x86_64 | `cargo test -p weavr-types -p weavr-policy --features answer-in-browser`, then `cargo test -p weavr-core -p weavr-cli --lib --features weavr-core/answer-in-browser,weavr-cli/answer-in-browser` |
-| Locking a team's messages between its computers, which is closed in every release until all of it is there: `lock-messages` | Linux x86_64 | As the line above, with `lock-messages` |
+| The last day of messages that are not locked, compared with the newest release | Linux | `python ci/release.py day`, with `gh` signed in and the repository in `GH_REPO` |
 | The installer installs your build and updates one | every system | `sh install/test-install.sh target/debug/weavr`; on Windows `powershell -NoProfile -File install\test-install.ps1 -Exe target\debug\weavr.exe` |
 | The newest release becomes your build | every system | `python install/test-update.py <archive of the release> <archive of your build> <commit>` |
 

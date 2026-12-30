@@ -9,6 +9,8 @@
     python3 ci/release.py later <version> <commit> <archive>
                                                      adds the build for Apple silicon to it
     python3 ci/release.py mend                       ends what `later` began before it broke off
+    python3 ci/release.py day                        says whether this source could follow the newest
+                                                     release, by its last day (conversation-10 3.5)
 
 A folder holds the builds in files/ and their list, manifest.json (ci/manifest.py). Needs `gh`,
 signed in, and the repository in GH_REPO.
@@ -27,6 +29,8 @@ weavr.dev names. So:
    here, and `edge` gets its files from here. Two builds would look like an attack.
 """
 
+import base64
+import datetime
 import json
 import os
 import pathlib
@@ -36,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 import manifest
 
@@ -44,6 +49,13 @@ LIST, SUMS = "manifest.json", "SHA256SUMS"
 NEW = ".new"
 # Whose releases the workflows make. A draft of a person is not touched.
 WORKFLOW = "github-actions[bot]"
+# Both programs of a release lock messages, or none does. And where the source says until which day it
+# takes messages that are not locked.
+LOCKS, PROGRAMS = "lock-messages", ("apps/core/Cargo.toml", "apps/weavr/Cargo.toml")
+DAY_IN = "apps/core/src/talk/last_day.rs"
+# The first release that locks them leaves people so many days to update: two weeks, or some fewer where
+# it was late. More would be a wrong month or year.
+DAYS_LEFT, DAYS_MOST = 10, 21
 FIELDS = ("{id, tag: .tag_name, draft, author: .author.login, "
           "assets: [.assets[] | {id, name, state, digest}]} | @json")
 
@@ -91,6 +103,66 @@ def drafts(tag, there):
 
 def names(release):
     return {asset["name"] for asset in release["assets"]}
+
+
+def today():
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def here(path):
+    """A file of the source that this program lies in."""
+    return (pathlib.Path(__file__).parent.parent / path).read_text(encoding="utf-8")
+
+
+def there_at(ref):
+    """The files of a commit or a tag."""
+    return lambda path: base64.b64decode(api(f"contents/{path}?ref={ref}", ".content")).decode()
+
+
+def last_day(read):
+    """Until which day the source behind `read` takes messages that are not locked. None: it locks none."""
+    locks = [LOCKS in tomllib.loads(read(path)).get("features", {}).get("default", []) for path in PROGRAMS]
+    if not any(locks):
+        return None
+    if not all(locks):
+        sys.exit(f"only one of the two programs is built with {LOCKS}: {' and '.join(PROGRAMS)} have to agree")
+    text = read(DAY_IN)
+    # Also one in a comment counts: nobody has to find out which of two is built.
+    lines = len(re.findall(r"\bconst\s+LAST_DAY\b", text))
+    if lines != 1:
+        sys.exit(f"LAST_DAY stands {lines} times in {DAY_IN}, and has to stand there once")
+    said = re.search(r'^const LAST_DAY: Option<&str> = Some\("(\d{4}-\d\d-\d\d)"\);', text, re.MULTILINE)
+    try:
+        return datetime.date.fromisoformat(said[1])
+    except (TypeError, ValueError):
+        sys.exit(f"this source locks messages and has no last day: LAST_DAY in {DAY_IN} has to be the planned day of "
+                 'the first release and fourteen days, as Some("2027-01-31")')
+
+
+def check_day(read, previous):
+    """AC-21. A release must not take from people the days they were told, nor give a server that holds
+    releases back more of them."""
+    day, before = last_day(read), last_day(there_at(previous)) if previous else None
+    if day is None:
+        if before:
+            sys.exit(f"{previous} locks messages and this source does not lock them: whoever has it could read nothing "
+                     "that others write. A fault is repaired in a version that goes on locking")
+    elif before is None:
+        left = (day - today()).days
+        if left < DAYS_LEFT:
+            sys.exit(f"the first release that locks messages would leave {left} days until {day}, and has to leave "
+                     f"{DAYS_LEFT}: write a new day into {DAY_IN}")
+        if left > DAYS_MOST:
+            sys.exit(f"the first release that locks messages would leave {left} days until {day}, and may leave "
+                     f"{DAYS_MOST}: no later release can take that back. Look at the month and the year in {DAY_IN}")
+    elif day > before:
+        sys.exit(f"the last day {day} is later than that of {previous}, {before}: it can only stay or come earlier")
+    elif day < before < today():
+        sys.exit(f"the last day of {previous}, {before}, is over, so it stays as it is and does not become {day}")
+    elif day < before and day < today():
+        sys.exit(f"the last day {day} is over already: it would end at once for whoever updates, and for good. "
+                 f"That of {previous} is {before}")
+    return day
 
 
 def is_out(version):
@@ -287,6 +359,7 @@ def publish(folder):
     tagged = commit_of(tag)
     if tagged not in (None, commit):
         sys.exit(taken(tag, tagged[:7], listed["commit"]))
+    check_day(there_at(commit), before(version, there))
     for left in drafts(tag, there):
         api(f"releases/{left['id']}", method="DELETE")
     with tempfile.TemporaryDirectory() as made:
@@ -380,6 +453,10 @@ def main(todo="", *args):
         later(args[0], args[1], pathlib.Path(args[2]))
     elif todo == "mend" and not args:
         mend()
+    elif todo == "day" and not args:
+        there = numbered(releases())
+        day = check_day(here, there[max(there)] if there else None)
+        print(f"messages that are not locked are taken until {day}" if day else "this source locks no messages")
     else:
         sys.exit(__doc__)
 

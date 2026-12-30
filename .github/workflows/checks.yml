@@ -64,6 +64,13 @@ jobs:
             printf '%s\n' "$changed"
             # A text below apps/ or crates/ can be part of the program.
             grep -qvE '^(docs/.*|[^/]+\.md|LICENSE)$' <<< "$changed" || program=false
+            # A pull request brings its own checks along. Of these files nothing here can say more than
+            # that they changed (conversation-10 AC-21).
+            for file in ci/release.py ci/test-release.py apps/core/src/talk/last_day.rs .github/workflows/checks.yml; do
+              if grep -qxF "$file" <<< "$changed"; then
+                echo "::notice file=$file::This decides what a release has to be before it goes out. Read the change before it is merged."
+              fi
+            done
           fi
           echo "program=$program" | tee -a "$GITHUB_OUTPUT"
 
@@ -111,6 +118,17 @@ jobs:
       - name: The release with a number (ci/release.py)
         if: ${{ !cancelled() }}
         run: python3 ci/test-release.py
+
+      # Before it is merged, for the merge is the release (conversation-10 3.5). On that day as here,
+      # so a first release that waited too long asks for a new day.
+      - name: The last day of messages that are not locked (ci/release.py)
+        if: ${{ !cancelled() }}
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          python3 ci/release.py day
 
       # Text of a stranger comes in through the environment only, never as part of a script.
       - name: The title is a Conventional Commit
@@ -231,15 +249,15 @@ jobs:
           exit "$result"
 
       # A teammate may watch a shared terminal; no release may let them type in it (remote-2, D-8),
-      # nor let anybody decide on a question from a browser (conversation-6), nor lock messages before
-      # all of that is there (conversation-10). First that nothing switches one of the three on for
-      # the two programs of a release, then the tests of each. One machine is enough: what differs
+      # nor let anybody decide on a question from a browser (conversation-6). First that nothing
+      # switches one of the two on for the two programs of a release, then the tests of each. And
+      # both programs of a release lock messages (conversation-10). One machine is enough: what differs
       # between systems is tested without them. Only the libraries of the two programs, which stay
       # those of a release for the steps below.
       - name: What is closed in every release is tested, and in no release
         if: ${{ !cancelled() && matrix.target == 'linux-x86_64' }}
         run: |
-          closed="share-to-type answer-in-browser lock-messages"
+          closed="share-to-type answer-in-browser"
           # Each package with all that is switched on in it. A tree of the features has only what one
           # package switches on in another, and not a `default` of the two programs themselves.
           look() { cargo tree --locked --target all -f '{p} {f}' -p weavr-cli -p weavr-core "$@"; }
@@ -248,6 +266,12 @@ jobs:
             echo "::error::The programs of a release would be built with something that is closed in every release."
             exit 1
           fi
+          for program in weavr-core weavr-cli; do
+            if ! grep -q "^$program .*lock-messages" release.txt; then
+              echo "::error::$program of a release would not lock messages."
+              exit 1
+            fi
+          done
           for way in $closed; do
             # The look above would have seen it, in either program.
             for program in weavr-core weavr-cli; do

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Tests ci/release.py against a GitHub that lives in memory."""
 
+import base64
 import collections
 import copy
+import datetime
 import hashlib
 import io
 import json
@@ -28,6 +30,14 @@ def sha(content):
     return hashlib.sha256(content).hexdigest()
 
 
+def source(core, command, day):
+    """The files that say whether the two programs lock messages, and until which day they take others."""
+    features = lambda on: f"[package]\nname = 'x'\n\n[features]\n{'default = ["lock-messages"]' if on else ''}\nlock-messages = []\n"
+    said = f'Some("{day}")' if day else "None"
+    return {"apps/core/Cargo.toml": features(core), "apps/weavr/Cargo.toml": features(command),
+            "apps/core/src/talk/last_day.rs": f"/// The last day.\nconst LAST_DAY: Option<&str> = {said};\n"}
+
+
 class GitHub:
     """What `gh` does for ci/release.py, with the errors GitHub gives. After every change it looks
     at what people can see: a list never names a file that is not there, and no build changes."""
@@ -39,6 +49,8 @@ class GitHub:
         self.slow = 0
         # What people's downloads are counted by: how often each file was fetched. And what GitHub shows no hash of.
         self.fetched, self.unhashed = collections.Counter(), set()
+        # What the source of a commit says of messages that are locked: (whether each program does, the day).
+        self.sources = {}
 
     # What the tests put there and look at.
 
@@ -146,6 +158,12 @@ class GitHub:
                 if one is self.out(found[1]):
                     return self.described(number)
             raise SystemExit("gh: Not Found (HTTP 404)")
+        if method == "GET" and (found := re.fullmatch(r"contents/(.+)\?ref=(.+)", path)):
+            assert jq == ".content", jq
+            commit = self.tags.get(found[2], found[2])
+            assert commit in self.commits, commit
+            text = source(*self.sources.get(commit, (False, False, None)))[found[1]]
+            return "\n".join(re.findall(".{1,60}", base64.b64encode(text.encode()).decode())) + "\n"
         if method == "GET" and (found := re.fullmatch(r"commits/tags/(.+)", path)):
             return self.tags[found[1]] + "\n"
         if method == "GET" and (found := re.fullmatch(r"commits/([0-9a-f]{7,40})", path)):
@@ -402,6 +420,106 @@ class Publish(Case):
         self.github.add("v1.1.0", {}, commit=self.commit("aaaaaaa"), author=PERSON)
         with self.assertRaisesRegex(SystemExit, "by hand"):
             release.publish(self.build("1.1.0", "aaaaaaa"))
+
+
+class LastDay(Case):
+    """conversation-10 3.5, AC-21: until which day a release takes messages that are not locked."""
+
+    TODAY = datetime.date(2027, 1, 4)
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(release, "today", lambda: self.TODAY)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def after(self, days):
+        return (self.TODAY + datetime.timedelta(days)).isoformat()
+
+    def goes_out(self, number, core=True, command=True, day=None):
+        """A release of a source that says this; or why there is none."""
+        short = f"{number:07x}"
+        folder = self.build(f"1.0.{number}", short)
+        self.github.sources[self.commit(short)] = (core, command, day)
+        try:
+            release.publish(folder)
+        except SystemExit as why:
+            self.assertIsNone(self.github.out(f"v1.0.{number}"), "nothing of it is out")
+            self.assertNotIn(f"v1.0.{number}", self.github.tags)
+            return str(why)
+        return "out"
+
+    def test_ac_21_the_first_release_leaves_at_least_ten_days(self):
+        self.assertEqual(self.goes_out(61, False, False), "out")
+        self.assertIn("9 days", self.goes_out(62, day=self.after(9)))
+        self.assertIn("-3 days", self.goes_out(63, day=self.after(-3)))
+        self.assertEqual(self.goes_out(64, day=self.after(10)), "out")
+
+    def test_ac_21_the_first_release_leaves_at_most_three_weeks(self):
+        self.assertIn("22 days", self.goes_out(61, day=self.after(22)))
+        self.assertIn("month and the year", self.goes_out(62, day=self.after(14 + 730)))
+        self.assertEqual(self.goes_out(63, day=self.after(21)), "out")
+
+    def test_ac_21_the_day_stands_once_in_its_file(self):
+        good = f'const LAST_DAY: Option<&str> = Some("{self.after(14)}");\n'
+        for more in ("// const LAST_DAY: a day\n", f"/*\n{good}*/\n", good, "pub const  LAST_DAY: u8 = 1;\n"):
+            files = source(True, True, self.after(14))
+            files[release.DAY_IN] = more + good
+            with self.assertRaisesRegex(SystemExit, "stands 2 times"):
+                release.last_day(files.__getitem__)
+        files[release.DAY_IN] = "// nothing\n"
+        with self.assertRaisesRegex(SystemExit, "stands 0 times"):
+            release.last_day(files.__getitem__)
+
+    def test_ac_21_a_release_without_a_day_is_refused(self):
+        self.assertIn("no last day", self.goes_out(61))
+        self.assertIn("no last day", self.goes_out(62, day="soon"))
+        self.assertIn("no last day", self.goes_out(63, day="2027-02-30"))
+        self.goes_out(64, day=self.after(14))
+        self.assertIn("no last day", self.goes_out(65))
+
+    def test_ac_21_a_later_release_has_no_later_day(self):
+        self.goes_out(61, day=self.after(14))
+        self.assertIn("later than", self.goes_out(62, day=self.after(15)))
+        # The same one, an earlier one, and one that is over by now.
+        self.assertEqual(self.goes_out(63, day=self.after(14)), "out")
+        self.assertEqual(self.goes_out(64, day=self.after(3)), "out")
+        self.assertIn("later than", self.goes_out(65, day=self.after(14)))
+        self.TODAY = self.TODAY + datetime.timedelta(30)
+        self.assertEqual(self.goes_out(66, day=self.after(-27)), "out")
+
+    def test_ac_21_a_day_does_not_become_one_that_is_over(self):
+        self.goes_out(61, day=self.after(14))
+        for number, day in ((67, -1), (68, 14 - 365)):
+            self.assertIn("over already", self.goes_out(number, day=self.after(day)))
+        # Today is still part of it.
+        self.assertEqual(self.goes_out(63, day=self.after(0)), "out")
+        self.TODAY = self.TODAY + datetime.timedelta(5)
+        self.assertIn("stays as it is", self.goes_out(64, day=self.after(-6)))
+        self.assertIn("later than", self.goes_out(65, day=self.after(0)))
+        self.assertEqual(self.goes_out(66, day=self.after(-5)), "out")
+
+    def test_a_release_that_locks_messages_is_followed_by_no_other_kind(self):
+        self.goes_out(61, day=self.after(14))
+        self.assertIn("does not lock", self.goes_out(62, False, False))
+        for one in (True, False):
+            self.assertIn("only one of the two", self.goes_out(63 + one, one, not one, self.after(14)))
+
+    def test_a_change_is_compared_with_the_newest_release_before_it_is_merged(self):
+        self.goes_out(61, False, False)
+        here = lambda *said: mock.patch.object(release, "here", source(*said).__getitem__)
+        with here(False, False, None):
+            release.main("day")
+        with here(True, True, self.after(9)), self.assertRaisesRegex(SystemExit, "9 days"):
+            release.main("day")
+        with here(True, True, None), self.assertRaisesRegex(SystemExit, "no last day"):
+            release.main("day")
+        with here(True, True, self.after(14)):
+            release.main("day")
+
+    def test_the_source_of_this_repository_can_be_read(self):
+        for path in source(True, True, None):
+            self.assertTrue(release.here(path), path)
 
 
 class Out(Case):
