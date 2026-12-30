@@ -51,7 +51,7 @@ Goal: people of a team write to each other beside their terminals, and what some
 | S-5 | Somebody who joins later does not get earlier messages. Somebody who left gets nothing more; what they have cannot be taken back |
 | S-6 | 🟡 The message waits for a reader until it is written down on one of their computers, not only until it was sent there: a computer that fell asleep still counts as linked for a while. That it is there does not say that it was read. Whoever left the team is not waited for any more. A computer says that it has a message only while the message is in its list after that was written down |
 | S-7 | 🟡 Beyond 2,000 the oldest message of whoever wrote most goes, for each account of the computer by itself. So nobody's many messages take the place of what somebody else wrote. One's own that still waits for a reader is not counted and never goes |
-| S-8 | 🟡 A list that is there and cannot be read is put aside under another name before a new one is written. The service notes that in its log |
+| S-8 | 🟡 A list that is there and cannot be read is put aside under another name before a new one is written. The service notes that in its log. The three newest of these stay |
 
 ### 3.3 Team commands
 

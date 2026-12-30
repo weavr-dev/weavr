@@ -38,7 +38,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `grants.json` | What you share |
 | `conversations.json` | Questions and answers with teammates |
 | `talk.json` | Messages in the team, up to 2,000 for each account |
-| `talk.json.unreadable-…`, `conversations.json.unreadable-…` | One of these two that could not be read. Weavr puts it aside and begins a new one |
+| `talk.json.unreadable-…`, `conversations.json.unreadable-…` | One of these two that could not be read. Weavr puts it aside and begins a new one. Your messages, questions and answers of before are still in it. Of each kind the three newest stay |
 | `team-commands` | Instructions of your team commands, if Weavr made them |
 | `remote.json` | Whether remote access is on, the browsers and phones you paired, and which of them may have your messages |
 | `notices.json` | Whether this computer may send notices to your phones, once you changed it |

@@ -101,8 +101,8 @@ A computer on the list is known in one of these ways:
 | --- | --- |
 | M-1 | A message is locked for every computer of its readers and of its writer that gets messages. The room, the times and the text are inside |
 | M-2 | It is locked anew each time it is sent. One that waited reaches a computer that was confirmed meanwhile. Who joins the team later is no reader of it |
-| M-3 | A reader's computer opens it with the key that the list has for the writer's computer. Who wrote is taken from the list, room and times from inside, never from what the server adds. A message to one person has to name this account as its reader, or come from another computer of this account. 🟡 One to everybody has to come from somebody whom the server last named in that team; otherwise it is not taken and waits at its writer |
-| M-4 | What cannot be opened or breaks M-3 is not shown and not confirmed. The room says so at most once an hour for each person. Such a line goes after a day, and what is said of clocks or of something that was not locked as soon as a locked message of that person is taken. That somebody is new, has another login or a computer that the server no longer names is said for two weeks |
+| M-3 | A reader's computer opens it with the key that the list has for the writer's computer. Who wrote is taken from the list, room and times from inside, never from what the server adds. A message to one person has to name this account as its reader, or come from another computer of this account. 🟡 One to everybody has to come from somebody whom the server last named in that team; otherwise it is not taken and waits at its writer. 🟡 A message can be faster than the list that names its writer's computer, or its key. It is then kept as it came, locked and in memory only: at most 100 of them, for ten minutes, and where there are more, the first one goes of the computer that has most. With the next list it goes through everything a message goes through that comes then; that the server names a key opens nothing by itself. Of a computer that waits for a confirmation nothing is kept (N-3). A teammate's message is confirmed only once it is written down, so it comes again if this computer ends before that |
+| M-4 | What cannot be opened or breaks M-3 is not shown and not confirmed. The room says so at most once an hour for each person. Such a line goes after a day, and what is said of clocks or of something that was not locked as soon as a locked message of that person is taken. That somebody is new, has another login or a computer that the server no longer names is said for two weeks. 🟡 Another login is news once: as long as the server says the same one, nothing is said again |
 | M-5 | Inside stand the time it was written, which decides its place, and the time it was locked. One locked more than a day before or after this computer's clock is not taken, and the room says that the clocks differ. It comes again when it is sent again. An id is remembered for 16 days, longer than a writer goes on sending, so no message is there twice |
 | M-6 | Only a note of a reader's computer makes "arrived". It goes out only for a message that found its place there ([`conversation-4`](2026-12-25-conversation-4.md) S-6, S-7). What the server says about it decides whom to try again, and nothing else. Whoever the server names as no longer in the team is shown as that, not as reached |
 | M-7 | That a message is missing is seen by its writer: it waits. Its reader is not told of gaps, because a second computer that was off rightly misses some |
@@ -122,6 +122,7 @@ A computer on the list is known in one of these ways:
 | --- | --- | --- |
 | No computer of a reader has a key | As before, readable for the server. The field says so before sending | It waits until one has a key |
 | One of them has a key | Locked for those that have one, nothing for the others | The same |
+| 🟡 It comes from a new computer without a key, and no key of this person was ever known here | Shown with a mark, and nobody is asked about that computer: it is one more login on a system that keeps none, or an older Weavr | Refused, with a line |
 | Something not locked comes from a person without a known key | Shown with a mark, under the login of the list. 🟡 From an account that is not on the list, once one has begun: not shown | Refused, with a line |
 | It comes from a person with one | Refused, with a line | The same |
 | A computer that was known without a key gets one | Taken as it is | N-3, with words of its own |
@@ -212,7 +213,7 @@ The service decides what a message may start.
 | --- | --- |
 | Request for the messages | `sealed`: this surface knows what follows |
 | A message | `account`, who wrote it, from the list of known people and never from what the server adds; `locked`; `may_run` (M-8); `left[]`, readers who are no longer in the team |
-| The list | `lines[]`: which case of section 5, the person, the computer's name |
+| The list | `lines[]`: which case of section 5, the person, the computer's name. 🟡 `own_logins[]`: other logins by which teammates know the person of this computer, none of them somebody else's. `@name` and a command are for this person also under one of these |
 | 🟡 `TalkSend` | `login`: under which the surface showed the one person it is for |
 | 🟡 A member of a team | `login` is that of the list; `called`: what the server calls them now, if that differs, or `called_is_another` where it is the login of somebody else here; `known: false`: not on the list yet |
 | `TalkGiven` (`message`, `account`) | The owner has pressed "Give it to the agent" for it. The account of its writer goes with it, because two people's messages can have the same id. Where the service does not know it, it is absent, and the press counts only for that one message |
@@ -229,6 +230,7 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | Case | What people read |
 | --- | --- |
 | Not locked, until the last day | Not encrypted for mert: Weavr is old there, or cannot keep a key. |
+| 🟡 The same for everybody: the server does not name `sealed.1`, and nobody was ever named here | Not encrypted: Weavr's server cannot do that yet. |
 | The same at this computer (K-5) | Not encrypted: this system does not keep a key over a restart. |
 | The same, and one's own account has a computer with a key | What you write here is not sent: this system does not keep a key over a restart. Use your other computer. |
 | The same, afterwards | Nothing can be sent or received here: this system does not keep a key over a restart. Use another computer. |
@@ -328,6 +330,8 @@ Above all 3.2 and 3.5: every way in which a computer becomes confirmed or someth
 - 🟡 The bound of 100 counts every computer of a person. The server lets an account have 20, so five such accounts in a team can bring it there.
 - 🟡 **An earlier version of Weavr** put in place of one that locks reads the messages but not what they were locked with, and sends unlocked what still waits. No release goes back (AC-21), and the update installs none that is older; by hand it is possible.
 - 🟡 Shares, requests and the names above shared terminals still have the login that the server says.
+- 🟡 One's own other computer is not waited for. What was written while it was off does not come there later, and what came too early for its list (M-3) is lost there if it ends before that list. The message stands at the computer where it was written, and at the readers.
+- 🟡 A message that finds no place at its reader (M-6) waits at its writer, who does not learn why.
 - What is confirmed at one of somebody's computers is not known at their others. The length of a message can be guessed.
 - Harmful software under the owner's user reads the messages and can change the list, as with everything in the state folder.
 
