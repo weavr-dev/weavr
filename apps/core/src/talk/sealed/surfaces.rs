@@ -6,7 +6,7 @@ use weavr_client::{LineCase, TalkLine, TalkList, TalkState, TalkView, now_ms};
 
 use super::super::lines::{self, Noticed};
 use super::super::{Kept, Talk, held};
-use super::{By, Look, Sealing, Shown};
+use super::{By, Look, Sealing, Shown, names};
 use crate::account::Account;
 use crate::ipc::Response;
 use crate::team_keys::Known;
@@ -35,7 +35,11 @@ impl Talk {
         known: Option<u64>,
         sealed: bool,
     ) -> Response {
-        let (lines, permissions) = self.lines_and_permissions(seal, me);
+        let Shown {
+            lines,
+            permissions,
+            own_logins,
+        } = self.shown_now(seal, me);
         let store = held(&self.store);
         let changed = known != Some(store.revision);
         let mine = store.messages.iter();
@@ -61,6 +65,7 @@ impl Talk {
             messages: changed.then(|| views.collect()),
             commands: changed.then(|| store.commands.shown(Some(&me.account_id))),
             lines: changed.then_some(lines),
+            own_logins: own_logins.into_iter().filter(|_| changed).collect(),
         }))
     }
 
@@ -82,14 +87,16 @@ impl Talk {
         let now = self.seal.as_ref().map_or_else(now_ms, Sealing::now);
         self.remember(|remembered| {
             let before = remembered.noticed.len();
-            remembered.noticed.retain(|n| !n.is_over(now));
+            // That somebody has another login is said once, so it is remembered that it was.
+            let is_name = |n: &Noticed| n.case == LineCase::OtherLogin;
+            remembered.noticed.retain(|n| is_name(n) || !n.is_over(now));
             remembered.noticed.len() != before
         });
     }
 
-    /// The lines and, for each message, whether a command in it may run without a press. The
-    /// number of the list rises when one of them changed.
-    pub(in crate::talk) fn lines_and_permissions(&self, seal: &Sealing, me: &Account) -> Shown {
+    /// The lines, for each message whether a command in it may run without a press, and the other
+    /// logins of this person. The number of the list rises when one of them changed.
+    fn shown_now(&self, seal: &Sealing, me: &Account) -> Shown {
         let now = seal.now();
         let known = seal.look(me).ok().map(|look| look.known);
         let noticed: Vec<Noticed> = {
@@ -102,7 +109,12 @@ impl Talk {
         let may = |kept: &Kept| may_run(kept, known.as_deref(), &store.seal.pressed);
         let mine = store.messages.iter().filter(|k| k.account == me.account_id);
         let permissions = mine.map(may).collect();
-        let now = (lines, permissions);
+        let own_logins = known.map(|known| names::others_of(&known, me));
+        let now = Shown {
+            lines,
+            permissions,
+            own_logins: own_logins.unwrap_or_default(),
+        };
         let mut shown = held(&seal.shown);
         if *shown != now {
             shown.clone_from(&now);

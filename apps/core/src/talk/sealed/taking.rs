@@ -50,10 +50,12 @@ impl Talk {
         let Ok(look) = seal.look(&me) else { return };
         // Whose it is says the list, whatever the server adds (M-3). What a computer writes that is
         // not known here waits there (N-3).
-        let from = e.sender_device_id.as_deref();
-        let Some(from) = from.and_then(|device| look.known.writer(device)) else {
-            if let Some(device) = &e.sender_device_id {
-                seal.misses(device, None);
+        let device = e.sender_device_id.as_deref();
+        let Some(from) = device.and_then(|device| look.known.writer(device)) else {
+            match device {
+                Some(device) if look.is_unconfirmed(device) => seal.misses(device, None),
+                Some(device) => seal.keeps_early(&me, device, e),
+                None => {}
             }
             return;
         };

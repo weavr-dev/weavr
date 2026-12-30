@@ -303,6 +303,12 @@ impl Talk {
         let Ok(look) = seal.look(&me) else {
             return false;
         };
+        let is_named =
+            |device: &str| look.known.writer(device).is_some() || look.is_unconfirmed(device);
+        // Each as if it came now, with everything that is asked then.
+        for envelope in seal.takes_early(&me, is_named) {
+            self.on_sealed(&envelope);
+        }
         let mut is_known = false;
         held(&seal.missed).retain(|(device, team)| match look.known.writer(device) {
             Some(there) if look.is_there(there.computer.account.as_str(), team.as_deref()) => {

@@ -4,18 +4,21 @@
 //! In a room of its own: the list of known computers and the lock are of `team_keys`, and what is
 //! sent when, and kept, is of [`super`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use weavr_client::{LineCase, TalkLine, now_ms};
+use weavr_protocol::Envelope;
 use weavr_protocol::sealed::SEALED;
 
 use super::last_day::LastDay;
 use super::lines::{self, DAY_MS, Noticed};
 use super::{Kept, Talk, held};
 use crate::account::Account;
-use crate::team_keys::{About, Here, Keys, Known, MessageId, Own, Person, TeamId, There};
+use crate::team_keys::{
+    About, Doubt, Here, Keys, Known, KnownComputer, KnownWay, MessageId, Own, Person, TeamId, There,
+};
 
 mod names;
 mod sending;
@@ -26,6 +29,10 @@ pub(super) use sending::on_receipt;
 
 /// The most computers of which it is noted that they wrote and are not known.
 const MOST_MISSED: usize = 1_000;
+/// The most messages that are kept until their writer is named, and how long: the server tells of a
+/// change within seconds, or some ten where there were many.
+const MOST_EARLY: usize = 100;
+const EARLY_MS: i64 = 10 * 60 * 1000;
 /// So long the id of a message is known after it left the list (M-5): longer than its writer goes
 /// on sending it.
 const REMEMBERED_MS: i64 = 16 * DAY_MS;
@@ -44,11 +51,18 @@ pub(super) struct Sealing {
     /// Computers that wrote before they were known here, or, with a team, before their person was
     /// named there.
     missed: Mutex<BTreeSet<(String, Option<String>)>>,
+    /// What came from computers of which the server had not told this one yet, or not their key.
+    early: Mutex<Vec<Early>>,
     /// The lines and permissions of the last answer: when they change, so does its number.
     shown: Mutex<Shown>,
 }
 
-type Shown = (Vec<TalkLine>, Vec<Option<bool>>);
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Shown {
+    lines: Vec<TalkLine>,
+    permissions: Vec<Option<bool>>,
+    own_logins: Vec<String>,
+}
 
 /// What is kept with a message besides what surfaces see.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +187,16 @@ impl Look {
         }
     }
 
+    /// The server does not know locked messages, and nobody was ever named here: what becomes of all
+    /// that is written. Nobody is there whose line could say it.
+    pub fn nobody_is_named(&self) -> Option<LineCase> {
+        let is_old = self.nobody && !self.seals;
+        is_old.then_some(match self.over {
+            true => LineCase::ServerTooOld,
+            false => LineCase::NotLockedYet,
+        })
+    }
+
     /// The table of 3.5, for one reader.
     pub fn way(&self, team: &str, account: &str) -> Way {
         let person = self.known.person(account);
@@ -226,15 +250,32 @@ impl Look {
             return Unlocked::Silently;
         }
         // N-3: nothing of a computer that is not confirmed.
-        let named = person.and_then(|p| {
-            let mut all = p.computers.iter();
-            all.find(|c| Some(c.device.as_str()) == device)
+        let is_shown = person.is_none_or(|person| {
+            let mut all = person.computers.iter();
+            match all.find(|c| Some(c.device.as_str()) == device) {
+                Some(computer) if self.is_as_before(person, computer) => true,
+                computer => !is_doubted(person) && computer.is_none_or(|c| c.way.is_known()),
+            }
         });
-        let doubted = person.is_some_and(is_doubted);
-        match doubted || named.is_some_and(|c| !c.way.is_known()) {
-            true => Unlocked::Silently,
-            false => Unlocked::Taken,
+        match is_shown {
+            true => Unlocked::Taken,
+            false => Unlocked::Silently,
         }
+    }
+
+    /// Whether the server named this computer, and it waits for somebody's word (N-3) or is gone.
+    fn is_unconfirmed(&self, device: &str) -> bool {
+        let mut computers = self.known.people.iter().flat_map(|p| &p.computers);
+        computers.any(|c| c.device.as_str() == device && !c.way.is_known())
+    }
+
+    /// Whether `computer` is a new one of somebody of whom no key was ever known here, and has none
+    /// either: one more login of theirs on a system that keeps no key, or an older Weavr. Until the
+    /// last day what is written there is shown with its mark, and nobody is asked about it.
+    pub fn is_as_before(&self, person: &Person, computer: &KnownComputer) -> bool {
+        let is_new = computer.way == KnownWay::NotConfirmed(Doubt::New);
+        let has_key = person.has_key() || computer.key.is_some();
+        is_new && !has_key && !person.same_login && !self.over
     }
 }
 
@@ -263,7 +304,71 @@ enum Unlocked {
     Silently,
 }
 
+/// A message that was faster than the list with its writer in it: as it came, so nobody has read it,
+/// and only in memory. It counts for nothing before it is taken as one that comes then.
+struct Early {
+    /// The account it came for, and the computer it is said to be from.
+    of: String,
+    device: String,
+    envelope: Envelope,
+    at_ms: i64,
+}
+
 impl Sealing {
+    /// Keeps what came from `device` too early until the next list. If there are too many, the first
+    /// one goes of the computer that has most: nobody takes the place of another one.
+    fn keeps_early(&self, me: &Account, device: &str, envelope: &Envelope) {
+        let mut early = held(&self.early);
+        self.forgets_early(me, &mut early);
+        early.push(Early {
+            of: me.account_id.clone(),
+            device: device.to_owned(),
+            envelope: envelope.clone(),
+            at_ms: self.now(),
+        });
+        if early.len() > MOST_EARLY {
+            let mut of: BTreeMap<&str, usize> = BTreeMap::new();
+            early
+                .iter()
+                .for_each(|one| *of.entry(&one.device).or_default() += 1);
+            let most = of.values().max().copied();
+            let first = early
+                .iter()
+                .position(|one| of.get(&*one.device).copied() == most);
+            if let Some(at) = first {
+                self.misses(&early.remove(at).device, None);
+            }
+        }
+    }
+
+    /// What came for another account, or too long ago, is not kept any more. Once its computer is
+    /// known, its writer is asked for it, if it still waits there.
+    fn forgets_early(&self, me: &Account, early: &mut Vec<Early>) {
+        early.retain(|one| {
+            let stays = self.is_in_time(me, one);
+            if !stays && one.of == me.account_id {
+                self.misses(&one.device, None);
+            }
+            stays
+        });
+    }
+
+    /// Whether it is still worth looking at for this account.
+    fn is_in_time(&self, me: &Account, one: &Early) -> bool {
+        one.of == me.account_id && (0..EARLY_MS).contains(&(self.now() - one.at_ms))
+    }
+
+    /// Takes out what came too early for this account from computers that `is_named` knows by now. The
+    /// rest stays, with the time it came.
+    fn takes_early(&self, me: &Account, is_named: impl Fn(&str) -> bool) -> Vec<Envelope> {
+        let mut early = held(&self.early);
+        self.forgets_early(me, &mut early);
+        let all = std::mem::take(&mut *early).into_iter();
+        let (named, rest): (Vec<_>, Vec<_>) = all.partition(|one| is_named(&one.device));
+        *early = rest;
+        named.into_iter().map(|one| one.envelope).collect()
+    }
+
     /// What `device` wrote was not taken yet, so its writer keeps it.
     fn misses(&self, device: &str, team: Option<&str>) {
         let mut missed = held(&self.missed);
@@ -280,6 +385,7 @@ impl Sealing {
             stuck: Mutex::default(),
             clock: Box::new(now_ms),
             missed: Mutex::default(),
+            early: Mutex::default(),
             shown: Mutex::default(),
         }
     }

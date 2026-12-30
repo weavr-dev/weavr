@@ -675,6 +675,10 @@ pub struct TalkList {
     /// `None` beside them: the service locks nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<Vec<TalkLine>>,
+    /// Other logins by which teammates know the person of this computer: a message that names one of
+    /// them names this person. There when `messages` are, if there is any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_logins: Vec<String>,
 }
 
 /// One line in a room, or above all of them (`conversation-10` section 5). The words, and the
@@ -756,6 +760,9 @@ pub enum LineCase {
     NoKeyHere,
     /// Which computers are known cannot be read here, so everything waits.
     ListUnreadable,
+    /// What is written goes unlocked to everybody: the relay does not know locked messages, and
+    /// nobody was ever named here. Until the last day.
+    NotLockedYet,
     /// The code that this computer shows does not work any more: five wrong ones were tried.
     CodeUsedUp,
     /// The server gave this login another account, and it goes on with the list of the one before

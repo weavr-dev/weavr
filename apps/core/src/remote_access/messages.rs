@@ -97,7 +97,11 @@ impl Messages {
             .commands
             .unwrap_or(std::mem::take(&mut self.commands));
         if let Some(lines) = look.list.lines {
-            let cases = [LineCase::NotLocked, LineCase::NotLockedHere];
+            let cases = [
+                LineCase::NotLocked,
+                LineCase::NotLockedHere,
+                LineCase::NotLockedYet,
+            ];
             let its = lines.into_iter().filter(|l| cases.contains(&l.case));
             self.not_locked = its.map(|line| line.room).collect();
         }
@@ -423,6 +427,7 @@ mod tests {
             messages: Some(views.to_vec()),
             commands: Some(Vec::new()),
             lines: None,
+            own_logins: Vec::new(),
         };
         Look {
             list,
@@ -769,13 +774,12 @@ mod tests {
         (look.list.messages, look.list.lines) = (None, None);
         messages.look(look.clone());
         assert_eq!(names(&messages), signed);
-        look.list.lines = Some(vec![line("not_locked_here", None)]);
-        messages.look(look.clone());
-        assert!(
-            names(&messages)
-                .iter()
-                .all(|name| name.ends_with('\u{1F513}'))
-        );
+        for case in ["not_locked_here", "not_locked_yet"] {
+            look.list.lines = Some(vec![line(case, None)]);
+            messages.look(look.clone());
+            let names = names(&messages);
+            assert!(names.iter().all(|n| n.ends_with('\u{1F513}')), "{case}");
+        }
         look.list.lines = Some(Vec::new());
         messages.look(look);
         assert_eq!(names(&messages), ["Shop", "Lab", "Deniz", "elif"]);

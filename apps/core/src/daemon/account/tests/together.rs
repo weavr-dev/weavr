@@ -231,6 +231,67 @@ impl Pc {
     }
 }
 
+/// M-3: whoever links last is told the keys of all the others at once, and they hear of its key only
+/// when the relay tells them of a change again, which it does three times and then after a pause. What
+/// it writes in between comes before its key, and is there all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn m_3_a_message_that_is_faster_than_its_key_arrives_through_a_real_relay() {
+    let name = "together::m_3_a_message_that_is_faster_than_its_key_arrives_through_a_real_relay";
+    if std::env::var_os("WEAVR_TEST_RELAY").is_none() {
+        return skipped("WEAVR_TEST_RELAY is not set");
+    }
+    let Some(store) = alone(name).await else {
+        return;
+    };
+    std::fs::create_dir_all(&store).unwrap();
+    let server = relay::fresh().await.unwrap();
+    let elif = Pc::of("elif", &server).await;
+    let second = Pc::called("elifs second one", "elif", &server).await;
+    background::start(&second.handler);
+    let mut tries = 0..50;
+    while !second.handler.team_keys.is_told(None) {
+        if tries.next().is_none() {
+            return skipped("this relay is from before `sealed.1`");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let create = Request::TeamCreate {
+        name: "Shop".into(),
+    };
+    second.ask(create).await;
+    let teams = serde_json::to_value(second.ask(Request::Teams).await).unwrap();
+    let team = find_team(&teams).unwrap();
+    let deniz = Pc::of("deniz", &server).await;
+    let invite = second.ask(Request::TeamInvite {
+        team: team.clone(),
+        login: Some("deniz".into()),
+        expires_in_secs: None,
+    });
+    let invite = serde_json::to_value(invite.await).unwrap();
+    let invite = invite["invite"]["code"].as_str().unwrap().to_owned();
+    deniz.ask(Request::TeamJoin { invite }).await;
+    background::start(&deniz.handler);
+    let is_told = || deniz.handler.team_keys.is_told(Some(&team));
+    until("deniz is told of the team", is_told).await;
+    // So many changes that the next one waits.
+    for n in 0..4 {
+        let (device, name) = (second.device(), format!("elifs second one {n}"));
+        second.ask(Request::DeviceRename { device, name }).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    background::start(&elif.handler);
+    elif.knows_keys(&team, &deniz.account()).await;
+    let me = elif.account();
+    elif.write(&team, None, "good morning");
+    let known = second.locks_for(&team, &me);
+    assert!(known.is_empty(), "the key was there before the message");
+    for pc in [&second, &deniz] {
+        let view = pc.shows("good morning").await;
+        assert_eq!((view.locked, &*view.login), (Some(true), "elif"));
+    }
+}
+
 async fn until(what: &str, holds: impl Fn() -> bool) {
     for _ in 0..300 {
         if holds() {

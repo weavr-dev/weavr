@@ -339,7 +339,7 @@ fn k_5_a_computer_without_a_key_goes_on_until_the_last_day() {
 }
 
 /// N-3, in the time before the last day: a computer without a key that is not confirmed is none to
-/// which something goes as before.
+/// which something goes as before. What comes from there is shown, with its mark.
 #[test]
 fn n_3_nothing_goes_unlocked_to_somebody_of_whom_no_computer_is_confirmed() {
     let mut w = World::new(vec![keyed("elif", "dev_e")]);
@@ -352,8 +352,10 @@ fn n_3_nothing_goes_unlocked_to_somebody_of_whom_no_computer_is_confirmed() {
     w.pc("dev_m").write(None, "I am mert");
     w.pump();
     assert!(plain(&mut w).iter().all(|e| e.body["text"] == "I am mert"));
-    assert_eq!(w.pc("dev_e").texts(), ["who are you?"]);
-    assert_eq!(w.pc("dev_e").views()[0].waits_for, ["acc_mert"]);
+    let views = w.pc("dev_e").views();
+    let texts: Vec<_> = views.iter().map(|v| (&*v.text, v.locked)).collect();
+    assert_eq!(texts, [("who are you?", None), ("I am mert", Some(false))]);
+    assert_eq!(views[0].waits_for, ["acc_mert"]);
 }
 
 /// It came as before, the word on it got lost, and by the next try Weavr was updated there.

@@ -43,12 +43,14 @@ impl Noticed {
     }
 }
 
-/// Notes `new`, at most once an hour for each person and case (M-4).
+/// Notes `new`, at most once an hour for each person and case (M-4). That somebody has another login
+/// is news once: as long as the server says the same one, the note stays as it is.
 pub(super) fn notice(all: &mut Vec<Noticed>, new: Noticed) -> bool {
     let same = |n: &Noticed| (&n.of, n.case, &n.account) == (&new.of, new.case, &new.account);
     if let Some(before) = all.iter_mut().find(|n| same(n)) {
         let is_soon = (0..HOUR_MS).contains(&(new.at_ms - before.at_ms));
-        if is_soon && before.called == new.called {
+        let is_said = is_soon || new.case == LineCase::OtherLogin;
+        if is_said && before.called == new.called {
             return false;
         }
         *before = new;
@@ -93,7 +95,8 @@ pub(super) fn all(
 ) -> Vec<TalkLine> {
     let mut lines = of_people(look, now);
     // What a computer waits for is decided where it is confirmed (N-4), so its line is, too.
-    lines.extend(look.known.lines(&look.me, used_up, now));
+    let its = look.known.lines(&look.me, used_up, now).into_iter();
+    lines.extend(its.filter(|line| !is_about_one_as_before(look, line)));
     lines.extend(noticed.iter().filter(|n| !n.is_over(now)).filter_map(|n| {
         let person = look.known.person(&n.account)?;
         let named = person.computers.iter();
@@ -115,6 +118,16 @@ pub(super) fn all(
     };
     lines.retain(|l| seen.insert(which(l)));
     lines
+}
+
+/// Whether it asks about a new computer whose messages are shown as before (3.5).
+fn is_about_one_as_before(look: &Look, line: &TalkLine) -> bool {
+    let person = line.account.as_deref().and_then(|a| look.known.person(a));
+    person.is_some_and(|person| {
+        let mut all = person.computers.iter();
+        let its = all.find(|c| Some(c.device.as_str()) == line.device.as_deref());
+        its.is_some_and(|computer| look.is_as_before(person, computer))
+    })
 }
 
 fn of_people(look: &Look, now: i64) -> Vec<TalkLine> {
@@ -175,7 +188,8 @@ fn of_people(look: &Look, now: i64) -> Vec<TalkLine> {
             ..line(LineCase::OtherKey, at)
         });
     }
-    if let Some(case) = look.nothing_locked_here() {
+    let here = look.nothing_locked_here();
+    if let Some(case) = here.or(look.nobody_is_named()) {
         lines.push(line(case, 0));
     }
     lines

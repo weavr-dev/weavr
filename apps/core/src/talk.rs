@@ -288,6 +288,7 @@ impl Talk {
             messages: changed.then(all),
             commands: changed.then(|| store.commands.shown(account.as_deref())),
             lines: None,
+            own_logins: Vec::new(),
         }))
     }
 
