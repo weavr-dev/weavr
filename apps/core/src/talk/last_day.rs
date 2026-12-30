@@ -9,12 +9,13 @@ use weavr_types::ms_of_iso8601;
 
 use crate::paths::StatePaths;
 
-/// The last day, as `2027-01-31`. The pull request that opens `lock-messages` for releases writes
-/// it: the planned day of the release and fourteen days.
-const LAST_DAY: Option<&str> = None;
+/// The last day, as `Some("2027-01-31")`: the planned day of the first release that locks messages
+/// and fourteen days. Afterwards it only stays or comes earlier. `ci/release.py` reads this line and
+/// compares it with the release before.
+const LAST_DAY: Option<&str> = Some("2027-01-13");
 
 // AC-21: a program that locks messages and names no day is not built. One that is built to be tried
-// takes a day from `WEAVR_LAST_DAY`; without one nothing goes unlocked in it.
+// takes another day from `WEAVR_LAST_DAY`; without any nothing goes unlocked in it.
 #[cfg(not(debug_assertions))]
 const _: () = assert!(
     LAST_DAY.is_some(),
@@ -36,8 +37,7 @@ pub(crate) struct LastDay {
 impl LastDay {
     /// With the day of this program, and the day it was built as the first clock.
     pub(crate) fn of_this_program(paths: &StatePaths) -> LastDay {
-        let day = LAST_DAY.map(str::to_owned).or_else(to_try);
-        let last = LastDay::new(paths, day.as_deref());
+        let last = LastDay::new(paths, day().as_deref());
         let built = weavr_client::built_at().and_then(|secs| i64::try_from(secs).ok());
         last.saw(built.map_or(0, |secs| secs.saturating_mul(1000)));
         last
@@ -77,20 +77,16 @@ impl LastDay {
     }
 }
 
-/// Tests have a day of their own that is far away.
-#[cfg(test)]
-fn to_try() -> Option<String> {
-    Some("2999-12-31".into())
-}
-
-#[cfg(all(debug_assertions, not(test)))]
-fn to_try() -> Option<String> {
-    std::env::var("WEAVR_LAST_DAY").ok()
-}
-
-#[cfg(not(any(debug_assertions, test)))]
-fn to_try() -> Option<String> {
-    None
+/// Tests have one that is far away, so that none of them ends with the day of the program.
+fn day() -> Option<String> {
+    if cfg!(test) {
+        return Some("2999-12-31".into());
+    }
+    #[cfg(debug_assertions)]
+    if let Ok(day) = std::env::var("WEAVR_LAST_DAY") {
+        return Some(day);
+    }
+    LAST_DAY.map(str::to_owned)
 }
 
 #[cfg(test)]

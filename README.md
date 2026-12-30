@@ -141,9 +141,10 @@ On Linux it is `sha256sum file.tar.gz`, on macOS `shasum -a 256 file.tar.gz`. Th
 By itself Weavr looks for one thing: once a day it asks weavr.dev for a newer version. Only if there is one, it also asks github.com, and installs it if both name the same file. The requests say nothing about you, your terminals or your projects, and `weavr update --off` turns them off. Every other connection begins with something you do:
 
 - After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`.
-  - **What the server keeps:** your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom, about which terminal and when.
+  - **What the server keeps:** your GitHub account, the names of your computers and your teams, the public key of each of your computers, the permissions you gave, and for each question who asked whom, about which terminal and when.
   - **What it knows while you are connected:** the names, descriptions and states of the terminals you shared.
-  - **What passes through it:** questions, answers and messages between you and your teammates, and the names of the team commands you show them. It could read them on the way; it does not store them. A terminal of yours that you open in a browser, or that a teammate watches, passes through encrypted, so the server cannot read it.
+  - **What passes through it:** questions, answers and messages between you and your teammates, and the names of the team commands you show them. It stores none of them. Messages are encrypted on the computer of whoever writes, for the computers of the readers; nobody outside the project has reviewed that. So assume that the server could read questions, answers and messages on the way, and put no passwords or keys into any of them.
+  - **Your terminals in a browser:** a terminal of yours that you open there, or that a teammate watches, passes through encrypted, so the server cannot read it.
 - If you say yes to the daily count, Weavr tells app.weavr.dev once a day which version you have, for which system, and which mods from the public gallery are on: no name, no identifier. It asks once, in the app or in the terminal interface. Without a yes nothing is sent. `weavr count` shows exactly what goes, and `weavr count --off` ends it.
 - In the desktop app, a mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
 - The AI tools you run in Weavr make connections of their own; what those send is up to them.

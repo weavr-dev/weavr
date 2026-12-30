@@ -510,21 +510,24 @@ weavr team use etkin olanı değiştirir.
 Kullanım: weavr team <KOMUT>
 
 Komutlar:
-  create    Ekip kur; sahibi sen olursun
-  use       Etkin ekibi, komutların çalıştığı ekibi seç
-  sessions  Ekip arkadaşlarının seninle paylaştığı terminalleri ve durumlarını listele
-  members   Ekibin üyelerini ve rollerini listele
-  invite    Bir kişiyi ya da --open ile kodu ilk kullananı davet et
-  invites   Henüz kullanılmamış davetleri listele
-  uninvite  Henüz kullanılmamış bir daveti iptal et
-  join      Davet edildiğin ekibe katıl
-  role      Bir üyenin ekipteki rolünü değiştir
-  remove    Bir üyeyi ekipten çıkar
-  leave     Ekipten ayrıl
-  transfer  Ekibi başka bir üyeye devret; sen yönetici olarak kalırsın
-  rename    Ekibe yeni bir ad ver
-  delete    Ekibi herkes için sil; adını yazman istenir
-  help      Bu yardımı ya da bir komutun yardımını göster
+  create     Ekip kur; sahibi sen olursun
+  use        Etkin ekibi, komutların çalıştığı ekibi seç
+  sessions   Ekip arkadaşlarının seninle paylaştığı terminalleri ve durumlarını listele
+  members    Ekibin üyelerini ve rollerini listele
+  computers  Ekibin bilgisayarlarını ve burada nasıl tanındıklarını listele
+  compare    Bu bilgisayarı bir ekip arkadaşınınkiyle, telefonda okunan bir kodla karşılaştır
+  confirm    Yeni bir bilgisayarın gerçekten onun olduğunu, ona sorduktan sonra söyle
+  invite     Bir kişiyi ya da --open ile kodu ilk kullananı davet et
+  invites    Henüz kullanılmamış davetleri listele
+  uninvite   Henüz kullanılmamış bir daveti iptal et
+  join       Davet edildiğin ekibe katıl
+  role       Bir üyenin ekipteki rolünü değiştir
+  remove     Bir üyeyi ekipten çıkar
+  leave      Ekipten ayrıl
+  transfer   Ekibi başka bir üyeye devret; sen yönetici olarak kalırsın
+  rename     Ekibe yeni bir ad ver
+  delete     Ekibi herkes için sil; adını yazman istenir
+  help       Bu yardımı ya da bir komutun yardımını göster
 
 Seçenekler:
   -h, --help  Bu yardımı göster
@@ -569,6 +572,43 @@ Kullanım: weavr team members [SEÇENEKLER]
 Seçenekler:
       --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
       --json         Sonucu betikler için JSON olarak yaz
+  -h, --help         Bu yardımı göster
+
+##### weavr team computers
+Ekibin bilgisayarlarını ve burada nasıl tanındıklarını listele
+
+Kullanım: weavr team computers [SEÇENEKLER]
+
+Seçenekler:
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+      --json         Sonucu betikler için JSON olarak yaz
+  -h, --help         Bu yardımı göster
+
+##### weavr team compare
+Bu bilgisayarı bir ekip arkadaşınınkiyle, telefonda okunan bir kodla karşılaştır
+
+Kullanım: weavr team compare [SEÇENEKLER] <@KULLANICI>
+
+Argümanlar:
+  <@KULLANICI>  Ekip arkadaşın, @kullanıcı
+
+Seçenekler:
+      --enter        Kod göstermek yerine onun okuduğu kodu yaz
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
+  -h, --help         Bu yardımı göster
+
+##### weavr team confirm
+Yeni bir bilgisayarın gerçekten onun olduğunu, ona sorduktan sonra söyle
+
+Kullanım: weavr team confirm [SEÇENEKLER] <@KULLANICI> [BİLGİSAYAR]
+
+Argümanlar:
+  <@KULLANICI>  Ekip arkadaşın, @kullanıcı
+  [BİLGİSAYAR]  Birden çok bilgisayar bekliyorsa hangisi; adı ya da kimliği
+
+Seçenekler:
+      --yes          Önce sormadan yap
+      --team <EKİP>  Etkin ekip yerine başka bir ekip: adı ya da kimliği
   -h, --help         Bu yardımı göster
 
 ##### weavr team invite
@@ -767,9 +807,11 @@ Hesabındaki bilgisayarları listele, birini adlandır ya da çıkar
 Kullanım: weavr devices [SEÇENEKLER] [KOMUT]
 
 Komutlar:
-  rename  Bilgisayara hesapta yeni bir ad ver
-  remove  Bilgisayarı hesaptan çıkar; bağlantısı hemen kesilir
-  help    Bu yardımı ya da bir komutun yardımını göster
+  rename   Bilgisayara hesapta yeni bir ad ver
+  remove   Bilgisayarı hesaptan çıkar; bağlantısı hemen kesilir
+  confirm  Yeni bilgisayarının gösterdiği kodu yaz; mesajların oraya da gitsin
+  code     Bu bilgisayarın kodunu göster; hesabındaki başka bir bilgisayara yazılır
+  help     Bu yardımı ya da bir komutun yardımını göster
 
 Seçenekler:
       --json  Sonucu betikler için JSON olarak yaz
@@ -797,6 +839,25 @@ Argümanlar:
 
 Seçenekler:
       --yes   Önce sormadan yap
+  -h, --help  Bu yardımı göster
+
+##### weavr devices confirm
+Yeni bilgisayarının gösterdiği kodu yaz; mesajların oraya da gitsin
+
+Kullanım: weavr devices confirm <BİLGİSAYAR>
+
+Argümanlar:
+  <BİLGİSAYAR>  Bilgisayarın weavr devices'ta görünen adı ya da kimliği
+
+Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr devices code
+Bu bilgisayarın kodunu göster; hesabındaki başka bir bilgisayara yazılır
+
+Kullanım: weavr devices code
+
+Seçenekler:
   -h, --help  Bu yardımı göster
 
 ##### weavr remote

@@ -1,4 +1,4 @@
-@ weavr 33af8ce (1.0.65) and weavr-app af6e352 (1.0.58)
+@ weavr 12727af (after 1.0.75) and weavr-app 9c1baf6 (1.0.63)
 
 # what-is-weavr.md
 What Weavr does, in short | w:README.md | You see who needs you.
@@ -232,6 +232,21 @@ Writing the answer oneself | h:inbox release | --text
 Rooms, 2,000 messages, 14 days | w:docs/specs/2026-12-25-conversation-4.md | S-1
 Waiting for a computer that is off | w:docs/specs/2026-12-25-conversation-4.md | S-2
 Messages are not kept on the server | a:locales/en.json | key:talk.passes
+For whom a message is encrypted | w:docs/specs/2026-12-29-conversation-10.md | M-1
+What goes as before, and until when | w:docs/specs/2026-12-29-conversation-10.md | No computer of a reader has a key
+The words "not encrypted" | a:locales/en.json | key:sealed.not_locked
+At a message | a:locales/en.json | key:sealed.mark
+A computer that keeps no key | w:docs/specs/2026-12-29-conversation-10.md | K-5
+A teammate's new computer, and the press | w:docs/specs/2026-12-29-conversation-10.md | N-4
+One's own new computer | a:locales/en.json | key:sealed.own_new_computer
+Comparing by a code | a:locales/en.json | key:sealed.compare_what
+Five minutes, five tries, once | a:locales/en.json | key:sealed.code_not_accepted
+A reinstalled computer: the old one goes first | w:docs/specs/2026-12-29-conversation-10.md | N-4
+Which keyrings, and that only GNOME's was tried | w:docs/kb/adr/0029-two-keyrings-on-linux.md | KeePassXC
+One's own computers from the first day, for two weeks | w:docs/specs/2026-12-29-conversation-10.md | a line names each of these for two weeks
+The commands about the computers of a team | w:apps/weavr/messages/en.json | key:help.cmd.team.computers
+The sign on a phone | w:apps/core/src/remote_access/messages.rs | const NOT_LOCKED
+A command runs by itself only after a press for that computer | w:docs/specs/2026-12-29-conversation-10.md | A command runs by itself (ADR-0026) only for a computer
 Enter and Shift+Enter | a:locales/en.json | key:talk.enter_sends
 Team commands | w:docs/specs/2026-12-25-conversation-4.md | ### 3.3 Team commands
 Nothing goes to an agent without a press | w:docs/specs/2026-12-25-conversation-4.md | C-4
@@ -336,6 +351,9 @@ The page comes from the server | w:docs/specs/2026-12-22-remote-1.md | ### 3.11 
 An account that was taken over | w:docs/kb/60-security.md | The owner's own account is taken over.
 A gate, not a hard boundary | w:docs/kb/60-security.md | This is a gate, not a hard boundary
 Messages of the team | w:docs/specs/2026-12-25-conversation-4.md | S-1
+What the server keeps for messages | w:docs/specs/2026-12-29-conversation-10.md | except the public key of each computer
+What a server that was taken over can do with messages | w:docs/kb/adr/0028-the-team-is-encrypted-between-its-computers.md | Give false keys from the first day
+Who writes to whom, and how long it is | w:docs/kb/adr/0028-the-team-is-encrypted-between-its-computers.md | about how long it is
 No connection without an account | w:apps/weavr/messages/en.json | key:status.local
 What the daily count sends, and only after a yes | w:docs/specs/2026-12-26-count-1.md | ### 3.2 What is sent
 Its connection is apart from the account | w:docs/specs/2026-12-26-count-1.md | AC-15
@@ -357,6 +375,8 @@ The folder on each system | w:crates/client/src/paths.rs | ProjectDirs::from
 Files of the service | w:crates/client/src/paths.rs | daemon.lock
 The socket on Linux and macOS | w:apps/core/src/ipc/transport.rs | weavr.sock
 account.json | w:crates/client/src/account.rs | account.json
+known-computers.json | w:apps/core/src/team_keys/known.rs | known-computers.json
+only-locked.json | w:apps/core/src/talk/last_day.rs | only-locked.json
 in-keyring.json | w:apps/core/src/credentials/desktop.rs | "in-keyring.json"
 app-star.json | a:src/ui/star.rs | -star.json
 count.json | w:apps/core/src/count.rs | count.json
@@ -366,6 +386,7 @@ Mods and designs | a:src/mods/store.rs | const FOLDER
 The last screen is never written down | w:docs/kb/60-security.md | never written to disk
 
 # troubleshooting.md
+The list of known computers cannot be read | w:apps/weavr/messages/en.json | key:error.computers_unreadable
 A blocked installation | s:install.ps1 | -
 weavr-core is missing | w:apps/weavr/messages/en.json | key:error.core_missing
 GitHub gave no answer | w:apps/weavr/messages/en.json | key:error.update_github_unreachable

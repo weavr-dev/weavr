@@ -226,7 +226,7 @@
   "error.code_time_over": "Kodu süresi içinde kimse yazmadı; artık çalışmıyor. Yenisi için komutu yeniden çalıştır.",
   "error.key_unreadable": "Sistem bu bilgisayarın anahtarını şu an vermiyor. Böyle kalırsa bilgisayarı yeniden başlat.",
   "error.key_lost": "Bu bilgisayarın anahtarı yok olmuş. Yenisi için weavr login çalıştır.",
-  "error.key_not_kept": "Bu sistem anahtarı yeniden başlatınca saklamıyor; bu yüzden bu bilgisayar karşılaştırılamaz.",
+  "error.key_not_kept": "Bu bilgisayar anahtarı yeniden başlatınca saklamıyor; bu yüzden karşılaştırılamaz.",
   "team.invites_none": "Bekleyen davet yok.",
   "team.invite_open": "kodu bilen herkes",
   "team.uninvited": "{team} ekibine davet iptal edildi.",

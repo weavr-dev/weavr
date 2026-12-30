@@ -63,7 +63,7 @@ Expected: `Link.send` and `EnvelopeHandler` of `relay`.
 | K-2 | The key is deleted when its person logs out or removes the account here, and by K-3. That the server no longer accepts this computer deletes neither the key nor the list of K-4: it only means that a login is needed |
 | K-3 | **A new login on the same computer.** The order is: the login is confirmed; its credential and its new key are stored; the earlier key introduces the new one (N-5, without a code, since both are here) and that is written down; only then the earlier key is deleted. The list of K-4 notes the earlier registration until then, so its key is found also when nothing else here knows that login any more. Neither key nor list goes when a login merely begins. If the service stops on the way, the next start goes on. 🟡 It has introduced the new one once every computer that gets messages from this account has confirmed it, and at the latest after 14 days, as long as a message waits; whoever was away longer sees a new computer (N-3), unless another one of the account told them meanwhile |
 | K-4 | **The list of known computers belongs to the account and stays,** as its messages do: over a logout, a new login, a removal and a switch. It has nothing confidential in it. One file has a part for each account, so a switch moves nothing |
-| K-5 | Where the secure store does not outlast a restart of the system, as on Linux today, no key is made. That computer goes on as in 3.5 without a key, and says so |
+| K-5 | Where nothing that outlasts a restart was given the login of this registration, no key is made. That computer goes on as in 3.5 without a key, and says so. On Linux the keyring of the desktop lasts and that of the kernel does not (ADR-0029). One that was used and is locked or silent now is not "none": K-1 holds. If the login is given to a lasting store later on, the key is made then, and named on a new link |
 
 ### 3.2 Which computers are known
 
@@ -134,7 +134,7 @@ A computer on the list is known in one of these ways:
 - 🟡 **What was named once counts on every later link.** Whether anybody was ever named here is asked of the lists of all accounts with this server and login (N-13), not of the link that stands. A second person with a login that is known already gets nothing unlocked, also without a computer.
 - So **once a key of a person is known, nothing goes to them or comes from them unlocked,** whatever a setting or the server says. An older second computer of theirs is silent until it is updated.
 
-**How the day is set.** The pull request that opens the feature for releases writes it into one place in the source: the planned day of the release and fourteen days. A build with the feature and without a day fails. The check before a release refuses the first one if fewer than ten days are left, and every later one whose day is later than that of the release before it. Only the service knows the day; surfaces show what it says.
+**How the day is set.** The pull request that opens the feature for releases writes it into one place in the source: the planned day of the release and fourteen days. A build with the feature and without a day fails. The check before a release refuses the first one if fewer than ten days are left, or 🟡 more than 21, which would be a wrong month or year. A later release has the same day, or an earlier one that is not over yet; a later one is refused. 🟡 Once the day is over it stays in the source as it was. It stands there once, comments included. Only the service knows the day; surfaces show what it says.
 
 **Which clock counts.** It is over when the latest of these is past the last day: the computer's clock, the server's time in `welcome`, the day the program was built, and the time inside a message that was taken. Once over, that is written down and stays. So a clock that is behind does not keep the old way open. One that is ahead ends it early, which is less convenient and not less safe.
 
@@ -231,9 +231,9 @@ An app that does not send `sealed` cannot tell what may run. It does not get mes
 | --- | --- |
 | Not locked, until the last day | Not encrypted for mert: Weavr is old there, or cannot keep a key. |
 | 🟡 The same for everybody: the server does not name `sealed.1`, and nobody was ever named here | Not encrypted: Weavr's server cannot do that yet. |
-| The same at this computer (K-5) | Not encrypted: this system does not keep a key over a restart. |
-| The same, and one's own account has a computer with a key | What you write here is not sent: this system does not keep a key over a restart. Use your other computer. |
-| The same, afterwards | Nothing can be sent or received here: this system does not keep a key over a restart. Use another computer. |
+| The same at this computer (K-5) | Not encrypted: this computer does not keep a key over a restart. |
+| The same, and one's own account has a computer with a key | What you write here is not sent: this computer does not keep a key over a restart. Use your other computer. |
+| The same, afterwards | Nothing can be sent or received here: this computer does not keep a key over a restart. Use another computer. |
 | Not locked, afterwards | mert cannot get this yet: Weavr is old there, or cannot keep a key. |
 | Refused, as not locked | mert wrote something that was not encrypted. It is not shown. Weavr has to be updated there. |
 | Somebody new | mert is new in the team. |
@@ -271,7 +271,7 @@ The words come from the catalogs, in English and Turkish.
 | D-4 | It is released without waiting for a review, and claims nothing before one | ✅ 2026-12-29, decided by: founder |
 | D-5 | A computer confirmed by a press introduces and removes nobody; own ones from first sight are not introduced | 🟡 |
 | D-6 | What an unconfirmed computer writes is held back and not marked: its text could ask for the very press it needs | 🟡 |
-| D-7 | No new dependency | 🟡 |
+| D-7 | No new dependency for the lock. The store on Linux has its own: ADR-0029 | 🟡 |
 | D-8 | Of a computer that cannot keep a key, of one's own account, of a lost key, how long a line stays, and `list_unreadable`, `not_sent_here` and `no_key_here`: as in 3.1, 3.3, 3.5, 4.3 and 5 | 🟡 2026-12-29, found while building the messages |
 
 No question is open: those of v1 are answered by D-2 to D-4 and ADR-0028.
@@ -300,9 +300,9 @@ No question is open: those of v1 are answered by D-2 to D-4 and ADR-0028.
 | AC-18 | An app from before gets no message with a command that may not run | 4.4 | Contract |
 | AC-19 | Each cell of the table in 3.5. A known key and a server that denies it: nothing unlocked leaves or is shown | 3.5 | Component |
 | AC-20 | The last day, the day after, and each of the four clocks alone past it; once over, also with the clock set back | 3.5, WR-TEST-02 | Core |
-| AC-21 | A build with the feature and no day fails; a later day than in the release before is refused | 3.5 | Check of a release |
+| AC-21 | A build with the feature and no day fails; a later day than in the release before is refused, 🟡 and so are a first one with more than 21 days, an earlier day that is over already, another day after the last one is over, and a file in which the day stands twice | 3.5 | Check of a release |
 | AC-22 | An older program, server and phone work until the last day as before | WR-CODE-18 | Contract |
-| AC-23 | Without a lasting store no key is made and the screen says so; a lost key asks for a login. Without an account no key is made and nothing connects | K-1, K-5, WR-PRD-01 | Component; path without an account |
+| AC-23 | Without a lasting store no key is made and the screen says so. A store that is locked makes nothing lost and nothing new, and its key is named once it can be read. A lost key asks for a login. Without an account no key is made and nothing connects | K-1, K-5, WR-PRD-01 | Component; path without an account |
 | AC-24 | From inside a session, a phone and a browser nothing can be confirmed, compared or removed | N-12 | Permission matrix |
 | AC-25 | R-1 to R-7 | 4.2 | Component |
 | AC-26 | Each case of section 5 and each code of 4.3 has its words in both languages, and command and app show the same list. No text says what section 5 holds back | Section 5 | Component |
@@ -326,7 +326,7 @@ Above all 3.2 and 3.5: every way in which a computer becomes confirmed or someth
 
 - **Lies from the first day** are seen only by comparing, an invented person only by the line in the room. ADR-0028 has the whole list.
 - **Reinstalling, or losing the state folder, is a new first day** for that computer.
-- **Linux** has no key until its store outlasts a restart; the login is lost there in the same way. After the last day messages stand still there. No app for Linux is published yet, so this concerns phones that read through such a computer.
+- **Linux without a keyring of a desktop,** such as a server, has no key; the login is lost there with a restart in the same way. After the last day messages stand still there. No app for Linux is published yet, so this concerns phones that read through such a computer.
 - A stolen computer can introduce others, and remove the honest ones, until its owner removes it. The rooms show both; comparing puts it right. If its word that an honest one is gone comes after its own removal, both are not confirmed (N-7), so this holds also after its owner took it out.
 - A computer that is removed on the web is no longer named by the server. No computer tells teammates so; only taking it out at a computer does.
 - 🟡 Where the list of the earlier computer has another name for somebody than the server says now, as after a change of their login, they wait for a press or a code at the new computer.

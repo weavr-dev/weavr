@@ -9,13 +9,6 @@
 //! The lock knows neither the disk, the network nor the clock. Left to whoever calls it: which
 //! computers are known, that an id comes once, that the clocks agree, and how long a code lives.
 //! [`Keeper`] and [`Keys`] answer the first of these, from the secure store and one file.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the parts of `conversation-10` that call it come after it"
-    )
-)]
 
 mod check;
 mod joining;
@@ -38,15 +31,19 @@ pub(crate) use {
     named::Keys,
 };
 
+pub(crate) use {
+    lock::{About, NotOpened, Room, Talk},
+    note::Note,
+    who::{AccountId, Here, MessageId, TeamId, There},
+};
+
 #[cfg(test)]
 pub(crate) use known::while_nobody_else;
 
-#[cfg_attr(not(test), expect(unused_imports, reason = "as above"))]
+#[cfg(test)]
 pub(crate) use {
     check::{Code, NotCompared, Showing, Typing},
-    lock::{About, LockedTalk, NotLocked, NotOpened, Room, Talk},
-    note::{Introduced, Note},
-    who::{
-        AccountId, Computer, DeviceId, Here, MessageId, NotValid, PublicKey, TeamId, TeamKey, There,
-    },
+    lock::{LockedTalk, NotLocked},
+    note::Introduced,
+    who::{Computer, DeviceId, NotValid, PublicKey, TeamKey},
 };

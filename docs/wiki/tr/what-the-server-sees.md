@@ -31,19 +31,20 @@ Weavr'ın içinde iki şey kendi bağlantısını kurar. Bir mod yalnızca [izin
 | Ne | Nerede durur | Sunucu görür mü? |
 | --- | --- | --- |
 | Terminallerinde yazanlar, proje yolları, ortam değişkenleri, dosyalar | Yalnızca bilgisayarında | Hayır |
-| Ekip arkadaşına soru ve yanıtı | İki bilgisayarda | Geçerken evet. Orada saklanmaz |
-| Ekip mesajları | Yazanların ve okuyanların bilgisayarlarında | Geçerken evet. Orada saklanmaz |
+| Ekip arkadaşına soru ve yanıtı | İki bilgisayarda | Ondan geçerler ve orada saklanmazlar. Fazlası tablonun altında |
+| Ekip mesajları | Yazanların ve okuyanların bilgisayarlarında | Ondan geçerler ve orada saklanmazlar. Fazlası tablonun altında |
 | Bilgisayarınla kendi telefonun arasında giden ekip mesajları | Yalnızca iki uçta | Hayır, ikisinin arasında şifrelidir. Ekip arkadaşlarına giderken yukarıdaki gibi geçerler |
 | Kendi tarayıcındaki terminallerin | Yalnızca iki uçta | Hayır, bilgisayarınla tarayıcın arasında şifrelidir |
 | Bir ekip arkadaşının [canlı izlediği](sharing.md) terminal | Yalnızca iki uçta | Hayır, bilgisayarınla onun tarayıcısı arasında şifrelidir. Kimin hangi terminale bağlı olduğunu, ne zaman ve ne kadar veri geçtiğini görür |
 | Paylaştığın terminallerin adı, açıklaması ve durumu; gösterdiğin ekip komutlarının adları | Bilgisayarında | Bağlıyken evet |
 | Bilgisayarında uzaktan erişimin açık olup olmadığı | Bilgisayarında | Bağlıyken evet. Orada saklanmaz |
 | Bir bilgisayardaki bir ajanın bittiği ya da seni beklediği; yalnızca bir telefonda bildirimleri açtıysan | Telefona geçer | Evet: hangi bilgisayar ve ne zaman; hangi ajan ya da terminal olduğunu görmez. Orada saklanmaz |
-| Hesap, bilgisayarlarının ve ekiplerinin adları, üyeler ve kiminle ne paylaşıldığı | Sunucuda | Evet |
+| Hesap, bilgisayarlarının ve ekiplerinin adları, üyeler ve kiminle ne paylaşıldığı | Sunucuda | Evet. Bilgisayarlarının adlarını ekip arkadaşlarının bilgisayarlarına söyler |
+| Her bilgisayarının açık anahtarı; başkaları onun için [mesaj şifreler](team-messages.md) | Sunucuda | Evet. Ekip arkadaşlarının bilgisayarları onu oradan alır |
 | Kimin kime, hangi terminal için, ne zaman sorduğu ve ulaşıp ulaşmadığı | Sunucuda ve bilgisayarında | Evet, içeriği olmadan |
 | Bu bilgisayarın anahtarları ve girişi | Sisteminin güvenli deposunda | Yalnızca kendisinin verdiklerini |
 
-Yoldaki her şey şifrelidir. Sorularda, yanıtlarda ve mesajlarda bu şifrelemenin bir ucu sunucudur; bu yüzden onları iletirken okuyabilir. **Bir soruya, yanıta ya da mesaja parola ve anahtar yazma.**
+**Sorular, yanıtlar ve mesajlar.** Yolda hepsi, tarayıcıdaki kilitli bir sayfa gibi korunur. Mesajlar ayrıca yazanın bilgisayarında, okuyacak olanların bilgisayarları için şifrelenir. Bu başladıktan sonraki ilk iki hafta boyunca, Weavr'ı daha eski olan ya da anahtar saklayamayan birine giden mesaj yine bu şifreleme olmadan gider; bunu nasıl göreceğin [ekip mesajları](team-messages.md) sayfasında. Bu şifrelemeyi proje dışından kimse incelemedi. Bu yüzden sunucunun bunların hepsini geçerken okuyabileceğini varsay: **bir soruya, yanıta ya da mesaja parola ve anahtar yazma.** Sunucu ayrıca kimin kime, ne zaman, hangi bilgisayardan yazdığını bilir ve bir mesajın aşağı yukarı ne kadar uzun olduğunu görür.
 
 **Telefonundaki bildirimler.** Telefondaki Weavr uygulamasında açana kadar kapalıdırlar. Ondan önce bilgisayarın böyle bir şey göndermez. Açınca bilgisayarın sunucuya ajanlarından birinin bittiğini ya da beklediğini söyler; ajanın, terminalin ya da çalışma alanının adı ve hiçbir metin gitmez. Sunucu bilgisayarın adını ve tek bir cümleyi Google'ın bildirim servisiyle, iPhone'da Apple'ınkiyle de iletir; bu şirketler bunu görebilir. Bunun için sunucu telefonunun bir adresini ve dilini tutar: orada bildirimleri kapatana, telefonu kaldırana ya da telefonda çıkış yapana kadar. Bir telefon istese de tek bir bilgisayar için bitirmek istersen orada uygulamadaki **Ayarlar** → **Uzaktan erişim** altından kapat ya da `weavr remote notices off` çalıştır.
 
@@ -68,7 +69,9 @@ Güvenlik üzerine bir sayfa bunu da söylemelidir.
 - Uzaktan erişim kapalıysa hiçbir tarayıcın terminallerine ulaşmaz; sen açana kadar da kapalıdır. Bir ekip arkadaşının tarayıcısı yalnızca canlı paylaştığın o tek terminale, paylaştığın sürece ulaşır.
 - Terminallerini tarayıcıda kullanıyorsan: o sayfa aynı sunucudan gelir. Ele geçirilmiş bir sunucu değiştirilmiş bir sayfa gönderebilir. Böyle bir sayfa, eşleştirdiğin bir tarayıcıda açıkken ekranı okuyabilir ve senin adına yazabilir. Şifreleme buna karşı korumaz. Bu yüzden gerekmediğinde uzaktan erişimi kapat.
 - Bir ekip arkadaşın bir terminalini canlı izliyorsa: o sayfa da aynı sunucudan gelir. Değiştirilmiş bir sayfa, arkadaşının gördüğünü saldırgana gösterebilir; bu, paylaşıldığı sürece o tek terminaldir. Şifreleme buna karşı korumaz; onu proje dışından kimse de henüz incelemedi. Bu riski izleme için göze alıyoruz, çünkü bu yolla kimse yazamaz: bilgisayarın reddeder. Bu yüzden yalnızca görülmesinde sakınca olmayanı canlı paylaş, işin bitince de bitir.
-- Soruları, yanıtları ve mesajları geçerken okuyabilir.
+- Soruları, yanıtları ve mesajları geçerken okuyabileceğini varsay.
+- Mesajları tutabilir ya da uydurma birini ekibinin üyesi gibi gösterebilir. Oda o zaman ekipte yeni biri olduğunu söyler.
+- Yanlış anahtar söyleyebilir; böylece sana bir ekip arkadaşının adıyla yazabilir ya da birbirinize yazdıklarınızı değiştirebilir. Bunu, bilgisayarın o kişiyi ilk kez duymadan önce yaptıysa ancak [kodla karşılaştırınca](team-messages.md) fark edersin.
 - Sen izin vermişsin ya da bir ekip arkadaşın soru sormuş gibi gösterebilir, çünkü bunlar sunucu üzerinden gelir. Bilgisayarının bunu kendi başına nasıl denetleyeceği hâlâ açık bir sorudur; [güvenlik belgesi](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md) de bunu söyler.
 
 **Biri GitHub hesabını ya da girişini ele geçirirse.** Bununla terminallerine ulaşamaz: onun için bir tarayıcının, bilgisayarında gösterilen kodla eşleşmesi gerekir. Terminalini canlı paylaştığın ekip arkadaşının girişi için de böyledir: senden kodu almadan hiçbir şey açmaz. Ama ekiplerinde senin adına davranabilir. Tanımadığın bilgisayarları `weavr devices remove` ile çıkar.
