@@ -318,7 +318,9 @@ async fn an_agent_that_waits_is_told_once_a_phone_wants_it() {
 }
 
 /// `conversation-9`: the whole way between the phone and the relay, with the teams that the relay
-/// knows. The phone's words leave as the computer's own.
+/// knows. The phone's words leave as the computer's own. This relay does not know locked messages, and
+/// nobody was ever named: where they are built in, all of it has the sign for that
+/// (`conversation-10` 3.4).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
     let mut relay = Relay::start().await;
@@ -332,7 +334,15 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
     let commands = json!({"account": ACCOUNT, "own": ["review"], "hidden": ["diary"]});
     let kept = json!({"messages": [], "commands": commands});
     std::fs::write(home.path().join("talk.json"), kept.to_string()).unwrap();
-    assert!(weavr(&home, &["status"]).status.success());
+    // Whatever day the program names: on this one messages still go as they are.
+    let mut starts = home.command(&["status"]);
+    let started = starts.env("WEAVR_LAST_DAY", "2999-12-31").output();
+    assert!(started.unwrap().status.success());
+    let seals = cfg!(feature = "lock-messages");
+    let signed = |text: &str| match seals {
+        true => format!("\u{1F513} {text}"),
+        false => text.to_owned(),
+    };
     let mut link = relay.link_with(&["talk", "talk.commands"]).await;
     let mut names = text_of(&mut link).await;
     while names["type"] != "talk_commands" {
@@ -350,7 +360,9 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
     }
     let rooms = talk["rooms"].as_array().unwrap();
     let names: Vec<&str> = rooms.iter().map(|r| r["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["Shop", "deniz", "elif"]);
+    let sign = if seals { " \u{1F513}" } else { "" };
+    let all = ["Shop", "deniz", "elif"].map(|name| format!("{name}{sign}"));
+    assert_eq!(names, all);
     page.ask(json!({"type": "talk_page", "room": "team_1", "before": null}))
         .await;
     assert_eq!(page.until("talk_page").await["messages"], json!([]));
@@ -385,7 +397,7 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
     let mine = page.until("talk_change").await["messages"][0].clone();
     assert_eq!(
         (&mine["text"], &mine["written_on"]),
-        (&json!(words), &json!("Weavr app on Pixel 8"))
+        (&json!(signed(words)), &json!("Weavr app on Pixel 8"))
     );
 
     let body = json!({"from": {"login": "elif", "device": "pc"}, "text": "I look at it.",
@@ -397,7 +409,7 @@ async fn a_phone_reads_and_writes_the_teams_messages_through_its_computer() {
     let heard = page.until("talk_change").await["messages"][0].clone();
     assert_eq!(
         (&heard["from"], &heard["text"]),
-        (&json!("elif"), &json!("I look at it."))
+        (&json!("elif"), &json!(signed("I look at it.")))
     );
 
     // Taking away is free to everyone, and an open phone gets no more. Letting it is not.

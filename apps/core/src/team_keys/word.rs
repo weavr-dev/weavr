@@ -62,6 +62,31 @@ impl Way {
     }
 }
 
+impl Person {
+    /// Another computer has them under this login. Where it is not that of this list, nobody can
+    /// tell whose name it is, and a room has that name.
+    fn has_the_login(&mut self, login: &str, now: i64) {
+        if self.login.eq_ignore_ascii_case(login) {
+            return;
+        }
+        (self.called, self.same_login) = (Some(login.to_owned()), true);
+        for computer in &mut self.computers {
+            if computer.way == Way::FirstSight {
+                computer.is_in_doubt(Doubt::SameLogin, now);
+            }
+        }
+    }
+}
+
+impl KnownComputer {
+    /// Another computer has it with this key. Of two nobody can tell which is right (N-10).
+    fn has_the_key(&mut self, key: &PublicKey, now: i64) {
+        if self.key.as_ref().is_some_and(|known| known != key) {
+            self.told_other.get_or_insert(now);
+        }
+    }
+}
+
 impl Known {
     /// Whose computer this is, and where both stand.
     fn place(&self, device: &DeviceId) -> Option<(usize, usize)> {
@@ -262,7 +287,7 @@ impl Known {
         if is_better {
             (computer.way, computer.since_ms) = (gives, now);
         }
-        if !name.is_empty() {
+        if computer.name.is_empty() {
             computer.name = name;
         }
     }
@@ -462,15 +487,8 @@ impl Known {
             for came in person.teams.values_mut() {
                 came.take_if(|at| *at == first_ms);
             }
-            let is_called_so = person.login.eq_ignore_ascii_case(said.login);
-            if !is_called_so && !is_own(&said.account) {
-                // Whose name it is, the two lists do not agree on, and a room has that name.
-                (person.called, person.same_login) = (Some(said.login.to_owned()), true);
-                for computer in &mut person.computers {
-                    if computer.way == Way::FirstSight {
-                        computer.is_in_doubt(Doubt::SameLogin, now);
-                    }
-                }
+            if !is_own(&said.account) {
+                person.has_the_login(said.login, now);
             }
             let named: BTreeSet<_> = said.computers.iter().map(|c| &c.device).collect();
             for computer in &mut person.computers {
@@ -483,6 +501,33 @@ impl Known {
             }
         }
         self.notes_who_has_a_key();
+    }
+
+    /// The same list where it is not taken: only what it has otherwise is noted, as if it were.
+    pub(super) fn compares_list(&mut self, own: &Account, people: &[PersonComputers], at: At) {
+        // A computer that was there before has its own name for them, and they may have changed it.
+        let is_new = self.logged_in_lately(at.now);
+        for said in people.iter().filter_map(Said::read) {
+            let Some(who) = self.people.iter().position(|p| p.account == said.account) else {
+                continue;
+            };
+            let is_own = said.account.as_str() == own.account_id;
+            if is_new && !is_own && is_login(said.login) {
+                self.people[who].has_the_login(said.login, at.now);
+            }
+            let person = &mut self.people[who];
+            for said in &said.computers {
+                let its = person
+                    .computers
+                    .iter_mut()
+                    .find(|c| c.device == said.device);
+                if let (Some(computer), Some(key)) = (its, &said.key)
+                    && !computer.way.needs_a_code()
+                {
+                    computer.has_the_key(key, at.now);
+                }
+            }
+        }
     }
 
     fn is_listed(&mut self, own: &Account, whose: (usize, bool), said: &SaidComputer, at: At) {
@@ -511,11 +556,8 @@ impl Known {
             return;
         }
         let Some(named) = &said.key else { return };
-        match &computer.key {
-            Some(key) if key != named => {
-                computer.told_other.get_or_insert(now);
-            }
-            Some(_) => {}
+        match computer.key {
+            Some(_) => computer.has_the_key(named, now),
             None => computer.has_its_first_key(named, at),
         }
     }

@@ -469,7 +469,8 @@ impl Keys {
         true
     }
 
-    /// Takes a part of the list of a computer, right after the two compared and each part once.
+    /// Takes a part of the list of a computer, or only compares it, right after the two compared and
+    /// each part once.
     /// Whether it is to be confirmed.
     fn takes(
         &self,
@@ -485,12 +486,14 @@ impl Keys {
             tracing::warn!("a list that nobody asked for is not taken");
             return false;
         };
-        // One that was there before has no use for it, and says that it need not come again.
-        if !trusted.takes || trusted.taken.contains(id) {
+        if trusted.taken.contains(id) {
             return true;
         }
         let (since, at) = (trusted.since, self.at(now));
-        let take = |known: &mut Known| known.takes_list(account, people, since, at);
+        let take = |known: &mut Known| match trusted.takes {
+            true => known.takes_list(account, people, since, at),
+            false => known.compares_list(account, people, at),
+        };
         let is_taken = self.change(account, take).is_some();
         if is_taken {
             trusted.taken.insert(id.to_owned());
@@ -710,12 +713,16 @@ impl Keys {
         known.shown_one(account, device.as_str())
     }
 
-    /// The one of this person's own computers with that name or id, if the list has just one.
+    /// The one of this person's own computers that has or had that name, or has that id, if the list
+    /// has just one.
     pub(crate) fn own_computer(&self, account: &Account, wanted: &str) -> Option<KnownComputer> {
         let own = self.people(account, None).ok()?;
         let all = own.into_iter().flat_map(|person| person.computers);
         let wanted_name = wanted.to_lowercase();
-        let mut its = all.filter(|c| c.device == wanted || c.name.to_lowercase() == wanted_name);
+        let is_called = |name: &String| name.to_lowercase() == wanted_name;
+        let mut its = all.filter(|c| {
+            c.device == wanted || is_called(&c.name) || c.before.as_ref().is_some_and(is_called)
+        });
         its.next().filter(|_| its.next().is_none())
     }
 

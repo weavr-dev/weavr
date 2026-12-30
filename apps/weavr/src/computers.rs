@@ -8,6 +8,8 @@ use weavr_client::{
     KnownBy, KnownComputer, KnownPerson, LineCase, PairCode, TalkLine, TalkList, now_ms,
 };
 
+use weavr_types::iso8601_utc;
+
 use crate::account::Account;
 use crate::commands::{
     EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, EXIT_USAGE, Failure, Outcome,
@@ -85,6 +87,39 @@ fn how(m: &Messages, computer: &KnownComputer) -> String {
     }
 }
 
+/// Its name, with the one under which it was first known here where that is another one.
+fn called(m: &Messages, computer: &KnownComputer) -> String {
+    let name = printable(&computer.name);
+    match &computer.before {
+        Some(before) => m.fmt(
+            "computers.before",
+            &[("name", &name), ("before", &printable(before))],
+        ),
+        None => name,
+    }
+}
+
+/// What to ask before a computer is taken out of the account: under which names it is known here,
+/// and since when. `None` where the service does not say it.
+pub(crate) async fn before_removing(
+    conn: &mut Connection,
+    m: &Messages,
+    device: &str,
+) -> Option<(String, String)> {
+    let known = conn.call(Request::Computers { team: None }).await.ok()?;
+    let Response::Computers { people } = known else {
+        return None;
+    };
+    known_as(m, &people, device)
+}
+
+fn known_as(m: &Messages, people: &[KnownPerson], device: &str) -> Option<(String, String)> {
+    let mut all = people.iter().flat_map(|person| &person.computers);
+    let its = all.find(|c| c.device == device && c.since_ms > 0)?;
+    let day = iso8601_utc(its.since_ms).get(..10)?.to_owned();
+    Some((called(m, its), day))
+}
+
 /// A row for each computer, and for whoever has none; then what waits for the person here.
 fn rows(m: &Messages, me: &str, people: &[KnownPerson]) -> Vec<String> {
     let mut rows = vec![m.get("computers.header")];
@@ -105,10 +140,11 @@ fn rows(m: &Messages, me: &str, people: &[KnownPerson]) -> Vec<String> {
             rows.push(format!("{who}\t-\t{}", m.get(none)));
         }
         for computer in &person.computers {
-            let name = printable(&computer.name);
-            rows.push(format!("{who}\t{name}\t{}", how(m, computer)));
+            let (name, all) = (printable(&computer.name), called(m, computer));
+            rows.push(format!("{who}\t{all}\t{}", how(m, computer)));
             let names = [("login", &*login), ("computer", &*name)];
             if computer.by_press {
+                let names = [("login", &*login), ("computer", &*all)];
                 waits.push(m.fmt("computers.ask_them", &names));
             } else if is_me && computer.known == KnownBy::NotConfirmed && computer.has_key {
                 waits.push(m.fmt("computers.ask_code", &names));
@@ -154,7 +190,10 @@ fn waiting<'a>(
     wanted: Option<&str>,
 ) -> Result<&'a KnownComputer, Failure> {
     let is_wanted = |c: &&KnownComputer| {
-        wanted.is_none_or(|w| c.device == w || c.name.to_lowercase() == w.to_lowercase())
+        let names = || [Some(&c.name), c.before.as_ref()].into_iter().flatten();
+        wanted.is_none_or(|w| {
+            c.device == w || names().any(|name| name.to_lowercase() == w.to_lowercase())
+        })
     };
     let computers = person.into_iter().flat_map(|p| &p.computers);
     let waits: Vec<_> = computers.filter(|c| c.by_press).filter(is_wanted).collect();
@@ -167,7 +206,7 @@ fn waiting<'a>(
         several => {
             let names = several
                 .iter()
-                .map(|c| format!("\"{}\" ({})", printable(&c.name), printable(&c.device)));
+                .map(|c| format!("\"{}\" ({})", called(m, c), printable(&c.device)));
             let names = names.collect::<Vec<_>>().join(", ");
             let names = [("login", login), ("names", &names)];
             Err(failure(EXIT_USAGE, m.fmt("error.computer_which", &names)))
@@ -188,7 +227,7 @@ pub(crate) async fn confirm_theirs(
     let login = printable(&login);
     let person = known.iter().find(|p| p.account == account);
     let computer = waiting(m, &login, person, wanted)?;
-    let name = printable(&computer.name);
+    let name = called(m, computer);
     let names = [("login", &*login), ("computer", &*name)];
     let texts = ("error.confirm_computer", "prompt.confirm_computer");
     confirm(m, yes, texts, &names)?;
@@ -368,6 +407,8 @@ mod tests {
             known,
             has_key,
             by_press,
+            before: None,
+            since_ms: 0,
         }
     }
 
@@ -431,6 +472,36 @@ Somebody writes as @elif from \"Desk[2Jtop\". Call @elif and ask, then: weavr te
         );
         let alone = rows(&m, "acc_deniz", &[person("deniz", vec![])]);
         assert_eq!(alone[1..], ["you, @deniz\t-\tno other computer"]);
+    }
+
+    /// N-7: a name is what the server says, so the one from before stands beside it.
+    #[test]
+    fn n_7_a_computer_with_another_name_is_shown_with_both() {
+        for (language, both) in [
+            ("en", "Laptop, before: Desktop"),
+            ("tr", "Laptop, önceden: Desktop"),
+        ] {
+            let m = Messages::for_language(language);
+            let renamed = KnownComputer {
+                before: Some("Desktop".into()),
+                since_ms: 1_764_720_000_000,
+                ..computer("Laptop", KnownBy::NotConfirmed, true, true)
+            };
+            let all = [person("elif", vec![renamed])];
+            assert!(rows(&m, "acc_deniz", &all)[1].contains(&format!("\t{both}\t")));
+            let known = known_as(&m, &all, "dev_Laptop").unwrap();
+            assert_eq!(known, (both.to_owned(), "2025-12-03".to_owned()));
+            assert_eq!(known_as(&m, &all, "dev_other"), None);
+            // By either name: the person knows the one, the server says the other.
+            for wanted in ["laptop", "desktop"] {
+                assert!(waiting(&m, "elif", Some(&all[0]), Some(wanted)).is_ok());
+            }
+            let asks = m.fmt(
+                "prompt.device_remove_known",
+                &[("name", both), ("day", &known.1)],
+            );
+            assert!(asks.contains(both) && asks.contains("2025-12-03"), "{asks}");
+        }
     }
 
     #[test]

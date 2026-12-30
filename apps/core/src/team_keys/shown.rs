@@ -45,10 +45,12 @@ impl Known {
         let named = person.computers.iter().filter(|c| !c.name.is_empty());
         let computers = named.map(|c| weavr_client::KnownComputer {
             device: c.device.as_str().to_owned(),
-            name: c.name.clone(),
+            name: c.called.as_ref().unwrap_or(&c.name).clone(),
             known: known_by(c.way),
             has_key: c.key.is_some(),
             by_press: self.waits_for(own, person, c) == Some(WaitsFor::APress),
+            before: c.called.is_some().then(|| c.name.clone()),
+            since_ms: c.first_ms,
         });
         KnownPerson {
             account: person.account.as_str().to_owned(),
@@ -75,7 +77,7 @@ impl Known {
                     account: Some(person.account.as_str().to_owned()),
                     login: Some(person.login.clone()),
                     device: Some(computer.device.as_str().to_owned()),
-                    computer: Some(computer.name.clone()),
+                    computer: Some(computer.in_words()),
                     other,
                     ..line(case, at_ms)
                 }));
@@ -121,7 +123,7 @@ impl Known {
             }
             Way::NotConfirmed(why) => match self.waits_for(own, person, computer) {
                 Some(WaitsFor::Another(other)) => {
-                    let new = (LineCase::NewComputer, since, Some(other.name.clone()));
+                    let new = (LineCase::NewComputer, since, Some(other.in_words()));
                     return [Some(new), None];
                 }
                 Some(WaitsFor::APress) => Some(match why {
