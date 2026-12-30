@@ -99,7 +99,7 @@ The parts are one card, where its first message stands:
 | Parts are missing | "osman gave the team /review. It waits for the rest (1 of 2)." | — |
 | The maker | "You gave the team /review." and how far it came, as at a message | Read |
 
-The notice about a new message and the words for whoever hears the screen say the same sentence, never the raw text. An offer cannot be given to an agent as a message.
+Whoever hears the screen hears the same sentence, never the raw text. The notice about a new message says who wrote, as for every message, and comes once. An offer cannot be given to an agent as a message.
 
 ### 3.5 Reading and turning on
 
