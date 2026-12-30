@@ -121,6 +121,29 @@ fn has_another<'a>(
     people.any(|p| p.account != than.account && same(&p.login, login))
 }
 
+/// The logins that teammates can have for the person of this computer beside that of the login here:
+/// the one that they came with, and what the server calls them now. None that is somebody else's.
+pub(super) fn others_of(known: &Known, me: &Account) -> Vec<String> {
+    let has = |p: &Person, name: &str| {
+        let called = p.called.as_deref();
+        same(&p.login, name) || called.is_some_and(|called| same(called, name))
+    };
+    let mut all: Vec<String> = Vec::new();
+    if let Some(own) = known.person(&me.account_id) {
+        for name in [Some(&own.login), own.called.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let others = known.people.iter().filter(|p| p.account != own.account);
+            let is_taken = { others }.any(|p| has(p, name));
+            if !is_taken && !same(name, &me.login) && !all.contains(name) {
+                all.push(name.clone());
+            }
+        }
+    }
+    all
+}
+
 /// Whether somebody else is meant by the login that a person saw.
 pub(super) fn is_other(person: &Person, seen: Option<&str>) -> bool {
     seen.is_some_and(|seen| !same(seen, &person.login))

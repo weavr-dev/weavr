@@ -35,16 +35,25 @@ impl Pc {
 
     /// Logged in, and not linked with a key yet.
     async fn of(login: &str, server: &str) -> Pc {
+        Pc::called(&format!("{login}s computer"), login, server).await
+    }
+
+    async fn called(name: &str, login: &str, server: &str) -> Pc {
         let dir = tempfile::tempdir().unwrap();
         let handler = started(&StatePaths::at(dir.path()));
-        Pc { handler, dir }.logs_in(login, server).await
+        Pc { handler, dir }.logs_in_as(name, login, server).await
     }
 
     async fn logs_in(self, login: &str, server: &str) -> Pc {
+        let name = format!("{login}s computer");
+        self.logs_in_as(&name, login, server).await
+    }
+
+    async fn logs_in_as(self, name: &str, login: &str, server: &str) -> Pc {
         let pc = self;
         let begun = pc.ask(Request::LoginStart {
             server: server.into(),
-            name: format!("{login}s computer"),
+            name: name.into(),
             dev: Some(login.into()),
             replace_removed: false,
             change: false,
@@ -62,9 +71,11 @@ impl Pc {
         panic!("the login was not confirmed");
     }
 
-    fn starts_again(self) -> Pc {
+    /// The service ends, and its link with it, as when its process ends.
+    async fn starts_again(self) -> Pc {
         let Pc { handler, dir } = self;
         let paths = handler.paths.clone();
+        handler.link.close().await;
         drop(handler);
         let handler = started(&paths);
         background::start(&handler);
@@ -94,7 +105,9 @@ impl Pc {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("{text}: {:?}", self.views());
+        let me = account::load(&self.handler.paths).unwrap();
+        let (which, views) = (me.device_name, self.views());
+        panic!("{which} does not show {text}: {views:?}");
     }
 
     /// Waits until this computer can lock for `other` and for one more of its own person.
@@ -139,7 +152,7 @@ async fn ac_8_computers_lock_messages_for_each_other_through_a_real_relay() {
     let server = relay::fresh().await.unwrap();
     let deniz = Pc::of("deniz", &server).await;
     let elif = Pc::of("elif", &server).await;
-    let second = Pc::of("elif", &server).await;
+    let second = Pc::called("elifs second one", "elif", &server).await;
     deniz
         .ask(Request::TeamCreate {
             name: "Shop".into(),
@@ -182,7 +195,7 @@ async fn ac_8_computers_lock_messages_for_each_other_through_a_real_relay() {
 
     // One of them starts anew, and what was written meanwhile finds it.
     let me = elif.account();
-    let elif = elif.starts_again();
+    let elif = elif.starts_again().await;
     // One computer of a reader is enough, so this one has to be there when it goes.
     let is_linked = || elif.handler.team_keys.is_told(None);
     until("it has its link again", is_linked).await;
@@ -216,6 +229,70 @@ impl Pc {
             other => panic!("{other:?}"),
         }
     }
+}
+
+/// M-3: whoever links last is told the keys of all the others at once, and they hear of its key only
+/// when the relay tells them of a change again, which it does three times and then after a pause. What
+/// it writes in between comes before its key, and is there all the same. The teammate is away: one who
+/// asks for the message again would bring it to the other computer, too.
+#[tokio::test(flavor = "multi_thread")]
+async fn m_3_a_message_that_is_faster_than_its_key_arrives_through_a_real_relay() {
+    let name = "together::m_3_a_message_that_is_faster_than_its_key_arrives_through_a_real_relay";
+    if std::env::var_os("WEAVR_TEST_RELAY").is_none() {
+        return skipped("WEAVR_TEST_RELAY is not set");
+    }
+    let Some(store) = alone(name).await else {
+        return;
+    };
+    std::fs::create_dir_all(&store).unwrap();
+    let server = relay::fresh().await.unwrap();
+    let elif = Pc::of("elif", &server).await;
+    let second = Pc::called("elifs second one", "elif", &server).await;
+    background::start(&second.handler);
+    let mut tries = 0..50;
+    while !second.handler.team_keys.is_told(None) {
+        if tries.next().is_none() {
+            return skipped("this relay is from before `sealed.1`");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let create = Request::TeamCreate {
+        name: "Shop".into(),
+    };
+    second.ask(create).await;
+    let teams = serde_json::to_value(second.ask(Request::Teams).await).unwrap();
+    let team = find_team(&teams).unwrap();
+    let deniz = Pc::of("deniz", &server).await;
+    let invite = second.ask(Request::TeamInvite {
+        team: team.clone(),
+        login: Some("deniz".into()),
+        expires_in_secs: None,
+    });
+    let invite = serde_json::to_value(invite.await).unwrap();
+    let invite = invite["invite"]["code"].as_str().unwrap().to_owned();
+    deniz.ask(Request::TeamJoin { invite }).await;
+    background::start(&deniz.handler);
+    let is_told = || deniz.handler.team_keys.is_told(Some(&team));
+    until("deniz is told of the team", is_told).await;
+    // So many changes that the next one waits.
+    for n in 0..4 {
+        let (device, name) = (second.device(), format!("elifs second one {n}"));
+        second.ask(Request::DeviceRename { device, name }).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    deniz.handler.link.close().await;
+
+    background::start(&elif.handler);
+    elif.knows_keys(&team, &deniz.account()).await;
+    let me = elif.account();
+    elif.write(&team, None, "good morning");
+    let known = second.locks_for(&team, &me);
+    assert!(known.is_empty(), "the key was there before the message");
+    let view = second.shows("good morning").await;
+    assert_eq!((view.locked, &*view.login), (Some(true), "elif"));
+    deniz.handler.link.reload();
+    deniz.shows("good morning").await;
 }
 
 async fn until(what: &str, holds: impl Fn() -> bool) {

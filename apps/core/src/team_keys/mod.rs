@@ -34,7 +34,7 @@ mod tests;
 pub(crate) use {
     joining::Moment,
     key::{Keeper, Own},
-    known::{Known, KnownComputer, Person},
+    known::{Doubt, Known, KnownComputer, Person, Way as KnownWay},
     named::Keys,
 };
 

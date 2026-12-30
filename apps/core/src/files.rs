@@ -2,7 +2,7 @@
 //! that a test can let every single one fail, or stop there.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -51,16 +51,45 @@ pub(crate) fn read_or_put_aside<T: DeserializeOwned>(file: &Path) -> io::Result<
     put_aside(file).map(|()| None)
 }
 
-/// Moves a file that cannot be read out of the way, under a name of its own.
+/// So many of the files that one name had are kept beside it.
+const ASIDE: usize = 3;
+/// Stands between that name and when a file was put aside.
+const UNREADABLE: &str = ".unreadable-";
+
+/// Moves a file that cannot be read out of the way, under a name of its own. Of those that lie there
+/// from before only the newest stay.
 pub(crate) fn put_aside(file: &Path) -> io::Result<()> {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let aside = format!("{name}.unreadable-{}", weavr_client::now_ms());
+    let aside = format!("{name}{UNREADABLE}{}", weavr_client::now_ms());
     let moved = rename(file, &file.with_file_name(&aside));
     match &moved {
         Ok(()) => tracing::warn!(%name, %aside, "a file could not be read and was put aside"),
         Err(e) => tracing::warn!(%name, kind = ?e.kind(), "a file can be neither read nor moved"),
     }
+    if moved.is_ok() {
+        for old in aside_of(file, &name).into_iter().skip(ASIDE) {
+            if let Err(e) = remove(&old) {
+                tracing::warn!(%name, kind = ?e.kind(), "one that was put aside before stays");
+            }
+        }
+    }
     moved
+}
+
+/// What was put aside of `file`, which is called `name`, the newest first.
+fn aside_of(file: &Path, name: &str) -> Vec<PathBuf> {
+    let beside = file
+        .parent()
+        .and_then(|folder| std::fs::read_dir(folder).ok());
+    let mut all: Vec<(u64, PathBuf)> = Vec::new();
+    for entry in beside.into_iter().flatten().flatten() {
+        let its = entry.file_name();
+        let its = its.to_str().and_then(|its| its.strip_prefix(name));
+        let at = its.and_then(|its| its.strip_prefix(UNREADABLE)?.parse().ok());
+        all.extend(at.map(|at| (at, entry.path())));
+    }
+    all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    all.into_iter().map(|(_, path)| path).collect()
 }
 
 fn absent(done: io::Result<()>) -> io::Result<()> {
@@ -77,6 +106,51 @@ pub(crate) fn may() -> io::Result<()> {
 
 #[cfg(test)]
 pub(crate) use trouble::may;
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn of_files_put_aside_the_three_newest_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("talk.json");
+        for name in [
+            "talk.json.unreadable-9",
+            "talk.json.unreadable-10",
+            "talk.json.unreadable-11",
+            "talk.json.unreadable-mine",
+            "conversations.json.unreadable-1",
+        ] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        std::fs::write(&file, "the last one").unwrap();
+        put_aside(&file).unwrap();
+        let all = std::fs::read_dir(dir.path()).unwrap();
+        let mut all: Vec<String> = all
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        all.sort();
+        let new = all
+            .iter()
+            .position(|n| n.starts_with("talk.json.unreadable-1") && n.len() > 30);
+        let new = all.remove(new.unwrap());
+        assert_eq!(
+            std::fs::read(dir.path().join(new)).unwrap(),
+            b"the last one"
+        );
+        assert_eq!(
+            all,
+            [
+                "conversations.json.unreadable-1",
+                "talk.json.unreadable-10",
+                "talk.json.unreadable-11",
+                "talk.json.unreadable-mine",
+            ]
+        );
+    }
+}
 
 /// For the tests that run alone in their process.
 #[cfg(test)]

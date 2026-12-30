@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod by_list;
+mod for_people;
 mod surfaces;
 mod table;
 
@@ -590,8 +591,8 @@ fn change_list(pc: &Pc, change: impl Fn(&mut Value)) {
     std::fs::write(file, list.to_string()).unwrap();
 }
 
-/// It wrote before it was known here. As soon as it is, a new link lets its writer try again, and
-/// not only after the growing pause between two tries.
+/// It wrote before it was known here, and that was not kept for long enough. As soon as it is known,
+/// a new link lets its writer try again, and not only after the growing pause between two tries.
 #[test]
 fn n_3_a_computer_that_becomes_known_is_asked_for_what_it_wrote() {
     let mut w = World::new(vec![keyed("elif", "dev_e"), without("deniz", "dev_d")]);
@@ -603,6 +604,8 @@ fn n_3_a_computer_that_becomes_known_is_asked_for_what_it_wrote() {
     w.pc("dev_d").write(None, "the first one with a key");
     w.pump();
     assert!(w.pc("dev_e").texts().is_empty());
+    let clock = &w.pc("dev_e").ahead;
+    clock.store(EARLY_MS, Ordering::Relaxed);
     assert!(!elif(&w));
     w.lies.clear();
     let team = w.computers(Some(TEAM), vec![w.person("elif"), w.person("deniz")]);
