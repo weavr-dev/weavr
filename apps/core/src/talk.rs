@@ -30,6 +30,8 @@ mod lines;
 #[cfg(feature = "lock-messages")]
 mod sealed;
 use commands::{Commands, Word};
+#[cfg(feature = "lock-messages")]
+pub(crate) use sealed::GATHERS;
 
 /// Messages kept for each account of this computer, besides those that still wait for a reader.
 /// TODO(OQ-09): how long they are kept is undecided; this only bounds the file.
@@ -113,6 +115,9 @@ struct Reader {
     /// Since when a computer of theirs has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     got_ms: Option<i64>,
+    /// Since when they have read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_ms: Option<i64>,
 }
 
 impl Kept {
@@ -577,7 +582,7 @@ impl Talk {
             let of_room =
                 |k: &&mut Kept| k.view.room == room && Some(&k.account) == account.as_ref();
             let unread = all.iter_mut().filter(of_room).filter(|k| k.view.unread);
-            unread.map(|kept| kept.view.unread = false).count() > 0
+            unread.map(|kept| self.was_read(kept)).count() > 0
         });
         Response::Saved
     }
@@ -593,8 +598,15 @@ impl Talk {
             let named = |v: &TalkView| these.iter().any(|(id, by)| *id == v.id && *by == v.login);
             let unread = all.iter_mut().filter(of_room).filter(|k| k.view.unread);
             let unread = unread.filter(|k| named(&k.view));
-            unread.map(|kept| kept.view.unread = false).count() > 0
+            unread.map(|kept| self.was_read(kept)).count() > 0
         });
+    }
+
+    fn was_read(&self, kept: &mut Kept) {
+        kept.view.unread = false;
+        #[cfg(feature = "lock-messages")]
+        kept.lock
+            .was_read(self.seal.as_ref().is_some_and(sealed::Sealing::tells_read));
     }
 
     // ---- To the relay -----------------------------------------------------------------------
@@ -712,6 +724,7 @@ impl Talk {
         {
             self.take_new_ways();
             self.ask_for_held(true);
+            self.tell_read();
         }
         self.forget_commands();
         if std::mem::take(&mut *held(&self.names_again)) {

@@ -132,7 +132,8 @@ impl Talk {
             return Came::Done;
         }
         let late = now - letter.written_at > LATE_MS;
-        if !self.take_letter(&me, view, By::of(&from), late) {
+        let asks_read = letter.asks_read && !mine;
+        if !self.take_letter(&me, view, By::of(&from), late, asks_read) {
             return Came::NotYet;
         }
         // AC-20: a clock counts only with a message that was taken.
@@ -158,7 +159,14 @@ impl Talk {
     }
 
     /// Puts it among the others, once. `false`: it found no place there, and is not here.
-    fn take_letter(&self, me: &Account, view: TalkView, by: By, late: bool) -> bool {
+    fn take_letter(
+        &self,
+        me: &Account,
+        view: TalkView,
+        by: By,
+        late: bool,
+        asks_read: bool,
+    ) -> bool {
         let mut store = held(&self.store);
         let author = &by.account;
         if store.seal.had(&me.account_id, author, &view.id) {
@@ -186,6 +194,7 @@ impl Talk {
         let (id, by_whom) = (kept.view.id.clone(), by.clone());
         kept.lock.by = Some(by);
         kept.lock.late = late;
+        kept.lock.asks_read = asks_read && unread;
         insert(&mut store.messages, kept);
         self.settle_store(&mut store, |k| {
             let same = k.account == me.account_id && k.view.id == id;
@@ -195,12 +204,17 @@ impl Talk {
 
     /// This computer's word that it has the message, for the computer that wrote it alone.
     fn tell_kept(&self, own: &Here, to: &There, id: &str) {
+        if let Ok(message_id) = MessageId::read(id) {
+            self.tell(own, to, &Note::Kept { message_id });
+        }
+    }
+
+    /// `false`: it did not leave.
+    pub(super) fn tell(&self, own: &Here, to: &There, note: &Note) -> bool {
         let note_id = crate::conversation::new_id("msg");
-        let (Some(about), Ok(message_id)) = (about(None, &note_id), MessageId::read(id)) else {
-            return;
-        };
-        let Ok(r#box) = own.lock_note(&about, to, &Note::Kept { message_id }) else {
-            return;
+        let locked = about(None, &note_id).map(|about| own.lock_note(&about, to, note));
+        let Some(Ok(r#box)) = locked else {
+            return false;
         };
         let body = serde_json::to_value(SealedNoteBody {
             device: to.computer.device.as_str().to_owned(),
@@ -211,7 +225,7 @@ impl Talk {
         });
         let body = body.unwrap_or_default();
         let note = from_here(Kind::SealedNote, note_id, None, now_ms(), body);
-        (self.carry)(own.computer.account.as_str(), &note);
+        (self.carry)(own.computer.account.as_str(), &note)
     }
 
     /// A reader's word that they have a message of this computer (M-6); `false` for any other note.
@@ -231,10 +245,15 @@ impl Talk {
         };
         // Whatever it says, it is not needed there any more.
         self.held_came(e, body.held_left, Came::Done);
-        let Ok(Note::Kept { message_id }) = own.open_note(&about, &from, &body.r#box) else {
-            return false;
-        };
         let reader = from.computer.account.as_str();
+        let message_id = match own.open_note(&about, &from, &body.r#box) {
+            Ok(Note::Kept { message_id }) => message_id,
+            Ok(Note::Read { message_ids }) => {
+                self.hears_read(&me.account_id, reader, &message_ids, seal.now());
+                return true;
+            }
+            _ => return false,
+        };
         let its = |k: &&mut Kept| {
             let mine = k.view.mine && k.lock.by.is_none() && k.account == me.account_id;
             mine && k.view.id == message_id.as_str()
@@ -245,17 +264,24 @@ impl Talk {
                 return false;
             };
             is_message = true;
-            let waiting = kept.view.waits_for.len();
-            kept.has(reader, seal.now());
-            if kept.view.waits_for.len() == waiting {
-                return false;
-            }
-            let ended = kept.view.state == TalkState::GivenUp && kept.view.waits_for.is_empty();
-            if ended || kept.view.state == TalkState::Sending {
-                kept.view.state = TalkState::Sent;
-            }
-            true
+            kept.arrives(reader, seal.now())
         });
         is_message
+    }
+}
+
+impl Kept {
+    /// By their own word `reader` has it. `false`: that was known.
+    pub(super) fn arrives(&mut self, reader: &str, now: i64) -> bool {
+        let waiting = self.view.waits_for.len();
+        self.has(reader, now);
+        if self.view.waits_for.len() == waiting {
+            return false;
+        }
+        let ended = self.view.state == TalkState::GivenUp && self.view.waits_for.is_empty();
+        if ended || self.view.state == TalkState::Sending {
+            self.view.state = TalkState::Sent;
+        }
+        true
     }
 }

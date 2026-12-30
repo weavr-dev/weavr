@@ -106,7 +106,8 @@ fn changes() -> Vec<Request> {
     ]
 }
 
-/// What changes the installed programs (`update-1` D-4), and how terminals start (`session-14` AC-7).
+/// What changes the installed programs (`update-1` D-4), and how terminals start (`session-14` AC-7),
+/// and who hears that a message was read (`conversation-12` 4.4).
 fn updates() -> Vec<Request> {
     vec![
         Request::UpdateNow,
@@ -114,6 +115,8 @@ fn updates() -> Vec<Request> {
         Request::UpdateAutomatic { on: true },
         Request::HistoryBarSet { on: false },
         Request::HistoryBarSet { on: true },
+        Request::ReadNotesSet { on: false },
+        Request::ReadNotesSet { on: true },
     ]
 }
 

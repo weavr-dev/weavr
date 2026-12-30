@@ -80,7 +80,9 @@ pub const PROTOCOL: u32 = 1;
 /// 24: [`Request::HistoryBar`], [`Request::HistoryBarSet`].
 ///
 /// 25: `sign` and `tries_until_ms` in a [`TalkView`].
-pub const CONTRACT: u32 = 25;
+///
+/// 26: [`Request::ReadNotes`], [`Request::ReadNotesSet`].
+pub const CONTRACT: u32 = 26;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -469,6 +471,14 @@ pub enum Request {
     HistoryBar,
     /// Holds for every session that starts afterwards. A person's.
     HistoryBarSet {
+        on: bool,
+    },
+    /// Whether this computer tells the writer of a message that it was read, and hears it of others
+    /// (`conversation-12` 4.4); [`Response::ReadNotes`], as for the one below. A service that locks no
+    /// messages answers with `unsupported_request`.
+    ReadNotes,
+    /// Holds at once, for every account of this computer. A person's.
+    ReadNotesSet {
         on: bool,
     },
     /// The daily count (`count-1`); [`Response::Count`], as for the three below. Sends nothing.
@@ -1143,6 +1153,9 @@ pub enum Response {
         /// and the switch changes nothing.
         #[serde(default)]
         own_variable: bool,
+    },
+    ReadNotes {
+        on: bool,
     },
     RemoteCode {
         code: PairCode,

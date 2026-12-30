@@ -21,6 +21,8 @@ struct Job {
     unlocked: Option<Vec<String>>,
     /// The server may hold it for whoever is away.
     hold: bool,
+    /// Whether its readers are asked to tell that they read it.
+    asks_read: bool,
 }
 
 impl Job {
@@ -65,6 +67,7 @@ impl Job {
             room,
             written_at: view.at_ms,
             locked_at: now,
+            asks_read: self.asks_read,
             text: view.text.clone(),
         };
         let locked = here.lock_talk(&about, &self.boxes, &letter);
@@ -135,6 +138,7 @@ impl Sealing {
             to: Vec::new(),
             unlocked: Some(Vec::new()),
             hold: self.does_hold() && kept.may_be_held(self.now()),
+            asks_read: self.tells_read(),
         };
         let (mut plain, mut wait) = (Vec::new(), Vec::new());
         let meant = |a: &&String| only.is_none_or(|only| only == a.as_str());
@@ -181,6 +185,7 @@ impl Sealing {
         } else if !job.boxes.is_empty() {
             kept.view.locked.get_or_insert(true);
         }
+        kept.lock.asks_read |= job.asks_read && !job.boxes.is_empty();
         let goes = !job.boxes.is_empty() || !plain.is_empty();
         if first && !goes {
             // It is where it can be now, and says for whom it waits.
@@ -202,6 +207,7 @@ impl Sealing {
             to: Vec::new(),
             unlocked: None,
             hold: false,
+            asks_read: false,
         };
         (changed, Some(job))
     }

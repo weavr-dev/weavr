@@ -191,8 +191,8 @@ A room that is opened counts as read as a whole. More exact would mean to follow
 | T-2 | **"Tell that I read"**, in Settings → Team, on at first (✅). It is the computer's, and holds for the phones that read through it |
 | T-3 | **It works both ways:** whoever does not tell does not see it of others either. Their messages end with two grey ticks |
 | T-4 | How that is kept: each message carries, inside the lock, whether its writer wants to know. A computer with the switch off does not ask, so nobody tells it anything, and it tells nobody. Nobody has to be told how the switch stands |
-| T-5 | Turning it off holds at once. What was told before stays told |
-| T-6 | Notes are gathered for up to ten seconds, one for each writer's computer, with up to 100 messages in it. Notes for "has it" and for "read" are filled up to the same length |
+| T-5 | Turning it off holds at once, also for what was read and has not left yet. What was told before stays told |
+| T-6 | Notes are gathered for up to ten seconds, one for each writer's computer, with as many messages in it as 512 bytes have room for, some ten or more. Notes for "has it" and for "read" are filled up to that same length. Whatever cannot leave stays, over a restart too, and goes on the next link |
 | T-7 | With one reader who does not tell, a message ends with two grey ticks. Nothing says why |
 
 **What the server sees of reading:** that one computer sends another a note, not which of the two. By the time it can guess: one an hour after the message is probably "read". With the switch off there is none.
@@ -209,7 +209,7 @@ Beside each message, in the same file: who was meant to read it, and for each of
 | What happens | The sign |
 | --- | --- |
 | Somebody joins after it was written | Does not count: they are no reader of it |
-| Somebody leaves before they had it or read it | Does not count any more. The others decide |
+| Somebody leaves before they had it or read it | Does not count any more. The others decide; if none of those read it, it is not read |
 | A reader has a new computer, and had the message at the old one | Nothing: they had it |
 | All readers left | No sign, and the words of 4.2 |
 

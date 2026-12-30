@@ -12,6 +12,7 @@ pub(super) fn to_everyone(text: &str) -> Talk {
         room: Room::Everyone,
         written_at: ms_of_iso8601("2026-12-29T09:15:00Z").unwrap(),
         locked_at: ms_of_iso8601("2026-12-29T09:16:30Z").unwrap(),
+        asks_read: false,
         text: text.into(),
     }
 }

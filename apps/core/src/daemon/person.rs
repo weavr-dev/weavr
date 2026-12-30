@@ -55,6 +55,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::UpdateNow
         | Request::UpdateAutomatic { .. }
         | Request::HistoryBarSet { .. }
+        | Request::ReadNotesSet { .. }
         | Request::CountAsk
         | Request::CountAnswer { yes: true, .. }
         | Request::CountApp { .. } => true,
@@ -117,6 +118,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::AgentTemplate { .. }
         | Request::UpdateStatus { .. }
         | Request::HistoryBar
+        | Request::ReadNotes
         | Request::CountStatus
         | Request::CountAnswer { yes: false, .. }
         // Refused as unknown, whoever asks.

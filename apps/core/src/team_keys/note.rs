@@ -13,6 +13,8 @@ use super::who::{DeviceId, MessageId, PublicKey, says_nothing};
 pub(crate) enum Note {
     /// A message or another note arrived.
     Kept { message_id: MessageId },
+    /// A person read these messages (`conversation-12` 4.4).
+    Read { message_ids: Vec<MessageId> },
     /// The word of a computer about the others of its account.
     Introduction {
         /// Rises with each one from that computer.
@@ -36,11 +38,30 @@ pub(crate) struct Introduced {
 
 says_nothing!(Note Introduced);
 
+/// The most messages in one note that they were read. This version puts fewer into one.
+const MOST_READ: usize = 100;
+/// So long are notes about messages, in bytes, whether something arrived or was read: only the lock
+/// may say which.
+pub(crate) const FILLED: usize = 512;
+
 impl Note {
+    /// To how many bytes it is filled up.
+    pub(super) fn fill(&self) -> usize {
+        match self {
+            Note::Kept { .. } | Note::Read { .. } => FILLED,
+            _ => 0,
+        }
+    }
+
     /// Whether it says each thing once, and names no key that protects nothing.
     pub(super) fn is_valid(&self) -> bool {
         match self {
             Note::Kept { .. } | Note::Later => true,
+            Note::Read { message_ids } => {
+                let mut seen = BTreeSet::new();
+                (1..=MOST_READ).contains(&message_ids.len())
+                    && message_ids.iter().all(|id| seen.insert(id))
+            }
             Note::Introduction { here, gone, .. } => {
                 let mut seen = BTreeSet::new();
                 let named = here.iter().map(|c| &c.device).chain(gone);

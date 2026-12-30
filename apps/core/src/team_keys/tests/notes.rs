@@ -112,6 +112,30 @@ fn ac_3_a_changed_note_or_one_from_elsewhere_does_not_open() {
     assert!(here("deniz").open_note(&about, &there("elif"), &locked) == Err(NotOpened));
 }
 
+/// T-6: what a note is about cannot be seen from outside: "I have it" is as long as "I read these".
+#[test]
+fn a_note_that_something_was_read_is_as_long_as_one_that_it_arrived() {
+    let about = super::about(None, "msg_b101");
+    let id = |n: usize| MessageId::read(&format!("msg_{n:032x}")).unwrap();
+    let read = |many: usize| Note::Read {
+        message_ids: (0..many).map(id).collect(),
+    };
+    let lock = |note: &Note| here("deniz").lock_note(&about, &there("elif"), note);
+    let kept = Note::Kept { message_id: id(1) };
+    let long = lock(&kept).unwrap();
+    for note in [read(1), read(10)] {
+        let locked = lock(&note).unwrap();
+        assert_eq!(locked.len(), long.len());
+        assert!(here("elif").open_note(&about, &there("deniz"), &locked) == Ok(note));
+    }
+    let twice = Note::Read {
+        message_ids: vec![id(1), id(1)],
+    };
+    for bad in [read(0), read(101), twice] {
+        assert_eq!(lock(&bad), Err(NotLocked::Note));
+    }
+}
+
 /// WR-CODE-18: a newer version may tell more. That is no box somebody made up.
 #[test]
 fn a_note_of_a_kind_from_later_opens_as_that_and_is_never_locked() {

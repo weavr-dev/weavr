@@ -360,6 +360,7 @@ fn what_one_computer_locks_opens_at_the_one_it_is_known_to() {
         room: Room::Everyone,
         written_at: 1,
         locked_at: 1,
+        asks_read: false,
         text: "The build is red".into(),
     };
     let readers = list(0).readers(&accounts[0], "team_shop", "acc_deniz");

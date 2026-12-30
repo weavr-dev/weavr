@@ -33,7 +33,7 @@ pub(crate) use {
 
 pub(crate) use {
     lock::{About, NotOpened, Room, Talk},
-    note::Note,
+    note::{FILLED, Note},
     who::{AccountId, Here, MessageId, TeamId, There},
 };
 
