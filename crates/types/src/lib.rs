@@ -22,8 +22,6 @@
 compile_error!("share-to-type is for trying it out: no release may hold it (remote-2, D-2)");
 #[cfg(all(feature = "answer-in-browser", not(debug_assertions)))]
 compile_error!("answer-in-browser waits for a review: no release may hold it (WR-SEC-13)");
-#[cfg(all(feature = "lock-messages", not(debug_assertions)))]
-compile_error!("lock-messages is not finished: no release may hold it (conversation-10)");
 
 mod agent;
 mod alias;

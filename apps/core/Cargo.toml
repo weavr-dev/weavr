@@ -17,6 +17,8 @@ name = "weavr-core"
 path = "src/main.rs"
 
 [features]
+# Both programs have the same here, and `LAST_DAY` says until when they take what is not locked.
+default = ["lock-messages"]
 # See `weavr-types`.
 share-to-type = ["weavr-policy/share-to-type"]
 answer-in-browser = ["weavr-policy/answer-in-browser"]

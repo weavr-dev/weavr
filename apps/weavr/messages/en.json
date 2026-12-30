@@ -226,7 +226,7 @@
   "error.code_time_over": "Nobody typed the code in time, and it does not work any more. Run the command again for a new one.",
   "error.key_unreadable": "This system does not give out this computer's key now. If it stays so, restart the computer.",
   "error.key_lost": "This computer's key is gone. Run weavr login to get a new one.",
-  "error.key_not_kept": "This system does not keep a key over a restart, so this computer cannot be compared.",
+  "error.key_not_kept": "This computer does not keep a key over a restart, so it cannot be compared.",
   "team.invites_none": "No pending invites.",
   "team.invite_open": "anyone with the code",
   "team.uninvited": "The invite to {team} was cancelled.",
