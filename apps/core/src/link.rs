@@ -69,7 +69,10 @@ fn features() -> Vec<&'static str> {
     use weavr_protocol::{TALK, TALK_COMMANDS, TALK_KEPT, remote};
     let shares = weavr_policy::Capability::View.is_open();
     let shares = shares.then_some(remote::SHARE_FEATURE);
-    let seals = cfg!(feature = "lock-messages").then_some(weavr_protocol::SEALED);
+    let seals = [weavr_protocol::SEALED, weavr_protocol::sealed::SEALED_HELD];
+    let seals = seals
+        .into_iter()
+        .filter(|_| cfg!(feature = "lock-messages"));
     let always = [
         remote::FEATURE,
         TALK,

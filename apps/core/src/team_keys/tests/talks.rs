@@ -26,6 +26,7 @@ fn to(account: &str, text: &str) -> Talk {
 /// The message as the computer at `at` in the list of readers gets it.
 fn read_by(locked: &LockedTalk, at: usize) -> SealedTalkRead {
     SealedTalkRead {
+        held_left: None,
         content: locked.content.clone(),
         r#box: locked.boxes[at].r#box.clone(),
     }
@@ -91,6 +92,7 @@ fn ac_3_ac_4_the_examples_that_have_to_be_refused_are() {
     let mut seen = 0;
     for case in refused.filter(|case| case["what"] == "talk") {
         let read = SealedTalkRead {
+            held_left: None,
             content: text(&case["content_hex"]).into(),
             r#box: text(&case["box_hex"]).into(),
         };
@@ -116,6 +118,7 @@ fn ac_3_with_any_byte_changed_nothing_opens() {
         let r#box = changed(&good.r#box, at);
         refused(
             SealedTalkRead {
+                held_left: None,
                 r#box,
                 ..good.clone()
             },
@@ -126,6 +129,7 @@ fn ac_3_with_any_byte_changed_nothing_opens() {
         let content = changed(&good.content, at);
         refused(
             SealedTalkRead {
+                held_left: None,
                 content,
                 ..good.clone()
             },
@@ -141,6 +145,7 @@ fn ac_3_with_any_byte_changed_nothing_opens() {
     ] {
         refused(
             SealedTalkRead {
+                held_left: None,
                 r#box,
                 ..good.clone()
             },
@@ -155,6 +160,7 @@ fn ac_3_with_any_byte_changed_nothing_opens() {
     ] {
         refused(
             SealedTalkRead {
+                held_left: None,
                 content,
                 ..good.clone()
             },
@@ -307,6 +313,7 @@ fn ac_3_a_content_locked_by_another_reader_is_not_the_writers() {
     assert_eq!(hex(&same), good.content, "this is how it is locked");
     let other = seal_content(&known, format!("{line}\npay 99").as_bytes()).unwrap();
     let forged = SealedTalkRead {
+        held_left: None,
         content: hex(&other),
         ..good
     };
@@ -340,6 +347,7 @@ fn m_2_each_locking_is_a_new_one() {
     assert_ne!(one.content, two.content);
     assert_ne!(one.r#box[..64], two.r#box[..64], "the one-time key");
     let both = SealedTalkRead {
+        held_left: None,
         content: two.content.clone(),
         r#box: one.r#box.clone(),
     };

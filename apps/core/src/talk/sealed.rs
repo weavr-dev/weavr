@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use weavr_client::{LineCase, TalkLine, TalkSign, now_ms};
 use weavr_protocol::Envelope;
-use weavr_protocol::sealed::SEALED;
+use weavr_protocol::sealed::{Held, SEALED, SEALED_HELD};
 
 use super::last_day::LastDay;
 use super::lines::{self, DAY_MS, Noticed};
@@ -20,6 +20,7 @@ use crate::team_keys::{
     About, Doubt, Here, Keys, Known, KnownComputer, KnownWay, MessageId, Own, Person, TeamId, There,
 };
 
+mod held_here;
 mod names;
 mod sending;
 mod surfaces;
@@ -51,6 +52,9 @@ pub(super) struct Sealing {
     day: Arc<LastDay>,
     /// Whether the relay of the last link names the feature.
     seals: Mutex<Option<bool>>,
+    /// Whether it holds what is for a computer that is away, and how far this one is with what was held
+    /// for it.
+    holds: Mutex<Holds>,
     /// Why nothing leaves here at all, and since when.
     stuck: Mutex<Option<(LineCase, i64)>>,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
@@ -61,6 +65,16 @@ pub(super) struct Sealing {
     early: Mutex<Vec<Early>>,
     /// The lines and permissions of the last answer: when they change, so does its number.
     shown: Mutex<Shown>,
+}
+
+/// `conversation-12` 3, on one link.
+#[derive(Debug, Default)]
+struct Holds {
+    /// The server does it.
+    does: bool,
+    asked: bool,
+    /// What this computer is done with and has not said yet.
+    done: Vec<Held>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -392,6 +406,7 @@ impl Sealing {
             keys,
             day,
             seals: Mutex::default(),
+            holds: Mutex::default(),
             stuck: Mutex::default(),
             clock: Box::new(now_ms),
             missed: Mutex::default(),
@@ -444,13 +459,22 @@ impl Sealing {
         held(&self.seals).unwrap_or(true)
     }
 
+    fn is_told_own(&self) -> bool {
+        self.keys.is_told(None)
+    }
+
     /// Whether the server named on this link who reads in `team`. Before that nobody can tell.
     fn is_told(&self, team: &str) -> bool {
         self.keys.is_told(Some(team)) && self.keys.is_told(None)
     }
 
     pub fn linked(&self, features: &[String]) {
-        *held(&self.seals) = Some(features.iter().any(|f| f == SEALED));
+        let names = |feature: &str| features.iter().any(|f| f == feature);
+        *held(&self.seals) = Some(names(SEALED));
+        *held(&self.holds) = Holds {
+            does: names(SEALED) && names(SEALED_HELD),
+            ..Holds::default()
+        };
     }
 }
 

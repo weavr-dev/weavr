@@ -36,6 +36,9 @@ use commands::{Commands, Word};
 const KEPT: usize = 2_000;
 /// So long a message waits for a reader whose computers are off.
 const WAITS_MS: i64 = 14 * 24 * 3600 * 1000;
+/// So long of these the server holds it, if it can (`conversation-12` H-4).
+#[cfg(feature = "lock-messages")]
+const HELD_MS: i64 = 3 * 24 * 3600 * 1000;
 /// One of which the relay said nothing within this time is sent again. So is one that nobody
 /// confirmed, then after twice the time and so on: it may be their word on it that got lost.
 const RESEND_AFTER_MS: i64 = 30_000;
@@ -102,6 +105,11 @@ struct Kept {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Reader {
+    /// Since when the server held it for them first, and whether it does so now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server_ms: Option<i64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    at_server: bool,
     /// Since when a computer of theirs has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     got_ms: Option<i64>,
@@ -121,6 +129,33 @@ impl Kept {
         }
     }
 
+    /// Whether the server may be asked to hold it: for three days from the first time on (H-4).
+    #[cfg(feature = "lock-messages")]
+    fn may_be_held(&self, now: i64) -> bool {
+        let since = self.readers.values().filter_map(|r| r.server_ms).min();
+        since.is_none_or(|since| now - since < HELD_MS)
+    }
+
+    /// The server said for whom it holds it, and of whom nobody has it.
+    #[cfg(feature = "lock-messages")]
+    fn is_held(&mut self, held: &[String], missing: &[String], now: i64) {
+        for account in held.iter().filter(|a| self.view.waits_for.contains(a)) {
+            let reader = self.readers.entry(account.clone()).or_default();
+            reader.server_ms.get_or_insert(now);
+            reader.at_server = true;
+        }
+        for account in missing {
+            if let Some(reader) = self.readers.get_mut(account) {
+                reader.at_server = false;
+            }
+        }
+    }
+
+    /// Whether it waits at the server for `account`.
+    fn waits_there(&self, account: &str) -> bool {
+        self.readers.get(account).is_some_and(|r| r.at_server)
+    }
+
     /// A computer of `account` has it, since now unless that was known.
     #[cfg(feature = "lock-messages")]
     fn has(&mut self, account: &str, now: i64) {
@@ -130,6 +165,7 @@ impl Kept {
         if waited {
             let reader = self.readers.entry(account.to_owned()).or_default();
             reader.got_ms.get_or_insert(now);
+            reader.at_server = false;
         }
     }
 
@@ -623,15 +659,23 @@ impl Talk {
     /// them goes, as much as may go at once, and the rest at the next turns.
     fn try_again(&self, account: Option<&str>) {
         let meant = |waiting: &String| account.is_none_or(|a| a == waiting);
+        let now = now_ms();
         for kept in &mut held(&self.store).messages {
             let there = kept.view.waits_for.iter().filter(|a| meant(a));
             let there: Vec<String> = there.cloned().collect();
             if !there.is_empty() {
+                // They get it from the server. It goes again only if nobody says so in a while.
+                if account.is_some() && there.iter().all(|a| kept.waits_there(a)) {
+                    kept.tried_ms = now;
+                }
                 kept.may_be_there.extend(there);
                 kept.tries = 0;
             }
         }
-        let theirs = |k: &Kept| account.is_none() || k.view.waits_for.iter().any(meant);
+        let theirs = |k: &Kept| {
+            let mut all = k.view.waits_for.iter().filter(|a| meant(a));
+            account.is_none() || all.any(|a| !k.waits_there(a))
+        };
         self.carry_these(|k| waits(k) && theirs(k), account, AT_ONCE);
     }
 
@@ -665,7 +709,10 @@ impl Talk {
         self.carry_these(|k| unanswered(k) && k.is_due(now), None, AT_ONCE);
         self.carry_these(|k| !unanswered(k) && k.is_due(now), None, AT_A_TURN);
         #[cfg(feature = "lock-messages")]
-        self.take_new_ways();
+        {
+            self.take_new_ways();
+            self.ask_for_held(true);
+        }
         self.forget_commands();
         if std::mem::take(&mut *held(&self.names_again)) {
             self.tell_commands(None);

@@ -61,6 +61,9 @@ pub enum Kind {
     KeyCheck,
     /// What one computer tells another, locked for that one.
     SealedNote,
+    /// A computer is done with what the relay held for it, and asks for more (`conversation-12`). Only
+    /// between sides that named [`SEALED_HELD`].
+    HeldNext,
 }
 
 /// The name of the feature with [`Kind::Phones`] and [`Kind::Notice`], in `hello` and `welcome`. A
@@ -165,6 +168,10 @@ pub struct ReceiptBody {
     /// say itself that it has it. They are in `reached` of a later receipt, with [`STATE_KEPT`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_the_way: Vec<String>,
+    /// Of a [`Kind::SealedTalk`] that may be held: the accounts for a computer of which the relay
+    /// holds it. They are in neither of the two above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
     /// Those the message names who are not in the team any more: nobody waits for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gone: Vec<String>,

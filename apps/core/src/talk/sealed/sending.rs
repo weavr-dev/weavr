@@ -19,6 +19,8 @@ struct Job {
     to: Vec<String>,
     /// The accounts it goes to unlocked; `None`: to everybody, as before there were keys.
     unlocked: Option<Vec<String>>,
+    /// The server may hold it for whoever is away.
+    hold: bool,
 }
 
 impl Job {
@@ -72,6 +74,7 @@ impl Job {
             to: self.to.clone(),
             content: locked.content,
             boxes: locked.boxes,
+            hold: self.hold,
         });
         let (id, body) = (view.id.clone(), body.ok()?);
         let team = Some(view.team.as_str());
@@ -131,6 +134,7 @@ impl Sealing {
             boxes: Vec::new(),
             to: Vec::new(),
             unlocked: Some(Vec::new()),
+            hold: self.does_hold() && kept.may_be_held(self.now()),
         };
         let (mut plain, mut wait) = (Vec::new(), Vec::new());
         let meant = |a: &&String| only.is_none_or(|only| only == a.as_str());
@@ -197,6 +201,7 @@ impl Sealing {
             boxes: Vec::new(),
             to: Vec::new(),
             unlocked: None,
+            hold: false,
         };
         (changed, Some(job))
     }
@@ -247,6 +252,7 @@ pub(in crate::talk) fn on_receipt(kept: &mut Kept, body: &ReceiptBody, now: i64)
         kept.view.state = TalkState::Sent;
         kept.tries = 1;
     }
+    kept.is_held(&body.held, &body.missing, now);
     let waits = &kept.view.waits_for;
     let there = &mut kept.may_be_there;
     there.extend(body.on_the_way.iter().cloned());
@@ -299,6 +305,7 @@ impl Talk {
     /// the server's word that somebody is here, which comes with a new link.
     pub(crate) fn computers_changed(&self) -> bool {
         self.take_new_ways();
+        self.ask_for_held(false);
         let (Some(seal), Some(me)) = (&self.seal, self.account()) else {
             return false;
         };

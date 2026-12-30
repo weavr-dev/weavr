@@ -366,6 +366,7 @@ fn what_one_computer_locks_opens_at_the_one_it_is_known_to() {
     let mut locked = own(0).lock_talk(&about, &readers, &talk).unwrap();
     assert_eq!(locked.boxes[0].device, "dev_2");
     let read = SealedTalkRead {
+        held_left: None,
         content: locked.content,
         r#box: locked.boxes.remove(0).r#box,
     };

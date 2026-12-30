@@ -4,6 +4,7 @@
 
 mod by_list;
 mod for_people;
+mod held_here;
 mod signs;
 mod surfaces;
 mod table;
@@ -13,6 +14,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde_json::{Value, json};
 use weavr_client::{TalkList, TalkState, TalkView};
 use weavr_protocol::sealed::SealedTalkBody;
+use weavr_protocol::sealed::{HELD_AT_ONCE, Held, HeldNextBody, SEALED_HELD};
 use weavr_protocol::{Envelope, Kind, RELAY_ACCOUNT, TALK, TALK_KEPT, from_relay, stamp_sender};
 
 use super::super::Carry;
@@ -157,6 +159,10 @@ struct World {
     got: Vec<Envelope>,
     /// What it does with what it passes on, before a computer gets it.
     meddles: Box<dyn Fn(&mut Envelope)>,
+    /// Whether it holds what is for a computer that is away, and what it holds: for which computer, and
+    /// whether that got it on this link.
+    holds: bool,
+    held: std::cell::RefCell<Vec<(String, Envelope, bool)>>,
 }
 
 impl World {
@@ -177,6 +183,8 @@ impl World {
             hides: Vec::new(),
             got: Vec::new(),
             meddles: Box::new(|_| {}),
+            holds: false,
+            held: Default::default(),
         };
         for at in 0..world.pcs.len() {
             world.links(at);
@@ -244,6 +252,10 @@ impl World {
             .begins_with(&account(pc.login, pc.device), pc.own.clone());
         let mut features = vec![TALK.to_owned(), TALK_KEPT.to_owned()];
         features.extend(self.seals.then(|| SEALED.to_owned()));
+        features.extend(self.holds.then(|| SEALED_HELD.to_owned()));
+        for (to, _, went) in self.held.borrow_mut().iter_mut() {
+            *went &= *to != pc.device;
+        }
         pc.talk.linked(&features);
         if self.seals {
             self.names(at);
@@ -323,10 +335,20 @@ impl World {
                 let (way, not): (Vec<&String>, Vec<&String>) = body.to.iter().partition(there);
                 let (missing, gone): (Vec<&String>, Vec<&String>) =
                     not.into_iter().partition(|a| is_member(a));
+                let (mut held, mut missing) = (Vec::new(), missing);
+                for one in body.boxes.iter().filter(|_| self.holds && body.hold) {
+                    let mut all = self.pcs.iter().filter(|pc| !pc.is_on);
+                    let Some(pc) = all.find(|pc| pc.device == one.device) else {
+                        continue;
+                    };
+                    held.extend(missing.extract_if(.., |a| **a == acc(pc.login)));
+                    let read = json!({"content": body.content, "box": one.r#box});
+                    self.keeps(from, pc.device, e, read);
+                }
                 self.receipt(
                     from,
                     e,
-                    json!({"on_the_way": way, "missing": missing, "gone": gone}),
+                    json!({"on_the_way": way, "missing": missing, "gone": gone, "held": held}),
                 );
                 for one in &body.boxes {
                     let owner = on().find(|pc| pc.device == one.device);
@@ -340,8 +362,13 @@ impl World {
             }
             Kind::SealedNote => {
                 let to = on().find(|pc| e.body["device"] == pc.device);
+                if to.is_none() && self.holds && e.body["hold"] == true {
+                    let device = e.body["device"].as_str().unwrap();
+                    self.keeps(from, device, e, e.body.clone());
+                }
                 to.into_iter().for_each(|pc| pass(pc, None, e.body.clone()));
             }
+            Kind::HeldNext => self.next(from, e),
             Kind::Talk => {
                 let named: Vec<String> =
                     serde_json::from_value(e.body["to"].clone()).unwrap_or_default();
@@ -381,6 +408,46 @@ impl World {
                 }
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// Holds it for `device`, in the place of what is there under that id.
+    fn keeps(&self, from: &Pc, device: &str, e: &Envelope, body: Value) {
+        let mut kept = from_relay(e.kind, e.message_id.clone(), e.sent_at.clone(), body);
+        stamp_sender(&mut kept, &acc(from.login), from.device);
+        kept.team_id.clone_from(&e.team_id);
+        let mut held = self.held.borrow_mut();
+        let its = |(to, there, _): &(String, Envelope, bool)| {
+            to == device && there.message_id == kept.message_id
+        };
+        held.retain(|one| !its(one));
+        held.push((device.to_owned(), kept, false));
+    }
+
+    fn next(&self, to: &Pc, e: &Envelope) {
+        assert!(self.holds, "it does not know this");
+        let body: HeldNextBody = serde_json::from_value(e.body.clone()).unwrap();
+        assert!(body.is_valid(), "{:?}", e.body);
+        let next: Vec<Envelope> = {
+            let mut held = self.held.borrow_mut();
+            held.retain(|(device, e, _)| {
+                let author = e.sender_account_id.as_deref().unwrap();
+                let named = |d: &Held| d.author == author && d.message_id == e.message_id;
+                device != to.device || !body.done.iter().any(named)
+            });
+            let new = held
+                .iter_mut()
+                .filter(|(device, _, went)| device == to.device && !went);
+            let new = new.take(HELD_AT_ONCE).map(|(_, e, went)| {
+                *went = true;
+                e.clone()
+            });
+            new.collect()
+        };
+        let many = next.len();
+        for (n, mut e) in next.into_iter().enumerate() {
+            e.body["held_left"] = json!(many - 1 - n);
+            to.talk.on_envelope(&e);
         }
     }
 
