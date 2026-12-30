@@ -28,6 +28,10 @@ pub struct CommandSpec {
     pub cwd: PathBuf,
 }
 
+/// Variables of the environment for a new process: a value to set, or `None` for one that it must not
+/// get from the service. Everything else is as the service has it.
+pub type Told = [(String, Option<String>)];
+
 /// Whether the process still runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProcessStatus {
@@ -122,7 +126,7 @@ fn found_on(path: &std::ffi::OsStr, program: &str) -> Option<std::path::PathBuf>
     folders.flat_map(files).find(|file| file.is_file())
 }
 
-fn command(spec: &CommandSpec) -> CommandBuilder {
+fn command(spec: &CommandSpec, told: &Told) -> CommandBuilder {
     let mut command = match &spec.program {
         Some(program) => {
             let mut command = CommandBuilder::new(found(program));
@@ -135,6 +139,12 @@ fn command(spec: &CommandSpec) -> CommandBuilder {
     command.env("PWD", &spec.cwd);
     command.env_remove(SERVICE_MARKER_ENV);
     command.env(SESSION_MARKER_ENV, "1");
+    for (name, value) in told {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        }
+    }
     #[cfg(unix)]
     describe_terminal(&mut command);
     command
@@ -177,7 +187,7 @@ pub struct LastScreen {
 
 impl PtyProcess {
     pub fn spawn(spec: &CommandSpec, size: TermSize) -> Result<PtyProcess, PtyError> {
-        PtyProcess::spawn_marked(spec, size, |_| true)
+        PtyProcess::spawn_marked(spec, size, &[], |_| true)
     }
 
     /// Like `spawn`; `mark` hears the process id before anything else is done with the process,
@@ -185,6 +195,7 @@ impl PtyProcess {
     pub fn spawn_marked(
         spec: &CommandSpec,
         size: TermSize,
+        told: &Told,
         mark: impl FnOnce(u32) -> bool,
     ) -> Result<PtyProcess, PtyError> {
         if !spec.cwd.is_dir() {
@@ -195,12 +206,13 @@ impl PtyProcess {
         let pair = native_pty_system()
             .openpty(pty_size(size))
             .map_err(|e| PtyError::Open(e.to_string()))?;
-        let mut child = pair.slave.spawn_command(command(spec)).map_err(|e| {
-            match is_missing(&e.to_string()) {
-                true => PtyError::NoProgram,
-                false => PtyError::Spawn(e.to_string()),
-            }
-        })?;
+        let mut child =
+            pair.slave.spawn_command(command(spec, told)).map_err(|e| {
+                match is_missing(&e.to_string()) {
+                    true => PtyError::NoProgram,
+                    false => PtyError::Spawn(e.to_string()),
+                }
+            })?;
         let pid = child.process_id();
         if !pid.is_some_and(mark) {
             let _ = child.kill();
@@ -612,7 +624,26 @@ mod tests {
             args: Vec::new(),
             cwd: dir.path().to_owned(),
         };
-        assert_eq!(command(&spec).get_env("PWD"), Some(dir.path().as_os_str()));
+        assert_eq!(
+            command(&spec, &[]).get_env("PWD"),
+            Some(dir.path().as_os_str())
+        );
+    }
+
+    /// `session-14`, AC-2, AC-5: what it is told, and nothing else is changed by it.
+    #[test]
+    fn a_program_gets_the_variables_it_is_told_and_loses_those_it_must_not_have() {
+        let spec = CommandSpec {
+            program: Some("tool".into()),
+            args: Vec::new(),
+            cwd: std::env::temp_dir(),
+        };
+        let one = |name: &str, value: Option<&str>| (name.to_owned(), value.map(str::to_owned));
+        let plain = command(&spec, &[]);
+        assert!(plain.get_env("PATH").is_some() && plain.get_env("WEAVR_TOLD").is_none());
+        let told = command(&spec, &[one("WEAVR_TOLD", Some("1")), one("PATH", None)]);
+        assert_eq!(told.get_env("WEAVR_TOLD"), Some("1".as_ref()));
+        assert_eq!(told.get_env("PATH"), None);
     }
 
     /// A service that an app started from its icon has nothing of a terminal in its environment.

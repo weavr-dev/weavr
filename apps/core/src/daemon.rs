@@ -9,6 +9,7 @@ mod computers;
 mod continuing;
 mod followed;
 mod helpers;
+mod history_bar;
 mod idle;
 mod notices;
 #[cfg(target_os = "linux")]
@@ -212,6 +213,7 @@ struct DaemonHandler {
     /// The open interfaces that show who is connected.
     windows: SignWindows,
     notices: notices::Switch,
+    history_bar: history_bar::Switch,
     rooms: rooms::Rooms,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
@@ -263,6 +265,8 @@ impl DaemonHandler {
             Arc::clone(&sizes),
             windows.clone(),
         );
+        // Before the first terminal goes on.
+        let history_bar = history_bar::Switch::load(paths, &registry);
         Arc::new_cyclic(|me| DaemonHandler {
             registry,
             shutdown,
@@ -287,6 +291,7 @@ impl DaemonHandler {
             remote,
             windows,
             notices: notices::Switch::load(paths),
+            history_bar,
             rooms: rooms::Rooms::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
@@ -1021,6 +1026,7 @@ impl DaemonHandler {
         match request {
             Request::UpdateNow => self.runtime.block_on(self.updates.now()),
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
+            Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
             Request::CountAsk => self.count.ask(self.updates.off()),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::CountApp { version, mods } => self.count.app_open(&version, &mods),
@@ -1414,6 +1420,7 @@ impl Handler for DaemonHandler {
             Request::Shutdown { .. } => refusal("not_first_message"),
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
+            Request::HistoryBar => self.history_bar.status(),
             Request::CountStatus => self.count.status(),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::RemoteSet { on } => self.remote_set(on),

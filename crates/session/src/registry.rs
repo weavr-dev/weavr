@@ -59,6 +59,8 @@ struct Inner {
     sessions: Mutex<Vec<Entry>>,
     /// Held from reading a stored layout until its change is written.
     layouts: Mutex<()>,
+    /// What new processes are told: see [`SessionRegistry::tell_new_ones`].
+    told: Mutex<Vec<(String, Option<String>)>>,
     events: broadcast::Sender<SessionEvent>,
 }
 
@@ -151,6 +153,7 @@ impl SessionRegistry {
                 instance,
                 sessions: Mutex::new(Vec::new()),
                 layouts: Mutex::new(()),
+                told: Mutex::default(),
                 events,
             }),
             mark: |_| true,
@@ -170,6 +173,16 @@ impl SessionRegistry {
     #[must_use]
     pub fn naming(self, named: fn(&CommandSpec) -> Option<String>) -> SessionRegistry {
         SessionRegistry { named, ..self }
+    }
+
+    /// The variables that every session gets from now on, whoever starts it and however: `None` for one
+    /// that it must not get. Those that run keep what they have.
+    pub fn tell_new_ones(&self, told: Vec<(String, Option<String>)>) {
+        *lock(&self.inner.told) = told;
+    }
+
+    pub fn told_to_new_ones(&self) -> Vec<(String, Option<String>)> {
+        lock(&self.inner.told).clone()
     }
 
     pub fn start(
@@ -210,6 +223,7 @@ impl SessionRegistry {
         let process = Arc::new(PtyProcess::spawn_marked(
             run.unwrap_or(&spec),
             size,
+            &self.told_to_new_ones(),
             self.mark,
         )?);
         let info = SessionInfo {

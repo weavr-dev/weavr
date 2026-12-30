@@ -76,7 +76,9 @@ pub const PROTOCOL: u32 = 1;
 /// requests with `unsupported_request`. A surface goes by what it is told. The same holds of
 /// `login` in [`Request::TalkSend`], and of `known`, `called` and `called_is_another` in a member of
 /// [`Request::TeamMembers`] and [`Request::TeamFind`], which came to it later.
-pub const CONTRACT: u32 = 23;
+///
+/// 24: [`Request::HistoryBar`], [`Request::HistoryBarSet`].
+pub const CONTRACT: u32 = 24;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -458,6 +460,13 @@ pub enum Request {
     UpdateNow,
     /// Whether newer versions are installed without being asked for. A person's.
     UpdateAutomatic {
+        on: bool,
+    },
+    /// Whether Claude Code keeps its history in the terminals of Weavr (`session-14`);
+    /// [`Response::HistoryBar`], as for the one below.
+    HistoryBar,
+    /// Holds for every session that starts afterwards. A person's.
+    HistoryBarSet {
         on: bool,
     },
     /// The daily count (`count-1`); [`Response::Count`], as for the three below. Sends nothing.
@@ -1096,6 +1105,13 @@ pub enum Response {
     Remote(Box<RemoteStatus>),
     Update(Box<UpdateView>),
     Count(Box<CountView>),
+    HistoryBar {
+        on: bool,
+        /// The person set the variable themselves where the service was started. Theirs counts,
+        /// and the switch changes nothing.
+        #[serde(default)]
+        own_variable: bool,
+    },
     RemoteCode {
         code: PairCode,
         /// [`RemoteStatus::offer`] while the status is about this code.
