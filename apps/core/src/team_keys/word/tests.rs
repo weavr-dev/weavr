@@ -161,6 +161,8 @@ fn n_5_a_word_confirms_a_computer_with_the_key_that_it_names() {
         (known.way("dev_x"), known.one("dev_x").since_ms),
         (Way::Introduced, NOW + 50)
     );
+    // It keeps the name that it came with (N-7).
+    assert_eq!(known.one("dev_x").name, "PC of dev_x");
     // The server had named another key: the word counts, and nothing goes there (AC-15).
     let y = known.one("dev_y");
     assert_eq!((y.way, y.key.clone()), (Way::Introduced, Some(public(8))));
