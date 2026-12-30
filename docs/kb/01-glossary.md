@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-30 (v1.23) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-30 (v1.24) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -72,7 +72,10 @@ Code, file, message-field and command names are in English, and so are the docum
 | Link | `link` | The open two-way channel between a device and the relay | `relay` |
 | Notice | `notice` | One word of a computer to the phones of its own account: an agent has finished, or waits for its owner. It names no terminal and holds no text (🟡) | `relay` |
 | Receipt | `receipt` | A message saying that an envelope was received: by the relay, or by the reader's own computer (🟡) | `relay` |
+| Held message | `held` | A locked message, or a note about one, that the relay keeps for one computer until that computer is done with it, or for three days (ADR-0031, 🟡) | `relay` |
 | Message | `talk` | What one person wrote to people of a team. Not a `request`: it asks no agent and has no answer of its own (🟡) | `conversation` |
+| Sign | `sign` | How far one's own message came: still here, at the server, at everybody's computer, read by everybody, late, given up (🟡) | `conversation` |
+| Read note | `read` | The word of a reader's computer to that of the writer that a message was read, inside the lock (🟡) | `conversation` |
 | Room | `room` | Where messages stand together: the whole team, or two people (🟡) | `conversation` |
 | Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer. Teammates see at most its name, unless its owner gives it to them (🟡) | `conversation` |
 | Offer | `offer` | The instructions of a team command as their maker gave them to a team. It does nothing until its reader has read it and turned it on (ADR-0030, 🟡) | `conversation` |

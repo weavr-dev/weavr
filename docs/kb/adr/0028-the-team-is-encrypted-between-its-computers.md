@@ -1,6 +1,6 @@
 # ADR-0028: What teammates send each other is encrypted between their computers
 
-- **Status:** Accepted (that it is done, and the points marked ✅) · Proposed (the rest, under delegated approval)
+- **Status:** Accepted (that it is done, and the points marked ✅) · Proposed (the rest, under delegated approval) · amended by ADR-0031: a locked message may wait at the server
 - **Date:** 2026-12-29
 - **Decided by:** Founder ("end-to-end encryption of the team's messages is critical for us, let us do it"; translated); points marked 🟡 are proposals
 - **Related:** WR-SEC-04, WR-SEC-07, WR-SEC-13 · OQ-07, OQ-20 · threats 4, 5, 17, 22 · ADR-0010, ADR-0014, ADR-0023, ADR-0026 · `conversation-10`
