@@ -1,7 +1,7 @@
 //! Computers that lock messages for each other (`conversation-10`), each with the service's own
 //! handler, over the relay of `support/relay.rs`; without one this is skipped, and says so.
 
-use weavr_client::TalkView;
+use weavr_client::{TalkSign, TalkView};
 
 use super::*;
 
@@ -73,11 +73,18 @@ impl Pc {
 
     /// The service ends, and its link with it, as when its process ends.
     async fn starts_again(self) -> Pc {
+        Pc::turned_on(self.turned_off().await)
+    }
+
+    /// What is left of it while its computer is off.
+    async fn turned_off(self) -> tempfile::TempDir {
         let Pc { handler, dir } = self;
-        let paths = handler.paths.clone();
         handler.link.close().await;
-        drop(handler);
-        let handler = started(&paths);
+        dir
+    }
+
+    fn turned_on(dir: tempfile::TempDir) -> Pc {
+        let handler = started(&StatePaths::at(dir.path()));
         background::start(&handler);
         Pc { handler, dir }
     }
@@ -443,4 +450,71 @@ async fn n_5_a_new_computer_joins_and_is_taken_out_through_a_real_relay() {
         names.all(|n| !n.contains(&before))
     })
     .await;
+}
+
+/// `conversation-12` AC-1: elif and deniz are never there at the same time. What elif writes waits at the
+/// relay, and so do the words that it arrived and that it was read.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_1_two_who_are_never_there_together_reach_each_other_through_a_real_relay() {
+    let name =
+        "together::ac_1_two_who_are_never_there_together_reach_each_other_through_a_real_relay";
+    if std::env::var_os("WEAVR_TEST_RELAY").is_none() {
+        return skipped("WEAVR_TEST_RELAY is not set");
+    }
+    let Some(store) = alone(name).await else {
+        return;
+    };
+    std::fs::create_dir_all(&store).unwrap();
+    let server = relay::fresh_with(&[("WEAVR_HOLD_MESSAGES", "1")]).await;
+    let server = server.unwrap();
+    let elif = Pc::of("elif", &server).await;
+    let deniz = Pc::of("deniz", &server).await;
+    let shop = Request::TeamCreate {
+        name: "Shop".into(),
+    };
+    elif.ask(shop).await;
+    let teams = serde_json::to_value(elif.ask(Request::Teams).await).unwrap();
+    let team = find_team(&teams).unwrap();
+    let invite = elif.ask(Request::TeamInvite {
+        team: team.clone(),
+        login: Some("deniz".into()),
+        expires_in_secs: None,
+    });
+    let invite = serde_json::to_value(invite.await).unwrap();
+    let invite = invite["invite"]["code"].as_str().unwrap().to_owned();
+    deniz.ask(Request::TeamJoin { invite }).await;
+    for pc in [&elif, &deniz] {
+        background::start(&pc.handler);
+    }
+    let knows = |pc: &Pc, other: &Pc| pc.locks_for(&team, &other.account()).len() == 1;
+    until("they know each other's keys", || {
+        knows(&elif, &deniz) && knows(&deniz, &elif)
+    })
+    .await;
+    if !elif.handler.talk.is_held_for_others() {
+        return skipped("this relay holds no messages");
+    }
+    let sign = |sign: TalkSign| move |v: &TalkView| v.sign == Some(sign);
+
+    let deniz = deniz.turned_off().await;
+    elif.write(&team, None, "the till is ready");
+    elif.when("the till is ready", sign(TalkSign::Server)).await;
+
+    let elif = elif.turned_off().await;
+    let deniz = Pc::turned_on(deniz);
+    let view = deniz.shows("the till is ready").await;
+    assert!(view.unread && view.locked == Some(true) && view.sign.is_none());
+    deniz.ask(Request::TalkRead { room: team }).await;
+    let file = deniz.dir.path().join("talk.json");
+    let is_told = || {
+        !std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("tells_read")
+    };
+    until("deniz's computer told that it was read", is_told).await;
+
+    drop(deniz.turned_off().await);
+    let elif = Pc::turned_on(elif);
+    let view = elif.when("the till is ready", sign(TalkSign::Read)).await;
+    assert!(view.waits_for.is_empty());
 }
