@@ -732,6 +732,21 @@ impl DaemonHandler {
             .collect()
     }
 
+    /// What was read is gathered for a moment and then told to those who wrote it; what could not go
+    /// goes at the link's next beat.
+    fn tell_what_was_read(&self) {
+        #[cfg(feature = "lock-messages")]
+        if self.talk.gathers_read() {
+            let me = self.me.clone();
+            self.runtime.spawn(async move {
+                tokio::time::sleep(crate::talk::GATHERS).await;
+                let Some(h) = me.upgrade() else { return };
+                // It writes a file.
+                drop(tokio::task::spawn_blocking(move || h.talk.tell_read()).await);
+            });
+        }
+    }
+
     /// Tells the relay which sessions are shared, now instead of at the link's next beat.
     fn publish(&self) {
         if !self.telling().begin() {
@@ -1027,6 +1042,8 @@ impl DaemonHandler {
             Request::UpdateNow => self.runtime.block_on(self.updates.now()),
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
             Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
+            #[cfg(feature = "lock-messages")]
+            Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
             Request::CountAsk => self.count.ask(self.updates.off()),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::CountApp { version, mods } => self.count.app_open(&version, &mods),
@@ -1103,7 +1120,11 @@ impl DaemonHandler {
                 login,
                 text,
             } => (self.talk).send_to(&team, to.as_deref(), login.as_deref(), &text),
-            Request::TalkRead { room } => self.talk.read(&room),
+            Request::TalkRead { room } => {
+                let read = self.talk.read(&room);
+                self.tell_what_was_read();
+                read
+            }
             Request::TalkCommands { names, own } => self.talk.show_commands(names, own),
             #[cfg(feature = "lock-messages")]
             Request::TalkGiven { message, account } => {
@@ -1421,6 +1442,8 @@ impl Handler for DaemonHandler {
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
             Request::HistoryBar => self.history_bar.status(),
+            #[cfg(feature = "lock-messages")]
+            Request::ReadNotes => self.talk.read_notes(),
             Request::CountStatus => self.count.status(),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::RemoteSet { on } => self.remote_set(on),

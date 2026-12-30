@@ -379,6 +379,7 @@ fn ac_20_a_message_that_is_not_taken_does_not_end_it() {
         room: crate::team_keys::Room::Everyone,
         written_at: now_ms(),
         locked_at: weavr_types::ms_of_iso8601("3000-01-01T00:00:00Z").unwrap(),
+        asks_read: false,
         text: "x".into(),
     };
     let about = about(Some(TEAM), id).unwrap();

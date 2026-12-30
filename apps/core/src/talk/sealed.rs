@@ -16,16 +16,19 @@ use super::last_day::LastDay;
 use super::lines::{self, DAY_MS, Noticed};
 use super::{Kept, Talk, held};
 use crate::account::Account;
+use crate::paths::StatePaths;
 use crate::team_keys::{
     About, Doubt, Here, Keys, Known, KnownComputer, KnownWay, MessageId, Own, Person, TeamId, There,
 };
 
 mod held_here;
 mod names;
+mod reading;
 mod sending;
 mod surfaces;
 mod taking;
 
+pub(crate) use reading::GATHERS;
 pub(super) use sending::on_receipt;
 
 /// The most computers of which it is noted that they wrote and are not known.
@@ -65,6 +68,7 @@ pub(super) struct Sealing {
     early: Mutex<Vec<Early>>,
     /// The lines and permissions of the last answer: when they change, so does its number.
     shown: Mutex<Shown>,
+    reads: reading::Switch,
 }
 
 /// `conversation-12` 3, on one link.
@@ -104,6 +108,13 @@ pub(super) struct Locked {
     /// It came long after it was written: a command in it shows its card.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     late: bool,
+    /// Its writer wants to know when it was read: of one from here, that it said so once; of one from
+    /// elsewhere, as long as nobody read it here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    asks_read: bool,
+    /// It was read, and its writer is to hear of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tells_read: bool,
     /// The login under which its writer saw the person it is for (N-11).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seen: Option<String>,
@@ -112,7 +123,7 @@ pub(super) struct Locked {
     went: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 struct By {
     /// Whose it is, by the list of known computers. Not in the view that is kept: beside it stands
     /// the account of this computer, by the same name.
@@ -401,7 +412,7 @@ impl Sealing {
         }
     }
 
-    fn new(keys: Arc<Keys>, day: Arc<LastDay>) -> Sealing {
+    fn new(keys: Arc<Keys>, day: Arc<LastDay>, paths: &StatePaths) -> Sealing {
         Sealing {
             keys,
             day,
@@ -412,6 +423,7 @@ impl Sealing {
             missed: Mutex::default(),
             early: Mutex::default(),
             shown: Mutex::default(),
+            reads: reading::Switch::load(paths),
         }
     }
 
@@ -481,7 +493,7 @@ impl Sealing {
 impl Talk {
     /// Locks the messages from now on, with these keys, and until that day also takes what is not.
     pub(crate) fn sealing(mut self, keys: Arc<Keys>, day: Arc<LastDay>) -> Talk {
-        self.seal = Some(Sealing::new(keys, day));
+        self.seal = Some(Sealing::new(keys, day, &self.paths));
         self
     }
 

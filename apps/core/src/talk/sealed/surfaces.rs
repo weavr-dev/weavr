@@ -120,7 +120,9 @@ impl Talk {
         let may = |kept: &Kept| may_run(kept, known.as_deref(), &store.seal.pressed);
         let mine = store.messages.iter().filter(|k| k.account == me.account_id);
         let permissions = mine.clone().map(may).collect();
-        let signs = mine.map(|kept| sign_of(kept, now)).collect();
+        let signs = mine
+            .map(|kept| sign_of(kept, known.as_deref(), now))
+            .collect();
         let own_logins = known.map(|known| names::others_of(&known, me));
         let now = Shown {
             lines,
@@ -195,14 +197,17 @@ fn is_written_here(kept: &Kept) -> bool {
 
 /// What stands below one's own message, by the reader who is furthest behind (`conversation-12` 4.1).
 /// `None`: it is not from here, or only words can say it.
-fn sign_of(kept: &Kept, now: i64) -> Option<TalkSign> {
+fn sign_of(kept: &Kept, known: Option<&Known>, now: i64) -> Option<TalkSign> {
     if !is_written_here(kept) || all_left(kept) {
         return None;
     }
     match &kept.view.state {
         TalkState::Refused(_) => None,
         TalkState::GivenUp => Some(TalkSign::GivenUp),
-        TalkState::Sent if kept.view.waits_for.is_empty() => Some(TalkSign::Arrived),
+        TalkState::Sent if kept.view.waits_for.is_empty() => Some(match is_read(kept, known) {
+            true => TalkSign::Read,
+            false => TalkSign::Arrived,
+        }),
         TalkState::Sent | TalkState::Sending => {
             let is_late = now - kept.view.at_ms > OVERDUE_MS;
             let mut waiting = kept.view.waits_for.iter();
@@ -214,6 +219,19 @@ fn sign_of(kept: &Kept, now: i64) -> Option<TalkSign> {
             })
         }
     }
+}
+
+/// Whether everybody read it who is still in the team, and somebody did.
+fn is_read(kept: &Kept, known: Option<&Known>) -> bool {
+    let team = kept.view.team.as_str();
+    let is_there = |account: &str| {
+        let person = known.map(|known| known.person(account));
+        person.is_none_or(|p| p.is_some_and(|p| p.teams.contains_key(team)))
+    };
+    let has_read = |a: &String| kept.readers.get(a).is_some_and(|r| r.read_ms.is_some());
+    kept.lock.readers.as_ref().is_some_and(|all| {
+        all.iter().any(has_read) && all.iter().all(|a| has_read(a) || !is_there(a))
+    })
 }
 
 /// Whether a command in it may run without a press (M-8, `conversation-12` L-3). `None`: it was written here, and stays as

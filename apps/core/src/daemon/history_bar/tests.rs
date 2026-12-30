@@ -146,3 +146,24 @@ async fn only_a_person_changes_it() {
     assert!(matches!(set, Response::HistoryBar { on: false, .. }));
     assert!(!is_on());
 }
+
+/// The same with the switch for "Tell that I read" (`conversation-12` 4.4).
+#[cfg(feature = "lock-messages")]
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_person_changes_whether_it_is_told_that_they_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = at(&dir);
+    paths.ensure_root().unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
+    let handler = DaemonHandler::new(&paths, registry(), Arc::default(), &link, runtime);
+    let ask = |request| handler.handle_from(request, Caller::default());
+    let is_on = |on| assert_eq!(ask(Request::ReadNotes), Response::ReadNotes { on });
+    is_on(true);
+    let refused = ask(Request::ReadNotesSet { on: false });
+    assert_eq!(refused, refusal("caller_unverified"));
+    is_on(true);
+    let set = handler.person_request(Request::ReadNotesSet { on: false });
+    assert_eq!(set, Response::ReadNotes { on: false });
+    is_on(false);
+}

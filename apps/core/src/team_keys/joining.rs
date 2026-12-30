@@ -417,7 +417,7 @@ impl Keys {
                 matches!(heard, Some(Heard::Taken | Heard::Before))
             }
             Note::Known { people } => self.takes(&account, device, message.as_str(), people, now),
-            Note::Later => return None,
+            Note::Read { .. } | Note::Later => return None,
         };
         if !is_taken {
             return Some(Vec::new());

@@ -74,6 +74,8 @@ pub(crate) struct Talk {
     pub(crate) room: Room,
     pub(crate) written_at: i64,
     pub(crate) locked_at: i64,
+    /// Its writer wants to know when it was read (`conversation-12` 4.4).
+    pub(crate) asks_read: bool,
     pub(crate) text: String,
 }
 
@@ -95,6 +97,8 @@ struct Line {
     to: Option<AccountId>,
     written_at: String,
     locked_at: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    asks_read: bool,
 }
 
 /// Where random bytes come from. In a program there is only one way; a test can fix them.
@@ -246,6 +250,7 @@ impl Talk {
             to,
             written_at: iso8601_utc(self.written_at),
             locked_at: iso8601_utc(self.locked_at),
+            asks_read: self.asks_read,
         };
         let mut inside = serde_json::to_vec(&line).map_err(|_| NotLocked::Setup)?;
         inside.push(b'\n');
@@ -266,6 +271,7 @@ impl Talk {
             room,
             written_at: ms_of_iso8601(&line.written_at)?,
             locked_at: ms_of_iso8601(&line.locked_at)?,
+            asks_read: line.asks_read,
             text: text.to_owned(),
         };
         (text.len() <= LONGEST_TALK).then_some(talk)
@@ -364,9 +370,11 @@ impl Here {
         to: &There,
         note: &Note,
     ) -> Result<String, NotLocked> {
-        self.lock_note_by(about, to, note, &Chance::System)
+        self.lock_filled(about, to, note, note.fill(), &Chance::System)
     }
 
+    /// As it stands, without anything to fill it up.
+    #[cfg(test)]
     pub(super) fn lock_note_by(
         &self,
         about: &About,
@@ -374,10 +382,23 @@ impl Here {
         note: &Note,
         chance: &Chance,
     ) -> Result<String, NotLocked> {
+        self.lock_filled(about, to, note, 0, chance)
+    }
+
+    fn lock_filled(
+        &self,
+        about: &About,
+        to: &There,
+        note: &Note,
+        fill: usize,
+        chance: &Chance,
+    ) -> Result<String, NotLocked> {
         if to.computer.device == self.computer.device {
             return Err(NotLocked::Readers);
         }
-        let inside = serde_json::to_vec(note).map_err(|_| NotLocked::Note)?;
+        let mut inside = serde_json::to_vec(note).map_err(|_| NotLocked::Note)?;
+        // Blanks behind it are read by every version, and mean nothing.
+        inside.resize(inside.len().max(fill), b' ');
         if !note.is_valid() {
             return Err(NotLocked::Note);
         }

@@ -435,6 +435,7 @@ impl Local for DaemonHandler {
 
     fn read_these(&self, account: &str, room: &str, messages: &[(String, String)]) {
         self.talk.read_these(account, room, messages);
+        self.tell_what_was_read();
     }
 }
 

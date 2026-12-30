@@ -5,6 +5,7 @@
 mod by_list;
 mod for_people;
 mod held_here;
+mod reading;
 mod signs;
 mod surfaces;
 mod table;
@@ -20,7 +21,6 @@ use weavr_protocol::{Envelope, Kind, RELAY_ACCOUNT, TALK, TALK_KEPT, from_relay,
 use super::super::Carry;
 use super::*;
 use crate::ipc::Response;
-use crate::paths::StatePaths;
 use crate::team_keys::{AccountId, Computer, DeviceId, TeamKey};
 
 const TEAM: &str = "team_shop";

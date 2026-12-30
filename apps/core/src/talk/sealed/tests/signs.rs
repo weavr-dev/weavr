@@ -154,7 +154,9 @@ fn ac_16_who_has_it_is_kept_and_in_no_answer() {
     assert!(file.contains("got_ms"));
     let told = serde_json::to_string(&w.pc("dev_e").list(true)).unwrap();
     assert!(
-        !told.contains("got_ms") && !told.contains("acc_ada"),
+        ["got_ms", "read_ms", "acc_ada"]
+            .iter()
+            .all(|word| !told.contains(word)),
         "{told}"
     );
     // Told again, the first time stays.
