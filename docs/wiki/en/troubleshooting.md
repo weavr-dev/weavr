@@ -157,6 +157,7 @@ This is on Linux. Your login is not lost, and your terminals go on. Once the key
 
 - Unlock the keyring, for example in the program of your desktop that shows your passwords. It usually stays locked when the computer logs you in without asking for your password.
 - Or give `weavr login` again: your desktop can then ask you for the password of the keyring.
+- Your desktop has no keyring at all, and Weavr says this all the same? Then the file `in-keyring.json` in [Weavr's folder](files.md) was damaged, and Weavr no longer knows what was in a keyring. Delete that file, and log in again.
 - You cannot open it any more? Then `weavr logout`, and after it `weavr login`. What you share from this computer ends with that.
 
 ### The team is offline
@@ -175,6 +176,16 @@ The question itself says why. Usually
 ### A teammate does not see my terminal
 
 Look at `weavr grants`: is it there, for this person and in this team, and has the time not run out?
+
+### "Weavr cannot read here which computers are known"
+
+The file `known-computers.json` in [Weavr's folder](files.md) is damaged, or another program holds it. Messages wait until Weavr can read it. Restart the computer first. If that does not help:
+
+1. Close Weavr, and stop the local service with `weavr daemon stop`. **Every terminal ends.**
+2. Give the file another name, for example `known-computers.old`. Do not delete it.
+3. Start Weavr again.
+
+Weavr then begins a new list. It takes everybody and their computers as the server names them at that moment, as on the first day. Whomever you compared with by a code you have to [compare with again](team-messages.md).
 
 ## The browser does not connect
 

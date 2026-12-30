@@ -510,21 +510,24 @@ weavr team use changes the active one.
 Usage: weavr team <COMMAND>
 
 Commands:
-  create    Create a team; you become its owner
-  use       Choose the active team, the one commands act on
-  sessions  List the terminals teammates share with you, and their state
-  members   List the team's members and their roles
-  invite    Invite one person, or with --open whoever uses the code first
-  invites   List the invites nobody has used yet
-  uninvite  Cancel an invite nobody has used yet
-  join      Join a team you were invited to
-  role      Change what a member may do in the team
-  remove    Remove a member from the team
-  leave     Leave the team
-  transfer  Make another member the owner; you stay on as admin
-  rename    Give the team a new name
-  delete    Delete the team for everyone; asks you to type its name
-  help      Show this help, or the help of a command
+  create     Create a team; you become its owner
+  use        Choose the active team, the one commands act on
+  sessions   List the terminals teammates share with you, and their state
+  members    List the team's members and their roles
+  computers  List the computers of the team, and how each is known here
+  compare    Compare this computer with one of a teammate, by a code that you read out on a call
+  confirm    Say that a new computer is really theirs, after you have asked them
+  invite     Invite one person, or with --open whoever uses the code first
+  invites    List the invites nobody has used yet
+  uninvite   Cancel an invite nobody has used yet
+  join       Join a team you were invited to
+  role       Change what a member may do in the team
+  remove     Remove a member from the team
+  leave      Leave the team
+  transfer   Make another member the owner; you stay on as admin
+  rename     Give the team a new name
+  delete     Delete the team for everyone; asks you to type its name
+  help       Show this help, or the help of a command
 
 Options:
   -h, --help  Show this help
@@ -569,6 +572,43 @@ Usage: weavr team members [OPTIONS]
 Options:
       --team <TEAM>  Another team than the active one, by name or id
       --json         Print the result as JSON, for scripts
+  -h, --help         Show this help
+
+##### weavr team computers
+List the computers of the team, and how each is known here
+
+Usage: weavr team computers [OPTIONS]
+
+Options:
+      --team <TEAM>  Another team than the active one, by name or id
+      --json         Print the result as JSON, for scripts
+  -h, --help         Show this help
+
+##### weavr team compare
+Compare this computer with one of a teammate, by a code that you read out on a call
+
+Usage: weavr team compare [OPTIONS] <@LOGIN>
+
+Arguments:
+  <@LOGIN>  The teammate, @login
+
+Options:
+      --enter        Type the code that they read out, instead of showing one
+      --team <TEAM>  Another team than the active one, by name or id
+  -h, --help         Show this help
+
+##### weavr team confirm
+Say that a new computer is really theirs, after you have asked them
+
+Usage: weavr team confirm [OPTIONS] <@LOGIN> [COMPUTER]
+
+Arguments:
+  <@LOGIN>    The teammate, @login
+  [COMPUTER]  Which computer, by name or id, if several wait
+
+Options:
+      --yes          Do it without asking first
+      --team <TEAM>  Another team than the active one, by name or id
   -h, --help         Show this help
 
 ##### weavr team invite
@@ -767,9 +807,11 @@ List the computers of your account, rename or remove one
 Usage: weavr devices [OPTIONS] [COMMAND]
 
 Commands:
-  rename  Give a computer a new name in the account
-  remove  Remove a computer from the account; it is disconnected at once
-  help    Show this help, or the help of a command
+  rename   Give a computer a new name in the account
+  remove   Remove a computer from the account; it is disconnected at once
+  confirm  Type the code that a new computer of yours shows, so that your messages go there too
+  code     Show the code of this computer, to type at another one of your account
+  help     Show this help, or the help of a command
 
 Options:
       --json  Print the result as JSON, for scripts
@@ -797,6 +839,25 @@ Arguments:
 
 Options:
       --yes   Do it without asking first
+  -h, --help  Show this help
+
+##### weavr devices confirm
+Type the code that a new computer of yours shows, so that your messages go there too
+
+Usage: weavr devices confirm <COMPUTER>
+
+Arguments:
+  <COMPUTER>  The computer's name, as weavr devices shows it, or its id
+
+Options:
+  -h, --help  Show this help
+
+##### weavr devices code
+Show the code of this computer, to type at another one of your account
+
+Usage: weavr devices code
+
+Options:
   -h, --help  Show this help
 
 ##### weavr remote

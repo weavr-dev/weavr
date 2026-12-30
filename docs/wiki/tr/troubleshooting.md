@@ -157,6 +157,7 @@ Bu, Linux'ta olur. Girişin kaybolmadı, terminallerin sürer. Anahtarlık açı
 
 - Anahtarlığın kilidini aç; örneğin masaüstünün parolalarını gösteren programında. Bilgisayar parolanı sormadan oturum açıyorsa anahtarlık genellikle kilitli kalır.
 - Ya da yeniden `weavr login` yaz: masaüstün o zaman anahtarlığın parolasını sorabilir.
+- Masaüstünde hiç anahtarlık yok ve Weavr yine de bunu mu söylüyor? O zaman [Weavr'ın klasöründeki](files.md) `in-keyring.json` dosyası bozulmuştur ve Weavr bir anahtarlıkta ne olduğunu artık bilmiyordur. O dosyayı sil ve yeniden giriş yap.
 - Artık açamıyor musun? O zaman `weavr logout`, ardından `weavr login`. Bu bilgisayardan paylaştıkların bununla biter.
 
 ### Ekip çevrimdışı
@@ -175,6 +176,16 @@ Nedenini sorunun kendisi söyler. Çoğunlukla
 ### Ekip arkadaşım terminalimi görmüyor
 
 `weavr grants` çıktısına bak: paylaşım orada mı, bu kişi için ve bu ekipte mi, süresi dolmamış mı?
+
+### "Weavr burada hangi bilgisayarların tanındığını okuyamıyor"
+
+[Weavr'ın klasöründeki](files.md) `known-computers.json` dosyası bozuk, ya da onu başka bir program tutuyor. Mesajlar, Weavr dosyayı okuyabilene kadar bekler. Önce bilgisayarı yeniden başlat. Yetmezse:
+
+1. Weavr'ı kapat ve yerel servisi `weavr daemon stop` ile durdur. **Bütün terminaller biter.**
+2. Dosyaya başka bir ad ver, örneğin `known-computers.old`. Silme.
+3. Weavr'ı yeniden başlat.
+
+Weavr o zaman yeni bir listeye başlar. Herkesi ve bilgisayarlarını, ilk günkü gibi, sunucunun o anda söylediği gibi alır. Kodla karşılaştırdığın kişilerle [yeniden karşılaştırman](team-messages.md) gerekir.
 
 ## Tarayıcı bağlanmıyor
 

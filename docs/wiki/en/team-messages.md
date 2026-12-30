@@ -40,6 +40,77 @@ They pass through Weavr's server and **are not kept there**. They stay on the co
 
 A Windows notification names the person, never the text.
 
+## How a message travels
+
+Weavr encrypts a message on the computer where it is written, for the computers of the people who are to read it and for your own other computers. Each computer makes a key for this by itself: there is nothing to set up. A phone or a browser shows and writes messages through your own computer, so it needs no key.
+
+> Nobody outside the project has reviewed this encryption. So assume that the server could read what passes through it, and **put no passwords or keys into a message.** What the server learns is on the page [what the server sees](what-the-server-sees.md).
+
+### What "not encrypted" means
+
+Versions of Weavr from before this do not know the encryption. So that everybody has time to update, what is not encrypted still goes for two weeks after the first version that encrypts.
+
+| You see | It means |
+| --- | --- |
+| **Not encrypted for mert**, at the field where you write | Weavr is old at mert's computer, or cannot keep a key there. What you write goes to mert as before |
+| **not encrypted**, at a message | It came to you that way. A command in it never runs by itself |
+| mert wrote something that was not encrypted, and it is not shown | mert's key is known already, and this came without. Mostly mert wrote it at a second computer that has an old Weavr. Update it there |
+
+**After the last day** a message that is not encrypted is neither sent nor shown. Yours waits until Weavr is updated there, for 14 days at most. The day stands in the program, and no setting moves it.
+
+**A computer with Linux** keeps its key in the keyring of the desktop, if there is one, as in GNOME. While the keyring is locked, messages wait. GNOME Keyring, KWallet with its Secret Service and KeePassXC are such keyrings; only GNOME's was tried with Weavr. After you installed one, log in once more. Where there is none, such as on a server, no key is kept: until the last day everything there goes on as before, and afterwards no message comes there or leaves it. That concerns you if you read messages on a phone through such a computer.
+
+### A teammate has a new computer
+
+The first time your computer hears of a teammate, it takes the computers and keys that the server names, and remembers them. A computer that comes later is not taken by itself. It gets no messages, and what is written there is not shown to you. A line above the messages says so:
+
+- **elif has another computer that you know.** Then elif confirms the new one there, and you have nothing to do. If elif does not have that computer any more, elif takes it out of the account first. After that the line has the button for you, as below.
+- **elif has no other.** The line says that somebody writes as elif from a new computer. Call elif and ask. If it is true, press **It is elif**. Or press **Compare by a code**, which is surer: with the press your computer takes the key that the server names, with the code the one that you two compared.
+
+You see the same line when Weavr is updated at a computer only after the last day.
+
+Does a line say that a key is not the one you know, or that something came in elif's name that elif's computer did not send? Then tell elif, and not in Weavr.
+
+### Your own new computer
+
+1. Log in there. Open the messages and press **Show the code**.
+2. At one of your earlier computers Weavr asks whether the new one is yours. Press **Yes, type its code** and type the 16 letters and digits.
+
+From then on messages go to the new one too, and your teammates' computers hear that it is yours. If it is not yours, press **Log it out**.
+
+On the first day your computer takes your own other computers as the server names them, too. For two weeks a line names each of them: they get your messages. If one is not yours, log it out.
+
+A computer without the app joins with a command, in a terminal outside Weavr: `weavr devices code` shows its code. At an earlier computer you can type it with `weavr devices confirm "Laptop"` as well.
+
+### You reinstalled your computer, or the old one is gone
+
+Then you log in anew, and for Weavr that is a new computer. The old one still stands in your account, but nobody can type a code there any more. As long as it stands there, your teammates cannot confirm the new one, and what you write waits.
+
+1. Take the old one out of your account: in the app under **Settings** → **Team**, or with `weavr devices remove "Desktop"` in a terminal outside Weavr. Look at the name twice: take out the old one, not the one you sit at.
+2. Tell your teammates, on a call. At each of them a line now says that somebody writes as you from a new computer. They press **It is …** with your name.
+
+What you wrote meanwhile then comes by itself, if it is not older than 14 days.
+
+### Compare with a teammate
+
+Whoever wants to be sure compares once. Under **Settings** → **Team** stand the computers of your teammates, and how each of them came to be known.
+
+1. Call your teammate. Do not send the code in Weavr or in another chat.
+2. One of you presses **Show a code here** and reads it out. The other one presses **Type the code here** and types it.
+
+The code works once, for five minutes and at most five tries. After that each of the two computers knows the other one by what the two of you compared.
+
+As commands, in a terminal outside Weavr:
+
+```sh
+weavr team computers
+weavr team compare @elif
+weavr team compare @elif --enter
+weavr team confirm @elif
+```
+
+The first lists the computers of the team and how each is known here. The second shows a code, the third takes the one that is read out to you. The last says, as **It is elif** does, that a new computer is really theirs: ask them first.
+
 ## On your phone
 
 The app for phones is still being tried by a small group: nobody else can get it yet. It shows the messages that are kept on **your own computer**, and you can write there. It works while that computer is on and has [remote access](browser.md) turned on. If you have several computers, the phone shows the messages of one at a time.
@@ -55,6 +126,7 @@ Weavr says first what that means. Whoever holds the phone can then read your mes
 - Your teammates see that you wrote, not that it was on a phone. On your own computer the message says from which one.
 - `@name`, `@all` and commands mean the same as at the computer, also your own command.
 - The phone keeps no messages.
+- The sign 🔓 before a message says that it was not encrypted. Behind the name of a room it says that what you write there would go that way.
 - For a new message there is no notice on the phone yet.
 
 ## Give a message to your agent
@@ -85,12 +157,14 @@ You can call your own command, too, also one that teammates do not see. Choose i
 
 ### Let a command run by itself
 
-Turn **Runs by itself** on at the command. It needs a certain terminal, not the one in front. From then on a message that calls it goes to the agent there without a card, as soon as the agent is free. A notice says who called it and where it went, and so does the message.
+Turn **Runs by itself** on at the command. It needs a certain terminal, not the one in front. The first call from each computer still shows you a card. Once you have pressed **Give it to the agent** there, the next messages from that computer that call the command go to the agent without a card, as soon as the agent is free. A notice says who called it and where it went, and so does the message.
 
 > Know what you allow: anybody in your teams who writes this command to you starts work on your computer. You have not read the message then, and the agent works with the permissions it has in that terminal.
 
 You are asked with a card as before:
 
+- if you never gave the agent a command from that computer
+- if the message was **not encrypted**
 - if the terminal is shared live with somebody, or Weavr cannot tell
 - if the terminal is not open or has no agent
 - if the file with the instructions is gone

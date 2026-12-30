@@ -31,19 +31,20 @@ Two things in Weavr make connections of their own. A mod reaches only the addres
 | What | Where it is | Does the server see it? |
 | --- | --- | --- |
 | What is in your terminals, project paths, environment variables, files | Only on your computer | No |
-| A question to a teammate, and the answer | On both computers | While it passes through, yes. It is not stored there |
-| Messages in the team | On the computers of those who wrote and read them | While they pass through, yes. They are not stored there |
+| A question to a teammate, and the answer | On both computers | They pass through it and are not stored there. Below the table stands more |
+| Messages in the team | On the computers of those who wrote and read them | They pass through it and are not stored there. Below the table stands more |
 | Messages in the team, on their way between your computer and your own phone | Only at the two ends | No, they are encrypted between the two. On their way to teammates they pass through as above |
 | Your terminals in your own browser | Only at the two ends | No, they are encrypted between your computer and your browser |
 | A terminal that a teammate [watches live](sharing.md) | Only at the two ends | No, it is encrypted between your computer and their browser. It sees who is connected to which terminal, when and how much passes |
 | Names, descriptions and states of the terminals you share, and the names of the team commands you show | On your computer | While you are connected, yes |
 | Whether remote access is on at your computer | On your computer | While it is connected, yes. It is not stored there |
 | That an agent on a computer has finished or waits for you, only if you turned on notices on a phone | Passes through to the phone | Yes: which computer and when, not which agent or terminal. It is not stored there |
-| Account, names of your computers and teams, members, and what is shared with whom | On the server | Yes |
+| Account, names of your computers and teams, members, and what is shared with whom | On the server | Yes. It tells your teammates' computers the names of yours |
+| The public key of each of your computers, for which others [encrypt messages](team-messages.md) | On the server | Yes. Your teammates' computers get it from there |
 | Who asked whom, about which terminal and when, and whether it arrived | On the server and your computer | Yes, without the content |
 | Keys and login of this computer | In the secure store of your system | Only what the server issued itself |
 
-Everything on the way is encrypted. For questions, answers and messages the server is one end of that encryption, so it could read them while it passes them on. **Do not put passwords or keys into a question, an answer or a message.**
+**Questions, answers and messages.** On the way all of them are protected like a page with a lock in the browser. A message is also encrypted on the computer of whoever writes it, for the computers of those who are to read it. In the first two weeks after this began, a message still goes without that to somebody whose Weavr is older or cannot keep a key; [messages in the team](team-messages.md) says how you see it. Nobody outside the project has reviewed this encryption. So assume that the server could read all of these while they pass: **passwords and keys do not belong in a question, an answer or a message.** The server also needs to know who writes to whom, when and from which computer, and it sees about how long a message is.
 
 **Notices on your phone.** They are off until you turn them on in the Weavr app on the phone. Before that your computer sends nothing of the kind. After it, your computer tells the server that one of your agents has finished or waits, without the name of the agent, the terminal or the workspace, and without any text. The server passes on the name of the computer and one sentence through Google's service for notifications, on an iPhone also through Apple's, so these companies can see that. For this the server keeps an address of your phone and its language until you turn notices off there, remove the phone or log out on it. To end it for one computer, whatever a phone asks for, turn it off there in the app under **Settings** → **Remote access**, or run `weavr remote notices off`.
 
@@ -68,7 +69,9 @@ A page about safety has to say this as well.
 - If remote access is off, which it is until you turn it on, no browser of yours reaches your terminals. A teammate's browser reaches only the one terminal you share live, for as long as you share it.
 - If you use your terminals in the browser: that page comes from the same server. A server that was taken over could send a changed page. While such a page is open in a browser that you paired, it could read the screen and type in your name. The encryption does not help against that. So turn remote access off when you do not need it.
 - If a teammate watches one of your terminals live: that page comes from the same server too. A changed page could show the attacker what your teammate sees, which is that one terminal, for as long as it is shared. The encryption does not help against that, and nobody outside the project has reviewed it yet. We accept this risk for watching, because nobody can type that way: your computer refuses it. So share live only what may be seen, and end it when you are done.
-- They could read questions, answers and messages while these pass through.
+- Assume that they could read questions, answers and messages while these pass through.
+- They could hold messages back, or name an invented person as a member of your team. The room then says that somebody is new.
+- They could name false keys, and so write to you in the name of a teammate, or change what you write to each other. If they did so before your computer first heard of that teammate, you notice it only when you [compare by a code](team-messages.md).
 - They could pretend that you gave a permission, or that a teammate asks something, because these come over the server. How your computer can check that by itself is still open; the [security document](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md) says so too.
 
 **If somebody takes over your GitHub account or your login.** They cannot reach your terminals with it: for that a browser has to be paired with a code that is shown on your computer. The same holds for the login of a teammate with whom you share a terminal live: without the code from you it opens nothing. But they could act in your teams in your name. Remove computers you do not know with `weavr devices remove`.

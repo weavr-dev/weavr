@@ -40,6 +40,77 @@ Weavr'ın sunucusundan geçerler ama **orada saklanmazlar**. Yazanların ve okuy
 
 Windows bildirimi kişinin adını söyler, metni asla.
 
+## Mesaj nasıl gider
+
+Weavr bir mesajı, yazıldığı bilgisayarda, onu okuyacak kişilerin bilgisayarları ve senin öteki bilgisayarların için şifreler. Her bilgisayar bunun için kendiliğinden bir anahtar oluşturur: ayarlayacağın bir şey yoktur. Telefon ya da tarayıcı mesajları senin bilgisayarın üzerinden gösterir ve yazar, bu yüzden anahtara gerek duymaz.
+
+> Bu şifrelemeyi proje dışından kimse incelemedi. Bu yüzden sunucunun kendisinden geçeni okuyabileceğini varsay ve **bir mesaja parola ya da anahtar yazma.** Sunucunun ne öğrendiği [sunucu ne görür](what-the-server-sees.md) sayfasında.
+
+### "Şifreli değil" ne demek
+
+Weavr'ın bundan önceki sürümleri şifrelemeyi bilmez. Herkesin güncellemeye vakti olsun diye, şifrelenmemiş olan da şifreleyen ilk sürümden sonra iki hafta daha gider.
+
+| Bunu görürsün | Anlamı |
+| --- | --- |
+| Yazdığın alanda **mert için şifreli değil** | Mert'in bilgisayarındaki Weavr eski ya da orada anahtar saklayamıyor. Yazdığın Mert'e eskisi gibi gider |
+| Bir mesajda **şifreli değil** | Sana böyle geldi. İçindeki komut asla kendiliğinden çalışmaz |
+| mert şifrelenmemiş bir şey yazdı ve gösterilmiyor | Mert'in anahtarı zaten biliniyor, bu ise onsuz geldi. Çoğu zaman Mert onu, eski Weavr olan ikinci bir bilgisayarda yazmıştır. Orada güncellenmeli |
+
+**Son günden sonra** şifrelenmemiş mesaj ne gönderilir ne gösterilir. Seninki, orada Weavr güncellenene kadar bekler, en çok 14 gün. Gün programın içinde yazar ve hiçbir ayar onu değiştirmez.
+
+**Linux'lu bir bilgisayar** anahtarını, GNOME'daki gibi bir tane varsa, masaüstünün anahtarlığında saklar. Anahtarlık kilitliyken mesajlar bekler. GNOME Keyring, Secret Service'i açık KWallet ve KeePassXC böyle anahtarlıklardır; Weavr ile yalnızca GNOME'unki denendi. Birini kurduktan sonra bir kez daha giriş yap. Anahtarlık yoksa, örneğin bir sunucuda, anahtar saklanmaz: son güne kadar orada her şey eskisi gibi sürer, sonrasında oraya mesaj gelmez, oradan mesaj çıkmaz. Bu, telefonunda mesajları böyle bir bilgisayar üzerinden okuyorsan seni ilgilendirir.
+
+### Bir ekip arkadaşının yeni bilgisayarı
+
+Bilgisayarın bir ekip arkadaşını ilk duyduğunda, sunucunun söylediği bilgisayarları ve anahtarları alır ve hatırlar. Sonradan gelen bir bilgisayar kendiliğinden kabul edilmez. Ona mesaj gitmez, orada yazılan da sana gösterilmez. Mesajların üstündeki bir satır bunu söyler:
+
+- **Elif'in, tanıdığın başka bir bilgisayarı var.** O zaman yenisini Elif orada onaylar, senin yapacağın bir şey yoktur. O bilgisayar artık Elif'te değilse, Elif önce onu hesabından çıkarır. Sonra satırda, aşağıdaki gibi, senin için düğme çıkar.
+- **Elif'in başka bilgisayarı yok.** Satır, elif adıyla yeni bir bilgisayardan yazıldığını söyler. Elif'i ara ve sor. Doğruysa **Bu elif** düğmesine bas. Ya da **Kodla karşılaştır** seçeneğini kullan, daha emindir: düğmeyle bilgisayarın sunucunun söylediği anahtarı alır, kodla ikinizin karşılaştırdığını.
+
+Bir bilgisayarda Weavr son günden sonra güncellenirse de aynı satırı görürsün.
+
+Bir satır, bir anahtarın bildiğin anahtar olmadığını ya da Elif adına, Elif'in bilgisayarının göndermediği bir şey geldiğini mi söylüyor? O zaman bunu Elif'e söyle, ama Weavr'da değil.
+
+### Kendi yeni bilgisayarın
+
+1. Orada giriş yap. Mesajları aç ve **Kodu göster** düğmesine bas.
+2. Önceki bilgisayarlarından birinde Weavr, yenisi senin mi diye sorar. **Evet, kodunu yaz** düğmesine bas ve 16 harf ve rakamı yaz.
+
+Bundan sonra mesajlar yenisine de gider ve ekip arkadaşlarının bilgisayarları onun senin olduğunu öğrenir. Senin değilse **Hesaptan çıkar** düğmesine bas.
+
+Bilgisayarın ilk gün senin öteki bilgisayarlarını da sunucunun söylediği gibi alır. İki hafta boyunca bir satır her birinin adını söyler: mesajların onlara da gider. Biri senin değilse onu hesaptan çıkar.
+
+Uygulaması olmayan bir bilgisayar, Weavr dışındaki bir terminalde bir komutla katılır: `weavr devices code` onun kodunu gösterir. Önceki bir bilgisayarda kodu `weavr devices confirm "Laptop"` ile de yazabilirsin.
+
+### Bilgisayarını yeniden kurdun ya da eskisi artık yok
+
+O zaman yeniden giriş yaparsın ve bu, Weavr için yeni bir bilgisayardır. Eskisi hâlâ hesabındadır, ama orada artık kimse kod yazamaz. O hesapta durdukça ekip arkadaşların yenisini onaylayamaz ve yazdıkların bekler.
+
+1. Eskisini hesabından çıkar: uygulamada **Ayarlar** → **Ekip** altında ya da Weavr dışındaki bir terminalde `weavr devices remove "Desktop"` ile. Ada iki kez bak: önünde oturduğunu değil, eskisini çıkar.
+2. Ekip arkadaşlarına telefonda söyle. Her birinde bir satır, senin adınla yeni bir bilgisayardan yazıldığını söyler. Orada senin adının yazdığı **Bu …** düğmesine basarlar.
+
+Bu arada yazdıkların, 14 günden eski değilse, sonra kendiliğinden gider.
+
+### Bir ekip arkadaşınla karşılaştır
+
+Emin olmak isteyen bir kez karşılaştırır. **Ayarlar** → **Ekip** altında ekip arkadaşlarının bilgisayarları ve her birinin nasıl tanındığı yazar.
+
+1. Ekip arkadaşını ara. Kodu Weavr'da ya da başka bir sohbette gönderme.
+2. Biriniz **Kodu burada göster** düğmesine basıp kodu okur. Öbürünüz **Kodu buraya yaz** düğmesine basıp yazar.
+
+Kod bir kez, beş dakika ve en çok beş deneme için çalışır. Sonrasında iki bilgisayarın her biri ötekini, ikinizin karşılaştırdığıyla tanır.
+
+Komutla, Weavr dışındaki bir terminalde:
+
+```sh
+weavr team computers
+weavr team compare @elif
+weavr team compare @elif --enter
+weavr team confirm @elif
+```
+
+İlki ekibin bilgisayarlarını ve her birinin burada nasıl tanındığını listeler. İkincisi bir kod gösterir, üçüncüsü sana okunan kodu alır. Sonuncusu, **Bu elif** düğmesi gibi, yeni bir bilgisayarın gerçekten onun olduğunu söyler: önce ona sor.
+
 ## Telefonunda
 
 Telefon uygulamasını şimdilik yalnızca küçük bir grup deniyor, başkası henüz indiremez. Uygulama, **kendi bilgisayarında** duran mesajları gösterir; oradan da yazabilirsin. O bilgisayar açıkken ve [uzaktan erişim](browser.md) açıkken çalışır. Birden çok bilgisayarın varsa telefon her seferinde birinin mesajlarını gösterir.
@@ -55,6 +126,7 @@ Weavr önce bunun ne demek olduğunu söyler. Telefonu eline alan biri artık me
 - Ekip arkadaşların senin yazdığını görür, telefondan yazdığını görmez. Kendi bilgisayarında mesajın hangi telefondan geldiği yazar.
 - `@ad`, `@all` ve komutlar bilgisayardakiyle aynı anlama gelir; kendi komutun da.
 - Telefon hiçbir mesajı saklamaz.
+- Bir mesajın önündeki 🔓 işareti onun şifreli olmadığını söyler. Bir odanın adının arkasındaysa oraya yazdığın da öyle gider.
 - Yeni mesaj için telefona henüz bildirim gelmez.
 
 ## Mesajı ajanına ver
@@ -85,12 +157,14 @@ Kendi komutunu da çağırabilirsin, ekip arkadaşlarının görmediğini de. Li
 
 ### Komut kendiliğinden çalışsın
 
-Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki terminal değil, belli bir terminal gerekir. Bundan sonra komutu çağıran mesaj, oradaki ajan boşa çıkar çıkmaz kart göstermeden ona gider. Kimin çağırdığını ve nereye gittiğini bir bildirim söyler, mesajın altında da yazar.
+Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki terminal değil, belli bir terminal gerekir. Her bilgisayardan gelen ilk çağrı yine bir kart gösterir. Orada **Ajana ver** dedikten sonra, o bilgisayardan gelen ve komutu çağıran sonraki mesajlar, oradaki ajan boşa çıkar çıkmaz kart göstermeden ona gider. Kimin çağırdığını ve nereye gittiğini bir bildirim söyler, mesajın altında da yazar.
 
 > Neye izin verdiğini bil: ekiplerinden biri sana bu komutu yazınca bilgisayarında iş başlar. Mesajı o an okumamış olursun ve ajan, o terminaldeki izinleriyle çalışır.
 
 Şu durumlarda yine kartla sorulur:
 
+- o bilgisayardan gelen bir komutu ajana daha önce hiç vermediysen
+- mesaj **şifreli değil** ise
 - terminal biriyle canlı paylaşılıyorsa ya da Weavr bunu bilemiyorsa
 - terminal açık değilse ya da içinde ajan yoksa
 - yönerge dosyası yerinde yoksa

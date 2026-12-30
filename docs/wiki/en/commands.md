@@ -100,6 +100,9 @@ What each choice means: [sharing](sharing.md). How a question goes: [questions a
 | `weavr team use` ◆ | Chooses the active team | `weavr team use Shop` |
 | `weavr team sessions` | Lists what teammates share with you | `weavr team sessions` |
 | `weavr team members` | Lists the members and their roles | `weavr team members` |
+| `weavr team computers` | Lists the computers of the team, and how each is known here | `weavr team computers` |
+| `weavr team compare` ◆ | Compares this computer with one of a teammate, by a code that you read out on a call; `--enter` takes theirs | `weavr team compare @elif` |
+| `weavr team confirm` ◆ | Says that a new computer is really theirs, after you have asked them | `weavr team confirm @elif` |
 | `weavr team invite` ◆ | Invites a person, or with `--open` whoever comes first | `weavr team invite @elif --expires 7d` |
 | `weavr team invites` | Lists invitations that nobody has used yet | `weavr team invites` |
 | `weavr team uninvite` ◆ | Cancels one of them | `weavr team uninvite <ID>` |
@@ -111,7 +114,7 @@ What each choice means: [sharing](sharing.md). How a question goes: [questions a
 | `weavr team rename` ◆ | Gives the team a new name | `weavr team rename "Shop and stock"` |
 | `weavr team delete` ◆ | Deletes the team for everyone | `weavr team delete` |
 
-`<ID>` is what `weavr team invites` shows, `<CODE>` the code or the link you were sent. These act on the active team, or on the one you name with `--team`. More: [teams](teams.md).
+`<ID>` is what `weavr team invites` shows, `<CODE>` the code or the link you were sent. These act on the active team, or on the one you name with `--team`. More: [teams](teams.md), and for the computers [messages in the team](team-messages.md).
 
 ## Your account and this computer
 
@@ -126,6 +129,8 @@ What each choice means: [sharing](sharing.md). How a question goes: [questions a
 | `weavr status` | Shows whether you are logged in and connected | `weavr status` |
 | `weavr devices` | Lists the computers of your account | `weavr devices` |
 | `weavr devices rename` ◆ | Renames one | `weavr devices rename office office-pc` |
+| `weavr devices code` ◆ | Shows the code of this computer, to type at another one of your account | `weavr devices code` |
+| `weavr devices confirm` ◆ | Takes the code that a new computer of yours shows, so that your messages go there too | `weavr devices confirm "Laptop"` |
 | `weavr devices remove` ◆ | Removes one; it is disconnected at once | `weavr devices remove old-laptop` |
 | `weavr remote` | Shows whether remote access is on, and the browsers | `weavr remote` |
 | `weavr remote on` ◆ | Lets the browsers you paired in | `weavr remote on` |

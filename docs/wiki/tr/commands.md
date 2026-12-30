@@ -100,6 +100,9 @@ Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve y
 | `weavr team use` ◆ | Etkin ekibi seçer | `weavr team use Shop` |
 | `weavr team sessions` | Ekip arkadaşlarının seninle paylaştıklarını listeler | `weavr team sessions` |
 | `weavr team members` | Üyeleri ve rollerini listeler | `weavr team members` |
+| `weavr team computers` | Ekibin bilgisayarlarını ve her birinin burada nasıl tanındığını listeler | `weavr team computers` |
+| `weavr team compare` ◆ | Bu bilgisayarı bir ekip arkadaşınınkiyle, telefonda okuduğun bir kodla karşılaştırır; `--enter` onun kodunu alır | `weavr team compare @elif` |
+| `weavr team confirm` ◆ | Sen ona sorduktan sonra, yeni bir bilgisayarın gerçekten onun olduğunu söyler | `weavr team confirm @elif` |
 | `weavr team invite` ◆ | Bir kişiyi ya da `--open` ile ilk geleni davet eder | `weavr team invite @elif --expires 7d` |
 | `weavr team invites` | Henüz kullanılmamış davetleri listeler | `weavr team invites` |
 | `weavr team uninvite` ◆ | Onlardan birini iptal eder | `weavr team uninvite <KİMLİK>` |
@@ -111,7 +114,7 @@ Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve y
 | `weavr team rename` ◆ | Ekibe yeni bir ad verir | `weavr team rename "Shop ve stok"` |
 | `weavr team delete` ◆ | Ekibi herkes için siler | `weavr team delete` |
 
-`<KİMLİK>`, `weavr team invites` komutunun gösterdiğidir; `<KOD>` ise sana gönderilen kod ya da bağlantı. Bunlar etkin ekip için, ya da `--team` ile adını yazdığın ekip için çalışır. Daha fazlası: [ekipler](teams.md).
+`<KİMLİK>`, `weavr team invites` komutunun gösterdiğidir; `<KOD>` ise sana gönderilen kod ya da bağlantı. Bunlar etkin ekip için, ya da `--team` ile adını yazdığın ekip için çalışır. Daha fazlası: [ekipler](teams.md), bilgisayarlar için [ekip mesajları](team-messages.md).
 
 ## Hesabın ve bu bilgisayar
 
@@ -126,6 +129,8 @@ Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve y
 | `weavr status` | Giriş yapılı ve bağlı olup olmadığını gösterir | `weavr status` |
 | `weavr devices` | Hesabındaki bilgisayarları listeler | `weavr devices` |
 | `weavr devices rename` ◆ | Birini yeniden adlandırır | `weavr devices rename office office-pc` |
+| `weavr devices code` ◆ | Hesabındaki başka bir bilgisayarda yazılacak kodu, bu bilgisayarın kodunu gösterir | `weavr devices code` |
+| `weavr devices confirm` ◆ | Yeni bir bilgisayarının gösterdiği kodu alır; mesajların oraya da gider | `weavr devices confirm "Laptop"` |
 | `weavr devices remove` ◆ | Birini çıkarır; bağlantısı hemen kesilir | `weavr devices remove old-laptop` |
 | `weavr remote` | Uzaktan erişimin açık olup olmadığını ve tarayıcıları gösterir | `weavr remote` |
 | `weavr remote on` ◆ | Eşleştirdiğin tarayıcıları içeri alır | `weavr remote on` |
