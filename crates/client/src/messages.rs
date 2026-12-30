@@ -78,7 +78,9 @@ pub const PROTOCOL: u32 = 1;
 /// [`Request::TeamMembers`] and [`Request::TeamFind`], which came to it later.
 ///
 /// 24: [`Request::HistoryBar`], [`Request::HistoryBarSet`].
-pub const CONTRACT: u32 = 24;
+///
+/// 25: `sign` and `tries_until_ms` in a [`TalkView`].
+pub const CONTRACT: u32 = 25;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -836,6 +838,36 @@ pub struct TalkView {
     /// Accounts it was for that are no longer in the team and never said that they have it (M-6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// How far one's own message came, at the computer where it was written (`conversation-12`).
+    /// `None`: words say it, it is not one's own from here, or the service does not say it. Who has
+    /// it and who read it, no surface is told. Worked out for each answer, as `may_run`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign: Option<TalkSign>,
+    /// With [`TalkSign::Late`]: until when it is tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tries_until_ms: Option<i64>,
+}
+
+/// What stands below one's own message (`conversation-12` 4.1). The reader who is furthest behind
+/// decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TalkSign {
+    /// For somebody it is still only at the computer where it was written.
+    Here,
+    /// For everybody who does not have it yet, it waits at the server.
+    Server,
+    /// A computer of everybody has it.
+    Arrived,
+    /// Everybody read it.
+    Read,
+    /// Three days are over and somebody does not have it. It is still tried.
+    Late,
+    /// Somebody did not get it, and it is not tried any more.
+    GivenUp,
+    /// One that a newer service sends.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A person as this computer knows them, with all their computers but this one.

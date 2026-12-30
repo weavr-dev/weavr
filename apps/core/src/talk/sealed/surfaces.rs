@@ -2,14 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use weavr_client::{LineCase, TalkLine, TalkList, TalkState, TalkView, now_ms};
+use weavr_client::{LineCase, TalkLine, TalkList, TalkSign, TalkState, TalkView, now_ms};
 
 use super::super::lines::{self, Noticed};
-use super::super::{Kept, Talk, held};
+use super::super::{Kept, Talk, WAITS_MS, held};
 use super::{By, Look, Sealing, Shown, names};
 use crate::account::Account;
 use crate::ipc::Response;
 use crate::team_keys::Known;
+
+/// So long after it was written a message counts as late (`conversation-12` 4.1).
+const OVERDUE_MS: i64 = 3 * lines::DAY_MS;
 
 impl Sealing {
     pub fn lines(&self, me: &Account, noticed: &[Noticed], now: i64) -> Vec<TalkLine> {
@@ -38,6 +41,7 @@ impl Talk {
         let Shown {
             lines,
             permissions,
+            signs,
             own_logins,
         } = self.shown_now(seal, me);
         let store = held(&self.store);
@@ -48,16 +52,23 @@ impl Talk {
         let permissions = permissions
             .into_iter()
             .chain(std::iter::repeat(Some(false)));
-        let views = mine.zip(permissions).map(|(kept, may_run)| {
-            let written_here = kept.view.mine && kept.lock.by.is_none() && !kept.lock.elsewhere;
-            let account = kept.lock.author();
-            let account = account.or(written_here.then_some(&*me.account_id));
-            TalkView {
-                may_run: may_run.filter(|_| !written_here),
-                account: account.map(str::to_owned),
-                ..kept.view.clone()
-            }
-        });
+        let signs = signs.into_iter().chain(std::iter::repeat(None));
+        let views = mine
+            .zip(permissions)
+            .zip(signs)
+            .map(|((kept, may_run), sign)| {
+                let written_here = is_written_here(kept);
+                let is_late = sign == Some(TalkSign::Late);
+                let account = kept.lock.author();
+                let account = account.or(written_here.then_some(&*me.account_id));
+                TalkView {
+                    may_run: may_run.filter(|_| !written_here),
+                    account: account.map(str::to_owned),
+                    sign,
+                    tries_until_ms: is_late.then_some(kept.view.at_ms + WAITS_MS),
+                    ..kept.view.clone()
+                }
+            });
         let views = views.filter(|view| sealed || !is_risky(view));
         Response::Talk(Box::new(TalkList {
             revision: store.revision,
@@ -94,8 +105,8 @@ impl Talk {
         });
     }
 
-    /// The lines, for each message whether a command in it may run without a press, and the other
-    /// logins of this person. The number of the list rises when one of them changed.
+    /// The lines, for each message whether a command in it may run without a press and how far it
+    /// came, and the other logins of this person. The number of the list rises when one of them changed.
     fn shown_now(&self, seal: &Sealing, me: &Account) -> Shown {
         let now = seal.now();
         let known = seal.look(me).ok().map(|look| look.known);
@@ -108,11 +119,13 @@ impl Talk {
         let mut store = held(&self.store);
         let may = |kept: &Kept| may_run(kept, known.as_deref(), &store.seal.pressed);
         let mine = store.messages.iter().filter(|k| k.account == me.account_id);
-        let permissions = mine.map(may).collect();
+        let permissions = mine.clone().map(may).collect();
+        let signs = mine.map(|kept| sign_of(kept, now)).collect();
         let own_logins = known.map(|known| names::others_of(&known, me));
         let now = Shown {
             lines,
             permissions,
+            signs,
             own_logins: own_logins.unwrap_or_default(),
         };
         let mut shown = held(&seal.shown);
@@ -173,6 +186,31 @@ impl Talk {
             }
             changed
         });
+    }
+}
+
+fn is_written_here(kept: &Kept) -> bool {
+    kept.view.mine && kept.lock.by.is_none() && !kept.lock.elsewhere
+}
+
+/// What stands below one's own message, by the reader who is furthest behind (`conversation-12` 4.1).
+/// `None`: it is not from here, or only words can say it.
+fn sign_of(kept: &Kept, now: i64) -> Option<TalkSign> {
+    if !is_written_here(kept) || all_left(kept) {
+        return None;
+    }
+    match &kept.view.state {
+        TalkState::Refused(_) => None,
+        TalkState::GivenUp => Some(TalkSign::GivenUp),
+        TalkState::Sent if kept.view.waits_for.is_empty() => Some(TalkSign::Arrived),
+        TalkState::Sent | TalkState::Sending => {
+            let is_late = now - kept.view.at_ms > OVERDUE_MS;
+            Some(if is_late {
+                TalkSign::Late
+            } else {
+                TalkSign::Here
+            })
+        }
     }
 }
 

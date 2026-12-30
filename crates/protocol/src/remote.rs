@@ -581,6 +581,10 @@ pub struct TalkMessage {
     pub message_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<MessageState>,
+    /// The same as one sign (`conversation-12`), which a phone shows instead of words. Not there from
+    /// an older computer, and where only words can say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign: Option<MessageSign>,
     /// With `waiting`: whose computers it still waits for, as far as their names are known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits_for: Vec<String>,
@@ -605,6 +609,21 @@ pub enum MessageState {
     /// Those it waited for did not come in time.
     GivenUp,
     Refused,
+}
+
+/// The same in one word, by the reader who is furthest behind (`conversation-12` 4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageSign {
+    /// For somebody it is still only at the computer.
+    Here,
+    /// It waits at the relay for everybody who does not have it.
+    Server,
+    Arrived,
+    Read,
+    /// Three days are over and somebody does not have it. It is still tried.
+    Late,
+    GivenUp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

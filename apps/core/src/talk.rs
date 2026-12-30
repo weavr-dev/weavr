@@ -87,12 +87,24 @@ struct Kept {
     /// Those of `waits_for` who may have a computer on: the next turns try them again.
     #[serde(skip)]
     may_be_there: BTreeSet<String>,
+    /// How far it came with each of its readers. Nobody is told (`conversation-12` B-3).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    readers: BTreeMap<String, Reader>,
     /// How often it was sent since the last news of them.
     #[serde(skip)]
     tries: u32,
     #[cfg(feature = "lock-messages")]
     #[serde(default, skip_serializing_if = "sealed::Locked::is_empty")]
     lock: sealed::Locked,
+}
+
+/// Times are by the clock of this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Reader {
+    /// Since when a computer of theirs has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    got_ms: Option<i64>,
 }
 
 impl Kept {
@@ -102,9 +114,22 @@ impl Kept {
             view,
             tried_ms: 0,
             may_be_there: BTreeSet::new(),
+            readers: BTreeMap::new(),
             tries: 0,
             #[cfg(feature = "lock-messages")]
             lock: sealed::Locked::default(),
+        }
+    }
+
+    /// A computer of `account` has it, since now unless that was known.
+    #[cfg(feature = "lock-messages")]
+    fn has(&mut self, account: &str, now: i64) {
+        let waited = self.view.waits_for.iter().any(|a| a == account);
+        self.view.waits_for.retain(|a| a != account);
+        self.may_be_there.remove(account);
+        if waited {
+            let reader = self.readers.entry(account.to_owned()).or_default();
+            reader.got_ms.get_or_insert(now);
         }
     }
 
@@ -394,6 +419,8 @@ impl Talk {
             locked: None,
             may_run: None,
             left: Vec::new(),
+            sign: None,
+            tries_until_ms: None,
         };
         let id = view.id.clone();
         let mut taken = Ok(());
@@ -719,6 +746,8 @@ impl Talk {
             locked: None,
             may_run: None,
             left: Vec::new(),
+            sign: None,
+            tries_until_ms: None,
         };
         // The same id of somebody else is another message, and not a way to hide this one.
         let (id, login) = (view.id.clone(), view.login.clone());
@@ -811,7 +840,7 @@ impl Talk {
                 return false;
             };
             #[cfg(feature = "lock-messages")]
-            if sealed::on_receipt(kept, &body) {
+            if sealed::on_receipt(kept, &body, now_ms()) {
                 return true;
             }
             let first = kept.view.state == TalkState::Sending;

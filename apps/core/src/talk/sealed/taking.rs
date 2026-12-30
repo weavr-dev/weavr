@@ -112,6 +112,8 @@ impl Talk {
             locked: Some(true),
             may_run: None,
             left: Vec::new(),
+            sign: None,
+            tries_until_ms: None,
         };
         if view.text.is_empty() {
             return;
@@ -223,8 +225,7 @@ impl Talk {
             };
             is_message = true;
             let waiting = kept.view.waits_for.len();
-            kept.view.waits_for.retain(|a| a != reader);
-            kept.may_be_there.remove(reader);
+            kept.has(reader, seal.now());
             if kept.view.waits_for.len() == waiting {
                 return false;
             }
