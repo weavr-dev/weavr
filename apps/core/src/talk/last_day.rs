@@ -12,7 +12,7 @@ use crate::paths::StatePaths;
 /// The last day, as `Some("2027-01-31")`: the planned day of the first release that locks messages
 /// and fourteen days. Afterwards it only stays or comes earlier. `ci/release.py` reads this line and
 /// compares it with the release before.
-const LAST_DAY: Option<&str> = None;
+const LAST_DAY: Option<&str> = Some("2027-01-13");
 
 // AC-21: a program that locks messages and names no day is not built. One that is built to be tried
 // takes another day from `WEAVR_LAST_DAY`; without any nothing goes unlocked in it.
