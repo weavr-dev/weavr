@@ -191,7 +191,7 @@ impl Drop for Seat {
 }
 
 /// Whether a person typed something of this: anything but the reports a terminal sends by
-/// itself (where its cursor is, what it can do, that its window came to the front) and the
+/// itself (where its cursor is, what it can do, its colours, that its window came to the front) and the
 /// mouse.
 fn is_typing(mut input: &[u8]) -> bool {
     while !input.is_empty() {
@@ -203,8 +203,28 @@ fn is_typing(mut input: &[u8]) -> bool {
     false
 }
 
+/// The length of the answer about a colour that `input` starts with: `OSC`, a number, `;`, what it is,
+/// and an end. Without the end it may be typed: Alt and `]` begins in the same way.
+fn colour(input: &[u8]) -> Option<usize> {
+    let rest = input.strip_prefix(b"\x1b]")?;
+    let number = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if number == 0 || rest.get(number) != Some(&b';') {
+        return None;
+    }
+    let end = rest.iter().position(|b| matches!(b, 0x07 | 0x1b))?;
+    let ends = match rest[end] {
+        0x07 => 1,
+        _ if rest.get(end + 1) == Some(&b'\\') => 2,
+        _ => return None,
+    };
+    Some(2 + end + ends)
+}
+
 /// The length of the report `input` starts with, if it does.
 fn report(input: &[u8]) -> Option<usize> {
+    if let Some(length) = colour(input) {
+        return Some(length);
+    }
     let rest = input.strip_prefix(b"\x1b[")?;
     // The oldest mouse form: three bytes that may be anything.
     if rest.first() == Some(&b'M') {
@@ -324,6 +344,11 @@ mod tests {
             b"\x1b[3~",
             b"\x1b[200~x\x1b[201~",
             b"\x1b[I\x1b[Ix",
+            // Alt and a bracket, and text that only begins like an answer.
+            b"\x1b]",
+            b"\x1b]11;rgb:1e1e/1e1e/1e1e",
+            b"\x1b]x;y\x07",
+            b"\x1b]11;rgb:1e1e/1e1e/1e1e\x07x",
         ] {
             assert!(is_typing(typed), "{typed:?}");
         }
@@ -341,6 +366,10 @@ mod tests {
             b"\x1b[<0;10;4m",
             b"\x1b[M #!",
             b"\x1b[O\x1b[I\x1b[12;40R",
+            // Its colours, and whether they are dark or light.
+            b"\x1b]10;rgb:d4d4/d4d4/d4d4\x1b\\",
+            b"\x1b]11;rgb:1e1e/1e1e/1e1e\x07",
+            b"\x1b]10;rgb:d4d4/d4d4/d4d4\x1b\\\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\\x1b[?997;1n",
         ] {
             assert!(!is_typing(reported), "{reported:?}");
         }
