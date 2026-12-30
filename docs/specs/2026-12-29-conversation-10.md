@@ -315,6 +315,8 @@ No question is open: those of v1 are answered by D-2 to D-4 and ADR-0028.
 | AC-33 | 🟡 A list that is not taken, with another key for a computer than the one here: nothing goes there, nobody is added and nobody becomes known | N-5 | Core |
 | AC-34 | 🟡 The first computer of somebody who never had one is taken, and the room says that they are new; every other new one waits | N-2, N-3 | Core |
 | AC-35 | 🟡 The server exchanges the names of two computers: the list and the lines show both names of each, and the question before a removal says them too | N-7 | Core |
+| AC-36 | 🟡 A message that comes before the key of its writer is there with the key: at one's own other computer alone, and at a teammate's. Not if that computer then waits for a confirmation, its person is not in the team, or ten minutes are over; and one computer that writes much takes no place of another one | M-3, N-3 | Component; end to end |
+| AC-37 | 🟡 Somebody of whom no key was ever known writes from a new computer without one: shown with its mark until the last day, refused after it, and never where a key was known | 3.5 | Component |
 
 ## 8. What a review has to look at
 
