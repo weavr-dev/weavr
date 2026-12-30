@@ -116,12 +116,6 @@ impl Stores<'_> {
                 if !team && let Err(e) = self.kernel.write(entry, &value) {
                     tracing::warn!(kind = ?e.kind(), "a value was not kept at hand");
                 }
-                if self.is_noted(NOT_WHOLE)?
-                    && !self.is_noted(entry)?
-                    && let Err(e) = self.note(entry, Some(Note::Kept))
-                {
-                    tracing::warn!(kind = ?e.kind(), "what the keyring has was not noted");
-                }
                 Ok(Some(value))
             }
             Said::NotHere => Ok(None),

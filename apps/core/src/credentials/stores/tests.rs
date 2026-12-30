@@ -384,7 +384,7 @@ fn notes_that_were_damaged_are_put_aside_and_made_anew() {
     let aside = names.filter(|name| name.contains("unreadable-"));
     assert_eq!(aside.count(), 1);
 
-    // Once it is open it says what is there, whoever asks first.
+    // Once it is open it says what is there, and a start makes the notes whole.
     pc.is.set(Is::Open);
     assert_eq!(pc.read(LOGIN).unwrap().as_deref(), Some("value"));
     pc.restarts(Is::Silent);
@@ -411,6 +411,15 @@ fn what_came_while_the_notes_were_not_whole_lasts_too() {
     pc.restarts(Is::Open);
     assert_eq!(pc.read(LOGIN).unwrap().as_deref(), Some("credential"));
     assert_eq!(pc.read(KEY).unwrap().as_deref(), Some("key"));
+    // Also what came for a login that the keyring has.
+    std::fs::write(pc.notes(), "?").unwrap();
+    pc.with(|s| s.delete(KEY)).unwrap();
+    pc.is.set(Is::Silent);
+    pc.write(KEY, "another key").unwrap();
+    pc.is.set(Is::Open);
+    pc.starts();
+    pc.restarts(Is::Open);
+    assert_eq!(pc.read(KEY).unwrap().as_deref(), Some("another key"));
     // What is to go is looked for there also where nothing is noted of it.
     std::fs::write(pc.notes(), "?").unwrap();
     pc.with(|s| s.delete(LOGIN)).unwrap();
