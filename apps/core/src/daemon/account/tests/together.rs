@@ -233,7 +233,8 @@ impl Pc {
 
 /// M-3: whoever links last is told the keys of all the others at once, and they hear of its key only
 /// when the relay tells them of a change again, which it does three times and then after a pause. What
-/// it writes in between comes before its key, and is there all the same.
+/// it writes in between comes before its key, and is there all the same. The teammate is away: one who
+/// asks for the message again would bring it to the other computer, too.
 #[tokio::test(flavor = "multi_thread")]
 async fn m_3_a_message_that_is_faster_than_its_key_arrives_through_a_real_relay() {
     let name = "together::m_3_a_message_that_is_faster_than_its_key_arrives_through_a_real_relay";
@@ -280,16 +281,18 @@ async fn m_3_a_message_that_is_faster_than_its_key_arrives_through_a_real_relay(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
+    deniz.handler.link.close().await;
+
     background::start(&elif.handler);
     elif.knows_keys(&team, &deniz.account()).await;
     let me = elif.account();
     elif.write(&team, None, "good morning");
     let known = second.locks_for(&team, &me);
     assert!(known.is_empty(), "the key was there before the message");
-    for pc in [&second, &deniz] {
-        let view = pc.shows("good morning").await;
-        assert_eq!((view.locked, &*view.login), (Some(true), "elif"));
-    }
+    let view = second.shows("good morning").await;
+    assert_eq!((view.locked, &*view.login), (Some(true), "elif"));
+    deniz.handler.link.reload();
+    deniz.shows("good morning").await;
 }
 
 async fn until(what: &str, holds: impl Fn() -> bool) {

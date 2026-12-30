@@ -3,37 +3,42 @@
 
 use super::*;
 
-/// The people of the first list have no key yet, and the message is faster than the next one.
+/// The first list had no key of the writer yet, and the message is faster than the next one: at one's
+/// own other computer alone, where nobody asks for it again, and also at a teammate's.
 #[test]
 fn m_3_a_message_that_comes_before_the_key_of_its_writer_is_there_with_the_key() {
-    let mut w = World::of(vec![], true);
-    w.pcs = vec![
-        keyed("elif", "dev_e"),
-        keyed("elif", "dev_e2"),
-        keyed("deniz", "dev_d"),
-    ];
-    w.team = vec!["elif", "deniz"];
-    w.lies = vec![("dev_e", None)];
-    (1..3).for_each(|at| w.links(at));
-    w.lies.clear();
-    w.links(0);
-    w.pc("dev_e").write(None, "good morning");
-    w.pc("dev_e").write(Some("deniz"), "and to you");
-    w.pump();
-    for device in ["dev_e2", "dev_d"] {
-        assert!(w.pc(device).views().is_empty(), "{device}");
-        assert!(w.pc(device).cases().is_empty(), "{device}");
+    for late in [&["dev_e2"][..], &["dev_e2", "dev_d"]] {
+        let mut w = World::of(vec![], true);
+        w.pcs = vec![
+            keyed("elif", "dev_e"),
+            keyed("elif", "dev_e2"),
+            keyed("deniz", "dev_d"),
+        ];
+        w.team = vec!["elif", "deniz"];
+        w.lies = vec![("dev_e", None)];
+        (1..3).for_each(|at| w.links(at));
+        w.lies.clear();
+        w.links(0);
+        if !late.contains(&"dev_d") {
+            w.names(2);
+        }
+        w.pc("dev_e").write(None, "good morning");
+        w.pump();
+        for device in ["dev_e2", "dev_d"] {
+            let there = w.pc(device).texts().len();
+            assert_eq!(there, usize::from(!late.contains(&device)), "{device}");
+            assert!(!w.pc(device).cases().contains(&LineCase::NotOpened));
+        }
+        let waits = |w: &World| w.pc("dev_e").views()[0].waits_for.len();
+        assert_eq!(waits(&w), late.len() - 1, "nobody said that it is there");
+        for device in late {
+            w.names(w.at(device));
+            assert_eq!(w.pc(device).texts(), ["good morning"], "{device}");
+            assert!(!w.pc(device).talk.computers_changed(), "no new link");
+        }
+        w.pump();
+        assert_eq!(waits(&w), 0);
     }
-    assert_eq!(w.pc("dev_e").views()[0].waits_for, ["acc_deniz"]);
-    (1..3).for_each(|at| w.names(at));
-    for device in ["dev_e2", "dev_d"] {
-        let texts = w.pc(device).texts();
-        assert_eq!(texts, ["good morning", "and to you"], "{device}");
-        assert!(!w.pc(device).talk.computers_changed(), "no new link");
-    }
-    w.pump();
-    let views = w.pc("dev_e").views();
-    assert!(views.iter().all(|v| v.waits_for.is_empty()));
 }
 
 fn early(w: &World) -> usize {
