@@ -74,7 +74,9 @@ Code, file, message-field and command names are in English, and so are the docum
 | Receipt | `receipt` | A message saying that an envelope was received: by the relay, or by the reader's own computer (🟡) | `relay` |
 | Message | `talk` | What one person wrote to people of a team. Not a `request`: it asks no agent and has no answer of its own (🟡) | `conversation` |
 | Room | `room` | Where messages stand together: the whole team, or two people (🟡) | `conversation` |
-| Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer. Teammates see at most its name (🟡) | `conversation` |
+| Team command | `team_command` | A word such as `/review` that its owner tied to a skill file and a terminal, on their own computer. Teammates see at most its name, unless its owner gives it to them (🟡) | `conversation` |
+| Offer | `offer` | The instructions of a team command as their maker gave them to a team. It does nothing until its reader has read it and turned it on (ADR-0030, 🟡) | `conversation` |
+| Maker | `maker` | Whoever gave a command to the team. Only they change it (🟡) | `conversation` |
 
 ## Remote access
 
