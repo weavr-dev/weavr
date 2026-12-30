@@ -35,6 +35,8 @@ Open them with `Ctrl+,`. Every change works at once.
 
 | Setting | What it does | At the start |
 | --- | --- | --- |
+| **Conversation history bar** | Claude Code always opens with the bar at the right, on which your messages stand, and not in its full screen mode. This holds in Weavr only: its own setting stays as it is. Terminals that are open get it when they are opened again | On |
+| **Say when the bar is off** | If Claude Code fills the whole screen all the same, the head of the terminal says so. A click leads to these settings | On |
 | **Before closing a terminal** | **Always ask**, or **Close at once** what is idle. Where something goes on, Weavr asks in any case | Close at once |
 | **Go on after a restart** | Agents and shells start again by themselves, in every workspace. No agent begins to work by itself | On |
 | **Show pasted text open** | In Claude Code, up to 50 pasted lines stand in your message as if you had typed them. Off, Claude Code folds them to one line | On |
@@ -122,6 +124,7 @@ The text and its size are set in your terminal program, not in Weavr.
 | `WEAVR_LANG` | `en` or `tr`: the language of the command and the terminal interface |
 | `WEAVR_HOME` | Another folder for everything that Weavr keeps. A Weavr with its own folder has its own service and its own terminals |
 | `WEAVR_NO_COUNT` | With the value `1`, the [daily count](what-the-server-sees.md) stays off, whatever was answered, and Weavr does not ask. It is read when the local service starts |
+| `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN` | A variable of Claude Code. If you have set it yourself, it counts, and **Conversation history bar** changes nothing. With the value `0` Claude Code may fill the whole screen. It is read when the local service starts |
 | `NO_COLOR` | The terminal interface uses no colours |
 
 ## Next
