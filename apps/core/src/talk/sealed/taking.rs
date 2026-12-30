@@ -7,6 +7,7 @@ use weavr_types::shown_text;
 
 use super::super::lines::Noticed;
 use super::super::{Kept, Talk, from_here, held, insert, said_login};
+use super::held_here::Came;
 use super::{By, LATE_MS, LOCKED_AHEAD_MS, LOCKED_BEFORE_MS, Sealing, Unlocked, about};
 use crate::account::Account;
 use crate::team_keys::{Here, MessageId, NotOpened, Note, Room, There};
@@ -44,10 +45,19 @@ impl Talk {
 
     /// A message that a computer locked for this one.
     pub(in crate::talk) fn on_sealed(&self, e: &Envelope) {
+        let read = serde_json::from_value::<SealedTalkRead>(e.body.clone()).ok();
+        let left = read.as_ref().and_then(|read| read.held_left);
+        let came = self.takes_sealed(e, read);
+        self.held_came(e, left, came);
+    }
+
+    fn takes_sealed(&self, e: &Envelope, read: Option<SealedTalkRead>) -> Came {
         let (Some(seal), Some(me)) = (&self.seal, self.account()) else {
-            return;
+            return Came::NotYet;
         };
-        let Ok(look) = seal.look(&me) else { return };
+        let Ok(look) = seal.look(&me) else {
+            return Came::NotYet;
+        };
         // Whose it is says the list, whatever the server adds (M-3). What a computer writes that is
         // not known here waits there (N-3).
         let device = e.sender_device_id.as_deref();
@@ -57,36 +67,39 @@ impl Talk {
                 Some(device) => seal.keeps_early(&me, device, e),
                 None => {}
             }
-            return;
+            return Came::NotYet;
         };
-        let Some(own) = &look.own else { return };
+        let Some(own) = &look.own else {
+            return Came::NotYet;
+        };
         let author = from.computer.account.as_str();
         let device = from.computer.device.as_str();
         let refused = |case| self.notice(&look, case, author, author, Some(device));
-        let read = serde_json::from_value::<SealedTalkRead>(e.body.clone());
         let about = e
             .team_id
             .as_deref()
             .and_then(|t| about(Some(t), &e.message_id));
-        let letter = read.map_err(|_| NotOpened).and_then(|read| {
+        let letter = read.ok_or(NotOpened).and_then(|read| {
             let about = about.as_ref().ok_or(NotOpened)?;
             own.open_talk(about, &from, &read)
         });
         let Ok(letter) = letter else {
-            return refused(LineCase::NotOpened);
+            refused(LineCase::NotOpened);
+            return Came::Done;
         };
         let now = seal.now();
         // Carried in whole seconds.
         let since = (now.div_euclid(1000) - letter.locked_at.div_euclid(1000)) * 1000;
         if !(-LOCKED_AHEAD_MS..=LOCKED_BEFORE_MS).contains(&since) {
-            return refused(LineCase::ClocksDiffer);
+            refused(LineCase::ClocksDiffer);
+            return Came::NotYet;
         }
         let mine = author == me.account_id;
         let team = e.team_id.clone().unwrap_or_default();
         // M-3. Its writer keeps it, and it comes once the server names them there.
         if !mine && letter.room == Room::Everyone && !look.is_there(author, Some(&team)) {
             seal.misses(device, Some(&team));
-            return;
+            return Came::NotYet;
         }
         let room = match &letter.room {
             Room::Everyone => team.clone(),
@@ -116,11 +129,11 @@ impl Talk {
             tries_until_ms: None,
         };
         if view.text.is_empty() {
-            return;
+            return Came::Done;
         }
         let late = now - letter.written_at > LATE_MS;
         if !self.take_letter(&me, view, By::of(&from), late) {
-            return;
+            return Came::NotYet;
         }
         // AC-20: a clock counts only with a message that was taken.
         seal.day.saw(letter.locked_at);
@@ -135,9 +148,13 @@ impl Talk {
             remembered.noticed.len() != before
         });
         // Also for one that was here already: the word on it may have got lost.
-        if !mine && self.is_written() {
+        if !self.is_written() {
+            return Came::NotYet;
+        }
+        if !mine {
             self.tell_kept(own, &from, &e.message_id);
         }
+        Came::Done
     }
 
     /// Puts it among the others, once. `false`: it found no place there, and is not here.
@@ -189,6 +206,8 @@ impl Talk {
             device: to.computer.device.as_str().to_owned(),
             r#box,
             by: None,
+            hold: self.seal.as_ref().is_some_and(Sealing::does_hold),
+            held_left: None,
         });
         let body = body.unwrap_or_default();
         let note = from_here(Kind::SealedNote, note_id, None, now_ms(), body);
@@ -210,6 +229,8 @@ impl Talk {
         let (Some(own), Some(from), Ok(body), Some(about)) = (&look.own, from, body, about) else {
             return false;
         };
+        // Whatever it says, it is not needed there any more.
+        self.held_came(e, body.held_left, Came::Done);
         let Ok(Note::Kept { message_id }) = own.open_note(&about, &from, &body.r#box) else {
             return false;
         };

@@ -51,11 +51,11 @@ It follows [messages of a team](2026-12-25-conversation-4.md), [the phone](2026-
 
 ### 3.2 How it is delivered and deleted
 
-1. A computer links. The server first sends the lists of people and keys, then what it holds, the oldest first, 20 at a time.
-2. The computer writes each down and names it in `held_done`. Then the next 20 come.
-3. The server deletes what was named. That it was sent is not enough: a computer can fall asleep in between. What comes twice is there once.
+1. A computer links and gets the lists of people and keys. Then it asks for what is held, and gets it, the oldest first, 20 at a time.
+2. It writes each down, names them in `held_next`, and with that asks for the next ones.
+3. The server deletes the boxes that were named, of the computer that named them and of no other. That it was sent is not enough: a computer can fall asleep in between. What comes twice is there once. What comes into the store while its reader has just linked goes there at once.
 
-| What the reader's computer finds | `held_done`? |
+| What the reader's computer finds | Named in `held_next`? |
 | --- | --- |
 | It wrote it down, or had it already | Yes |
 | It cannot be opened | Yes. The writer sends it again |
@@ -73,6 +73,7 @@ Everything is checked again at the moment of delivery, not only when it was take
 | The writer leaves the team | Deletes what it holds from them in that team. Readers would not take it (`conversation-10` M-3) |
 | A computer is removed, by its owner or with a new login | Deletes what is for it and what is from it. The writer locks it again for the next computer once that one is known |
 | An account is deleted | Deletes everything from it and for it, at once |
+| The login of a browser or a phone ends | Nothing: nothing is ever held for them |
 | A team is deleted | Deletes everything of it |
 | A computer is added that was not there when the message was locked | Nothing: there is no box for it. The writer's computer locks the message again while it is on, as today |
 
@@ -99,6 +100,7 @@ Today a message that was locked more than a day ago is refused, and its id is re
 | Held for one computer | 1,000 messages and notes, 8 MB | The new one is not held |
 | Of these, from one account | 300 | The same, for this writer alone |
 | Held from one account, for all | 2,000 | The same |
+| Held in all, for everybody | 500 MB | The same, for everybody. The log says once an hour that there is no room, and nothing else |
 
 **Nothing that is held makes room for something new,** or one person who writes much could push out what others wrote. What is not held waits at its writer, as today.
 
@@ -109,7 +111,7 @@ A message of 300 characters for ten people takes about 3 KB. A team that writes 
 | Stored, for three days at most | Known to it before? |
 | --- | --- |
 | Locked content and boxes | Passed through, never stored |
-| Message id, team, account and computer of the writer, account and computer of the reader, when it ends | Passed through, never stored |
+| Message id, when it was written, team, account and computer of the writer, computers of the readers, when it ends | Passed through, never stored |
 
 **New for it:** how many messages wait for whom, at any moment of these three days.
 
@@ -125,14 +127,15 @@ A feature of its own, `sealed.held.1`, in `hello` and `welcome`.
 | `sealed_talk` | Device → server | `hold`: true if it may be held |
 | `sealed_note` | Device → server | `hold` |
 | `receipt` | Server → device | `held[]`: accounts for whom at least one computer's box is held. They are not in `missing` |
-| `held_done` | Device → server | `messages[]`: up to 50 pairs of writer's account and message id |
+| `sealed_talk`, `sealed_note` | Server → device | `held_left`, only at what was held: how many of this answer come after it |
+| `held_next` | Device → server | `done[]`: up to 50 pairs of writer's account and message id, or none to begin |
 
 | # | A client may rely on |
 | --- | --- |
 | R-1 | Nothing is held unless the writer asked for it and the reader's computer named the feature the last time it linked. An older one would refuse it and blame the clocks |
 | R-2 | What is held goes only to the computer it was locked for, and only while writer and reader are both in that team |
-| R-3 | It is gone after `held_done`, and at the latest after three days |
-| R-4 | The lists of people and keys come before what is held |
+| R-3 | It is gone once its reader named it. After three days it is not given out any more, and deleted within minutes |
+| R-4 | What is held comes only when a computer asks for it, and each once on a link |
 
 A writer's computer does not send again what is in `held[]` until half a minute after the reader's computer has linked, as with a message that is on the way today.
 
@@ -229,9 +232,9 @@ One's own message gets `sign` (`here`, `server`, `arrived`, `read`, `late`, `giv
 
 It changes before the first message is held. It replaces the paragraph about messages, and takes "messages" out of the sentence that says that nothing is stored.
 
-> **en** Messages are kept on the computers of those who wrote them and got them, the newest 2,000. If the computer of a reader is off, an encrypted message waits on our server, for three days at most, in the encrypted form in which it left the computer. We delete it there as soon as that computer has it, or when the three days are over, and our nightly copy of the database leaves it out. Until then our server also keeps who wrote it, for whom it is and in which team. After that it goes on waiting on the computer of the writer, for 14 days in all. A message that is not encrypted never waits on our server. Your computer tells the writer's computer, encrypted, that a message arrived and that you read it; in the settings you can turn off that it tells that you read it. Your teammates' computers learn when one of yours has connected.
+> **en** Messages are kept on the computers of those who wrote them and got them, the newest 2,000. If the computer of a reader is off, an encrypted message waits on our server, for three days at most, in the encrypted form in which it left the computer. We delete it there as soon as that computer has it, or when the three days are over, and our nightly copy of the database leaves it out. Until then our server also keeps who wrote it and when, for which people and computers it is, and in which team. We can read these. After that it goes on waiting on the computer of the writer, for 14 days in all. A message that is not encrypted never waits on our server. Your computer tells the writer's computer, encrypted, that a message arrived and that you read it; in the settings you can turn off that it tells that you read it. Your teammates' computers learn when one of yours has connected.
 
-> **tr** Mesajlar, yazanların ve alanların bilgisayarında durur, en yeni 2.000 tanesi. Alıcının bilgisayarı kapalıysa şifreli bir mesaj, bilgisayardan çıktığı şifreli haliyle, en çok üç gün sunucumuzda bekler. O bilgisayar mesajı alınca ya da üç gün dolunca sunucudan sileriz; veritabanının gece alınan kopyasına da girmez. Sunucumuz o zamana kadar mesajı kimin yazdığını, kime ve hangi ekipte yazıldığını da tutar. Sonrasında mesaj, yazanın bilgisayarında beklemeye devam eder; hepsi birlikte 14 gün. Şifreli olmayan bir mesaj sunucumuzda hiç beklemez. Bilgisayarın, mesajın geldiğini ve okuduğunu yazanın bilgisayarına şifreli olarak bildirir; okuduğunu bildirmesini ayarlardan kapatabilirsin. Bilgisayarlarından biri bağlanınca ekip arkadaşlarının bilgisayarları bunu öğrenir.
+> **tr** Mesajlar, yazanların ve alanların bilgisayarında durur, en yeni 2.000 tanesi. Alıcının bilgisayarı kapalıysa şifreli bir mesaj, bilgisayardan çıktığı şifreli haliyle, en çok üç gün sunucumuzda bekler. O bilgisayar mesajı alınca ya da üç gün dolunca sunucudan sileriz; veritabanının gece alınan kopyasına da girmez. Sunucumuz o zamana kadar mesajı kimin ne zaman yazdığını, hangi kişilere ve bilgisayarlara gittiğini, hangi ekipte yazıldığını da tutar. Bunları okuyabiliriz. Sonrasında mesaj, yazanın bilgisayarında beklemeye devam eder; hepsi birlikte 14 gün. Şifreli olmayan bir mesaj sunucumuzda hiç beklemez. Bilgisayarın, mesajın geldiğini ve okuduğunu yazanın bilgisayarına şifreli olarak bildirir; okuduğunu bildirmesini ayarlardan kapatabilirsin. Bilgisayarlarından biri bağlanınca ekip arkadaşlarının bilgisayarları bunu öğrenir.
 
 It says in which form a message waits, and not that the server cannot read it (ADR-0028, point 8). The wiki page about what the server sees changes with it.
 
@@ -265,7 +268,7 @@ What B-1 changes needs a record beside ADR-0028, whose context says that the ser
 | --- | --- | --- | --- |
 | AC-1 | Writer on, reader off; then writer off, reader on: the message is there. When the writer is back, the sign is right, without a new sending | 3.1, H-6 | End to end |
 | AC-2 | Something not locked is never held, also when the same message has a locked part | H-1 | Component; privacy |
-| AC-3 | A link that breaks before `held_done` gives the message again, once in the list. After `held_done` it is in no table | 3.2 | Component |
+| AC-3 | A link that breaks before the message was named gives it again, once in the list. After that it is in no table. Of two links of one computer the newer one gets everything | 3.2 | Component |
 | AC-4 | Each row of the table in 3.2; one from an unconfirmed computer comes right after the confirmation | 3.2 | Component |
 | AC-5 | Each row of the table in 3.3, also when it happens between taking and delivering | 3.3, WR-SEC-04 | Permission matrix |
 | AC-6 | Just below and just above three days; sending again does not make it longer | H-4, WR-TEST-02 | Component |

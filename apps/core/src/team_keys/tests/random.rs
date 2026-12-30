@@ -73,6 +73,7 @@ fn random_input_opens_nothing_and_breaks_nothing() {
         for [r#box, content] in [any, spoilt] {
             let same = r#box == good_box && content == good_content;
             let read = SealedTalkRead {
+                held_left: None,
                 content: hex(&content),
                 r#box: hex(&r#box),
             };
@@ -89,6 +90,7 @@ fn random_input_opens_nothing_and_breaks_nothing() {
         // Text of digits and others, as no program would write it.
         let odd = String::from_utf8_lossy(&numbers.bytes(300)).into_owned();
         let read = SealedTalkRead {
+            held_left: None,
             content: odd.clone(),
             r#box: odd.clone(),
         };
@@ -109,6 +111,7 @@ fn random_input_opens_nothing_and_breaks_nothing() {
             hex(&lock_box(&elif.key, &d.key, &named, inside, (&Chance::System, 0)).unwrap())
         };
         let read = SealedTalkRead {
+            held_left: None,
             content: hex(&content),
             r#box: lock(Purpose::Talk, &within),
         };

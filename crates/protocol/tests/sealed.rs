@@ -217,6 +217,8 @@ fn each_limit_is_kept_to_the_byte() {
     let most = 48 + 16 * 1024;
     for (n, fits) in [(48, false), (49, true), (most, true), (most + 1, false)] {
         let note = SealedNoteBody {
+            hold: false,
+            held_left: None,
             r#box: bytes(n),
             ..note.clone()
         };

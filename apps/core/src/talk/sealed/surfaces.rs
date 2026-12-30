@@ -205,10 +205,12 @@ fn sign_of(kept: &Kept, now: i64) -> Option<TalkSign> {
         TalkState::Sent if kept.view.waits_for.is_empty() => Some(TalkSign::Arrived),
         TalkState::Sent | TalkState::Sending => {
             let is_late = now - kept.view.at_ms > OVERDUE_MS;
-            Some(if is_late {
-                TalkSign::Late
-            } else {
-                TalkSign::Here
+            let mut waiting = kept.view.waits_for.iter();
+            Some(match () {
+                () if is_late => TalkSign::Late,
+                () if kept.view.state == TalkState::Sending => TalkSign::Here,
+                () if waiting.all(|a| kept.waits_there(a)) => TalkSign::Server,
+                () => TalkSign::Here,
             })
         }
     }

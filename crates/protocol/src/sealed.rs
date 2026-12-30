@@ -15,6 +15,15 @@ use crate::is_id;
 /// The name of the feature with everything here, in `hello` and `welcome`.
 pub const SEALED: &str = "sealed.1";
 
+/// The name of the feature by which the relay holds what is locked for a computer that is away, in
+/// `hello` and `welcome` (`conversation-12` 3). A computer that names it takes a message that is up to
+/// four days old.
+pub const SEALED_HELD: &str = "sealed.held.1";
+
+/// The most entries of a [`HeldNextBody`], and the most that the relay answers it with.
+pub const MOST_DONE: usize = 50;
+pub const HELD_AT_ONCE: usize = 20;
+
 /// The bytes of a public key.
 pub const TEAM_KEY: usize = 32;
 
@@ -83,6 +92,9 @@ pub struct SealedTalkBody {
     /// The relay passes each to its computer, and drops one for a computer that belongs neither to
     /// an account in `to` nor to the writer.
     pub boxes: Vec<SealedBox>,
+    /// The relay may hold it for those of these computers that are away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +109,10 @@ pub struct SealedBox {
 pub struct SealedTalkRead {
     pub content: String,
     pub r#box: String,
+    /// Only of what was held: how many more come after it in the same answer. After the last one the
+    /// computer says with a [`HeldNextBody`] what it is done with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_left: Option<u32>,
 }
 
 /// One of the three messages with which two computers compare their keys. Passed on as it is; from
@@ -117,6 +133,28 @@ pub struct SealedNoteBody {
     /// The earlier registration of the same computer whose key locked it (K-3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// As in a [`SealedTalkBody`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold: bool,
+    /// As in a [`SealedTalkRead`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_left: Option<u32>,
+}
+
+/// What a computer is done with, of what the relay held for it: it is deleted there. The relay
+/// answers with the next of these envelopes, as they were sent, or with nothing if there is no more.
+/// A computer asks for the first ones by naming nothing, once it has the lists of people and keys.
+/// What it leaves out comes again on its next link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldNextBody {
+    pub done: Vec<Held>,
+}
+
+/// Ids are their writer's.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Held {
+    pub author: String,
+    pub message_id: String,
 }
 
 /// Whether `text` is the form of a public key. Whether it is one of the few that protect nothing,
@@ -181,6 +219,14 @@ impl KeyCheckBody {
         is_id(&self.device, "dev_")
             && (1..=3).contains(&self.step)
             && has_bytes(&self.data, 1, LONGEST_CHECK)
+    }
+}
+
+impl HeldNextBody {
+    pub fn is_valid(&self) -> bool {
+        let mut seen = BTreeSet::new();
+        let one = |held: &Held| is_id(&held.author, "acc_") && is_id(&held.message_id, "msg_");
+        self.done.len() <= MOST_DONE && self.done.iter().all(|held| one(held) && seen.insert(held))
     }
 }
 

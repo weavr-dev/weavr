@@ -778,6 +778,8 @@ fn locked(
     let locked = here.lock_note(&about, to, note);
     let warn = |e: &super::lock::NotLocked| tracing::warn!(error = %e, "a note was not locked");
     let body = SealedNoteBody {
+        hold: false,
+        held_left: None,
         device: to.computer.device.as_str().to_owned(),
         r#box: locked.inspect_err(warn).ok()?,
         by: by.map(|by| by.as_str().to_owned()),
