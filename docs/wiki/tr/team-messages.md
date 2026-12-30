@@ -32,13 +32,41 @@ Dosya ve resim yoktur; gönderilmiş bir mesaj değiştirilemez ya da silinemez.
 
 ## Mesajlar nerede durur
 
-Weavr'ın sunucusundan geçerler ama **orada saklanmazlar**. Yazanların ve okuyanların bilgisayarlarında dururlar, her hesap için en çok 2.000 tanesi. Daha fazlası olunca en çok yazan kişinin en eski mesajı gider. Senin yazdığın ve hâlâ birini bekleyen mesaj kalır.
+Mesajlar yazanların ve okuyanların bilgisayarlarında durur, her hesap için en çok 2.000 tanesi. Daha fazlası olunca en çok yazan kişinin en eski mesajı gider. Senin yazdığın ve hâlâ birini bekleyen mesaj kalır.
 
-- Ekip arkadaşının bilgisayarı kapalıysa mesaj seninkinde bekler, ikisi de açık olunca gider. Kimi beklediğini görürsün. 14 gün sonra vazgeçilir ve sana söylenir.
+- Weavr'ın sunucusundan geçerler. Ekip arkadaşının bilgisayarı kapalıysa şifreli bir mesaj **orada en çok üç gün bekleyebilir**. O bilgisayar açılınca, seninki o sırada kapalı olsa da, ona gider ve sunucudan silinir.
+- Mesaj senin bilgisayarında da bekler, ikisi de açık olunca oradan gider. Nereye kadar ulaştığını aşağıda anlatılan işaretten görürsün. 14 gün sonra vazgeçilir ve sana söylenir.
 - Öteki bilgisayarların da mesajlarını alır.
 - Sonradan katılan biri, önceden yazılanları görmez.
 
 Windows bildirimi kişinin adını söyler, metni asla.
+
+## Mesajın nereye kadar ulaştı
+
+Kendi mesajlarının altında bir işaret durur. İmleci üzerinde beklet; Weavr onu bir cümleyle söyler.
+
+| İşaret | Anlamı |
+| --- | --- |
+| Saat | Hâlâ bilgisayarında, ilk fırsatta gider |
+| Tek tik | Karşı bilgisayar açılana kadar sunucuda bekliyor |
+| Çift tik | Herkesin bilgisayarında |
+| Altı çizgili, renkli çift tik | Herkes okudu |
+| Üçgen | Üç gün geçti ve birine henüz ulaşmadı. Weavr toplam 14 gün dener. Ondan sonra aynı işaret artık denenmediğini söyler |
+
+Ekipte en geride kalan kişi belirler: beş kişiden dördünde varsa henüz çift tik olmaz. Ekipten ayrılan sayılmaz. Weavr mesajın kimde olup kimde olmadığını göstermez.
+
+Senin ya da bir ekip arkadaşının bir şey yapması gerekiyorsa bu, işaretin yanında yazıyla durur; örneğin oradaki Weavr'ın eski olduğu. Geri çevrilen bir mesajda yalnızca yazı vardır. Yerel servis işaretlerden önceki bir sürümse bütün mesajlarda da öyledir.
+
+### Okuduğumu bildir
+
+Bir odayı açtığında ve pencere öndeyken bilgisayarın, orada yazanların bilgisayarlarına okuduğunu bildirir. Bildirim, listedeki sayı ya da kendiliğinden çalışan bir komut okumak sayılmaz. Bu haber de mesaj gibi şifreli gider.
+
+İstemiyorsan **Ayarlar** → **Ekip** altında **Okuduğumu bildir** anahtarını kapat. İki yönlü çalışır:
+
+- Artık kimse bir şeyi okuduğunu öğrenmez. Onların mesajı çift tikte kalır, nedeni hiçbir yerde yazmaz.
+- Başkalarının okuduğunu sen de görmezsin.
+
+Hemen geçerli olur; bu bilgisayar ve onun üzerinden okuyan telefonlar içindir, bu yüzden her bilgisayarında ayrı ayarla. Kapalıyken okudukların sonradan bildirilmez. Daha önce bildirilen geri alınmaz.
 
 ## Mesaj nasıl gider
 
@@ -127,6 +155,8 @@ Weavr önce bunun ne demek olduğunu söyler. Telefonu eline alan biri artık me
 - `@ad`, `@all` ve komutlar bilgisayardakiyle aynı anlama gelir; kendi komutun da.
 - Telefon hiçbir mesajı saklamaz.
 - Bir mesajın önündeki 🔓 işareti onun şifreli olmadığını söyler. Bir odanın adının arkasındaysa oraya yazdığın da öyle gider.
+- Kendi mesajlarının altında bilgisayardaki işaretler durur. Birine basınca ne anlama geldiğini söyler.
+- Orada gördüklerin okunmuş sayılır. Yazanın bunu öğrenip öğrenmeyeceğini bilgisayardaki **Okuduğumu bildir** anahtarı belirler.
 - Yeni mesaj için telefona henüz bildirim gelmez.
 
 ## Mesajı ajanına ver
@@ -172,7 +202,35 @@ Komutta **Kendiliğinden çalışır** ayarını aç. Bunun için öndeki termin
 - ajan on dakika boşa çıkmadıysa
 - mesaj uygulama kapalıyken geldiyse
 
-Ekip arkadaşların komutun yalnızca adını görür; dosyasını ve terminalini görmez.
+Ekip arkadaşların komutun yalnızca adını görür; dosyasını ve terminalini görmez. Komutu ekibe verirsen yönergesini de görürler.
+
+### Komutu ekibe ver
+
+Herkeste aynı `/review` olsun istiyorsan kimsenin dosya kopyalaması gerekmez. **Ekip komutları** altında kendi komutunda **Ekibe ver** düğmesine bas. Gidecek metnin tamamını görürsün; onaylayınca ekibin odasında durur.
+
+- **İçine parola, anahtar ya da özel dosya yolu yazma.** Metnin tamamını ekipteki herkes alır.
+- Metinde adı geçen dosyalar birlikte gitmez. Weavr böyle bir dosya bulursa söyler.
+- En çok dört mesaj olarak gider; her mesaj gibi şifrelenir ve bekler. Hepsine birlikte 30 KB metin sığar.
+- Yönergeyi değiştirirsen ya da ekibe sonradan biri katılırsa komutu yeniden ver.
+
+Ekip arkadaşların bir kart görür: "deniz, ekibe /review komutunu verdi."
+
+### Ekip arkadaşının komutunu aç
+
+1. Kartta **Oku ve aç** düğmesine bas.
+2. Metni sonuna kadar oku. Ajanın, terminalindeki izinleriyle buna uyacak.
+3. Hangi terminale gideceğini ve **Ekip arkadaşların adını görür** ayarını seç.
+4. **Komutu aç** düğmesine bas.
+
+Bundan sonra kendi komutun gibi çalışır, üç farkla:
+
+- **Asla kendiliğinden çalışmaz.** Her seferinde kartta sen karar verirsin.
+- Metnini değiştiremezsin. Yazan kişi değiştirirse yeni bir kart bunu söyler ve **sen yenisine evet diyene kadar açtığın metin çalışır**.
+- Yalnızca geldiği ekibin mesajlarına yanıt verir.
+
+Bir addan tek komutun olur. Zaten bir `/review` komutun varsa önce onun adını değiştir ya da onu kaldır; ya da **Kendi komutum yap** seçeneğini kullan: başka adla bir kopya oluşur, onu istediğin gibi değiştirirsin.
+
+Weavr'ın daha eski bir sürümünde, telefonda ve tarayıcıda komut, metniyle birlikte sıradan bir mesaj olarak görünür.
 
 ## Sırada
 

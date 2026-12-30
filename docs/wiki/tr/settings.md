@@ -79,6 +79,8 @@ Bakmak için bütün tuşlar. Henüz değiştirilemezler.
 
 Hesabın, ekiplerin, davetler, üyeler ve paylaştıkların. Bkz. [ekipler](teams.md).
 
+**Okuduğumu bildir**, mesajı yazanın senin okuduğunu öğrenip öğrenmeyeceğini belirler. Başta açıktır. Kapalıyken başkalarının okuduğunu sen de görmezsin. Bkz. [ekip mesajları](team-messages.md).
+
 ### Uzaktan erişim
 
 Kendi terminallerin, kendi tarayıcında. Sen açana kadar kapalıdır. Bkz. [terminallerin tarayıcıda](browser.md).
