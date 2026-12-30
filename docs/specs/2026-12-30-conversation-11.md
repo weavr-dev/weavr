@@ -23,13 +23,14 @@ It follows [messages of a team](2026-12-25-conversation-4.md), [names while writ
 | --- | --- | --- | --- |
 | G-1 | An offer | Maker's app → service → computers of the team | Ordinary messages in the room of the team (3.2) |
 
-Nothing else crosses. The service and the server do not know that offers exist. Who turned a command on, and where, is never told to anybody.
+Beside it only the name of a command that is on goes to teammates, as today (P-5). The service and the server do not know that offers exist. In which terminal it is, and which text of it was accepted, is told to nobody.
 
 ### 1.3 Interfaces expected
 
 | Interface | Owner | Why |
 | --- | --- | --- |
 | Sending, waiting and the lock of messages | `conversation` | An offer has the same way and the same protection as every message |
+| The names that a person shows (`conversation-5` G-1, N-1 to N-5) | `conversation` | Whoever wants to call a command finds who has it |
 | Who wrote a message, from the list of known computers | `identity`, `conversation-10` | Who the maker is |
 
 ## 2. Problem, goal and scope
@@ -110,7 +111,7 @@ The window shows the name, the maker, the whole text, and: "These are osman's in
 | P-2 | The line to the agent says that the instructions are the maker's and that its owner read and accepted them |
 | P-3 | In the list of commands it stands with "from osman". Its terminal can be changed there and it can be removed. Its text, name and file cannot be changed there |
 | P-4 | "Make it my own" copies the text into a new command of this person, under a name of their choice. It has no tie to the maker's, and everything that one's own commands can do |
-| P-5 | Teammates do not see that it is on: its name is not among those told to them. One's own phone knows it |
+| P-5 | **Its name is shown to teammates** like that of one's own commands, so that whoever types `/` finds who has it. The window for turning it on says "Your team sees that you have /review", with the switch "Teammates see its name", which is on at first and also stands in the list. The maker's app draws no list of who has it on |
 | P-6 | If the message goes, from the room or by age, the accepted command stays. If the maker leaves the team, it stays, too, and nobody changes it any more |
 
 ### 3.6 The same name twice
@@ -158,7 +159,7 @@ Everything works with the keyboard alone.
 | AC-7 | After a new offer the old text works until the yes, and the new one after it | S-3 | Component |
 | AC-8 | A teammate's command does not run by itself, also with settings that say so | S-4 | Core, component |
 | AC-9 | An offer of somebody else with the same name takes no command's place | 3.6 | Core, component |
-| AC-10 | An accepted command does not answer to a message of another team, and its name is not told to teammates | P-1, P-5 | Core |
+| AC-10 | An accepted command does not answer to a message of another team. Its name is told to teammates while its switch is on, and not otherwise | P-1, P-5 | Core, component |
 | AC-11 | The window for giving shows the warning always, and the hint if the text names files | 3.3 | Core, component |
 | AC-12 | An offer that came without being encrypted says so in the window | 3.5 | Component |
 
@@ -171,6 +172,7 @@ None.
 - **A yes is only as good as the reading.** Weavr cannot judge what a text asks for. What limits it are the agent's own questions before it changes something, which Weavr never answers (WR-SEC-10).
 - **The accepted file lies on its owner's computer** like the files of their own commands. A program that works there with their permissions can change it, as it can change those.
 - **Names in the text** (`@deniz`) mark the messages as "for you" in an earlier app. Nothing is done by it.
+- **Names are told to the teammates of all one's teams,** not of one: there is one list for each computer. So somebody of another team can find `/review` there and call it, and by P-1 nothing comes of it. Telling names for each team needs a change of the envelope and of the server, and waits for the wide way (9).
 - **Whoever joins later** has to be given it again.
 
 ## 9. Later
