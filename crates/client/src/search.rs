@@ -11,16 +11,81 @@ use std::sync::OnceLock;
 
 use weavr_types::Provider;
 
+/// Looks only where this program's own `PATH` leads. For tests, and for whoever wants it so.
+#[cfg(windows)]
+const ONLY_PATH_ENV: &str = "WEAVR_ONLY_PATH";
+
 /// The `PATH` that programs are looked for on. The first call may ask the person's shell, which
 /// takes as long as the shell takes to begin, and at most three seconds.
-pub fn search_path() -> &'static OsStr {
+///
+/// On Windows it is made anew each time: an installer adds its folder to what Windows keeps, and
+/// a program that already runs is not told. So a tool that was just installed is found at once.
+pub fn search_path() -> OsString {
     static PATH: OnceLock<OsString> = OnceLock::new();
-    PATH.get_or_init(|| {
+    let own = PATH.get_or_init(|| {
         let own = std::env::var_os("PATH").unwrap_or_default();
         #[cfg(unix)]
         let own = unix::with_more(own, crate::user_home().as_deref());
         own
-    })
+    });
+    #[cfg(windows)]
+    if std::env::var_os(ONLY_PATH_ENV).is_none() {
+        return with_added(own, windows::added());
+    }
+    own.clone()
+}
+
+/// The folders of `own` first, then those of `added` that are not in it.
+#[cfg(any(windows, test))]
+fn with_added(own: &OsStr, added: Vec<OsString>) -> OsString {
+    let all = joined([own.to_owned()].into_iter().chain(added));
+    // A folder with a sign that no `PATH` can hold spoils the whole.
+    if all.is_empty() { own.to_owned() } else { all }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::ffi::{OsStr, OsString};
+
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    /// What Windows gives a program that starts now: the computer's folders, then the person's.
+    pub fn added() -> Vec<OsString> {
+        let system = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+        let read = |root, key| {
+            let key = RegKey::predef(root).open_subkey(key).ok()?;
+            let path: OsString = key.get_value("Path").ok()?;
+            Some(filled(&path, |name| std::env::var_os(name)))
+        };
+        let all = [
+            read(HKEY_LOCAL_MACHINE, system),
+            read(HKEY_CURRENT_USER, "Environment"),
+        ];
+        all.into_iter().flatten().collect()
+    }
+
+    /// `%NAME%` in what Windows keeps stands for a variable. One that nobody knows stays.
+    pub fn filled(text: &OsStr, known: impl Fn(&str) -> Option<OsString>) -> OsString {
+        let text = text.to_string_lossy();
+        let (mut out, mut rest) = (OsString::new(), text.as_ref());
+        while let Some((before, after)) = rest.split_once('%') {
+            out.push(before);
+            let named = after.split_once('%');
+            match named.and_then(|(name, next)| Some((known(name)?, next))) {
+                Some((value, next)) => {
+                    out.push(value);
+                    rest = next;
+                }
+                None => {
+                    out.push("%");
+                    rest = after;
+                }
+            }
+        }
+        out.push(rest);
+        out
+    }
 }
 
 /// The files that `tool` may start from, the one a shell would take first.
@@ -42,12 +107,12 @@ fn files(path: &OsStr, tool: Provider) -> impl Iterator<Item = PathBuf> {
 
 /// Whether `tool` is on this computer.
 pub fn installed(tool: Provider) -> bool {
-    files(search_path(), tool).next().is_some()
+    files(&search_path(), tool).next().is_some()
 }
 
 /// The file that `tool` starts from in a terminal.
 pub fn find(tool: Provider) -> Option<PathBuf> {
-    find_on(search_path(), tool)
+    find_on(&search_path(), tool)
 }
 
 fn find_on(path: &OsStr, tool: Provider) -> Option<PathBuf> {
@@ -61,7 +126,6 @@ fn has(folder: &Path, signs: &[char]) -> bool {
     folder.to_string_lossy().contains(signs)
 }
 
-#[cfg(any(unix, test))]
 fn joined(parts: impl IntoIterator<Item = OsString>) -> OsString {
     let mut all: Vec<PathBuf> = Vec::new();
     for part in parts {
@@ -206,6 +270,66 @@ mod tests {
         let [a, b, c] = ["a", "b", "c"].map(|n| dir.path().join(n));
         let all = joined([path(&[&a, &b]), path(&[&b, &c, &a])]);
         assert_eq!(all, path(&[&a, &b, &c]));
+    }
+
+    /// What an installer wrote after this program was started counts, and what this program
+    /// itself was given comes first.
+    #[test]
+    fn a_folder_that_was_added_since_is_looked_in_after_the_own_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let [own, new] = ["own", "new"].map(|n| dir.path().join(n));
+        let end = if cfg!(windows) { ".exe" } else { "" };
+        std::fs::create_dir(&new).unwrap();
+        let tool = new.join(format!("{}{end}", Provider::Codex.program()));
+        std::fs::write(&tool, "").unwrap();
+        let look =
+            |added: Vec<OsString>| find_on(&with_added(&path(&[&own]), added), Provider::Codex);
+        assert_eq!(look(Vec::new()), None);
+        assert_eq!(look(vec![path(&[&own, &new])]), Some(tool));
+        let all = with_added(&path(&[&own]), vec![path(&[&new, &own])]);
+        assert_eq!(all, path(&[&own, &new]));
+    }
+
+    #[cfg(windows)]
+    mod of_windows {
+        use super::*;
+
+        #[test]
+        fn names_between_percent_signs_are_filled_in() {
+            let known =
+                |name: &str| (name == "USERPROFILE").then(|| OsString::from(r"C:\Users\elif"));
+            let full = |text: &str| {
+                windows::filled(OsStr::new(text), known)
+                    .into_string()
+                    .unwrap()
+            };
+            assert_eq!(full(r"%USERPROFILE%\bin;C:\x"), r"C:\Users\elif\bin;C:\x");
+            assert_eq!(
+                full(r"%NOBODY%\bin;%USERPROFILE%"),
+                r"%NOBODY%\bin;C:\Users\elif"
+            );
+            assert_eq!(full(r"C:\100%;D:\%"), r"C:\100%;D:\%");
+        }
+
+        /// Another program is asked what Windows has, so that this does not test itself.
+        #[test]
+        fn every_folder_that_windows_has_now_is_looked_in() {
+            let ask = "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
+            let said = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", ask])
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&said.stdout).trim().to_owned();
+            let looked: Vec<PathBuf> =
+                std::env::split_paths(&with_added(OsStr::new(""), windows::added())).collect();
+            let mut some = 0;
+            // The console may write a letter that is not ASCII otherwise.
+            for folder in said.split(';').filter(|f| !f.is_empty() && f.is_ascii()) {
+                assert!(looked.contains(&PathBuf::from(folder)), "{folder}");
+                some += 1;
+            }
+            assert!(some > 0);
+        }
     }
 
     #[cfg(unix)]

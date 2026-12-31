@@ -115,9 +115,9 @@ fn whole(path: &Path) -> bool {
     !path.to_string_lossy().contains(signs)
 }
 
-/// Where the tool is installed, on the `PATH` of this process.
+/// Where the tool is installed.
 fn found(tool: Provider) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    let path = crate::program::search_path();
     let folders = std::env::split_paths(&path).filter(|f| f.is_absolute() && whole(f));
     let files = folders.flat_map(|folder| {
         let file = move |end| folder.join(format!("{}{end}", tool.program()));

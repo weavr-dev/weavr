@@ -44,6 +44,8 @@ impl TestHome {
         cmd.creation_flags(CREATE_NO_WINDOW)
             .args(args)
             .env("WEAVR_HOME", self.path())
+            // Not what the computer that runs the tests has besides.
+            .env("WEAVR_ONLY_PATH", "1")
             .env("WEAVR_LANG", "en")
             .env("WEAVR_CORE", CORE)
             // The service keeps the credential, whichever command starts it: never in the real
