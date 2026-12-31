@@ -1,0 +1,40 @@
+
+[Context]
+  C:\code\AGENTS.md
+
+
+ fd not found. Downloading...
+ ripgrep not found. Downloading...
+ fd installed to C:\Users\elif\.pi\agent\bin\fd.exe
+ ripgrep installed to C:\Users\elif\.pi\agent\bin\rg.exe
+
+
+ SLOW look at the shop
+
+
+ The shop has two parts: stock and total.
+
+ Both are in stock.py.
+
+
+ RUN it
+
+
+
+ $ ping -n 15 127.0.0.1
+
+ ... (1 earlier lines, ctrl+o to expand)
+ Reply from 127.0.0.1: bytes=32 time<1ms TTL=128
+ Reply from 127.0.0.1: bytes=32 time<1ms TTL=128
+ Reply from 127.0.0.1: bytes=32 time<1ms TTL=128
+ Reply from 127.0.0.1: bytes=32 time<1ms TTL=128
+ Reply from 127.0.0.1: bytes=32 time<1ms TTL=128
+
+ Elapsed 4.2s
+
+
+── ⠼ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+C:\code\shop (master)
+↑18 ↓18 0.0%/128k (auto)                                                                               (demo) demo-model
