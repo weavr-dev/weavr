@@ -171,6 +171,10 @@ async fn a_tool_behind_env_with_its_own_records_goes_on_after_the_service_was_go
     let next = session(place.call(again).await);
     let mut view = place.attach(&next.id).await;
     let wanted = [&line[..4], &["--resume".to_owned(), id.clone()]].concat();
-    assert_eq!(view.session.args, wanted);
+    // The status line that every Claude Code gets stands at the end (`adapter-16`).
+    let (args, more) = view.session.args.split_at(wanted.len());
+    assert_eq!(args, wanted);
+    assert_eq!(more[0], "--settings");
+    assert!(more.len() == 2 && more[1].ends_with("claude-status-line.json"));
     sees(&mut view, &format!("Resumed {id}")).await;
 }
