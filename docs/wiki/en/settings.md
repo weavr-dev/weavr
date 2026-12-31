@@ -11,7 +11,7 @@ The app and the terminal interface each keep their own settings. If you use both
 
 ## In the desktop app
 
-Open them with `Ctrl+,`. Every change works at once.
+Open them with `Ctrl+,`. They stand where your terminals are, which go on meanwhile; `Esc` or **Back to the terminals** leads back. Every change works at once.
 
 ![The settings of the app, open on the page "Look and language"](../pictures/settings-look-en.png)
 

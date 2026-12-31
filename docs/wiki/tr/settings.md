@@ -11,7 +11,7 @@ Uygulama ve terminal arayüzü kendi ayarlarını ayrı ayrı tutar. İkisini de
 
 ## Masaüstü uygulamasında
 
-`Ctrl+,` ile açılır. Her değişiklik hemen geçerli olur.
+`Ctrl+,` ile açılır. Terminallerinin durduğu yerde açılır, onlar bu sırada sürer; `Esc` ya da **Terminallere dön** geri götürür. Her değişiklik hemen geçerli olur.
 
 ![Uygulamanın ayarları, "Görünüm ve dil" sayfası açık](../pictures/settings-look-tr.png)
 
