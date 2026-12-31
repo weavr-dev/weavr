@@ -56,6 +56,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::UpdateAutomatic { .. }
         | Request::HistoryBarSet { .. }
         | Request::ReadNotesSet { .. }
+        | Request::Usage { .. }
         | Request::CountAsk
         | Request::CountAnswer { yes: true, .. }
         | Request::CountApp { .. } => true,

@@ -25,6 +25,9 @@ fn main() {
     if name.starts_with("opencode") && opencode(&args) {
         return;
     }
+    if usage(&name, &args) {
+        return;
+    }
     let asks = args.iter().any(|a| a == "-p" || a == "run" || a == "exec");
     if !asks {
         // `--fake-screen <text>` draws an agent's screen (lines split at `|`) for state tests.
@@ -135,6 +138,60 @@ fn main() {
         serde_json::json!({"type": "error", "error": {"message": "fake provider cannot answer"}})
     };
     println!("{out}");
+}
+
+/// How much of an account is used (`adapter-16`): as Codex over `app-server`, as Antigravity with
+/// `usage`. A file named `hangs` beside the program lets it say nothing, one named `silent`
+/// refuses. `false` when it is something else.
+fn usage(name: &str, args: &[String]) -> bool {
+    let first = args.first().map(String::as_str);
+    let codex = name.starts_with("codex") && first == Some("app-server");
+    let agy = name.starts_with("agy") && first == Some("usage");
+    if name.starts_with("agy") && first == Some("--version") {
+        println!("agy 1.5.30");
+        return true;
+    }
+    if !codex && !agy {
+        return false;
+    }
+    let beside = |sign: &str| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        exe.with_file_name(sign).exists()
+    };
+    if beside("hangs") {
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
+    let silent = beside("silent");
+    if agy {
+        let bucket = serde_json::json!({"name": "MARKED-LIMIT", "window": "moon", "remaining_fraction": 0.5});
+        let data = serde_json::json!({"groups": [{"name": "All", "buckets": [bucket]}]});
+        let status = if silent { "ERROR" } else { "SUCCESS" };
+        println!(
+            "{}",
+            serde_json::json!({"status": status, "command": {"data": data}})
+        );
+        return true;
+    }
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        let line: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+        let limits = serde_json::json!({"limitId": "codex",
+            "primary": {"usedPercent": 86, "windowDurationMins": 300, "resetsAt": 4_000_000_000_u64}});
+        match line["id"].as_u64() {
+            Some(1) => println!("{}", serde_json::json!({"id": 1, "result": {}})),
+            Some(id) if silent => {
+                println!(
+                    "{}",
+                    serde_json::json!({"id": id, "error": {"message": "MARKED-ERROR"}})
+                );
+            }
+            Some(id) => println!(
+                "{}",
+                serde_json::json!({"id": id, "result": {"rateLimits": limits}})
+            ),
+            None => {}
+        }
+    }
+    true
 }
 
 /// What Weavr asks OpenCode besides its question; `false` when it is something else.

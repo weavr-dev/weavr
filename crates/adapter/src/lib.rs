@@ -14,6 +14,7 @@ mod shell;
 mod start;
 mod template;
 mod tools;
+mod usage;
 mod work;
 
 pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
@@ -34,6 +35,7 @@ pub use tools::claude::{
 };
 pub use tools::codex::{from_a_list, on_the_normal_screen};
 pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
+pub use usage::{NoUsage, is_installed, says_usage, usage};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, Work, claude_dir,
     claude_dir_of,

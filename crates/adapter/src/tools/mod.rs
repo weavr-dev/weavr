@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::ask::{Answer, AskError, Question};
 use crate::record::Event;
 use crate::start::{NewAgent, NoStart};
+use crate::usage::Usage;
 use crate::{Child, Feature, Provider, Stage, Support, Work};
 
 /// The run of a question, once the tool has said how: in which conversation and with which
@@ -114,6 +115,11 @@ pub(crate) trait Tool: Sync {
 
     /// The conversations it keeps for each folder, when Weavr can tell them apart.
     fn conversations(&self) -> Option<&'static dyn Conversations> {
+        None
+    }
+
+    /// How it is asked how much of its account is used; `None` for a tool that does not say it.
+    fn usage(&self) -> Option<Usage> {
         None
     }
 

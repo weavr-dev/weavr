@@ -20,6 +20,7 @@ mod sharing;
 mod starting;
 pub(crate) mod streams;
 mod typed;
+mod usage;
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, Mutex};
@@ -216,6 +217,7 @@ struct DaemonHandler {
     windows: SignWindows,
     notices: notices::Switch,
     history_bar: history_bar::Switch,
+    usage: usage::Usage,
     rooms: rooms::Rooms,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
@@ -294,6 +296,7 @@ impl DaemonHandler {
             windows,
             notices: notices::Switch::load(paths),
             history_bar,
+            usage: usage::Usage::default(),
             rooms: rooms::Rooms::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
@@ -1048,6 +1051,7 @@ impl DaemonHandler {
             Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
             #[cfg(feature = "lock-messages")]
             Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
+            Request::Usage { look } => self.usage(look),
             Request::CountAsk => self.count.ask(self.updates.off()),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::CountApp { version, mods } => self.count.app_open(&version, &mods),

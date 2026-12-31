@@ -4,6 +4,7 @@
 
 mod history;
 mod tasks;
+mod usage;
 
 pub use history::{from_a_list, on_the_normal_screen};
 
@@ -15,6 +16,7 @@ use super::{Keeps, NoAnswer, Said, Tasks, Tool, owned, text_of};
 use crate::ask::{Question, kind};
 use crate::record::{Event, inside, string};
 use crate::start::{NewAgent, NoStart};
+use crate::usage::Usage;
 use crate::{Feature, Support};
 
 pub(super) struct Codex;
@@ -57,6 +59,10 @@ impl Tool for Codex {
 
     fn keeps(&self) -> Option<Keeps> {
         Some(Keeps::Lines { files, read: event })
+    }
+
+    fn usage(&self) -> Option<Usage> {
+        Some(usage::USAGE)
     }
 
     fn tasks(&self) -> Option<Box<dyn Tasks>> {

@@ -9,7 +9,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use support::*;
-use weavr_client::{self as ipc, Asker, Connection, RelayError, Request, Response, StatePaths};
+use weavr_client::{
+    self as ipc, Asker, Connection, RelayError, Request, Response, StatePaths, UsageLook,
+};
 
 async fn connected(home: &Path) -> Connection {
     ipc::connect(&StatePaths::at(home)).await.unwrap()
@@ -107,7 +109,8 @@ fn changes() -> Vec<Request> {
 }
 
 /// What changes the installed programs (`update-1` D-4), and how terminals start (`session-14` AC-7),
-/// and who hears that a message was read (`conversation-12` 4.4).
+/// and who hears that a message was read (`conversation-12` 4.4), and what of an account is used
+/// (`adapter-16` U-7).
 fn updates() -> Vec<Request> {
     vec![
         Request::UpdateNow,
@@ -117,6 +120,9 @@ fn updates() -> Vec<Request> {
         Request::HistoryBarSet { on: true },
         Request::ReadNotesSet { on: false },
         Request::ReadNotesSet { on: true },
+        Request::Usage {
+            look: UsageLook::Running,
+        },
     ]
 }
 
