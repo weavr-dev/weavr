@@ -1,0 +1,14 @@
+{
+  "id": "goose",
+  "name": "Goose",
+  "programs": ["goose"],
+  "start": { "first": ["session"] },
+  "rows": 14,
+  "rules": [
+    { "stage": "waiting", "all": ["always allow", "deny"], "row_starts": ["|  > ", "│  ● "] },
+    { "stage": "idle", "last_rows": ["╌", "> "] },
+    { "stage": "working", "any": ["(ctrl+c to"] },
+    { "stage": "working", "row_starts": ["{spinner} "] },
+    { "stage": null }
+  ]
+}

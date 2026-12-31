@@ -1,0 +1,23 @@
+  ✓ extensions ready
+
+
+  ────────────────────────────────────────
+  ▸ shell
+    command: echo hello > note.txt
+
+
+  Tool approval request
+    {
+      "tool_name": "shell",
+      "arguments": {
+        "command": "echo hello > note.txt"
+      }
+    }
+
+*  Goose would like to call the above tool, do
+ you allow?
+|  > Allow (Allow the tool call once)
+|    Always Allow
+|    Deny
+|    Cancel
+—

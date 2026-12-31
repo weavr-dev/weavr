@@ -1,0 +1,10 @@
+
+    __( O)>  ● new session · openai demo-model
+   \____)    20261231_7 · C:\code\shop
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/128k
+> SLOW look
+  ✓ extensions ready
+
+◐  Merging knowledge streams...  (Ctrl+C to interrupt)

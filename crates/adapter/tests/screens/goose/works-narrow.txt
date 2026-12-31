@@ -1,0 +1,11 @@
+
+    __( O)>  ● new session · openai demo-model
+   \____)    20261231_3 · C:\code\shop
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/128k
+> SLOW look at the shop
+  ✓ extensions ready
+
+o  Paddling through protocols...  (Ctrl+C to i
+nterrupt)

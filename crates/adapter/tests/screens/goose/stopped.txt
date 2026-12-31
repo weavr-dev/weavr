@@ -1,0 +1,20 @@
+
+    __( O)>  ● new session · openai demo-model
+   \____)    20261231_6 · C:\code\shop
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/128k
+> hello there
+  ✓ extensions ready
+
+The shop has two parts: stock and total.
+
+Both are in `stock.py`.
+  ⏱ 0.24s
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 18/128k
+> SLOW look
+
+The shop has two
+  ⏱ 7.00s
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 18/128k
+> Interrupted, what should goose work on instead?

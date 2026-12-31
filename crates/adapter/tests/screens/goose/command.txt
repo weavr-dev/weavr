@@ -1,0 +1,29 @@
+
+    __( O)>  ● new session · openai demo-model
+   \____)    20261231_4 · C:\code\shop
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/128k
+> ASK write a note
+  ✓ extensions ready
+
+
+  ────────────────────────────────────────
+  ▸ shell
+    command: echo hello > note.txt
+
+
+  Tool approval request
+    {
+      "tool_name": "shell",
+      "arguments": {
+        "command": "echo hello > note.txt"
+      }
+    }
+
+*  Goose would like to call the above tool, do you allow?
+|  > Allow (Allow the tool call once)
+|    Always Allow
+|    Deny
+|    Cancel
+—
