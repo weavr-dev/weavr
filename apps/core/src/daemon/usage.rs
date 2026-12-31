@@ -1,0 +1,309 @@
+//! How much of the accounts of the agents is used (`adapter-16`). What the tools say is kept in
+//! memory and goes only to the person's own surfaces (U-7): no log names a value.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use weavr_adapter::{NoUsage, TELLS_BY_ITSELF, settings_folder};
+use weavr_client::StatePaths;
+use weavr_session::CommandSpec;
+use weavr_types::{Provider, UsageLimit};
+
+use super::{DaemonHandler, nothing};
+use crate::ipc::{Caller, Request, Response, ToolUsage, UsageLook, refusal};
+
+/// U-2, AC-2: a tool that has not answered by then is ended.
+const TOOL_LIMIT: Duration = Duration::from_secs(20);
+
+/// Two windows that ask at once, or one that is pressed again and again, start no program twice.
+const STILL_NEW: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+pub(super) struct Usage {
+    /// By the tool's stable name.
+    said: Mutex<BTreeMap<&'static str, Told>>,
+    /// Held while the tools are asked.
+    asking: Mutex<()>,
+}
+
+struct Told {
+    provider: Provider,
+    asked: Instant,
+    limits: Vec<UsageLimit>,
+    read_at_ms: Option<i64>,
+    trouble: Option<NoUsage>,
+}
+
+type Answer = Result<Vec<UsageLimit>, NoUsage>;
+
+/// Claude Code is not asked: it tells its status line.
+fn tells_by_itself(tool: &str) -> bool {
+    tool == TELLS_BY_ITSELF.id()
+}
+
+impl Usage {
+    fn said(&self) -> MutexGuard<'_, BTreeMap<&'static str, Told>> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn told(&self, provider: Provider, limits: Vec<UsageLimit>, now_ms: i64) {
+        let told = Told {
+            provider,
+            asked: Instant::now(),
+            limits,
+            read_at_ms: Some(now_ms),
+            trouble: None,
+        };
+        self.said().insert(provider.id(), told);
+    }
+
+    /// `running`: the tools with an agent here, by their stable name and the one for people.
+    fn look(
+        &self,
+        look: UsageLook,
+        running: &BTreeMap<String, String>,
+        now_ms: i64,
+        ask: impl Fn(Provider) -> Answer + Sync,
+    ) -> Vec<ToolUsage> {
+        // What is known already waits for nobody who asks.
+        let _asking = (look != UsageLook::Known)
+            .then(|| self.asking.lock().unwrap_or_else(PoisonError::into_inner));
+        let said = self.said();
+        let wanted = Provider::ALL.into_iter().filter(|p| {
+            let new = said
+                .get(p.id())
+                .is_some_and(|t| t.asked.elapsed() < STILL_NEW);
+            let meant = running.contains_key(p.id())
+                || (look == UsageLook::Installed && weavr_adapter::is_installed(*p));
+            look != UsageLook::Known && weavr_adapter::says_usage(*p) && meant && !new
+        });
+        let wanted: Vec<Provider> = wanted.collect();
+        drop(said);
+        let answers: Vec<(Provider, Answer)> = std::thread::scope(|scope| {
+            let ask = &ask;
+            let asked: Vec<_> = wanted
+                .into_iter()
+                .map(|p| (p, scope.spawn(move || ask(p))))
+                .collect();
+            let answer = |(p, thread): (Provider, std::thread::ScopedJoinHandle<'_, Answer>)| {
+                (p, thread.join().unwrap_or(Err(NoUsage::Unreadable)))
+            };
+            asked.into_iter().map(answer).collect()
+        });
+        let mut said = self.said();
+        for (provider, answer) in answers {
+            let told = said.entry(provider.id()).or_insert(Told {
+                provider,
+                asked: Instant::now(),
+                limits: Vec::new(),
+                read_at_ms: None,
+                trouble: None,
+            });
+            told.asked = Instant::now();
+            told.trouble = answer.as_ref().err().copied();
+            // What it said before stands, with its time, while it says nothing (AC-4).
+            if let Ok(limits) = answer {
+                (told.limits, told.read_at_ms) = (limits, Some(now_ms));
+            }
+        }
+        let mut tools: Vec<ToolUsage> = said.values().map(Told::view).collect();
+        let others = running
+            .iter()
+            .filter(|(id, _)| !said.contains_key(id.as_str()));
+        tools.extend(others.map(|(id, name)| ToolUsage {
+            tool: id.clone(),
+            name: name.clone(),
+            says: tells_by_itself(id),
+            limits: Vec::new(),
+            read_at_ms: None,
+            trouble: tells_by_itself(id).then(|| "not_yet".to_owned()),
+        }));
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        tools
+    }
+}
+
+impl Told {
+    fn view(&self) -> ToolUsage {
+        ToolUsage {
+            tool: self.provider.id().to_owned(),
+            name: self.provider.name().to_owned(),
+            says: true,
+            limits: self.limits.clone(),
+            read_at_ms: self.read_at_ms,
+            trouble: self.trouble.map(|why| why.code().to_owned()),
+        }
+    }
+}
+
+/// `weavr-core --status-line`: hands on what Claude Code says on the standard input.
+pub fn hand_on_limits() {
+    let told = std::io::stdin().take(MOST_TOLD);
+    let told = serde_json::from_reader::<_, serde_json::Value>(told).ok();
+    let Some(limits) = told.and_then(|told| weavr_adapter::limits_told(&told)) else {
+        return;
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let (Ok(runtime), Ok(paths)) = (runtime, StatePaths::resolve()) else {
+        return;
+    };
+    runtime.block_on(async {
+        let told = async {
+            let mut service = weavr_client::connect(&paths).await?;
+            service.call(Request::UsageTold { limits }).await
+        };
+        // The next one says it again.
+        let _ = tokio::time::timeout(Duration::from_secs(5), told).await;
+    });
+}
+
+/// Far more than Claude Code says.
+const MOST_TOLD: u64 = 1 << 20;
+
+/// More limits than this no account has.
+const MOST_LIMITS: usize = 16;
+
+impl DaemonHandler {
+    /// The arguments of a Claude Code with a status line that tells its limits, unless its person
+    /// has one (U-3).
+    pub(super) fn telling_limits(&self, spec: &CommandSpec) -> Vec<String> {
+        let program = spec.program.as_deref();
+        let home = weavr_client::user_home();
+        let settings = home.and_then(|home| settings_folder(&home, program, &spec.args));
+        let Some(settings) = settings else {
+            return spec.args.clone();
+        };
+        let free = !weavr_adapter::has_status_line(&settings, &spec.cwd);
+        // Written each time: without the file Claude Code would not start.
+        let file = free.then(|| self.status_line_file()).flatten();
+        weavr_adapter::with_status_line(program, &spec.args, file.as_deref())
+    }
+
+    fn status_line_file(&self) -> Option<String> {
+        let own = std::env::current_exe().ok()?;
+        let settings = weavr_adapter::status_line_settings(&own, weavr_client::STATUS_LINE)?;
+        let file = self.paths.root.join(weavr_adapter::STATUS_LINE_FILE);
+        let is_there = std::fs::read(&file).is_ok_and(|text| text == settings.as_bytes());
+        if !is_there && let Err(e) = crate::files::write(&file, settings.as_bytes()) {
+            tracing::warn!(kind = ?e.kind(), "the file with the status line could not be written");
+            return None;
+        }
+        file.to_str().map(str::to_owned)
+    }
+
+    /// A person needs no such request, and a program outside could only make something up.
+    pub(super) fn usage_told(&self, mut limits: Vec<UsageLimit>, caller: &Caller) -> Response {
+        if self.session_of(caller).is_none() {
+            return refusal("not_in_session");
+        }
+        limits.truncate(MOST_LIMITS);
+        for limit in &mut limits {
+            limit.used_percent = limit.used_percent.min(100);
+            limit.about = limit
+                .about
+                .take()
+                .map(|about| about.chars().take(80).collect());
+        }
+        self.usage
+            .told(TELLS_BY_ITSELF, limits, weavr_client::now_ms());
+        nothing()
+    }
+
+    pub(super) fn usage(&self, look: UsageLook) -> Response {
+        let seen = self.agents_seen().unwrap_or_default();
+        let known = seen.into_iter().filter(|agent| agent.known);
+        let running = known.map(|agent| (agent.agent, agent.name)).collect();
+        let ask = |provider: Provider| {
+            // What it starts is a program's doing, never a person's (OQ-19).
+            let marked = crate::platform::mark_session_process;
+            let answer = weavr_adapter::usage(provider, &self.paths.root, TOOL_LIMIT, marked);
+            if let Err(why) = &answer {
+                tracing::info!(
+                    tool = provider.id(),
+                    why = why.code(),
+                    "a tool did not say its limits"
+                );
+            }
+            answer
+        };
+        let tools = self.usage.look(look, &running, weavr_client::now_ms(), ask);
+        Response::Usage { tools }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    use super::*;
+
+    fn limit(used_percent: u8) -> Vec<UsageLimit> {
+        vec![UsageLimit {
+            window_mins: Some(300),
+            about: None,
+            used_percent,
+            renews_at_ms: None,
+        }]
+    }
+
+    fn running(ids: &[&str]) -> BTreeMap<String, String> {
+        ids.iter()
+            .map(|id| ((*id).to_owned(), id.to_uppercase()))
+            .collect()
+    }
+
+    /// U-4, U-5: only what runs is asked, and what cannot say it is named.
+    #[test]
+    fn only_tools_that_run_here_are_asked() {
+        let (usage, asked) = (Usage::default(), AtomicUsize::new(0));
+        let ask = |provider: Provider| {
+            asked.fetch_add(1, Relaxed);
+            assert_eq!(provider, Provider::Codex);
+            Ok(limit(86))
+        };
+        let nothing = usage.look(UsageLook::Running, &running(&[]), 5, ask);
+        assert!(nothing.is_empty() && asked.load(Relaxed) == 0);
+        let tools = usage.look(UsageLook::Running, &running(&["codex", "copilot"]), 7, ask);
+        assert_eq!(tools.len(), 2);
+        assert!(!tools[0].says && tools[0].tool == "copilot");
+        assert!(tools[1].says && tools[1].read_at_ms == Some(7));
+        // Again at once, from another window.
+        usage.look(UsageLook::Running, &running(&["codex"]), 8, ask);
+        assert_eq!(asked.load(Relaxed), 1);
+    }
+
+    /// U-3: it says it by itself, and nobody who asks another tool holds that up.
+    #[test]
+    fn what_claude_code_tells_is_kept_and_it_is_never_asked() {
+        let (usage, runs) = (Usage::default(), running(&["claude-code"]));
+        let never = |_: Provider| panic!("asked");
+        let before = usage.look(UsageLook::Running, &runs, 5, never);
+        assert!(before[0].says && before[0].trouble.as_deref() == Some("not_yet"));
+        usage.told(Provider::ClaudeCode, limit(91), 7);
+        let _asking = usage.asking.lock().unwrap();
+        let after = usage.look(UsageLook::Known, &running(&["codex"]), 9, never);
+        let claude = after.iter().find(|t| t.tool == "claude-code").unwrap();
+        assert_eq!((&claude.limits, claude.read_at_ms), (&limit(91), Some(7)));
+        assert_eq!(claude.trouble, None);
+    }
+
+    /// AC-4: the old value stays with its time.
+    #[test]
+    fn what_was_said_stands_while_a_tool_says_nothing() {
+        let (usage, runs) = (Usage::default(), running(&["codex"]));
+        usage.look(UsageLook::Running, &runs, 7, |_| Ok(limit(40)));
+        let long_ago = Instant::now().checked_sub(STILL_NEW * 2).unwrap();
+        usage.said.lock().unwrap().get_mut("codex").unwrap().asked = long_ago;
+        let tools = usage.look(UsageLook::Running, &runs, 9, |_| Err(NoUsage::TimedOut));
+        assert_eq!(
+            (&tools[0].limits, tools[0].read_at_ms),
+            (&limit(40), Some(7))
+        );
+        assert_eq!(tools[0].trouble.as_deref(), Some("timed_out"));
+    }
+}

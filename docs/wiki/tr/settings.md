@@ -11,7 +11,7 @@ Uygulama ve terminal arayüzü kendi ayarlarını ayrı ayrı tutar. İkisini de
 
 ## Masaüstü uygulamasında
 
-`Ctrl+,` ile açılır. Her değişiklik hemen geçerli olur.
+`Ctrl+,` ile açılır. Terminallerinin durduğu yerde açılır, onlar bu sırada sürer; `Esc` ya da **Terminallere dön** geri götürür. Her değişiklik hemen geçerli olur.
 
 ![Uygulamanın ayarları, "Görünüm ve dil" sayfası açık](../pictures/settings-look-tr.png)
 
@@ -50,6 +50,15 @@ Son ikisi için:
 - Kapatmak için ilk anahtarı kapat: ikincisi de onunla kapanır. Çalışan hiçbir şey bundan dolayı bitmez.
 - Weavr'ı Windows ayarlarından kapattıysan iki anahtar da kımıldamaz; bir düğme, yeniden izin verebileceğin yere götürür. Mac, Oturum Açma Öğeleri'ni Weavr'a söylemez: oraya kendin bak.
 - Kendi derlediğin ya da başka bir klasörden çalışan bir Weavr kendiliğinden başlayamaz.
+
+### Kullanım
+
+Hesaplarının ne kadarını kullandığın ve her limitin ne zaman yenileneceği. Weavr bunu ajanın kendi programına sorar, giriş bilgilerini okumaz; değerler bu bilgisayarda kalır. Codex ve Antigravity söylüyor; Claude Code da, Weavr'ın açtığı bir terminalde ilk cevabından sonra. Kendi durum satırın varsa söylemez. Söylemeyen araç da bununla birlikte yazılır.
+
+| Ayar | Seçenekler | Başlangıçta |
+| --- | --- | --- |
+| **Listenin altında göster** | Açık, kapalı. Araç başına bir çubuk: en dolu limiti, %80'den sonra uyarı renginde | Açık |
+| **Kendiliğinden sor** | Açık, kapalı. Pencere öndeyken 15 dakikada bir, Weavr'da çalışan ajanlar için | Açık |
 
 ### Modlar ve temalar
 

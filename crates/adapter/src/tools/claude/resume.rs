@@ -129,7 +129,7 @@ enum Takes {
 }
 
 /// The command line of a Claude Code, taken apart.
-struct Line {
+pub(super) struct Line {
     /// Everything before the tool's own arguments.
     before: usize,
     /// The options that have nothing to do with the conversation.
@@ -249,7 +249,7 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
 }
 
 /// The line, when nothing but common options is on it.
-fn common(program: Option<&str>, args: &[String]) -> Option<Line> {
+pub(super) fn common(program: Option<&str>, args: &[String]) -> Option<Line> {
     read(program, args).filter(|line| !line.uncommon)
 }
 

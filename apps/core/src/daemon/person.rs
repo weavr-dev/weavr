@@ -56,6 +56,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::UpdateAutomatic { .. }
         | Request::HistoryBarSet { .. }
         | Request::ReadNotesSet { .. }
+        | Request::Usage { .. }
         | Request::CountAsk
         | Request::CountAnswer { yes: true, .. }
         | Request::CountApp { .. } => true,
@@ -117,6 +118,8 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::AgentExplain { .. }
         | Request::AgentTemplate { .. }
         | Request::UpdateStatus { .. }
+        // Refused of anybody else, see `usage`.
+        | Request::UsageTold { .. }
         | Request::HistoryBar
         | Request::ReadNotes
         | Request::CountStatus

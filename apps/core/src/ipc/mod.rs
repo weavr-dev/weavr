@@ -23,7 +23,8 @@ pub use weavr_client::{
     AttachWriter, Attached, BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView,
     LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
     RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
-    ShareWhat, WorkspaceView, connect, frame, messages, read_control, send_control, shutdown,
+    ShareWhat, ToolUsage, UsageLook, WorkspaceView, connect, frame, messages, read_control,
+    send_control, shutdown,
 };
 
 // What a session shows when a surface attaches always fits one frame.

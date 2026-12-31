@@ -190,8 +190,21 @@ async fn how_it_ended(view: &mut Attached) -> Option<Continues> {
 }
 
 /// The arguments the tool was started with, as whoever is attached to it is told.
-async fn args(place: &Place, id: &str) -> Vec<String> {
+async fn whole_args(place: &Place, id: &str) -> Vec<String> {
     place.attach(id).await.session.args
+}
+
+/// The same without the status line that every Claude Code gets at its end (`adapter-16`).
+async fn args(place: &Place, id: &str) -> Vec<String> {
+    let mut args = whole_args(place, id).await;
+    if args
+        .last()
+        .is_some_and(|last| last.ends_with("claude-status-line.json"))
+    {
+        args.truncate(args.len() - 2);
+        assert!(!args.iter().any(|word| word == "--settings"), "once");
+    }
+    args
 }
 
 #[tokio::test(flavor = "multi_thread")]

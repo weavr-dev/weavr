@@ -14,6 +14,7 @@ mod shell;
 mod start;
 mod template;
 mod tools;
+mod usage;
 mod work;
 
 pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
@@ -29,11 +30,13 @@ pub use shell::{is_plain_shell, runs_in_shell, waits_for_commands};
 pub use start::{NewAgent, NoStart, start, start_from, without_task};
 pub use template::{Broken, Fitting, Input, Reading, Template, Templates, built_in};
 pub use tools::claude::{
-    CLASSIC_SCREEN, ClaudeOpen, Known, afresh, claude_open_since, claude_project_dir, continues,
-    continuing, named_conversation, naming,
+    CLASSIC_SCREEN, ClaudeOpen, Known, STATUS_LINE_FILE, TELLS_BY_ITSELF, afresh,
+    claude_open_since, claude_project_dir, continues, continuing, has_status_line, limits_told,
+    named_conversation, naming, settings_folder, status_line_settings, with_status_line,
 };
 pub use tools::codex::{from_a_list, on_the_normal_screen};
 pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
+pub use usage::{NoUsage, is_installed, says_usage, usage};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, Work, claude_dir,
     claude_dir_of,

@@ -2,6 +2,7 @@
 
 mod folders;
 mod resume;
+mod status_line;
 mod tasks;
 
 use std::path::{Path, PathBuf};
@@ -11,6 +12,10 @@ use serde_json::Value;
 
 pub use self::folders::{claude_conversation, claude_project_dir};
 pub use self::resume::{Known, afresh, continues, continuing, named_conversation, naming};
+pub use self::status_line::{
+    STATUS_LINE_FILE, TELLS_BY_ITSELF, has_status_line, limits_told, settings_folder,
+    status_line_settings, with_status_line,
+};
 pub use self::tasks::{ClaudeOpen, claude_open, claude_open_from, claude_open_since};
 
 use super::{Conversations, Keeps, NoAnswer, Said, Tasks, Tool, owned, text_of};

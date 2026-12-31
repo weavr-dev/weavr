@@ -20,6 +20,9 @@ mod sharing;
 mod starting;
 pub(crate) mod streams;
 mod typed;
+mod usage;
+
+pub use usage::hand_on_limits;
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, Mutex};
@@ -216,6 +219,7 @@ struct DaemonHandler {
     windows: SignWindows,
     notices: notices::Switch,
     history_bar: history_bar::Switch,
+    usage: usage::Usage,
     rooms: rooms::Rooms,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
@@ -294,6 +298,7 @@ impl DaemonHandler {
             windows,
             notices: notices::Switch::load(paths),
             history_bar,
+            usage: usage::Usage::default(),
             rooms: rooms::Rooms::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
@@ -1048,6 +1053,7 @@ impl DaemonHandler {
             Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
             #[cfg(feature = "lock-messages")]
             Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
+            Request::Usage { look } => self.usage(look),
             Request::CountAsk => self.count.ask(self.updates.off()),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::CountApp { version, mods } => self.count.app_open(&version, &mods),
@@ -1304,6 +1310,7 @@ impl Handler for DaemonHandler {
                 let start = || self.start_request(request, by.as_ref());
                 self.starts.counted(self, &caller, start)
             }
+            Request::UsageTold { limits } => self.usage_told(limits, &caller),
             Request::RemoteStatus {} => {
                 self.windows.told(caller.pid());
                 self.remote_status()
@@ -1446,6 +1453,8 @@ impl Handler for DaemonHandler {
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
             Request::HistoryBar => self.history_bar.status(),
+            // Only answered through `handle_from`, which knows the caller.
+            Request::UsageTold { .. } => refusal("caller_unverified"),
             #[cfg(feature = "lock-messages")]
             Request::ReadNotes => self.talk.read_notes(),
             Request::CountStatus => self.count.status(),

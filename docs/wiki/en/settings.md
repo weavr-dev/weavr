@@ -11,7 +11,7 @@ The app and the terminal interface each keep their own settings. If you use both
 
 ## In the desktop app
 
-Open them with `Ctrl+,`. Every change works at once.
+Open them with `Ctrl+,`. They stand where your terminals are, which go on meanwhile; `Esc` or **Back to the terminals** leads back. Every change works at once.
 
 ![The settings of the app, open on the page "Look and language"](../pictures/settings-look-en.png)
 
@@ -50,6 +50,15 @@ About the last two:
 - To turn it off, turn off the first switch: the second goes with it. Nothing that runs ends by that.
 - If you turned Weavr off in the settings of Windows, both switches stand still, and a button leads to the place where you can allow it again. A Mac does not tell Weavr about its Login Items: look there yourself.
 - A Weavr that you built yourself or that runs from another folder cannot start by itself.
+
+### Usage
+
+How much of your accounts is used, and when each limit is full again. Weavr asks the program of the agent itself and reads no login; the values stay on this computer. Codex and Antigravity tell it, and Claude Code after its first answer in a terminal that Weavr started, unless you have a status line of your own. A tool that does not is named with that.
+
+| Setting | Choices | At the start |
+| --- | --- | --- |
+| **Show below the list** | On, off. One bar for each tool: its fullest limit, in the colour of a warning from 80 % on | On |
+| **Ask by itself** | On, off. Every 15 minutes while the window is in front, for agents that run in Weavr | On |
 
 ### Mods and themes
 

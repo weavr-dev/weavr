@@ -395,3 +395,20 @@ fn codexs_own_record_tells_the_answer_to_a_question_put_to_it() {
         other => panic!("{other:?}: {said}"),
     }
 }
+
+/// `adapter-16` AC-6. No turn of a model: it costs nothing.
+#[test]
+#[ignore = "asks the real Codex and Antigravity"]
+fn the_real_programs_say_how_much_is_used() {
+    let dir = tempfile::tempdir().unwrap();
+    for provider in [Provider::Codex, Provider::Antigravity] {
+        let limits =
+            weavr_adapter::usage(provider, dir.path(), Duration::from_secs(20), |_| true).unwrap();
+        assert!(!limits.is_empty(), "{provider:?}");
+        let mins: Vec<_> = limits.iter().map(|l| l.window_mins).collect();
+        assert!(
+            mins.contains(&Some(300)) && mins.contains(&Some(10_080)),
+            "{provider:?}: {mins:?}"
+        );
+    }
+}

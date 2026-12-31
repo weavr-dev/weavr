@@ -2,6 +2,7 @@
 //! question starts a new one (§3.6).
 
 mod tasks;
+mod usage;
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use super::{Keeps, NoAnswer, Said, Tasks, Tool, last_with, owned, text_of};
 use crate::ask::Question;
 use crate::record::{Event, inside, string};
 use crate::start::{NewAgent, NoStart};
+use crate::usage::Usage;
 use crate::{Feature, Support};
 
 /// Answers it and stays open; as one word, so that the task is never taken for an option.
@@ -63,6 +65,10 @@ impl Tool for Antigravity {
 
     fn keeps(&self) -> Option<Keeps> {
         Some(Keeps::Lines { files, read: event })
+    }
+
+    fn usage(&self) -> Option<Usage> {
+        Some(usage::USAGE)
     }
 
     fn tasks(&self) -> Option<Box<dyn Tasks>> {

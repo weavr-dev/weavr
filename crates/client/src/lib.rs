@@ -76,15 +76,16 @@ pub use messages::{
     FeatureView, GoingOnView, KnownBy, KnownComputer, KnownPerson, LineCase, LinkState, OtherTool,
     PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected, RemoteCut,
     RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView, ShareWhat,
-    ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView, UpdateView, WentOn,
-    WorkspaceView,
+    ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView, ToolUsage, UpdateView,
+    UsageLook, WentOn, WorkspaceView,
 };
 pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;
 pub use program_icon::program_icon;
 pub use search::{find, installed, search_path};
 pub use start::{
-    UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service, update_alone,
+    STATUS_LINE, UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service,
+    update_alone,
 };
 pub use watched::{Decided, QuestionView, QuestionWait, QuestionWay, StageView};
 

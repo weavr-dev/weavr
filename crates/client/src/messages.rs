@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use weavr_types::{
     AgentState, AnswerSource, ApprovalMode, Capability, Child, Continues, Feature, Layout,
-    Provider, SessionState, Support,
+    Provider, SessionState, Support, UsageLimit,
 };
 
 use crate::account::Account;
@@ -82,7 +82,9 @@ pub const PROTOCOL: u32 = 1;
 /// 25: `sign` and `tries_until_ms` in a [`TalkView`].
 ///
 /// 26: [`Request::ReadNotes`], [`Request::ReadNotesSet`].
-pub const CONTRACT: u32 = 26;
+///
+/// 27: [`Request::Usage`], [`Request::UsageTold`].
+pub const CONTRACT: u32 = 27;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -481,6 +483,17 @@ pub enum Request {
     ReadNotesSet {
         on: bool,
     },
+    /// How much of the accounts of the agents is used (`adapter-16`); [`Response::Usage`]. Takes as
+    /// long as the tools need, at most about 20 seconds. A person's: no program that runs in a
+    /// session is told it.
+    Usage {
+        look: UsageLook,
+    },
+    /// What a tool in a session said by itself about the limits of its account; [`Response::Json`]
+    /// with nothing in it. Only from inside a session.
+    UsageTold {
+        limits: Vec<UsageLimit>,
+    },
     /// The daily count (`count-1`); [`Response::Count`], as for the three below. Sends nothing.
     CountStatus,
     /// A window in front would show the question now. `ask` in the answer is true for the first
@@ -797,6 +810,37 @@ pub enum LineCase {
     /// One that this surface has no words for; it shows nothing.
     #[serde(other)]
     Unknown,
+}
+
+/// Whose programs are asked for [`Request::Usage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageLook {
+    /// Of none: what is known already.
+    Known,
+    /// Of the tools with an agent that runs here.
+    Running,
+    /// Of every tool on this computer that can say it.
+    Installed,
+}
+
+/// What one tool said about the limits of its account. It is in the memory of the service only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolUsage {
+    /// The tool's stable name, and the one for people.
+    pub tool: String,
+    pub name: String,
+    /// Whether Weavr can ask it at all.
+    pub says: bool,
+    /// What it said last, at `read_at_ms`.
+    #[serde(default)]
+    pub limits: Vec<UsageLimit>,
+    #[serde(default)]
+    pub read_at_ms: Option<i64>,
+    /// Why it said nothing since: `not_installed`, `too_old`, `timed_out`, `refused`, `unreadable`.
+    /// `not_yet`: it tells it by itself, and has not done so.
+    #[serde(default)]
+    pub trouble: Option<String>,
 }
 
 /// The names of the team commands that one teammate shows, on all their computers together: each
@@ -1156,6 +1200,10 @@ pub enum Response {
     },
     ReadNotes {
         on: bool,
+    },
+    /// By name: the tools with an agent that runs here, and those that said something before.
+    Usage {
+        tools: Vec<ToolUsage>,
     },
     RemoteCode {
         code: PairCode,
