@@ -89,6 +89,8 @@ pub fn run(paths: &StatePaths) -> anyhow::Result<()> {
 }
 
 fn serve_locked(paths: &StatePaths) -> anyhow::Result<()> {
+    // A tool may be installed while the service runs, and is found without a restart.
+    weavr_adapter::look_on(weavr_client::search_path);
     let instance = RandomIds.hex128().context("creating an instance id")?;
     let store = Store::open(&paths.db).context("opening the session database")?;
     // Before the first session: what one starts can then not get away from the service.

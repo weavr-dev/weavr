@@ -111,7 +111,14 @@ fn is_missing(error: &str) -> bool {
 /// is not found on Windows: beside its `.cmd` lies a script of the same name for other systems.
 fn found(program: &str) -> std::ffi::OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let found = cfg!(windows).then(|| found_on(&path, program)).flatten();
+    // The new terminal gets the `PATH` that Windows has now, so what was installed since is there.
+    let now = || {
+        CommandBuilder::new_default_prog()
+            .get_env("PATH")
+            .map(ToOwned::to_owned)
+    };
+    let look = || found_on(&path, program).or_else(|| found_on(&now()?, program));
+    let found = cfg!(windows).then(look).flatten();
     found.map_or_else(|| program.into(), Into::into)
 }
 

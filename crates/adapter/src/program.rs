@@ -1,10 +1,24 @@
 //! Where a provider's program is.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::Provider;
 use crate::start::NoStart;
+
+static LOOK: OnceLock<fn() -> OsString> = OnceLock::new();
+
+/// From now on programs are looked for on what `path` says at that moment, and not only on the
+/// `PATH` this process was started with: a tool may be installed while the service runs.
+pub fn look_on(path: fn() -> OsString) {
+    let _ = LOOK.set(path);
+}
+
+pub(crate) fn search_path() -> OsString {
+    let own = || std::env::var_os("PATH").unwrap_or_default();
+    LOOK.get().map_or_else(own, |path| path())
+}
 
 /// `WEAVR_PROVIDER_<ID>` (for example `WEAVR_PROVIDER_CLAUDE_CODE`) names another path,
 /// otherwise the program is looked up on `PATH`.
@@ -17,9 +31,9 @@ fn program_of(id: &str, name: &str) -> PathBuf {
     if let Some(named) = std::env::var_os(format!("WEAVR_PROVIDER_{id}")) {
         return PathBuf::from(named);
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let installed = cfg!(windows).then(|| installed(&path, name)).flatten();
-    installed.unwrap_or_else(|| PathBuf::from(name))
+    let own = std::env::var_os("PATH").unwrap_or_default();
+    let installed = cfg!(windows).then(|| startable(&own, &search_path(), name));
+    installed.flatten().unwrap_or_else(|| PathBuf::from(name))
 }
 
 /// The program that starts the tool `id`, called `name`, in a terminal, with what has to come before its own
@@ -28,7 +42,7 @@ fn program_of(id: &str, name: &str) -> PathBuf {
 pub(crate) fn to_start(id: &str, name: &str) -> (PathBuf, Vec<String>) {
     let program = program_of(id, name);
     let by_name = program.as_os_str() == name;
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = search_path();
     let script = (cfg!(windows) && by_name).then(|| script(&path, name));
     match script.flatten() {
         Some((node, script)) => (node, vec![script.to_string_lossy().into_owned()]),
@@ -70,6 +84,18 @@ fn installed(path: &OsStr, name: &str) -> Option<PathBuf> {
     })
 }
 
+/// As [`installed`] on `all`. Windows looks for a bare name only on `own`, the `PATH` of this
+/// process, so a program that is not there is named with its place.
+fn startable(own: &OsStr, all: &OsStr, name: &str) -> Option<PathBuf> {
+    let found = installed(all, name)?;
+    let elsewhere = found.as_os_str() == name && on_path(own, name, &[".exe"]).is_none();
+    if elsewhere {
+        on_path(all, name, &[".exe"])
+    } else {
+        Some(found)
+    }
+}
+
 /// The program `name` that npm's `.cmd` file starts: `"%dp0%\node_modules\…\name.exe"   %*`.
 fn behind(shim: &str, folder: &Path, name: &str) -> Option<PathBuf> {
     let end = format!("\\{name}.exe");
@@ -86,7 +112,7 @@ fn beside(shim: &str) -> impl Iterator<Item = &str> {
 /// signs in an argument a meaning. Exactly this file has to be started: whoever looks for a name
 /// once more may look in other folders.
 pub(crate) fn without_a_shell(program: PathBuf) -> Result<PathBuf, NoStart> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = search_path();
     match cfg!(windows) {
         true => direct(&program, &path),
         false => Ok(program),
@@ -124,7 +150,7 @@ pub(crate) fn is_there(id: &str, name: &str) -> bool {
     if program.as_os_str() != name {
         return program.is_file();
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = search_path();
     let endings: &[&str] = if cfg!(windows) { &WINDOWS } else { &[""] };
     on_path(&path, name, endings).is_some()
 }
@@ -197,5 +223,24 @@ mod tests {
         // A program found first counts.
         std::fs::write(dir.path().join("opencode.exe"), "").unwrap();
         assert_eq!(installed(&path, "opencode"), Some("opencode".into()));
+    }
+
+    /// The service was started before the tool was installed: its own `PATH` does not lead there,
+    /// so the name alone would start nothing.
+    #[test]
+    fn a_program_in_a_folder_that_was_added_since_is_named_with_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let [old, new] = ["old", "new"].map(|n| dir.path().join(n));
+        for folder in [&old, &new] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let all = std::env::join_paths([&old, &new]).unwrap();
+        let file = new.join("codex.exe");
+        assert_eq!(startable(old.as_os_str(), &all, "codex"), None);
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(startable(old.as_os_str(), &all, "codex"), Some(file));
+        std::fs::write(old.join("codex.exe"), "").unwrap();
+        let by_name = startable(old.as_os_str(), &all, "codex");
+        assert_eq!(by_name, Some("codex".into()), "as before");
     }
 }

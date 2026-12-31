@@ -23,6 +23,7 @@ pub use features::{Refusal, can_answer, support};
 pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, front_program, process_table};
+pub use program::look_on;
 pub use record::{Record, Turn};
 pub use shell::{is_plain_shell, runs_in_shell, waits_for_commands};
 pub use start::{NewAgent, NoStart, start, start_from, without_task};

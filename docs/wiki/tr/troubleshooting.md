@@ -70,7 +70,7 @@ Sonraki bir bakış sorun bulmayınca ileti kendiliğinden gider.
 
 ### Bir ajan listede yok
 
-Weavr programlara başlarken bakar. Ajanı kurduktan sonra Weavr'ın penceresini kapat ve yeniden aç. Bu yetmezse Weavr'ı yukarıda anlatıldığı gibi yeniden başlat.
+Windows'ta Weavr, yeni kurduğun ajanı listeyi yeniden açtığında bulur. macOS ve Linux'ta yeni klasörlere başlarken bakar: Weavr'ın penceresini kapat ve yeniden aç. Bu yetmezse Weavr'ı yukarıda anlatıldığı gibi yeniden başlat.
 
 Hâlâ yok mu?
 
