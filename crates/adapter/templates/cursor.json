@@ -3,8 +3,11 @@
   "name": "Cursor",
   "programs": ["cursor-agent"],
   "scripts": ["cursor-agent/versions"],
+  "start": { "model": "--model={model}", "task": "{task}" },
   "rows": 14,
   "rules": [
+    { "stage": "waiting", "all": ["cursor agent", "press any key to log in"] },
+    { "stage": "waiting", "all": ["signing in", "to log in"], "row_starts": ["press q to show a qr code"] },
     { "stage": "waiting", "any": ["(esc or n)", "(esc or n or p)"] },
     { "stage": "working", "any": ["ctrl+c to stop"] }
   ]

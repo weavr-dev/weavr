@@ -31,6 +31,10 @@ struct Rule {
     /// Patterns, see [`read_row`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     row_starts: Vec<String>,
+    /// Patterns of the last rows, in their order. For a tool that draws nothing below its input
+    /// row, where a sent message looks the same further up (`adapter-15`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    last_rows: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -302,6 +306,16 @@ impl Rule {
             && self.all.iter().all(has)
             && (self.any.is_empty() || self.any.iter().any(has))
             && (self.row_starts.is_empty() || self.row_starts.iter().any(starts))
+            && self.ends_as_said(rows)
+    }
+
+    fn ends_as_said(&self, rows: &[String]) -> bool {
+        let Some(first) = rows.len().checked_sub(self.last_rows.len()) else {
+            return false;
+        };
+        let last = self.last_rows.iter().zip(&rows[first..]);
+        last.into_iter()
+            .all(|(pattern, row)| read_row(&pattern.to_lowercase(), row).is_some())
     }
 }
 
@@ -313,6 +327,7 @@ fn general_rules() -> Vec<Rule> {
         all: Vec::new(),
         any: any.iter().map(|s| (*s).to_owned()).collect(),
         row_starts: row_starts.iter().map(|s| (*s).to_owned()).collect(),
+        last_rows: Vec::new(),
     };
     vec![
         working(&["esc to interrupt", "ctrl+c to interrupt"], &[]),
@@ -534,6 +549,9 @@ const BUILT_IN: &[&str] = &[
     include_str!("../templates/copilot.json"),
     include_str!("../templates/cline.json"),
     include_str!("../templates/cursor.json"),
+    include_str!("../templates/pi.json"),
+    include_str!("../templates/goose.json"),
+    include_str!("../templates/kimi.json"),
 ];
 
 /// The text of the built-in template `id`, to begin a file of one's own with.
@@ -663,7 +681,10 @@ mod tests {
         let starts = templates.list.iter().filter(|t| t.starts());
         let mut ids: Vec<_> = starts.map(|t| t.id.as_str()).collect();
         ids.sort_unstable();
-        assert_eq!(ids, ["copilot", "gemini", "qwen"]);
+        assert_eq!(
+            ids,
+            ["copilot", "cursor", "gemini", "goose", "kimi", "pi", "qwen"]
+        );
         for (id, option) in [
             ("qwen", "--prompt-interactive="),
             ("gemini", "--prompt-interactive="),
@@ -723,6 +744,18 @@ mod tests {
         }
     }
 
+    /// `adapter-15`: a sent message further up looks like the input row, so only the end counts.
+    #[test]
+    fn a_rule_may_be_about_the_last_rows_alone() {
+        let text = r#"{"id": "x", "name": "X", "programs": ["x"], "rules": [
+            {"stage": "idle", "last_rows": ["--", "> "]}, {"stage": null}]}"#;
+        let tool = Template::read(text.as_bytes()).unwrap();
+        assert_eq!(tool.stage("--- 1%\n> fix it"), Some(Stage::Idle));
+        assert_eq!(tool.stage("--- 1%\n> fix it\nHere it is"), None);
+        assert_eq!(tool.stage("> fix it"), None, "one row is not two");
+        assert_eq!(tool.stage("Here it is\n> a quoted row"), None);
+    }
+
     /// `adapter-15` AC-7, AC-8.
     #[test]
     fn a_tool_may_have_words_before_and_take_no_task() {
@@ -748,6 +781,39 @@ mod tests {
             Err(NoStart::Model),
             "it says nothing of a model"
         );
+    }
+
+    /// `adapter-15` AC-7, AC-8: as each tool's own help and source say.
+    #[test]
+    fn the_arguments_of_cursor_pi_goose_and_kimi_code() {
+        let templates = Templates::load(None);
+        let args = |id: &str, model, task| templates.by_id(id).unwrap().starting(model, task);
+        let words = |words: &[&str]| Ok(words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
+        let (model, task) = (Some("m-1"), Some("--yolo; x"));
+        assert_eq!(
+            args("cursor", model, task),
+            words(&["--model=m-1", "--", "--yolo; x"])
+        );
+        assert_eq!(args("pi", model, None), words(&["--model", "m-1"]));
+        assert_eq!(args("goose", None, None), words(&["session"]));
+        assert_eq!(args("goose", model, None), Err(NoStart::Model));
+        assert_eq!(args("kimi", model, None), words(&["--model=m-1"]));
+        for id in ["pi", "goose", "kimi"] {
+            assert_eq!(args(id, None, task), Err(NoStart::NoTask), "{id}");
+        }
+        for (id, script) in [
+            (
+                "pi",
+                r"C:\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js",
+            ),
+            (
+                "kimi",
+                r"C:\npm\node_modules\@moonshot-ai\kimi-code\dist\main.mjs",
+            ),
+        ] {
+            let found = templates.started_by(Some("node.exe"), &[script.to_owned()]);
+            assert_eq!(found.map(|t| t.id.as_str()), Some(id));
+        }
     }
 
     #[test]
