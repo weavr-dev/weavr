@@ -1,5 +1,6 @@
-//! An AI tool that was started behind `env`, with a folder of its own for its records, takes up its
-//! conversation again. With a fake tool: no model runs.
+//! What becomes of a session that ended: an AI tool behind `env`, with a folder of its own for its
+//! records, takes up its conversation again, and one that was ended on purpose says no error. With
+//! a fake tool: no model runs.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -173,4 +174,55 @@ async fn a_tool_behind_env_with_its_own_records_goes_on_after_the_service_was_go
     let wanted = [&line[..4], &["--resume".to_owned(), id.clone()]].concat();
     assert_eq!(view.session.args, wanted);
     sees(&mut view, &format!("Resumed {id}")).await;
+}
+
+/// How a program ends that somebody closed is no word about it: no window shows an error for that.
+/// Its tab is gone for whoever looks at the workspace again.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_was_ended_on_purpose_says_no_error() {
+    let place = Place {
+        state: tempfile::tempdir().unwrap(),
+        person: tempfile::tempdir().unwrap(),
+    };
+    let work = place.person.path().canonicalize().unwrap();
+    place.run(&["sessions"]);
+    let request = Request::StartSession {
+        alias: Some("api".to_owned()),
+        program: Some("/bin/sh".to_owned()),
+        args: Vec::new(),
+        cwd: work.clone(),
+        cols: 80,
+        rows: 24,
+    };
+    let started = session(place.call(request).await);
+    let save = Request::SaveLayout {
+        path: work.clone(),
+        layout: Layout::new(Some(SessionId::parse(&started.id).unwrap())),
+        revision: None,
+        knows_pins: true,
+    };
+    assert_eq!(place.call(save).await, Response::Saved);
+    let end = Request::Terminate {
+        target: started.id.clone(),
+    };
+    assert_eq!(session(place.call(end).await).exit_code, None);
+    let open = Request::OpenWorkspace {
+        path: work,
+        cols: 80,
+        rows: 24,
+        empty: true,
+        ended: true,
+        go_on: None,
+        unseen: false,
+    };
+    let Response::Workspace { layout, .. } = place.call(open).await else {
+        panic!("no workspace");
+    };
+    // Looked at again, the workspace has no tab for it any more.
+    assert!(layout.tabs.is_empty(), "{layout:?}");
+    let Response::Sessions { sessions } = place.call(Request::ListSessions).await else {
+        panic!("no sessions");
+    };
+    let listed = sessions.iter().find(|one| one.id == started.id).unwrap();
+    assert_eq!((listed.exit_code, listed.left), (None, false));
 }
