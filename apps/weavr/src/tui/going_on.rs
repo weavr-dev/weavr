@@ -323,6 +323,7 @@ mod tests {
                 ended_at_ms: None,
                 pid: None,
                 unplaced: false,
+                chat: false,
                 description: None,
                 program: Some("claude".into()),
                 args: Vec::new(),

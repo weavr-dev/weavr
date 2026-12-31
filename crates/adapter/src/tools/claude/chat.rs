@@ -20,7 +20,7 @@ const LEFT_OUT: [&str; 2] = [
 ];
 
 /// How much of a question is shown; more is not answered with yes.
-const MOST_ASKED: usize = 200_000;
+const MOST_ASKED: usize = 100_000;
 const MOST_ABOUT: usize = 200;
 
 /// The ids of what it is asked; its answers name them.
@@ -127,14 +127,14 @@ impl Speaks for super::Claude {
                 let done = text("/response/subtype") == Some("success");
                 done.then_some(Heard::Ready).into_iter().collect()
             }
+            Some("control_response") if text("/response/request_id") == Some(MODE) => {
+                let mode = mode_named(text("/response/response/mode"));
+                mode.map(Heard::Mode).into_iter().collect()
+            }
             Some("system") if text("/subtype") == Some("init") => {
-                let mode = text("/permissionMode");
                 vec![Heard::Begins {
                     conversation: text("/session_id").unwrap_or_default().to_owned(),
-                    mode: MODES
-                        .iter()
-                        .find(|(_, name)| Some(*name) == mode)
-                        .map(|(m, _)| *m),
+                    mode: mode_named(text("/permissionMode")),
                 }]
             }
             Some("control_request") if text("/request/subtype") == Some("can_use_tool") => {
@@ -173,6 +173,11 @@ const MODES: [(ChatMode, &str); 3] = [
     (ChatMode::Edits, "acceptEdits"),
     (ChatMode::Plan, "plan"),
 ];
+
+fn mode_named(name: Option<&str>) -> Option<ChatMode> {
+    let known = MODES.iter().find(|(_, known)| Some(*known) == name);
+    known.map(|(mode, _)| *mode)
+}
 
 fn is_script(program: &str) -> bool {
     let end = Path::new(program).extension().unwrap_or_default();
@@ -509,6 +514,8 @@ mod tests {
                 }]
             );
         }
+        let mode = r#"{"type":"control_response","response":{"subtype":"success","request_id":"weavr-mode","response":{"mode":"plan"}}}"#;
+        assert_eq!(hears(mode), [Heard::Mode(ChatMode::Plan)]);
         let hook =
             r#"{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback"}}"#;
         assert_eq!(hears(hook), [Heard::Unknown("h1".into())]);

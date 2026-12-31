@@ -157,6 +157,31 @@ fn command(spec: &CommandSpec, told: &Told) -> CommandBuilder {
     command
 }
 
+/// What a process without a terminal gets of all that [`command`] gives one with a terminal.
+pub(crate) fn environment(
+    command: &mut std::process::Command,
+    cwd: Option<&std::path::Path>,
+    told: &Told,
+) {
+    if cfg!(windows)
+        && let Some(path) = CommandBuilder::new_default_prog().get_env("PATH")
+    {
+        // As in `found`: what was installed since the service began.
+        command.env("PATH", path);
+    }
+    if let Some(cwd) = cwd {
+        command.env("PWD", cwd);
+    }
+    command.env_remove(SERVICE_MARKER_ENV);
+    command.env(SESSION_MARKER_ENV, "1");
+    for (name, value) in told {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+}
+
 /// Tells a program what it runs in, where the service has nothing to pass on: one that an app
 /// started from its icon knows of no terminal and no language. What is set stays.
 #[cfg(unix)]

@@ -24,6 +24,8 @@ pub enum Heard {
         conversation: String,
         mode: Option<ChatMode>,
     },
+    /// It may do this from now on.
+    Mode(ChatMode),
     /// The person said this, in a turn from before.
     Said(String),
     /// More of its answer.

@@ -15,8 +15,9 @@ pub use self::started::{Conversations, OpenTool};
 use crate::pty::lock;
 use crate::workspace_key;
 use crate::{
-    Alias, Clock, CommandSpec, Description, IdError, IdSource, LastScreen, Layout, ProcessStatus,
-    PtyError, PtyProcess, SessionId, SessionInfo, SessionState, Store, StoreError, TermSize,
+    Alias, Clock, CommandSpec, Description, Hear, IdError, IdSource, LastScreen, Layout,
+    PipedProcess, ProcessStatus, PtyError, PtyProcess, SessionId, SessionInfo, SessionState, Store,
+    StoreError, TermSize,
 };
 
 /// `session.started` and `session.ended` (spec §1.3).
@@ -70,6 +71,8 @@ struct Entry {
     spec: CommandSpec,
     /// Released when the process ends: its pseudo terminal and screen are no longer needed.
     process: Option<Arc<PtyProcess>>,
+    /// The process of one without a terminal, instead of the one above.
+    piped: Option<Arc<PipedProcess>>,
     /// Its owner ends it, so nothing of it is kept.
     closing: bool,
     /// The service ends it because it stops itself: the exit code says nothing.
@@ -82,6 +85,50 @@ struct Entry {
     tool: Option<OpenTool>,
     /// Since when it has not been there.
     missed_since: Option<i64>,
+}
+
+/// The process of a session that runs.
+enum Running {
+    Pty(Arc<PtyProcess>),
+    Piped(Arc<PipedProcess>),
+}
+
+impl Running {
+    fn pty(&self) -> Option<Arc<PtyProcess>> {
+        match self {
+            Running::Pty(process) => Some(Arc::clone(process)),
+            Running::Piped(_) => None,
+        }
+    }
+
+    fn piped(&self) -> Option<Arc<PipedProcess>> {
+        match self {
+            Running::Piped(process) => Some(Arc::clone(process)),
+            Running::Pty(_) => None,
+        }
+    }
+
+    fn kill(&self) {
+        let _ = match self {
+            Running::Pty(process) => process.kill(),
+            Running::Piped(process) => process.kill().map_err(|e| PtyError::Io(e.to_string())),
+        };
+    }
+
+    /// One without a terminal may write its record to the end first.
+    fn end(&self) -> Result<(), PtyError> {
+        match self {
+            Running::Pty(process) => process.kill(),
+            Running::Piped(process) => process.leave().map_err(|e| PtyError::Io(e.to_string())),
+        }
+    }
+
+    fn wait_exit(&self, timeout: Duration) -> Option<ProcessStatus> {
+        match self {
+            Running::Pty(process) => process.wait_exit(timeout),
+            Running::Piped(process) => process.wait_exit(timeout),
+        }
+    }
 }
 
 /// So many ended sessions keep their last screen.
@@ -108,7 +155,7 @@ impl Inner {
         entry.info.state = SessionState::Exited;
         entry.info.exit_code = code;
         entry.info.ended_at_ms = Some(now);
-        entry.process = None;
+        (entry.process, entry.piped) = (None, None);
         let kept = sessions.iter_mut().rev().filter(|e| e.last.is_some());
         let mut kept: Vec<&mut Entry> = kept.collect();
         kept.sort_by_key(|e| std::cmp::Reverse(e.info.ended_at_ms));
@@ -205,6 +252,45 @@ impl SessionRegistry {
         size: TermSize,
         by: Option<&SessionId>,
     ) -> Result<SessionInfo, SessionError> {
+        let running = || -> Result<Running, PtyError> {
+            let run = run.unwrap_or(&spec);
+            let told = self.told_to_new_ones();
+            PtyProcess::spawn_marked(run, size, &told, self.mark).map(|p| Running::Pty(Arc::new(p)))
+        };
+        let (info, process) = self.begin(alias, &spec, by, running)?;
+        self.follow(&info.id, process)?;
+        Ok(info)
+    }
+
+    /// Starts a session without a terminal: `run`, whose lines `hear` hears. Later it is started
+    /// again as `spec`, in a terminal.
+    pub fn start_piped(
+        &self,
+        alias: Option<Alias>,
+        spec: &CommandSpec,
+        run: std::process::Command,
+        by: Option<&SessionId>,
+        hear: Hear,
+    ) -> Result<(SessionInfo, Arc<PipedProcess>), SessionError> {
+        let told = self.told_to_new_ones();
+        let running =
+            || PipedProcess::spawn_marked(run, &told, self.mark, hear).map(Running::Piped);
+        let (info, process) = self.begin(alias, spec, by, running)?;
+        let Running::Piped(piped) = &process else {
+            return Err(SessionError::NotFound);
+        };
+        let piped = Arc::clone(piped);
+        self.follow(&info.id, process)?;
+        Ok((info, piped))
+    }
+
+    fn begin(
+        &self,
+        alias: Option<Alias>,
+        spec: &CommandSpec,
+        by: Option<&SessionId>,
+        start: impl FnOnce() -> Result<Running, PtyError>,
+    ) -> Result<(SessionInfo, Running), SessionError> {
         let inner = &self.inner;
         let id = inner.ids.session_id()?;
         // What was said about this name in this folder still holds; only a name someone chose
@@ -220,12 +306,7 @@ impl SessionRegistry {
             Alias::of_program(spec.program.as_deref()).free(taken)
         });
         let starter = by.and_then(|id| self.known(id));
-        let process = Arc::new(PtyProcess::spawn_marked(
-            run.unwrap_or(&spec),
-            size,
-            &self.told_to_new_ones(),
-            self.mark,
-        )?);
+        let process = start()?;
         let info = SessionInfo {
             id: id.clone(),
             alias,
@@ -243,15 +324,16 @@ impl SessionRegistry {
         };
         if let Err(e) = inner
             .store
-            .insert(&info, &command_text(&spec), &inner.instance)
+            .insert(&info, &command_text(spec), &inner.instance)
         {
-            let _ = process.kill();
+            process.kill();
             return Err(e.into());
         }
         lock(&inner.sessions).push(Entry {
             info: info.clone(),
-            spec,
-            process: Some(Arc::clone(&process)),
+            spec: spec.clone(),
+            process: process.pty(),
+            piped: process.piped(),
             closing: false,
             stopping: false,
             last: None,
@@ -259,9 +341,13 @@ impl SessionRegistry {
             tool: None,
             missed_since: None,
         });
-        let _ = inner.events.send(SessionEvent::Started(id.clone()));
+        let _ = inner.events.send(SessionEvent::Started(id));
+        Ok((info, process))
+    }
 
-        let weak: Weak<Inner> = Arc::downgrade(inner);
+    /// Notes the end of a process.
+    fn follow(&self, id: &SessionId, process: Running) -> Result<(), SessionError> {
+        let (weak, id): (Weak<Inner>, _) = (Arc::downgrade(&self.inner), id.clone());
         thread::Builder::new()
             .name("weavr-session-exit".into())
             .spawn(move || {
@@ -275,7 +361,7 @@ impl SessionRegistry {
                 }
             })
             .map_err(|e| SessionError::Pty(PtyError::Spawn(e.to_string())))?;
-        Ok(info)
+        Ok(())
     }
 
     /// Running sessions and the ones that ended during this instance, oldest first.
@@ -357,9 +443,9 @@ impl SessionRegistry {
     }
 
     fn end(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
-        let process = self.process(id).ok_or(SessionError::NotFound)?;
+        let process = self.running(id).ok_or(SessionError::NotFound)?;
         self.set_closing(id, true);
-        if let Err(e) = process.kill() {
+        if let Err(e) = process.end() {
             self.set_closing(id, false);
             return Err(e.into());
         }
@@ -432,6 +518,26 @@ impl SessionRegistry {
             .iter()
             .find(|e| &e.info.id == id)
             .and_then(|e| e.process.clone())
+    }
+
+    fn running(&self, id: &SessionId) -> Option<Running> {
+        let sessions = lock(&self.inner.sessions);
+        let entry = sessions.iter().find(|e| &e.info.id == id)?;
+        let pty = entry.process.clone().map(Running::Pty);
+        pty.or_else(|| entry.piped.clone().map(Running::Piped))
+    }
+
+    /// The process of a session that has no terminal.
+    pub fn piped(&self, id: &SessionId) -> Option<Arc<PipedProcess>> {
+        self.running(id)?.piped()
+    }
+
+    /// The process id of a session that runs, with a terminal or without.
+    pub fn pid(&self, id: &SessionId) -> Option<u32> {
+        match self.running(id)? {
+            Running::Pty(process) => process.pid(),
+            Running::Piped(process) => Some(process.pid()),
+        }
     }
 
     /// What was started in a session of this instance.

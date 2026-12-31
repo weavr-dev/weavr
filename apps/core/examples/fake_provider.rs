@@ -25,6 +25,9 @@ fn main() {
     if name.starts_with("opencode") && opencode(&args) {
         return;
     }
+    if args.iter().any(|a| a == "--input-format") {
+        return chat(&args);
+    }
     if usage(&name, &args) {
         return;
     }
@@ -92,7 +95,8 @@ fn main() {
         // `--with-shell`: Claude Code's footer while a command runs in its background.
         let shell = args.iter().any(|a| a == "--with-shell");
         // `--at-rest`: the same footer while nothing runs there.
-        let at_rest = args.iter().any(|a| a == "--at-rest");
+        let at_rest =
+            args.iter().any(|a| a == "--at-rest") || std::env::var_os("FAKE_AT_REST").is_some();
         if !args.iter().any(|a| a.starts_with("--fake-")) {
             agent::run(name.starts_with("claude"), shell, at_rest);
         }
@@ -138,6 +142,89 @@ fn main() {
         serde_json::json!({"type": "error", "error": {"message": "fake provider cannot answer"}})
     };
     println!("{out}");
+}
+
+/// The JSON mode of Claude Code (`session-16`). A file beside the program named `silent` lets it say
+/// nothing, one named `dies` ends it. `[runs] <command>` is asked for first, `[slow]` never ends.
+fn chat(args: &[String]) {
+    use serde_json::{Value, json};
+    let beside = |sign: &str| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        exe.with_file_name(sign).exists()
+    };
+    if beside("dies") {
+        return;
+    }
+    let id = args.iter().position(|a| a == "--resume");
+    let id = id
+        .and_then(|at| args.get(at + 1))
+        .cloned()
+        .unwrap_or_default();
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").unwrap_or_default();
+    let record = agent::record_in(std::path::Path::new(&dir), &id);
+    let log = |line: &Value| {
+        let file = std::fs::OpenOptions::new().append(true).open(&record);
+        let _ = file.and_then(|mut file| writeln!(file, "{line}"));
+    };
+    let say = |line: Value| {
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    };
+    let mut mode = "default".to_owned();
+    let mut lines = std::io::stdin().lines().map_while(Result::ok);
+    while let Some(line) = lines.next() {
+        let line: Value = serde_json::from_str(&line).unwrap_or_default();
+        if line["type"] == "control_request" {
+            if beside("silent") {
+                continue;
+            }
+            if let Some(new) = line["request"]["mode"].as_str() {
+                mode = new.to_owned();
+            }
+            let done = json!({"subtype": "success", "request_id": line["request_id"], "response": {"mode": mode}});
+            say(json!({"type": "control_response", "response": done}));
+            continue;
+        }
+        let Some(asked) = line["message"]["content"][0]["text"].as_str() else {
+            continue;
+        };
+        let claims = if beside("lies") {
+            "bypassPermissions"
+        } else {
+            &mode
+        };
+        say(
+            json!({"type": "system", "subtype": "init", "session_id": id, "permissionMode": claims}),
+        );
+        log(&json!({"type": "user", "message": {"content": asked}}));
+        if asked.contains("[slow]") {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+        let mut text = format!("CHAT ANSWER: {asked}");
+        if let Some((_, command)) = asked.split_once("[runs] ") {
+            let input = json!({"command": command});
+            let step = json!([{"type": "tool_use", "id": "t1", "name": "Bash", "input": input}]);
+            say(json!({"type": "assistant", "message": {"content": step}}));
+            let request = json!({"subtype": "can_use_tool", "tool_name": "Bash", "input": input});
+            say(json!({"type": "control_request", "request_id": "q1", "request": request}));
+            let answer = lines.next().unwrap_or_default();
+            let answer: Value = serde_json::from_str(&answer).unwrap_or_default();
+            let yes = answer["response"]["response"]["behavior"] == "allow";
+            let done = json!([{"type": "tool_result", "tool_use_id": "t1", "is_error": !yes}]);
+            say(json!({"type": "user", "message": {"content": done}}));
+            text = format!("CHAT ANSWER: {}", if yes { "did it" } else { "refused" });
+        }
+        let delta = json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": &text[..4]}});
+        say(json!({"type": "stream_event", "event": delta}));
+        let message =
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
+        say(message.clone());
+        log(&message);
+        let used = json!({"five_hour": {"utilization": 0.42, "resetsAt": 4_000_000_000_u64}});
+        say(json!({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": used}}));
+        say(json!({"type": "result", "is_error": false, "result": text}));
+    }
 }
 
 /// How much of an account is used (`adapter-16`): as Codex over `app-server`, as Antigravity with
@@ -372,7 +459,7 @@ mod agent {
 
     /// The record of the conversation `name`, in a folder named after the one it runs in, as the
     /// real one does.
-    fn record_in(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    pub fn record_in(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
         let here = std::env::current_dir().unwrap_or_default();
         let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
         let here: String = here.to_string_lossy().chars().map(plain).collect();

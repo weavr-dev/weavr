@@ -158,6 +158,7 @@ mod tests {
             started_by: None,
             home: None,
             unplaced: false,
+            chat: false,
         }
     }
 
