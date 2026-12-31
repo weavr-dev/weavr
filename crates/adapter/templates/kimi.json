@@ -1,0 +1,16 @@
+{
+  "id": "kimi",
+  "name": "Kimi Code",
+  "programs": ["kimi"],
+  "scripts": ["node_modules/@moonshot-ai/kimi-code"],
+  "start": { "model": "--model={model}" },
+  "rows": 20,
+  "background": { "edge": "│ >" },
+  "rules": [
+    { "stage": "waiting", "all": ["trust this project?", "trust and continue"], "covered": true },
+    { "stage": "waiting", "all": ["approve once", "reject"], "row_starts": ["↑/↓ select"], "covered": true },
+    { "stage": null, "covered": true },
+    { "stage": "working", "row_starts": ["{spinner} working"] },
+    { "stage": "working", "row_starts": ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"] }
+  ]
+}

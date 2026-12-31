@@ -1,0 +1,6 @@
+ Signing in
+ If your browser didn't open, click this link to log in:
+
+https://cursor.example/login?code=1
+
+ Press q to show a QR code to log in from another device

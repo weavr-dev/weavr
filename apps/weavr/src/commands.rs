@@ -705,6 +705,7 @@ pub(crate) fn start_failure(m: &Messages, code: &str, program: &str, folder: &Pa
         "too_many_started" => failure(EXIT_REFUSED, m.get("error.too_many_started")),
         "invalid_model"
         | "invalid_task"
+        | "task_not_taken"
         | "model_refused"
         | "task_through_shell"
         | "task_program_missing"

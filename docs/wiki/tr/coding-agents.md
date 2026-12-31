@@ -21,9 +21,14 @@ Weavr kendi ajanını getirmez. Senin kurduğun kodlama ajanlarıyla çalışır
 | Gemini CLI | `gemini` | Evet | Evet | Hayır |
 | GitHub Copilot | `copilot` | Evet | Evet | Hayır |
 | Cline | `cline` | Evet | Komutunu kendin yaz | Hayır |
-| Cursor | `cursor-agent` | Evet | Komutunu kendin yaz | Hayır |
+| Cursor | `cursor-agent` | Evet | Evet; Windows'ta ilk görevsiz | Hayır |
+| Pi | `pi` | Evet | Evet, ilk görevsiz | Hayır |
+| Goose | `goose` | Evet | Evet, ilk görev ve model verilmeden | Hayır |
+| Kimi Code | `kimi` | Evet | Evet, ilk görevsiz | Hayır |
 
-Uygulamanın **Yeni terminal** penceresi ilk dördünü sunar; ötekiler için bir kabuk aç ve komutunu yaz. "Weavr başlatabilir" sözü terminal arayüzü ve `weavr agents start` komutu içindir.
+Pi ve Goose, sana sormadan dosya değiştirebilir ve komut çalıştırabilir; bu araçlar kurulduğunda böyle ayarlıdır. Bu yüzden Weavr onlara ilk görev vermez: görevi terminallerine sen yazarsın.
+
+Uygulamanın **Yeni terminal** penceresi, bu bilgisayarda kurulu olan ve Weavr'ın başlatabildiği ajanları sunar; ötekiler için bir kabuk aç ve komutunu yaz. Bu pencereden en çok başlattığın en üstte durur. Yalnız senin buradan başlattıkların sayılır ve sayılar bu bilgisayarda kalır.
 
 Başka her program da Weavr'da çalışır. Yalnızca durumu görünmez.
 

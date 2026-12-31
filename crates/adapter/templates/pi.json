@@ -1,0 +1,12 @@
+{
+  "id": "pi",
+  "name": "Pi",
+  "programs": ["pi"],
+  "scripts": ["node_modules/@earendil-works/pi-coding-agent"],
+  "start": { "model": ["--model", "{model}"] },
+  "rows": 20,
+  "rules": [
+    { "stage": "waiting", "all": ["trust project folder?", "do not trust"] },
+    { "stage": "working", "row_starts": ["── {spinner} "] }
+  ]
+}

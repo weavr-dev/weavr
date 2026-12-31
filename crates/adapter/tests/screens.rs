@@ -1,7 +1,8 @@
 //! What Weavr makes of whole screens recorded from the tools (`adapter-5` AC-1–AC-3,
 //! `adapter-6` AC-2–AC-4): Claude Code 2.1.357, OpenCode 2.0.32, Antigravity 1.6.3, Qwen Code
-//! 0.29.4, Gemini CLI 0.74.1, Copilot CLI 1.0.129, Cline 3.0.77 and Codex 0.180.0, with invented projects and,
-//! for four of them, an invented model. Each is a file under `screens/<tool>/`, as the terminal
+//! 0.29.4, Gemini CLI 0.74.1, Copilot CLI 1.0.129, Cline 3.0.77, Codex 0.180.0, Pi 1.12.0, Goose
+//! 1.64.0, Kimi Code 2.12.0 and the login of Cursor 2026.12.29, with invented projects and, for
+//! most of them, an invented model. Each is a file under `screens/<tool>/`, as the terminal
 //! had it; the settings, the transcript and Qwen Code's banner are shortened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -63,6 +64,18 @@ fn ac_1_an_agent_that_asks_its_owner_waits() {
         ("cline", "trust"),
         ("cline", "command"),
         ("cline", "question"),
+        ("pi", "trust"),
+        ("pi", "trust-narrow"),
+        ("goose", "command"),
+        ("goose", "command-narrow"),
+        ("goose", "command-signs"),
+        ("kimi", "trust"),
+        ("kimi", "trust-narrow"),
+        ("kimi", "command"),
+        ("kimi", "command-narrow"),
+        ("cursor", "login"),
+        ("cursor", "login-narrow"),
+        ("cursor", "signing-in"),
     ];
     let wrong = wrong(Some(Stage::Waiting), &asking);
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -87,6 +100,14 @@ fn ac_2_a_view_its_owner_opened_does_not_tell_the_stage() {
     // This one says it itself.
     let working = wrong(Some(Stage::Working), &[("claude-code", "transcript")]);
     assert!(working.is_empty(), "{working:#?}");
+}
+
+/// `adapter-15` AC-9: Goose shows no sign while it writes its answer. That it is over is only told
+/// by its input row, so without that nothing is said.
+#[test]
+fn an_agent_without_its_input_row_is_not_called_idle() {
+    let unknown = wrong(None, &[("goose", "answers")]);
+    assert!(unknown.is_empty(), "{unknown:#?}");
 }
 
 /// Only behind such a view is the agent's own record asked (AC-7).
@@ -140,6 +161,16 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
         ("codex", "background"),
         ("codex", "background-narrow"),
         ("codex", "background-ended"),
+        ("pi", "finished"),
+        ("pi", "finished-narrow"),
+        ("pi", "stopped"),
+        ("pi", "typed"),
+        ("goose", "finished"),
+        ("goose", "finished-narrow"),
+        ("goose", "stopped"),
+        ("goose", "typed"),
+        ("kimi", "finished"),
+        ("kimi", "finished-narrow"),
     ];
     let wrong = wrong(Some(Stage::Idle), &done);
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -192,6 +223,18 @@ fn an_agent_in_the_middle_of_its_turn_works() {
         ("copilot", "works"),
         ("cline", "works"),
         ("codex", "background-working"),
+        ("pi", "works"),
+        ("pi", "works-narrow"),
+        ("pi", "answers-narrow"),
+        ("pi", "tool-works"),
+        ("goose", "works"),
+        ("goose", "works-narrow"),
+        ("goose", "works-signs"),
+        ("goose", "tool-works"),
+        ("kimi", "works"),
+        ("kimi", "works-narrow"),
+        ("kimi", "answers"),
+        ("kimi", "answers-narrow"),
     ];
     let wrong = wrong(Some(Stage::Working), &busy);
     assert!(wrong.is_empty(), "{wrong:#?}");

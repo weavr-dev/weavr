@@ -29,6 +29,8 @@ pub enum NoStart {
     Model,
     /// Too long, or with a character no command line can carry.
     Task,
+    /// The tool gets no first task from Weavr (`adapter-15`).
+    NoTask,
     /// The tool itself did not take the model.
     Refused,
     /// Only a file that `cmd.exe` runs is there, and that would read signs in the task.
@@ -45,6 +47,7 @@ impl NoStart {
         match self {
             NoStart::Model => "invalid_model",
             NoStart::Task => "invalid_task",
+            NoStart::NoTask => "task_not_taken",
             NoStart::Refused => "model_refused",
             NoStart::Shell => "task_through_shell",
             NoStart::Script => "script_unknown",

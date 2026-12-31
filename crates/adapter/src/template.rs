@@ -31,6 +31,10 @@ struct Rule {
     /// Patterns, see [`read_row`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     row_starts: Vec<String>,
+    /// Patterns of the last rows, in their order. For a tool that draws nothing below its input
+    /// row, where a sent message looks the same further up (`adapter-15`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    last_rows: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -115,29 +119,76 @@ struct InputRow {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Starting {
+    /// What stands before everything else, such as a command of the tool (`adapter-15`).
+    #[serde(default, deserialize_with = "plain_words")]
+    first: Vec<String>,
     #[serde(default, deserialize_with = "before_model")]
-    model: Option<String>,
-    /// Empty for `{task}` alone, which is put behind `--`.
-    #[serde(deserialize_with = "before_task")]
-    task: String,
+    model: Option<BeforeModel>,
+    /// Empty for `{task}` alone, which is put behind `--`. Without it the tool gets none.
+    #[serde(default, deserialize_with = "before_task")]
+    task: Option<String>,
 }
 
-fn before_model<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<String>, D::Error> {
-    before(read, "{model}").map(Some)
+/// How the option for the model stands before its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BeforeModel {
+    /// In the same argument: `--model=`.
+    Joined(String),
+    /// In one of its own, for a tool that does not read the other form. The name of a model never
+    /// begins like an option, so it is not taken for one.
+    Apart(String),
 }
 
-fn before_task<'de, D: serde::Deserializer<'de>>(read: D) -> Result<String, D::Error> {
-    before(read, "{task}")
+fn before_model<'de, D: serde::Deserializer<'de>>(
+    read: D,
+) -> Result<Option<BeforeModel>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Form {
+        One(String),
+        Two([String; 2]),
+    }
+    match Form::deserialize(read)? {
+        Form::One(argument) => before(&argument, "{model}").map(|o| Some(BeforeModel::Joined(o))),
+        Form::Two([option, value]) => {
+            let is_option = option.len() > 1 && option.starts_with('-') && option != "--";
+            let is_one = is_option && !option.contains(['=', ' ', '{']);
+            if is_one && value == "{model}" {
+                return Ok(Some(BeforeModel::Apart(option)));
+            }
+            Err(serde::de::Error::custom(format!(
+                "`{option}`, `{value}` have to be written like `--option`, `{{model}}`"
+            )))
+        }
+    }
 }
 
-fn before<'de, D: serde::Deserializer<'de>>(read: D, value: &str) -> Result<String, D::Error> {
-    let argument = String::deserialize(read)?;
+fn before_task<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<String>, D::Error> {
+    before(&String::deserialize(read)?, "{task}").map(Some)
+}
+
+/// Words of the tool itself: neither options nor places for a value.
+fn plain_words<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Vec<String>, D::Error> {
+    let words = Vec::<String>::deserialize(read)?;
+    let is_plain = |word: &String| {
+        word.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    match words.iter().find(|word| !is_plain(word)) {
+        Some(bad) => Err(serde::de::Error::custom(format!(
+            "`{bad}` in `first` is not a plain word"
+        ))),
+        None => Ok(words),
+    }
+}
+
+fn before<E: serde::de::Error>(argument: &str, value: &str) -> Result<String, E> {
     let option = argument.strip_suffix(value).filter(|option| {
         let alone = value == "{task}" && option.is_empty();
         alone || (option.starts_with('-') && option.find('=') == Some(option.len() - 1))
     });
     option.map(str::to_owned).ok_or_else(|| {
-        serde::de::Error::custom(format!(
+        E::custom(format!(
             "`{argument}` has to be written like `--option={value}`"
         ))
     })
@@ -260,6 +311,16 @@ impl Rule {
             && self.all.iter().all(has)
             && (self.any.is_empty() || self.any.iter().any(has))
             && (self.row_starts.is_empty() || self.row_starts.iter().any(starts))
+            && self.ends_as_said(rows)
+    }
+
+    fn ends_as_said(&self, rows: &[String]) -> bool {
+        let Some(first) = rows.len().checked_sub(self.last_rows.len()) else {
+            return false;
+        };
+        let last = self.last_rows.iter().zip(&rows[first..]);
+        last.into_iter()
+            .all(|(pattern, row)| read_row(&pattern.to_lowercase(), row).is_some())
     }
 }
 
@@ -271,6 +332,7 @@ fn general_rules() -> Vec<Rule> {
         all: Vec::new(),
         any: any.iter().map(|s| (*s).to_owned()).collect(),
         row_starts: row_starts.iter().map(|s| (*s).to_owned()).collect(),
+        last_rows: Vec::new(),
     };
     vec![
         working(&["esc to interrupt", "ctrl+c to interrupt"], &[]),
@@ -305,14 +367,17 @@ impl Template {
         task: Option<&str>,
     ) -> Result<Vec<String>, NoStart> {
         let start = self.start.as_ref().ok_or(NoStart::Refused)?;
-        let mut args = Vec::new();
+        let mut args = start.first.clone();
         if let Some(model) = model {
-            let option = start.model.as_ref().ok_or(NoStart::Model)?;
-            args.push(format!("{option}{model}"));
+            match start.model.as_ref().ok_or(NoStart::Model)? {
+                BeforeModel::Joined(option) => args.push(format!("{option}{model}")),
+                BeforeModel::Apart(option) => args.extend([option.clone(), model.to_owned()]),
+            }
         }
         if let Some(task) = task {
-            args.extend(start.task.is_empty().then(|| "--".to_owned()));
-            args.push(format!("{}{task}", start.task));
+            let option = start.task.as_ref().ok_or(NoStart::NoTask)?;
+            args.extend(option.is_empty().then(|| "--".to_owned()));
+            args.push(format!("{option}{task}"));
         }
         Ok(args)
     }
@@ -495,6 +560,9 @@ const BUILT_IN: &[&str] = &[
     include_str!("../templates/copilot.json"),
     include_str!("../templates/cline.json"),
     include_str!("../templates/cursor.json"),
+    include_str!("../templates/pi.json"),
+    include_str!("../templates/goose.json"),
+    include_str!("../templates/kimi.json"),
 ];
 
 /// The text of the built-in template `id`, to begin a file of one's own with.
@@ -589,11 +657,12 @@ impl Templates {
     /// given a second time.
     pub fn without_task(&self, program: Option<&str>, args: &[String]) -> Vec<String> {
         let found = self.started_by(program, args);
-        let Some(start) = found.and_then(|t| t.start.as_ref()) else {
+        let start = found.and_then(|t| t.start.as_ref());
+        let Some(task) = start.and_then(|start| start.task.as_ref()) else {
             return args.to_vec();
         };
         let own = args.iter().take_while(|word| *word != "--");
-        let is_task = |word: &&String| !start.task.is_empty() && word.starts_with(&start.task);
+        let is_task = |word: &&String| !task.is_empty() && word.starts_with(task);
         own.filter(|word| !is_task(word)).cloned().collect()
     }
 
@@ -623,7 +692,10 @@ mod tests {
         let starts = templates.list.iter().filter(|t| t.starts());
         let mut ids: Vec<_> = starts.map(|t| t.id.as_str()).collect();
         ids.sort_unstable();
-        assert_eq!(ids, ["copilot", "gemini", "qwen"]);
+        assert_eq!(
+            ids,
+            ["copilot", "cursor", "gemini", "goose", "kimi", "pi", "qwen"]
+        );
         for (id, option) in [
             ("qwen", "--prompt-interactive="),
             ("gemini", "--prompt-interactive="),
@@ -669,10 +741,89 @@ mod tests {
             r#"{"task": "run={task}"}"#,
             r#"{"task": "--a=b={task}"}"#,
             r#"{"task": "{task}", "model": "{model}"}"#,
-            r#"{"model": "--model={model}"}"#,
             r#"{"task": "{task}", "shell": true}"#,
+            r#"{"model": ["{model}", "--model"]}"#,
+            r#"{"model": ["--model=", "{model}"]}"#,
+            r#"{"model": ["--", "{model}"]}"#,
+            r#"{"model": ["--model", "-{model}"]}"#,
+            r#"{"model": ["--a", "--model", "{model}"]}"#,
+            r#"{"first": ["--yolo"]}"#,
+            r#"{"first": ["run {task}"]}"#,
+            r#"{"first": [""]}"#,
         ] {
             assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// `adapter-15`: a sent message further up looks like the input row, so only the end counts.
+    #[test]
+    fn a_rule_may_be_about_the_last_rows_alone() {
+        let text = r#"{"id": "x", "name": "X", "programs": ["x"], "rules": [
+            {"stage": "idle", "last_rows": ["--", "> "]}, {"stage": null}]}"#;
+        let tool = Template::read(text.as_bytes()).unwrap();
+        assert_eq!(tool.stage("--- 1%\n> fix it"), Some(Stage::Idle));
+        assert_eq!(tool.stage("--- 1%\n> fix it\nHere it is"), None);
+        assert_eq!(tool.stage("> fix it"), None, "one row is not two");
+        assert_eq!(tool.stage("Here it is\n> a quoted row"), None);
+    }
+
+    /// `adapter-15` AC-7, AC-8.
+    #[test]
+    fn a_tool_may_have_words_before_and_take_no_task() {
+        let read = |start: &str| {
+            let text =
+                format!(r#"{{"id": "x", "name": "X", "programs": ["x"], "start": {start}}}"#);
+            Template::read(text.as_bytes()).unwrap()
+        };
+        let tool = read(r#"{"first": ["session"], "model": ["--model", "{model}"]}"#);
+        assert!(tool.starts());
+        assert_eq!(
+            tool.starting(Some("m-1"), None).unwrap(),
+            ["session", "--model", "m-1"]
+        );
+        assert_eq!(tool.starting(None, Some("fix")), Err(NoStart::NoTask));
+        let mut one = Templates::default();
+        one.list.push(tool);
+        // Nothing of it was a task, whatever it looks like.
+        let args = ["session", "--model", "m-1"].map(str::to_owned);
+        assert_eq!(one.without_task(Some("x"), &args), args);
+        assert_eq!(
+            read("{}").starting(Some("m-1"), None),
+            Err(NoStart::Model),
+            "it says nothing of a model"
+        );
+    }
+
+    /// `adapter-15` AC-7, AC-8: as each tool's own help and source say.
+    #[test]
+    fn the_arguments_of_cursor_pi_goose_and_kimi_code() {
+        let templates = Templates::load(None);
+        let args = |id: &str, model, task| templates.by_id(id).unwrap().starting(model, task);
+        let words = |words: &[&str]| Ok(words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
+        let (model, task) = (Some("m-1"), Some("--yolo; x"));
+        assert_eq!(
+            args("cursor", model, task),
+            words(&["--model=m-1", "--", "--yolo; x"])
+        );
+        assert_eq!(args("pi", model, None), words(&["--model", "m-1"]));
+        assert_eq!(args("goose", None, None), words(&["session"]));
+        assert_eq!(args("goose", model, None), Err(NoStart::Model));
+        assert_eq!(args("kimi", model, None), words(&["--model=m-1"]));
+        for id in ["pi", "goose", "kimi"] {
+            assert_eq!(args(id, None, task), Err(NoStart::NoTask), "{id}");
+        }
+        for (id, script) in [
+            (
+                "pi",
+                r"C:\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js",
+            ),
+            (
+                "kimi",
+                r"C:\npm\node_modules\@moonshot-ai\kimi-code\dist\main.mjs",
+            ),
+        ] {
+            let found = templates.started_by(Some("node.exe"), &[script.to_owned()]);
+            assert_eq!(found.map(|t| t.id.as_str()), Some(id));
         }
     }
 
