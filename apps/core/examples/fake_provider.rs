@@ -143,7 +143,7 @@ fn opencode(args: &[String]) -> bool {
     match words[..] {
         ["--version"] => {
             let version = std::env::var("FAKE_PROVIDER_VERSION");
-            println!("opencode v{}", version.as_deref().unwrap_or("2.0.32"));
+            println!("opencode v{}", version.as_deref().unwrap_or("2.7.0"));
         }
         ["api", "--standalone", "GET", path] => {
             let id = path.rsplit('/').next().unwrap_or_default();

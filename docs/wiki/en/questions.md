@@ -96,7 +96,7 @@ An answer that was sent cannot be taken back.
 You can always write the answer yourself: **Write the answer**. You have to when
 
 - no agent is open in that terminal
-- Weavr cannot put a question to this agent. It can with Claude Code, Antigravity and OpenCode.
+- Weavr cannot put a question to this agent. It can with Claude Code, Antigravity, OpenCode and Codex.
 
 ## Read a question before you say yes
 

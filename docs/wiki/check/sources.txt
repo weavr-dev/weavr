@@ -88,7 +88,7 @@ A helper leaves 30 seconds after its end | w:docs/specs/2026-12-24-session-10.md
 A line in the app offers the skill | a:locales/en.json | key:teach.missing
 The nine tools and their commands | w:crates/adapter/templates/cursor.json | "programs"
 Who answers: only with a tested read-only way | w:crates/adapter/src/features.rs | pub fn can_answer
-Codex is not tested for it | w:crates/adapter/src/features.rs | support(codex, Feature::ReadOnly)
+Codex is not asked | w:crates/adapter/src/features.rs | support(codex, Feature::ReadOnly)
 The app offers four tools | a:crates/model/src/launch.rs | Provider::ALL
 Starting from the command | h:agents start | [TASK]
 States in the list | w:apps/weavr/messages/en.json | key:agents.state.background

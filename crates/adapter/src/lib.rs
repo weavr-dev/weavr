@@ -19,7 +19,7 @@ mod work;
 pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
 pub use background::Background;
 pub use conversation::conversation_from_args;
-pub use features::{Refusal, can_answer, support};
+pub use features::{Refusal, can_answer, support, support_here};
 pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
 pub use procs::{ProcInfo, find_agent, find_program, front_program, process_table};

@@ -18,12 +18,18 @@ pub struct Background {
     pub children: Vec<Child>,
     /// The screen gave the number. Otherwise it listed them, and a low window cuts that list.
     exact: bool,
+    /// Some of it stands only where it began, and those rows scroll away. Then the screen has
+    /// not the last word on how much there is.
+    passing: bool,
 }
 
 impl Background {
     /// The same work as the agent's own record has it, with names. The screen has the last word
     /// on how much there is: a record that disagrees names only what can be told for certain.
     pub fn named_from(self, record: Vec<Child>) -> Vec<Child> {
+        if self.passing {
+            return record;
+        }
         let cut = !self.exact && !self.children.is_empty();
         let agrees =
             record.len() == self.children.len() || (cut && record.len() > self.children.len());
@@ -102,6 +108,20 @@ pub(crate) struct BackgroundRows {
     /// Rows elsewhere that name what the footer counts.
     #[serde(default)]
     names: Vec<NameRow>,
+    /// As `counts`, in the last row above the input row, for a tool that counts there.
+    #[serde(default)]
+    above: BTreeMap<String, Kind>,
+    /// Rows in the conversation that say that one began or ended.
+    #[serde(default)]
+    begun: Vec<BegunRow>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BegunRow {
+    kind: Kind,
+    starts: String,
+    ends: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,8 +158,11 @@ impl BackgroundRows {
         let starts = |row: &str, with: &[String]| with.iter().any(|w| row.starts_with(w.as_str()));
         let top = self.input_at(rows, signs)?;
         let (above, below) = rows.split_at(top + 1);
-        if below.iter().any(|r| starts(r, &self.hidden)) {
+        if rows[top..].iter().any(|r| starts(r, &self.hidden)) {
             return None;
+        }
+        if !self.begun.is_empty() || !self.above.is_empty() {
+            return Some(self.read_above(&rows[..top]));
         }
         let footer = |r: &&&str| self.footer.is_empty() || starts(r, &self.footer);
         let footers: Vec<&&str> = below.iter().filter(footer).collect();
@@ -178,7 +201,43 @@ impl BackgroundRows {
         Some(Background {
             children,
             exact: !counted.is_empty(),
+            passing: false,
         })
+    }
+
+    /// For a tool that shows its work above the input row; `rows` end with the rule over that.
+    fn read_above(&self, rows: &[&str]) -> Background {
+        let mut children: Vec<Child> = Vec::new();
+        let name_in = |pattern: &String, row: &str| read_row(pattern, row).flatten();
+        for row in rows {
+            for known in &self.begun {
+                if let Some(name) = name_in(&known.starts, row) {
+                    children.push(Child::new(known.kind, Some(name)));
+                } else if let Some(name) = known.ends.iter().find_map(|end| name_in(end, row)) {
+                    children.retain(|c| c.kind != known.kind || c.name.as_ref() != Some(&name));
+                }
+            }
+        }
+        let last = rows.iter().rev().nth(1).copied().unwrap_or_default();
+        // Its end is cut in a narrow window, without a sign.
+        let is = |known: &str, word: &str| {
+            known == word || (word.len() > 3 && last.ends_with(word) && known.starts_with(word))
+        };
+        let counted = numbers(last).filter_map(|(n, word)| {
+            let (_, kind) = self.above.iter().find(|(known, _)| is(known, word))?;
+            Some((*kind, n.min(MOST)))
+        });
+        let counted: Vec<(Kind, usize)> = counted.collect();
+        children.extend(
+            counted
+                .iter()
+                .flat_map(|&(kind, n)| (0..n).map(move |_| Child::new(kind, None))),
+        );
+        Background {
+            children,
+            exact: false,
+            passing: !self.begun.is_empty(),
+        }
     }
 
     /// `word` may be a plural, and cut where the window ends ("she…").
@@ -303,6 +362,22 @@ mod tests {
         );
     }
 
+    /// Codex counts its commands and says of a subagent only that it began.
+    #[test]
+    fn where_rows_scroll_away_the_record_has_the_last_word() {
+        let templates = Templates::load(None);
+        let codex = templates.of_program("codex").unwrap();
+        let screen = format!("• OK\n  1 background terminal running\n{RULE}\n›\n{RULE}\n");
+        let shown = codex.background(&screen).unwrap();
+        assert_eq!(shown.children, [unnamed(Kind::Shell)]);
+        let known = vec![some(Kind::Subagent, "one"), unnamed(Kind::Shell)];
+        assert_eq!(shown.named_from(known.clone()), known);
+        // Not even one row is left.
+        let none = codex.background(&format!("• OK\n{RULE}\n›\n{RULE}\n"));
+        let one = vec![some(Kind::Subagent, "one")];
+        assert_eq!(none.unwrap().named_from(one.clone()), one);
+    }
+
     /// Claude Code leaves these on the screen after the work has ended.
     #[test]
     fn what_the_conversation_says_is_not_counted() {
@@ -393,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_tool_whose_background_work_is_not_known_has_none() {
-        assert_eq!(read("codex", "• 2 shells\n▌ 2 shells"), Some(vec![]));
+        assert_eq!(read("cursor-agent", "• 2 shells\n▌ 2 shells"), Some(vec![]));
     }
 
     #[test]

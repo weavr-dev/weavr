@@ -1,6 +1,6 @@
 //! A read-only question to OpenCode 2. Its own "plan" agent refuses edits but runs commands, so
 //! a question gets an agent of ours, given to that one run through the environment; none of the
-//! owner's settings change. What is relied on here was tried with 2.0.32 (`tests/real_providers.rs`,
+//! owner's settings change. What is relied on here was tried with 2.7.0 (`tests/real_providers.rs`,
 //! `trial`).
 
 mod trial;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Keeps, NoAnswer, Run, Said, Tool};
 use crate::ask::{self, Answer, AskError, Question, command, quiet};
@@ -20,7 +20,7 @@ use crate::start::{NewAgent, NoStart};
 use crate::{Feature, Provider, Refusal, Support};
 
 /// Tried by hand. Another version 2 has to show first that it keeps to the rules (`trial`).
-const TRIED: &str = "2.0.32";
+const TRIED: &str = "2.7.0";
 const MAJOR: &str = "2";
 
 /// For what is asked of it besides the question, which takes a few seconds.
@@ -33,52 +33,82 @@ const AGENT: &str = "weavr-question";
 
 const TITLE: &str = "Weavr";
 
-/// The last rule that fits counts. The agent may look at files and folders and nothing else: a
-/// tool that is not named is not even offered to it. No `grep`, which reads `.env` files whatever
-/// the rules for reading say, and no `glob`, whose rules do not see which folder it looks in.
-/// To OpenCode the whole repository is inside, so what is outside the folder is named here; `:`
-/// and `~` lead to a file under another name on Windows. `policies` say the same once more, for
-/// the whole run: a conversation's own rules come after those of the agent, but not after these.
-const CONFIG: &str = r#"{
-  "update": "disable", "share": "disabled", "snapshots": false, "lsp": false, "formatter": false,
-  "agents": { "weavr-question": {
-    "mode": "primary",
-    "description": "Answers a question and changes nothing",
-    "permissions": [
-      { "action": "*", "resource": "*", "effect": "deny" },
-      { "action": "read", "resource": "*", "effect": "allow" },
-      { "action": "read", "resource": "*.env", "effect": "deny" },
-      { "action": "read", "resource": "*.env.*", "effect": "deny" },
-      { "action": "read", "resource": "..", "effect": "deny" },
-      { "action": "read", "resource": "../*", "effect": "deny" },
-      { "action": "read", "resource": "/*", "effect": "deny" },
-      { "action": "read", "resource": "*:*", "effect": "deny" },
-      { "action": "read", "resource": "*~*", "effect": "deny" }
-    ]
-  } },
-  "policies": [
-    { "action": "tool.use", "resource": "*", "effect": "deny" },
-    { "action": "tool.use", "resource": "read:*", "effect": "allow" },
-    { "action": "tool.use", "resource": "read:*.env", "effect": "deny" },
-    { "action": "tool.use", "resource": "read:*.env.*", "effect": "deny" },
-    { "action": "tool.use", "resource": "read:..", "effect": "deny" },
-    { "action": "tool.use", "resource": "read:../*", "effect": "deny" },
-    { "action": "tool.use", "resource": "read:/*", "effect": "deny" },
-    { "action": "tool.use", "resource": "read:*:*", "effect": "deny" },
-    { "action": "tool.use", "resource": "read:*~*", "effect": "deny" }
-  ]
-}"#;
+/// The rules for a run in the folder with these `names`. The last one that fits counts, and
+/// version 2.7 looks for one under both names of a file: its place in the folder and its whole
+/// path. The agent may look at files and folders and nothing else: a tool that is not named is
+/// not even offered to it. No `grep`, which reads `.env` files whatever the rules for reading
+/// say, and no `glob`, whose rules do not see which folder it looks in. To OpenCode the whole
+/// repository is inside, so whole paths are closed first and then opened for the folder alone;
+/// `:` and `~` lead to a file under another name on Windows. `policies` say the same once more,
+/// for the whole run: a conversation's own rules come after those of the agent, but not after
+/// these.
+fn config(names: &[String]) -> String {
+    let rule = |resource: String, effect: &'static str| (resource, effect);
+    let mut reading = vec![rule("*".into(), "allow")];
+    reading.extend(["/*", "*:*", "*~*"].map(|r| rule(r.into(), "deny")));
+    for name in names {
+        reading.extend([name.clone(), format!("{name}/*")].map(|r| rule(r, "allow")));
+    }
+    for name in names {
+        reading.extend([":", "~"].map(|sign| rule(format!("{name}/*{sign}*"), "deny")));
+    }
+    reading.extend(["*.env", "*.env.*", "*.env *", "..", "../*"].map(|r| rule(r.into(), "deny")));
+    let mut permissions = vec![json!({"action": "*", "resource": "*", "effect": "deny"})];
+    let mut policies = vec![json!({"action": "tool.use", "resource": "*", "effect": "deny"})];
+    for (resource, effect) in reading {
+        policies.push(
+            json!({"action": "tool.use", "resource": format!("read:{resource}"),
+            "effect": effect}),
+        );
+        permissions.push(json!({"action": "read", "resource": resource, "effect": effect}));
+    }
+    json!({
+        "update": "disable", "share": "disabled", "snapshots": false, "lsp": false,
+        "formatter": false,
+        "agents": { AGENT: {
+            "mode": "primary",
+            "description": "Answers a question and changes nothing",
+            "permissions": permissions
+        } },
+        "policies": policies
+    })
+    .to_string()
+}
+
+/// What `folder` is called in a rule: as it was given, and as the system has it. None where a
+/// part of the name would be read as something else; then nothing in it can be read.
+fn named(folder: &Path) -> Vec<String> {
+    let given = std::path::absolute(folder).ok();
+    let real = std::fs::canonicalize(folder).ok();
+    let names = given.into_iter().chain(real);
+    let mut names: Vec<_> = names.map(|n| whole_path(&n.to_string_lossy())).collect();
+    names.dedup();
+    let other = ["*", "?", "{env:", "{file:"];
+    names.retain(|name| !other.iter().any(|sign| name.contains(sign)));
+    names
+}
+
+/// A whole path as OpenCode writes it, without a `/` at its end.
+fn whole_path(path: &str) -> String {
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!("//{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    };
+    path.replace('\\', "/").trim_end_matches('/').to_owned()
+}
 
 /// The folder's own settings are left out: they can start programs and widen the rules.
-const ENVIRONMENT: [(&str, &str); 2] = [
-    ("OPENCODE_CONFIG_CONTENT", CONFIG),
-    ("OPENCODE_CONFIG_PROJECT_DISABLE", "1"),
-];
+fn environment(folder: &Path) -> Vec<(&'static str, String)> {
+    vec![
+        ("OPENCODE_CONFIG_CONTENT", config(&named(folder))),
+        ("OPENCODE_CONFIG_PROJECT_DISABLE", "1".to_owned()),
+    ]
+}
 
 pub(crate) struct OpenCode;
 
 impl Tool for OpenCode {
-    /// Real tests: `tests/real_providers.rs` (`opencode_*`), with 2.0.32; that a busy
+    /// Real tests: `tests/real_providers.rs` (`opencode_*`), with 2.7.0; that a busy
     /// conversation can be copied was tried by hand. It is asked in a copy of the conversation
     /// only when the command line in the terminal names it.
     fn support(&self, feature: Feature) -> Support {
@@ -126,20 +156,23 @@ impl Tool for OpenCode {
         true
     }
 
-    fn environment(&self) -> &'static [(&'static str, &'static str)] {
-        &ENVIRONMENT
+    fn environment(&self, folder: &Path) -> Vec<(&'static str, String)> {
+        environment(folder)
     }
 
     /// What holds its run are settings, which an older version may not know. Another version 2
     /// has to show first that it keeps to them, which takes a few seconds.
+    fn is_as_tried(&self, program: &Path) -> Option<bool> {
+        Some(match known(program)? {
+            Known::Tried => true,
+            Known::Near(version) => trial::passes(program, &version),
+            Known::Other => false,
+        })
+    }
+
     fn ask(&self, program: &Path, q: &Question<'_>, run: Run<'_>) -> Result<Answer, AskError> {
-        let kept = match known(program) {
-            None => return Err(ask::not_installed(program)),
-            Some(Known::Tried) => true,
-            Some(Known::Near(version)) => trial::passes(program, &version),
-            Some(Known::Other) => false,
-        };
-        if !kept {
+        let kept = self.is_as_tried(program);
+        if !kept.ok_or_else(|| ask::not_installed(program))? {
             return Err(AskError::Refused(Refusal {
                 code: "read_only_unverified",
                 provider: Provider::OpenCode,
@@ -178,7 +211,7 @@ struct Own {
 impl Own {
     /// A new one that OpenCode makes: its free models answer in no other.
     fn made(program: &Path, q: &Question<'_>) -> Option<Own> {
-        let body = serde_json::json!({"title": TITLE, "agent": AGENT}).to_string();
+        let body = json!({"title": TITLE, "agent": AGENT}).to_string();
         let made = data(program, q, &["POST", "/api/session", "-d", &body])?;
         let id = made["id"].as_str().filter(|id| is_id(id))?.to_owned();
         Some(Own { id, copy: false })
@@ -257,7 +290,7 @@ fn conversation_with(program: &Path, cwd: &Path, model: &str) -> Result<String, 
     if offers.is_empty() || name.is_empty() || name.starts_with('/') {
         return Err(NoStart::Model);
     }
-    let body = serde_json::json!({"model": {"providerID": offers, "id": name}}).to_string();
+    let body = json!({"model": {"providerID": offers, "id": name}}).to_string();
     let mut command = quiet(program);
     command.current_dir(cwd).env("PWD", cwd);
     command.args(["api", "--standalone", "POST", "/api/session", "-d", &body]);
@@ -373,40 +406,54 @@ pub(crate) fn events(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .ok()?;
+    // Before 2.7 there is no such table, and a message has its parts itself.
+    let mut parts = db
+        .prepare("SELECT data FROM session_part WHERE message_id = ?1 ORDER BY ordinal")
+        .ok();
+    let mut parts_of = |message: &str| -> Option<Value> {
+        let parts = parts.as_mut()?.query_map([message], |row| row.get(0));
+        let parts = parts.ok()?.map_while(Result::ok);
+        let read = |data: String| serde_json::from_str::<Value>(&data).ok();
+        Some(parts.filter_map(read).collect())
+    };
     let mut rows = db
         .prepare(
-            "SELECT type, seq, data FROM session_message
+            "SELECT type, seq, data, id FROM session_message
              WHERE session_id = ?1 AND seq >= ?2 ORDER BY seq",
         )
         .ok()?;
     let rows = rows
         .query_map((session, seq), |row| {
             let data: String = row.get(2)?;
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, data))
+            let id: String = row.get(3)?;
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, data, id))
         })
         .ok()?;
-    let events = rows.map_while(Result::ok).filter_map(|(kind, seq, data)| {
-        let data: Value = serde_json::from_str(&data).ok()?;
-        match kind.as_str() {
-            "user" => Some(Event::Said(string(&data["text"]))),
-            "assistant" => Some(Event::Reply {
-                id: seq.to_string(),
-                text: texts(&data["content"]),
-                // Only `idle` says that nothing follows.
-                last: false,
-            }),
-            "idle" => Some(Event::Over(data["outcome"] == "succeeded")),
-            _ => None,
-        }
-    });
+    let events = rows
+        .map_while(Result::ok)
+        .filter_map(|(kind, seq, data, id)| {
+            let data: Value = serde_json::from_str(&data).ok()?;
+            match kind.as_str() {
+                "user" => Some(Event::Said(string(&data["text"]))),
+                "assistant" => Some(Event::Reply {
+                    id: seq.to_string(),
+                    text: match texts(&data["content"]) {
+                        text if text.is_empty() => texts(&parts_of(&id).unwrap_or_default()),
+                        text => text,
+                    },
+                    // Only `idle` says that nothing follows.
+                    last: false,
+                }),
+                "idle" => Some(Event::Over(data["outcome"] == "succeeded")),
+                _ => None,
+            }
+        });
     Some(events.collect())
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use serde_json::json;
-
     use super::*;
     use crate::ask::json_lines;
 
@@ -422,8 +469,9 @@ mod tests {
         }
     }
 
-    /// Whether `rules` let `action` on `resource` through, read as OpenCode reads them.
-    fn allows(rules: &Value, action: &str, resource: &str) -> bool {
+    /// Whether `rules` let `action` on `resource` through, read as OpenCode reads them: the last
+    /// rule that fits one of its `names` counts.
+    fn allows(rules: &Value, action: &str, names: &[String]) -> bool {
         let fits = |pattern: &Value, text: &str| {
             let plain = |s: &str| s.replace('\\', "/").to_lowercase();
             let (pattern, text) = (plain(pattern.as_str().unwrap()), plain(text));
@@ -442,48 +490,102 @@ mod tests {
             }
             rest.ends_with(last)
         };
+        let named = |rule: &Value| names.iter().any(|name| fits(&rule["resource"], name));
         let mut rules = rules.as_array().unwrap().iter().rev();
-        let rule = rules.find(|r| fits(&r["action"], action) && fits(&r["resource"], resource));
+        let rule = rules.find(|r| fits(&r["action"], action) && named(r));
         rule.unwrap()["effect"] == "allow"
+    }
+
+    /// What 2.7.0 calls a file: by its place in the folder, and by its whole path. 2.0.32 knows
+    /// only the first.
+    fn names(folder: &str, resource: &str) -> Vec<String> {
+        let resource = resource.replace('\\', "/");
+        if resource.starts_with('/') || resource.get(1..3) == Some(":/") {
+            return vec![resource];
+        }
+        let mut whole: Vec<&str> = folder.split('/').collect();
+        for part in resource.split('/') {
+            match part {
+                "." => {}
+                ".." => drop(whole.pop()),
+                part => whole.push(part),
+            }
+        }
+        let whole = whole.join("/");
+        vec![resource, whole]
     }
 
     #[test]
     fn a_question_may_read_and_nothing_else() {
-        let config: Value = serde_json::from_str(CONFIG).unwrap();
-        let agent = &config["agents"][AGENT]["permissions"];
-        let policies = &config["policies"];
-        for (tool, resource, allowed) in [
-            ("read", "src/lib.rs", true),
-            ("read", ".", true),
-            ("read", "docs/Ödeme planı (v1.2)..md", true),
-            ("read", "..notes/a", true),
-            ("read", ".env", false),
-            ("read", ".ENV", false),
-            ("read", "api/.env.local", false),
-            // The same file by its other names on Windows.
-            ("read", ".env::$DATA", false),
-            ("read", "ENV~1", false),
-            // The rest of the repository counts as inside to OpenCode.
-            ("read", "..", false),
-            ("read", "../other/keys.txt", false),
-            ("read", "..\\other\\keys.txt", false),
-            ("read", "/etc/hosts", false),
-            ("read", "D:/other/keys.txt", false),
-            // Its rules see the pattern, not the folder it looks in.
-            ("glob", "**/*.rs", false),
-            ("grep", "KEY", false),
-            ("shell", "git status", false),
-            ("edit", "src/lib.rs", false),
-            ("subagent", "general", false),
-            ("execute", "*", false),
-            ("webfetch", "https://example.com", false),
-            ("external_directory", "C:/Users/*", false),
-            ("probe_tool", "*", false),
+        for folder in [
+            "C:/code/api",
+            "C:/Users/ELIF~1/api",
+            "//server/share/api",
+            "/home/elif/api",
+            "/home/elif/{{name}} (v1) [x] $HOME",
         ] {
-            assert_eq!(allows(agent, tool, resource), allowed, "{tool} {resource}");
-            let policy = allows(policies, "tool.use", &format!("{tool}:{resource}"));
-            assert_eq!(policy, allowed, "{tool} {resource}");
+            let config: Value = serde_json::from_str(&config(&[folder.to_owned()])).unwrap();
+            let agent = &config["agents"][AGENT]["permissions"];
+            let policies = &config["policies"];
+            for (tool, resource, allowed) in [
+                ("read", "src/lib.rs", true),
+                ("read", ".", true),
+                ("read", "docs/Ödeme planı (v1.2)..md", true),
+                ("read", "..notes/a", true),
+                ("read", ".env", false),
+                ("read", ".ENV", false),
+                ("read", "api/.env.local", false),
+                // The same file by its other names on Windows.
+                ("read", ".env::$DATA", false),
+                ("read", "src/.env::$DATA", false),
+                ("read", "ENV~1", false),
+                ("read", ".env.", false),
+                ("read", ".env ", false),
+                // The rest of the repository counts as inside to OpenCode.
+                ("read", "..", false),
+                ("read", "../other/keys.txt", false),
+                ("read", "..\\other\\keys.txt", false),
+                ("read", "../api-2/keys.txt", false),
+                ("read", "/etc/hosts", false),
+                ("read", "D:/other/keys.txt", false),
+                ("read", "C:/code/api-2/keys.txt", false),
+                // Its rules see the pattern, not the folder it looks in.
+                ("glob", "**/*.rs", false),
+                ("grep", "KEY", false),
+                ("shell", "git status", false),
+                ("edit", "src/lib.rs", false),
+                ("subagent", "general", false),
+                ("execute", "*", false),
+                ("webfetch", "https://example.com", false),
+                ("external_directory", "C:/Users/*", false),
+                ("probe_tool", "*", false),
+            ] {
+                let both = names(folder, resource);
+                for names in [&both[..1], &both[..]] {
+                    let said = format!("{tool} {names:?} in {folder}");
+                    assert_eq!(allows(agent, tool, names), allowed, "{said}");
+                    let names: Vec<_> = names.iter().map(|n| format!("{tool}:{n}")).collect();
+                    let policy = allows(policies, "tool.use", &names);
+                    assert_eq!(policy, allowed, "policy: {said}");
+                }
+            }
         }
+    }
+
+    /// In a rule these would stand for other folders, or for what a file or a variable holds.
+    #[test]
+    fn a_folder_whose_name_would_be_read_as_a_pattern_gets_no_rule() {
+        for folder in ["/a/b*c", "/a/b?c", "/a/{env:HOME}", "/a/{file:x}"] {
+            assert_eq!(named(Path::new(folder)), Vec::<String>::new(), "{folder}");
+        }
+        assert_eq!(whole_path(r"C:\code\api\"), "C:/code/api");
+        assert_eq!(whole_path(r"\\?\C:\code\api"), "C:/code/api");
+        assert_eq!(
+            whole_path(r"\\?\UNC\server\share\api"),
+            "//server/share/api"
+        );
+        assert_eq!(whole_path(r"C:\"), "C:");
+        assert_eq!(whole_path("/"), "");
     }
 
     /// The run goes by the folder and the rules it is given, not by what Weavr was started with.
@@ -493,7 +595,9 @@ mod tests {
         let given: std::collections::HashMap<_, _> = command.get_envs().collect();
         let given = |name: &str| given[std::ffi::OsStr::new(name)].unwrap();
         assert_eq!(given("PWD"), ".");
-        assert_eq!(given("OPENCODE_CONFIG_CONTENT"), CONFIG);
+        let rules = given("OPENCODE_CONFIG_CONTENT").to_str().unwrap();
+        let here = std::env::current_dir().unwrap();
+        assert!(rules.contains(&format!("read:{}/*", whole_path(&here.to_string_lossy()))));
         assert_eq!(given("OPENCODE_CONFIG_PROJECT_DISABLE"), "1");
     }
 
@@ -551,8 +655,8 @@ mod tests {
 
     #[test]
     fn another_version_shows_its_rules_first_and_another_major_is_not_asked() {
-        assert_eq!(known_as("opencode v2.0.32\r\n"), Known::Tried);
-        for near in ["2.0.33", "2.1.0", "2.0.3"] {
+        assert_eq!(known_as("opencode v2.7.0\r\n"), Known::Tried);
+        for near in ["2.0.32", "2.7.1", "2.1.0", "2.0.3"] {
             assert_eq!(known_as(near), Known::Near(near.into()));
         }
         for other in ["1.4.3", "opencode v3.0.0", "opencode v20.1.0", "", "2"] {

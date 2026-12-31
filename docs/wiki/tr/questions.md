@@ -96,7 +96,7 @@ Gönderilmiş bir yanıt geri alınamaz.
 Yanıtı her zaman kendin yazabilirsin: **Yanıtı yaz**. Şu durumlarda yazman gerekir:
 
 - o terminalde açık bir ajan yok
-- Weavr bu ajana soru veremiyor. Claude Code, Antigravity ve OpenCode'a verebilir.
+- Weavr bu ajana soru veremiyor. Claude Code, Antigravity, OpenCode ve Codex'e verebilir.
 
 ## Evet demeden önce soruyu oku
 

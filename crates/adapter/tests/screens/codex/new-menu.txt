@@ -1,0 +1,19 @@
+  >_ OpenAI Codex (v0.180.0)
+     C:\code\api
+› Start two sub-agents named one and two; each runs the shell command python -c "import time;
+  time.sleep(60)" and then says done. Also start two shell commands python -c "import time;
+  time.sleep(70)" that go on in the background (yield_time_ms 1). Then interrupt sub-agent two.
+  Then end your turn at once with the word OK. Change no file.
+▸ Worked for 11s • 12:55
+• Started `/root/one`
+• Started `/root/two`
+• Interrupted `/root/two`
+• OK
+› Run python -c "import time; time.sleep(20)" in the foreground and wait for it.
+• I’ll run the 20-second command and wait for it to finish.
+    ▸ Running python -c "import time; time.sleep(20)"
+■ Conversation interrupted - use /feedback if something went wrong
+  Where should the new conversation run?
+› 1. Use current Git worktree  Keep using the current working directory
+  2. Create new Git worktree   Create a separate checkout of this repository in another directory
+  enter select · esc back

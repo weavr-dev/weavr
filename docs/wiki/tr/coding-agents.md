@@ -76,6 +76,8 @@ Ajan, kendi işinin yanında süren bir komut, bir izleyici ya da bir alt ajan b
 
 Böyle bir satıra tıklayınca ne yaptığını görürsün; bunun için aracın, Weavr'ın okuyabildiği bir kayıt tutması gerekir. Bugün bunlar Claude Code ve Antigravity. Öteki araçlarda tıklama seni ajanın terminaline götürür.
 
+Codex komutlarını yalnızca sayı olarak gösterir; bu yüzden listede adları olmaz. Alt ajanlarının adı görünür.
+
 ## Listele ve bekle
 
 Uygulamada terminal listesi her ajanı durumuyla gösterir. Komutla:
@@ -92,6 +94,8 @@ weavr agents wait tests
 ```sh
 weavr ask api "Migration dosyaları nerede?"
 ```
+
+Hangi ajanların yanıtladığı yukarıdaki tabloda. Codex yanıtlamaz: Weavr yalnızca komut çalıştırmadan okuyabilen bir araca sorar. OpenCode'un yeni bir sürümü önce denetlenir; bu bir kez birkaç saniye sürer.
 
 Kendi bilgisayarındaki bir ajan için bu, **yalnızca okuyan ayrı bir çalıştırma** başlatır. Gördüğün ajanın işi bölünmez, hiçbir şey değişmez. Yanıt en çok 300 saniye beklenir; `--timeout` bunu değiştirir.
 

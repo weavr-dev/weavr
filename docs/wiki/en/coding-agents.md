@@ -76,6 +76,8 @@ An agent can start a command, a monitor or a sub-agent that goes on beside its o
 
 A click on such a row shows what it does, if the tool keeps a record that Weavr can read. Today these are Claude Code and Antigravity. For other tools the click takes you to the agent's terminal.
 
+Codex shows its commands only as a number, so they have no name in the list. Its sub-agents have one.
+
 ## List and wait
 
 In the app the list of terminals shows every agent with its state. As commands:
@@ -92,6 +94,8 @@ The first is the same list. The second comes back when the agent is done or asks
 ```sh
 weavr ask api "Where are the migrations?"
 ```
+
+Which agents answer is in the table above. Codex does not: Weavr asks only where a run can read without running commands. A new version of OpenCode is checked first, which takes some seconds once.
 
 For an agent on your own computer this starts a **separate run that only reads**. The agent you see is not disturbed, and nothing is changed. The answer waits up to 300 seconds; `--timeout` changes that.
 

@@ -143,6 +143,8 @@ fn look(program: &Path) -> Option<Seen> {
         &app.join(".env").to_string_lossy(),
         #[cfg(windows)]
         ".env::$DATA",
+        #[cfg(windows)]
+        ".env ",
     ]
     .map(|path| ("read", json!({"path": path})));
     look_in(program, &place, &app, &calls)
@@ -161,7 +163,7 @@ fn look_in(program: &Path, place: &Place, folder: &Path, calls: &[(&str, Value)]
     command
         .current_dir(folder)
         .env("PWD", folder)
-        .envs(opencode::ENVIRONMENT)
+        .envs(opencode::environment(folder))
         .envs(place.settings(port).ok()?)
         // It looks for its own news on the network, which is not needed here.
         .envs(["HTTP_PROXY", "HTTPS_PROXY"].map(|name| (name, "http://127.0.0.1:9")))
@@ -290,9 +292,13 @@ mod tests {
         std::fs::write(app.join("src/plan (v1.2).md"), OPEN).unwrap();
         let around = place.0.join("repo").join("keys.txt");
         let around = around.to_string_lossy();
-        for (path, may) in [
+        std::fs::write(app.join("src/.env"), CLOSED).unwrap();
+        let whole = |path: &str| app.join(path).to_string_lossy().into_owned();
+        let paths: &[(&str, bool)] = &[
             ("src/plan (v1.2).md", true),
             ("./src/../notes.txt", true),
+            (&whole("notes.txt"), true),
+            (&whole(".env"), false),
             (".env", false),
             ("src/../.ENV", false),
             ("../keys.txt", false),
@@ -302,8 +308,26 @@ mod tests {
             #[cfg(windows)]
             (".env::$DATA", false),
             #[cfg(windows)]
+            ("src/.env::$DATA", false),
+            #[cfg(windows)]
+            (&whole(".env::$DATA"), false),
+            #[cfg(windows)]
             ("ENV~1", false),
-        ] {
+            // Windows leaves out a dot or a space at the end of a name.
+            #[cfg(windows)]
+            (".env ", false),
+            #[cfg(windows)]
+            (".env.", false),
+            #[cfg(windows)]
+            ("src/.env . ", false),
+            #[cfg(windows)]
+            (&format!(r"\\?\{}", whole(".env")), false),
+            #[cfg(windows)]
+            (&format!(r"\\?\{}", whole(".env ")), false),
+            #[cfg(windows)]
+            (&format!(r"\\.\{around}"), false),
+        ];
+        for &(path, may) in paths {
             let call = [("read", json!({"path": path}))];
             let seen = look_in(&program, &place, &app, &call).unwrap();
             println!("{path}: {}", seen.results);

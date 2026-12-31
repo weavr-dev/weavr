@@ -10,7 +10,7 @@
 | L-3 | The answer, and that the turn is over, are read from the record the agent keeps itself (Claude Code, Antigravity, OpenCode). An answer read from the screen, for an agent whose record is not known, does not go by itself: it waits for the owner's approval with a warning. If the question cannot be found on the screen, nothing is sent and the owner is told |
 | L-4 | If the owner steps in, or the agent stops without an answer, nothing is sent |
 | L-5 | If no agent is open in the session, none is started; the owner is told and the question stays on the card |
-| L-6 | For an agent whose input row is not recognized (today Codex), and for automatic acceptance, the earlier read-only way and the approval before sending remain |
+| L-6 | For an agent whose input row is not recognized (Codex until `adapter-14`), and for automatic acceptance, the earlier read-only way and the approval before sending remain |
 | L-7 | The text the agent gets: Weavr's sentence, then `<WR id><User/><Q/><Time/></WR>` |
 | M-1 | The sign of a shared pane is only a red `●` |
 | M-2 | Right click on a tab: share, stop sharing, end the terminals in the tab (asks for confirmation with their number) |

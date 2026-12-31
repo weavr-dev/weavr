@@ -69,13 +69,13 @@ fn setup_drafts(server: &str) -> Pair {
     setup_approving(server, "answers")
 }
 
-/// `{claude}`, `{agy}` and `{codex}` in `command` stand for the test agents.
+/// `{claude}`, `{agy}` and `{cursor}` in `command` stand for the test agents.
 fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     let bin = tempfile::tempdir().unwrap();
     let agy = bin.path().join("agy.exe");
     std::fs::copy(fake_provider(), &agy).unwrap();
-    let codex = bin.path().join("codex.exe");
-    std::fs::copy(fake_provider(), &codex).unwrap();
+    let cursor = bin.path().join("cursor-agent.exe");
+    std::fs::copy(fake_provider(), &cursor).unwrap();
     let opencode = bin.path().join("opencode.exe");
     std::fs::copy(fake_provider(), &opencode).unwrap();
     let claude = bin.path().join("claude.exe");
@@ -89,7 +89,7 @@ fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     let known = |part: &&str| {
         part.replace("{claude}", &claude.display().to_string())
             .replace("{agy}", &agy.display().to_string())
-            .replace("{codex}", &codex.display().to_string())
+            .replace("{cursor}", &cursor.display().to_string())
             .replace("{opencode}", &opencode.display().to_string())
     };
     let command: Vec<String> = command.iter().map(known).collect();
@@ -617,7 +617,7 @@ async fn a_question_no_agent_can_answer_is_answered_by_its_owner() {
     };
     answered_by_its_owner(&setup_with(
         &server,
-        &["{codex}"],
+        &["{cursor}"],
         &["--approve", "nothing"],
     ));
 }

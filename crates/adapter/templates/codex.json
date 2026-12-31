@@ -3,7 +3,24 @@
   "name": "Codex",
   "programs": ["codex"],
   "rows": 14,
+  "input": { "prompt": "›", "hint": "dim", "says": ["Ask Codex to do anything"] },
+  "answer": {
+    "skip": [" background terminal running", " background terminals running"],
+    "skip_starts": ["Worked for ", "▸ Worked for ", "• Started `/root/", "• Completed `/root/", "• Interrupted `/root/"]
+  },
+  "background": {
+    "hidden": ["› Viewing sub-agent"],
+    "above": { "background terminal running": "shell", "background terminals running": "shell" },
+    "begun": [
+      {
+        "kind": "subagent",
+        "starts": "• Started `/root/{name}`",
+        "ends": ["• Completed `/root/{name}`", "• Interrupted `/root/{name}`"]
+      }
+    ]
+  },
   "rules": [
+    { "stage": null, "row_starts": ["› viewing sub-agent"] },
     { "stage": "waiting", "any": ["allow command?", "approval required"] },
     { "stage": "waiting", "any": ["enter to confirm or esc to cancel", "enter to submit | esc to cancel"] },
     { "stage": "waiting", "any": ["enter to submit answer", "enter to submit all", "submit with unanswered questions?", "implement this plan?"] },
