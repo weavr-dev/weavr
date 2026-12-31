@@ -39,8 +39,17 @@ function Write-Release($name, $sha256, $url, [switch]$WithoutCore) {
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
     if (-not $sha256) { $sha256 = Get-Sha256 $zip }
     if (-not $url) { $url = "$script:base/releases/files/weavr-$name-windows-x86_64.zip" }
-    $manifest = @{ version = "0.1.0"; commit = "test"; targets = @{ "windows-x86_64" = @{ url = $url; sha256 = $sha256 } } }
+    $manifest = @{ version = "0.1.0"; commit = "test"; targets = @{ "windows-x86_64" = @{ version = "0.1.0-$name"; url = $url; sha256 = $sha256 } } }
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $serve "releases\$name.json") -Encoding ascii
+    # GitHub's half: the same SHA-256 under the tag of that version.
+    Set-AtGithub $name "$sha256  weavr-0.1.0-$name-windows-x86_64.zip"
+}
+
+function Set-AtGithub($name, $text) {
+    $there = Join-Path $serve "releases\github\weavr-dev\weavr\releases\download\v0.1.0-$name"
+    New-Item -ItemType Directory -Force $there | Out-Null
+    Set-Content -Path (Join-Path $there "SHA256SUMS") -Value $text -Encoding ascii
+    if (-not $text) { Remove-Item (Join-Path $there "SHA256SUMS") }
 }
 
 function Invoke-Installer($vars, $before) {
@@ -76,6 +85,16 @@ New-Item -ItemType Directory -Force $serve | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "install.ps1") (Join-Path $serve "install.ps1")
 Write-Release "latest" $null $null
 Write-Release "9.9.9" ("0" * 64) $null
+# What the site offers is whole by its own list, but GitHub knows another file, or none.
+Write-Release "9.9.4" $null $null
+Set-AtGithub "9.9.4" "$("3" * 64)  weavr-0.1.0-9.9.4-windows-x86_64.zip"
+Write-Release "9.9.3" $null $null
+Set-AtGithub "9.9.3" ""
+Write-Release "9.9.2" $null $null
+Set-AtGithub "9.9.2" "$("4" * 64)  weavr-0.1.0-9.9.2-other.zip"
+# A network that blocks GitHub answers with a page of its own.
+Write-Release "9.9.1" $null $null
+Set-AtGithub "9.9.1" "<html>blocked</html>"
 Write-Release "9.9.8" $null "http://example.com/weavr.zip"
 Write-Release "0.0.1" $null $null -WithoutCore
 # The files are elsewhere, as at GitHub: once behind a forwarding, and once nobody answers there.
@@ -128,7 +147,9 @@ try {
     $env:WEAVR_HOME = $weavrHome
     $daemon = Start-Process -FilePath $exePath -ArgumentList @("daemon", "run") -PassThru -WindowStyle Hidden
     Remove-Item Env:WEAVR_HOME
-    Start-Sleep -Seconds 2
+    # Until it has written where it is: a busy machine takes longer than any fixed pause.
+    $deadline = (Get-Date).AddSeconds(60)
+    while (-not (Test-Path (Join-Path $weavrHome "daemon.json")) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
     $out = Invoke-Installer $common
     $renamed = @(Get-ChildItem $installDir -Filter "weavr.old-*.exe").Count -ge 1 -and @(Get-ChildItem $installDir -Filter "weavr-core.old-*.exe").Count -ge 1
     Check "update while running" ((Test-Path $exePath) -and (Test-Path $corePath) -and $renamed -and -not $daemon.HasExited -and $out -match "weavr \d") $out
@@ -156,6 +177,15 @@ try {
     $before = (Get-Sha256 $exePath) + (Get-Sha256 $corePath)
     $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.5" })
     Check "and it is compared like any other" ($out -match "checksum|toplam" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
+
+    foreach ($none in "9.9.4", "9.9.3", "9.9.2") {
+        $out = Invoke-Installer ($common + @{ WEAVR_VERSION = $none })
+        Check "what GitHub does not name so is not installed ($none)" ($out -match "GitHub" -and $out -notmatch "installed weavr|kuruldu" -and ((Get-Sha256 $exePath) + (Get-Sha256 $corePath)) -eq $before) $out
+    }
+    $out = Invoke-Installer ($common + @{ WEAVR_VERSION = "9.9.1" })
+    Check "where GitHub cannot be asked, that is said and it goes on" ($out -match "with GitHub|GitHub'dakiyle" -and $out -match "installed weavr|kuruldu") $out
+    $out = Invoke-Installer $common
+    Check "nothing is said of GitHub where it names the same file" ($out -notmatch "GitHub" -and $out -match "installed weavr|kuruldu") $out
 
     $out = Invoke-Installer @{ WEAVR_RELEASES_URL = "http://example.com/releases"; WEAVR_INSTALL_DIR = $installDir; WEAVR_NO_MODIFY_PATH = "1" }
     Check "plain HTTP releases are refused" ($out -match "HTTPS") $out
