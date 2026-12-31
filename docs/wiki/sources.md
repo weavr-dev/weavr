@@ -109,7 +109,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr fe
 | A line in the app offers the skill | weavr-app `locales/en.json:723` (`key:teach.missing`) |
 | The nine tools and their commands | weavr `crates/adapter/templates/cursor.json:4` (`"programs"`) |
 | Who answers: only with a tested read-only way | weavr `crates/adapter/src/features.rs:22` (`pub fn can_answer`) |
-| Codex is not tested for it | weavr `crates/adapter/src/features.rs:51` (`support(codex, Feature::ReadOnly)`) |
+| Codex is not asked | weavr `crates/adapter/src/features.rs:51` (`support(codex, Feature::ReadOnly)`) |
 | The app offers four tools | weavr-app `crates/model/src/launch.rs:45` (`Provider::ALL`) |
 | Starting from the command | `weavr agents start --help`: [TASK] |
 | States in the list | weavr `apps/weavr/messages/en.json:57` (`key:agents.state.background`) |
