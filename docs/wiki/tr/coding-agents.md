@@ -23,7 +23,7 @@ Weavr kendi ajanını getirmez. Senin kurduğun kodlama ajanlarıyla çalışır
 | Cline | `cline` | Evet | Komutunu kendin yaz | Hayır |
 | Cursor | `cursor-agent` | Evet | Komutunu kendin yaz | Hayır |
 
-Uygulamanın **Yeni terminal** penceresi ilk dördünü sunar; ötekiler için bir kabuk aç ve komutunu yaz. "Weavr başlatabilir" sözü terminal arayüzü ve `weavr agents start` komutu içindir.
+Uygulamanın **Yeni terminal** penceresi, bu bilgisayarda kurulu olan ve Weavr'ın başlatabildiği ajanları sunar; ötekiler için bir kabuk aç ve komutunu yaz. Bu pencereden en çok başlattığın en üstte durur. Yalnız senin buradan başlattıkların sayılır ve sayılar bu bilgisayarda kalır.
 
 Başka her program da Weavr'da çalışır. Yalnızca durumu görünmez.
 

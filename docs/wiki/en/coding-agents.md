@@ -23,7 +23,7 @@ Weavr brings no agent of its own. It works with the coding agents that you insta
 | Cline | `cline` | Yes | Type its command yourself | No |
 | Cursor | `cursor-agent` | Yes | Type its command yourself | No |
 
-In the app the **New terminal** window offers the first four; for the others open a shell and type the command. "Weavr can start it" means the terminal interface and `weavr agents start`.
+In the app the **New terminal** window offers those that are installed on this computer and that Weavr can start; for the others open a shell and type the command. What you start most often from this window stands first. Only your own starts from it count, and the counts stay on this computer.
 
 Any other program runs in Weavr too. It just has no state.
 

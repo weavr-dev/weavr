@@ -1189,7 +1189,7 @@
   "tui.updates.about_automatic": "Once a day Weavr looks at weavr.dev for a new version and installs it if GitHub names the same file. No terminal ends for it.",
   "tui.updates.about_look": "Asks weavr.dev now, and installs nothing yet.",
   "tui.updates.about_look_install": "Asks weavr.dev now and installs what is new. No terminal ends for it.",
-  "tui.updates.about_build": "This is build {commit}.",
+  "tui.updates.about_build": "This is build {commit}.",
   "tui.updates.app": "the app {build}",
   "tui.updates.restart": "Restart Weavr now…",
   "tui.updates.about_available": "Downloads it and puts it in place. No terminal ends for it.",
