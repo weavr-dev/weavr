@@ -118,6 +118,8 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::AgentExplain { .. }
         | Request::AgentTemplate { .. }
         | Request::UpdateStatus { .. }
+        // Refused of anybody else, see `usage`.
+        | Request::UsageTold { .. }
         | Request::HistoryBar
         | Request::ReadNotes
         | Request::CountStatus

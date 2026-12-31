@@ -22,6 +22,8 @@ pub(crate) mod streams;
 mod typed;
 mod usage;
 
+pub use usage::hand_on_limits;
+
 use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1308,6 +1310,7 @@ impl Handler for DaemonHandler {
                 let start = || self.start_request(request, by.as_ref());
                 self.starts.counted(self, &caller, start)
             }
+            Request::UsageTold { limits } => self.usage_told(limits, &caller),
             Request::RemoteStatus {} => {
                 self.windows.told(caller.pid());
                 self.remote_status()
@@ -1450,6 +1453,8 @@ impl Handler for DaemonHandler {
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
             Request::HistoryBar => self.history_bar.status(),
+            // Only answered through `handle_from`, which knows the caller.
+            Request::UsageTold { .. } => refusal("caller_unverified"),
             #[cfg(feature = "lock-messages")]
             Request::ReadNotes => self.talk.read_notes(),
             Request::CountStatus => self.count.status(),

@@ -102,3 +102,68 @@ async fn a_tool_that_hangs_disturbs_nobody() {
     let gone = || std::fs::remove_file(tools.bin.path().join("codex.exe")).is_ok();
     assert!(wait_until(Duration::from_secs(5), gone));
 }
+
+/// U-3: Claude Code gets the status line, and what it is told there reaches the service. From
+/// outside a session nobody can make something up.
+#[tokio::test]
+async fn what_claude_code_tells_its_status_line_is_known() {
+    let tools = Tools::new();
+    let claude = tools.bin.path().join("claude.exe");
+    std::fs::copy(fake_provider(), &claude).unwrap();
+    let told = tools.bin.path().join("told.json");
+    std::fs::write(
+        &told,
+        r#"{"rate_limits":{"five_hour":{"used_percentage":20}}}"#,
+    )
+    .unwrap();
+    let work = tools.bin.path().display().to_string();
+    let start = |program: &str, args: &[&str]| Request::StartSession {
+        alias: None,
+        program: Some(program.to_owned()),
+        args: args.iter().map(|a| (*a).to_owned()).collect(),
+        cwd: work.clone().into(),
+        cols: 80,
+        rows: 24,
+    };
+    let mut conn = connected(tools.home.path()).await;
+    conn.call(start(&claude.display().to_string(), &[]))
+        .await
+        .unwrap();
+    let file = tools.home.path().join("claude-status-line.json");
+    let settings = std::fs::read_to_string(&file).unwrap();
+    assert!(settings.contains("--status-line"), "{settings}");
+    let known = tools.ask(UsageLook::Running).await;
+    let claude = known.iter().find(|t| t.tool == "claude-code").unwrap();
+    assert_eq!(claude.trouble.as_deref(), Some("not_yet"));
+
+    let limits = vec![];
+    let outside = conn.call(Request::UsageTold { limits }).await.unwrap();
+    assert!(
+        matches!(outside, Response::Error { ref code } if code == "not_in_session"),
+        "{outside:?}"
+    );
+
+    let line = tools.bin.path().join("line.cmd");
+    let core = CORE;
+    std::fs::write(
+        &line,
+        format!("@\"{core}\" --status-line < \"{}\"\r\n", told.display()),
+    )
+    .unwrap();
+    conn.call(start(
+        "cmd.exe",
+        &["/d", "/k", "call", &line.display().to_string()],
+    ))
+    .await
+    .unwrap();
+    let ends = Instant::now() + Duration::from_secs(15);
+    loop {
+        let known = tools.ask(UsageLook::Known).await;
+        let claude = known.iter().find(|t| t.tool == "claude-code");
+        if claude.is_some_and(|t| t.limits.first().is_some_and(|l| l.used_percent == 20)) {
+            break;
+        }
+        assert!(Instant::now() < ends, "{known:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}

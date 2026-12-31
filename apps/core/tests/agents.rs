@@ -470,7 +470,9 @@ fn an_agent_is_started_with_a_model_and_a_task_and_waited_for() {
     let given = std::fs::read_to_string(&log).unwrap();
     let given: Vec<&str> = given.trim_end_matches('\u{1e}').split('\u{1f}').collect();
     assert_eq!(given[..3], ["--model", "opus", "--session-id"], "{given:?}");
-    assert_eq!(given[4..], ["--", task]);
+    // `adapter-16`: its status line stands before the task.
+    assert_eq!(given[4], "--settings");
+    assert_eq!(given[6..], ["--", task]);
 
     // One that asks its owner something is not done, and one that goes on is not either.
     let out = home.weavr(&[

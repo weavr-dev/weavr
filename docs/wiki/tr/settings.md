@@ -53,7 +53,7 @@ Son ikisi için:
 
 ### Kullanım
 
-Hesaplarının ne kadarını kullandığın ve her limitin ne zaman yenileneceği. Weavr bunu ajanın kendi programına sorar, giriş bilgilerini okumaz; değerler bu bilgisayarda kalır. Codex ve Antigravity söylüyor. Söylemeyen araç da bununla birlikte yazılır.
+Hesaplarının ne kadarını kullandığın ve her limitin ne zaman yenileneceği. Weavr bunu ajanın kendi programına sorar, giriş bilgilerini okumaz; değerler bu bilgisayarda kalır. Codex ve Antigravity söylüyor; Claude Code da, Weavr'ın açtığı bir terminalde ilk cevabından sonra. Kendi durum satırın varsa söylemez. Söylemeyen araç da bununla birlikte yazılır.
 
 | Ayar | Seçenekler | Başlangıçta |
 | --- | --- | --- |

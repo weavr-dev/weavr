@@ -29,6 +29,7 @@ mod team_keys;
 mod teams;
 mod updates;
 
+pub use daemon::hand_on_limits;
 pub use updates::{look_for_a_cure, update_alone};
 
 /// Where the service keeps its state (`weavr-client`).

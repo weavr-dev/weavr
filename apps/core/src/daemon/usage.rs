@@ -2,14 +2,17 @@
 //! memory and goes only to the person's own surfaces (U-7): no log names a value.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::io::Read;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_adapter::NoUsage;
+use weavr_adapter::{NoUsage, TELLS_BY_ITSELF, settings_folder};
+use weavr_client::StatePaths;
+use weavr_session::CommandSpec;
 use weavr_types::{Provider, UsageLimit};
 
-use super::DaemonHandler;
-use crate::ipc::{Response, ToolUsage, UsageLook};
+use super::{DaemonHandler, nothing};
+use crate::ipc::{Caller, Request, Response, ToolUsage, UsageLook, refusal};
 
 /// U-2, AC-2: a tool that has not answered by then is ended.
 const TOOL_LIMIT: Duration = Duration::from_secs(20);
@@ -19,8 +22,10 @@ const STILL_NEW: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct Usage {
-    /// By the tool's stable name. Held while the tools are asked.
+    /// By the tool's stable name.
     said: Mutex<BTreeMap<&'static str, Told>>,
+    /// Held while the tools are asked.
+    asking: Mutex<()>,
 }
 
 struct Told {
@@ -33,7 +38,27 @@ struct Told {
 
 type Answer = Result<Vec<UsageLimit>, NoUsage>;
 
+/// Claude Code is not asked: it tells its status line.
+fn tells_by_itself(tool: &str) -> bool {
+    tool == TELLS_BY_ITSELF.id()
+}
+
 impl Usage {
+    fn said(&self) -> MutexGuard<'_, BTreeMap<&'static str, Told>> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn told(&self, provider: Provider, limits: Vec<UsageLimit>, now_ms: i64) {
+        let told = Told {
+            provider,
+            asked: Instant::now(),
+            limits,
+            read_at_ms: Some(now_ms),
+            trouble: None,
+        };
+        self.said().insert(provider.id(), told);
+    }
+
     /// `running`: the tools with an agent here, by their stable name and the one for people.
     fn look(
         &self,
@@ -42,16 +67,20 @@ impl Usage {
         now_ms: i64,
         ask: impl Fn(Provider) -> Answer + Sync,
     ) -> Vec<ToolUsage> {
-        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        // What is known already waits for nobody who asks.
+        let _asking = (look != UsageLook::Known)
+            .then(|| self.asking.lock().unwrap_or_else(PoisonError::into_inner));
+        let said = self.said();
         let wanted = Provider::ALL.into_iter().filter(|p| {
             let new = said
                 .get(p.id())
                 .is_some_and(|t| t.asked.elapsed() < STILL_NEW);
             let meant = running.contains_key(p.id())
                 || (look == UsageLook::Installed && weavr_adapter::is_installed(*p));
-            weavr_adapter::says_usage(*p) && meant && !new
+            look != UsageLook::Known && weavr_adapter::says_usage(*p) && meant && !new
         });
         let wanted: Vec<Provider> = wanted.collect();
+        drop(said);
         let answers: Vec<(Provider, Answer)> = std::thread::scope(|scope| {
             let ask = &ask;
             let asked: Vec<_> = wanted
@@ -63,6 +92,7 @@ impl Usage {
             };
             asked.into_iter().map(answer).collect()
         });
+        let mut said = self.said();
         for (provider, answer) in answers {
             let told = said.entry(provider.id()).or_insert(Told {
                 provider,
@@ -85,10 +115,10 @@ impl Usage {
         tools.extend(others.map(|(id, name)| ToolUsage {
             tool: id.clone(),
             name: name.clone(),
-            says: false,
+            says: tells_by_itself(id),
             limits: Vec::new(),
             read_at_ms: None,
-            trouble: None,
+            trouble: tells_by_itself(id).then(|| "not_yet".to_owned()),
         }));
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         tools
@@ -108,7 +138,81 @@ impl Told {
     }
 }
 
+/// `weavr-core --status-line`: hands on what Claude Code says on the standard input.
+pub fn hand_on_limits() {
+    let told = std::io::stdin().take(MOST_TOLD);
+    let told = serde_json::from_reader::<_, serde_json::Value>(told).ok();
+    let Some(limits) = told.and_then(|told| weavr_adapter::limits_told(&told)) else {
+        return;
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let (Ok(runtime), Ok(paths)) = (runtime, StatePaths::resolve()) else {
+        return;
+    };
+    runtime.block_on(async {
+        let told = async {
+            let mut service = weavr_client::connect(&paths).await?;
+            service.call(Request::UsageTold { limits }).await
+        };
+        // The next one says it again.
+        let _ = tokio::time::timeout(Duration::from_secs(5), told).await;
+    });
+}
+
+/// Far more than Claude Code says.
+const MOST_TOLD: u64 = 1 << 20;
+
+/// More limits than this no account has.
+const MOST_LIMITS: usize = 16;
+
 impl DaemonHandler {
+    /// The arguments of a Claude Code with a status line that tells its limits, unless its person
+    /// has one (U-3).
+    pub(super) fn telling_limits(&self, spec: &CommandSpec) -> Vec<String> {
+        let program = spec.program.as_deref();
+        let home = weavr_client::user_home();
+        let settings = home.and_then(|home| settings_folder(&home, program, &spec.args));
+        let Some(settings) = settings else {
+            return spec.args.clone();
+        };
+        let free = !weavr_adapter::has_status_line(&settings, &spec.cwd);
+        // Written each time: without the file Claude Code would not start.
+        let file = free.then(|| self.status_line_file()).flatten();
+        weavr_adapter::with_status_line(program, &spec.args, file.as_deref())
+    }
+
+    fn status_line_file(&self) -> Option<String> {
+        let own = std::env::current_exe().ok()?;
+        let settings = weavr_adapter::status_line_settings(&own, weavr_client::STATUS_LINE)?;
+        let file = self.paths.root.join(weavr_adapter::STATUS_LINE_FILE);
+        let is_there = std::fs::read(&file).is_ok_and(|text| text == settings.as_bytes());
+        if !is_there && let Err(e) = crate::files::write(&file, settings.as_bytes()) {
+            tracing::warn!(kind = ?e.kind(), "the file with the status line could not be written");
+            return None;
+        }
+        file.to_str().map(str::to_owned)
+    }
+
+    /// A person needs no such request, and a program outside could only make something up.
+    pub(super) fn usage_told(&self, mut limits: Vec<UsageLimit>, caller: &Caller) -> Response {
+        if self.session_of(caller).is_none() {
+            return refusal("not_in_session");
+        }
+        limits.truncate(MOST_LIMITS);
+        for limit in &mut limits {
+            limit.used_percent = limit.used_percent.min(100);
+            limit.about = limit
+                .about
+                .take()
+                .map(|about| about.chars().take(80).collect());
+        }
+        self.usage
+            .told(TELLS_BY_ITSELF, limits, weavr_client::now_ms());
+        nothing()
+    }
+
     pub(super) fn usage(&self, look: UsageLook) -> Response {
         let seen = self.agents_seen().unwrap_or_default();
         let known = seen.into_iter().filter(|agent| agent.known);
@@ -171,6 +275,21 @@ mod tests {
         // Again at once, from another window.
         usage.look(UsageLook::Running, &running(&["codex"]), 8, ask);
         assert_eq!(asked.load(Relaxed), 1);
+    }
+
+    /// U-3: it says it by itself, and nobody who asks another tool holds that up.
+    #[test]
+    fn what_claude_code_tells_is_kept_and_it_is_never_asked() {
+        let (usage, runs) = (Usage::default(), running(&["claude-code"]));
+        let never = |_: Provider| panic!("asked");
+        let before = usage.look(UsageLook::Running, &runs, 5, never);
+        assert!(before[0].says && before[0].trouble.as_deref() == Some("not_yet"));
+        usage.told(Provider::ClaudeCode, limit(91), 7);
+        let _asking = usage.asking.lock().unwrap();
+        let after = usage.look(UsageLook::Known, &running(&["codex"]), 9, never);
+        let claude = after.iter().find(|t| t.tool == "claude-code").unwrap();
+        assert_eq!((&claude.limits, claude.read_at_ms), (&limit(91), Some(7)));
+        assert_eq!(claude.trouble, None);
     }
 
     /// AC-4: the old value stays with its time.

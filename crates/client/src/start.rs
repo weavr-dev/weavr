@@ -67,6 +67,9 @@ pub const WITH_PARENT: &str = "--with-parent";
 /// Tells the service's program to install a newer version, print an [`UpdateView`] and end.
 pub const UPDATE_ALONE: &str = "--update";
 
+/// Tells the service's program to hand on what Claude Code tells its status line (`adapter-16`).
+pub const STATUS_LINE: &str = "--status-line";
+
 /// Installs a newer version without a running service: a release whose service does not start
 /// is then not the last one this computer gets. `None`: the program cannot do it.
 pub fn update_alone(paths: &StatePaths, program: &Path) -> Option<UpdateView> {

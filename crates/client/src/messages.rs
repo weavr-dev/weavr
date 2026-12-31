@@ -83,7 +83,7 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 26: [`Request::ReadNotes`], [`Request::ReadNotesSet`].
 ///
-/// 27: [`Request::Usage`].
+/// 27: [`Request::Usage`], [`Request::UsageTold`].
 pub const CONTRACT: u32 = 27;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
@@ -489,6 +489,11 @@ pub enum Request {
     Usage {
         look: UsageLook,
     },
+    /// What a tool in a session said by itself about the limits of its account; [`Response::Json`]
+    /// with nothing in it. Only from inside a session.
+    UsageTold {
+        limits: Vec<UsageLimit>,
+    },
     /// The daily count (`count-1`); [`Response::Count`], as for the three below. Sends nothing.
     CountStatus,
     /// A window in front would show the question now. `ask` in the answer is true for the first
@@ -811,6 +816,8 @@ pub enum LineCase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageLook {
+    /// Of none: what is known already.
+    Known,
     /// Of the tools with an agent that runs here.
     Running,
     /// Of every tool on this computer that can say it.
@@ -831,6 +838,7 @@ pub struct ToolUsage {
     #[serde(default)]
     pub read_at_ms: Option<i64>,
     /// Why it said nothing since: `not_installed`, `too_old`, `timed_out`, `refused`, `unreadable`.
+    /// `not_yet`: it tells it by itself, and has not done so.
     #[serde(default)]
     pub trouble: Option<String>,
 }

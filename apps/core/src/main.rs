@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use weavr_client::{StatePaths, UPDATE_ALONE, WITH_PARENT};
+use weavr_client::{STATUS_LINE, StatePaths, UPDATE_ALONE, WITH_PARENT};
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -18,6 +18,11 @@ fn main() -> ExitCode {
         (Some("--version"), None) => {
             // The whole build, as the running service names itself: a surface compares them.
             let _ = writeln!(std::io::stdout(), "weavr-core {}", weavr_client::BUILD);
+            return ExitCode::SUCCESS;
+        }
+        (Some(STATUS_LINE), None) => {
+            // Whatever comes of it, nothing is shown there.
+            weavr_core::hand_on_limits();
             return ExitCode::SUCCESS;
         }
         (Some(UPDATE_ALONE), None) => {

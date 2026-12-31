@@ -53,7 +53,7 @@ About the last two:
 
 ### Usage
 
-How much of your accounts is used, and when each limit is full again. Weavr asks the program of the agent itself and reads no login; the values stay on this computer. Codex and Antigravity tell it. A tool that does not is named with that.
+How much of your accounts is used, and when each limit is full again. Weavr asks the program of the agent itself and reads no login; the values stay on this computer. Codex and Antigravity tell it, and Claude Code after its first answer in a terminal that Weavr started, unless you have a status line of your own. A tool that does not is named with that.
 
 | Setting | Choices | At the start |
 | --- | --- | --- |

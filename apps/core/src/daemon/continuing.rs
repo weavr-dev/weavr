@@ -55,6 +55,7 @@ impl DaemonHandler {
             let used = self.registry.used_names(&spec.cwd);
             spec.args = naming(spec.program.as_deref(), &spec.args, &random, &used);
         }
+        spec.args = self.telling_limits(&spec);
         spec
     }
 

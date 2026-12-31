@@ -314,6 +314,14 @@ mod agent {
             std::env::args().nth(at + 1).or(Some(String::new()))
         };
         let (new, resumed) = (named("--session-id"), named("--resume"));
+        // Another option after it is not its value.
+        let resumed = resumed.map(|id| {
+            if id.starts_with('-') {
+                Default::default()
+            } else {
+                id
+            }
+        });
         // Started with neither it begins one of its own, as the real one does.
         let id = new.clone().or(resumed.clone());
         let id = id.or_else(|| Some(own_id(0))).filter(|_| record.is_some());
