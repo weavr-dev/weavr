@@ -58,3 +58,45 @@ fn claude_asks_antigravity_through_weavr_mcp() {
         "{result}"
     );
 }
+
+/// `adapter-14`: what Codex left running is listed until it ends, and a question could be typed in.
+/// Codex asks whether it may trust a folder it does not know, which only its owner answers: name
+/// one that it trusts already in `WEAVR_TRUSTED_FOLDER`. Nothing in it is changed.
+#[test]
+#[ignore = "calls the real Codex, in a folder it trusts"]
+fn codexs_subagent_and_command_are_listed_until_they_end() {
+    let folder = std::env::var("WEAVR_TRUSTED_FOLDER").unwrap();
+    let codex = std::env::var("WEAVR_PROVIDER_CODEX").unwrap_or("codex".into());
+    let home = TestHome::new();
+    let task = "Start a sub-agent named one that runs the shell command `python -c \"import time; \
+        time.sleep(30)\"` and then says done. Do not wait for it. Also start the shell command \
+        `python -c \"import time; time.sleep(50)\"` so that it goes on in the background \
+        (yield_time_ms 1). Then end your turn at once with the word OK. Change no file.";
+    let start = ["session", "start", "--name", "cx", "--cwd", &folder, "--"];
+    let out = home.weavr(&[&start[..], &[&codex, task]].concat());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let seen = || {
+        let agents = home.weavr(&["agents", "--json"]);
+        let agents: serde_json::Value = serde_json::from_slice(&agents.stdout).unwrap();
+        let agent = &agents[0];
+        let work = agent["background"].as_array().cloned().unwrap_or_default();
+        let work = work.iter().map(|w| format!("{} {}", w["kind"], w["name"]));
+        let seen = (agent["state"].clone(), work.collect::<Vec<_>>());
+        println!("{seen:?}");
+        seen
+    };
+    let (one, shell) = (r#""subagent" "one""#, r#""shell" null"#);
+    let until = |state: &str, work: &[&str]| {
+        let reached = wait_until(Duration::from_secs(90), || {
+            let (now, runs) = seen();
+            now == state && runs == work
+        });
+        assert!(reached, "{state} {work:?}");
+    };
+    until("idle", &[one, shell]);
+    let told = home.weavr(&["agents", "explain", "cx", "--json"]);
+    let told: serde_json::Value = serde_json::from_slice(&told.stdout).unwrap();
+    assert_eq!(told["input"], "empty", "{told}");
+    until("idle", &[shell]);
+    until("idle", &[]);
+}

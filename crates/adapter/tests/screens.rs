@@ -1,7 +1,7 @@
 //! What Weavr makes of whole screens recorded from the tools (`adapter-5` AC-1–AC-3,
 //! `adapter-6` AC-2–AC-4): Claude Code 2.1.357, OpenCode 2.0.32, Antigravity 1.6.3, Qwen Code
-//! 0.29.4, Gemini CLI 0.74.1, Copilot CLI 1.0.129 and Cline 3.0.77, with invented projects and,
-//! for the last four, an invented model. Each is a file under `screens/<tool>/`, as the terminal
+//! 0.29.4, Gemini CLI 0.74.1, Copilot CLI 1.0.129, Cline 3.0.77 and Codex 0.180.0, with invented projects and,
+//! for four of them, an invented model. Each is a file under `screens/<tool>/`, as the terminal
 //! had it; the settings, the transcript and Qwen Code's banner are shortened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -77,6 +77,7 @@ fn ac_2_a_view_its_owner_opened_does_not_tell_the_stage() {
         ("claude-code", "rewind-menu"),
         ("claude-code", "command-details"),
         ("qwen", "model-menu"),
+        ("codex", "subagent-view"),
     ];
     let unknown = wrong(None, &opened);
     assert!(unknown.is_empty(), "{unknown:#?}");
@@ -133,6 +134,12 @@ fn ac_3_an_agent_that_finished_is_idle_and_what_it_started_is_known() {
         ("copilot", "finished"),
         ("copilot", "subagent-works"),
         ("cline", "finished"),
+        ("codex", "finished"),
+        ("codex", "interrupted"),
+        ("codex", "subagent"),
+        ("codex", "background"),
+        ("codex", "background-narrow"),
+        ("codex", "background-ended"),
     ];
     let wrong = wrong(Some(Stage::Idle), &done);
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -184,7 +191,50 @@ fn an_agent_in_the_middle_of_its_turn_works() {
         ("gemini", "tool-works"),
         ("copilot", "works"),
         ("cline", "works"),
+        ("codex", "background-working"),
     ];
     let wrong = wrong(Some(Stage::Working), &busy);
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `adapter-14`: Codex counts its commands above the input row and tells of its subagents where
+/// they began and ended.
+#[test]
+fn codexs_work_in_the_background_is_read_above_its_input_row() {
+    let templates = Templates::load(None);
+    let codex = templates.by_id("codex").unwrap();
+    let shown = |text: &str| codex.background(text).map(|b| b.children);
+    let on = |name: &str| shown(&screen("codex", name));
+    let subagent = |name: &str| Child::new(Kind::Subagent, Some(name.into()));
+    let shell = || Child::new(Kind::Shell, None);
+    assert_eq!(on("subagent"), Some(vec![subagent("one")]));
+    let both = Some(vec![subagent("timer"), shell()]);
+    assert_eq!(on("background"), both);
+    assert_eq!(on("background-working"), both);
+    let three = vec![subagent("one"), shell(), shell()];
+    assert_eq!(on("background-narrow"), Some(three.clone()), "one of two");
+    let interrupted = [three, vec![shell()]].concat();
+    assert_eq!(on("interrupted"), Some(interrupted));
+    for none in ["finished", "background-ended"] {
+        assert_eq!(on(none), Some(vec![]), "{none}");
+    }
+    // A menu in its place, and another agent's work.
+    assert_eq!(on("new-menu"), None);
+    assert_eq!(on("subagent-view"), None);
+    // Cut in a narrow window, and words of an answer.
+    let full = screen("codex", "background-narrow");
+    let row = "  2 background terminals running · /ps to vi";
+    for cut in ["  2 background terminals runn", "  2 backgro"] {
+        assert_eq!(
+            shown(&full.replace(row, cut)),
+            on("background-narrow"),
+            "{cut}"
+        );
+    }
+    let answer = "• 2 background terminals running, I think\n  Worked for 3s • 12:55";
+    assert_eq!(shown(&full.replace(row, answer)), on("subagent"));
+    let last = "  2 background terminals running late";
+    assert_eq!(shown(&full.replace(row, last)), on("subagent"));
+    let words = "• Started `npm run dev`";
+    assert_eq!(shown(&full.replace(row, words)), on("subagent"));
 }

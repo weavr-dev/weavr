@@ -1,0 +1,12 @@
+  >_ OpenAI Codex (v0.180.0)
+     C:\code\api
+› Start a sub-agent named one that runs the shell command python -c "import time; time.sleep(45)"
+  and then says done. Do not wait for it; end your turn at once with the word OK. Change no file.
+• Started `/root/one`
+• OK
+  Worked for 4s • 12:57
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low · C:\code\api · Start sub-agent one · Main [default]
+  ← for agents · ? for shortcuts

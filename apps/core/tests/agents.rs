@@ -176,7 +176,7 @@ fn an_unverified_provider_is_refused_with_its_reason() {
     );
     let features = home.weavr(&["agents", "features", "cx", "--json"]);
     let features: serde_json::Value = serde_json::from_slice(&features.stdout).unwrap();
-    assert_eq!(features["read_only"], "unverified");
+    assert_eq!(features["read_only"], "no");
     assert_eq!(features["provider"], "codex");
     let agents = home.weavr(&["agents", "--json"]);
     let agents: serde_json::Value = serde_json::from_slice(&agents.stdout).unwrap();

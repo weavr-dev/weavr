@@ -59,7 +59,7 @@ mod tests {
         assert!(can_answer(Provider::Antigravity).is_ok());
         assert!(can_answer(Provider::OpenCode).is_ok());
         let codex = Provider::Codex;
-        assert_eq!(support(codex, Feature::ReadOnly), Support::Unverified);
+        assert_eq!(support(codex, Feature::ReadOnly), Support::No);
         assert_eq!(
             can_answer(codex),
             Err(Refusal {
