@@ -108,13 +108,30 @@ const PLAIN: &[u8] = b"\x1b[m";
 /// A history line's end: plain colours, then a line feed.
 const LINE_END: &[u8] = b"\x1b[m\r\n";
 
-/// The full snapshot: history, then the escape sequences that redraw the screen. The history
-/// gets what the screen leaves of `SNAPSHOT_MAX_BYTES`, so the whole fits one IPC frame.
+/// The full snapshot, for an empty terminal: history, the alternate screen if a program uses it,
+/// the escape sequences that redraw the screen, and the input modes. The history gets what the
+/// screen leaves of `SNAPSHOT_MAX_BYTES`, so the whole fits one IPC frame.
 pub fn snapshot<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8> {
-    let screen = parser.screen().contents_formatted().into_bytes();
-    let budget = SNAPSHOT_HISTORY_BYTES.min(SNAPSHOT_MAX_BYTES.saturating_sub(screen.len()));
-    let mut out = history(parser, SNAPSHOT_HISTORY_LINES, budget);
-    out.extend_from_slice(&screen);
+    let screen = parser.screen().state_formatted().into_bytes();
+    let left = SNAPSHOT_MAX_BYTES.saturating_sub(screen.len() + ALTERNATE_SCREEN.len());
+    restorable(parser, &screen, SNAPSHOT_HISTORY_BYTES.min(left))
+}
+
+/// `screen` behind what brings an empty terminal to where it is drawn: the history, of at most
+/// `history_bytes`, and the switch to the alternate screen.
+fn restorable<CB: vt100::Callbacks>(
+    parser: &mut vt100::Parser<CB>,
+    screen: &[u8],
+    history_bytes: usize,
+) -> Vec<u8> {
+    let mut out = if parser.screen().alternate_screen() {
+        let mut out = behind_alternate_screen(parser, history_bytes);
+        out.extend_from_slice(ALTERNATE_SCREEN);
+        out
+    } else {
+        history(parser, SNAPSHOT_HISTORY_LINES, history_bytes)
+    };
+    out.extend_from_slice(screen);
     out
 }
 
@@ -140,15 +157,8 @@ pub fn last<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Option<Vec<
 /// Unlike `snapshot`, the history is also there while a program covers it on the alternate
 /// screen, so it appears once the program ends.
 pub fn view_snapshot<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8> {
-    let mut out = if parser.screen().alternate_screen() {
-        let mut out = behind_alternate_screen(parser);
-        out.extend_from_slice(ALTERNATE_SCREEN);
-        out
-    } else {
-        history(parser, SNAPSHOT_HISTORY_LINES, VIEW_HISTORY_BYTES)
-    };
-    out.extend_from_slice(parser.screen().state_formatted().as_bytes());
-    out
+    let screen = parser.screen().state_formatted().into_bytes();
+    restorable(parser, &screen, VIEW_HISTORY_BYTES)
 }
 
 /// What brings a view up to date after it was left out of some output: the screen
@@ -175,8 +185,11 @@ const MOUSE_OFF: &[u8] = b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
 const WHOLE_SCREEN: &[u8] = b"\x1b[?6l\x1b[r\x1b(B\x0f";
 
 /// The history and the normal screen while a program uses the alternate one, together at most
-/// `VIEW_HISTORY_BYTES`. The session is left as it was.
-fn behind_alternate_screen<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>) -> Vec<u8> {
+/// `most` bytes. The session is left as it was.
+fn behind_alternate_screen<CB: vt100::Callbacks>(
+    parser: &mut vt100::Parser<CB>,
+    most: usize,
+) -> Vec<u8> {
     let (rows, cols) = parser.screen().size();
     // The session's own parser may be in the middle of a sequence, so another one, holding the
     // session's screen meanwhile, does the switching. Mode 47 changes nothing but the switch.
@@ -184,7 +197,7 @@ fn behind_alternate_screen<CB: vt100::Callbacks>(parser: &mut vt100::Parser<CB>)
     std::mem::swap(parser.screen_mut(), other.screen_mut());
     other.process(b"\x1b[?47l");
     let screen = other.screen().contents_formatted();
-    let left = VIEW_HISTORY_BYTES.checked_sub(screen.len());
+    let left = most.checked_sub(screen.len());
     let mut out = left.map_or_else(Vec::new, |left| {
         history(&mut other, SNAPSHOT_HISTORY_LINES, left)
     });
@@ -372,7 +385,7 @@ mod tests {
         assert!(history(&mut session, 1000, usize::MAX).is_empty());
         assert_eq!(
             snapshot(&mut session),
-            session.screen().contents_formatted().into_bytes()
+            session.screen().state_formatted().into_bytes()
         );
     }
 
@@ -464,6 +477,23 @@ mod tests {
         let (_, _, view) = replay(&view_snapshot(&mut session));
         assert!(view.screen().alternate_screen());
         assert_same_terminal(&view, &session);
+    }
+
+    /// A window that opens while a full-screen program runs has its modes, or the wheel, the arrows
+    /// and a paste would not reach it; and what was there before it is there when it ends.
+    #[test]
+    fn a_reattached_view_has_the_modes_of_a_full_screen_program() {
+        let mut session = session_with_lines(30);
+        session.process(PROGRAM);
+        let (_, _, mut view) = replay(&snapshot(&mut session));
+        assert_same_terminal(&view, &session);
+        session.process(PROGRAM_END);
+        view.process(PROGRAM_END);
+        assert_same_terminal(&view, &session);
+        assert_eq!(
+            view.screen().scrollback_len(),
+            session.screen().scrollback_len()
+        );
     }
 
     /// A program on the alternate screen hides the normal one; it is there when it ends.
