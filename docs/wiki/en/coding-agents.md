@@ -83,6 +83,16 @@ A click on such a row shows what it does, if the tool keeps a record that Weavr 
 
 Codex shows its commands only as a number, so they have no name in the list. Its sub-agents have one.
 
+## An agent as a chat
+
+In the desktop app Claude Code can go on as a chat instead of a terminal. This is experimental: first turn on **Settings → Experimental → Chat view**. Then right-click the agent and choose **GUI**. **CLI** in the same place leads back to the terminal.
+
+- The conversation stays the same, there and back. Weavr ends Claude Code and starts it again with that conversation.
+- It changes only while the agent is at rest and something was said already. If you typed something in the terminal and did not send it, Weavr asks first.
+- The chat begins with **Ask first**: before each step that needs it, you see the whole command or change and say **Allow once** or **No**. **Accept edits** and **Plan only** are beside it. There is no way to skip all questions. Back in the terminal, Claude Code has the mode it starts with.
+- Closing the window ends nothing. A share of this one terminal ends, because a chat cannot be shared.
+- A turn that runs cannot be stopped in the chat yet, and only the desktop app shows it.
+
 ## List and wait
 
 In the app the list of terminals shows every agent with its state. As commands:

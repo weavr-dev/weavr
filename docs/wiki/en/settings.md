@@ -102,6 +102,14 @@ Your own terminals in your own browser. Off until you turn it on. See [your term
 
 **Daily count** says whether Weavr may [count this computer](what-the-server-sees.md), and **What is sent** shows the exact messages. Off until you say yes. The terminal interface has the same switch: a change here holds there too.
 
+### Experimental
+
+What stands here is not finished. Turned off, everything is as before.
+
+| Setting | Choices | At the start |
+| --- | --- | --- |
+| **Chat view** | On, off. A right-click on an agent then shows CLI and GUI, see [An agent as a chat](coding-agents.md) | Off |
+
 ### About
 
 The version, the licence, the licences of Weavr's parts, and **Star it on GitHub**. Weavr asks for a star once in a line over the terminals; nothing depends on it.

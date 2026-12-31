@@ -83,6 +83,16 @@ Böyle bir satıra tıklayınca ne yaptığını görürsün; bunun için aracı
 
 Codex komutlarını yalnızca sayı olarak gösterir; bu yüzden listede adları olmaz. Alt ajanlarının adı görünür.
 
+## Sohbet olarak ajan
+
+Masaüstü uygulamasında Claude Code terminal yerine sohbet olarak sürebilir. Bu deneyseldir: önce **Ayarlar → Deneysel → Sohbet görünümü**nü aç. Sonra ajana sağ tıklayıp **GUI**'yi seç. Aynı yerdeki **CLI** terminale geri götürür.
+
+- Konuşma gidişte de dönüşte de aynı kalır. Weavr, Claude Code'u kapatıp o konuşmayla yeniden başlatır.
+- Geçiş ancak ajan boştayken ve daha önce bir şey konuşulduysa olur. Terminalde yazıp göndermediğin bir metin varsa Weavr önce sorar.
+- Sohbet **Onay iste** ile başlar: onay gereken her adımdan önce komutun ya da değişikliğin tamamını görür, **Bir kez izin ver** ya da **Hayır** dersin. **Düzenlemeyi kabul et** ve **Yalnız plan** da yanındadır. Bütün soruları atlamanın bir yolu yoktur. Terminale dönünce Claude Code kendi başlangıç modunda olur.
+- Pencereyi kapatmak hiçbir şeyi sonlandırmaz. Yalnız bu terminalin paylaşımı biter, çünkü sohbet paylaşılamaz.
+- Süren bir tur sohbette henüz durdurulamaz ve sohbeti yalnız masaüstü uygulaması gösterir.
+
 ## Listele ve bekle
 
 Uygulamada terminal listesi her ajanı durumuyla gösterir. Komutla:
