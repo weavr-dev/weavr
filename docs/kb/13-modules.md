@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-31 (v1.38) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2026-12-31 (v1.39) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -131,6 +131,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-13`](../specs/2026-12-29-session-13.md) | `session` | Weavr starts when its owner signs in to the computer | — | v1 (🟡, asked for by the founder, 2026-12-29; details under delegated approval), implemented |
 | [`session-14`](../specs/2026-12-30-session-14.md) | `session` | Claude Code keeps its history in the terminal; the desktop app says where it does not | — | v1 (🟡, the label, the default and the note decided by the founder, 2026-12-30; details under delegated approval), implemented |
 | [`session-15`](../specs/2026-12-31-session-15.md) | `session` | The history bar beside other agents | — | v1 (asked for by the founder, 2026-12-31; details under delegated approval), implemented |
+| [`session-16`](../specs/2026-12-31-session-16.md) | `session`, `adapter` | An agent as a chat instead of a terminal, behind a switch under Experimental | — | v1 (approved by the founder, 2026-12-31; details 🟡), implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -146,6 +147,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`adapter-13`](../specs/2026-12-24-adapter-13.md) | `adapter` | Agents and shells go on by themselves after a restart, in every workspace | — | v3, implemented |
 | [`adapter-14`](../specs/2026-12-31-adapter-14.md) | `adapter` (touches `conversation`) | Codex and a later OpenCode are followed as the others are | — | v1 (🟡, asked for by the founder 2026-12-31), implemented |
 | [`adapter-15`](../specs/2026-12-31-adapter-15.md) | `adapter` | More agents to start, and only those that are installed, the most used first | — | v1 (approved by the founder, 2026-12-31), implemented |
+| [`adapter-16`](../specs/2026-12-31-adapter-16.md) | `adapter` | How much of the accounts of the agents is used | — | v1 (approved by the founder, 2026-12-31; details 🟡), implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
 | [`identity-2`](../specs/2026-12-26-identity-2.md) | `identity`, `conversation` | Changing the user: the earlier account stays until the other one is confirmed | B3 | v1 (2026-12-26, asked for by the founder); details under delegated approval |
 | [`identity-3`](../specs/2026-12-26-identity-3.md) | `identity`, `policy`, `conversation`, `remote` | Accounts that stay on this computer, and switching between them without a login | B3 | v1 (2026-12-26, asked for by the founder); details under delegated approval |
@@ -190,6 +192,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`arrange-5`](../specs/2026-12-27-arrange-5.md) | surface: desktop app | The list shows agents only, on one line each if its owner wants, and background work of an agent in one row | — | v1, implemented (goal decided by the founder, 2026-12-27; details under delegated approval) |
 | [`arrange-6`](../specs/2026-12-28-arrange-6.md) | surface: desktop app | What is looked at stands beside its strip, a line without buttons, and a page of its own for each mod | — | v1, implemented (goal decided by the founder, 2026-12-28; details under delegated approval) |
 | [`arrange-7`](../specs/2026-12-29-arrange-7.md) | surface: desktop app | What the agents do is seen on the icon in the taskbar and the Dock; a way back to the newest line; a field of a mod that shows a long text | — | v1 (asked for by the founder, 2026-12-29; details under delegated approval; ADR-0027), implemented |
+| [`arrange-8`](../specs/2026-12-31-arrange-8.md) | surface: desktop app | The settings stand where the terminals are | — | v1 (approved by the founder, 2026-12-31; details 🟡), implemented |
 | [`marks-1`](../specs/2026-12-28-marks-1.md) | surface: desktop app | Marks beside a terminal: signs in a margin for pinned lines and prompts, and a light on the line one goes to | — | v2 (🟡, asked for by the founder, 2026-12-28; details under delegated approval), implemented |
 | [`mobile-1`](../specs/2026-12-28-mobile-1.md) | surface: mobile app | What waits for a person, their computers and the terminals shared with them, on a phone | B8, a first part ahead of the order | v1 (🟡), implemented; its login and its way to a computer are replaced by `mobile-2` |
 | [`mobile-2`](../specs/2026-12-28-mobile-2.md) | surface: mobile app, `identity`, `remote` (🟡 new) | A phone opens the terminals of its person's computers itself; a login that returns into the app, several accounts, pairing by the camera | B8, own devices only | v1 (goal, direct connection and kinds of packages decided by the founder, 2026-12-28; details under delegated approval), not implemented yet |
