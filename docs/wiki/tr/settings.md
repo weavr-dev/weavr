@@ -51,6 +51,15 @@ Son ikisi için:
 - Weavr'ı Windows ayarlarından kapattıysan iki anahtar da kımıldamaz; bir düğme, yeniden izin verebileceğin yere götürür. Mac, Oturum Açma Öğeleri'ni Weavr'a söylemez: oraya kendin bak.
 - Kendi derlediğin ya da başka bir klasörden çalışan bir Weavr kendiliğinden başlayamaz.
 
+### Kullanım
+
+Hesaplarının ne kadarını kullandığın ve her limitin ne zaman yenileneceği. Weavr bunu ajanın kendi programına sorar, giriş bilgilerini okumaz; değerler bu bilgisayarda kalır. Codex ve Antigravity söylüyor. Söylemeyen araç da bununla birlikte yazılır.
+
+| Ayar | Seçenekler | Başlangıçta |
+| --- | --- | --- |
+| **Listenin altında göster** | Açık, kapalı. Araç başına bir çubuk: en dolu limiti, %80'den sonra uyarı renginde | Açık |
+| **Kendiliğinden sor** | Açık, kapalı. Pencere öndeyken 15 dakikada bir, Weavr'da çalışan ajanlar için | Açık |
+
 ### Modlar ve temalar
 
 Mod ve tema bul, kur, kapat. Bkz. [modlar ve temalar](mods-and-themes.md).
