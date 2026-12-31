@@ -1,0 +1,40 @@
+
+
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                                                                                                                    │
+ │  ▐█▛█▛█▌  Welcome to Kimi Code!                                                                                    │
+ │  ▐█████▌  Send /help for help information.                                                                         │
+ │                                                                                                                    │
+ │  Directory: C:/code/shop                                                                       │
+ │  Session:   session_1                                                           │
+ │  Model:     demo-model                                                                                             │
+ │  Version:   2.12.0                                                                                                 │
+ │                                                                                                                    │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ✦ K2.8 Preview & K2.7 Code Highspeed will retire on 2027-01-12 at 20:00 (UTC+8)
+   Run /model to select another available model before then
+
+   No session yet — one will be created on your first message.
+
+ ❯ SLOW look at the shop
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  🌓 · Tip: ask Kimi to schedule tasks, e.g. "remind me at 5pm"
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ >                                                                                                                  │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ demo-model  …/code/shop  master                         ask Kimi to schedule tasks, e.g. "remind me at 5pm"
+                                                                                                   context: 0% (0/125k)

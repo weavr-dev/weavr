@@ -1,0 +1,40 @@
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                                                                                                                    │
+ │  ▐█▛█▛█▌  Welcome to Kimi Code!                                                                                    │
+ │  ▐█████▌  Send /help for help information.                                                                         │
+ │                                                                                                                    │
+ │  Directory: C:/code/shop                                                                       │
+ │  Session:   session_1                                                           │
+ │  Model:     demo-model                                                                                             │
+ │  Version:   2.12.0                                                                                                 │
+ │                                                                                                                    │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ✦ K2.8 Preview & K2.7 Code Highspeed will retire on 2027-01-12 at 20:00 (UTC+8)
+   Run /model to select another available model before then
+
+   No session yet — one will be created on your first message.
+
+ ❯ SLOW look at the shop
+
+ ● The shop has two parts: stock and total.
+
+   Both are in stock.py.
+
+ ❯ ASK write a note
+
+   Running commands
+
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   ▶ Run this command?
+
+   cwd: C:\code\shop
+   $ echo hello > note.txt
+
+   ▶ 1. Approve once
+     2. Approve for this session
+     3. Reject
+     4. Reject with feedback
+
+   ↑/↓ select · 1/2/3/4 choose · ↵ confirm
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
