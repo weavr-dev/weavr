@@ -123,7 +123,7 @@ fn claude_question_forks_the_live_conversation_and_leaves_it_alone() {
     );
 }
 
-// OpenCode, tried with 2.0.32. What these tests start themselves runs with `--standalone`, away
+// OpenCode, tried with 2.7.0. What these tests start themselves runs with `--standalone`, away
 // from the background service of whoever runs them, and is removed at the end.
 
 fn opencode(dir: &Path, args: &[&str]) -> String {
@@ -337,5 +337,61 @@ fn opencodes_own_record_tells_the_answer_to_a_question_put_to_it() {
     match record.turn() {
         Turn::Done(text) => assert!(text.contains("42"), "{text}"),
         other => panic!("{other:?}"),
+    }
+}
+
+/// Tried with 0.180.0. The conversation is removed again.
+#[test]
+#[ignore = "calls the real Codex"]
+fn codexs_own_record_tells_the_answer_to_a_question_put_to_it() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let program = std::env::var("WEAVR_PROVIDER_CODEX").unwrap_or("codex".into());
+    let id = format!("req_test_{}", std::process::id());
+    let since = SystemTime::now() - Duration::from_secs(3);
+    let home = directories::BaseDirs::new().unwrap();
+    let mut record = Record::new("codex", home.home_dir(), &id, since).unwrap();
+    assert_eq!(record.turn(), Turn::Unseen);
+    let asked = Asked {
+        id: &id,
+        from: "elif",
+        question: "Which number comes after 41? Reply with it only.",
+        at: "13:13 31.12.2026",
+    };
+    let piped = std::process::Stdio::piped;
+    let mut child = std::process::Command::new(&program)
+        .args([
+            "exec",
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "--json",
+            "-",
+        ])
+        .current_dir(dir.path())
+        .stdin(piped())
+        .stdout(piped())
+        .stderr(piped())
+        .spawn()
+        .unwrap();
+    let mut keys = child.stdin.take().unwrap();
+    keys.write_all(frame(&asked).as_bytes()).unwrap();
+    drop(keys);
+    let said = child.wait_with_output().unwrap();
+    let turn = record.turn();
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    let lines = said
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+    let thread = lines
+        .filter_map(|l| l["thread_id"].as_str().map(str::to_owned))
+        .next();
+    let removed = std::process::Command::new(&program)
+        .args(["delete", "--force", &thread.unwrap()])
+        .output();
+    println!("{removed:?}");
+    match turn {
+        Turn::Done(text) => assert!(text.contains("42"), "{text}"),
+        other => panic!("{other:?}: {said}"),
     }
 }

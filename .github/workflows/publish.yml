@@ -332,7 +332,8 @@ jobs:
           path: out
 
       # A release is installed by the one before it. That is the one weavr.dev offers now, or the
-      # one `edge` holds now, if weavr.dev takes that before this one.
+      # one `edge` holds now, if weavr.dev takes that before this one. Both come from GitHub: of
+      # weavr.dev only the number is taken, so that nobody there can put a file into this release.
       - name: The releases this one may follow
         env:
           GH_AUTH: ${{ github.token }}
@@ -343,10 +344,8 @@ jobs:
           # builds <manifest>: file name and SHA-256 of the builds the tests start from.
           builds() {
             python3 - "$1" <<'EOF'
-          import json, sys
+          import json, re, sys
           text = open(sys.argv[1], encoding="utf-8").read()
-          if text.lstrip().startswith("<"):
-              sys.exit("a web page came instead of the list")
           targets = json.loads(text)["targets"]
           for target in ("windows-x86_64", "linux-x86_64", "linux-aarch64", "macos-x86_64"):
               # The first releases held no builds for a Mac.
@@ -354,25 +353,28 @@ jobs:
                   continue
               build = targets[target]
               build["programs"]["weavr-core"]  # A build from before the two programs were split.
-              print(build.get("file") or build["url"].rsplit("/", 1)[1], build["sha256"])
+              name = build.get("file") or build["url"].rsplit("/", 1)[1]
+              # It becomes a path here: a name with folders in it could replace a build of this run.
+              if not re.fullmatch(rf"weavr-\d+\.\d+\.\d+-{target}\.(?:zip|tar\.gz)", name):
+                  sys.exit(f"not the name of a build for {target}: {name!r}")
+              print(name, build["sha256"])
           EOF
           }
-          # take <name of the source>: its list, its builds, their SHA-256. All of it or nothing.
+          # take <tag of a release>: its list, its builds, their SHA-256. All of it or nothing.
+          get() { gh release download "$1" --pattern "$2" --output -; }
           take() {
-            mkdir "from-$1" && "get_$1" manifest.json > "from-$1.json" && builds "from-$1.json" > "from-$1.txt" || return 1
+            mkdir "from-$1" && get "$1" manifest.json > "from-$1.json" && builds "from-$1.json" > "from-$1.txt" || return 1
             while read -r file sha; do
-              "get_$1" "$file" > "from-$1/$file" && echo "$sha  from-$1/$file" | sha256sum -c - || return 1
+              get "$1" "$file" > "from-$1/$file" && echo "$sha  from-$1/$file" | sha256sum -c - || return 1
             done < "from-$1.txt"
             cp "from-$1"/* live/
           }
-          get_site() {
-            case "$1" in manifest.json) set -- "latest.json?v=$GITHUB_SHA" ;; *) set -- "files/$1" ;; esac
-            curl -fsS --retry 5 "https://weavr.dev/releases/$1"
-          }
-          get_edge() { gh release download edge --pattern "$1" --output -; }
-          # The host answers some build machines with a page that asks for a browser.
           take edge || echo "::warning::edge holds no build this one can be tested from"
-          take site || echo "::warning::weavr.dev gave this build machine no release: tested from edge only"
+          # The host answers some build machines with a page that asks for a browser. manifest.py
+          # refuses a number that is none.
+          { curl -fsS --retry 5 "https://weavr.dev/releases/latest.json?v=$GITHUB_SHA" -o offered.json \
+              && number=$(python3 ci/manifest.py last offered.json) && take "v$number"; } \
+            || echo "::warning::the release that weavr.dev offers is not known here: tested from edge only"
           ls live
           [ -n "$(ls live)" ] || { echo "no earlier release to test from: run this job again"; exit 1; }
 

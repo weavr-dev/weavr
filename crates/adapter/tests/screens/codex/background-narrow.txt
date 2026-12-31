@@ -1,0 +1,24 @@
+  >_ OpenAI Codex (v0.180.0)
+     C:\code\api
+› Start two sub-agents named one and two;
+  each runs the shell command python -c
+  "import time; time.sleep(60)" and then
+  says done. Also start two shell commands
+  python -c "import time; time.sleep(70)"
+  that go on in the background
+  (yield_time_ms 1). Then interrupt sub-
+  agent two. Then end your turn at once
+  with the word OK. Change no file.
+▸ Worked for 11s • 12:55
+• Started `/root/one`
+• Started `/root/two`
+• Interrupted `/root/two`
+• OK
+  2 background terminals running · /ps to vi
+────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────
+  GPT-6.3 Astra low · C:
+  \code\stock-service-api · Start
+  agents and interrupt two · Main [default]
+  ← for agents · ? for shortcuts

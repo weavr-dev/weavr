@@ -59,6 +59,12 @@ pub(crate) trait Tool: Sync {
     /// Every `Yes` rests on a real test (§3.3).
     fn support(&self, feature: Feature) -> Support;
 
+    /// Whether [`Tool::support`] is true for the installed version, for a tool that is only asked
+    /// in versions that keep to its rules. `None` when it does not start.
+    fn is_as_tried(&self, _program: &Path) -> Option<bool> {
+        Some(true)
+    }
+
     /// The arguments that ask read-only. What is asked comes after them.
     fn args(&self, q: &Question<'_>) -> Vec<String>;
 
@@ -91,9 +97,9 @@ pub(crate) trait Tool: Sync {
         None
     }
 
-    /// What its run is given through the environment.
-    fn environment(&self) -> &'static [(&'static str, &'static str)] {
-        &[]
+    /// What its run in `folder` is given through the environment.
+    fn environment(&self, _folder: &Path) -> Vec<(&'static str, String)> {
+        Vec::new()
     }
 
     /// Asks `q` with `run`, for a tool that needs something before or after it.

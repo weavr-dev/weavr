@@ -69,13 +69,13 @@ fn setup_drafts(server: &str) -> Pair {
     setup_approving(server, "answers")
 }
 
-/// `{claude}`, `{agy}` and `{codex}` in `command` stand for the test agents.
+/// `{claude}`, `{agy}` and `{cursor}` in `command` stand for the test agents.
 fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     let bin = tempfile::tempdir().unwrap();
     let agy = bin.path().join("agy.exe");
     std::fs::copy(fake_provider(), &agy).unwrap();
-    let codex = bin.path().join("codex.exe");
-    std::fs::copy(fake_provider(), &codex).unwrap();
+    let cursor = bin.path().join("cursor-agent.exe");
+    std::fs::copy(fake_provider(), &cursor).unwrap();
     let opencode = bin.path().join("opencode.exe");
     std::fs::copy(fake_provider(), &opencode).unwrap();
     let claude = bin.path().join("claude.exe");
@@ -89,7 +89,7 @@ fn setup_with(server: &str, command: &[&str], grant: &[&str]) -> Pair {
     let known = |part: &&str| {
         part.replace("{claude}", &claude.display().to_string())
             .replace("{agy}", &agy.display().to_string())
-            .replace("{codex}", &codex.display().to_string())
+            .replace("{cursor}", &cursor.display().to_string())
             .replace("{opencode}", &opencode.display().to_string())
     };
     let command: Vec<String> = command.iter().map(known).collect();
@@ -229,7 +229,7 @@ async fn an_accepted_question_is_answered_by_the_open_agent() {
     assert!(shown.contains("LIVE ANSWER"), "what left: {shown}");
     assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
     let record = agent_record(&p.deniz);
-    assert!(record.contains("Question from @elif"), "{record}");
+    assert!(record.contains("Question from elif"), "{record}");
 }
 
 /// `policy-3` AC-3: with both steps kept, the owner is asked twice.
@@ -617,7 +617,7 @@ async fn a_question_no_agent_can_answer_is_answered_by_its_owner() {
     };
     answered_by_its_owner(&setup_with(
         &server,
-        &["{codex}"],
+        &["{cursor}"],
         &["--approve", "nothing"],
     ));
 }
@@ -968,7 +968,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         };
         until("│frontend", true);
         let id = ask(&p, "[stages] Form hazır mı?");
-        until("Question from @elif", true);
+        until("Question from elif", true);
         until("Form hazır mı?", true);
         // What is typed goes to the session; the card stays as it is.
         view.write_input(b"y\r").unwrap();
@@ -976,7 +976,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         assert_eq!(inbox_item(&p.deniz, &id)["status"], "delivered");
         click_text(&view, "[Yes]");
         until("Your agent is answering @elif", true);
-        until("Question from @elif", false);
+        until("Question from elif", false);
         // The card gave the terminal back; the window follows the agent for whoever opens it.
         view.write_input(b"\x02q").unwrap();
         for stage in ["reading files", "writing the answer"] {

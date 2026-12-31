@@ -179,7 +179,7 @@ mod tests {
     use crate::tools::claude::event as claude;
     use crate::tools::opencode::events as opencode;
 
-    const ASK: &str = "Question from @elif\n\n│ Port?\n\n[weavr:req_1]";
+    const ASK: &str = "Question from elif\n\n│ Port?\n\n[weavr:req_1]";
 
     fn person(text: &str) -> Value {
         json!({"type": "user", "message": {"role": "user", "content": text}})
@@ -341,10 +341,81 @@ mod tests {
             .unwrap();
         add(9, "idle", json!({"outcome": "interrupted"}));
         assert_eq!(turn(), Turn::Broken);
+
+        // 2.7.0 keeps what a message says in a table of its own.
+        db.execute_batch(
+            "DELETE FROM session_message WHERE seq >= 5;
+             CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER,
+                type TEXT, data TEXT)",
+        )
+        .unwrap();
+        let part = |message: &str, ordinal: i64, kind: &str, text: &str| {
+            let data = json!({"type": kind, "text": text}).to_string();
+            db.execute(
+                "INSERT INTO session_part VALUES (?1, 's1', ?2, ?3, ?4)",
+                (message, ordinal, kind, data),
+            )
+            .unwrap();
+        };
+        add(6, "assistant", json!({"content": []}));
+        part("6", 0, "text", "I look.");
+        add(7, "assistant", json!({"content": []}));
+        part("7", 2, "text", "Really.");
+        part("7", 0, "reasoning", "gizli");
+        part("7", 1, "text", "9090");
+        assert_eq!(turn(), Turn::Going(2));
+        add(8, "idle", json!({"outcome": "succeeded"}));
+        assert_eq!(turn(), Turn::Done("9090\n\nReally.".into()));
+    }
+
+    /// Lines as Codex 0.180.0 writes them, shortened.
+    #[test]
+    fn codexs_record_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        let day = home.path().join(".codex/sessions/2026/12/31");
+        std::fs::create_dir_all(&day).unwrap();
+        let line = |payload: Value| json!({"type": "event_msg", "payload": payload}).to_string();
+        let item = |kind: &str, id: &str, text: &str| {
+            let content = json!([{"type": "Text", "text": text}]);
+            let item = json!({"type": kind, "id": id, "content": content});
+            line(json!({"type": "item_completed", "item": item}))
+        };
+        // What Codex tells its model in the person's name is nobody's prompt.
+        let raw = json!({"type": "message", "role": "user", "content": [{"text": ASK}]});
+        let mut lines = vec![
+            item("UserMessage", "u0", "eski"),
+            json!({"type": "response_item", "payload": raw}).to_string(),
+            item("UserMessage", "u1", ASK),
+        ];
+        let main = day.join("rollout-2026-12-31T12-00-00-a.jsonl");
+        let write = |lines: &[String]| std::fs::write(&main, lines.join("\n") + "\n").unwrap();
+        write(&lines);
+        // A subagent's record begins with the same question.
+        let copied = [lines.clone(), vec![line(json!({"type": "turn_aborted"}))]].concat();
+        let subagent = day.join("rollout-2026-12-31T12-00-05-b.jsonl");
+        std::fs::write(subagent, copied.join("\n") + "\n").unwrap();
+        let turn = |lines: &[String]| {
+            write(lines);
+            let mut record = Record::new("codex", home.path(), "req_1", lately()).unwrap();
+            record.turn()
+        };
+        assert_eq!(turn(&lines), Turn::Going(0));
+        lines.push(item("AgentMessage", "m1", "I look."));
+        lines.push(line(json!({"type": "token_count"})));
+        lines.push(item("AgentMessage", "m2", "8080"));
+        assert_eq!(turn(&lines), Turn::Going(2));
+        let whole = [lines.clone(), vec![line(json!({"type": "task_complete"}))]].concat();
+        assert_eq!(turn(&whole), Turn::Done("8080".into()));
+        let later = [whole, vec![item("UserMessage", "u2", "kendi sorum")]].concat();
+        assert_eq!(turn(&later), Turn::Done("8080".into()));
+        lines.push(line(
+            json!({"type": "turn_aborted", "reason": "interrupted"}),
+        ));
+        assert_eq!(turn(&lines), Turn::Broken);
     }
 
     #[test]
     fn an_agent_whose_record_is_not_known_has_none() {
-        assert!(Record::new("codex", Path::new("."), "r", lately()).is_none());
+        assert!(Record::new("cursor", Path::new("."), "r", lately()).is_none());
     }
 }

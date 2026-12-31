@@ -107,6 +107,11 @@ struct InputRow {
     prompt: Vec<String>,
     #[serde(default)]
     hint: String,
+    /// What the hint begins with, for a tool that never leaves an empty row without it. There a
+    /// row without these words is not known to be empty: the text may go on in the next row, or
+    /// another view may stand here.
+    #[serde(default)]
+    says: Vec<String>,
 }
 
 /// What stands before a value in the one argument that carries it: `--model=` where the file
@@ -401,7 +406,9 @@ impl Template {
         }
         // Other columns of the screen stand apart from the row by a gap.
         let mut gap = 0;
+        let mut hint = String::new();
         for (text, style) in after {
+            hint.push_str(text);
             if text.trim().is_empty() {
                 gap += 1;
                 if gap > 2 {
@@ -414,7 +421,11 @@ impl Template {
                 return Input::Typed;
             }
         }
-        Input::Empty
+        let known = |says: &String| hint.starts_with(says.as_str());
+        match input.says.is_empty() || input.says.iter().any(known) {
+            true => Input::Empty,
+            false => Input::Unseen,
+        }
     }
 
     /// The answer on the screen to the question `id`; `cursor` is the input row's place in
@@ -984,7 +995,7 @@ mod tests {
             "#808080"
         ));
         assert!(
-            !empty("codex", "› ", "", ""),
+            !empty("cursor-agent", "→ ", "", ""),
             "a tool whose row is not known"
         );
     }
@@ -1012,8 +1023,35 @@ mod tests {
         // Its transcript: the cursor is hidden at the end of the last row.
         let transcript = "  Showing detailed transcript · ctrl+o to toggle";
         assert_eq!(row(transcript), Input::Unseen);
+        let cursor = templates.of_program("cursor-agent").unwrap();
+        assert_eq!(cursor.input_row("→ ", []), Input::Unseen);
+    }
+
+    /// Rows of Codex 0.180.0, in panes of 30 to 100 columns. An empty row always has its hint.
+    #[test]
+    fn codexs_input_row_is_empty_only_with_its_own_hint() {
+        let templates = Templates::load(None);
         let codex = templates.of_program("codex").unwrap();
-        assert_eq!(codex.input_row("› ", []), Input::Unseen);
+        let row = |before: &str, after: &str, style: &str| {
+            let cells: Vec<String> = after.chars().map(String::from).collect();
+            codex.input_row(before, cells.iter().map(|c| (c.as_str(), style)))
+        };
+        let hint = "Ask Codex to do anything        ";
+        assert_eq!(row("› ", hint, "dim"), Input::Empty);
+        assert_eq!(
+            row("› ", hint, ""),
+            Input::Typed,
+            "its owner typed the same"
+        );
+        assert_eq!(row("› yarım bir satır", "", ""), Input::Typed);
+        assert_eq!(row("› ", "yarım bir satır", ""), Input::Typed);
+        assert_eq!(row("› ", "", ""), Input::Unseen, "the text begins below");
+        assert_eq!(row("  iki", "", ""), Input::Unseen, "its second row");
+        assert_eq!(row("! ", "", ""), Input::Unseen, "its shell mode");
+        assert_eq!(row("  enter select · esc back", "", ""), Input::Unseen);
+        let other = "Viewing sub-agent — direct input is disabled";
+        assert_eq!(row("› ", other, "dim"), Input::Unseen);
+        assert!(codex.takes_questions());
     }
 
     /// Taken from Claude Code 2.1.357 with its plain signs, in panes of 34 to 120 columns.
@@ -1188,6 +1226,8 @@ mod tests {
         }
         let transcript = "/ T R A N S C R I P T / / / /\n• Done.\n─────── 100% ─\n ↑/↓ to scroll · pgup/pg\n q close";
         assert_eq!(stage("codex", transcript), None, "a turn may go on behind");
+        let subagent = "• Working (3s • esc to interrupt)\n────\n› Viewing sub-agent — direct input is disabled\n────\n  ← for agents";
+        assert_eq!(stage("codex", subagent), None, "not the agent's own");
         let menu = "  Select Model\n› 1. One\n  2. Two\n  Press enter to confirm or esc to go back";
         assert_eq!(stage("codex", menu), Some(Stage::Idle), "its owner's menu");
     }

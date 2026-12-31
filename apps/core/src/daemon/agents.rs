@@ -23,9 +23,10 @@ impl DaemonHandler {
                 .agents(caller)
                 .map(|agents| Response::Agents { agents }),
             Request::AgentFeatures { target } => self.agent_in(&target, caller).map(|agent| {
+                let support = weavr_adapter::support_here(agent.provider);
                 let features = weavr_adapter::Feature::ALL.map(|feature| FeatureView {
                     feature,
-                    support: weavr_adapter::support(agent.provider, feature),
+                    support: support(feature),
                 });
                 Response::AgentFeatures {
                     agent: Box::new(agent),
