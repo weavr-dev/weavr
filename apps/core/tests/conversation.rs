@@ -229,7 +229,7 @@ async fn an_accepted_question_is_answered_by_the_open_agent() {
     assert!(shown.contains("LIVE ANSWER"), "what left: {shown}");
     assert_eq!(separate_runs(&p.deniz), 0, "no other agent was started");
     let record = agent_record(&p.deniz);
-    assert!(record.contains("Question from @elif"), "{record}");
+    assert!(record.contains("Question from elif"), "{record}");
 }
 
 /// `policy-3` AC-3: with both steps kept, the owner is asked twice.
@@ -968,7 +968,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         };
         until("│frontend", true);
         let id = ask(&p, "[stages] Form hazır mı?");
-        until("Question from @elif", true);
+        until("Question from elif", true);
         until("Form hazır mı?", true);
         // What is typed goes to the session; the card stays as it is.
         view.write_input(b"y\r").unwrap();
@@ -976,7 +976,7 @@ async fn a_question_is_accepted_followed_and_sent_from_the_owners_screen() {
         assert_eq!(inbox_item(&p.deniz, &id)["status"], "delivered");
         click_text(&view, "[Yes]");
         until("Your agent is answering @elif", true);
-        until("Question from @elif", false);
+        until("Question from elif", false);
         // The card gave the terminal back; the window follows the agent for whoever opens it.
         view.write_input(b"\x02q").unwrap();
         for stage in ["reading files", "writing the answer"] {

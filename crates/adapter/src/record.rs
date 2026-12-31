@@ -179,7 +179,7 @@ mod tests {
     use crate::tools::claude::event as claude;
     use crate::tools::opencode::events as opencode;
 
-    const ASK: &str = "Question from @elif\n\n│ Port?\n\n[weavr:req_1]";
+    const ASK: &str = "Question from elif\n\n│ Port?\n\n[weavr:req_1]";
 
     fn person(text: &str) -> Value {
         json!({"type": "user", "message": {"role": "user", "content": text}})

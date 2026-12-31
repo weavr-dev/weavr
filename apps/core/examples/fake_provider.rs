@@ -181,7 +181,8 @@ fn opencode(args: &[String]) -> bool {
 
 /// Asks the session named after `[asks]` and tells how that ended, on one line.
 fn asked_onward(question: &str) -> String {
-    let target = question.replace("[asks]", "");
+    // A teammate's question reaches the agent with every `@` set apart.
+    let target = question.replace("[asks]", "").replace("@ ", "@");
     let weavr = std::env::var_os("FAKE_PROVIDER_WEAVR").unwrap_or_default();
     let mut command = std::process::Command::new(weavr);
     // `[asks] unmarked <target>`: a program that hides what it was started for.
