@@ -21,7 +21,12 @@ Weavr brings no agent of its own. It works with the coding agents that you insta
 | Gemini CLI | `gemini` | Yes | Yes | No |
 | GitHub Copilot | `copilot` | Yes | Yes | No |
 | Cline | `cline` | Yes | Type its command yourself | No |
-| Cursor | `cursor-agent` | Yes | Type its command yourself | No |
+| Cursor | `cursor-agent` | Yes | Yes; on Windows without a first task | No |
+| Pi | `pi` | Yes | Yes, without a first task | No |
+| Goose | `goose` | Yes | Yes, without a first task or a model | No |
+| Kimi Code | `kimi` | Yes | Yes, without a first task | No |
+
+Pi and Goose may change files and run commands without asking you first; that is how these tools are set when you install them. So Weavr gives them no first task: you write it in their terminal.
 
 In the app the **New terminal** window offers those that are installed on this computer and that Weavr can start; for the others open a shell and type the command. What you start most often from this window stands first. Only your own starts from it count, and the counts stay on this computer.
 
