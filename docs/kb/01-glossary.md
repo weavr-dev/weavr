@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2026-12-30 (v1.24) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2026-12-31 (v1.25) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -20,11 +20,13 @@ Code, file, message-field and command names are in English, and so are the docum
 | Local service | `daemon` | The process that runs under the user's account on the device and owns the sessions | `session` |
 | Start at sign-in | `at_sign_in` | The system starts the local service, or the app and with it the service, when the owner signs in to the computer. Not the login of an account (🟡) | `session` |
 | History bar | `history_bar` | The bar at the right of a terminal, on which what went by, one's own prompts and the pinned lines stand. As a setting: whether Claude Code draws so that the terminal keeps this history (🟡) | `session` (the setting), surface: desktop app (the bar) |
+| Chat view | `chat` | A session whose agent speaks through pipes and has no terminal, with the same conversation. A terminal becomes one and the other way around by a switch, CLI and GUI. Not a `conversation`: that is between a sender and a target (🟡) | `session` (the process), `adapter` (how a tool speaks) |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
 | Background work | `background` | A command, a monitor or a sub-agent that an agent's tool runs inside the agent's own terminal. Not a helper: that is a session of its own (🟡) | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
 | Adapter | `adapter` | The component that exchanges questions, work and answers with one provider | `adapter` |
 | Adapter feature | `adapter_feature` | Something the adapter reports it can do with that provider (find a session, run read-only, and so on) | `adapter` |
+| Usage limit | `usage_limit` | How much of an account's allowance with a provider is used, and when it begins anew, as the tool's own program says it (🟡) | `adapter` |
 
 ## Account and team
 
