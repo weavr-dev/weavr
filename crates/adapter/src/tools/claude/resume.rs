@@ -369,7 +369,7 @@ pub fn continues(
     let Some(line) = read(program, args) else {
         return Some(Continues::No);
     };
-    let projects = crate::claude_dir(home).join("projects");
+    let projects = crate::claude_dir_of(home, program, args).join("projects");
     // The tool shortens long names in a way of its own, so the record is looked for everywhere.
     let holds = |id: &String| {
         let name = format!("{id}.jsonl");

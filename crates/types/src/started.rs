@@ -1,10 +1,10 @@
 //! What a terminal of an AI tool is started with, and whether its conversation can go on.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Provider;
+use crate::{Provider, claude_dir};
 
 /// Whether an agent that ended can take up its conversation again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -60,13 +60,39 @@ fn tool_of_script(program: &str, script: &str) -> Option<Provider> {
     Provider::from_program(script.strip_suffix(".js")?)
 }
 
+/// Where the program stands among the arguments of `env NAME=value … program`. `None` when the
+/// line is not written so, also with an option of `env`: what that does is not known here.
+fn behind_env(program: &str, args: &[String]) -> Option<usize> {
+    if program.rsplit('/').next()? != "env" {
+        return None;
+    }
+    let at = args.iter().position(|word| !word.contains('='))?;
+    (!args[..at].iter().any(|word| word.starts_with('-'))).then_some(at)
+}
+
+/// Where a Claude Code that is started so keeps its files: what the line itself says with `env`,
+/// otherwise as [`claude_dir`].
+pub fn claude_dir_of(home: &Path, program: Option<&str>, args: &[String]) -> PathBuf {
+    let set = program
+        .and_then(|program| behind_env(program, args))
+        .and_then(|at| {
+            let mut words = args[..at].iter().rev();
+            words.find_map(|word| word.strip_prefix("CLAUDE_CONFIG_DIR="))
+        });
+    set.filter(|folder| !folder.is_empty())
+        .map_or_else(|| claude_dir(home), PathBuf::from)
+}
+
 /// The tool that such a program and its arguments run, and where its own arguments begin: one
-/// started by [`below_a_shell`], or directly. `None` for anything else, a shell in which the
-/// person started a tool among them.
+/// started by [`below_a_shell`], behind `env`, or directly. `None` for anything else, a shell in
+/// which the person started a tool among them.
 pub fn tool_in(program: Option<&str>, args: &[String]) -> Option<(Provider, usize)> {
     let program = program?;
     if let Some(tool) = tool_at(program) {
         return Some((tool, 0));
+    }
+    if let Some(at) = behind_env(program, args) {
+        return Some((tool_at(&args[at])?, at + 1));
     }
     if tool_at(program.trim_end_matches(".exe")).is_none()
         && let Some(tool) = args
@@ -113,6 +139,18 @@ mod tests {
         assert_eq!(tool_in(Some(r"C:\bin\Claude.exe"), &[]), claude);
         assert_eq!(tool_in(Some("/usr/bin/claude"), &["-c".into()]), claude);
         assert_eq!(tool_in(None, &[]), None);
+        // Behind `env`, which only sets something first.
+        let line = ["CLAUDE_CONFIG_DIR=/a", "B=", "/usr/bin/claude", "-c"].map(str::to_owned);
+        let found = tool_in(Some("/usr/bin/env"), &line);
+        assert_eq!(found, Some((Provider::ClaudeCode, 3)));
+        let home = Path::new("/home/x");
+        let own = claude_dir_of(home, Some("/usr/bin/env"), &line);
+        assert_eq!(own, Path::new("/a"));
+        assert_eq!(claude_dir_of(home, Some("claude"), &line), claude_dir(home));
+        for other in [&["-i", "claude"][..], &["--unset=A", "claude"], &["A=1"]] {
+            let other: Vec<String> = other.iter().map(|word| (*word).to_owned()).collect();
+            assert_eq!(tool_in(Some("env"), &other), None, "{other:?}");
+        }
         // One that npm installed as a script, and any other script.
         let args = [r"C:\npm\node_modules\@tool\codex\bin\codex.js", "-m"].map(str::to_owned);
         let found = tool_in(Some(r"C:\nodejs\node.exe"), &args);
