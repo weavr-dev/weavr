@@ -341,6 +341,31 @@ mod tests {
             .unwrap();
         add(9, "idle", json!({"outcome": "interrupted"}));
         assert_eq!(turn(), Turn::Broken);
+
+        // 2.7.0 keeps what a message says in a table of its own.
+        db.execute_batch(
+            "DELETE FROM session_message WHERE seq >= 5;
+             CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER,
+                type TEXT, data TEXT)",
+        )
+        .unwrap();
+        let part = |message: &str, ordinal: i64, kind: &str, text: &str| {
+            let data = json!({"type": kind, "text": text}).to_string();
+            db.execute(
+                "INSERT INTO session_part VALUES (?1, 's1', ?2, ?3, ?4)",
+                (message, ordinal, kind, data),
+            )
+            .unwrap();
+        };
+        add(6, "assistant", json!({"content": []}));
+        part("6", 0, "text", "I look.");
+        add(7, "assistant", json!({"content": []}));
+        part("7", 2, "text", "Really.");
+        part("7", 0, "reasoning", "gizli");
+        part("7", 1, "text", "9090");
+        assert_eq!(turn(), Turn::Going(2));
+        add(8, "idle", json!({"outcome": "succeeded"}));
+        assert_eq!(turn(), Turn::Done("9090\n\nReally.".into()));
     }
 
     #[test]

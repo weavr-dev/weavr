@@ -161,7 +161,7 @@ pub(crate) fn command(program: &Path, q: &Question<'_>) -> Command {
     let mut command = quiet(program);
     // OpenCode goes by `PWD`; ours is that of whoever started the local service.
     command.current_dir(q.cwd).env("PWD", q.cwd);
-    command.envs(of(q.provider).environment().iter().copied());
+    command.envs(of(q.provider).environment(q.cwd));
     command
 }
 

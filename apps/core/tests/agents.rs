@@ -277,6 +277,14 @@ fn an_opencode_that_was_not_tried_is_not_asked() {
     assert!(text(&out.stderr).contains("not been verified"));
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(!calls.split('\u{1e}').any(|c| c.starts_with("run")));
+    assert_eq!(read_only(&home, "eski"), "unverified");
+}
+
+/// What `weavr agents features` says of answering read-only.
+fn read_only(home: &TestHome, alias: &str) -> String {
+    let out = home.weavr(&["agents", "features", alias, "--json"]);
+    let told: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    told["read_only"].as_str().unwrap().to_owned()
 }
 
 /// A later version 2 is looked at first; this one does not show that it keeps to the rules.
@@ -288,7 +296,7 @@ fn a_later_opencode_that_does_not_show_its_rules_is_not_asked() {
     let home = home_with(&[
         ("WEAVR_PROVIDER_OPENCODE", &opencode),
         ("FAKE_PROVIDER_LOG", &log),
-        ("FAKE_PROVIDER_VERSION", Path::new("2.7.0")),
+        ("FAKE_PROVIDER_VERSION", Path::new("2.7.1")),
     ]);
     start_agent(&home, "yeni", &opencode, &[]);
     let out = home.weavr(&["ask", "yeni", "Gizli soru?"]);
@@ -297,6 +305,7 @@ fn a_later_opencode_that_does_not_show_its_rules_is_not_asked() {
     let calls = std::fs::read_to_string(&log).unwrap();
     let mut runs = calls.split('\u{1e}').filter(|c| c.starts_with("run"));
     assert!(runs.all(|c| c.ends_with("A trial.")), "{calls}");
+    assert_eq!(read_only(&home, "yeni"), "unverified");
 }
 
 #[test]

@@ -123,7 +123,7 @@ fn claude_question_forks_the_live_conversation_and_leaves_it_alone() {
     );
 }
 
-// OpenCode, tried with 2.0.32. What these tests start themselves runs with `--standalone`, away
+// OpenCode, tried with 2.7.0. What these tests start themselves runs with `--standalone`, away
 // from the background service of whoever runs them, and is removed at the end.
 
 fn opencode(dir: &Path, args: &[&str]) -> String {

@@ -18,6 +18,17 @@ pub fn support(provider: Provider, feature: Feature) -> Support {
     crate::tools::of(provider).support(feature)
 }
 
+/// The feature table for the version that is installed. A "yes" rests on a test with a version, so
+/// it does not hold for one that was not tried and does not show the same.
+pub fn support_here(provider: Provider) -> impl Fn(Feature) -> Support {
+    let tool = crate::tools::of(provider);
+    let as_tried = tool.is_as_tried(&crate::program::program(provider)) == Some(true);
+    move |feature| match tool.support(feature) {
+        Support::Yes if !as_tried => Support::Unverified,
+        support => support,
+    }
+}
+
 /// Whether questions may go to this provider: only with a verified read-only mode (D-3).
 pub fn can_answer(provider: Provider) -> Result<(), Refusal> {
     if support(provider, Feature::ReadOnly).usable() {
