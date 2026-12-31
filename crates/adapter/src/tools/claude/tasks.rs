@@ -56,13 +56,12 @@ pub struct ClaudeOpen {
 
 /// What the Claude Code process `pid` says of itself, in a terminal that started at
 /// `started_at_ms`: what an earlier process with the same number left behind is not its own.
-pub fn claude_open_since(home: &Path, pid: u32, started_at_ms: i64) -> Option<ClaudeOpen> {
-    let claude = crate::claude_dir(home);
+pub fn claude_open_since(claude: &Path, pid: u32, started_at_ms: i64) -> Option<ClaudeOpen> {
     let written = std::fs::metadata(claude.join("sessions").join(format!("{pid}.json")));
     let written = written.ok()?.modified().ok()?;
     let started = Duration::from_millis(u64::try_from(started_at_ms).ok()?);
     let own = written + CLOCKS >= SystemTime::UNIX_EPOCH + started;
-    let (said, id) = open_in(&claude, pid).filter(|_| own)?;
+    let (said, id) = open_in(claude, pid).filter(|_| own)?;
     let is = |field: &str, wanted: &str| said[field].as_str().is_none_or(|v| v == wanted);
     let folder = said["cwd"].as_str().map(PathBuf::from);
     super::resume::is_id(&id).then(|| ClaudeOpen {
@@ -1474,7 +1473,7 @@ mod tests {
         tell(id);
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         let now = i64::try_from(now.unwrap().as_millis()).unwrap();
-        let open = |started| claude_open_since(home.path(), 4711, started);
+        let open = |started| claude_open_since(&crate::claude_dir(home.path()), 4711, started);
         let said = ClaudeOpen {
             conversation: id.to_owned(),
             folder: Some(home.path().to_owned()),
@@ -1482,7 +1481,10 @@ mod tests {
         };
         assert_eq!(open(now - 60_000), Some(said));
         assert_eq!(open(now + 60_000), None);
-        assert_eq!(claude_open_since(home.path(), 4712, now), None);
+        assert_eq!(
+            claude_open_since(&crate::claude_dir(home.path()), 4712, now),
+            None
+        );
         tell("--continue");
         assert_eq!(open(now - 60_000), None, "goes on a command line");
     }

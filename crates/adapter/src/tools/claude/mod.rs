@@ -118,8 +118,15 @@ impl Conversations for Claude {
         claude_open(home, pid)
     }
 
-    fn open_since(&self, home: &Path, pid: u32, started_at_ms: i64) -> Option<ClaudeOpen> {
-        claude_open_since(home, pid, started_at_ms)
+    fn open_since(
+        &self,
+        home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        pid: u32,
+        started_at_ms: i64,
+    ) -> Option<ClaudeOpen> {
+        let claude = crate::claude_dir_of(home, program, args);
+        claude_open_since(&claude, pid, started_at_ms)
     }
 
     fn open_from(&self, home: &Path, pid: u32) -> Option<(String, i64)> {

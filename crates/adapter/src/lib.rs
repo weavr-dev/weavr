@@ -35,5 +35,6 @@ pub use tools::claude::{
 pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, Work, claude_dir,
+    claude_dir_of,
 };
 pub use work::plain_text;

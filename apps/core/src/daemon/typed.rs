@@ -43,9 +43,13 @@ impl DaemonHandler {
                 let provider = a.provider()?;
                 Some((provider, a.pid, weavr_adapter::conversations(provider)?))
             };
+            let spec = self.registry.spec(&info.id);
+            let line = spec.as_ref().map_or((None, &[][..]), |spec| {
+                (spec.program.as_deref(), spec.args.as_slice())
+            });
             let mut here = seen.iter().filter(|a| a.session.id == info.id.as_str());
             let tool = here.find_map(known).and_then(|(provider, pid, kept)| {
-                let said = kept.open_since(&home, pid, info.started_at_ms);
+                let said = kept.open_since(&home, line, pid, info.started_at_ms);
                 // One that only answers a program is not what the person had open.
                 if said.as_ref().is_some_and(|s| !s.interactive) {
                     return None;
