@@ -5,7 +5,8 @@
 # weavr.exe and weavr-core.exe, the local service that keeps your sessions, go
 # into %LOCALAPPDATA%\Programs\weavr, added to your PATH. No administrator rights, no change
 # to the execution policy. The download is checked against the SHA-256 in the release
-# manifest before anything changes. Running it again updates weavr; a running local service
+# manifest, and that against the one GitHub names for the same version, before anything
+# changes. Running it again updates weavr; a running local service
 # (your sessions) keeps going on the old version until it restarts.
 #
 # "irm | iex" passes no arguments, so options come from the environment:
@@ -71,6 +72,14 @@ function Get-Url($url, $file) {
     }
 }
 
+# What an address answers goes into a file; the number of the answer is returned, 0 for none.
+function Get-Answer($url, $file) {
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (Test-Path $curl) { return [int](& $curl -sL --connect-timeout 20 --max-time 40 -w "%{http_code}" $url -o $file) }
+    try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 40 -Uri $url -OutFile $file; return 200 }
+    catch { if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode } else { return 0 } }
+}
+
 # Starts a new program once, before it takes the place of one that works. If Windows or a virus
 # scanner does not let it start, who did is looked up in what Windows wrote down, so that the
 # person knows where to go. Weavr itself makes no exception anywhere.
@@ -132,6 +141,24 @@ try {
     }
     if ($env:WEAVR_NO_AUTO_UPDATE -ne "1") {
         Say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" "sen kapatmad\u0131k\u00e7a Weavr g\u00fcnde bir kez weavr.dev'de yeni s\u00fcr\u00fcme bakar ve onu kurar. Kapatmak i\u00e7in: weavr update --off"
+    }
+    # Whoever changed what weavr.dev offers would have to change the release at GitHub as well.
+    # The address is made here and not read from the list. Weavr's own updates ask the same.
+    $its = if ($t.version) { $t.version } else { $m.version }
+    if ($its -notmatch "^[0-9A-Za-z.+-]+$") { Fail "unknown version: {0}" "bilinmeyen s\u00fcr\u00fcm: {0}" $its }
+    $github = if ($releases -match "^http://") { "$releases/github" } else { "https://github.com" }
+    $code = Get-Answer "$github/weavr-dev/weavr/releases/download/v$its/SHA256SUMS" "$tmp\sums"
+    $sums = if ($code -eq 200) { [IO.File]::ReadAllText("$tmp\sums") } else { "" }
+    $line = $sums -split "`n" | Where-Object { ($_.Trim() -split "\s+")[1] -ceq "weavr-$its-$target.zip" } | Select-Object -First 1
+    $named = if ($line) { ($line.Trim() -split "\s+")[0] } else { "" }
+    # A network that blocks GitHub gives no answer, or a page of its own. Nobody at weavr.dev can
+    # bring that about, so it is said, and the installation goes on.
+    if ($code -eq 404 -or ($code -eq 200 -and -not $named -and -not $sums.Contains("<"))) {
+        Fail "GitHub has no weavr {0} for {1}, so it cannot be told whether this one is ours; nothing was installed. Please tell us: https://github.com/weavr-dev/weavr/issues" "GitHub'da {1} i\u00e7in weavr {0} yok, bu y\u00fczden dosyan\u0131n bizim olup olmad\u0131\u011f\u0131 anla\u015f\u0131lam\u0131yor; hi\u00e7bir \u015fey kurulmad\u0131. L\u00fctfen bize bildir: https://github.com/weavr-dev/weavr/issues" @($its, $target)
+    } elseif ($named -and $named -ne $t.sha256) {
+        Fail "GitHub names another file for weavr {0} than weavr.dev does; nothing was installed. Please tell us: https://github.com/weavr-dev/weavr/issues" "GitHub, weavr {0} i\u00e7in weavr.dev'dekinden ba\u015fka bir dosya g\u00f6steriyor; hi\u00e7bir \u015fey kurulmad\u0131. L\u00fctfen bize bildir: https://github.com/weavr-dev/weavr/issues" $its
+    } elseif (-not $named) {
+        Say "GitHub does not answer here, so this file could not be compared with GitHub; it is compared with the list of weavr.dev alone" "GitHub buradan yan\u0131t vermiyor, bu y\u00fczden dosya GitHub'dakiyle kar\u015f\u0131la\u015ft\u0131r\u0131lamad\u0131; yaln\u0131zca weavr.dev'in listesiyle kar\u015f\u0131la\u015ft\u0131r\u0131l\u0131yor"
     }
     # The file may be at GitHub, which some networks block. A copy is beside the list, and is
     # compared like the file itself.

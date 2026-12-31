@@ -5,7 +5,8 @@
 #
 # weavr and weavr-core, the local service that keeps your sessions, go into ~/.local/bin
 # (WEAVR_INSTALL_DIR to choose). No root. The download is checked against
-# the SHA-256 in the release manifest before anything changes. Running it again updates weavr;
+# the SHA-256 in the release manifest, and that against the one GitHub names for the same
+# version, before anything changes. Running it again updates weavr;
 # a running local service keeps the old version until it restarts.
 #
 #   WEAVR_VERSION        a release (default: latest)
@@ -67,6 +68,16 @@ fetch() {
     fi
 }
 
+# What an address answers goes into a file, and the number of the answer is printed: 000 for none.
+answer() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -sL --connect-timeout 20 --max-time 40 -w '%{http_code}' "$1" -o "$2" || true
+    else
+        # wget says 8 when the server refused.
+        wget -q -T 20 -t 2 "$1" -O "$2" && echo 200 || { [ $? = 8 ] && echo 404 || echo 000; }
+    fi
+}
+
 sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum "$1" | cut -d' ' -f1
@@ -103,12 +114,35 @@ case "$url" in
     "$releases"/*) ;;
     *) fail "the manifest points outside HTTPS: $url" "manifest HTTPS dışını gösteriyor: $url" ;;
 esac
+# It becomes a part of an address below.
+case "$release_version" in
+    *[!0-9A-Za-z.+-]* | "") fail "unknown version: $release_version" "bilinmeyen sürüm: $release_version" ;;
+esac
 
 say "installing weavr $release_version ($target)..." "weavr $release_version kuruluyor ($target)..."
 # Before anything changes, so that whoever does not want it can stop here.
 if [ "${WEAVR_NO_AUTO_UPDATE:-}" != 1 ]; then
     say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" \
         "sen kapatmadıkça Weavr günde bir kez weavr.dev'de yeni sürüme bakar ve onu kurar. Kapatmak için: weavr update --off"
+fi
+# Whoever changed what weavr.dev offers would have to change the release at GitHub as well. The
+# address is made here and not read from the list. Weavr's own updates ask the same.
+github="https://github.com"
+case "$releases" in http://*) github="$releases/github" ;; esac
+file="weavr-$release_version-$target.tar.gz"
+code="$(answer "$github/weavr-dev/weavr/releases/download/v$release_version/SHA256SUMS" "$tmp/sums")"
+named="$(awk -v file="$file" '$2 == file { print $1; exit }' "$tmp/sums" 2>/dev/null || true)"
+# A network that blocks GitHub gives no answer, or a page of its own. Nobody at weavr.dev can bring
+# that about, so it is said, and the installation goes on.
+if [ "$code" = 404 ] || { [ "$code" = 200 ] && [ -z "$named" ] && ! head -c 200 "$tmp/sums" | grep -q '<'; }; then
+    fail "GitHub has no weavr $release_version for $target, so it cannot be told whether this one is ours; nothing was installed. Please tell us: https://github.com/weavr-dev/weavr/issues" \
+        "GitHub'da $target için weavr $release_version yok, bu yüzden dosyanın bizim olup olmadığı anlaşılamıyor; hiçbir şey kurulmadı. Lütfen bize bildir: https://github.com/weavr-dev/weavr/issues"
+elif [ -n "$named" ] && [ "$named" != "$expected" ]; then
+    fail "GitHub names another file for weavr $release_version than weavr.dev does; nothing was installed. Please tell us: https://github.com/weavr-dev/weavr/issues" \
+        "GitHub, weavr $release_version için weavr.dev'dekinden başka bir dosya gösteriyor; hiçbir şey kurulmadı. Lütfen bize bildir: https://github.com/weavr-dev/weavr/issues"
+elif [ -z "$named" ]; then
+    say "GitHub does not answer here, so this file could not be compared with GitHub; it is compared with the list of weavr.dev alone" \
+        "GitHub buradan yanıt vermiyor, bu yüzden dosya GitHub'dakiyle karşılaştırılamadı; yalnızca weavr.dev'in listesiyle karşılaştırılıyor"
 fi
 # The file may be at GitHub, which some networks block. A copy is beside the list, and is compared
 # like the file itself.

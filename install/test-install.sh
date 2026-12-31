@@ -63,9 +63,24 @@ release() { # name sha-or-empty url-or-empty [a release from before weavr-core]
   }
 }
 EOF
+    # GitHub's half: the same SHA-256 under the tag of that version.
+    there="$serve/releases/github/weavr-dev/weavr/releases/download/v0.1.0-$1"
+    mkdir -p "$there"
+    echo "$sha  weavr-0.1.0-$1-$target.tar.gz" > "$there/SHA256SUMS"
 }
+at_github() { echo "$serve/releases/github/weavr-dev/weavr/releases/download/v0.1.0-$1/SHA256SUMS"; }
 
 release latest "" ""
+# What the site offers is whole by its own list, but GitHub knows another file, or none.
+release 9.9.4 "" ""
+echo "3333333333333333333333333333333333333333333333333333333333333333  weavr-0.1.0-9.9.4-$target.tar.gz" > "$(at_github 9.9.4)"
+release 9.9.3 "" ""
+rm "$(at_github 9.9.3)"
+release 9.9.2 "" ""
+echo "4444444444444444444444444444444444444444444444444444444444444444  weavr-0.1.0-9.9.2-other.tar.gz" > "$(at_github 9.9.2)"
+# A network that blocks GitHub answers with a page of its own.
+release 9.9.1 "" ""
+echo "<html>blocked</html>" > "$(at_github 9.9.1)"
 release 9.9.9 "0000000000000000000000000000000000000000000000000000000000000000" ""
 release 9.9.8 "" "http://example.com/weavr.tar.gz"
 release 0.0.1 "" "" single
@@ -181,6 +196,19 @@ check "if nobody answers there, the copy beside the list is taken" $? "$out"
 out="$(install WEAVR_VERSION=9.9.5)"
 echo "$out" | grep -q "checksum" && ! echo "$out" | grep -q "installed weavr "
 check "and it is compared like any other" $? "$out"
+
+out="$(install)"
+! echo "$out" | grep -q "GitHub"
+check "nothing is said of GitHub where it names the same file" $? "$out"
+for none in 9.9.4 9.9.3 9.9.2; do
+    out="$(install WEAVR_VERSION=$none)"
+    echo "$out" | grep -q "GitHub" && ! echo "$out" | grep -q "installed weavr " && ! grep -q "GET /releases/files/weavr-$none-" "$root/asked"
+    check "what GitHub does not name so is not even downloaded ($none)" $? "$out"
+done
+out="$(install WEAVR_VERSION=9.9.1)"
+echo "$out" | grep -q "could not be compared with GitHub" && echo "$out" | grep -q "installed weavr "
+check "where GitHub cannot be asked, that is said and it goes on" $? "$out"
+out="$(install)"
 
 # weavr cannot be copied into the folder: weavr-core is not replaced either.
 printf 'an earlier copy' > "$bin/weavr-core"
