@@ -70,7 +70,7 @@ The message goes away by itself when a later look finds nothing wrong.
 
 ### An agent is not in the list
 
-Weavr looks for programs when it starts. After you installed an agent, close Weavr's window and open it again. If that is not enough, restart Weavr as described above.
+On Windows, Weavr finds an agent that you just installed when you open the list again. On macOS and Linux it looks for new folders when it starts: close Weavr's window and open it again. If that is not enough, restart Weavr as described above.
 
 Still not there?
 
