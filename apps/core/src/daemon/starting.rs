@@ -113,7 +113,10 @@ impl DaemonHandler {
             }),
         };
         match line {
-            Ok((program, args)) => {
+            Ok((program, mut args)) => {
+                if self.history_bar.is_on() {
+                    args = weavr_adapter::on_the_normal_screen(Some(&program), &args);
+                }
                 let spec = CommandSpec {
                     program: Some(program),
                     args,

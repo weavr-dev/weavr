@@ -167,3 +167,69 @@ async fn only_a_person_changes_whether_it_is_told_that_they_read() {
     assert_eq!(set, Response::ReadNotes { on: false });
     is_on(false);
 }
+
+/// `session-15` AC-2, AC-3: Codex as the lists of the app and the interface start it, and one that a
+/// person started with words of their own.
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_from_a_list_follows_the_switch_and_a_persons_own_words_do_not() {
+    // Requests are handled on a thread that may wait, as the service does it.
+    tokio::task::block_in_place(codex_follows_the_switch);
+}
+
+fn codex_follows_the_switch() {
+    use weavr_types::{Provider, SessionId, below_a_shell};
+    let dir = tempfile::tempdir().unwrap();
+    let paths = at(&dir);
+    paths.ensure_root().unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let link = Arc::new(crate::link::Link::start(paths.clone(), runtime.clone()));
+    let handler = DaemonHandler::new(&paths, registry(), Arc::default(), &link, runtime);
+    // There is no such file: the shell says so and stays.
+    let nowhere = dir.path().join("codex.cmd");
+    let listed = below_a_shell(Provider::Codex, cfg!(windows), &nowhere, Some("/bin/sh"));
+    let start = |(program, args): (String, Vec<String>)| {
+        let request = Request::StartSession {
+            alias: None,
+            program: Some(program),
+            args,
+            cwd: dir.path().to_path_buf(),
+            cols: 80,
+            rows: 24,
+        };
+        let session = match handler.handle(request) {
+            Response::Session { session } => session,
+            other => panic!("{other:?}"),
+        };
+        let id = SessionId::parse(&session.id).unwrap();
+        let args = handler.registry.spec(&id).unwrap().args;
+        handler.registry.terminate(&id).unwrap();
+        (session.id, args)
+    };
+    let has = |args: &[String]| args.iter().any(|word| word == "--no-alt-screen");
+    let (id, args) = start(listed.clone());
+    assert!(has(&args), "{args:?}");
+    let own = match cfg!(windows) {
+        true => ("cmd.exe", vec!["/d", "/c", "echo", "codex"]),
+        false => ("/bin/sh", vec!["-c", "echo codex"]),
+    };
+    let own = (
+        own.0.to_owned(),
+        own.1.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+    );
+    assert_eq!(start(own.clone()).1, own.1);
+    handler.person_request(Request::HistoryBarSet { on: false });
+    assert_eq!(start(listed.clone()).1, listed.1);
+    // One that is started once more goes by the switch of now.
+    let again = handler.handle(Request::StartAgain {
+        session: id,
+        going_on: false,
+        cols: 80,
+        rows: 24,
+    });
+    let Response::Session { session } = again else {
+        panic!("{again:?}")
+    };
+    let id = SessionId::parse(&session.id).unwrap();
+    assert!(!has(&handler.registry.spec(&id).unwrap().args));
+    handler.registry.terminate(&id).unwrap();
+}

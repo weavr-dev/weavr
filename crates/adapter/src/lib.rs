@@ -32,6 +32,7 @@ pub use tools::claude::{
     CLASSIC_SCREEN, ClaudeOpen, Known, afresh, claude_open_since, claude_project_dir, continues,
     continuing, named_conversation, naming,
 };
+pub use tools::codex::{from_a_list, on_the_normal_screen};
 pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
 pub use weavr_types::{
     ANSWERING_ENV, AnswerSource, Child, Feature, Kind, Provider, Stage, Support, Work, claude_dir,

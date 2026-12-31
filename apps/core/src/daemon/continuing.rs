@@ -198,6 +198,8 @@ impl DaemonHandler {
             let templates = Templates::load(Some(&self.paths.agents_dir()));
             spec.args = templates.without_task(program, &afresh(program, &spec.args, &random));
         }
+        let on = self.history_bar.is_on();
+        spec.args = weavr_adapter::from_a_list(spec.program.as_deref(), &spec.args, on);
         let by = info.started_by.as_ref();
         let started = self.start_session_as(Some(info.alias), spec, run.as_ref(), size, by);
         // The new terminal has it now.

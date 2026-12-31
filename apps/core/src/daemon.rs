@@ -916,6 +916,8 @@ impl DaemonHandler {
                 let Ok(alias) = alias.as_deref().map(Alias::given).transpose() else {
                     return refusal("invalid_alias");
                 };
+                let on = self.history_bar.is_on();
+                let args = weavr_adapter::from_a_list(program.as_deref(), &args, on);
                 let spec = CommandSpec { program, args, cwd };
                 self.start_session_as(alias, spec, None, TermSize { cols, rows }, by)
             }

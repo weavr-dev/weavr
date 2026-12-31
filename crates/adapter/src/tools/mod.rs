@@ -7,7 +7,7 @@
 
 mod antigravity;
 pub(crate) mod claude;
-mod codex;
+pub(crate) mod codex;
 pub(crate) mod opencode;
 
 use std::path::{Path, PathBuf};
