@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use weavr_types::{
-    AgentState, AnswerSource, ApprovalMode, Capability, Child, Continues, Feature, Layout,
-    Provider, SessionState, Support, UsageLimit,
+    AgentState, AnswerSource, ApprovalMode, Capability, ChatItem, ChatMode, ChatQuestion,
+    ChatState, Child, Continues, Feature, Layout, Provider, SessionState, Support, UsageLimit,
 };
 
 use crate::account::Account;
@@ -84,7 +84,9 @@ pub const PROTOCOL: u32 = 1;
 /// 26: [`Request::ReadNotes`], [`Request::ReadNotesSet`].
 ///
 /// 27: [`Request::Usage`], [`Request::UsageTold`].
-pub const CONTRACT: u32 = 27;
+///
+/// 28: [`Request::ChatOpen`] and the five below it; `chat` in a [`SessionView`].
+pub const CONTRACT: u32 = 28;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -489,6 +491,48 @@ pub enum Request {
     Usage {
         look: UsageLook,
     },
+    /// An agent at rest goes on as a chat with the same conversation, in a new session in the place
+    /// of the old one (`session-16`); [`Response::ChatMoved`]. Refused with `agent_works`,
+    /// `agent_asks`, `agent_unclear`, `agent_left_work`, `nothing_said`, `text_typed` unless
+    /// `drops_text`, `open_elsewhere`, `line_unknown`, `no_chat`, `no_agent`. This and the five below
+    /// are a person's.
+    ChatOpen {
+        target: String,
+        /// What is typed and not sent may be lost.
+        drops_text: bool,
+        /// The size of the terminal, should the chat not begin.
+        cols: u16,
+        rows: u16,
+    },
+    /// Back to a terminal, as above.
+    ChatClose {
+        target: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// What changed in a chat after the revision `after`, 0 for all; [`Response::Chat`]. Waits for
+    /// news for `wait_ms`, at most 20 seconds.
+    ChatRead {
+        target: String,
+        after: u64,
+        wait_ms: u32,
+    },
+    /// The person says something to an agent at rest. [`Response::Json`] with nothing in it, as for
+    /// the two below.
+    ChatSay {
+        target: String,
+        text: String,
+    },
+    /// Yes or no to a [`weavr_types::ChatQuestion`], by its id.
+    ChatAnswer {
+        target: String,
+        question: String,
+        yes: bool,
+    },
+    ChatMode {
+        target: String,
+        mode: ChatMode,
+    },
     /// What a tool in a session said by itself about the limits of its account; [`Response::Json`]
     /// with nothing in it. Only from inside a session.
     UsageTold {
@@ -812,6 +856,28 @@ pub enum LineCase {
     Unknown,
 }
 
+/// A chat, or what changed in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatView {
+    pub session_id: String,
+    /// The tool, for people.
+    pub name: String,
+    pub state: ChatState,
+    pub mode: ChatMode,
+    /// The question that waits longest.
+    #[serde(default)]
+    pub question: Option<ChatQuestion>,
+    /// The pieces that are new or changed, in their order.
+    pub items: Vec<ChatItem>,
+    /// Older pieces than this one are not kept any more.
+    pub first: u64,
+    /// To ask with the next time.
+    pub revision: u64,
+    /// There is more already: to be asked for at once.
+    #[serde(default)]
+    pub more: bool,
+}
+
 /// Whose programs are asked for [`Request::Usage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1050,6 +1116,9 @@ pub struct SessionView {
     /// did not know.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unplaced: bool,
+    /// Its agent has no terminal: it is a chat, for a surface that knows [`Request::ChatRead`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
     /// What it is for, in its owner's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -1201,6 +1270,14 @@ pub enum Response {
     ReadNotes {
         on: bool,
     },
+    /// The session that goes on in the place of the old one. `trouble`: a chat did not begin, and this
+    /// is its terminal again: `chat_did_not_start`, `chat_silent`.
+    ChatMoved {
+        session: Box<SessionView>,
+        #[serde(default)]
+        trouble: Option<String>,
+    },
+    Chat(Box<ChatView>),
     /// By name: the tools with an agent that runs here, and those that said something before.
     Usage {
         tools: Vec<ToolUsage>,

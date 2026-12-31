@@ -648,6 +648,7 @@ fn refusal(reply: &Response, texts: &Messages) -> Option<String> {
             "refused_from_session" => texts.get("error.refused_from_session"),
             "caller_unverified" => texts.get("error.caller_unverified"),
             "shared_to_type" => texts.get("error.shared_to_type"),
+            "open_as_chat" => texts.get("error.open_as_chat"),
             _ => texts.fmt("error.unexpected", &[("detail", code)]),
         }),
         Response::NotFound => Some(texts.get("tui.not_found")),

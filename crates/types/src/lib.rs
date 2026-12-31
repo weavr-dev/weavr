@@ -27,6 +27,7 @@ mod agent;
 mod alias;
 mod base64;
 mod capability;
+mod chat;
 mod description;
 mod env;
 mod feature;
@@ -45,6 +46,7 @@ pub use base64::base64;
 pub use capability::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };
+pub use chat::{ChatField, ChatItem, ChatMode, ChatPiece, ChatQuestion, ChatState, StepState};
 pub use description::{DESCRIPTION_MAX_CHARS, Description, DescriptionError};
 pub use env::{ANSWERING_ENV, SERVICE_MARKER_ENV, SESSION_MARKER_ENV, claude_dir};
 pub use feature::{Feature, Support};

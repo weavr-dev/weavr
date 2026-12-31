@@ -20,11 +20,11 @@ use crate::sizes::{Seat, SizeHub};
 pub(crate) use sign::{SignWindow, SignWindows};
 pub use weavr_client::{
     AccountView, AgentAnswer, AgentView, Asker, AttachError, AttachEvent, AttachReader,
-    AttachWriter, Attached, BUILD, CONTRACT, ConnectError, Connection, DaemonFile, FeatureView,
-    LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
-    RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
-    ShareWhat, ToolUsage, UsageLook, WorkspaceView, connect, frame, messages, read_control,
-    send_control, shutdown,
+    AttachWriter, Attached, BUILD, CONTRACT, ChatView, ConnectError, Connection, DaemonFile,
+    FeatureView, LinkState, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser,
+    RemoteConnected, RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response,
+    SessionView, ShareWhat, ToolUsage, UsageLook, WorkspaceView, connect, frame, messages,
+    read_control, send_control, shutdown,
 };
 
 // What a session shows when a surface attaches always fits one frame.
@@ -101,6 +101,7 @@ pub(crate) fn view(info: &weavr_session::SessionInfo) -> SessionView {
         ended_at_ms: info.ended_at_ms,
         pid: None,
         unplaced: false,
+        chat: false,
         description: info.description.clone().map(String::from),
         program: None,
         args: Vec::new(),

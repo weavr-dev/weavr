@@ -4,6 +4,7 @@ mod account;
 mod agents;
 mod asking;
 mod background;
+mod chat;
 #[cfg(feature = "lock-messages")]
 mod computers;
 mod continuing;
@@ -220,6 +221,7 @@ struct DaemonHandler {
     notices: notices::Switch,
     history_bar: history_bar::Switch,
     usage: usage::Usage,
+    chats: chat::Chats,
     rooms: rooms::Rooms,
     logins: crate::logins::Logins,
     updates: Arc<crate::updates::Updates>,
@@ -299,6 +301,7 @@ impl DaemonHandler {
             notices: notices::Switch::load(paths),
             history_bar,
             usage: usage::Usage::default(),
+            chats: chat::Chats::default(),
             rooms: rooms::Rooms::default(),
             logins: crate::logins::Logins::default(),
             updates: Arc::new(crate::updates::Updates::new(paths)),
@@ -334,7 +337,7 @@ fn views_with_pids(registry: &SessionRegistry, sessions: &[SessionInfo]) -> Vec<
         .map(|info| {
             let mut view = view_with_program(registry, info);
             view.unplaced = unplaced.contains(&info.id);
-            view.pid = registry.process(&info.id).and_then(|p| p.pid());
+            view.pid = registry.pid(&info.id);
             view
         })
         .collect()
@@ -346,6 +349,7 @@ fn view_with_program(registry: &SessionRegistry, info: &SessionInfo) -> SessionV
     if let Some(spec) = registry.spec(&info.id) {
         (view.program, view.args) = (spec.program, spec.args);
     }
+    view.chat = registry.piped(&info.id).is_some();
     view
 }
 
@@ -559,6 +563,7 @@ impl DaemonHandler {
     fn agents_seen(&self) -> std::io::Result<Vec<SeenAgent>> {
         let sessions = self.registry.list();
         let running = sessions.iter().filter(|s| s.state == SessionState::Running);
+        let chats = self.chats_seen(running.clone());
         // First what they say: who said it and is not among the processes afterwards is gone.
         let words: Vec<_> = running
             .filter_map(|s| {
@@ -626,6 +631,7 @@ impl DaemonHandler {
                     background,
                 })
             })
+            .chain(chats)
             .collect();
         Ok(seen)
     }
@@ -957,7 +963,7 @@ impl DaemonHandler {
         let sessions = self.registry.list();
         let running = sessions.iter().filter(|s| s.state == SessionState::Running);
         let roots: Vec<(u32, &SessionId)> = running
-            .filter_map(|s| Some((self.registry.process(&s.id)?.pid()?, &s.id)))
+            .filter_map(|s| Some((self.registry.pid(&s.id)?, &s.id)))
             .collect();
         let pids: Vec<u32> = roots.iter().map(|(pid, _)| *pid).collect();
         let root = crate::grants::nearest_root(&table, pid, &pids)?;
@@ -972,7 +978,7 @@ impl DaemonHandler {
             .list()
             .iter()
             .filter(|s| s.state == SessionState::Running)
-            .filter_map(|s| self.registry.process(&s.id).and_then(|p| p.pid()))
+            .filter_map(|s| self.registry.pid(&s.id))
             .collect()
     }
 
@@ -1006,7 +1012,7 @@ impl DaemonHandler {
     fn pids_of<'a>(&self, sessions: impl IntoIterator<Item = &'a String>) -> Vec<u32> {
         let pid_of = |id: &String| {
             let id = weavr_session::SessionId::parse(id).ok()?;
-            self.registry.process(&id)?.pid()
+            self.registry.pid(&id)
         };
         sessions.into_iter().filter_map(pid_of).collect()
     }
@@ -1054,6 +1060,27 @@ impl DaemonHandler {
             #[cfg(feature = "lock-messages")]
             Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
             Request::Usage { look } => self.usage(look),
+            Request::ChatOpen {
+                target,
+                drops_text,
+                cols,
+                rows,
+            } => self.chat_open(&target, drops_text, TermSize { cols, rows }),
+            Request::ChatClose { target, cols, rows } => {
+                self.chat_close(&target, TermSize { cols, rows })
+            }
+            Request::ChatRead {
+                target,
+                after,
+                wait_ms,
+            } => self.chat_read(&target, after, Duration::from_millis(wait_ms.into())),
+            Request::ChatSay { target, text } => self.chat_say(&target, &text),
+            Request::ChatAnswer {
+                target,
+                question,
+                yes,
+            } => self.chat_answer(&target, &question, yes),
+            Request::ChatMode { target, mode } => self.chat_mode(&target, mode),
             Request::CountAsk => self.count.ask(self.updates.off()),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::CountApp { version, mods } => self.count.app_open(&version, &mods),
@@ -1421,6 +1448,9 @@ impl Handler for DaemonHandler {
         target: &str,
     ) -> Result<(SessionView, Arc<weavr_session::PtyProcess>), Response> {
         let info = self.target(target)?;
+        if self.registry.piped(&info.id).is_some() {
+            return Err(refusal("open_as_chat"));
+        }
         let process = self.registry.process(&info.id).ok_or(Response::NotFound)?;
         Ok((view_with_program(&self.registry, &info), process))
     }

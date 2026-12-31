@@ -78,10 +78,13 @@ impl DaemonHandler {
     }
 
     fn found(&self, caller: &Caller) -> Result<Vec<AgentView>, Response> {
-        own_agents::list(&self.registry, caller.pid()).map_err(|e| {
+        let mut found = own_agents::list(&self.registry, caller.pid()).map_err(|e| {
             tracing::warn!(error = %e, "the processes could not be read");
             refusal("processes_unreadable")
-        })
+        })?;
+        // Only for this computer's own surfaces: a teammate's question finds none in this slice.
+        found.extend(self.chats_as_agents());
+        Ok(found)
     }
 
     /// The agent a question is for. Its screen is enough here: a question does not wait until the

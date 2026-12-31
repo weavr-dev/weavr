@@ -48,6 +48,13 @@ impl Usage {
         self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The same by the tool's stable name, from a chat.
+    pub fn tells(&self, tool: &str, limits: Vec<UsageLimit>) {
+        if let Some(provider) = Provider::ALL.into_iter().find(|p| p.id() == tool) {
+            self.told(provider, limits, weavr_client::now_ms());
+        }
+    }
+
     fn told(&self, provider: Provider, limits: Vec<UsageLimit>, now_ms: i64) {
         let told = Told {
             provider,

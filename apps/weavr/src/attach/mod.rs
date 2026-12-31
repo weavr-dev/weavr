@@ -45,6 +45,9 @@ pub(crate) async fn run(mut conn: Connection, m: &Messages, target: &str) -> Out
                 AttachError::Refused(Response::Error { code }) if code == "shared_to_type" => {
                     others_type(m)
                 }
+                AttachError::Refused(Response::Error { code }) if code == "open_as_chat" => {
+                    failure(EXIT_REFUSED, m.get("error.open_as_chat"))
+                }
                 e => unexpected(m, e),
             })?,
         // No running session; one that ended is known only when attaching.

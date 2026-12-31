@@ -150,7 +150,7 @@ impl SessionRegistry {
             ..Conversations::default()
         };
         for other in had.iter().filter(|h| h.id != *id) {
-            let runs = self.process(&other.id).is_some();
+            let runs = self.pid(&other.id).is_some();
             // One that was lost has no end: it ran until its service was gone.
             let since = match other.ended_at_ms {
                 Some(ended) => ended >= own.started_at_ms,

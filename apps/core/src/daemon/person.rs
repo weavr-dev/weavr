@@ -57,6 +57,12 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::HistoryBarSet { .. }
         | Request::ReadNotesSet { .. }
         | Request::Usage { .. }
+        | Request::ChatOpen { .. }
+        | Request::ChatClose { .. }
+        | Request::ChatRead { .. }
+        | Request::ChatSay { .. }
+        | Request::ChatAnswer { .. }
+        | Request::ChatMode { .. }
         | Request::CountAsk
         | Request::CountAnswer { yes: true, .. }
         | Request::CountApp { .. } => true,

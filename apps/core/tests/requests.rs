@@ -110,7 +110,7 @@ fn changes() -> Vec<Request> {
 
 /// What changes the installed programs (`update-1` D-4), and how terminals start (`session-14` AC-7),
 /// and who hears that a message was read (`conversation-12` 4.4), and what of an account is used
-/// (`adapter-16` U-7).
+/// (`adapter-16` U-7), and everything about a chat (`session-16` C-7).
 fn updates() -> Vec<Request> {
     vec![
         Request::UpdateNow,
@@ -120,6 +120,35 @@ fn updates() -> Vec<Request> {
         Request::HistoryBarSet { on: true },
         Request::ReadNotesSet { on: false },
         Request::ReadNotesSet { on: true },
+        Request::ChatOpen {
+            target: String::from("ses_1"),
+            drops_text: true,
+            cols: 80,
+            rows: 24,
+        },
+        Request::ChatClose {
+            target: String::from("ses_1"),
+            cols: 80,
+            rows: 24,
+        },
+        Request::ChatRead {
+            target: String::from("ses_1"),
+            after: 0,
+            wait_ms: 0,
+        },
+        Request::ChatSay {
+            target: String::from("ses_1"),
+            text: String::from("go on"),
+        },
+        Request::ChatAnswer {
+            target: String::from("ses_1"),
+            question: String::from("q1"),
+            yes: true,
+        },
+        Request::ChatMode {
+            target: String::from("ses_1"),
+            mode: weavr_types::ChatMode::Edits,
+        },
         Request::Usage {
             look: UsageLook::Running,
         },
