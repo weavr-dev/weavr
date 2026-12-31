@@ -1,5 +1,6 @@
 //! Claude Code.
 
+mod chat;
 mod folders;
 mod resume;
 mod status_line;
@@ -110,6 +111,10 @@ impl Tool for Claude {
     }
 
     fn conversations(&self) -> Option<&'static dyn Conversations> {
+        Some(&Claude)
+    }
+
+    fn speaks(&self) -> Option<&'static dyn crate::chat::Speaks> {
         Some(&Claude)
     }
 

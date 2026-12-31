@@ -149,6 +149,13 @@ pub(super) struct Line {
     unclear: bool,
 }
 
+impl Line {
+    /// The options that have nothing to do with the conversation.
+    pub(super) fn into_kept(self) -> Vec<String> {
+        self.kept
+    }
+}
+
 /// `8-4-4-4-12` hexadecimal digits: safe in a path and on a command line.
 pub(crate) fn is_id(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();

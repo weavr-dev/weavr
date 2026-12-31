@@ -123,6 +123,11 @@ pub(crate) trait Tool: Sync {
         None
     }
 
+    /// How it goes on as a chat; `None` for a tool that only has a terminal.
+    fn speaks(&self) -> Option<&'static dyn crate::chat::Speaks> {
+        None
+    }
+
     /// Its background work by name, for a tool that writes that down.
     fn tasks(&self) -> Option<Box<dyn Tasks>> {
         None

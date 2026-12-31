@@ -1,0 +1,592 @@
+//! Claude Code through pipes. Tried with 2.1.358 on 2026-12-31 (`session-16`, 4).
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use weavr_types::{ChatField, ChatMode, UsageLimit, shown_text, tool_in};
+
+use super::resume::common;
+use super::status_line::with_status_line;
+use crate::Provider;
+use crate::chat::{Asking, ChatLine, Heard, Speaks};
+use crate::program::to_start;
+use crate::record::{TAIL_BYTES, read_from};
+use crate::usage::percent;
+
+/// C-6, AC-7: what lets it do things unasked does not come along.
+const LEFT_OUT: [&str; 2] = [
+    "--allow-dangerously-skip-permissions",
+    "--dangerously-skip-permissions",
+];
+
+/// How much of a question is shown; more is not answered with yes.
+const MOST_ASKED: usize = 200_000;
+const MOST_ABOUT: usize = 200;
+
+/// The ids of what it is asked; its answers name them.
+const HELLO: &str = "weavr-hello";
+const MODE: &str = "weavr-mode";
+
+impl Speaks for super::Claude {
+    fn line(&self, program: &str, args: &[String], conversation: &str) -> Option<ChatLine> {
+        let (Provider::ClaudeCode, before) = tool_in(Some(program), args)? else {
+            return None;
+        };
+        // Behind a shell, as an installed script is started in a terminal, it is found again.
+        let of_shell = before == 4 && args.first().is_some_and(|word| word == "/d");
+        if !super::resume::is_id(conversation) || (before != 0 && !of_shell) {
+            return None;
+        }
+        let args = with_status_line(Some(program), args, None);
+        let line = common(Some(program), &args)?;
+        let is_path = before == 0 && Path::new(program).components().count() > 1;
+        let (program, mut own) = match is_path && !is_script(program) {
+            true => (PathBuf::from(program), Vec::new()),
+            false => to_start(Provider::ClaudeCode.id(), Provider::ClaudeCode.program()),
+        };
+        let mut kept = line.into_kept().into_iter();
+        while let Some(word) = kept.next() {
+            if word == "--permission-mode" {
+                kept.next();
+            } else if !word.starts_with("--permission-mode=") && !LEFT_OUT.contains(&word.as_str())
+            {
+                own.push(word);
+            }
+        }
+        own.extend(super::owned(&[
+            "--print",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-prompt-tool=stdio",
+            "--permission-mode",
+            "default",
+            "--resume",
+            conversation,
+        ]));
+        Some(ChatLine { program, args: own })
+    }
+
+    fn greets(&self) -> String {
+        asks(HELLO, json!({"subtype": "initialize", "hooks": null}))
+    }
+
+    fn says(&self, text: &str) -> String {
+        let content = json!([{"type": "text", "text": text}]);
+        let message = json!({"role": "user", "content": content});
+        json!({"type": "user", "message": message, "parent_tool_use_id": null}).to_string()
+    }
+
+    fn answers(&self, asked: &Asking, yes: bool) -> String {
+        let answer = match yes {
+            true => json!({"behavior": "allow", "updatedInput": asked.input}),
+            // For the agent, not for the person, so not in the catalog.
+            false => json!({"behavior": "deny", "message": "The person said no."}),
+        };
+        let response = json!({"subtype": "success", "request_id": asked.id, "response": answer});
+        json!({"type": "control_response", "response": response}).to_string()
+    }
+
+    fn cannot(&self, id: &str) -> String {
+        let response = json!({"subtype": "error", "request_id": id, "error": "not supported"});
+        json!({"type": "control_response", "response": response}).to_string()
+    }
+
+    fn mode(&self, mode: ChatMode) -> String {
+        let name = MODES
+            .iter()
+            .find(|(m, _)| *m == mode)
+            .map(|(_, name)| *name);
+        asks(
+            MODE,
+            json!({"subtype": "set_permission_mode", "mode": name}),
+        )
+    }
+
+    fn hears(&self, line: &Value) -> Vec<Heard> {
+        // A subagent speaks to the agent, not to the person.
+        if line
+            .get("parent_tool_use_id")
+            .is_some_and(|of| !of.is_null())
+        {
+            return Vec::new();
+        }
+        let text = |at: &str| line.pointer(at).and_then(Value::as_str);
+        let id = || text("/request_id").unwrap_or_default().to_owned();
+        match text("/type") {
+            Some("stream_event") => text("/event/delta/text")
+                .filter(|_| text("/event/delta/type") == Some("text_delta"))
+                .map(|more| Heard::More(shown_text(more)))
+                .into_iter()
+                .collect(),
+            Some("assistant" | "user") => pieces(line).into_iter().filter(not_said).collect(),
+            Some("control_response") if text("/response/request_id") == Some(HELLO) => {
+                let done = text("/response/subtype") == Some("success");
+                done.then_some(Heard::Ready).into_iter().collect()
+            }
+            Some("system") if text("/subtype") == Some("init") => {
+                let mode = text("/permissionMode");
+                vec![Heard::Begins {
+                    conversation: text("/session_id").unwrap_or_default().to_owned(),
+                    mode: MODES
+                        .iter()
+                        .find(|(_, name)| Some(*name) == mode)
+                        .map(|(m, _)| *m),
+                }]
+            }
+            Some("control_request") if text("/request/subtype") == Some("can_use_tool") => {
+                vec![Heard::Asks(asking(line, id()))]
+            }
+            Some("control_request") => vec![Heard::Unknown(id())],
+            Some("control_cancel_request") => vec![Heard::Withdrawn(id())],
+            Some("rate_limit_event") => limits(line).map(Heard::Limits).into_iter().collect(),
+            Some("result") => {
+                let failed = line.get("is_error").and_then(Value::as_bool) == Some(true);
+                let why = text("/result").or(text("/subtype")).unwrap_or_default();
+                vec![Heard::Over(failed.then(|| shown_text(why)))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn earlier(&self, home: &Path, folder: &Path, conversation: &str) -> Vec<Heard> {
+        if !super::resume::is_id(conversation) {
+            return Vec::new();
+        }
+        let name = format!("{conversation}.jsonl");
+        let file = super::claude_project_dir(home, folder).join(name);
+        let long = std::fs::metadata(&file).map_or(0, |m| m.len());
+        let bytes = read_from(&file, long.saturating_sub(TAIL_BYTES)).unwrap_or_default();
+        // The first line of a long record and the last one of any may be cut.
+        let lines = bytes.split(|b| *b == b'\n');
+        let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
+        let own = |l: &Value| l["isSidechain"] != true && l["isMeta"] != true;
+        lines.filter(own).flat_map(|line| pieces(&line)).collect()
+    }
+}
+
+const MODES: [(ChatMode, &str); 3] = [
+    (ChatMode::Ask, "default"),
+    (ChatMode::Edits, "acceptEdits"),
+    (ChatMode::Plan, "plan"),
+];
+
+fn is_script(program: &str) -> bool {
+    let end = Path::new(program).extension().unwrap_or_default();
+    ["cmd", "bat"]
+        .iter()
+        .any(|script| end.eq_ignore_ascii_case(script))
+}
+
+fn asks(id: &str, request: Value) -> String {
+    json!({"type": "control_request", "request_id": id, "request": request}).to_string()
+}
+
+/// While it runs it repeats nothing of the person but what a program put in: that is no news.
+fn not_said(heard: &Heard) -> bool {
+    !matches!(heard, Heard::Said(_))
+}
+
+/// What is in one message, whether it was said now or stands in the record.
+fn pieces(line: &Value) -> Vec<Heard> {
+    let person = line["type"] == "user";
+    if !person && line["type"] != "assistant" {
+        return Vec::new();
+    }
+    let said = |text: &str| {
+        let text = shown_text(text);
+        match person {
+            _ if text.trim().is_empty() => None,
+            true => Some(Heard::Said(text)),
+            false => Some(Heard::Answer(text)),
+        }
+    };
+    let content = &line["message"]["content"];
+    if let Some(text) = content.as_str() {
+        return said(text).into_iter().collect();
+    }
+    let string = |block: &Value, name: &str| {
+        let text = block.get(name).and_then(Value::as_str);
+        text.unwrap_or_default().to_owned()
+    };
+    let of = |block: &Value| match block["type"].as_str()? {
+        "text" => said(block["text"].as_str()?),
+        "tool_use" => Some(Heard::Step {
+            id: string(block, "id"),
+            name: shown_text(&string(block, "name")),
+            about: about(&block["input"]),
+        }),
+        "tool_result" => Some(Heard::StepDone {
+            id: string(block, "tool_use_id"),
+            failed: block["is_error"] == true,
+        }),
+        _ => None,
+    };
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(of)
+        .collect()
+}
+
+/// The value that says best what a step is about, on one row.
+fn about(input: &Value) -> String {
+    let named = [
+        "command",
+        "file_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "description",
+    ];
+    let mut named = named.iter().filter_map(|name| input.get(name)?.as_str());
+    let text = shown_text(named.next().unwrap_or_default());
+    let row = text.lines().next().unwrap_or_default();
+    row.chars().take(MOST_ABOUT).collect()
+}
+
+fn asking(line: &Value, id: String) -> Asking {
+    let request = &line["request"];
+    let input = request.get("input").cloned().unwrap_or(Value::Null);
+    let mut whole = input.is_object();
+    let mut left = MOST_ASKED;
+    let mut seen = |text: &str| {
+        let shown = shown_text(text);
+        whole &= shown == text.replace("\r\n", "\n").replace('\r', "\n");
+        let cut: String = shown.chars().take(left).collect();
+        left -= cut.chars().count();
+        whole &= cut.len() == shown.len();
+        cut
+    };
+    let step = seen(request["tool_name"].as_str().unwrap_or_default());
+    let values = input.as_object().into_iter().flatten();
+    let fields = values
+        .map(|(name, value)| {
+            let text = match value.as_str() {
+                Some(text) => text.to_owned(),
+                None => serde_json::to_string_pretty(value).unwrap_or_default(),
+            };
+            ChatField {
+                name: seen(name),
+                text: seen(&text),
+            }
+        })
+        .collect();
+    Asking {
+        id,
+        step,
+        fields,
+        whole,
+        input,
+    }
+}
+
+fn limits(line: &Value) -> Option<Vec<UsageLimit>> {
+    let windows = line.pointer("/rate_limit_info/unifiedWindows")?;
+    let of = |(name, mins): (&str, u32)| {
+        let window = windows.get(name)?;
+        let renews = window.get("resetsAt").and_then(Value::as_i64);
+        Some(UsageLimit {
+            window_mins: Some(mins),
+            about: None,
+            used_percent: percent(window.get("utilization")?.as_f64()? * 100.),
+            renews_at_ms: renews.and_then(|secs| secs.checked_mul(1000)),
+        })
+    };
+    let all: Vec<_> = [("five_hour", 300), ("seven_day", 10_080)]
+        .into_iter()
+        .filter_map(of)
+        .collect();
+    (!all.is_empty()).then_some(all)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use crate::tools::claude::Claude;
+
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn hears(line: &str) -> Vec<Heard> {
+        Claude.hears(&serde_json::from_str(line).unwrap())
+    }
+
+    fn told(line: String) -> Value {
+        assert!(!line.contains('\n'), "one line");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    /// AC-7.
+    #[test]
+    fn the_line_never_lets_it_do_things_unasked() {
+        let line = |args: &str| Claude.line("/bin/claude", &words(args), ID).map(|l| l.args);
+        for given in [
+            "",
+            "--dangerously-skip-permissions",
+            "--allow-dangerously-skip-permissions --permission-mode bypassPermissions",
+            "--permission-mode=bypassPermissions --model opus",
+            "--session-id 11111111-2222-4333-8444-666666666666 --settings /x/claude-status-line.json",
+        ] {
+            let args = line(given).unwrap();
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.contains("skip-permissions") || a.contains("bypass")),
+                "{args:?}"
+            );
+            let modes: Vec<_> = args
+                .windows(2)
+                .filter(|w| w[0] == "--permission-mode")
+                .collect();
+            assert_eq!(modes.len(), 1);
+            assert_eq!(modes[0][1], "default");
+            assert!(args.windows(2).any(|w| w == ["--resume", ID]), "{args:?}");
+            assert!(args.contains(&"--permission-prompt-tool=stdio".to_owned()));
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a == "--session-id" || a.contains("status-line")),
+                "{args:?}"
+            );
+        }
+        let args = line("--model opus --settings mine.json -- fix it").unwrap();
+        assert!(
+            args.windows(2).any(|w| w == ["--model", "opus"])
+                && args.contains(&"mine.json".to_owned())
+        );
+        assert!(
+            !args.contains(&"fix".to_owned()),
+            "a task is not done twice"
+        );
+        // Not everything on it is known, or it is no conversation in a terminal.
+        for strange in ["--add-dir x", "mcp list", "-p hello", "--new-option"] {
+            assert_eq!(line(strange), None, "{strange}");
+        }
+        assert_eq!(Claude.line("/bin/codex", &[], ID), None);
+        assert_eq!(Claude.line("/bin/claude", &[], "no id; rm"), None);
+        assert_eq!(
+            Claude.line("env", &words("CLAUDE_CONFIG_DIR=/x claude"), ID),
+            None,
+            "not directly"
+        );
+    }
+
+    #[test]
+    fn what_it_is_told_is_one_line() {
+        assert_eq!(told(Claude.greets())["request"]["subtype"], "initialize");
+        let said = told(Claude.says("iki\nsatır \"ş\""));
+        assert_eq!(said["message"]["content"][0]["text"], "iki\nsatır \"ş\"");
+        for (mode, name) in [
+            (ChatMode::Ask, "default"),
+            (ChatMode::Edits, "acceptEdits"),
+            (ChatMode::Plan, "plan"),
+        ] {
+            assert_eq!(told(Claude.mode(mode))["request"]["mode"], name);
+        }
+        let asked = Asking {
+            id: "q1".into(),
+            step: "Bash".into(),
+            fields: Vec::new(),
+            whole: true,
+            input: json!({"command": "ls"}),
+        };
+        let yes = told(Claude.answers(&asked, true));
+        assert_eq!(yes["response"]["request_id"], "q1");
+        assert_eq!(
+            yes["response"]["response"],
+            json!({"behavior": "allow", "updatedInput": {"command": "ls"}})
+        );
+        assert_eq!(
+            told(Claude.answers(&asked, false))["response"]["response"]["behavior"],
+            "deny"
+        );
+        assert_eq!(told(Claude.cannot("q2"))["response"]["subtype"], "error");
+    }
+
+    /// AC-5. Lines as 2.1.358 said them on 2026-12-31, shortened.
+    #[test]
+    fn a_turn_becomes_the_right_events() {
+        let lines = [
+            r#"{"type":"system","subtype":"hook_started","hook_id":"x"}"#,
+            r#"{"type":"control_response","response":{"subtype":"success","request_id":"weavr-hello","response":{"commands":[]}}}"#,
+            r#"{"type":"system","subtype":"init","session_id":"11111111-2222-4333-8444-555555555555","permissionMode":"default"}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}},"parent_tool_use_id":null}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Bakı"}},"parent_tool_use_id":null}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Bakıyorum."}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"mkdir a","description":"Create a"}}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"mkdir a","description":"Create a"},"tool_use_id":"toolu_1"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"no","is_error":true,"tool_use_id":"toolu_1"}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.01,"resetsAt":1798750800},"seven_day":{"utilization":0.91,"resetsAt":1798916400}}}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"refused"}"#,
+        ];
+        let heard: Vec<Heard> = lines.iter().flat_map(|l| hears(l)).collect();
+        let input = json!({"command": "mkdir a", "description": "Create a"});
+        let field = |name: &str, text: &str| ChatField {
+            name: name.into(),
+            text: text.into(),
+        };
+        let limit = |mins, used_percent, at| UsageLimit {
+            window_mins: Some(mins),
+            about: None,
+            used_percent,
+            renews_at_ms: Some(at),
+        };
+        let wanted = vec![
+            Heard::Ready,
+            Heard::Begins {
+                conversation: ID.into(),
+                mode: Some(ChatMode::Ask),
+            },
+            Heard::More("Bakı".into()),
+            Heard::Answer("Bakıyorum.".into()),
+            Heard::Step {
+                id: "toolu_1".into(),
+                name: "Bash".into(),
+                about: "mkdir a".into(),
+            },
+            Heard::Asks(Asking {
+                id: "q1".into(),
+                step: "Bash".into(),
+                fields: vec![
+                    field("command", "mkdir a"),
+                    field("description", "Create a"),
+                ],
+                whole: true,
+                input,
+            }),
+            Heard::StepDone {
+                id: "toolu_1".into(),
+                failed: true,
+            },
+            Heard::Limits(vec![
+                limit(300, 1, 1_798_750_800_000),
+                limit(10_080, 91, 1_798_916_400_000),
+            ]),
+            Heard::Over(None),
+        ];
+        assert_eq!(heard, wanted);
+    }
+
+    /// AC-5: what is unknown is passed over, and nothing of a subagent is taken for its words.
+    #[test]
+    fn what_is_unknown_is_passed_over() {
+        for line in [
+            r#"{"type":"moon","text":"x"}"#,
+            r#"{"type":"assistant"}"#,
+            r#"[1,2]"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"x"}]},"parent_tool_use_id":"toolu_1"}"#,
+            r#"{"type":"control_response","response":{"subtype":"success","request_id":"weavr-mode"}}"#,
+        ] {
+            assert_eq!(hears(line), [], "{line}");
+        }
+        let begins = |mode: &str| {
+            hears(&format!(
+                r#"{{"type":"system","subtype":"init","session_id":"{ID}","permissionMode":"{mode}"}}"#
+            ))
+        };
+        for (name, mode) in [
+            ("plan", Some(ChatMode::Plan)),
+            ("bypassPermissions", None),
+            ("auto", None),
+            ("dontAsk", None),
+        ] {
+            assert_eq!(
+                begins(name),
+                [Heard::Begins {
+                    conversation: ID.into(),
+                    mode
+                }]
+            );
+        }
+        let hook =
+            r#"{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback"}}"#;
+        assert_eq!(hears(hook), [Heard::Unknown("h1".into())]);
+        assert_eq!(
+            hears(r#"{"type":"control_cancel_request","request_id":"q1"}"#),
+            [Heard::Withdrawn("q1".into())]
+        );
+        let failed = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Limit reached"}"#;
+        assert_eq!(hears(failed), [Heard::Over(Some("Limit reached".into()))]);
+    }
+
+    /// C-7: what cannot be seen whole is said to be so.
+    #[test]
+    fn a_question_that_hides_something_is_not_whole() {
+        let asks = |input: Value| {
+            let line = json!({"type": "control_request", "request_id": "q", "request": {"subtype": "can_use_tool", "tool_name": "Edit", "input": input}});
+            match Claude.hears(&line).remove(0) {
+                Heard::Asks(asked) => asked,
+                other => panic!("{other:?}"),
+            }
+        };
+        let change =
+            asks(json!({"file_path": "a.txt", "edits": [{"old": "x", "new": "ş"}], "all": true}));
+        assert!(change.whole);
+        assert!(
+            change
+                .fields
+                .iter()
+                .any(|f| f.name == "edits" && f.text.contains("\"new\": \"ş\"")),
+            "{change:?}"
+        );
+        assert!(!asks(json!({"command": "a".repeat(300_000)})).whole);
+        let hidden = asks(json!({"command": "ls \u{202e}fr- mr"}));
+        assert!(
+            !hidden.whole && hidden.fields[0].text == "ls fr- mr",
+            "{hidden:?}"
+        );
+        assert!(!asks(json!({"com\u{200b}mand": "ls"})).whole);
+        assert!(
+            asks(json!({"command": "a\r\nb\tc"})).whole,
+            "row ends are seen"
+        );
+    }
+
+    /// C-5.
+    #[test]
+    fn what_was_said_before_is_read_from_its_record() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = Path::new("/iş/proje");
+        let place = super::super::claude_project_dir(home.path(), folder);
+        std::fs::create_dir_all(&place).unwrap();
+        let lines = [
+            r#"{"type":"user","message":{"content":"çilek"}}"#,
+            r#"{"type":"user","isMeta":true,"message":{"content":"hidden"}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"of a helper"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"tamam"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.rs"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"text","text":"mavi"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"te"#,
+        ];
+        std::fs::write(place.join(format!("{ID}.jsonl")), lines.join("\n")).unwrap();
+        let earlier = Claude.earlier(home.path(), folder, ID);
+        let wanted = [
+            Heard::Said("çilek".into()),
+            Heard::Answer("tamam".into()),
+            Heard::Step {
+                id: "t1".into(),
+                name: "Read".into(),
+                about: "a.rs".into(),
+            },
+            Heard::StepDone {
+                id: "t1".into(),
+                failed: false,
+            },
+            Heard::Said("mavi".into()),
+        ];
+        assert_eq!(earlier, wanted);
+        assert_eq!(Claude.earlier(home.path(), folder, "../x"), []);
+    }
+}
