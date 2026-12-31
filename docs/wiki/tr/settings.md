@@ -102,6 +102,14 @@ Kendi terminallerin, kendi tarayıcında. Sen açana kadar kapalıdır. Bkz. [te
 
 **Günlük sayım** Weavr'ın [bu bilgisayarı sayıp sayamayacağını](what-the-server-sees.md) belirler, **Ne gönderilir** mesajların tam metnini gösterir. Sen evet demeden kapalıdır. Terminal arayüzünde aynı anahtar vardır: buradaki değişiklik orada da geçerlidir.
 
+### Deneysel
+
+Buradakiler henüz bitmedi. Kapatınca her şey eskisi gibi olur.
+
+| Ayar | Seçenekler | Başlangıçta |
+| --- | --- | --- |
+| **Sohbet görünümü** | Açık, kapalı. Açıkken bir ajana sağ tıklayınca CLI ve GUI çıkar, bak: [Sohbet olarak ajan](coding-agents.md) | Kapalı |
+
 ### Hakkında
 
 Sürüm, lisans, Weavr'ın parçalarının lisansları ve **GitHub'da yıldız ver**. Weavr yıldızı bir kez, terminallerin üstündeki bir satırda ister; hiçbir şey buna bağlı değildir.
