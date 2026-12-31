@@ -78,6 +78,10 @@ impl Switch {
         }
     }
 
+    pub fn is_on(&self) -> bool {
+        *self.lock()
+    }
+
     pub fn status(&self) -> Response {
         self.view(*self.lock())
     }

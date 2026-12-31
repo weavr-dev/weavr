@@ -2,7 +2,10 @@
 //!
 //! It is not asked: a read-only run may run no commands (OQ-22), and Codex reads by running them.
 
+mod history;
 mod tasks;
+
+pub use history::{from_a_list, on_the_normal_screen};
 
 use std::path::{Path, PathBuf};
 

@@ -44,7 +44,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `team-commands` | Instructions of your team commands, if Weavr made them. In `from-teammates` those of teammates that you turned on |
 | `remote.json` | Whether remote access is on, the browsers and phones you paired, and which of them may have your messages |
 | `notices.json` | Whether this computer may send notices to your phones, once you changed it |
-| `history-bar.json` | Whether Claude Code opens with the history bar, once you changed it |
+| `history-bar.json` | Whether Claude Code and Codex open with the history bar, once you changed it |
 | `update.json`, `update-app.json` | Whether updates come by themselves, and which version is ready |
 | `count.json` | Your answer about the daily count, and what went today |
 | `mods`, `designs` | Mods and themes you installed or wrote |
