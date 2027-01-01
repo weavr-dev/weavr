@@ -351,13 +351,13 @@ fn started_with(pid: u32, what: StartedWith) -> Option<String> {
 }
 
 #[cfg(all(windows, target_pointer_width = "64"))]
-fn environment_of(pid: u32) -> Option<Vec<u8>> {
+pub(crate) fn environment_of(pid: u32) -> Option<Vec<u8>> {
     started_with(pid, StartedWith::Environment).map(String::into_bytes)
 }
 
 /// Not known there, so no program passes for a person's.
 #[cfg(all(windows, not(target_pointer_width = "64")))]
-fn environment_of(_pid: u32) -> Option<Vec<u8>> {
+pub(crate) fn environment_of(_pid: u32) -> Option<Vec<u8>> {
     None
 }
 
@@ -658,13 +658,13 @@ fn carries_mark(environment: &[u8]) -> bool {
 
 /// The environment `pid` was started with; entries end with a zero byte.
 #[cfg(target_os = "linux")]
-fn environment_of(pid: u32) -> Option<Vec<u8>> {
+pub(crate) fn environment_of(pid: u32) -> Option<Vec<u8>> {
     std::fs::read(format!("/proc/{pid}/environ")).ok()
 }
 
 /// Without `/proc`, `ps` prints the environment after the command, separated by spaces.
 #[cfg(all(unix, not(target_os = "linux")))]
-fn environment_of(pid: u32) -> Option<Vec<u8>> {
+pub(crate) fn environment_of(pid: u32) -> Option<Vec<u8>> {
     let out = std::process::Command::new("ps")
         .args(["-E", "-ww", "-o", "command=", "-p", &pid.to_string()])
         .output()

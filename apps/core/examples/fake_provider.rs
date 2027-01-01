@@ -31,6 +31,9 @@ fn main() {
     if usage(&name, &args) {
         return;
     }
+    if args.first().is_some_and(|a| a == "attach") {
+        return viewer(args.get(1).map_or("", String::as_str));
+    }
     let asks = args.iter().any(|a| a == "-p" || a == "run" || a == "exec");
     if !asks {
         // `--fake-screen <text>` draws an agent's screen (lines split at `|`) for state tests.
@@ -143,6 +146,25 @@ fn main() {
         serde_json::json!({"type": "error", "error": {"message": "fake provider cannot answer"}})
     };
     println!("{out}");
+}
+
+/// A view of a background session: like the real one it says nothing of itself in any file.
+fn viewer(id: &str) {
+    let own = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from);
+    let own = own.as_deref().and_then(std::path::Path::file_name);
+    let own = own.unwrap_or_default().to_string_lossy();
+    println!("Attached {id} in {own}");
+    let mut line = String::new();
+    while std::io::stdin()
+        .read_line(&mut line)
+        .is_ok_and(|read| read > 0)
+    {
+        if line.trim() == "quit" {
+            break;
+        }
+        line.clear();
+    }
+    println!("Detached");
 }
 
 /// The JSON mode of Claude Code (`session-16`). A file beside the program named `silent` lets it say

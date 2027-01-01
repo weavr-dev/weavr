@@ -136,6 +136,12 @@ pub(crate) trait Tool: Sync {
 
 /// The conversations of a tool that keeps them by folder and says which one it has open.
 pub trait Conversations: Sync {
+    /// Whether it has background sessions that a terminal only views, and a folder for its
+    /// records that a shell may name: both are then looked for when it was typed in one.
+    fn views(&self) -> bool {
+        false
+    }
+
     /// The one that the process `pid` has open now.
     fn open(&self, home: &Path, pid: u32) -> Option<String>;
 

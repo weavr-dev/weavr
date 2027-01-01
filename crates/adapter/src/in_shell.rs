@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use weavr_types::{Provider, below_a_shell};
+use weavr_types::{Provider, below_a_shell, script_with_config};
 
 /// What this computer says about its shells and tools.
 #[derive(Debug, Clone, Default)]
@@ -31,6 +31,22 @@ pub fn in_shell(
         found: found(tool),
     };
     run_in(&here, tool, program, args, more)
+}
+
+/// The same with `config` as the folder for the records of a Claude Code; only in a Unix shell.
+pub fn in_shell_with_config(
+    tool: Provider,
+    program: Option<&str>,
+    args: &[String],
+    config: &str,
+    more: &[String],
+) -> Option<(String, Vec<String>)> {
+    let (shell, mut out) = in_shell(tool, program, args, &[])?;
+    let script = out.iter().position(|word| word == "-c")? + 1;
+    *out.get_mut(script)? = script_with_config(tool);
+    out.push(config.to_owned());
+    out.extend(more.iter().cloned());
+    Some((shell, out))
 }
 
 fn run_in(

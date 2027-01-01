@@ -212,6 +212,8 @@ struct DaemonHandler {
     starts: starting::Starts,
     /// Held while a workspace goes on, so that nothing is started twice: see `Self::going`.
     going: Mutex<std::collections::HashSet<SessionId>>,
+    /// How the tools that were typed in shells were started, by their process.
+    typed_starts: Mutex<std::collections::HashMap<u32, weavr_adapter::TypedStart>>,
     /// Held while a terminal is shared live.
     sharing_one: Mutex<()>,
     /// What the relay was last told about the shared sessions.
@@ -296,6 +298,7 @@ impl DaemonHandler {
             askers: asking::Askers::default(),
             starts: starting::Starts::default(),
             going: Mutex::default(),
+            typed_starts: Mutex::default(),
             sharing_one: Mutex::default(),
             told: Mutex::default(),
             sizes,

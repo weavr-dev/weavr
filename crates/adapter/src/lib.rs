@@ -28,7 +28,7 @@ pub use chat::{Asking, ChatLine, Heard, Latest, Open, Seen, Speaks, on_screen, s
 pub use conversation::conversation_from_args;
 pub use features::{Refusal, can_answer, support, support_here};
 pub use going_on::{AtRest, afresh, continues, continuing, named_conversation, open_at_rest};
-pub use in_shell::in_shell;
+pub use in_shell::{in_shell, in_shell_with_config};
 pub use live::{Asked, frame, paste};
 pub use marks::in_marks;
 pub use procs::{
@@ -44,6 +44,7 @@ pub use tools::claude::{
     claude_project_dir, has_status_line, limits_told, naming, settings_folder,
     status_line_settings, with_status_line,
 };
+pub use tools::claude::{TypedStart, behind_folder, typed_start, view_of};
 pub use tools::codex::{from_a_list, on_the_normal_screen};
 pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
 pub use usage::{NoUsage, is_installed, says_usage, usage};

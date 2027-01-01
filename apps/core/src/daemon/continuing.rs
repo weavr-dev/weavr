@@ -54,6 +54,10 @@ struct Ended {
     last: Option<String>,
     /// The tool, when it ran in a shell that the person typed it in.
     typed: Option<Provider>,
+    /// The folder for its records that the person gave it there.
+    config: Option<PathBuf>,
+    /// The background session that it was a view of.
+    job: Option<String>,
 }
 
 impl DaemonHandler {
@@ -89,19 +93,32 @@ impl DaemonHandler {
                 folder: info.workspace.clone(),
                 last: self.registry.conversations(&info.id).last,
                 typed: None,
+                config: None,
+                job: None,
             });
         }
         let tool = self.typed_tool(info, spec)?;
+        let own = tool.config.as_deref();
+        let (program, args) = own.map_or_else(
+            || (tool.provider.program().to_owned(), Vec::new()),
+            weavr_adapter::behind_folder,
+        );
         Some(Ended {
-            program: Some(tool.provider.program().to_owned()),
-            args: Vec::new(),
+            program: Some(program),
+            args,
             folder: tool.folder.unwrap_or_else(|| info.workspace.clone()),
             last: tool.conversation,
             typed: Some(tool.provider),
+            config: tool.config,
+            job: tool.job,
         })
     }
 
     fn goes_on(&self, info: &SessionInfo, tool: &Ended) -> Option<Continues> {
+        // The background session has the conversation, and went on without Weavr.
+        if tool.job.is_some() {
+            return Some(Continues::Yes);
+        }
         let had = self.registry.conversations(&info.id);
         let known = Known {
             started_at_ms: info.started_at_ms,
@@ -169,16 +186,23 @@ impl DaemonHandler {
     ) -> Option<(Vec<String>, Option<CommandSpec>)> {
         let tool = self.ended_tool(info, spec)?;
         let how = self.goes_on(info, &tool)?;
-        let args = continuing(
-            tool.program.as_deref(),
-            &tool.args,
-            tool.last.as_deref(),
-            how,
-        )?;
+        // Never `--resume` for a view: a second one would write to the conversation.
+        let args = match &tool.job {
+            Some(job) => [&tool.args[..], &weavr_adapter::view_of(job)].concat(),
+            None => continuing(
+                tool.program.as_deref(),
+                &tool.args,
+                tool.last.as_deref(),
+                how,
+            )?,
+        };
         let Some(typed) = tool.typed else {
             return Some((args, None));
         };
-        let run = typed::in_its_shell(typed, spec, &args, tool.folder)?;
+        // The shell is told the folder apart from what the tool gets.
+        let config = tool.config.as_deref();
+        let own = config.map_or(0, |_| tool.args.len());
+        let run = typed::in_its_shell(typed, spec, args.get(own..)?, tool.folder, config)?;
         Some((spec.args.clone(), Some(run)))
     }
 

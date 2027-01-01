@@ -489,6 +489,8 @@ impl Chat {
             provider,
             conversation: Some(self.now().conversation.clone()),
             folder: self.typed.as_ref().map(|typed| typed.folder.clone()),
+            config: None,
+            job: None,
         })
     }
 }
@@ -874,7 +876,7 @@ fn back_in_a_terminal(
     let goes_on = |program, args| speaks.back(program, args, conversation);
     if let Some(typed) = typed {
         let args = goes_on(Some(typed.tool.program()), &typed.args)?;
-        let run = super::typed::in_its_shell(typed.tool, spec, &args, typed.folder.clone())?;
+        let run = super::typed::in_its_shell(typed.tool, spec, &args, typed.folder.clone(), None)?;
         return Some((spec.clone(), Some(run)));
     }
     let args = goes_on(spec.program.as_deref(), &spec.args)?;

@@ -24,7 +24,11 @@ pub(super) fn prepare(conn: &Connection) -> Result<(), StoreError> {
              session TEXT PRIMARY KEY,
              provider TEXT NOT NULL,
              conversation TEXT,
-             folder TEXT);",
+             folder TEXT);
+         CREATE TABLE IF NOT EXISTS open_tool_starts(
+             session TEXT PRIMARY KEY,
+             config TEXT,
+             job TEXT);",
     )?;
     let mark: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     if mark == CLEAN {
@@ -181,6 +185,10 @@ impl Store {
                 [id.as_str()],
             )?;
             tx.execute("DELETE FROM open_tools WHERE session = ?1", [id.as_str()])?;
+            tx.execute(
+                "DELETE FROM open_tool_starts WHERE session = ?1",
+                [id.as_str()],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -196,12 +204,21 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM open_tools WHERE session = ?1", [id.as_str()])?;
+        tx.execute(
+            "DELETE FROM open_tool_starts WHERE session = ?1",
+            [id.as_str()],
+        )?;
         if let Some(tool) = tool {
             let folder = tool.folder.as_ref().map(|f| f.to_string_lossy());
             tx.execute(
                 "INSERT INTO open_tools(session, provider, conversation, folder)
                  VALUES (?1, ?2, ?3, ?4)",
                 params![id.as_str(), tool.provider.id(), tool.conversation, folder],
+            )?;
+            let config = tool.config.as_ref().map(|f| f.to_string_lossy());
+            tx.execute(
+                "INSERT INTO open_tool_starts(session, config, job) VALUES (?1, ?2, ?3)",
+                params![id.as_str(), config, tool.job],
             )?;
         }
         if let Some(name) = tool.and_then(|t| t.conversation.as_ref()) {
@@ -218,19 +235,24 @@ impl Store {
     /// The tool that ran in a session when it was last looked at.
     pub(crate) fn open_tool(&self, id: &SessionId) -> Result<Option<OpenTool>, StoreError> {
         let conn = self.conn();
-        let mut query = conn
-            .prepare("SELECT provider, conversation, folder FROM open_tools WHERE session = ?1")?;
+        let mut query = conn.prepare(
+            "SELECT t.provider, t.conversation, t.folder, s.config, s.job FROM open_tools t
+                 LEFT JOIN open_tool_starts s ON s.session = t.session WHERE t.session = ?1",
+        )?;
         let mut rows = query.query([id.as_str()])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
         let (provider, folder): (String, Option<String>) = (row.get(0)?, row.get(2)?);
         let conversation = row.get(1)?;
+        let (config, job): (Option<String>, Option<String>) = (row.get(3)?, row.get(4)?);
         let provider = Provider::ALL.into_iter().find(|p| p.id() == provider);
         Ok(provider.map(|provider| OpenTool {
             provider,
             conversation,
             folder: folder.map(PathBuf::from),
+            config: config.map(PathBuf::from),
+            job,
         }))
     }
 }

@@ -7,9 +7,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
-use weavr_adapter::{AtRest, Stage, in_shell, named_conversation, open_at_rest};
+use weavr_adapter::{
+    AtRest, Stage, TypedStart, behind_folder, in_shell, in_shell_with_config, named_conversation,
+    open_at_rest, typed_start,
+};
 use weavr_session::{CommandSpec, OpenTool, SessionInfo};
-use weavr_types::{Provider, SessionId, SessionState};
+use weavr_types::{Provider, SessionId, SessionState, tool_in};
 
 use super::chat::typed;
 use super::{DaemonHandler, SeenAgent};
@@ -17,14 +20,20 @@ use super::{DaemonHandler, SeenAgent};
 /// How Windows ends what still runs when the computer shuts down or its person logs off.
 const ENDED_BY_WINDOWS: [u32; 2] = [0xC000_013A, 0x4001_0004];
 
-/// The shell of `spec` that runs `tool` with `args` in `folder` first.
+/// The shell of `spec` that runs `tool` with `args` in `folder` first, with `config` for its
+/// records.
 pub(super) fn in_its_shell(
     tool: Provider,
     spec: &CommandSpec,
     args: &[String],
     folder: PathBuf,
+    config: Option<&Path>,
 ) -> Option<CommandSpec> {
-    let (program, args) = in_shell(tool, spec.program.as_deref(), &spec.args, args)?;
+    let (program, shell) = (spec.program.as_deref(), &spec.args);
+    let (program, args) = match config {
+        Some(config) => in_shell_with_config(tool, program, shell, config.to_str()?, args)?,
+        None => in_shell(tool, program, shell, args)?,
+    };
     Some(CommandSpec {
         program: Some(program),
         args,
@@ -75,6 +84,34 @@ impl Met {
 }
 
 impl DaemonHandler {
+    /// How the typed tool `pid` was started, looked at once for each process: on macOS that
+    /// takes a program of its own.
+    fn started_with(&self, pid: u32) -> TypedStart {
+        // Not done on Windows, where its shell could not be told the same.
+        if cfg!(windows) {
+            return TypedStart::default();
+        }
+        let mut known = self
+            .typed_starts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(started) = known.get(&pid) {
+            return started.clone();
+        }
+        let table = crate::platform::processes().unwrap_or_default();
+        let line = table.iter().find(|p| p.pid == pid);
+        let command = line.map_or("", |p| p.command_line.as_str());
+        let environment = crate::platform::environment_of(pid);
+        // Looked at again when nothing could be read: the tool may make its folder yet.
+        let Some(started) = environment.and_then(|e| typed_start(command, &e)) else {
+            return TypedStart::default();
+        };
+        if line.is_some() {
+            known.insert(pid, started.clone());
+        }
+        started
+    }
+
     /// Notes the tools that were just seen, while they can be asked: `/clear` and `/resume` inside
     /// them are told nowhere else. `last`: the sessions end now.
     pub(super) fn note_tools(&self, seen: &[SeenAgent], last: bool) {
@@ -83,6 +120,10 @@ impl DaemonHandler {
         };
         let sessions = self.registry.list();
         let running = sessions.iter().filter(|s| s.state == SessionState::Running);
+        self.typed_starts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|pid, _| seen.iter().any(|a| a.pid == *pid));
         for info in running {
             if let Some(chat) = self.chats.of(info.id.as_str()) {
                 self.registry.saw_tool(&info.id, chat.open_tool(), last);
@@ -99,6 +140,16 @@ impl DaemonHandler {
             });
             let here = || seen.iter().filter(|a| a.session.id == info.id.as_str());
             let tool = here().find_map(known).and_then(|(provider, pid, kept)| {
+                let typed = tool_in(line.0, line.1).is_none();
+                let started = if typed && kept.views() {
+                    self.started_with(pid)
+                } else {
+                    TypedStart::default()
+                };
+                let own = started.config.as_deref().map(behind_folder);
+                let line = own.as_ref().map_or(line, |(program, args)| {
+                    (Some(program.as_str()), args.as_slice())
+                });
                 let said = kept.open_since(&home, line, pid, info.started_at_ms);
                 // One that only answers a program is not what the person had open.
                 if said.as_ref().is_some_and(|s| !s.interactive) {
@@ -109,6 +160,8 @@ impl DaemonHandler {
                     provider,
                     conversation,
                     folder: folder.flatten(),
+                    config: started.config,
+                    job: started.job,
                 })
             });
             let tool = tool.or_else(|| {
@@ -164,6 +217,8 @@ impl DaemonHandler {
             provider,
             conversation: Some(met.conversation.clone()?),
             folder: met.folder.clone(),
+            config: None,
+            job: None,
         })
     }
 

@@ -567,6 +567,8 @@ fn a_tool_in_a_shell_is_noted_until_it_is_gone_for_certain() {
         provider: weavr_types::Provider::ClaudeCode,
         conversation: Some(name.to_owned()),
         folder: Some("C:/shop-api".into()),
+        config: None,
+        job: None,
     };
     assert_eq!(reg.open_tool(&id), None);
     for name in ["one", "two"] {
@@ -623,6 +625,8 @@ fn a_known_conversation_is_not_replaced_by_none_while_the_tool_ends() {
         provider: weavr_types::Provider::ClaudeCode,
         conversation: name.map(str::to_owned),
         folder: name.map(|_| "C:/shop-api".into()),
+        config: None,
+        job: None,
     };
     // It has not said anything yet.
     reg.saw_tool(&id, Some(tool(None)), false);
