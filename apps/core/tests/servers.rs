@@ -188,12 +188,7 @@ async fn a_terminal_of_a_server_is_listed_and_shown_here() {
         .collect();
     assert_eq!(
         troubles,
-        [
-            "server_asks",
-            "server_away",
-            "server_no_weavr",
-            "server_too_old"
-        ]
+        ["ssh_asks", "ssh_away", "ssh_no_weavr", "ssh_old_weavr"]
     );
     let one = &seen[0].sessions[0];
     assert_eq!(

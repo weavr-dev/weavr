@@ -426,7 +426,7 @@ pub struct ServerState {
     pub name: String,
     /// It answers; with neither this nor `trouble` it is being asked.
     pub here: bool,
-    /// `server_asks`, `server_away`, `server_no_weavr`, `server_too_old` or `server_no_ssh`.
+    /// `ssh_asks`, `ssh_away`, `ssh_no_weavr`, `ssh_old_weavr` or `ssh_missing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
     pub sessions: Vec<ServerSessionState>,

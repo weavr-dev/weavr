@@ -222,11 +222,11 @@ impl ServerTrouble {
     /// The stable code of it.
     pub fn code(self) -> &'static str {
         match self {
-            ServerTrouble::NoSsh => "server_no_ssh",
-            ServerTrouble::Asks => "server_asks",
-            ServerTrouble::NoWeavr => "server_no_weavr",
-            ServerTrouble::TooOld => "server_too_old",
-            ServerTrouble::Away => "server_away",
+            ServerTrouble::NoSsh => "ssh_missing",
+            ServerTrouble::Asks => "ssh_asks",
+            ServerTrouble::NoWeavr => "ssh_no_weavr",
+            ServerTrouble::TooOld => "ssh_old_weavr",
+            ServerTrouble::Away => "ssh_away",
         }
     }
 }
