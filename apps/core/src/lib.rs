@@ -14,6 +14,7 @@ mod files;
 mod filter;
 mod grants;
 pub mod ipc;
+mod jobs;
 mod kept;
 mod link;
 mod live;

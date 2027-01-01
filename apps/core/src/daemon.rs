@@ -19,6 +19,7 @@ mod orphans;
 mod person;
 mod publishing;
 mod rooms;
+mod scheduled;
 mod sharing;
 mod starting;
 pub(crate) mod streams;
@@ -226,6 +227,7 @@ struct DaemonHandler {
     history_bar: history_bar::Switch,
     awake: awake::Awake,
     artifacts: publishing::Publishing,
+    scheduled: scheduled::Scheduled,
     usage: usage::Usage,
     chats: chat::Chats,
     rooms: rooms::Rooms,
@@ -309,6 +311,7 @@ impl DaemonHandler {
             history_bar,
             awake: awake::Awake::load(paths),
             artifacts: publishing::Publishing::load(paths),
+            scheduled: scheduled::Scheduled::load(paths),
             usage: usage::Usage::default(),
             chats: chat::Chats::default(),
             rooms: rooms::Rooms::default(),
@@ -1067,6 +1070,10 @@ impl DaemonHandler {
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
             Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
             Request::AwakeSet { on } => self.awake.set(on),
+            Request::Jobs => self.scheduled.list(),
+            Request::JobSet { job } => self.scheduled.set(job),
+            Request::JobDelete { id } => self.scheduled.delete(&id),
+            Request::JobRun { id } => self.run_job(&id),
             Request::Artifacts => self.artifacts.list(),
             Request::ArtifactsSet { settings } => self.artifacts.set(settings),
             Request::ArtifactPin { id, on } => self.artifacts.pin(&id, on),

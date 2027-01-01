@@ -24,6 +24,7 @@ pub(super) fn start(handler: &Arc<DaemonHandler>) {
     handler.follow_for_phones();
     handler.keep_awake_while_they_work();
     handler.keep_what_is_published();
+    handler.start_what_is_due();
     #[cfg(target_os = "linux")]
     handler.collect_orphans();
     // Links only while this computer is logged in (WR-ARC-03).

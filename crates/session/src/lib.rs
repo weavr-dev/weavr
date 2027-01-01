@@ -15,6 +15,7 @@ mod size;
 mod snapshot;
 pub use snapshot::SNAPSHOT_MAX_BYTES;
 mod store;
+mod wall;
 
 pub use clock::{Clock, SystemClock};
 pub use drawn::OnlyDrawn;
@@ -28,6 +29,7 @@ pub use revision::revision;
 pub use said::OwnWord;
 pub use size::{Change, LocalView, Owner, RemoteView, SizeArbiter};
 pub use store::{Store, StoreError};
+pub use wall::wall_offset;
 pub use weavr_types::{
     Alias, AliasError, DESCRIPTION_MAX_CHARS, Description, DescriptionError, Direction, IdError,
     Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Provider, Rect, SERVICE_MARKER_ENV,

@@ -54,6 +54,7 @@ mod computer;
 mod connection;
 pub mod frame;
 mod grants;
+mod jobs;
 pub mod messages;
 mod pair_picture;
 mod paths;
@@ -73,6 +74,7 @@ pub use connection::{
     send_control, shutdown,
 };
 pub use grants::{Held, HeldBy, grants_file, held_grants, question_ends};
+pub use jobs::{JobCame, JobRun, JobView};
 pub use messages::{
     AccountView, AgentAnswer, AgentView, Asker, CONTRACT, COUNT_QUESTION, ChatView, CountView,
     DaemonFile, FeatureView, GoingOnView, KnownBy, KnownComputer, KnownPerson, LineCase, LinkState,
