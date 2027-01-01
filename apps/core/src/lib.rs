@@ -2,6 +2,7 @@
 //! credential, the grants and the link to the relay, and it alone decides what is allowed.
 //! Surfaces speak to it through `weavr-client`; none of them needs this package.
 
+mod artifacts;
 mod conversation;
 mod count;
 mod credentials;

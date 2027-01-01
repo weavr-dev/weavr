@@ -1,5 +1,6 @@
 //! Claude Code.
 
+mod artifacts;
 mod chat;
 mod folders;
 pub(super) mod resume;
@@ -108,6 +109,10 @@ impl Tool for Claude {
 
     fn keeps(&self) -> Option<Keeps> {
         Some(Keeps::Lines { files, read: event })
+    }
+
+    fn publishes(&self) -> Option<Box<dyn crate::artifacts::Publishes>> {
+        Some(Box::new(artifacts::ClaudePublishes::default()))
     }
 
     fn conversations(&self) -> Option<&'static dyn Conversations> {

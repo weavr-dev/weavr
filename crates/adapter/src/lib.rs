@@ -2,6 +2,7 @@
 //! read-only questions to it. The adapter never imitates what a provider cannot do (D-1).
 
 mod acp;
+mod artifacts;
 mod ask;
 mod background;
 mod chat;
@@ -23,6 +24,7 @@ mod usage;
 mod versions;
 mod work;
 
+pub use artifacts::{Published, Publishes, publishes};
 pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
 pub use background::Background;
 pub use chat::{Asking, ChatLine, Heard, Latest, Open, Seen, Speaks, on_screen, speaks};

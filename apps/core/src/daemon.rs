@@ -17,6 +17,7 @@ mod notices;
 #[cfg(target_os = "linux")]
 mod orphans;
 mod person;
+mod publishing;
 mod rooms;
 mod sharing;
 mod starting;
@@ -224,6 +225,7 @@ struct DaemonHandler {
     notices: notices::Switch,
     history_bar: history_bar::Switch,
     awake: awake::Awake,
+    artifacts: publishing::Publishing,
     usage: usage::Usage,
     chats: chat::Chats,
     rooms: rooms::Rooms,
@@ -306,6 +308,7 @@ impl DaemonHandler {
             notices: notices::Switch::load(paths),
             history_bar,
             awake: awake::Awake::load(paths),
+            artifacts: publishing::Publishing::load(paths),
             usage: usage::Usage::default(),
             chats: chat::Chats::default(),
             rooms: rooms::Rooms::default(),
@@ -1064,6 +1067,10 @@ impl DaemonHandler {
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
             Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
             Request::AwakeSet { on } => self.awake.set(on),
+            Request::Artifacts => self.artifacts.list(),
+            Request::ArtifactsSet { settings } => self.artifacts.set(settings),
+            Request::ArtifactPin { id, on } => self.artifacts.pin(&id, on),
+            Request::ArtifactDelete { id } => self.artifacts.delete(id.as_deref()),
             #[cfg(feature = "lock-messages")]
             Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
             Request::Usage { look } => self.usage(look),

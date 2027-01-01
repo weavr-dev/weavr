@@ -56,6 +56,10 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::UpdateAutomatic { .. }
         | Request::HistoryBarSet { .. }
         | Request::AwakeSet { .. }
+        | Request::Artifacts
+        | Request::ArtifactsSet { .. }
+        | Request::ArtifactPin { .. }
+        | Request::ArtifactDelete { .. }
         | Request::ReadNotesSet { .. }
         | Request::Usage { .. }
         | Request::ToolVersions
