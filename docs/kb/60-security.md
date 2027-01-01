@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2026-12-30 (v1.16) · Status: 🟡 Proposal; ✅ are the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2027-01-01 (v1.17) · Status: 🟡 Proposal; ✅ are WR-SEC-16, the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -23,6 +23,7 @@ This file holds the security and authorization principles, the data classes and 
 | WR-SEC-13 | **A live terminal does not pass the server in the clear.** View, control and remote access to your own device do not open before a protection that keeps terminal content unreadable to the server is designed and reviewed. For sharing with a teammate, somebody independent reviews the design and the code before it opens to everyone; watching is the one exception, with the risk below. The computer recognises a teammate's browser by a code that works once and that the owner passes on themselves, for watching and typing alike. Watching opens first; typing stays closed until that review was made and it is decided on its own | 🟡 (OQ-07) · ✅ the independent review and the code, for sharing with a teammate (2026-12-25, decided by: founder) · ✅ only watching opens, with the risk below (2026-12-26, decided by: founder) · ✅ watching opens without waiting for the review, typing does not (2026-12-29, decided by: founder) |
 | WR-SEC-14 | **One request, one answer.** Automatic chains between agents are off. Limits on concurrent requests and on frequency, per user and per session, are configurable | 🟡 |
 | WR-SEC-15 | **It is clear who pays.** If an answer needs a model call, the approval screen shows the provider and who bears the cost. No second model call starts without the user's decision | 🟡 |
+| WR-SEC-16 | **Nothing reaches an agent bare.** Every text that Weavr itself carries to an agent stands between its marks, `<wr>` and `</wr>`, whoever wrote it and on whatever way it comes: a question, a first task, a command of the team, a line of a mod. Nothing in the text can end the marks, and every `@` in it is set apart from the word after it. A new way to an agent uses the same rule from its first version. What a person types into an agent's own input row is theirs and not carried by Weavr | ✅ 2027-01-01, decided by: founder |
 
 ### A risk that is accepted for watching
 
