@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2027-01-01 (v1.17) · Status: 🟡 Proposal; ✅ are WR-SEC-16, the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2027-01-01 (v1.18) · Status: 🟡 Proposal; ✅ are WR-SEC-16, the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -19,7 +19,7 @@ This file holds the security and authorization principles, the data classes and 
 | WR-SEC-09 | **A team role gives no access.** A team admin cannot give or widen a grant for someone else's session; they can only lower the ceiling of the grants the team can give | 🟡 |
 | WR-SEC-10 | **Execution stays inside the owner's limits.** The target agent runs on the owner's device with the owner's agent permissions. The requester cannot approve the use of a tool on the target device | 🟡 |
 | WR-SEC-11 | **Provider keys are not collected.** The Weavr server does not ask for, store or carry users' keys for the agent provider | 🟡 |
-| WR-SEC-12 | **The local channel is private to the user.** The local service accepts connections only from processes of the same user and does not listen on an outside network | 🟡 |
+| WR-SEC-12 | **The local channel is private to the user.** The local service accepts connections only from processes of the same user and does not listen on an outside network. The one exception is the same network, for paired devices, once its person turned it on (ADR-0033, ✅ 2027-01-01, decided by: founder) | 🟡 |
 | WR-SEC-13 | **A live terminal does not pass the server in the clear.** View, control and remote access to your own device do not open before a protection that keeps terminal content unreadable to the server is designed and reviewed. For sharing with a teammate, somebody independent reviews the design and the code before it opens to everyone; watching is the one exception, with the risk below. The computer recognises a teammate's browser by a code that works once and that the owner passes on themselves, for watching and typing alike. Watching opens first; typing stays closed until that review was made and it is decided on its own | 🟡 (OQ-07) · ✅ the independent review and the code, for sharing with a teammate (2026-12-25, decided by: founder) · ✅ only watching opens, with the risk below (2026-12-26, decided by: founder) · ✅ watching opens without waiting for the review, typing does not (2026-12-29, decided by: founder) |
 | WR-SEC-14 | **One request, one answer.** Automatic chains between agents are off. Limits on concurrent requests and on frequency, per user and per session, are configurable | 🟡 |
 | WR-SEC-15 | **It is clear who pays.** If an answer needs a model call, the approval screen shows the provider and who bears the cost. No second model call starts without the user's decision | 🟡 |
