@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use weavr_types::{Continues, Provider, tool_in};
+use weavr_types::{Continues, tool_in};
 
 use crate::chat::{Speaks, on_screen};
 use crate::tools::claude::{self, Known};
@@ -11,9 +11,11 @@ use crate::tools::of;
 
 /// How a tool speaks whose conversation only its screen tells.
 fn told_by_its_screen(program: Option<&str>, args: &[String]) -> Option<&'static dyn Speaks> {
-    match tool_in(program, args)?.0 {
-        Provider::ClaudeCode => None,
-        tool => of(tool).speaks(),
+    let tool = of(tool_in(program, args)?.0);
+    match tool.conversations() {
+        // It says so itself.
+        Some(_) => None,
+        None => tool.speaks(),
     }
 }
 
