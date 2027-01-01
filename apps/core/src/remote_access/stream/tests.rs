@@ -25,6 +25,7 @@ use crate::conversation::Conversations;
 use crate::ipc::SignWindows;
 
 mod messages;
+mod near;
 mod questions;
 mod shared;
 

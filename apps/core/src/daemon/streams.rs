@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_client::question_ends;
+use weavr_client::{RemoteNear, question_ends};
 use weavr_policy::Capability;
 use weavr_protocol::remote::{
     AgentStage, AgentState, RemoteError, SWITCH_FEATURE, ServerSessionState, ServerState,
@@ -23,8 +23,9 @@ use crate::credentials;
 use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
 use crate::link;
-use crate::remote_access::access::{Left, Ticket, is_stream_id};
+use crate::remote_access::access::{Left, RemoteAccess, Ticket, is_stream_id};
 use crate::remote_access::messages::{Look, Person};
+use crate::remote_access::near;
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::{Letter, Local, No, Press};
 use crate::remote_access::questions::Asked;
@@ -126,6 +127,10 @@ impl DaemonHandler {
             watching,
             shared,
             notices: Some(self.notices.is_on()),
+            near: near::is_offered().then(|| RemoteNear {
+                on: self.remote.is_near_on(),
+                at: self.remote.near().map(|at| at.to_string()),
+            }),
         }))
     }
 
@@ -154,6 +159,35 @@ impl DaemonHandler {
             tracing::warn!(kind = ?e.kind(), "remote access is off, but that was not saved");
         }
         Response::RemoteOff(self.cut(&left, kept.is_ok()))
+    }
+
+    /// `remote-6` N-1.
+    pub(super) fn remote_near(&self, on: bool) -> Response {
+        if on && !near::is_offered() {
+            return refusal("capability_unavailable");
+        }
+        if on && !self.remote.is_on() {
+            return refusal("remote_off");
+        }
+        let turned = self.remote.set_near(on).map(|()| Response::Saved);
+        saved(turned, "remote_near_failed")
+    }
+
+    pub(super) fn listen_near(&self) {
+        if !near::is_offered() {
+            return;
+        }
+        let Some(me) = self.me.upgrade() else { return };
+        let me: Arc<dyn Local> = me;
+        let key =
+            |access: &RemoteAccess, account: &Account| access.key(account, credentials::remote_key);
+        let near = near::listen(
+            self.remote.clone(),
+            Arc::downgrade(&me),
+            Arc::new(key),
+            near::Network::REAL,
+        );
+        self.runtime.spawn(near);
     }
 
     fn cut(&self, left: &Left, saved: bool) -> RemoteCut {

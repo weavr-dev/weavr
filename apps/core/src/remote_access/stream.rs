@@ -15,8 +15,8 @@ use tokio::time::{Instant, sleep_until, timeout};
 use weavr_policy::Operation;
 use weavr_protocol::remote::{
     ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, MESSAGES_FEATURE,
-    OwnerDecision, QUESTIONS_FEATURE, QuestionsBody, Record, RemoteError, RoomsBody, SizeOwner,
-    StateBody, ToBrowser, control_records, from_browser, prologue,
+    NearBody, OwnerDecision, QUESTIONS_FEATURE, QuestionsBody, Record, RemoteError, RoomsBody,
+    SizeOwner, StateBody, ToBrowser, control_records, from_browser, prologue,
 };
 use weavr_session::{Change, Owner};
 use weavr_types::shown_text;
@@ -273,7 +273,9 @@ async fn greet<F: Frames>(
 ) -> Result<u32, End> {
     let first = wire.step().await?;
     let kind = first.first().copied().and_then(FrameKind::from_byte);
-    if !matches!(kind, Some(FrameKind::Connect | FrameKind::Pair)) {
+    // Nobody pairs in the network (`remote-6`).
+    let pairs = kind == Some(FrameKind::Pair) && !ticket.is_near();
+    if kind != Some(FrameKind::Connect) && !pairs {
         return Err(End::Code(CloseCode::Invalid));
     }
     if !ticket.may_shake() {
@@ -632,12 +634,19 @@ impl<F: Frames> Talk<'_, F> {
         let messages = self.ticket.gate().standing(Switch::Messages) != Standing::Never;
         let features = asked.iter().map(|_| QUESTIONS_FEATURE.to_owned());
         let features = features.chain(messages.then(|| MESSAGES_FEATURE.to_owned()));
+        // Only a phone can use it, and only its owner's.
+        let near = self.ticket.access().near();
+        let near = near.filter(|_| self.ticket.shared().is_none() && !self.ticket.is_near());
         self.wire
             .tell(&ToBrowser::Welcome {
                 id,
                 device_name: self.ticket.account().device_name.clone(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 features: features.collect(),
+                near: near.map(|at| NearBody {
+                    address: at.ip().to_string(),
+                    port: at.port(),
+                }),
             })
             .await?;
         let (local, own) = (Arc::clone(self.local), self.ticket.shared().is_none());

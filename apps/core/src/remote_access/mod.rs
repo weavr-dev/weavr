@@ -5,6 +5,7 @@ use std::time::Duration;
 pub mod access;
 pub mod icons;
 pub mod messages;
+pub mod near;
 pub mod noise;
 pub mod ops;
 pub mod pair;

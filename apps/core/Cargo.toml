@@ -23,6 +23,8 @@ default = ["lock-messages"]
 share-to-type = ["weavr-policy/share-to-type"]
 answer-in-browser = ["weavr-policy/answer-in-browser"]
 lock-messages = ["weavr-policy/lock-messages"]
+# Offers the near way before its review (`remote-6` D-5): for a trial, and never in a release.
+near-trial = []
 
 [dependencies]
 anyhow.workspace = true

@@ -1196,6 +1196,7 @@ impl DaemonHandler {
                 self.conversations.release(&request_id, text)
             }
             Request::RemoteSet { on } => self.remote_set(on),
+            Request::RemoteNear { on } => self.remote_near(on),
             Request::TalkSend {
                 team,
                 to,
@@ -1319,6 +1320,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::SaveLayout { .. }
         | Request::CancelRequest { .. }
         | Request::RemoteSet { .. }
+        | Request::RemoteNear { .. }
         | Request::RemoteForget { .. }
         | Request::RemoteRename { .. }
         | Request::RemoteApproval { .. }
@@ -1540,6 +1542,7 @@ impl Handler for DaemonHandler {
             Request::CountStatus => self.count.status(),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::RemoteSet { on } => self.remote_set(on),
+            Request::RemoteNear { on } => self.remote_near(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
             Request::RemoteRename { browser, name } => self.remote_rename(&browser, &name),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),

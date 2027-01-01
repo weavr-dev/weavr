@@ -317,6 +317,9 @@ pub enum ToBrowser {
         /// What this computer can do beyond the first version, such as [`QUESTIONS_FEATURE`].
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<String>,
+        /// Where the same phone may come straight to this computer next time (`remote-6` N-3).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<NearBody>,
     },
     State(StateBody),
     Ok {
@@ -407,6 +410,13 @@ pub enum ToBrowser {
     Bye {
         reason: ByeReason,
     },
+}
+
+/// An address in the same network. It goes only inside the protected channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NearBody {
+    pub address: String,
+    pub port: u16,
 }
 
 /// Everything the browser lists; always the whole state, never a difference.
@@ -987,6 +997,8 @@ pub fn parse_pair_code(text: &str) -> Option<[u8; 16]> {
 pub enum Purpose<'a> {
     /// The owner's own browser, paired earlier.
     Connect,
+    /// The same over the near way (`remote-6`): a handshake of one way is worth nothing on the other.
+    ConnectNear,
     /// The owner's own browser, for the first time.
     Pair,
     /// Somebody else's browser, for one grant and nothing else (`remote-2`): the first time with
@@ -1002,6 +1014,7 @@ pub enum Purpose<'a> {
 pub fn prologue(purpose: Purpose<'_>, account_id: &str, device_id: &str) -> Vec<u8> {
     let (purpose, grant) = match purpose {
         Purpose::Connect => ("connect", None),
+        Purpose::ConnectNear => ("connect-near", None),
         Purpose::Pair => ("pair", None),
         Purpose::Share { grant_id } => ("share", Some(grant_id)),
     };

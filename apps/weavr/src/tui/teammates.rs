@@ -384,6 +384,7 @@ mod tests {
         RemoteStatus {
             on: true,
             connected: vec![RemoteConnected {
+                near: false,
                 browser_id: "rbr_1".into(),
                 label: "Firefox".into(),
                 since_ms: now_ms(),

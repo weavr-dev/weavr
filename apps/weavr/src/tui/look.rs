@@ -80,6 +80,7 @@ fn with_browser(app: &mut App) {
     let status = RemoteStatus {
         on: true,
         connected: vec![RemoteConnected {
+            near: false,
             browser_id: "rbr_0112131415161718191a1b1c".into(),
             label: "Chrome · Android".into(),
             since_ms: crate::output::now_ms() - 5 * 60_000,

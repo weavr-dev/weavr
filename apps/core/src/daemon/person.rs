@@ -25,6 +25,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::CodeShow { .. }
         | Request::CodeEnter { .. }
         | Request::RemoteSet { on: true }
+        | Request::RemoteNear { on: true }
         | Request::RemoteApproval { on: true, .. }
         | Request::RemoteMessages { on: true, .. }
         | Request::RemoteNotices { on: true }
@@ -117,6 +118,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::Computers { .. }
         | Request::RemoteStatus {}
         | Request::RemoteSet { on: false }
+        | Request::RemoteNear { on: false }
         | Request::RemoteForget { .. }
         | Request::RemoteRename { .. }
         | Request::RemoteApproval { on: false, .. }

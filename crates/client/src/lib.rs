@@ -80,9 +80,9 @@ pub use messages::{
     AccountView, AgentAnswer, AgentView, Asker, CONTRACT, COUNT_QUESTION, ChatView, CountView,
     DaemonFile, FeatureView, GoingOnView, KnownBy, KnownComputer, KnownPerson, LineCase, LinkState,
     OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
-    RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
-    ShareWhat, ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView, ToolUsage,
-    ToolVersion, UpdateView, UsageLook, WentOn, WorkspaceView,
+    RemoteCut, RemoteNear, RemoteShared, RemoteStatus, RemoteWatching, Request, Response,
+    SessionView, ShareWhat, ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView,
+    ToolUsage, ToolVersion, UpdateView, UsageLook, WentOn, WorkspaceView,
 };
 pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;
