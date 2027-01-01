@@ -702,7 +702,9 @@ pub(crate) fn start_failure(m: &Messages, code: &str, program: &str, folder: &Pa
             EXIT_USAGE,
             m.fmt("error.program_missing", &[("program", program)]),
         ),
-        "too_many_started" => failure(EXIT_REFUSED, m.get("error.too_many_started")),
+        "too_many_started" | "started_too_deep" => {
+            failure(EXIT_REFUSED, m.get(&format!("error.{code}")))
+        }
         "invalid_model"
         | "invalid_task"
         | "task_not_taken"

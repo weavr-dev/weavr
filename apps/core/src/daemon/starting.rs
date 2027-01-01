@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use weavr_adapter::{NewAgent, Templates};
-use weavr_session::{CommandSpec, SessionState, TermSize};
+use weavr_session::{CommandSpec, SessionInfo, SessionState, TermSize};
 use weavr_types::{Alias, Provider, SessionId};
 
 use super::DaemonHandler;
@@ -20,6 +20,21 @@ const MOST: usize = 10;
 fn most() -> usize {
     let set = std::env::var("WEAVR_MAX_STARTED").ok();
     set.and_then(|n| n.parse().ok()).unwrap_or(MOST)
+}
+
+/// So many may stand below each other: an agent that a person started, its helper, and so on (G-5).
+const DEEPEST: usize = 4;
+
+/// How many of `sessions` stand above one that `starter` starts, `starter` itself not counted where a
+/// person started it. Who started whom may end in a circle only if the list is wrong; it ends then.
+fn level(starter: &SessionId, sessions: &[SessionInfo]) -> usize {
+    let above = |id: &SessionId| {
+        let one = sessions.iter().find(|s| s.id == *id)?;
+        one.started_by.clone()
+    };
+    std::iter::successors(Some(starter.clone()), above)
+        .take(DEEPEST + 1)
+        .count()
 }
 
 /// The ids of the sessions that were started from inside one.
@@ -73,6 +88,15 @@ pub(super) struct Wanted {
 }
 
 impl DaemonHandler {
+    /// Whether one that `starter` starts would stand too deep.
+    pub(super) fn is_too_deep(&self, starter: Option<&SessionId>) -> bool {
+        let too_deep = starter.is_some_and(|id| level(id, &self.registry.list()) > DEEPEST);
+        if too_deep {
+            tracing::warn!("a start refused: too many stand below each other");
+        }
+        too_deep
+    }
+
     pub(super) fn start_agent(
         &self,
         wanted: &Wanted,
@@ -126,5 +150,40 @@ impl DaemonHandler {
             }
             Err(why) => refusal(why.code()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use weavr_types::Alias;
+
+    use super::*;
+
+    fn one(n: u8, by: Option<u8>) -> SessionInfo {
+        let id = |n: u8| SessionId::parse(&format!("ses_{n:032x}")).unwrap();
+        SessionInfo {
+            id: id(n),
+            alias: Alias::given("api").unwrap(),
+            started_by: by.map(id),
+            workspace: PathBuf::new(),
+            state: SessionState::Running,
+            started_at_ms: 0,
+            ended_at_ms: None,
+            exit_code: None,
+            description: None,
+            home: None,
+        }
+    }
+
+    /// AC-4b.
+    #[test]
+    fn the_level_is_how_many_stand_above() {
+        let all: Vec<_> = (0..5).map(|n| one(n, n.checked_sub(1))).collect();
+        let of = |n: usize| level(&all[n].id, &all);
+        assert_eq!([0, 1, 2, 3, 4].map(of), [1, 2, 3, 4, 5]);
+        let circle = [one(1, Some(2)), one(2, Some(1))];
+        assert_eq!(level(&circle[0].id, &circle), DEEPEST + 1);
+        assert_eq!(level(&one(9, None).id, &all), 1, "it is not known any more");
     }
 }
