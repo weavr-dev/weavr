@@ -170,6 +170,13 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The one way in that the founder allowed (ADR-0033): paired devices in the same network, once its
+/// person turned it on. And its tests.
+const LISTENS: &[&str] = &[
+    "apps/core/src/remote_access/near.rs",
+    "apps/core/src/remote_access/stream/tests/near.rs",
+];
+
 #[test]
 fn ac2_no_socket_types_in_sources() {
     let root = workspace_root();
@@ -178,7 +185,9 @@ fn ac2_no_socket_types_in_sources() {
         rust_files(&root.join(dir), &mut files);
     }
     assert!(!files.is_empty());
-    for file in files {
+    let listens: Vec<PathBuf> = LISTENS.iter().map(|m| root.join(m)).collect();
+    assert!(listens.iter().all(|m| files.contains(m)), "they moved");
+    for file in files.into_iter().filter(|file| !listens.contains(file)) {
         let text = std::fs::read_to_string(&file).unwrap();
         for ty in SOCKET_TYPES {
             assert!(!text.contains(ty), "{ty} used in {}", file.display());
