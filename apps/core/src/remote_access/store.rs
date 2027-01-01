@@ -20,7 +20,11 @@ pub struct Browser {
     pub id: String,
     /// 64 hexadecimal digits.
     pub public_key: String,
+    /// As the browser or the phone called itself.
     pub label: String,
+    /// What its owner calls it (`remote-1`), in the place of the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub paired_at: i64,
     pub last_used_at: i64,
     /// Whether its owner may decide on questions there (`conversation-6` S-1).
@@ -58,11 +62,23 @@ impl Browser {
             id: format!("rbr_{}", hex(&random)),
             public_key: hex(&key),
             label: label.to_owned(),
+            name: None,
             paired_at: now,
             last_used_at: now,
             remote_approval: false,
             remote_messages: None,
         })
+    }
+
+    /// What surfaces call it.
+    pub fn shown(&self) -> String {
+        self.name.as_ref().unwrap_or(&self.label).clone()
+    }
+
+    /// Whether the phone app paired it. That calls itself after Weavr, in every language; a browser
+    /// calls itself after its own name.
+    pub fn is_app(&self) -> bool {
+        self.label.contains("Weavr")
     }
 
     pub(super) fn has(&self, key: &[u8; 32]) -> bool {
@@ -234,6 +250,20 @@ impl Store {
         let browser = self.kept.browsers.remove(at);
         self.save()?;
         Ok(Some(browser))
+    }
+
+    /// Gives one browser a name, `None` its own label again; `false` if there is none with this id.
+    pub fn rename(&mut self, id: &str, name: Option<String>) -> io::Result<bool> {
+        let before = self.kept.browsers.clone();
+        let Some(browser) = self.kept.browsers.iter_mut().find(|b| b.id == id) else {
+            return Ok(false);
+        };
+        browser.name = name;
+        if let Err(e) = self.save() {
+            self.kept.browsers = before;
+            return Err(e);
+        }
+        Ok(true)
     }
 
     /// Turns a switch on for one browser; `false` if there is none with this id.
@@ -491,6 +521,22 @@ mod tests {
         assert!(!store.is_on(), "not on unless it is saved");
         assert!(store.forget(&browser.id).is_err());
         assert_eq!(store.find(&[1; 32]), None);
+    }
+
+    #[test]
+    fn a_name_stands_in_the_place_of_the_label_and_is_kept() {
+        let (_dir, paths) = home();
+        let mut store = load(&paths, NOW);
+        let id = store.add([1; 32], "Chrome", NOW).unwrap().id;
+        let phone = store.add([2; 32], "başka bir cihaz üzerindeki Weavr", NOW);
+        assert!(phone.unwrap().is_app());
+        assert!(store.rename(&id, Some("İş dizüstüm".into())).unwrap());
+        assert!(!store.rename("rbr_0", Some("x".into())).unwrap());
+        let mut store = load(&paths, NOW);
+        assert_eq!(store.browsers()[0].shown(), "İş dizüstüm");
+        assert!(!store.browsers()[0].is_app());
+        assert!(store.rename(&id, None).unwrap());
+        assert_eq!(store.browsers()[0].shown(), "Chrome");
     }
 
     #[test]
