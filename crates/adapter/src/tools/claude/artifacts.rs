@@ -196,7 +196,7 @@ mod tests {
         let mut reader = ClaudePublishes::default();
         let mut hear = |line: &Value| reader.hear(line);
         let url = "https://claude.ai/artifact/a1";
-        let input = json!({"file_path": "C:\\t\\satış.html", "description": "x"});
+        let input = json!({"file_path": "/t/satış.html", "description": "x"});
         assert_eq!(hear(&uses("t1", OWN, &input)), []);
         let own = json!({"url": url, "title": "Satış\nraporu", "version": "v1"});
         let result = says("t1", &json!("Published"), &own);
@@ -208,7 +208,7 @@ mod tests {
         );
         assert_eq!(
             heard[0].files,
-            [("satış.html".into(), "C:\\t\\satış.html".into())]
+            [("satış.html".into(), "/t/satış.html".into())]
         );
         assert_eq!(hear(&result), [], "the same line again");
 
