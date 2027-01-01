@@ -57,6 +57,10 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::HistoryBarSet { .. }
         | Request::AwakeSet { .. }
         | Request::Artifacts
+        | Request::Jobs
+        | Request::JobSet { .. }
+        | Request::JobDelete { .. }
+        | Request::JobRun { .. }
         | Request::ArtifactsSet { .. }
         | Request::ArtifactPin { .. }
         | Request::ArtifactDelete { .. }

@@ -97,7 +97,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 33: [`Request::Artifacts`], [`Request::ArtifactsSet`], [`Request::ArtifactPin`],
 /// [`Request::ArtifactDelete`].
-pub const CONTRACT: u32 = 33;
+///
+/// 34: [`Request::Jobs`], [`Request::JobSet`], [`Request::JobDelete`], [`Request::JobRun`].
+pub const CONTRACT: u32 = 34;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -500,6 +502,20 @@ pub enum Request {
     /// Holds at once. A person's.
     AwakeSet {
         on: bool,
+    },
+    /// The work that starts at a set time (`session-20`); [`Response::Jobs`], as for the three below. A
+    /// person's.
+    Jobs,
+    /// A new one, or what was changed of one.
+    JobSet {
+        job: crate::JobView,
+    },
+    JobDelete {
+        id: String,
+    },
+    /// Starts it now as well.
+    JobRun {
+        id: String,
     },
     /// What the agents here published (`session-19`); [`Response::Artifacts`], as for the three below.
     /// A person's, for it tells of the work of other agents.
@@ -1320,6 +1336,9 @@ pub enum Response {
         now: bool,
         /// This system has let Weavr do it, or was not asked yet.
         possible: bool,
+    },
+    Jobs {
+        jobs: Vec<crate::JobView>,
     },
     Artifacts {
         settings: crate::ArtifactSettings,
