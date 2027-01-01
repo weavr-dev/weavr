@@ -54,6 +54,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "devices",
             "remote",
             "remote-approval",
+            "awake",
             "count",
             "daemon",
         ],
@@ -538,7 +539,7 @@ mod tests {
             let cmd = command(&m);
             let page = cmd.clone().render_help().to_string();
             // A build to try something has a command more.
-            let most = 42 + usize::from(cfg!(feature = "answer-in-browser"));
+            let most = 43 + usize::from(cfg!(feature = "answer-in-browser"));
             assert!(page.lines().count() <= most, "{}", page.lines().count());
             for sub in cmd.get_subcommands().filter(|s| s.get_name() != "help") {
                 let name = format!("  {} ", sub.get_name());

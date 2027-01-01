@@ -142,6 +142,9 @@ What each choice means: [sharing](sharing.md). How a question goes: [questions a
 | `weavr remote notices off` | Tells no phone, also when one asks | `weavr remote notices off` |
 | `weavr remote messages on` ◆ | Lets you read and write team messages on one phone or browser; says first what that means | `weavr remote messages on phone` |
 | `weavr remote messages off` | Takes that back from one, or from all | `weavr remote messages off` |
+| `weavr awake` | Shows whether the computer stays awake while an agent works | `weavr awake` |
+| `weavr awake --on` ◆ | Keeps it awake then, while it is plugged in; this is so at first | `weavr awake --on` |
+| `weavr awake --off` ◆ | Lets it sleep as usual | `weavr awake --off` |
 | `weavr daemon stop` | Stops the local service. **Every terminal ends** | `weavr daemon stop` |
 
 More: [account](account.md), [your terminals in the browser](browser.md).

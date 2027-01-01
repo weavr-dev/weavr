@@ -511,6 +511,33 @@ pub(crate) fn processes() -> std::io::Result<Vec<weavr_adapter::ProcInfo>> {
     weavr_adapter::process_table()
 }
 
+/// ADR-0032: asks Windows not to go to sleep for want of input, or takes that back. It holds for the
+/// calling thread, until that ends. `false`: Windows did not take it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn keep_awake(on: bool) -> bool {
+    use windows_sys::Win32::System::Power::{
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+    };
+    let state = match on {
+        true => ES_CONTINUOUS | ES_SYSTEM_REQUIRED,
+        false => ES_CONTINUOUS,
+    };
+    // SAFETY: the call takes a number and no pointer, and changes nothing but what this thread asks.
+    unsafe { SetThreadExecutionState(state) != 0 }
+}
+
+/// ADR-0032: whether the computer runs on its battery. What Windows does not know is not.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn on_battery() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: the pointer is to a structure of this function, which the call only fills.
+    let read = unsafe { GetSystemPowerStatus(&raw mut status) } != 0;
+    read && status.ACLineStatus == 0
+}
+
 /// Marks a session's process so that it and everything it starts count as "from a session";
 /// `false` when it could not be marked (the caller then stops the session).
 pub(crate) fn mark_session_process(pid: u32) -> bool {
@@ -687,6 +714,22 @@ mod tests {
             command.env(weavr_session::SESSION_MARKER_ENV, mark);
         }
         command.stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    /// `session-17` AC-4: Windows says what the thread had asked for before.
+    #[cfg(windows)]
+    #[test]
+    #[allow(unsafe_code)]
+    fn windows_has_the_wish_of_a_thread_until_it_is_taken_back() {
+        use windows_sys::Win32::System::Power::{
+            ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+        };
+        // SAFETY: as in `keep_awake`.
+        let had = || unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        assert!(super::keep_awake(true));
+        assert_eq!(had(), ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        assert!(super::keep_awake(true) && super::keep_awake(false));
+        assert_eq!(had(), ES_CONTINUOUS);
     }
 
     #[test]

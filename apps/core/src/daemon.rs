@@ -3,6 +3,7 @@
 mod account;
 mod agents;
 mod asking;
+mod awake;
 mod background;
 mod chat;
 #[cfg(feature = "lock-messages")]
@@ -222,6 +223,7 @@ struct DaemonHandler {
     windows: SignWindows,
     notices: notices::Switch,
     history_bar: history_bar::Switch,
+    awake: awake::Awake,
     usage: usage::Usage,
     chats: chat::Chats,
     rooms: rooms::Rooms,
@@ -303,6 +305,7 @@ impl DaemonHandler {
             windows,
             notices: notices::Switch::load(paths),
             history_bar,
+            awake: awake::Awake::load(paths),
             usage: usage::Usage::default(),
             chats: chat::Chats::default(),
             rooms: rooms::Rooms::default(),
@@ -1060,6 +1063,7 @@ impl DaemonHandler {
             Request::UpdateNow => self.runtime.block_on(self.updates.now()),
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
             Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
+            Request::AwakeSet { on } => self.awake.set(on),
             #[cfg(feature = "lock-messages")]
             Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
             Request::Usage { look } => self.usage(look),
@@ -1491,6 +1495,7 @@ impl Handler for DaemonHandler {
             Request::RemoteStatus {} => self.remote_status(),
             Request::UpdateStatus { look } => self.runtime.block_on(self.updates.status(look)),
             Request::HistoryBar => self.history_bar.status(),
+            Request::Awake => self.awake.status(),
             // Only answered through `handle_from`, which knows the caller.
             Request::UsageTold { .. } => refusal("caller_unverified"),
             #[cfg(feature = "lock-messages")]

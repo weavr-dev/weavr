@@ -40,6 +40,7 @@ Open them with `Ctrl+,`. They stand where your terminals are, which go on meanwh
 | **Before closing a terminal** | **Always ask**, or **Close at once** what is idle. Where something goes on, Weavr asks in any case | Close at once |
 | **Go on after a restart** | Agents and shells start again by themselves, in every workspace. No agent begins to work by itself | On |
 | **Show pasted text open** | In Claude Code, up to 50 pasted lines stand in your message as if you had typed them. Off, Claude Code folds them to one line | On |
+| **Keep the computer awake while agents work** | It does not go to sleep by itself while an agent works, and for 10 minutes after. Only while it is plugged in; the screen may still go dark. Closing the lid and choosing sleep work as always | On |
 | **Start Weavr's service when I sign in** | The local service starts as soon as you sign in to the computer, without a window. [Remote access](browser.md), if it is on, then works before you open Weavr | Off |
 | **Open the window as well** | The app opens too. With **Go on after a restart** on, your terminals then go on by themselves | Off |
 

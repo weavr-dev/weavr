@@ -23,6 +23,8 @@ impl TestHome {
         let home = TestHome::fresh();
         let seen = r#"{"welcomed":true}"#;
         std::fs::write(home.path().join("settings.json"), seen).unwrap();
+        // No helper for each of the many services (`session-17`).
+        std::fs::write(home.path().join("awake.json"), r#"{"on":false}"#).unwrap();
         home
     }
 

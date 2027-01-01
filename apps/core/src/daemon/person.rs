@@ -55,6 +55,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::UpdateNow
         | Request::UpdateAutomatic { .. }
         | Request::HistoryBarSet { .. }
+        | Request::AwakeSet { .. }
         | Request::ReadNotesSet { .. }
         | Request::Usage { .. }
         | Request::ToolVersions
@@ -129,6 +130,7 @@ pub(super) fn only(request: &Request) -> bool {
         // Refused of anybody else, see `usage`.
         | Request::UsageTold { .. }
         | Request::HistoryBar
+        | Request::Awake
         | Request::ReadNotes
         | Request::CountStatus
         | Request::CountAnswer { yes: false, .. }

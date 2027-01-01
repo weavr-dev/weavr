@@ -46,6 +46,7 @@ Set `WEAVR_HOME` to use another folder. A Weavr with another folder has its own 
 | `notices.json` | Whether this computer may send notices to your phones, once you changed it |
 | `history-bar.json` | Whether Claude Code and Codex open with the history bar, once you changed it |
 | `update.json`, `update-app.json` | Whether updates come by themselves, and which version is ready |
+| `awake.json` | Whether the computer stays awake while an agent works, once you changed it |
 | `count.json` | Your answer about the daily count, and what went today |
 | `mods`, `designs` | Mods and themes you installed or wrote |
 | `mods-data`, `mods.json` | What mods kept, and what you allowed them |

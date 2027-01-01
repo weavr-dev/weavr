@@ -142,6 +142,9 @@ Seçeneklerin anlamı: [paylaşım](sharing.md). Bir sorunun yolu: [sorular ve y
 | `weavr remote notices off` | İstese de hiçbir telefona haber vermez | `weavr remote notices off` |
 | `weavr remote messages on` ◆ | Bir telefonda ya da tarayıcıda ekip mesajlarını okuyup yazmanı sağlar; önce ne demek olduğunu söyler | `weavr remote messages on phone` |
 | `weavr remote messages off` | Bunu birinden ya da hepsinden geri alır | `weavr remote messages off` |
+| `weavr awake` | Ajan çalışırken bilgisayarın uyanık kalıp kalmadığını gösterir | `weavr awake` |
+| `weavr awake --on` ◆ | O sırada, prize takılıyken uyanık tutar; başlangıçta böyledir | `weavr awake --on` |
+| `weavr awake --off` ◆ | Her zamanki gibi uyumasına izin verir | `weavr awake --off` |
 | `weavr daemon stop` | Yerel servisi durdurur. **Bütün terminaller biter** | `weavr daemon stop` |
 
 Daha fazlası: [hesap](account.md), [terminallerin tarayıcıda](browser.md).

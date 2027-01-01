@@ -46,6 +46,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `notices.json` | Bu bilgisayarın telefonlarına bildirim gönderip gönderemeyeceği; bir kez değiştirdiysen |
 | `history-bar.json` | Claude Code ve Codex'in geçmiş çubuğuyla açılıp açılmayacağı, bir kez değiştirdiysen |
 | `update.json`, `update-app.json` | Güncellemelerin kendiliğinden gelip gelmediği ve hangi sürümün hazır olduğu |
+| `awake.json` | Ajan çalışırken bilgisayarın uyanık kalıp kalmadığı, bir kez değiştirdiysen |
 | `count.json` | Günlük sayım için verdiğin yanıt ve bugün ne gittiği |
 | `mods`, `designs` | Kurduğun ya da yazdığın modlar ve temalar |
 | `mods-data`, `mods.json` | Modların sakladıkları ve onlara verdiğin izinler |
