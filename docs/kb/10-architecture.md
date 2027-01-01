@@ -1,6 +1,6 @@
 # 10 · Architecture
 
-> Last updated: 2026-12-30 (v1.6) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0022, ADR-0023, ADR-0024, ADR-0031 · Technology stack: ADR-0006
+> Last updated: 2027-01-01 (v1.7) · Related: ADR-0001, ADR-0002, ADR-0005, ADR-0014, ADR-0022, ADR-0023, ADR-0024, ADR-0031 · Technology stack: ADR-0006
 
 ## Summary
 
@@ -60,7 +60,7 @@ CLI and core are installed together; App and core are installed together. A fix 
 | WR-ARC-01 | **The local service owns the processes.** Session processes survive when the interface closes. Ending a process is a separate command | 🟡 |
 | WR-ARC-02 | **A surface carries no rules.** CLI, TUI, web and MCP call the same command and pass the same decision point. What one surface refuses, no other surface can accept | 🟡 · for the interface processes ✅ (ADR-0014) |
 | WR-ARC-03 | **Local work does not depend on the network.** When the server cannot be reached, local sessions and local commands keep working. Without an account no connection to the server is opened | ✅ local commands work without an account (WR-PRD-01) · 🟡 no connection at all without an account; the update check of ADR-0017 is the one exception that comes by itself, and it can be turned off. It asks weavr.dev, and GitHub only when weavr.dev lists something newer (ADR-0023). After a yes of its user there is a second one, the daily count: it tells the server, at app.weavr.dev, version, system and mods of the gallery, without an identifier and on a connection that has nothing to do with an account (✅ 2026-12-26, decided by: founder: what it says, and that it is off until somebody says yes; 🟡 the rest, ADR-0024) |
-| WR-ARC-04 | **The device opens the connection.** The local service does not listen for connections from an outside network. Every device connects out to the server | ✅ WR-PRD-07 |
+| WR-ARC-04 | **The device opens the connection.** The local service does not listen for connections from an outside network. Every device connects out to the server. The one exception is the same network, for paired devices, once its person turned it on (ADR-0033, ✅ 2027-01-01, decided by: founder) | ✅ WR-PRD-07 |
 | WR-ARC-05 | **The relay carries, it does not execute.** The relay runs no commands of its own, makes nothing up and stores no content, with one exception: a locked message may wait there for a computer that is away, for three days at most (ADR-0031). It carries permitted, approved requests; execution happens on the target device | 🟡 |
 | WR-ARC-06 | **Checked twice.** The server checks permission before delivery; the target device checks before execution and before sending. Neither replaces the other | 🟡 |
 | WR-ARC-07 | **The core does not depend on a provider.** Everything specific to a provider is in its adapter. An adapter reports what it does not support, with the reason | 🟡 |

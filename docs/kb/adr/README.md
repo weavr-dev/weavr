@@ -40,3 +40,4 @@ Architecture and product decisions are kept here. Each record tells one decision
 | [0030](0030-instructions-of-a-teammate.md) | A teammate's instructions reach an agent only after its owner read them | Accepted (points 1 to 4) · Proposed (the rest) |
 | [0031](0031-a-locked-message-may-wait-at-the-server.md) | A locked message may wait at the server for a computer that is away | Accepted (points 1, 2 and 5) · Proposed (the rest) |
 | [0032](0032-windows-stays-awake-unsafe-exception.md) | An `unsafe` exception for keeping Windows awake | Accepted |
+| [0033](0033-the-service-may-listen-in-the-network.md) | The service may listen in the same network, for paired devices | Accepted |
