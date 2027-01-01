@@ -620,6 +620,7 @@ fn earlier_requests() -> Vec<serde_json::Value> {
         json!({"type": "RemoteSet", "on": false}),
         json!({"type": "RemotePair"}),
         json!({"type": "RemoteForget", "browser": "rbr_1"}),
+        json!({"type": "RemoteRename", "browser": "rbr_1", "name": "Telefonum"}),
     ]
 }
 

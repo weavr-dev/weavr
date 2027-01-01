@@ -890,6 +890,7 @@ mod tests {
         assert!(!said(&app).contains(CODE));
         let mut now = status(&[]);
         now.browsers = vec![RemoteBrowser {
+            app: None,
             id: id.clone(),
             label,
             paired_at_ms: 1_766_400_000_000,
@@ -919,6 +920,7 @@ mod tests {
         let mut app = app();
         let mut now = status(&[]);
         now.browsers = vec![RemoteBrowser {
+            app: None,
             id: PHONE.into(),
             label: "Chrome · Android".into(),
             paired_at_ms: 1_766_400_000_000,
@@ -1393,6 +1395,7 @@ mod tests {
                 show(&app, "settings");
                 let mut on = status(&["Chrome · Android"]);
                 on.browsers = vec![RemoteBrowser {
+                    app: None,
                     id: "rbr_1".into(),
                     label: "Chrome · Android".into(),
                     paired_at_ms: 1_766_400_000_000,

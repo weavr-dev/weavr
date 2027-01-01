@@ -102,9 +102,17 @@ impl DaemonHandler {
                 one.alias = info.alias.to_string();
             }
         }
+        let mut connected = self.remote.connected();
+        for one in &mut connected {
+            // It may have another name since it connected.
+            let browsers = self.remote.browsers().into_iter();
+            if let Some(known) = browsers.into_iter().find(|b| b.id == one.browser_id) {
+                one.label = known.shown();
+            }
+        }
         Response::Remote(Box::new(RemoteStatus {
             on: self.remote.is_on(),
-            connected: self.remote.connected(),
+            connected,
             browsers: self
                 .remote
                 .browsers()
@@ -211,6 +219,19 @@ impl DaemonHandler {
             false => Response::NotFound,
         });
         saved(reply, unsaved)
+    }
+
+    pub(super) fn remote_rename(&self, id: &str, name: &str) -> Response {
+        let name = weavr_types::shown_text(name).trim().to_owned();
+        if name.contains(['\n', '\t']) || name.chars().count() > LONGEST_NAME {
+            return refusal("invalid_name");
+        }
+        let renamed = self.remote.rename(id, (!name.is_empty()).then_some(name));
+        let reply = renamed.map(|known| match known {
+            true => Response::Saved,
+            false => Response::NotFound,
+        });
+        saved(reply, "remote_name_not_saved")
     }
 
     pub(super) fn remote_forget(&self, id: &str) -> Response {
@@ -824,10 +845,14 @@ mod tests {
 }
 
 /// A browser as surfaces see it, without its key.
+/// As long as what a browser may call itself.
+const LONGEST_NAME: usize = 64;
+
 fn browser_view(browser: Browser) -> RemoteBrowser {
     RemoteBrowser {
+        label: browser.shown(),
+        app: Some(browser.is_app()),
         id: browser.id,
-        label: browser.label,
         paired_at_ms: browser.paired_at,
         last_used_at_ms: browser.last_used_at,
         // Until the review no surface offers it (WR-SEC-13).

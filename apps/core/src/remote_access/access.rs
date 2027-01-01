@@ -615,6 +615,11 @@ impl RemoteAccess {
         (left, inner.store.forget(id))
     }
 
+    /// Gives one browser a name; `false` if there is none with this id.
+    pub fn rename(&self, id: &str, name: Option<String>) -> io::Result<bool> {
+        self.inner().store.rename(id, name)
+    }
+
     /// Turns a switch on for one browser (`conversation-6` S-1, `conversation-9` S-1); `false` if
     /// there is none with this id. Only while remote access is on, with which it ends.
     pub fn allow(&self, switch: Switch, id: &str) -> io::Result<bool> {
@@ -1059,7 +1064,7 @@ impl Ticket {
             };
             let paired = PairState::Paired {
                 browser_id: browser.id.clone(),
-                label: browser.label.clone(),
+                label: browser.shown(),
             };
             share.slot.ended(paired.clone());
             let id = share.browser.insert(browser).id.clone();
@@ -1078,7 +1083,7 @@ impl Ticket {
         inner.slot.ended(match &added {
             Ok(browser) => PairState::Paired {
                 browser_id: browser.id.clone(),
-                label: browser.label.clone(),
+                label: browser.shown(),
             },
             Err(_) => PairState::NotSaved,
         });
@@ -1110,8 +1115,8 @@ impl Ticket {
         let id = browser.id.clone();
         let there = There {
             shown: Connected {
+                label: browser.shown(),
                 browser_id: browser.id,
-                label: browser.label,
                 since_ms: now,
             },
             key: *key,

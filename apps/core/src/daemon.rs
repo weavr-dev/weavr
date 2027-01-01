@@ -1275,6 +1275,7 @@ fn refused_from(request: &Request) -> Option<Answers> {
         | Request::CancelRequest { .. }
         | Request::RemoteSet { .. }
         | Request::RemoteForget { .. }
+        | Request::RemoteRename { .. }
         | Request::RemoteApproval { .. }
         | Request::RemoteMessages { .. }
         | Request::RemoteNotices { .. }
@@ -1491,6 +1492,7 @@ impl Handler for DaemonHandler {
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::RemoteSet { on } => self.remote_set(on),
             Request::RemoteForget { browser } => self.remote_forget(&browser),
+            Request::RemoteRename { browser, name } => self.remote_rename(&browser, &name),
             Request::RemoteApproval { on, browser } => self.remote_approval(on, browser.as_deref()),
             Request::RemoteMessages { on, browser } => self.remote_messages(on, browser.as_deref()),
             Request::RemoteNotices { on } => self.notices.set(on),

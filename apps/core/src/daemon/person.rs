@@ -104,6 +104,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::RemoteStatus {}
         | Request::RemoteSet { on: false }
         | Request::RemoteForget { .. }
+        | Request::RemoteRename { .. }
         | Request::RemoteApproval { on: false, .. }
         | Request::RemoteMessages { on: false, .. }
         | Request::RemoteNotices { on: false }

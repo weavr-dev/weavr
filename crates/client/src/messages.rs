@@ -88,7 +88,9 @@ pub const PROTOCOL: u32 = 1;
 /// 28: [`Request::ChatOpen`] and the five below it; `chat` in a [`SessionView`].
 ///
 /// 29: a chat of every [`Provider`](weavr_types::Provider); `modes` in a [`ChatView`].
-pub const CONTRACT: u32 = 29;
+///
+/// 30: [`Request::RemoteRename`]; `app` in a [`RemoteBrowser`].
+pub const CONTRACT: u32 = 30;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -419,6 +421,12 @@ pub enum Request {
     RemoteForget {
         /// Its id.
         browser: String,
+    },
+    /// Gives a paired browser or phone a name, an empty one its own again. [`Response::Saved`],
+    /// [`Response::NotFound`], or refused with `invalid_name`, `remote_name_not_saved`.
+    RemoteRename {
+        browser: String,
+        name: String,
     },
     /// Whether its owner may decide on teammates' questions in a paired browser
     /// (`conversation-6` S-2). `on` is a person's, for one browser and only while remote access is
@@ -1622,7 +1630,11 @@ pub enum PairState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteBrowser {
     pub id: String,
+    /// What its owner called it, or else what it calls itself.
     pub label: String,
+    /// Whether it is the phone app and no browser. `None`: the service is from before it said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<bool>,
     pub paired_at_ms: i64,
     pub last_used_at_ms: i64,
     /// Whether questions may be decided on there ([`Request::RemoteApproval`]). `None`: the
