@@ -8,6 +8,7 @@ fn chat() -> Chat {
         speaks("claude-code").unwrap(),
         ("claude-code", "Claude Code"),
         "c-1",
+        None,
         Vec::new(),
     )
 }

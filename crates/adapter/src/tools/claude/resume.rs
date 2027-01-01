@@ -26,6 +26,7 @@
 //! The other tools have no such records that Weavr knows, or no way to name a conversation
 //! beforehand: they start again from the beginning.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -117,6 +118,41 @@ const APART: [&str; 14] = [
     "-v",
 ];
 
+/// Those of [`MORE`] that hold for a chat as well: what the agent has and may not do.
+const ALSO_IN_A_CHAT: [&str; 15] = [
+    "--add-dir",
+    "--allow-account-switch",
+    "--autocompact",
+    "--bare",
+    "--betas",
+    "--disallowed-tools",
+    "--disallowedTools",
+    "--exclude-dynamic-system-prompt-sections",
+    "--file",
+    "--mcp-config",
+    "--plugin-dir",
+    "--plugin-url",
+    "--restricted",
+    "--system-prompt-snapshot",
+    "--tools",
+];
+
+/// Those that stay behind: they are about a terminal or a log, or allow something beforehand, and
+/// a chat asks (`session-16`, C-6). The way back to the terminal has them again.
+const NOT_IN_A_CHAT: [&str; 11] = [
+    "--allowed-tools",
+    "--allowedTools",
+    "--ax-screen-reader",
+    "--brief",
+    "--debug",
+    "-d",
+    "--debug-file",
+    "--include-hook-events",
+    "--prompt-suggestions",
+    "--remote-control",
+    "--remote-control-session-name-prefix",
+];
+
 /// The words after an option that belong to it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Takes {
@@ -134,6 +170,8 @@ pub(super) struct Line {
     before: usize,
     /// The options that have nothing to do with the conversation.
     kept: Vec<String>,
+    /// Which of [`Line::kept`] are no common ones, each with its values.
+    more: Vec<(String, Range<usize>)>,
     /// Whether an option is about the conversation, and the id it names.
     named: bool,
     id: Option<String>,
@@ -147,13 +185,6 @@ pub(super) struct Line {
     word: bool,
     /// An option was left out, because the word after it may be its value or the task.
     unclear: bool,
-}
-
-impl Line {
-    /// The options that have nothing to do with the conversation.
-    pub(super) fn into_kept(self) -> Vec<String> {
-        self.kept
-    }
 }
 
 /// `8-4-4-4-12` hexadecimal digits: safe in a path and on a command line.
@@ -170,6 +201,7 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
     let mut line = Line {
         before,
         kept: Vec::new(),
+        more: Vec::new(),
         named: false,
         id: None,
         new: false,
@@ -245,7 +277,11 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
                 match option {
                     "--fork-session" => (line.named, forked) = (true, true),
                     "--from-pr" => line.named = true,
-                    _ => line.kept.extend(own),
+                    _ => {
+                        let from = line.kept.len();
+                        line.kept.extend(own);
+                        line.more.push((option.to_owned(), from..line.kept.len()));
+                    }
                 }
             }
         }
@@ -258,6 +294,21 @@ fn read(program: Option<&str>, args: &[String]) -> Option<Line> {
 /// The line, when nothing but common options is on it.
 pub(super) fn common(program: Option<&str>, args: &[String]) -> Option<Line> {
     read(program, args).filter(|line| !line.uncommon)
+}
+
+/// The options that a chat begins with; `None` when one is on the line that Weavr cannot say this
+/// of. Left out without a word it could be a limit.
+pub(super) fn for_a_chat(program: Option<&str>, args: &[String]) -> Option<Vec<String>> {
+    let line = read(program, args).filter(|line| !line.unclear)?;
+    let mut kept = line.kept;
+    for (option, words) in line.more.into_iter().rev() {
+        if NOT_IN_A_CHAT.contains(&option.as_str()) {
+            kept.drain(words);
+        } else if !ALSO_IN_A_CHAT.contains(&option.as_str()) {
+            return None;
+        }
+    }
+    Some(kept)
 }
 
 /// `random`, 32 hexadecimal digits, as an id the tool takes.

@@ -2,13 +2,15 @@
 //! the service. What is said is in memory only and in no log (WR-SEC-07).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use weavr_adapter::{Asking, Heard, Input, Speaks, Stage, conversations, speaks};
-use weavr_session::{CommandSpec, PipedProcess, SessionInfo, SessionState, TermSize};
+use weavr_session::{CommandSpec, OpenTool, PipedProcess, SessionInfo, SessionState, TermSize};
 use weavr_types::{
-    ChatItem, ChatMode, ChatPiece, ChatQuestion, ChatState, SessionId, StepState, UsageLimit,
+    ChatItem, ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionId, StepState,
+    UsageLimit, tool_in,
 };
 
 use super::{DaemonHandler, SeenAgent, nothing};
@@ -132,11 +134,23 @@ enum Does {
     Limits(Vec<UsageLimit>),
 }
 
+/// A tool that somebody typed in a shell: what the shell itself was started with says nothing of it.
+#[derive(Debug, Clone)]
+struct Typed {
+    tool: Provider,
+    /// The very one that ran there, where its line says where it is.
+    program: String,
+    args: Vec<String>,
+    folder: PathBuf,
+}
+
 pub(super) struct Chat {
     speaks: &'static dyn Speaks,
     /// The tool's stable name, and the one for people.
     tool: String,
     name: String,
+    /// How its person started it, if that was by typing in a shell.
+    typed: Option<Typed>,
     process: OnceLock<Arc<PipedProcess>>,
     now: Mutex<Now>,
     news: Condvar,
@@ -147,12 +161,14 @@ impl Chat {
         speaks: &'static dyn Speaks,
         (tool, name): (&str, &str),
         conversation: &str,
+        typed: Option<Typed>,
         earlier: Vec<Heard>,
     ) -> Chat {
         let chat = Chat {
             speaks,
             tool: tool.to_owned(),
             name: name.to_owned(),
+            typed,
             process: OnceLock::new(),
             now: Mutex::new(Now {
                 conversation: conversation.to_owned(),
@@ -415,6 +431,15 @@ impl Chat {
     pub fn tool(&self) -> (&str, &str) {
         (&self.tool, &self.name)
     }
+
+    /// What goes on in its session when the service ended, and where.
+    pub fn open_tool(&self) -> Option<OpenTool> {
+        Some(OpenTool {
+            provider: Provider::ALL.into_iter().find(|p| p.id() == self.tool)?,
+            conversation: Some(self.now().conversation.clone()),
+            folder: self.typed.as_ref().map(|typed| typed.folder.clone()),
+        })
+    }
 }
 
 fn may_be_told(now: &Now) -> Result<(), &'static str> {
@@ -490,6 +515,8 @@ struct Place {
     info: SessionInfo,
     /// What a terminal is started with for this conversation.
     back: CommandSpec,
+    /// What its shell runs first, where the tool was typed in one.
+    run: Option<CommandSpec>,
     size: TermSize,
 }
 
@@ -566,9 +593,19 @@ impl DaemonHandler {
         let home = weavr_client::user_home().ok_or_else(|| no("agent_unclear"))?;
         let kept = agent.provider().and_then(conversations);
         let kept = kept.ok_or_else(|| no("no_chat"))?;
+        let spec = self.registry.spec(&info.id).ok_or(Response::NotFound)?;
+        let typed = typed(&spec, agent.provider(), agent.pid, &info, |line| {
+            kept.open_since(&home, line, agent.pid, info.started_at_ms)?
+                .folder
+        });
+        let typed = typed.map_err(no)?;
+        let folder = typed
+            .as_ref()
+            .map_or(&info.workspace, |t| &t.folder)
+            .clone();
         let conversation = kept.open(&home, agent.pid);
         let said = conversation.as_ref();
-        let said = said.is_some_and(|id| kept.written(&home, &info.workspace, id).is_some());
+        let said = said.is_some_and(|id| kept.written(&home, &folder, id).is_some());
         let left = agent.background.as_ref().map(|b| b.children.len());
         let input = self.typed_in(&info, agent);
         may_move(agent.stage, left, input, drops, said).map_err(no)?;
@@ -576,24 +613,31 @@ impl DaemonHandler {
         if super::continuing::is_open_elsewhere(&home, &conversation, agent.pid) {
             return Err(no("open_elsewhere"));
         }
-        let spec = self.registry.spec(&info.id).ok_or(Response::NotFound)?;
-        let program = spec.program.as_deref().unwrap_or_default();
-        let line = speaks.line(program, &spec.args, &conversation);
+        let line = match &typed {
+            Some(typed) => speaks.line(&typed.program, &typed.args, &conversation),
+            None => {
+                let program = spec.program.as_deref().unwrap_or_default();
+                speaks.line(program, &spec.args, &conversation)
+            }
+        };
         let line = line.ok_or_else(|| no("line_unknown"))?;
+        let back = back_in_a_terminal(&spec, typed.as_ref(), &conversation);
+        let (back, run) = back.ok_or_else(|| no("line_unknown"))?;
         let place = Place {
-            back: back_in_a_terminal(&spec, &conversation).ok_or_else(|| no("line_unknown"))?,
             info,
+            back,
+            run,
             size,
         };
-        let earlier = speaks.earlier(&home, &place.info.workspace, &conversation);
+        let earlier = speaks.earlier(&home, &folder, &conversation);
         let names = (agent.agent.as_str(), agent.name.as_str());
-        let chat = Arc::new(Chat::new(speaks, names, &conversation, earlier));
+        let chat = Arc::new(Chat::new(speaks, names, &conversation, typed, earlier));
         // Never two processes with one conversation (AC-3).
         self.registry
             .stop(&place.info.id)
             .map_err(|_| no("did_not_stop"))?;
         let mut run = std::process::Command::new(&line.program);
-        run.args(&line.args).current_dir(&place.back.cwd);
+        run.args(&line.args).current_dir(&folder);
         match self.chat_begun(&place, &chat, run) {
             Ok(new) => {
                 self.chats.keep(&new.id, chat);
@@ -654,12 +698,18 @@ impl DaemonHandler {
             now.conversation.clone()
         };
         let spec = self.registry.spec(&info.id).ok_or(Response::NotFound)?;
-        let back = back_in_a_terminal(&spec, &conversation);
-        let back = back.ok_or_else(|| refusal("line_unknown"))?;
+        let back = back_in_a_terminal(&spec, chat.typed.as_ref(), &conversation);
+        let (back, run) = back.ok_or_else(|| refusal("line_unknown"))?;
         self.registry
             .stop(&info.id)
             .map_err(|_| refusal("did_not_stop"))?;
-        self.terminal_again(&Place { info, back, size }, None)
+        let place = Place {
+            info,
+            back,
+            run,
+            size,
+        };
+        self.terminal_again(&place, None)
     }
 
     fn terminal_again(&self, place: &Place, why: Option<&str>) -> Result<Response, Response> {
@@ -668,7 +718,7 @@ impl DaemonHandler {
         spec.args = weavr_adapter::from_a_list(spec.program.as_deref(), &spec.args, on);
         let by = place.info.started_by.as_ref();
         let alias = Some(place.info.alias.clone());
-        match self.start_session_as(alias, spec, None, place.size, by) {
+        match self.start_session_as(alias, spec, place.run.as_ref(), place.size, by) {
             Response::Session { session } => {
                 if let Ok(new) = SessionId::parse(&session.id) {
                     self.takes_the_place(&place.info.id, &new);
@@ -735,14 +785,57 @@ impl DaemonHandler {
     }
 }
 
-fn back_in_a_terminal(spec: &CommandSpec, conversation: &str) -> Option<CommandSpec> {
-    let how = weavr_types::Continues::Yes;
-    let program = spec.program.as_deref();
-    let args = weavr_adapter::continuing(program, &spec.args, Some(conversation), how)?;
-    Some(CommandSpec {
+/// What the terminal is started with, and what its shell runs first.
+fn back_in_a_terminal(
+    spec: &CommandSpec,
+    typed: Option<&Typed>,
+    conversation: &str,
+) -> Option<(CommandSpec, Option<CommandSpec>)> {
+    let goes_on = |program, args| {
+        let how = weavr_types::Continues::Yes;
+        weavr_adapter::continuing(program, args, Some(conversation), how)
+    };
+    if let Some(typed) = typed {
+        let args = goes_on(Some(typed.tool.program()), &typed.args)?;
+        let run = super::typed::in_its_shell(typed.tool, spec, &args, typed.folder.clone())?;
+        return Some((spec.clone(), Some(run)));
+    }
+    let args = goes_on(spec.program.as_deref(), &spec.args)?;
+    let back = CommandSpec {
         args,
         ..spec.clone()
-    })
+    };
+    Some((back, None))
+}
+
+/// The tool `pid` in the session of `spec`, if its person typed it in a shell there.
+fn typed(
+    spec: &CommandSpec,
+    tool: Option<Provider>,
+    pid: u32,
+    info: &SessionInfo,
+    folder: impl Fn((Option<&str>, &[String])) -> Option<PathBuf>,
+) -> Result<Option<Typed>, &'static str> {
+    if tool_in(spec.program.as_deref(), &spec.args).is_some() {
+        return Ok(None);
+    }
+    let processes = crate::platform::processes().map_err(|_| "processes_unreadable")?;
+    let line = processes.iter().find(|p| p.pid == pid);
+    let line = line.and_then(crate::platform::line_of);
+    let line = line.and_then(|line| weavr_adapter::program_and_args(&line, cfg!(windows)));
+    let ((program, args), tool) = line.zip(tool).ok_or("line_unknown")?;
+    let folder = folder((Some(&program), &args)).unwrap_or_else(|| info.workspace.clone());
+    let whole = std::path::Path::new(&program).is_absolute();
+    Ok(Some(Typed {
+        program: if whole {
+            program
+        } else {
+            tool.program().to_owned()
+        },
+        tool,
+        args,
+        folder,
+    }))
 }
 
 #[cfg(test)]

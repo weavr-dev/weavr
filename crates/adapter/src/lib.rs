@@ -25,7 +25,9 @@ pub use conversation::conversation_from_args;
 pub use features::{Refusal, can_answer, support, support_here};
 pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
-pub use procs::{ProcInfo, find_agent, find_program, front_program, process_table};
+pub use procs::{
+    ProcInfo, find_agent, find_program, front_program, process_table, program_and_args,
+};
 pub use program::look_on;
 pub use record::{Record, Turn};
 pub use shell::{is_plain_shell, runs_in_shell, waits_for_commands};

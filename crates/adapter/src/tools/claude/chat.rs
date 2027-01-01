@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use weavr_types::{ChatField, ChatMode, UsageLimit, shown_text, tool_in};
 
-use super::resume::common;
+use super::resume::for_a_chat;
 use super::status_line::with_status_line;
 use crate::Provider;
 use crate::chat::{Asking, ChatLine, Heard, Speaks};
@@ -38,13 +38,13 @@ impl Speaks for super::Claude {
             return None;
         }
         let args = with_status_line(Some(program), args, None);
-        let line = common(Some(program), &args)?;
+        let kept = for_a_chat(Some(program), &args)?;
         let is_path = before == 0 && Path::new(program).components().count() > 1;
         let (program, mut own) = match is_path && !is_script(program) {
             true => (PathBuf::from(program), Vec::new()),
             false => to_start(Provider::ClaudeCode.id(), Provider::ClaudeCode.program()),
         };
-        let mut kept = line.into_kept().into_iter();
+        let mut kept = kept.into_iter();
         while let Some(word) = kept.next() {
             if word == "--permission-mode" {
                 kept.next();
@@ -374,7 +374,14 @@ mod tests {
             "a task is not done twice"
         );
         // Not everything on it is known, or it is no conversation in a terminal.
-        for strange in ["--add-dir x", "mcp list", "-p hello", "--new-option"] {
+        for strange in [
+            "mcp list",
+            "-p hello",
+            "--new-option",
+            "--new-option=x",
+            "--permission-prompts none",
+            "--no-session-persistence",
+        ] {
             assert_eq!(line(strange), None, "{strange}");
         }
         assert_eq!(Claude.line("/bin/codex", &[], ID), None);
@@ -383,6 +390,29 @@ mod tests {
             Claude.line("env", &words("CLAUDE_CONFIG_DIR=/x claude"), ID),
             None,
             "not directly"
+        );
+    }
+
+    /// What the person set for the agent comes along; what only a terminal has does not, and what
+    /// was allowed beforehand is asked for again (C-6).
+    #[test]
+    fn a_line_with_more_on_it_is_taken_apart() {
+        let line = |args: &str| Claude.line("/bin/claude", &words(args), ID).unwrap().args;
+        let given = "--name api --model opus --effort high --remote-control api";
+        let args = line(given).join(" ");
+        assert!(
+            args.starts_with("--name api --model opus --effort high --print"),
+            "{args}"
+        );
+        let given = "--add-dir ../a ../b --allowedTools Bash Edit --disallowedTools WebFetch --debug api --tools Read";
+        let args = line(given).join(" ");
+        let kept = "--add-dir ../a ../b --disallowedTools WebFetch --tools Read --print";
+        assert!(args.starts_with(kept), "{args}");
+        // `--print` comes after an option that takes several values.
+        let args = line("--remote-control --mcp-config=x.json --allowed-tools=Bash");
+        assert!(
+            args.join(" ").starts_with("--mcp-config=x.json --print"),
+            "{args:?}"
         );
     }
 
