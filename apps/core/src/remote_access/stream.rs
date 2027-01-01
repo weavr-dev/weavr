@@ -591,6 +591,7 @@ fn needs(message: &FromBrowser) -> Option<Operation> {
         }
         FromBrowser::Resize { .. } | FromBrowser::Release { .. } => Some(Operation::Type),
         FromBrowser::Start { .. }
+        | FromBrowser::ServerShow { .. }
         | FromBrowser::Rename { .. }
         | FromBrowser::Terminate { .. }
         | FromBrowser::Look { .. }
@@ -1067,6 +1068,20 @@ impl<F: Frames> Talk<'_, F> {
                 rows,
             } => {
                 let op = ops::size(cols, rows).map(|size| Op::Start { workspace, size });
+                self.request(id, op).await
+            }
+            FromBrowser::ServerShow {
+                id,
+                server,
+                session_id,
+                cols,
+                rows,
+            } => {
+                let op = ops::size(cols, rows).map(|size| Op::ShowServer {
+                    server,
+                    session_id,
+                    size,
+                });
                 self.request(id, op).await
             }
             FromBrowser::Rename {

@@ -86,6 +86,7 @@ fn hello(protocol: u32, cookie: &str) -> Request {
         protocol,
         client_version: "test".into(),
         cookie: cookie.into(),
+        over_ssh: false,
     }
 }
 

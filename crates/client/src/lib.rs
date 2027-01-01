@@ -61,6 +61,7 @@ mod paths;
 mod platform;
 mod program_icon;
 mod search;
+mod servers;
 mod start;
 pub mod transport;
 mod watched;
@@ -87,6 +88,9 @@ pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;
 pub use program_icon::program_icon;
 pub use search::{find, installed, search_path};
+pub use servers::{
+    Server, ServerSession, ServerTrouble, ServerView, is_server_name, relay, ssh_program, ssh_shows,
+};
 pub use start::{
     STATUS_LINE, UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service,
     update_alone,

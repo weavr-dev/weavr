@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use weavr_adapter::{Child, Kind, plain_text};
 use weavr_protocol::remote::{
-    AgentState, MAX_CONTROL_DOWN, MAX_WORK, MAX_WORK_NAME, PaneState, SessionState, SplitWay,
-    StateBody, TabState, WorkKind, WorkState, WorkspaceState,
+    AgentState, MAX_CONTROL_DOWN, MAX_WORK, MAX_WORK_NAME, PaneState, ServerState, SessionState,
+    SplitWay, StateBody, TabState, WorkKind, WorkState, WorkspaceState,
 };
 use weavr_session::{Layout, PaneNode, SessionInfo, SplitDir, workspace_key};
 
@@ -91,8 +91,26 @@ pub fn body(
         workspaces,
         sessions,
         truncated,
+        servers: Vec::new(),
     };
     fit(body, MAX_CONTROL_DOWN)
+}
+
+/// Adds the servers as far as there is room beside what is here; of each, and of those, the first.
+pub fn with_servers(mut body: StateBody, servers: Vec<ServerState>) -> StateBody {
+    add_servers(&mut body, servers, MAX_CONTROL_DOWN);
+    body
+}
+
+fn add_servers(body: &mut StateBody, servers: Vec<ServerState>, most: usize) {
+    body.servers = servers;
+    while length(body).saturating_add(TYPE) > most {
+        body.truncated = true;
+        let longest = body.servers.iter_mut().max_by_key(|one| one.sessions.len());
+        if longest.and_then(|one| one.sessions.pop()).is_none() && body.servers.pop().is_none() {
+            return;
+        }
+    }
 }
 
 /// So many, if there are any.
@@ -165,6 +183,8 @@ pub fn alone(all: StateBody, session_id: &str) -> StateBody {
         workspaces: Vec::new(),
         sessions: one.into_iter().collect(),
         truncated: false,
+        // Nobody else is told of them.
+        servers: Vec::new(),
     }
 }
 
@@ -268,7 +288,7 @@ mod tests {
     use std::path::Path;
 
     use serde_json::json;
-    use weavr_protocol::remote::{AgentStage, ToBrowser};
+    use weavr_protocol::remote::{AgentStage, ServerSessionState, ToBrowser};
     use weavr_session::{Alias, SessionId};
 
     use super::*;
@@ -701,5 +721,34 @@ mod tests {
         for cut in [(1, 2), (0, 2), (0, 1), (0, 0)] {
             assert!(seen.contains(&cut), "{cut:?}");
         }
+    }
+
+    /// `session-21`: servers take only the room that is left, and a teammate hears of none.
+    #[test]
+    fn servers_stand_beside_what_is_here() {
+        let one = |n: usize| ServerSessionState {
+            id: format!("ses_{n:032x}"),
+            name: format!("iş-{n}"),
+            workspace: "mağaza".into(),
+            agent: None,
+            shown_by: None,
+        };
+        let server = |many: usize| ServerState {
+            name: "web".into(),
+            here: true,
+            trouble: None,
+            sessions: (0..many).map(one).collect(),
+        };
+        let few = with_servers(StateBody::default(), vec![server(2)]);
+        assert_eq!((few.servers[0].sessions.len(), few.truncated), (2, false));
+        assert!(alone(few, "ses_1").servers.is_empty());
+        let mut body = StateBody::default();
+        add_servers(&mut body, vec![server(50), server(3)], 2_000);
+        let kept: Vec<usize> = body.servers.iter().map(|one| one.sessions.len()).collect();
+        assert!(
+            body.truncated && kept[1] == 3 && (4..50).contains(&kept[0]),
+            "{kept:?}"
+        );
+        assert!(length(&body) + TYPE <= 2_000);
     }
 }

@@ -99,7 +99,10 @@ pub const PROTOCOL: u32 = 1;
 /// [`Request::ArtifactDelete`].
 ///
 /// 34: [`Request::Jobs`], [`Request::JobSet`], [`Request::JobDelete`], [`Request::JobRun`].
-pub const CONTRACT: u32 = 34;
+///
+/// 35: `over_ssh` in [`Request::Hello`]; [`Request::Servers`], [`Request::ServerSet`],
+/// [`Request::ServerShow`], [`Request::ServerStart`].
+pub const CONTRACT: u32 = 35;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -133,6 +136,9 @@ pub enum Request {
         protocol: u32,
         client_version: String,
         cookie: String,
+        /// It came from another computer (`session-21`): then nothing that only a person may do.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        over_ssh: bool,
     },
     ListSessions,
     /// Finds a running session by id or alias without changing it.
@@ -502,6 +508,34 @@ pub enum Request {
     /// Holds at once. A person's.
     AwakeSet {
         on: bool,
+    },
+    /// The servers that its person reaches with `ssh` (`session-21`); [`Response::Servers`], as for the
+    /// one below. A person's.
+    Servers,
+    /// Adds the server with this name for `ssh`, or takes it out. What runs there goes on. One that is
+    /// there already is tried again at once.
+    ServerSet {
+        name: String,
+        on: bool,
+    },
+    /// Starts a terminal here that shows this one of the server; [`Response::Session`]. Without a
+    /// session it is the shell there, in which `ssh` can ask what it has to. A person's.
+    ServerShow {
+        name: String,
+        session: Option<String>,
+        /// The workspace here that lists it; without one the person's home folder.
+        cwd: Option<PathBuf>,
+        cols: u16,
+        rows: u16,
+    },
+    /// Starts a terminal there, with this agent or a shell, and shows it. A person's.
+    ServerStart {
+        name: String,
+        workspace: PathBuf,
+        tool: Option<String>,
+        cwd: Option<PathBuf>,
+        cols: u16,
+        rows: u16,
     },
     /// The work that starts at a set time (`session-20`); [`Response::Jobs`], as for the three below. A
     /// person's.
@@ -1336,6 +1370,9 @@ pub enum Response {
         now: bool,
         /// This system has let Weavr do it, or was not asked yet.
         possible: bool,
+    },
+    Servers {
+        servers: Vec<crate::ServerView>,
     },
     Jobs {
         jobs: Vec<crate::JobView>,

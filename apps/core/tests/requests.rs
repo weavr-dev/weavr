@@ -332,6 +332,7 @@ async fn hands_its_connection_on() {
         protocol: ipc::PROTOCOL,
         client_version: String::new(),
         cookie: daemon.cookie,
+        over_ssh: false,
     };
     ipc::send_control(&mut mine, &hello).await.unwrap();
     let welcome: Response = ipc::read_control(&mut mine).await.unwrap();

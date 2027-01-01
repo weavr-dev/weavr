@@ -47,6 +47,7 @@ Başka bir klasör kullanmak için `WEAVR_HOME` değişkenini ayarla. Başka kla
 | `history-bar.json` | Claude Code ve Codex'in geçmiş çubuğuyla açılıp açılmayacağı, bir kez değiştirdiysen |
 | `update.json`, `update-app.json` | Güncellemelerin kendiliğinden gelip gelmediği ve hangi sürümün hazır olduğu |
 | `awake.json` | Ajan çalışırken bilgisayarın uyanık kalıp kalmadığı, bir kez değiştirdiysen |
+| `servers.json` | Eklediğin sunucuların adları |
 | `jobs.json` | Belirlenen saatte başlayan işler ve görevleri |
 | `artifacts.json`, `artifacts/` | Ajanların yayımladıkları, bunun ayarları ve Weavr'ın saklamasına izin verdiysen kopyaları |
 | `count.json` | Günlük sayım için verdiğin yanıt ve bugün ne gittiği |

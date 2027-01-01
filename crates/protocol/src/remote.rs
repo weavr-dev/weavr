@@ -225,6 +225,14 @@ pub enum FromBrowser {
         cols: u16,
         rows: u16,
     },
+    /// Shows a terminal of a server in a session here, whose id comes back (`session-21`).
+    ServerShow {
+        id: u32,
+        server: String,
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
     Rename {
         id: u32,
         session_id: String,
@@ -408,6 +416,33 @@ pub struct StateBody {
     pub sessions: Vec<SessionState>,
     /// Something was left out to stay within the limits.
     pub truncated: bool,
+    /// The servers that this computer reaches with `ssh` (`session-21`), for its owner alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<ServerState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerState {
+    pub name: String,
+    /// It answers; with neither this nor `trouble` it is being asked.
+    pub here: bool,
+    /// `server_asks`, `server_away`, `server_no_weavr`, `server_too_old` or `server_no_ssh`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
+    pub sessions: Vec<ServerSessionState>,
+}
+
+/// A terminal on a server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerSessionState {
+    pub id: String,
+    pub name: String,
+    /// The name of its workspace there.
+    pub workspace: String,
+    pub agent: Option<AgentState>,
+    /// The session of the list that shows it already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -885,7 +920,7 @@ pub fn control_records(json: &[u8]) -> Vec<Record> {
 }
 
 /// Every `type` [`FromBrowser`] knows.
-const FROM_BROWSER: [&str; 21] = [
+const FROM_BROWSER: [&str; 22] = [
     "hello",
     "attach",
     "detach",
@@ -895,6 +930,7 @@ const FROM_BROWSER: [&str; 21] = [
     "start",
     "rename",
     "terminate",
+    "server_show",
     "look",
     "icon",
     "open",

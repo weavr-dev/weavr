@@ -1450,6 +1450,7 @@
   "help.arg.remote.messages.browser": "The name or id of the phone or browser, as weavr remote shows them",
   "help.cmd.daemon": "Stop the local service that keeps your terminals running",
   "help.cmd.daemon.stop": "Stop the local service; every terminal it runs ends",
+  "help.cmd.relay-stdio": "Join an app on another computer to Weavr here; the app runs this over ssh",
   "help.cmd.daemon.run": "Run the local service here; weavr does this by itself",
   "tui.ended.code": "Ended, exit code {code}",
   "tui.ended.unknown": "Ended",

@@ -120,6 +120,10 @@ impl Local for Service {
             Err(RemoteError::NotFound)
         }
     }
+    fn show_server(&self, server: &str, id: &str, _: TermSize) -> Result<String, RemoteError> {
+        self.note(format!("show {server} {id}"));
+        Ok(SESSION.into())
+    }
     fn rename(&self, session_id: &str, name: &str) -> Result<(), RemoteError> {
         self.note(format!("rename {session_id} {name}"));
         Ok(())
@@ -720,6 +724,11 @@ async fn ac_13_requests_are_carried_out_once_each_and_checked() {
     let mut refused = error("not_found", 9);
     refused["view"] = json!(4);
     assert_eq!(answer(attach).await, refused);
+    let show = json!({"type": "server_show", "id": 10, "server": "web", "session_id": OTHER, "cols": 80, "rows": 30});
+    assert_eq!(
+        answer(show).await,
+        json!({"type": "ok", "id": 10, "session_id": SESSION})
+    );
     // An unknown message without a number is passed over.
     page.say(&json!({"type": "later"}));
     page.say(&json!({"type": "bye"}));
@@ -733,6 +742,7 @@ async fn ac_13_requests_are_carried_out_once_each_and_checked() {
             "start /baska 100x30".into(),
             format!("rename {session} testler"),
             format!("terminate {session}"),
+            format!("show web {OTHER}"),
         ]
     );
 }

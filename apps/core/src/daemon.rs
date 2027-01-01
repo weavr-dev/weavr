@@ -20,6 +20,7 @@ mod person;
 mod publishing;
 mod rooms;
 mod scheduled;
+pub(crate) mod servers;
 mod sharing;
 mod starting;
 pub(crate) mod streams;
@@ -228,6 +229,7 @@ struct DaemonHandler {
     awake: awake::Awake,
     artifacts: publishing::Publishing,
     scheduled: scheduled::Scheduled,
+    servers: servers::Servers,
     usage: usage::Usage,
     chats: chat::Chats,
     rooms: rooms::Rooms,
@@ -312,6 +314,7 @@ impl DaemonHandler {
             awake: awake::Awake::load(paths),
             artifacts: publishing::Publishing::load(paths),
             scheduled: scheduled::Scheduled::load(paths),
+            servers: servers::Servers::load(paths),
             usage: usage::Usage::default(),
             chats: chat::Chats::default(),
             rooms: rooms::Rooms::default(),
@@ -1070,6 +1073,26 @@ impl DaemonHandler {
             Request::UpdateAutomatic { on } => self.updates.automatic(on),
             Request::HistoryBarSet { on } => self.history_bar.set(on, &self.registry),
             Request::AwakeSet { on } => self.awake.set(on),
+            Request::Servers => self.servers_shown(),
+            Request::ServerSet { name, on } => match self.servers.set(&name, on) {
+                Ok(()) => self.servers_shown(),
+                Err(code) => refusal(code),
+            },
+            Request::ServerShow {
+                name,
+                session,
+                cwd,
+                cols,
+                rows,
+            } => self.show_server(&name, session.as_deref(), cwd, TermSize { cols, rows }),
+            Request::ServerStart {
+                name,
+                workspace,
+                tool,
+                cwd,
+                cols,
+                rows,
+            } => self.start_on_server(&name, (workspace, tool), cwd, TermSize { cols, rows }),
             Request::Jobs => self.scheduled.list(),
             Request::JobSet { job } => self.scheduled.set(job),
             Request::JobDelete { id } => self.scheduled.delete(&id),

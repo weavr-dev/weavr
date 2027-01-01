@@ -38,27 +38,39 @@ pub(crate) fn refusal(code: &str) -> Response {
 /// Who is at the other end of a connection, as the operating system tells it; the default is
 /// one that cannot be told.
 #[derive(Clone, Default)]
-pub struct Caller(Option<Arc<ClientProcess>>);
+pub struct Caller {
+    process: Option<Arc<ClientProcess>>,
+    over_ssh: bool,
+}
 
 impl Caller {
     /// Looks at the process now; from here on it is that process, not whatever has its id.
     pub(crate) fn of(pid: Option<u32>) -> Caller {
-        Caller(pid.and_then(ClientProcess::open).map(Arc::new))
+        Caller {
+            process: pid.and_then(ClientProcess::open).map(Arc::new),
+            over_ssh: false,
+        }
+    }
+
+    /// It carries what came from another computer, and nobody here knows from whom
+    /// (`session-21`, H-7).
+    pub(crate) fn is_over_ssh(&self) -> bool {
+        self.over_ssh
     }
 
     pub(crate) fn pid(&self) -> Option<u32> {
-        self.0.as_ref().map(|p| p.pid())
+        self.process.as_ref().map(|p| p.pid())
     }
 
     /// Whether it was started from one of the service's sessions; `None` when nobody can tell.
     pub(crate) fn in_session(&self) -> Option<bool> {
-        self.0.as_ref()?.in_session()
+        self.process.as_ref()?.in_session()
     }
 
     /// Waits until the process has ended, or cannot be told to run. The connection does not say
     /// it: another process may have been handed its end.
     async fn ended(&self) {
-        while let Some(process) = self.0.clone() {
+        while let Some(process) = self.process.clone() {
             if run_blocking(move || process.runs()).await != Some(true) {
                 return;
             }
@@ -68,7 +80,12 @@ impl Caller {
 
     /// This connection, without keeping hold of it.
     pub(crate) fn to_ref(&self) -> CallerRef {
-        CallerRef(self.0.as_ref().map(Arc::downgrade).unwrap_or_default())
+        CallerRef(
+            self.process
+                .as_ref()
+                .map(Arc::downgrade)
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -85,7 +102,7 @@ impl CallerRef {
 
     pub(crate) fn is(&self, caller: &Caller) -> bool {
         let same = |c: &Arc<ClientProcess>| std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(c));
-        caller.0.as_ref().is_some_and(same)
+        caller.process.as_ref().is_some_and(same)
     }
 }
 
@@ -249,7 +266,7 @@ async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
 
 async fn handle_connection<S>(
     mut stream: S,
-    caller: Caller,
+    mut caller: Caller,
     daemon: Arc<DaemonFile>,
     handler: Arc<dyn Handler>,
 ) where
@@ -275,7 +292,10 @@ async fn handle_connection<S>(
         return;
     }
     let Request::Hello {
-        protocol, cookie, ..
+        protocol,
+        cookie,
+        over_ssh,
+        ..
     } = hello
     else {
         return;
@@ -295,10 +315,15 @@ async fn handle_connection<S>(
         .await;
         return;
     }
+    caller.over_ssh = over_ssh;
     let lost_handler = Arc::clone(&handler);
-    let lost = run_blocking(move || lost_handler.lost_sessions())
-        .await
-        .unwrap_or_default();
+    // They are told once, and to somebody at this computer.
+    let lost = match over_ssh {
+        true => Vec::new(),
+        false => run_blocking(move || lost_handler.lost_sessions())
+            .await
+            .unwrap_or_default(),
+    };
     let welcome = Response::Welcome {
         daemon_version: daemon.daemon_version.clone(),
         lost,
@@ -750,6 +775,7 @@ mod tests {
         let hello = Request::Hello {
             protocol: PROTOCOL,
             cookie: daemon.cookie.clone(),
+            over_ssh: false,
             client_version: "test".into(),
         };
         let caller = Caller::default();

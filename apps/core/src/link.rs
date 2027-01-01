@@ -740,6 +740,14 @@ mod tests {
             ) -> Result<String, weavr_protocol::remote::RemoteError> {
                 panic!("asked")
             }
+            fn show_server(
+                &self,
+                _: &str,
+                _: &str,
+                _: weavr_session::TermSize,
+            ) -> Result<String, weavr_protocol::remote::RemoteError> {
+                panic!("asked")
+            }
             fn rename(&self, _: &str, _: &str) -> Result<(), weavr_protocol::remote::RemoteError> {
                 panic!("asked")
             }
