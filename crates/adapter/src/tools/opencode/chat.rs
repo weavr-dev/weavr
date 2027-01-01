@@ -1,0 +1,239 @@
+//! OpenCode as a chat, through its own `opencode acp` (`adapter-17`).
+
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{Value, json};
+use weavr_types::{ChatMode, Provider};
+
+use crate::acp::{self, Modes};
+use crate::chat::{Asking, ChatLine, Heard, Latest, Open, Speaks};
+use crate::command_line::{Options, directly, same_folder};
+use crate::record::{string, texts};
+
+const MODES: Modes = &[(ChatMode::Ask, "build"), (ChatMode::Plan, "plan")];
+
+const OPTIONS: Options = Options {
+    tool: Provider::OpenCode,
+    kept: &[("--auto", false), ("--standalone", false)],
+    once: &[
+        ("--session", true),
+        ("-s", true),
+        ("--continue", false),
+        ("-c", false),
+        ("--prompt", true),
+        ("-p", true),
+    ],
+    model: &[],
+    names: &["--session", "-s"],
+    takes_up: None,
+};
+
+const SETTINGS: &str = "OPENCODE_CONFIG_CONTENT";
+
+const LOOKED_THROUGH: usize = 16;
+
+/// M-3: by itself it asks nothing. The last rule that fits counts, and these come after those of
+/// its owner.
+fn rules() -> String {
+    let rule = |action: &str, resource: &str, effect: &str| json!({"action": action, "resource": resource, "effect": effect});
+    let mut all = vec![rule("*", "*", "ask"), rule("read", "*", "allow")];
+    all.extend(["*.env", "*.env.*", "*.env *"].map(|file| rule("read", file, "ask")));
+    json!({"permissions": all}).to_string()
+}
+
+impl Speaks for super::OpenCode {
+    fn line(&self, program: &str, args: &[String], conversation: &str) -> Option<ChatLine> {
+        // Settings that are given to it this way already would be lost.
+        if !super::is_id(conversation) || std::env::var_os(SETTINGS).is_some() {
+            return None;
+        }
+        let line = OPTIONS.read(Some(program), args)?;
+        let (program, mut args) = directly(OPTIONS.tool, program, args, line.before)?;
+        args.push("acp".to_owned());
+        Some(ChatLine {
+            program,
+            args,
+            sets: vec![(SETTINGS, rules())],
+            model: None,
+        })
+    }
+
+    fn back(&self, program: Option<&str>, args: &[String], id: &str) -> Option<Vec<String>> {
+        let (mut out, line) = OPTIONS.split(program, args)?;
+        out.extend(line.kept);
+        out.extend(["--session".to_owned(), id.to_owned()]);
+        super::is_id(id).then_some(out)
+    }
+
+    fn modes(&self) -> &'static [ChatMode] {
+        &[ChatMode::Ask, ChatMode::Plan]
+    }
+
+    fn greets(&self) -> String {
+        acp::greets()
+    }
+
+    fn says(&self, open: &Open, text: &str, _mode: ChatMode) -> String {
+        acp::says(open, text)
+    }
+
+    fn answers(&self, asked: &Asking, yes: bool) -> String {
+        acp::answers(asked, yes)
+    }
+
+    fn cannot(&self, id: &str) -> String {
+        acp::cannot(id)
+    }
+
+    fn mode(&self, open: &Open, mode: ChatMode) -> Option<String> {
+        acp::mode(open, MODES, mode)
+    }
+
+    fn hears(&self, open: &Open, line: &Value) -> Vec<Heard> {
+        acp::hears(open, MODES, line)
+    }
+
+    fn named(&self, program: Option<&str>, args: &[String]) -> Option<String> {
+        OPTIONS.read(program, args)?.named
+    }
+
+    fn latest(&self, home: &Path, folder: &Path) -> Vec<Latest> {
+        latest(&super::database(home), folder).unwrap_or_default()
+    }
+}
+
+/// One with rules of its own is left out: they come after ours and may allow more.
+fn latest(db: &Path, folder: &Path) -> Option<Vec<Latest>> {
+    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.busy_timeout(Duration::from_millis(200)).ok()?;
+    let mut all = db
+        .prepare(
+            "SELECT id, directory, permission, time_updated FROM session_v2
+             WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT 200",
+        )
+        .ok()?;
+    let all = all.query_map([], |row| {
+        let rules: Option<String> = row.get(2)?;
+        let (id, directory): (String, String) = (row.get(0)?, row.get(1)?);
+        Ok((id, directory, rules, row.get::<_, i64>(3)?))
+    });
+    let free =
+        |rules: &Option<String>| matches!(rules.as_deref(), None | Some("" | "[]" | "{}" | "null"));
+    let here = all.ok()?.map_while(Result::ok);
+    let here = here.filter(|(id, directory, rules, _)| {
+        super::is_id(id) && same_folder(Path::new(directory), folder) && free(rules)
+    });
+    Some(
+        here.take(LOOKED_THROUGH)
+            .filter_map(|(id, _, _, written_ms)| {
+                let end = end_of(&db, id)?;
+                Some(Latest { written_ms, ..end })
+            })
+            .collect(),
+    )
+}
+
+fn end_of(db: &Connection, conversation: String) -> Option<Latest> {
+    let mut rows = db
+        .prepare(
+            "SELECT type, data, id FROM session_message
+             WHERE session_id = ?1 AND type IN ('user', 'assistant') ORDER BY seq DESC LIMIT 40",
+        )
+        .ok()?;
+    let rows = rows.query_map([&conversation], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    });
+    let mut latest = Latest {
+        conversation: conversation.clone(),
+        ..Latest::default()
+    };
+    for (kind, data, id) in rows.ok()?.map_while(Result::ok) {
+        let data: Value = serde_json::from_str(&data).ok()?;
+        if kind == "user" {
+            latest.said = string(&data["text"]);
+            break;
+        }
+        if latest.answer.is_empty() {
+            latest.answer = match texts(&data["content"]) {
+                text if text.is_empty() => texts(&super::parts(db, &id).unwrap_or_default()),
+                text => text,
+            };
+        }
+    }
+    Some(latest)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use crate::tools::opencode::OpenCode;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// AC-3, M-6, M-7.
+    #[test]
+    fn the_lines_there_and_back() {
+        let given = words("--auto --session ses_old --prompt=fix");
+        let line = OpenCode.line("/bin/opencode", &given, "ses_1a").unwrap();
+        assert_eq!(line.args, ["acp"]);
+        let rules: Value = serde_json::from_str(&line.sets[0].1).unwrap();
+        assert_eq!(
+            rules["permissions"][0],
+            json!({"action": "*", "resource": "*", "effect": "ask"})
+        );
+        let allowed = rules["permissions"].as_array().unwrap().iter();
+        let allowed: Vec<_> = allowed.filter(|r| r["effect"] == "allow").collect();
+        assert_eq!(
+            allowed,
+            [&json!({"action": "read", "resource": "*", "effect": "allow"})]
+        );
+        let back = OpenCode
+            .back(Some("/bin/opencode"), &given, "ses_1a")
+            .unwrap();
+        assert_eq!(back, words("--auto --session ses_1a"));
+        for strange in ["/other/folder", "run x", "--server http://x"] {
+            assert!(
+                OpenCode
+                    .line("/bin/opencode", &words(strange), "ses_1a")
+                    .is_none(),
+                "{strange}"
+            );
+        }
+        assert!(OpenCode.line("/bin/opencode", &[], "x; rm").is_none());
+    }
+
+    #[test]
+    fn the_ends_of_the_conversations_of_a_folder_are_read() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("o.db");
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE session_v2(id, directory, permission, parent_id, time_updated);
+            CREATE TABLE session_message(id, session_id, type, seq, data);
+            CREATE TABLE session_part(message_id, ordinal, data);
+            INSERT INTO session_v2 VALUES
+              ('ses_a', '/shop', NULL, NULL, 3), ('ses_b', '/other', NULL, NULL, 2),
+              ('ses_c', '/shop', '[{"action":"*"}]', NULL, 1), ('ses_d', '/shop', NULL, 'ses_a', 4);
+            INSERT INTO session_message VALUES
+              ('m1', 'ses_a', 'user', 1, '{"text":"ilk"}'), ('m2', 'ses_a', 'user', 2, '{"text":"son ş"}'),
+              ('m3', 'ses_a', 'assistant', 3, '{"content":[]}');
+            INSERT INTO session_part VALUES ('m3', 0, '{"type":"text","text":"Tamam"}');"#,
+        )
+        .unwrap();
+        let all = latest(&file, Path::new("/shop/")).unwrap();
+        assert_eq!((all.len(), all[0].written_ms), (1, 3), "{all:?}");
+        assert_eq!(
+            (all[0].said.as_str(), all[0].answer.as_str()),
+            ("son ş", "Tamam")
+        );
+    }
+}

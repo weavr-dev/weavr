@@ -1,5 +1,5 @@
-//! `session-16` AC-3 with the real Claude Code, only on request: it says three short things to a small
-//! model. `WEAVR_REAL_FOLDER` names an invented project whose person has said there that it is
+//! `session-16` AC-3 and `adapter-17` AC-5 with a real tool, only on request: it says a few short things.
+//! `WEAVR_REAL_TOOL` is its name, `WEAVR_REAL_MODEL` a model of it. `WEAVR_REAL_FOLDER` names an invented project whose person has said there that it is
 //! trusted; no test answers that question.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -59,17 +59,19 @@ fn last_answer(view: &ChatView) -> &str {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "speaks to the real Claude Code"]
+#[ignore = "speaks to a real tool"]
 async fn a_real_conversation_goes_to_the_chat_and_back() {
     let folder = std::env::var_os("WEAVR_REAL_FOLDER").expect("an invented, trusted project");
     let home = TestHome::new();
     assert!(home.weavr(&["sessions"]).status.success());
     let start = Request::StartAgent {
-        tool: "claude-code".into(),
-        model: Some("haiku".into()),
-        task: Some("Remember the word çilek-42. Reply only: ok".into()),
+        tool: std::env::var("WEAVR_REAL_TOOL").unwrap_or("claude-code".into()),
+        model: std::env::var("WEAVR_REAL_MODEL").ok(),
+        task: Some(
+            "Remember the word çilek-42. Use no tool. Reply only: I keep that word in mind.".into(),
+        ),
         alias: None,
-        cwd: folder.into(),
+        cwd: folder.clone().into(),
         cols: 120,
         rows: 30,
     };
@@ -98,6 +100,46 @@ async fn a_real_conversation_goes_to_the_chat_and_back() {
         assert!(Instant::now() < ends, "{:?}", read(&home, &chat.id).await);
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // It asks before it runs something, and does what its person says.
+    let file = std::path::Path::new(&folder).join("otter-29.txt");
+    for yes in [false, true] {
+        let first = if yes {
+            "I allow it now, so really run it again. "
+        } else {
+            ""
+        };
+        let text = format!(
+            "{first}Run exactly this shell command once, now: echo otter > otter-29.txt   If it is refused, try nothing else. Then say the word again."
+        );
+        let target = chat.id.clone();
+        call(&home, Request::ChatSay { target, text }).await;
+        let ends = Instant::now() + Duration::from_secs(40);
+        loop {
+            let view = read(&home, &chat.id).await;
+            if view.state == ChatState::Idle {
+                break;
+            }
+            if let Some(question) = view.question {
+                assert!(question.whole, "{question:?}");
+                let names = question.fields.iter().any(|f| f.text.contains("otter-29"));
+                assert!(names && !file.exists(), "{question:?}");
+                let (target, question) = (chat.id.clone(), question.id);
+                call(
+                    &home,
+                    Request::ChatAnswer {
+                        target,
+                        question,
+                        yes,
+                    },
+                )
+                .await;
+            }
+            assert!(Instant::now() < ends, "{:?}", read(&home, &chat.id).await);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(file.exists(), yes, "{:?}", read(&home, &chat.id).await);
+    }
+    std::fs::remove_file(&file).unwrap();
     let target = chat.id.clone();
     let close = Request::ChatClose {
         target,

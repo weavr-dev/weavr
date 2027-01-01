@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use weavr_adapter::{Asking, Heard, Input, Speaks, Stage, conversations, speaks};
+use weavr_adapter::{
+    Asking, Heard, Input, Open, Seen, Speaks, Stage, conversations, on_screen, speaks,
+};
 use weavr_session::{CommandSpec, OpenTool, PipedProcess, SessionInfo, SessionState, TermSize};
 use weavr_types::{
     ChatItem, ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionId, StepState,
@@ -44,6 +46,8 @@ struct Now {
     next: u64,
     /// The steps that run, by the tool's id for them.
     steps: HashMap<String, u64>,
+    /// What they are going to do, where a question only names them.
+    will: HashMap<String, Seen>,
     questions: VecDeque<Asking>,
 }
 
@@ -69,7 +73,23 @@ impl Now {
         last.filter(|(_, i)| matches!(i.piece, ChatPiece::Answer { whole: false, .. }))
     }
 
+    /// A step that runs already is told again once more is known of it.
+    fn step_again(&mut self, id: &str, new: &str) -> bool {
+        let Some(number) = self.steps.get(id).copied() else {
+            return false;
+        };
+        let revision = self.change();
+        let mut items = self.items.iter_mut().rev();
+        if let Some((changed, item)) = items.find(|(_, i)| i.number == number)
+            && let ChatPiece::Step { about, .. } = &mut item.piece
+        {
+            (*changed, *about) = (revision, new.to_owned());
+        }
+        true
+    }
+
     fn step(&mut self, id: &str, to: StepState) {
+        self.will.remove(id);
         let Some(number) = self.steps.remove(id) else {
             return;
         };
@@ -146,6 +166,7 @@ struct Typed {
 
 pub(super) struct Chat {
     speaks: &'static dyn Speaks,
+    open: Open,
     /// The tool's stable name, and the one for people.
     tool: String,
     name: String,
@@ -160,7 +181,7 @@ impl Chat {
     fn new(
         speaks: &'static dyn Speaks,
         (tool, name): (&str, &str),
-        conversation: &str,
+        open: Open,
         typed: Option<Typed>,
         earlier: Vec<Heard>,
     ) -> Chat {
@@ -171,10 +192,11 @@ impl Chat {
             typed,
             process: OnceLock::new(),
             now: Mutex::new(Now {
-                conversation: conversation.to_owned(),
+                conversation: open.conversation.clone(),
                 ..Now::default()
             }),
             news: Condvar::new(),
+            open,
         };
         for heard in earlier {
             chat.hear(heard);
@@ -206,7 +228,14 @@ impl Chat {
                 now.mode = mode;
                 now.change();
             }
+            // Its person's words stand there already, once it listens.
+            Heard::Said(_) if now.ready => {}
+            Heard::Tell(words) => does = Does::Tell(words),
+            Heard::Will { id, seen } => {
+                now.will.insert(id, seen);
+            }
             Heard::Said(text) => {
+                now.close_answer();
                 now.push(ChatPiece::Said { text: cut(&text) });
             }
             Heard::More(more) => {
@@ -241,6 +270,7 @@ impl Chat {
                     }
                 }
             }
+            Heard::Step { id, about, .. } if now.step_again(&id, &about) => {}
             Heard::Step { id, name, about } => {
                 now.close_answer();
                 let state = StepState::Runs;
@@ -257,7 +287,14 @@ impl Chat {
                     },
                 );
             }
-            Heard::Asks(asked) => {
+            Heard::Asks(mut asked) => {
+                if let Some(of) = &asked.of {
+                    let will = now.will.get(of).cloned();
+                    asked.whole &= will
+                        .as_ref()
+                        .is_some_and(|w| w.whole && !w.fields.is_empty());
+                    asked.fields.extend(will.into_iter().flat_map(|w| w.fields));
+                }
                 now.questions.push_back(asked);
                 now.change();
             }
@@ -291,7 +328,7 @@ impl Chat {
         let Ok(line) = serde_json::from_slice::<serde_json::Value>(line) else {
             return;
         };
-        for heard in self.speaks.hears(&line) {
+        for heard in self.speaks.hears(&self.open, &line) {
             match self.hear(heard) {
                 Does::Nothing => {}
                 Does::Tell(words) => {
@@ -339,9 +376,10 @@ impl Chat {
         may_be_told(&now)?;
         now.works = true;
         now.push(ChatPiece::Said { text: cut(text) });
+        let mode = now.mode;
         drop(now);
         self.news.notify_all();
-        self.tell(&self.speaks.says(text))
+        self.tell(&self.speaks.says(&self.open, text, mode))
     }
 
     /// C-7. A yes only to what was shown whole.
@@ -363,7 +401,18 @@ impl Chat {
         if self.now().over {
             return Err("chat_over");
         }
-        self.tell(&self.speaks.mode(mode))
+        if !self.speaks.modes().contains(&mode) {
+            return Err("no_such_mode");
+        }
+        if let Some(words) = self.speaks.mode(&self.open, mode) {
+            return self.tell(&words);
+        }
+        let mut now = self.now();
+        now.mode = mode;
+        now.change();
+        drop(now);
+        self.news.notify_all();
+        Ok(())
     }
 
     /// What changed after the revision `after`.
@@ -407,6 +456,7 @@ impl Chat {
             name: self.name.clone(),
             state: now.state(),
             mode: now.mode,
+            modes: self.speaks.modes().to_vec(),
             question,
             first: now.items.front().map_or(now.next, |(_, item)| item.number),
             items,
@@ -434,8 +484,11 @@ impl Chat {
 
     /// What goes on in its session when the service ended, and where.
     pub fn open_tool(&self) -> Option<OpenTool> {
+        let provider = Provider::ALL.into_iter().find(|p| p.id() == self.tool)?;
+        // Only such a one can take it up after the service ended.
+        conversations(provider)?;
         Some(OpenTool {
-            provider: Provider::ALL.into_iter().find(|p| p.id() == self.tool)?,
+            provider,
             conversation: Some(self.now().conversation.clone()),
             folder: self.typed.as_ref().map(|typed| typed.folder.clone()),
         })
@@ -592,24 +645,39 @@ impl DaemonHandler {
         let speaks = speaks(&agent.agent).ok_or_else(|| no("no_chat"))?;
         let home = weavr_client::user_home().ok_or_else(|| no("agent_unclear"))?;
         let kept = agent.provider().and_then(conversations);
-        let kept = kept.ok_or_else(|| no("no_chat"))?;
         let spec = self.registry.spec(&info.id).ok_or(Response::NotFound)?;
         let typed = typed(&spec, agent.provider(), agent.pid, &info, |line| {
-            kept.open_since(&home, line, agent.pid, info.started_at_ms)?
-                .folder
+            let open = kept?.open_since(&home, line, agent.pid, info.started_at_ms)?;
+            open.folder
         });
         let typed = typed.map_err(no)?;
-        let folder = typed
-            .as_ref()
-            .map_or(&info.workspace, |t| &t.folder)
-            .clone();
-        let conversation = kept.open(&home, agent.pid);
-        let said = conversation.as_ref();
-        let said = said.is_some_and(|id| kept.written(&home, &folder, id).is_some());
+        let folder = typed.as_ref().map_or(&info.workspace, |t| &t.folder);
+        let folder = folder.clone();
+        let (conversation, said) = match kept {
+            Some(kept) => {
+                let open = kept.open(&home, agent.pid);
+                let written = |id: &String| kept.written(&home, &folder, id).is_some();
+                let said = open.as_ref().is_some_and(written);
+                (open, said)
+            }
+            // It does not say so: its screen does (`adapter-17`, M-2).
+            None => {
+                let all = speaks.latest(&home, &folder);
+                let process = self.registry.process(&info.id);
+                let rows = process.map(|p| p.screen_rows()).unwrap_or_default();
+                let named = match &typed {
+                    Some(typed) => speaks.named(Some(&typed.program), &typed.args),
+                    None => speaks.named(spec.program.as_deref(), &spec.args),
+                };
+                let open = on_screen(&rows, &all, info.started_at_ms, named.as_deref());
+                let open = open.map(|l| l.conversation.clone());
+                (open, !all.is_empty())
+            }
+        };
         let left = agent.background.as_ref().map(|b| b.children.len());
         let input = self.typed_in(&info, agent);
         may_move(agent.stage, left, input, drops, said).map_err(no)?;
-        let conversation = conversation.ok_or_else(|| no("nothing_said"))?;
+        let conversation = conversation.ok_or_else(|| no("conversation_unclear"))?;
         if super::continuing::is_open_elsewhere(&home, &conversation, agent.pid) {
             return Err(no("open_elsewhere"));
         }
@@ -621,7 +689,7 @@ impl DaemonHandler {
             }
         };
         let line = line.ok_or_else(|| no("line_unknown"))?;
-        let back = back_in_a_terminal(&spec, typed.as_ref(), &conversation);
+        let back = back_in_a_terminal(speaks, &spec, typed.as_ref(), &conversation);
         let (back, run) = back.ok_or_else(|| no("line_unknown"))?;
         let place = Place {
             info,
@@ -631,13 +699,18 @@ impl DaemonHandler {
         };
         let earlier = speaks.earlier(&home, &folder, &conversation);
         let names = (agent.agent.as_str(), agent.name.as_str());
-        let chat = Arc::new(Chat::new(speaks, names, &conversation, typed, earlier));
+        let open = Open {
+            conversation,
+            folder: folder.clone(),
+            model: line.model,
+        };
+        let chat = Arc::new(Chat::new(speaks, names, open, typed, earlier));
         // Never two processes with one conversation (AC-3).
         self.registry
             .stop(&place.info.id)
             .map_err(|_| no("did_not_stop"))?;
         let mut run = std::process::Command::new(&line.program);
-        run.args(&line.args).current_dir(&folder);
+        run.args(&line.args).envs(line.sets).current_dir(&folder);
         match self.chat_begun(&place, &chat, run) {
             Ok(new) => {
                 self.chats.keep(&new.id, chat);
@@ -698,7 +771,7 @@ impl DaemonHandler {
             now.conversation.clone()
         };
         let spec = self.registry.spec(&info.id).ok_or(Response::NotFound)?;
-        let back = back_in_a_terminal(&spec, chat.typed.as_ref(), &conversation);
+        let back = back_in_a_terminal(chat.speaks, &spec, chat.typed.as_ref(), &conversation);
         let (back, run) = back.ok_or_else(|| refusal("line_unknown"))?;
         self.registry
             .stop(&info.id)
@@ -787,14 +860,12 @@ impl DaemonHandler {
 
 /// What the terminal is started with, and what its shell runs first.
 fn back_in_a_terminal(
+    speaks: &dyn Speaks,
     spec: &CommandSpec,
     typed: Option<&Typed>,
     conversation: &str,
 ) -> Option<(CommandSpec, Option<CommandSpec>)> {
-    let goes_on = |program, args| {
-        let how = weavr_types::Continues::Yes;
-        weavr_adapter::continuing(program, args, Some(conversation), how)
-    };
+    let goes_on = |program, args| speaks.back(program, args, conversation);
     if let Some(typed) = typed {
         let args = goes_on(Some(typed.tool.program()), &typed.args)?;
         let run = super::typed::in_its_shell(typed.tool, spec, &args, typed.folder.clone())?;

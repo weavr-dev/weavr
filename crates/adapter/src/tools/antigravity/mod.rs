@@ -1,6 +1,7 @@
 //! Antigravity: `agy`. It cannot copy a conversation, so the owner's is left alone and a
 //! question starts a new one (§3.6).
 
+mod chat;
 mod tasks;
 mod usage;
 
@@ -61,6 +62,10 @@ impl Tool for Antigravity {
             text: response.unwrap_or_default(),
             conversation: text_of(result, "conversation_id"),
         })
+    }
+
+    fn speaks(&self) -> Option<&'static dyn crate::chat::Speaks> {
+        Some(&Antigravity)
     }
 
     fn keeps(&self) -> Option<Keeps> {

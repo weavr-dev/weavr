@@ -1,15 +1,15 @@
 //! Claude Code through pipes. Tried with 2.1.358 on 2026-12-31 (`session-16`, 4).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Value, json};
-use weavr_types::{ChatField, ChatMode, UsageLimit, shown_text, tool_in};
+use weavr_types::{ChatMode, Continues, UsageLimit, shown_text, tool_in};
 
 use super::resume::for_a_chat;
 use super::status_line::with_status_line;
 use crate::Provider;
-use crate::chat::{Asking, ChatLine, Heard, Speaks};
-use crate::program::to_start;
+use crate::chat::{Asking, ChatLine, Heard, Open, Seen, Speaks};
+use crate::command_line::directly;
 use crate::record::{TAIL_BYTES, read_from};
 use crate::usage::percent;
 
@@ -19,8 +19,6 @@ const LEFT_OUT: [&str; 2] = [
     "--dangerously-skip-permissions",
 ];
 
-/// How much of a question is shown; more is not answered with yes.
-const MOST_ASKED: usize = 100_000;
 const MOST_ABOUT: usize = 200;
 
 /// The ids of what it is asked; its answers name them.
@@ -32,18 +30,12 @@ impl Speaks for super::Claude {
         let (Provider::ClaudeCode, before) = tool_in(Some(program), args)? else {
             return None;
         };
-        // Behind a shell, as an installed script is started in a terminal, it is found again.
-        let of_shell = before == 4 && args.first().is_some_and(|word| word == "/d");
-        if !super::resume::is_id(conversation) || (before != 0 && !of_shell) {
+        if !super::resume::is_id(conversation) {
             return None;
         }
+        let (start, mut own) = directly(Provider::ClaudeCode, program, args, before)?;
         let args = with_status_line(Some(program), args, None);
         let kept = for_a_chat(Some(program), &args)?;
-        let is_path = before == 0 && Path::new(program).components().count() > 1;
-        let (program, mut own) = match is_path && !is_script(program) {
-            true => (PathBuf::from(program), Vec::new()),
-            false => to_start(Provider::ClaudeCode.id(), Provider::ClaudeCode.program()),
-        };
         let mut kept = kept.into_iter();
         while let Some(word) = kept.next() {
             if word == "--permission-mode" {
@@ -67,14 +59,26 @@ impl Speaks for super::Claude {
             "--resume",
             conversation,
         ]));
-        Some(ChatLine { program, args: own })
+        Some(ChatLine {
+            program: start,
+            args: own,
+            ..ChatLine::default()
+        })
+    }
+
+    fn back(&self, program: Option<&str>, args: &[String], id: &str) -> Option<Vec<String>> {
+        super::resume::continuing(program, args, Some(id), Continues::Yes)
+    }
+
+    fn modes(&self) -> &'static [ChatMode] {
+        &[ChatMode::Ask, ChatMode::Edits, ChatMode::Plan]
     }
 
     fn greets(&self) -> String {
         asks(HELLO, json!({"subtype": "initialize", "hooks": null}))
     }
 
-    fn says(&self, text: &str) -> String {
+    fn says(&self, _open: &Open, text: &str, _mode: ChatMode) -> String {
         let content = json!([{"type": "text", "text": text}]);
         let message = json!({"role": "user", "content": content});
         json!({"type": "user", "message": message, "parent_tool_use_id": null}).to_string()
@@ -95,18 +99,16 @@ impl Speaks for super::Claude {
         json!({"type": "control_response", "response": response}).to_string()
     }
 
-    fn mode(&self, mode: ChatMode) -> String {
+    fn mode(&self, _open: &Open, mode: ChatMode) -> Option<String> {
         let name = MODES
             .iter()
             .find(|(m, _)| *m == mode)
             .map(|(_, name)| *name);
-        asks(
-            MODE,
-            json!({"subtype": "set_permission_mode", "mode": name}),
-        )
+        let set = json!({"subtype": "set_permission_mode", "mode": name});
+        Some(asks(MODE, set))
     }
 
-    fn hears(&self, line: &Value) -> Vec<Heard> {
+    fn hears(&self, _open: &Open, line: &Value) -> Vec<Heard> {
         // A subagent speaks to the agent, not to the person.
         if line
             .get("parent_tool_use_id")
@@ -177,13 +179,6 @@ const MODES: [(ChatMode, &str); 3] = [
 fn mode_named(name: Option<&str>) -> Option<ChatMode> {
     let known = MODES.iter().find(|(_, known)| Some(*known) == name);
     known.map(|(mode, _)| *mode)
-}
-
-fn is_script(program: &str) -> bool {
-    let end = Path::new(program).extension().unwrap_or_default();
-    ["cmd", "bat"]
-        .iter()
-        .any(|script| end.eq_ignore_ascii_case(script))
 }
 
 fn asks(id: &str, request: Value) -> String {
@@ -258,35 +253,16 @@ fn about(input: &Value) -> String {
 fn asking(line: &Value, id: String) -> Asking {
     let request = &line["request"];
     let input = request.get("input").cloned().unwrap_or(Value::Null);
-    let mut whole = input.is_object();
-    let mut left = MOST_ASKED;
-    let mut seen = |text: &str| {
-        let shown = shown_text(text);
-        whole &= shown == text.replace("\r\n", "\n").replace('\r', "\n");
-        let cut: String = shown.chars().take(left).collect();
-        left -= cut.chars().count();
-        whole &= cut.len() == shown.len();
-        cut
-    };
-    let step = seen(request["tool_name"].as_str().unwrap_or_default());
     let values = input.as_object().into_iter().flatten();
-    let fields = values
-        .map(|(name, value)| {
-            let text = match value.as_str() {
-                Some(text) => text.to_owned(),
-                None => serde_json::to_string_pretty(value).unwrap_or_default(),
-            };
-            ChatField {
-                name: seen(name),
-                text: seen(&text),
-            }
-        })
-        .collect();
+    let seen = Seen::of(values.map(|(name, value)| (name.as_str(), value)));
+    let name = request["tool_name"].as_str().unwrap_or_default();
+    let step = shown_text(name);
     Asking {
         id,
+        whole: seen.whole && input.is_object() && step == name,
         step,
-        fields,
-        whole,
+        fields: seen.fields,
+        of: None,
         input,
     }
 }
@@ -313,17 +289,27 @@ fn limits(line: &Value) -> Option<Vec<UsageLimit>> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use weavr_types::ChatField;
+
     use super::*;
     use crate::tools::claude::Claude;
 
     const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    fn open() -> Open {
+        Open {
+            conversation: ID.into(),
+            folder: "/shop".into(),
+            model: None,
+        }
+    }
 
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
     }
 
     fn hears(line: &str) -> Vec<Heard> {
-        Claude.hears(&serde_json::from_str(line).unwrap())
+        Claude.hears(&open(), &serde_json::from_str(line).unwrap())
     }
 
     fn told(line: String) -> Value {
@@ -419,20 +405,24 @@ mod tests {
     #[test]
     fn what_it_is_told_is_one_line() {
         assert_eq!(told(Claude.greets())["request"]["subtype"], "initialize");
-        let said = told(Claude.says("iki\nsatır \"ş\""));
+        let said = told(Claude.says(&open(), "iki\nsatır \"ş\"", ChatMode::Ask));
         assert_eq!(said["message"]["content"][0]["text"], "iki\nsatır \"ş\"");
         for (mode, name) in [
             (ChatMode::Ask, "default"),
             (ChatMode::Edits, "acceptEdits"),
             (ChatMode::Plan, "plan"),
         ] {
-            assert_eq!(told(Claude.mode(mode))["request"]["mode"], name);
+            assert_eq!(
+                told(Claude.mode(&open(), mode).unwrap())["request"]["mode"],
+                name
+            );
         }
         let asked = Asking {
             id: "q1".into(),
             step: "Bash".into(),
             fields: Vec::new(),
             whole: true,
+            of: None,
             input: json!({"command": "ls"}),
         };
         let yes = told(Claude.answers(&asked, true));
@@ -498,6 +488,7 @@ mod tests {
                     field("description", "Create a"),
                 ],
                 whole: true,
+                of: None,
                 input,
             }),
             Heard::StepDone {
@@ -562,7 +553,7 @@ mod tests {
     fn a_question_that_hides_something_is_not_whole() {
         let asks = |input: Value| {
             let line = json!({"type": "control_request", "request_id": "q", "request": {"subtype": "can_use_tool", "tool_name": "Edit", "input": input}});
-            match Claude.hears(&line).remove(0) {
+            match Claude.hears(&open(), &line).remove(0) {
                 Heard::Asks(asked) => asked,
                 other => panic!("{other:?}"),
             }
