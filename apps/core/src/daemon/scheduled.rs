@@ -3,6 +3,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use weavr_adapter::Stage;
 use weavr_client::{JobCame, JobView, now_ms};
 use weavr_session::{IdSource, RandomIds, TermSize, wall_offset};
 use weavr_types::Alias;
@@ -13,6 +14,8 @@ use crate::ipc::Response;
 use crate::jobs::{Due, Jobs};
 use crate::paths::StatePaths;
 
+/// An agent is there by then.
+const BEGINS: i64 = 30_000;
 const LOOK: Duration = Duration::from_secs(5);
 /// Until somebody looks at it.
 const SIZE: TermSize = TermSize {
@@ -76,13 +79,30 @@ impl DaemonHandler {
         self.scheduled.list()
     }
 
+    /// J-4: whether the agent of the time before works, or asks its person something. One that is done
+    /// does not end: it rests in its terminal. What cannot be told counts as work.
+    fn is_still_at_it(&self, session: &str, for_ms: i64) -> bool {
+        let list = self.registry.list();
+        let mut running = list.iter().filter(|s| s.state == SessionState::Running);
+        if !running.any(|s| s.id.as_str() == session) {
+            return false;
+        }
+        let Ok(seen) = self.agents_seen() else {
+            return true;
+        };
+        let mut agents = self.staged(seen).into_iter();
+        let Some(agent) = agents.find(|agent| agent.session_id == session) else {
+            // It ended and left its shell, or has not begun yet.
+            return for_ms < BEGINS;
+        };
+        let works_behind = agent.background.is_some_and(|work| !work.is_empty());
+        agent.stage != Some(Stage::Idle) || works_behind
+    }
+
     fn start_job(&self, due: &Due) {
         let job = &due.job;
-        let still = due.before.as_ref().is_some_and(|before| {
-            let list = self.registry.list();
-            let mut running = list.iter().filter(|s| s.state == SessionState::Running);
-            running.any(|s| s.id.as_str() == before)
-        });
+        let before = due.before.as_ref();
+        let still = before.is_some_and(|(id, began)| self.is_still_at_it(id, now_ms() - began));
         let came = if still {
             JobCame::StillRan
         } else {

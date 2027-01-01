@@ -50,8 +50,8 @@ pub(crate) struct Jobs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Due {
     pub job: JobView,
-    /// The session of the time before.
-    pub before: Option<String>,
+    /// The session of the time before, and when it began.
+    pub before: Option<(String, i64)>,
 }
 
 impl Jobs {
@@ -169,7 +169,7 @@ impl Jobs {
 
 fn due(job: &JobView) -> Due {
     let started = job.runs.iter().find_map(|run| match &run.came {
-        JobCame::Started { session_id } => Some(session_id.clone()),
+        JobCame::Started { session_id } => Some((session_id.clone(), run.at_ms)),
         _ => None,
     });
     Due {
@@ -289,8 +289,8 @@ mod tests {
         assert_eq!(job.runs.len(), 2, "written once");
         let due = place.jobs.take_due(nine + 6 * DAY, &east);
         assert_eq!(
-            due[0].before.as_deref(),
-            Some("ses_1"),
+            due[0].before,
+            Some(("ses_1".to_owned(), nine)),
             "whoever starts looks whether it runs"
         );
 

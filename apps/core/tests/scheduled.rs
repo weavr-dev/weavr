@@ -18,9 +18,9 @@ async fn jobs(home: &TestHome, request: Request) -> Vec<JobView> {
     }
 }
 
-/// AC-5.
+/// AC-3, AC-5.
 #[tokio::test(flavor = "multi_thread")]
-async fn it_starts_at_its_time_and_not_twice() {
+async fn it_starts_at_its_time_and_again_when_the_one_before_rests() {
     let home = TestHome::new();
     std::fs::copy(fake_provider(), home.path().join("claude.exe")).unwrap();
     let start = || {
@@ -34,7 +34,7 @@ async fn it_starts_at_its_time_and_not_twice() {
     let job = JobView {
         name: "sabah özeti".into(),
         tool: "claude-code".into(),
-        task: "uzun iş [slow]".into(),
+        task: "uzun iş [stages]".into(),
         cwd: home.path().into(),
         days: (1..=7).collect(),
         minute: 0,
@@ -71,6 +71,28 @@ async fn it_starts_at_its_time_and_not_twice() {
     let id = job.id.clone();
     let job = jobs(&home, Request::JobRun { id }).await.remove(0);
     assert_eq!(job.runs[0].came, JobCame::StillRan);
+    // Once it is done it only rests in its terminal, which stays.
+    let ends = Instant::now() + Duration::from_secs(50);
+    let job = loop {
+        let id = job.id.clone();
+        let job = jobs(&home, Request::JobRun { id }).await.remove(0);
+        if job.runs[0].came != JobCame::StillRan {
+            break job;
+        }
+        assert!(
+            Instant::now() < ends,
+            "a resting agent holds back the next one"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let JobCame::Started { session_id: second } = &job.runs[0].came else {
+        panic!("{:?}", job.runs);
+    };
+    let sessions = home.sessions_json();
+    for id in [session_id.as_str(), second] {
+        let one = sessions.iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(one["state"], "running");
+    }
     assert_eq!(jobs(&home, Request::JobDelete { id: job.id }).await, []);
     ok(&home, &["daemon", "stop", "--yes"]);
 }
