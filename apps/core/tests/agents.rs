@@ -734,6 +734,38 @@ fn a_tool_from_an_own_template_is_started_and_waited_for() {
     assert_eq!(waited["structuredContent"]["state"], "blocked", "{waited}");
 }
 
+/// `adapter-8` AC-4b: each starts the next one, until the service says no.
+#[test]
+fn no_more_than_four_stand_below_each_other() {
+    let bin = tempfile::tempdir().unwrap();
+    let home = TestHome::new();
+    let (weavr, dir) = (cli(), bin.path().display().to_string());
+    let script = bin.path().join("next.cmd");
+    let text_of = format!(
+        "@set /a n=%1+1\r\n@\"{weavr}\" session start --name s%n% -- cmd.exe /d /c \"{dir}\\next.cmd\" %n% > \"{dir}\\new%n%.txt\" 2>&1\r\n@echo %errorlevel% >> \"{dir}\\new%n%.txt\"\r\n@ren \"{dir}\\new%n%.txt\" s%n%.txt\r\n@pause\r\n"
+    );
+    std::fs::write(&script, text_of).unwrap();
+    let script = script.display().to_string();
+    let first = [
+        "session", "start", "--name", "s0", "--", "cmd.exe", "/d", "/c", &script, "0",
+    ];
+    assert!(home.weavr(&first).status.success());
+    let last = bin.path().join("s5.txt");
+    assert!(wait_until(Duration::from_secs(40), || last.exists()));
+    let said = |n: u8| std::fs::read_to_string(bin.path().join(format!("s{n}.txt"))).unwrap();
+    for n in 1..=4 {
+        assert!(said(n).contains(&format!("Started s{n}")), "{}", said(n));
+    }
+    assert!(
+        said(5).contains("four stand below each other"),
+        "{}",
+        said(5)
+    );
+    assert!(said(5).trim_end().ends_with('3'), "{}", said(5));
+    let names: Vec<_> = home.sessions_json();
+    assert_eq!(names.len(), 5, "{names:?}");
+}
+
 /// `adapter-8` AC-4: agents that start agents come to an end. A person outside is not counted.
 #[test]
 fn only_so_many_are_started_from_inside_sessions() {

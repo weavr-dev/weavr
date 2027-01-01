@@ -1338,6 +1338,9 @@ impl Handler for DaemonHandler {
             }
             Request::StartSession { .. } | Request::StartAgent { .. } => {
                 let by = self.session_of(&caller);
+                if self.is_too_deep(by.as_ref()) {
+                    return refusal("started_too_deep");
+                }
                 let start = || self.start_request(request, by.as_ref());
                 self.starts.counted(self, &caller, start)
             }
