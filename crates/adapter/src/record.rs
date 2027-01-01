@@ -106,6 +106,12 @@ pub(crate) fn read_from(file: &Path, at: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// Milliseconds since 1970.
+pub(crate) fn since_1970(at: std::time::SystemTime) -> i64 {
+    let since = at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+}
+
 /// Where the first line that names `id` begins.
 fn place_of(file: &Path, id: &str) -> Option<u64> {
     let start = std::fs::metadata(file).ok()?.len();

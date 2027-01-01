@@ -38,6 +38,10 @@ impl DaemonHandler {
         let sessions = self.registry.list();
         let running = sessions.iter().filter(|s| s.state == SessionState::Running);
         for info in running {
+            if let Some(chat) = self.chats.of(info.id.as_str()) {
+                self.registry.saw_tool(&info.id, chat.open_tool(), last);
+                continue;
+            }
             // Only a tool whose conversations are known can take one up again.
             let known = |a: &SeenAgent| {
                 let provider = a.provider()?;

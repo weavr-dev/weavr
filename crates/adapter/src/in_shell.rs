@@ -46,7 +46,7 @@ fn run_in(
         "cmd" => cmd(args, here.found.as_deref()?)?,
         "powershell" | "pwsh" => {
             // These words become a script: nothing in them may mean more than itself.
-            let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+            let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
             if !more.iter().all(|word| word.chars().all(plain)) {
                 return None;
             }
