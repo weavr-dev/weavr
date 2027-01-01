@@ -1,5 +1,6 @@
 //! `session-21`: another computer's service through `weavr relay-stdio`. Here the program runs on
-//! this computer, in the place of `ssh` and of the computer behind it.
+//! this computer, in the place of `ssh` and of the computer behind it. On Linux: `servers_unix.rs`.
+#![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod support;
