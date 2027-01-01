@@ -5,6 +5,7 @@ mod folders;
 pub(super) mod resume;
 mod status_line;
 mod tasks;
+mod typed;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -18,6 +19,7 @@ pub use self::status_line::{
     status_line_settings, with_status_line,
 };
 pub use self::tasks::{ClaudeOpen, claude_open, claude_open_from, claude_open_since};
+pub use self::typed::{TypedStart, behind_folder, typed_start, view_of};
 
 use super::{Conversations, Keeps, NoAnswer, Said, Tasks, Tool, owned, text_of};
 use crate::ask::{Question, kind};
@@ -124,6 +126,10 @@ impl Tool for Claude {
 }
 
 impl Conversations for Claude {
+    fn views(&self) -> bool {
+        true
+    }
+
     fn open(&self, home: &Path, pid: u32) -> Option<String> {
         claude_open(home, pid)
     }

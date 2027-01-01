@@ -23,6 +23,14 @@ fn script(tool: Provider) -> String {
     format!("{} \"$@\"; exec \"$0\" -i", tool.program())
 }
 
+/// The same with a folder of its own for the tool's records, given as the first argument. Only
+/// the tool gets it, not the shell behind it.
+#[must_use]
+pub fn script_with_config(tool: Provider) -> String {
+    let program = tool.program();
+    format!("d=$1; shift; CLAUDE_CONFIG_DIR=\"$d\" {program} \"$@\"; exec \"$0\" -i")
+}
+
 /// A program and its arguments that run `tool` below a shell: one that was installed as a
 /// script cannot be started directly on Windows, and when it ends the shell is left. There it
 /// is started from where it was `found`: by its name alone, a file of that name in the project
@@ -100,6 +108,14 @@ pub fn tool_in(program: Option<&str>, args: &[String]) -> Option<(Provider, usiz
             .and_then(|script| tool_of_script(program, script))
     {
         return Some((tool, 1));
+    }
+    if let [i, c, line, _, _, ..] = args
+        && (i.as_str(), c.as_str()) == ("-i", "-c")
+        && let Some(tool) = Provider::ALL
+            .into_iter()
+            .find(|t| script_with_config(*t) == *line)
+    {
+        return Some((tool, 5));
     }
     let words: Vec<&str> = args.iter().take(4).map(String::as_str).collect();
     match words[..] {

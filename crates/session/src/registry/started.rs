@@ -15,7 +15,7 @@ const MOST_SESSIONS: u32 = 1000;
 const GONE_AFTER_MS: i64 = 5_000;
 
 /// An AI tool in a session, also one that the person typed in a shell. Nothing of its command
-/// line is in here.
+/// line is in here but the background session that it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenTool {
     pub provider: Provider,
@@ -23,6 +23,10 @@ pub struct OpenTool {
     pub conversation: Option<String>,
     /// The folder it runs in, if it says that: a shell may have gone elsewhere.
     pub folder: Option<PathBuf>,
+    /// The folder of its own for its records, when the person's shell named one for it alone.
+    pub config: Option<PathBuf>,
+    /// The background session of which it is only a view (`attach <id>`).
+    pub job: Option<String>,
 }
 
 /// What is known about the conversations of a session and of the others.
@@ -186,6 +190,7 @@ impl SessionRegistry {
         let silent = tool.as_ref().is_some_and(|new| {
             let had = entry.tool.as_ref();
             new.conversation.is_none()
+                && new.job.is_none()
                 && had.is_some_and(|h| h.provider == new.provider && h.conversation.is_some())
         });
         if entry.tool == tool {
