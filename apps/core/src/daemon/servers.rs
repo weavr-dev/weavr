@@ -39,6 +39,9 @@ struct Seen {
     wanted: Option<Instant>,
     /// Somebody follows it already.
     followed: bool,
+    /// `ssh` was refused or has to ask: nothing but its person changes that, and some servers lock an
+    /// address out that comes again and again.
+    refused: bool,
     way: Option<Arc<Server>>,
 }
 
@@ -62,6 +65,12 @@ impl Line {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Its person wants it tried, or sees to what `ssh` asks.
+    fn again(&self) {
+        self.seen().refused = false;
+        self.now.notify_one();
+    }
+
     /// Says that somebody wants to see it, and whether it has to be followed for that.
     fn want(&self) -> bool {
         let mut seen = self.seen();
@@ -75,12 +84,14 @@ impl Line {
         let left = seen.wanted.is_none_or(|at| at.elapsed() > WANTED);
         if left {
             (seen.followed, seen.way) = (false, None);
-            // What was seen then says nothing about later.
-            let name = std::mem::take(&mut seen.view.name);
-            seen.view = ServerView {
-                name,
-                ..ServerView::default()
-            };
+            // What was seen then says nothing about later, except that it needs its person.
+            if !seen.refused {
+                let name = std::mem::take(&mut seen.view.name);
+                seen.view = ServerView {
+                    name,
+                    ..ServerView::default()
+                };
+            }
         }
         left
     }
@@ -88,6 +99,10 @@ impl Line {
     async fn follow(self: Arc<Line>) {
         let mut failed = 0;
         while !self.is_left() {
+            if self.seen().refused {
+                let _ = tokio::time::timeout(LOOK, self.now.notified()).await;
+                continue;
+            }
             let looked = match self.reach().await {
                 Ok(way) => self.look(&way).await,
                 Err(trouble) => Err(trouble),
@@ -99,6 +114,7 @@ impl Line {
                 }
                 Err(trouble) => {
                     let mut seen = self.seen();
+                    seen.refused = trouble == ServerTrouble::Asks;
                     seen.view.here = false;
                     seen.view.trouble = Some(trouble.code().to_owned());
                     seen.way = None;
@@ -209,7 +225,7 @@ impl Servers {
         }
         let mut lines = self.lines();
         if let Some(line) = lines.iter().find(|line| on && line.name == name) {
-            line.now.notify_one();
+            line.again();
             return Ok(());
         }
         let mut next = lines.clone();
@@ -301,7 +317,13 @@ impl DaemonHandler {
                 (Some(id), one.alias)
             }
             Some(_) => return Response::NotFound,
-            None => (None, name.to_owned()),
+            None => {
+                // There its person answers what `ssh` asks.
+                if let Some(line) = self.servers.line(name) {
+                    line.again();
+                }
+                (None, name.to_owned())
+            }
         };
         self.show_there(name, id.as_ref(), (&alias, cwd), size)
     }

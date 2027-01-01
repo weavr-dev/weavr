@@ -1397,7 +1397,7 @@ impl Conversations {
         let held = copy.find(|g| lets_ask(g, &grant, &now));
         let reason = match (session, &held) {
             (None, _) => Some("session_changed"),
-            (Some(s), Some(g)) if g.reaches(&s.id, &workspace_key(&s.workspace)) => None,
+            (Some(s), Some(g)) if g.reaches_view(s, &workspace_key(&s.workspace)) => None,
             _ => Some("unverified"),
         };
         let mode = held.map(|g| g.approval_mode).unwrap_or_default();

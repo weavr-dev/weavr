@@ -190,6 +190,28 @@ async fn a_terminal_of_a_server_is_listed_and_shown_here() {
         troubles,
         ["ssh_asks", "ssh_away", "ssh_no_weavr", "ssh_old_weavr"]
     );
+    // One that was refused is not tried again and again: some servers lock an address out.
+    let calls = |name: &str| {
+        let all = std::fs::read_to_string(there.path().join("calls")).unwrap();
+        all.lines().filter(|one| *one == name).count()
+    };
+    let ends = std::time::Instant::now() + Duration::from_secs(20);
+    while calls("away") < 3 {
+        servers().await;
+        assert!(
+            std::time::Instant::now() < ends,
+            "what is away is tried again"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert_eq!(calls("asks"), 1);
+    let again = Request::ServerSet {
+        name: "asks".into(),
+        on: true,
+    };
+    call(again).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(calls("asks"), 2, "its person wants it");
     let one = &seen[0].sessions[0];
     assert_eq!(
         (one.id.as_str(), one.alias.as_str(), &one.view),

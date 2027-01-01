@@ -479,7 +479,8 @@ async fn talk<F: Frames>(
         events.clone(),
     ));
     let asked = asked_here(ticket);
-    tasks.spawn(watch_state(Arc::clone(local), asked, events));
+    let own = ticket.shared().is_none();
+    tasks.spawn(watch_state(Arc::clone(local), asked, own, events));
     let mut timers = Timers::new(talk.wire.limits, Instant::now());
     let mut look = tokio::time::interval(LOOK);
     loop {
@@ -557,10 +558,18 @@ fn questions(gate: &Gate, account: &str, local: &dyn Local) -> QuestionsBody {
     }
 }
 
-/// `asked`: whose questions are looked at too.
+fn seen_by(local: &dyn Local, own: bool) -> StateBody {
+    match own {
+        true => local.state_for_owner(),
+        false => local.state(),
+    }
+}
+
+/// `asked`: whose questions are looked at too; `own`: for the owner, not a teammate.
 async fn watch_state(
     local: Arc<dyn Local>,
     asked: Option<(Gate, String)>,
+    own: bool,
     events: mpsc::Sender<Event>,
 ) {
     loop {
@@ -569,7 +578,7 @@ async fn watch_state(
         let look = move || {
             let asked = asked.map(|(gate, account)| questions(&gate, &account, &*local));
             let asked = asked.map(Event::Questions);
-            [Some(Event::State(local.state())), asked]
+            [Some(Event::State(seen_by(&*local, own))), asked]
         };
         let seen = tokio::task::spawn_blocking(look).await;
         for event in seen.into_iter().flatten().flatten() {
@@ -631,10 +640,10 @@ impl<F: Frames> Talk<'_, F> {
                 features: features.collect(),
             })
             .await?;
-        let local = Arc::clone(self.local);
+        let (local, own) = (Arc::clone(self.local), self.ticket.shared().is_none());
         let look = move || {
             let asked = asked.map(|(gate, account)| questions(&gate, &account, &*local));
-            (local.state(), asked)
+            (seen_by(&*local, own), asked)
         };
         let seen = tokio::task::spawn_blocking(look).await;
         let (state, asked) = seen.map_err(|_| End::Bye(ByeReason::Internal))?;

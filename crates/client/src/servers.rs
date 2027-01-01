@@ -281,12 +281,20 @@ pub fn ssh_arguments(name: &str) -> Option<Vec<String>> {
     is_server_name(name).then(|| options.chain([there("relay-stdio")]).collect())
 }
 
+/// What stands before the name in a terminal that shows a server. Nobody writes it like this by hand.
+const SHOWS: [&str; 6] = ["-t", "-a", "-x", "-o", "ServerAliveInterval=15", "--"];
+
+/// Whether a terminal with these arguments shows a server (H-9).
+pub(crate) fn shows_a_server(args: &[String]) -> bool {
+    args.len() > SHOWS.len() && args.iter().zip(SHOWS).all(|(one, known)| one == known)
+}
+
 /// The same for a terminal in which its person sees the server: one session of Weavr there, or the
 /// shell. Here `ssh` may ask.
 pub fn ssh_shows(name: &str, session: Option<&SessionId>) -> Option<Vec<String>> {
-    let options = ["-t", "-a", "-x", "-o", "ServerAliveInterval=15", "--", name];
+    let options = SHOWS.into_iter().chain([name]);
     let shows = session.map(|id| there(&format!("session attach {id}")));
-    let options = options.map(str::to_owned).into_iter().chain(shows);
+    let options = options.map(str::to_owned).chain(shows);
     is_server_name(name).then(|| options.collect())
 }
 

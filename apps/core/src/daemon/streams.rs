@@ -363,10 +363,13 @@ impl Local for DaemonHandler {
             })
             .collect();
         let state = state::body(workspaces, sessions);
-        let servers = self.servers_seen().into_iter().map(server).collect();
-        let state = state::with_servers(state, servers);
         *listed = Some((Instant::now(), state.clone()));
         state
+    }
+
+    fn state_for_owner(&self) -> StateBody {
+        let servers = self.servers_seen().into_iter().map(server).collect();
+        state::with_servers(self.state(), servers)
     }
 
     fn process(&self, session_id: &str) -> Result<Arc<PtyProcess>, RemoteError> {

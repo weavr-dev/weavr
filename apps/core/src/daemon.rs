@@ -679,7 +679,7 @@ fn directory(paths: &StatePaths, running: &[SessionView], agents: &[SeenAgent]) 
         .collect();
     let reaching = |s: &SessionView| {
         let key = weavr_session::workspace_key(&s.workspace);
-        let reach: Vec<_> = copy.iter().filter(|g| g.reaches(&s.id, &key)).collect();
+        let reach: Vec<_> = copy.iter().filter(|g| g.reaches_view(s, &key)).collect();
         // The shared workspace's id goes along only where a workspace is shared (P-6).
         let workspace = reach.iter().find_map(|g| match g.scope() {
             Some(weavr_policy::Scope::Workspace(id)) => Some(id),
@@ -756,7 +756,7 @@ impl DaemonHandler {
             .list()
             .iter()
             .filter(|s| s.state == SessionState::Running)
-            .map(ipc::view)
+            .map(|s| view_with_program(&self.registry, s))
             .collect()
     }
 
@@ -1924,6 +1924,51 @@ mod tests {
         let told = super::directory(&paths, &running, &[]).sessions;
         let told: Vec<&str> = told.iter().map(|s| s.session_id.as_str()).collect();
         assert_eq!(told, ["ses_1", "ses_3"]);
+    }
+
+    /// `session-21` H-9: a shared folder, and a shared computer, leave out what shows a server.
+    #[test]
+    fn a_server_that_is_shown_in_a_shared_workspace_is_told_to_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = weavr_client::StatePaths::at(dir.path());
+        let shop = dir.path().join("mağaza");
+        let key = weavr_session::workspace_key(&shop);
+        let share = |id: &str, scope: serde_json::Value| {
+            serde_json::json!({"id": id, "team_id": "team_1", "team": "core", "grantee": "elif",
+                "scope": scope, "workspace": key, "capabilities": ["discover", "ask"],
+                "unlimited": true})
+        };
+        let wide = [
+            share(
+                "grt_1",
+                serde_json::json!({"kind": "workspace", "id": "wsp_1"}),
+            ),
+            share("grt_2", serde_json::json!({"kind": "device"})),
+        ];
+        let write = |all: &[serde_json::Value]| {
+            let text = serde_json::json!(all).to_string();
+            std::fs::write(dir.path().join("grants.json"), text).unwrap();
+        };
+        write(&wide);
+        let view = |id: &str, args: Vec<String>| -> super::SessionView {
+            serde_json::from_value(serde_json::json!({"id": id, "alias": id, "workspace": shop,
+                "state": "running", "started_at_ms": 0, "exit_code": null, "args": args}))
+            .unwrap()
+        };
+        let shell = weavr_client::ssh_shows("elif@üretim", None).unwrap();
+        let running = [view("ses_1", Vec::new()), view("ses_2", shell)];
+        let told = || -> Vec<String> {
+            let all = super::directory(&paths, &running, &[]).sessions;
+            all.into_iter().map(|s| s.session_id).collect()
+        };
+        assert_eq!(told(), ["ses_1"]);
+        // Its person may still share that one terminal.
+        let own = share(
+            "grt_3",
+            serde_json::json!({"kind": "session", "id": "ses_2"}),
+        );
+        write(&[own]);
+        assert_eq!(told(), ["ses_2"]);
     }
 
     /// `remote-2` R-5: whoever only watches a terminal does not learn what it is for.

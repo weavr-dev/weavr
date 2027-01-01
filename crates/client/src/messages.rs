@@ -1248,6 +1248,11 @@ impl SessionView {
     pub fn listed_in(&self) -> &Path {
         self.home.as_deref().unwrap_or(&self.workspace)
     }
+
+    /// Whether it shows a server of its person (`session-21`), wherever it was opened.
+    pub fn shows_a_server(&self) -> bool {
+        crate::servers::shows_a_server(&self.args)
+    }
 }
 
 /// A session that was to go on by itself: `new` took its place, or why it could not.

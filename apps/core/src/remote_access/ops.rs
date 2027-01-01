@@ -18,6 +18,10 @@ use crate::conversation::{Choice, Owner};
 /// The local service as a stream uses it. The calls may block for a moment.
 pub trait Local: Send + Sync + 'static {
     fn state(&self) -> StateBody;
+    /// The same with the servers of its owner, who alone is shown them: to look starts `ssh`.
+    fn state_for_owner(&self) -> StateBody {
+        self.state()
+    }
     /// The running session with this id; never by its name.
     fn process(&self, session_id: &str) -> Result<Arc<PtyProcess>, RemoteError>;
     /// Starts the default shell in a stored workspace and gives the session's id.

@@ -6,6 +6,19 @@ use std::process::{Command, ExitCode};
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let name = args.iter().skip_while(|a| *a != "--").nth(1);
+    // Every time it was asked for a server, for a test that counts.
+    let calls =
+        std::env::var_os("FAKE_SSH_HOME").map(|home| std::path::Path::new(&home).join("calls"));
+    let calls = calls.and_then(|f| {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(f)
+            .ok()
+    });
+    if let (Some(mut calls), Some(name)) = (calls, name) {
+        let _ = std::io::Write::write_all(&mut calls, format!("{name}\n").as_bytes());
+    }
     let (say, code) = match name.map(String::as_str) {
         Some("asks") => ("elif@asks: Permission denied (publickey).", 255),
         Some("away") => (
