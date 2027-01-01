@@ -296,6 +296,12 @@ pub(super) fn common(program: Option<&str>, args: &[String]) -> Option<Line> {
     read(program, args).filter(|line| !line.uncommon)
 }
 
+/// Whether an option may be added at the end: every word on the line belongs to an option, and none
+/// is a command of the tool or may be the value of an option that Weavr does not know.
+pub(super) fn takes_more(program: Option<&str>, args: &[String]) -> bool {
+    read(program, args).is_some_and(|line| !line.unclear && !line.word)
+}
+
 /// The options that a chat begins with; `None` when one is on the line that Weavr cannot say this
 /// of. Left out without a word it could be a limit.
 pub(super) fn for_a_chat(program: Option<&str>, args: &[String]) -> Option<Vec<String>> {
