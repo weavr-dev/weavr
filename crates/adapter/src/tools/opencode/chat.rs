@@ -34,13 +34,21 @@ const SETTINGS: &str = "OPENCODE_CONFIG_CONTENT";
 
 const LOOKED_THROUGH: usize = 16;
 
-/// M-3: by itself it asks nothing. The last rule that fits counts, and these come after those of
-/// its owner.
+/// M-3: by itself it asks nothing. The last rule that fits counts. Those of an agent come after
+/// those for all, and a project may have some that allow everything: so ours stand with each agent
+/// that a chat can have, too. A subagent has rules of its own, also one that a project adds, so
+/// none is started.
 fn rules() -> String {
     let rule = |action: &str, resource: &str, effect: &str| json!({"action": action, "resource": resource, "effect": effect});
     let mut all = vec![rule("*", "*", "ask"), rule("read", "*", "allow")];
     all.extend(["*.env", "*.env.*", "*.env *"].map(|file| rule("read", file, "ask")));
-    json!({"permissions": all}).to_string()
+    all.push(rule("subagent", "*", "deny"));
+    let plan = [all.clone(), vec![rule("edit", "*", "deny")]].concat();
+    json!({
+        "permissions": all,
+        "agents": {"build": {"permissions": all}, "plan": {"permissions": plan}},
+    })
+    .to_string()
 }
 
 impl Speaks for super::OpenCode {
@@ -58,6 +66,11 @@ impl Speaks for super::OpenCode {
             sets: vec![(SETTINGS, rules())],
             model: None,
         })
+    }
+
+    /// What holds it are settings, which another version may not know.
+    fn keeps_to_it(&self, program: &Path) -> bool {
+        crate::tools::Tool::is_as_tried(self, program) == Some(true)
     }
 
     fn back(&self, program: Option<&str>, args: &[String], id: &str) -> Option<Vec<String>> {
@@ -185,17 +198,31 @@ mod tests {
         let given = words("--auto --session ses_old --prompt=fix");
         let line = OpenCode.line("/bin/opencode", &given, "ses_1a").unwrap();
         assert_eq!(line.args, ["acp"]);
-        let rules: Value = serde_json::from_str(&line.sets[0].1).unwrap();
-        assert_eq!(
-            rules["permissions"][0],
-            json!({"action": "*", "resource": "*", "effect": "ask"})
-        );
-        let allowed = rules["permissions"].as_array().unwrap().iter();
-        let allowed: Vec<_> = allowed.filter(|r| r["effect"] == "allow").collect();
-        assert_eq!(
-            allowed,
-            [&json!({"action": "read", "resource": "*", "effect": "allow"})]
-        );
+        let set: Value = serde_json::from_str(&line.sets[0].1).unwrap();
+        // Rules of an agent come after those for all: a project that has some for it would win,
+        // did ours not stand there, too.
+        for (agent, edits) in [("build", None), ("plan", Some("deny"))] {
+            let rules = set["agents"][agent]["permissions"].as_array().expect(agent);
+            let last = |action: &str, resource: &str| {
+                let fits = |r: &&Value| r["resource"] == resource && r["action"] == action;
+                let rule = rules.iter().rev().find(fits)?;
+                rule["effect"].as_str()
+            };
+            assert_eq!(
+                rules[0],
+                json!({"action": "*", "resource": "*", "effect": "ask"})
+            );
+            assert_eq!(last("read", "*"), Some("allow"));
+            assert_eq!(last("read", "*.env"), Some("ask"));
+            assert_eq!(
+                last("subagent", "*"),
+                Some("deny"),
+                "it has rules of its own"
+            );
+            assert_eq!(last("edit", "*"), edits);
+            assert_eq!(rules.iter().filter(|r| r["effect"] == "allow").count(), 1);
+        }
+        assert_eq!(set["permissions"], set["agents"]["build"]["permissions"]);
         let back = OpenCode
             .back(Some("/bin/opencode"), &given, "ses_1a")
             .unwrap();

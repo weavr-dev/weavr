@@ -209,6 +209,8 @@ fn asking(line: &Value, id: &Value) -> Asking {
             let mut all = input.iter();
             all.any(|(k, v)| k.to_lowercase().starts_with("command") && !v.is_null())
         }),
+        // The name of a file is not what changes in it.
+        Some("edit") => !content.is_empty(),
         _ => input.is_some_and(|input| !input.is_empty()) || !content.is_empty(),
     };
     let title = [("", &call["title"])];
@@ -408,6 +410,8 @@ mod tests {
         let asking = asked(folder, &all);
         assert!(!asking.whole && asking.fields[0].text == "shell");
         assert!(!asked(json!({"kind": "edit", "title": "edit a.rs"}), &all).whole);
+        let only_a_name = json!({"kind": "edit", "title": "a.rs", "rawInput": {"path": "a.rs"}});
+        assert!(!asked(only_a_name, &all).whole, "the change is not in it");
         let diff = json!({"kind": "edit", "title": "a", "content": [{"type": "diff", "path": "a.rs", "oldText": "x", "newText": "y"}]});
         let asking = asked(diff, &all);
         assert!(

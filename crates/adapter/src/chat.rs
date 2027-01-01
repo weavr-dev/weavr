@@ -138,6 +138,12 @@ pub trait Speaks: Sync {
     /// not everything on that is known, or it is not started directly.
     fn line(&self, program: &str, args: &[String], conversation: &str) -> Option<ChatLine>;
 
+    /// Whether the installed `program` keeps to what it is told with [`Speaks::line`]. It may take a
+    /// few seconds.
+    fn keeps_to_it(&self, _program: &Path) -> bool {
+        true
+    }
+
     /// The arguments with which a terminal takes it up again.
     fn back(
         &self,

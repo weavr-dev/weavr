@@ -689,6 +689,9 @@ impl DaemonHandler {
             }
         };
         let line = line.ok_or_else(|| no("line_unknown"))?;
+        if !speaks.keeps_to_it(&line.program) {
+            return Err(no("version_untried"));
+        }
         let back = back_in_a_terminal(speaks, &spec, typed.as_ref(), &conversation);
         let (back, run) = back.ok_or_else(|| no("line_unknown"))?;
         let place = Place {

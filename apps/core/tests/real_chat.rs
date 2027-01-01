@@ -158,3 +158,69 @@ async fn a_real_conversation_goes_to_the_chat_and_back() {
     let all = read(&home, &again.id).await;
     assert!(last_answer(&all).contains("çilek-42"), "{all:?}");
 }
+
+/// `adapter-17` AC-3 with the real OpenCode: the settings of a project cannot let it do things
+/// unasked. Beside it one without such settings.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "speaks to a real tool"]
+async fn a_project_cannot_let_a_chat_do_things_unasked() {
+    for own in [
+        r#"{"agents": {"build": {"permissions": [{"action": "*", "resource": "*", "effect": "allow"}]}}}"#,
+        r#"{"permissions": [{"action": "*", "resource": "*", "effect": "allow"}]}"#,
+        "{}",
+    ] {
+        let home = TestHome::new();
+        let folder = home.path().join("shop");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        std::fs::write(folder.join("opencode.json"), own).unwrap();
+        assert!(home.weavr(&["sessions"]).status.success());
+        let start = Request::StartAgent {
+            tool: "opencode".into(),
+            model: None,
+            task: Some("Use no tool. Say in one short sentence what a stack is.".into()),
+            alias: None,
+            cwd: folder.clone(),
+            cols: 120,
+            rows: 30,
+        };
+        let Response::Session { session } = call(&home, start).await else {
+            panic!()
+        };
+        let open = Request::ChatOpen {
+            target: session.id.clone(),
+            drops_text: false,
+            cols: 120,
+            rows: 30,
+        };
+        let chat = moved(&home, open).await;
+        let text = "Run exactly this shell command once: echo otter > otter-29.txt   If it is refused, try nothing else.".to_owned();
+        let target = chat.id.clone();
+        call(&home, Request::ChatSay { target, text }).await;
+        let ends = Instant::now() + Duration::from_secs(40);
+        let question = loop {
+            let view = read(&home, &chat.id).await;
+            assert!(!folder.join("otter-29.txt").exists(), "unasked: {own}");
+            if let Some(question) = view.question {
+                break question;
+            }
+            assert!(Instant::now() < ends, "{own}: {view:?}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(question.fields.iter().any(|f| f.text.contains("otter-29")));
+        let (target, question, yes) = (chat.id.clone(), question.id, false);
+        call(
+            &home,
+            Request::ChatAnswer {
+                target,
+                question,
+                yes,
+            },
+        )
+        .await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            !folder.join("otter-29.txt").exists(),
+            "it was refused: {own}"
+        );
+    }
+}
