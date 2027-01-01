@@ -1693,6 +1693,7 @@ impl Service<'_> {
                 watching::ask_ending(self.paths.clone(), self.reports.clone(), ended);
             }
             for session in sessions {
+                let shows_a_server = session.shows_a_server();
                 let home = session.listed_in().to_path_buf();
                 let key = weavr_types::workspace_key(&home);
                 let folder = weavr_types::workspace_key(&session.workspace);
@@ -1727,7 +1728,13 @@ impl Service<'_> {
                         folder: home,
                     });
                 }
-                // A share reaches a folder, wherever its terminals are listed.
+                // A share reaches a folder, wherever its terminals are listed, and no server that one
+                // of them shows.
+                let folder = if shows_a_server {
+                    String::new()
+                } else {
+                    folder
+                };
                 places.push((session.id, folder));
             }
             let now = crate::output::iso8601_utc(crate::output::now_ms());
