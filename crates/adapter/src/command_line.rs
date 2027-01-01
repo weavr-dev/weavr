@@ -98,8 +98,12 @@ pub(crate) fn directly(
     args: &[String],
     before: usize,
 ) -> Option<(PathBuf, Vec<String>)> {
-    // Behind a shell, as an installed script is started in a terminal, it is found again.
-    let of_shell = before == 4 && args.first().is_some_and(|word| word == "/d");
+    // Behind a shell, as a list of Weavr starts it in a terminal, it is found again: `/d` on Windows,
+    // `-i` elsewhere (`below_a_shell`).
+    let of_shell = before == 4
+        && args
+            .first()
+            .is_some_and(|word| word == "/d" || word == "-i");
     if before != 0 && !of_shell {
         return None;
     }
@@ -128,4 +132,43 @@ pub(crate) fn same_folder(one: &Path, other: &Path) -> bool {
         }
     };
     plain(one) == plain(other)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use weavr_types::below_a_shell;
+
+    use crate::chat::speaks;
+
+    use super::*;
+
+    /// As the list of Weavr starts them on each system: every one of them can be a chat, and is then
+    /// started without the shell.
+    #[test]
+    fn what_a_list_started_can_be_a_chat_on_every_system() {
+        for tool in Provider::ALL {
+            let id = match tool {
+                Provider::OpenCode => "ses_1a",
+                _ => "11111111-2222-4333-8444-555555555555",
+            };
+            for windows in [true, false] {
+                let found = format!("{}.cmd", tool.program());
+                let (program, args) =
+                    below_a_shell(tool, windows, Path::new(&found), Some("/bin/zsh"));
+                let speaks = speaks(tool.id()).unwrap();
+                let line = speaks.line(&program, &args, id);
+                let line = line.unwrap_or_else(|| panic!("{} {args:?}", tool.id()));
+                assert!(
+                    !line.args.iter().any(|a| a == "-c" || a == "/k"),
+                    "{line:?}"
+                );
+                assert_ne!(line.program, Path::new("/bin/zsh"));
+                let back = speaks.back(Some(&program), &args, id).unwrap();
+                assert_eq!(back[..args.len()], args, "in its shell again");
+            }
+        }
+        let other = ["-i", "-c", "claude; rm -r x", "/bin/zsh"].map(str::to_owned);
+        assert!(directly(Provider::ClaudeCode, "/bin/zsh", &other, 3).is_none());
+    }
 }

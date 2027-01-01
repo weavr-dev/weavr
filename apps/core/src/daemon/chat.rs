@@ -711,6 +711,11 @@ impl DaemonHandler {
             .map_err(|_| no("did_not_stop"))?;
         let mut run = std::process::Command::new(&line.program);
         run.args(&line.args).envs(line.sets).current_dir(&folder);
+        // Without the shell nobody else says where the tool and what it needs are: an app that was
+        // started from its icon knows few folders. On Windows the session sees to that.
+        if cfg!(unix) {
+            run.env("PATH", weavr_client::search_path());
+        }
         match self.chat_begun(&place, &chat, run) {
             Ok(new) => {
                 self.chats.keep(&new.id, chat);
