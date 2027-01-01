@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2026-12-31 (v1.39) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2027-01-01 (v1.40) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -132,6 +132,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-14`](../specs/2026-12-30-session-14.md) | `session` | Claude Code keeps its history in the terminal; the desktop app says where it does not | — | v1 (🟡, the label, the default and the note decided by the founder, 2026-12-30; details under delegated approval), implemented |
 | [`session-15`](../specs/2026-12-31-session-15.md) | `session` | The history bar beside other agents | — | v1 (asked for by the founder, 2026-12-31; details under delegated approval), implemented |
 | [`session-16`](../specs/2026-12-31-session-16.md) | `session`, `adapter` | An agent as a chat instead of a terminal, behind a switch under Experimental | — | v1 (approved by the founder, 2026-12-31; details 🟡), implemented |
+| [`session-17`](../specs/2027-01-01-session-17.md) | `session` | The computer stays awake while an agent works | — | v1 (🟡, asked for by the founder, 2027-01-01; details under delegated approval), implemented |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -148,6 +149,8 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`adapter-14`](../specs/2026-12-31-adapter-14.md) | `adapter` (touches `conversation`) | Codex and a later OpenCode are followed as the others are | — | v1 (🟡, asked for by the founder 2026-12-31), implemented |
 | [`adapter-15`](../specs/2026-12-31-adapter-15.md) | `adapter` | More agents to start, and only those that are installed, the most used first | — | v1 (approved by the founder, 2026-12-31), implemented |
 | [`adapter-16`](../specs/2026-12-31-adapter-16.md) | `adapter` | How much of the accounts of the agents is used | — | v1 (approved by the founder, 2026-12-31; details 🟡), implemented |
+| [`adapter-17`](../specs/2027-01-01-adapter-17.md) | `adapter` | More agents as a chat: Antigravity, OpenCode and Codex | — | v1 (🟡, asked for by the founder, 2027-01-01), implemented |
+| [`adapter-18`](../specs/2027-01-01-adapter-18.md) | `adapter` | They go on with their conversation after a restart, too | — | v1 (🟡, asked for by the founder, 2027-01-01; details under delegated approval), implemented |
 | [`identity-1`](../specs/2026-12-21-identity-1.md) | `identity` | Account, login, device registration and removal | B3 | v1, B3 part implemented |
 | [`identity-2`](../specs/2026-12-26-identity-2.md) | `identity`, `conversation` | Changing the user: the earlier account stays until the other one is confirmed | B3 | v1 (2026-12-26, asked for by the founder); details under delegated approval |
 | [`identity-3`](../specs/2026-12-26-identity-3.md) | `identity`, `policy`, `conversation`, `remote` | Accounts that stay on this computer, and switching between them without a login | B3 | v1 (2026-12-26, asked for by the founder); details under delegated approval |
