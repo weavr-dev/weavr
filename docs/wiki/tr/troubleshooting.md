@@ -94,7 +94,7 @@ Bu, Weavr'ın ne gördüğünü gösterir. Başkalarının görmemesi gerekenler
 
 ### Yeniden başlatınca "sürdürülemedi"
 
-Ajan ancak hangi konuşmada olduğu kesinse kendiliğinden sürer. **Devam et…** düğmesine bas ve birini seç, ya da yenisi için **Yeniden başlat**. Claude Code dışındaki ajanlarda yeni bir konuşma başlar.
+Ajan ancak hangi konuşmada olduğu kesinse kendiliğinden sürer. **Devam et…** düğmesine bas ve birini seç, ya da yenisi için **Yeniden başlat**. Codex, OpenCode ve Antigravity'de yalnız **Yeniden başlat** vardır: Weavr emin değilse eski konuşmayı aracın kendisinde sürdür. Bir cevaptan sonra dururken Weavr açıksa konuşma kesinleşir.
 
 ## Terminaller
 

@@ -46,7 +46,7 @@ weavr --version
 A restart of Weavr ends what runs in your terminals and starts the new version. Then:
 
 - agents and shells start again by themselves, in every workspace
-- Claude Code goes on with its conversation; other tools begin a new one
+- Claude Code, Codex, OpenCode and Antigravity go on with their conversation
 - a shell comes back in its folder; the command that ran in it is not run again
 - other programs do not come back
 

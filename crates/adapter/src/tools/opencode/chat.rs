@@ -115,12 +115,31 @@ impl Speaks for super::OpenCode {
     fn latest(&self, home: &Path, folder: &Path) -> Vec<Latest> {
         latest(&super::database(home), folder).unwrap_or_default()
     }
+
+    fn has(&self, home: &Path, conversation: &str) -> bool {
+        super::is_id(conversation) && has(&super::database(home), conversation) == Some(true)
+    }
+
+    fn afresh(&self, program: Option<&str>, args: &[String]) -> Option<Vec<String>> {
+        OPTIONS.afresh(program, args)
+    }
+}
+
+fn opened(db: &Path) -> Option<Connection> {
+    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.busy_timeout(Duration::from_millis(200)).ok()?;
+    Some(db)
+}
+
+fn has(db: &Path, conversation: &str) -> Option<bool> {
+    let db = opened(db)?;
+    let mut one = db.prepare("SELECT 1 FROM session_v2 WHERE id = ?1").ok()?;
+    one.exists([conversation]).ok()
 }
 
 /// One with rules of its own is left out: they come after ours and may allow more.
 fn latest(db: &Path, folder: &Path) -> Option<Vec<Latest>> {
-    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    db.busy_timeout(Duration::from_millis(200)).ok()?;
+    let db = opened(db)?;
     let mut all = db
         .prepare(
             "SELECT id, directory, permission, time_updated FROM session_v2

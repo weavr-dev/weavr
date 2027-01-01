@@ -134,9 +134,7 @@ impl Speaks for super::Codex {
     }
 
     fn earlier(&self, home: &Path, _folder: &Path, conversation: &str) -> Vec<Heard> {
-        let end = format!("-{conversation}.jsonl");
-        let mut files = super::files(home).into_iter();
-        let file = files.find(|f| f.to_string_lossy().ends_with(&end));
+        let file = record_of(home, conversation);
         let events = file.map(|f| events_in(&f, TAIL_BYTES)).unwrap_or_default();
         let said = |event| match event {
             Event::Said(text) => Some(Heard::Said(shown_text(&text))),
@@ -165,6 +163,20 @@ impl Speaks for super::Codex {
         });
         here.take(LOOKED_THROUGH).collect()
     }
+
+    fn has(&self, home: &Path, conversation: &str) -> bool {
+        is_id(conversation) && record_of(home, conversation).is_some()
+    }
+
+    fn afresh(&self, program: Option<&str>, args: &[String]) -> Option<Vec<String>> {
+        OPTIONS.afresh(program, args)
+    }
+}
+
+fn record_of(home: &Path, conversation: &str) -> Option<PathBuf> {
+    let end = format!("-{conversation}.jsonl");
+    let mut files = super::files(home).into_iter();
+    files.find(|f| f.to_string_lossy().ends_with(&end))
 }
 
 fn is_id(text: &str) -> bool {

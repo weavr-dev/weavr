@@ -204,6 +204,8 @@ struct DaemonHandler {
     /// The agents whose records are read, by their process.
     tasks: Mutex<std::collections::HashMap<u32, followed::Followed>>,
     speakers: Mutex<Speakers>,
+    /// The conversations of the tools that do not say themselves which one they have open.
+    compared: Mutex<typed::Compared>,
     /// Who asked the questions whose answers are waited for.
     askers: asking::Askers,
     /// Which sessions were started from inside one.
@@ -290,6 +292,7 @@ impl DaemonHandler {
             telling: Mutex::default(),
             tasks: Mutex::default(),
             speakers: Mutex::default(),
+            compared: Mutex::default(),
             askers: asking::Askers::default(),
             starts: starting::Starts::default(),
             going: Mutex::default(),

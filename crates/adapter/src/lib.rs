@@ -8,6 +8,7 @@ mod chat;
 mod command_line;
 mod conversation;
 mod features;
+mod going_on;
 mod in_shell;
 mod live;
 mod marks;
@@ -26,6 +27,7 @@ pub use background::Background;
 pub use chat::{Asking, ChatLine, Heard, Latest, Open, Seen, Speaks, on_screen, speaks};
 pub use conversation::conversation_from_args;
 pub use features::{Refusal, can_answer, support, support_here};
+pub use going_on::{AtRest, afresh, continues, continuing, named_conversation, open_at_rest};
 pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
 pub use marks::in_marks;
@@ -38,9 +40,9 @@ pub use shell::{is_plain_shell, runs_in_shell, waits_for_commands};
 pub use start::{NewAgent, NoStart, start, start_from, without_task};
 pub use template::{Broken, Fitting, Input, Reading, Template, Templates, built_in};
 pub use tools::claude::{
-    CLASSIC_SCREEN, ClaudeOpen, Known, STATUS_LINE_FILE, TELLS_BY_ITSELF, afresh,
-    claude_open_since, claude_project_dir, continues, continuing, has_status_line, limits_told,
-    named_conversation, naming, settings_folder, status_line_settings, with_status_line,
+    CLASSIC_SCREEN, ClaudeOpen, Known, STATUS_LINE_FILE, TELLS_BY_ITSELF, claude_open_since,
+    claude_project_dir, has_status_line, limits_told, naming, settings_folder,
+    status_line_settings, with_status_line,
 };
 pub use tools::codex::{from_a_list, on_the_normal_screen};
 pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
