@@ -204,6 +204,8 @@ struct DaemonHandler {
     /// The agents whose records are read, by their process.
     tasks: Mutex<std::collections::HashMap<u32, followed::Followed>>,
     speakers: Mutex<Speakers>,
+    /// The conversations of the tools that do not say themselves which one they have open.
+    compared: Mutex<typed::Compared>,
     /// Who asked the questions whose answers are waited for.
     askers: asking::Askers,
     /// Which sessions were started from inside one.
@@ -290,6 +292,7 @@ impl DaemonHandler {
             telling: Mutex::default(),
             tasks: Mutex::default(),
             speakers: Mutex::default(),
+            compared: Mutex::default(),
             askers: asking::Askers::default(),
             starts: starting::Starts::default(),
             going: Mutex::default(),
@@ -1060,6 +1063,7 @@ impl DaemonHandler {
             #[cfg(feature = "lock-messages")]
             Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
             Request::Usage { look } => self.usage(look),
+            Request::ToolVersions => self.tool_versions(),
             Request::ChatOpen {
                 target,
                 drops_text,
@@ -1335,6 +1339,9 @@ impl Handler for DaemonHandler {
             }
             Request::StartSession { .. } | Request::StartAgent { .. } => {
                 let by = self.session_of(&caller);
+                if self.is_too_deep(by.as_ref()) {
+                    return refusal("started_too_deep");
+                }
                 let start = || self.start_request(request, by.as_ref());
                 self.starts.counted(self, &caller, start)
             }

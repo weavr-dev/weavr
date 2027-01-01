@@ -42,6 +42,7 @@ impl Place {
     fn service(&self) {
         let mut command = self.home.command(&["sessions"]);
         command.env("CLAUDE_CONFIG_DIR", self.home.path().join("claude"));
+        command.env("CODEX_HOME", self.home.path().join("codex"));
         // The service finds only this tool. A shell in a terminal still has the `PATH` of
         // whoever runs this test, so there the tool is typed with its folder.
         let system = std::env::var("SystemRoot").unwrap();
@@ -1606,4 +1607,64 @@ async fn a_tool_outside_weavr_does_not_keep_an_agent_from_going_on() {
     assert_eq!(went_on.len(), 1, "{went_on:?}");
     let next = went_on[0].new.clone().unwrap();
     sees(&mut place.attach(&next).await, "Resumed").await;
+}
+
+/// `adapter-18`, AC-4, with a tool that does not say which conversation it has open. Two of them run
+/// in one folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_does_not_say_its_conversation_goes_on_with_it_too() {
+    let mut place = Place::new();
+    let codex = place.home.path().join("codex.exe");
+    std::fs::copy(fake_provider(), &codex).unwrap();
+    place.tool = codex.display().to_string();
+    let words = ["hangi kapı dinleniyor", "göçler hangi klasörde"];
+    let mut all = Vec::new();
+    for (name, said) in ["api", "web"].into_iter().zip(words) {
+        let one = place.start(name, &["--model", "gpt-6", "--", said]).await;
+        let answer = format!("LIVE ANSWER: {said}");
+        sees(&mut place.attach(&one.id).await, &answer).await;
+        all.push(one.id);
+    }
+    let day = || place.home.path().join("codex/sessions/2027/01/01");
+    let of = |id: &str| {
+        let files = std::fs::read_dir(day()).unwrap().flatten();
+        let mut names = files.map(|f| f.file_name().to_string_lossy().into_owned());
+        let name = names.find(|name| name.contains(id)).unwrap();
+        std::fs::read_to_string(day().join(name)).unwrap()
+    };
+    // Twice: the second time nobody has said anything in between.
+    for _ in 0..2 {
+        // The interface asks every second.
+        for _ in 0..4 {
+            let _ = place.call(Request::AgentStages).await;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
+        let ids: Vec<&str> = all.iter().map(String::as_str).collect();
+        place.shows_all(&ids).await;
+        place.restart();
+        let (_, _, went_on) = place.go_on(&[]).await;
+        assert_eq!(went_on.len(), 2, "{went_on:?}");
+        let next = all.iter().map(|old| {
+            let went = went_on.iter().find(|w| w.old == *old).unwrap();
+            went.new.clone().expect("it runs")
+        });
+        all = next.collect();
+        for (id, said) in all.iter().zip(words) {
+            let given = whole_args(&place, id).await;
+            assert_eq!(given[0], "resume", "{given:?}");
+            assert_eq!(given[2..], ["--model", "gpt-6"]);
+            assert!(of(&given[1]).contains(said), "its own conversation");
+            sees(&mut place.attach(id).await, "Taken up").await;
+        }
+    }
+    // R-7.
+    how_it_is_ended(&place, &all[0]).await;
+    let fresh = session(place.again(&all[0], false).await);
+    assert_eq!(whole_args(&place, &fresh.id).await, ["--model", "gpt-6"]);
+}
+
+async fn how_it_is_ended(place: &Place, id: &str) {
+    let mut view = place.attach(id).await;
+    says(&mut view, "/exit").await;
+    assert_eq!(how_it_ended(&mut view).await, Some(Continues::Yes));
 }

@@ -123,6 +123,11 @@ pub(crate) trait Tool: Sync {
         None
     }
 
+    /// Its own command that brings it to the newest version.
+    fn updates(&self) -> &'static str {
+        "update"
+    }
+
     /// How it goes on as a chat; `None` for a tool that only has a terminal.
     fn speaks(&self) -> Option<&'static dyn crate::chat::Speaks> {
         None

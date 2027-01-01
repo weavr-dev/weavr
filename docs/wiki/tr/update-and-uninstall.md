@@ -46,7 +46,7 @@ weavr --version
 Weavr'ı yeniden başlatmak terminallerinde çalışanları bitirir ve yeni sürümü açar. Sonra:
 
 - ajanlar ve kabuklar her çalışma alanında kendiliğinden yeniden başlar
-- Claude Code konuşmasına devam eder; öteki araçlar yeni bir konuşmayla başlar
+- Claude Code, Codex, OpenCode ve Antigravity konuşmasına devam eder
 - kabuk kendi klasöründe geri gelir; içinde çalışan komut yeniden çalıştırılmaz
 - öteki programlar geri gelmez
 

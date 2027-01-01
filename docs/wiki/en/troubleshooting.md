@@ -94,7 +94,7 @@ This shows what Weavr sees. Please send it with a [report](https://github.com/we
 
 ### "The agent did not go on" after a restart
 
-It goes on by itself only when it is certain which conversation it had. Press **Continue…** and choose one, or **Start again** for a new one. For agents other than Claude Code a new conversation begins.
+It goes on by itself only when it is certain which conversation it had. Press **Continue…** and choose one, or **Start again** for a new one. Codex, OpenCode and Antigravity have only **Start again**: if Weavr is not certain, take up the old conversation in the tool itself. They are certain once Weavr was open while they rested after an answer.
 
 ## Terminals
 

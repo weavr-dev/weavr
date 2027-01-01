@@ -224,3 +224,98 @@ async fn a_project_cannot_let_a_chat_do_things_unasked() {
         );
     }
 }
+
+/// What the terminal shows now.
+async fn screen(home: &TestHome, id: &str) -> String {
+    let paths = StatePaths::at(home.path());
+    let conn = weavr_client::connect(&paths).await.unwrap();
+    let mut view = conn.attach(id, 120, 30).await.unwrap();
+    let mut screen = vt100::Parser::new(30.try_into().unwrap(), 120.try_into().unwrap(), 0);
+    if let weavr_client::AttachEvent::Snapshot(bytes) = view.next_event().await.unwrap() {
+        screen.process(&bytes);
+    }
+    screen.screen().contents()
+}
+
+/// `adapter-18` AC-6: the same tools and folders as above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "speaks to a real tool"]
+async fn a_real_conversation_goes_on_after_a_restart() {
+    let folder = std::env::var_os("WEAVR_REAL_FOLDER").expect("an invented, trusted project");
+    let folder = std::path::PathBuf::from(folder);
+    let home = TestHome::new();
+    assert!(home.weavr(&["sessions"]).status.success());
+    let start = Request::StartAgent {
+        tool: std::env::var("WEAVR_REAL_TOOL").unwrap_or("claude-code".into()),
+        model: std::env::var("WEAVR_REAL_MODEL").ok(),
+        task: Some(
+            "Remember the word çilek-42. Use no tool. Reply only: I keep that word in mind.".into(),
+        ),
+        alias: None,
+        cwd: folder.clone(),
+        cols: 120,
+        rows: 30,
+    };
+    let Response::Session { session } = call(&home, start).await else {
+        panic!()
+    };
+    let mut id = session.id;
+    // The second time nothing was said in between.
+    for round in 0..2 {
+        // As a window does, which asks every second. The answer has come and the agent rests.
+        let ends = Instant::now() + Duration::from_secs(60);
+        loop {
+            let _ = call(&home, Request::AgentStages).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let shown = screen(&home, &id).await;
+            let said = round > 0 || shown.matches("keep that word in mind").count() > 1;
+            if said && Instant::now() + Duration::from_secs(45) > ends {
+                break;
+            }
+            assert!(Instant::now() < ends, "{shown}");
+        }
+        let layout =
+            weavr_session::Layout::new(Some(weavr_session::SessionId::parse(&id).unwrap()));
+        let save = Request::SaveLayout {
+            path: folder.clone(),
+            layout,
+            revision: None,
+            knows_pins: true,
+        };
+        assert_eq!(call(&home, save).await, Response::Saved);
+        ok(&home, &["daemon", "stop", "--yes"]);
+        assert!(home.weavr(&["sessions"]).status.success());
+        let open = Request::OpenWorkspace {
+            path: folder.clone(),
+            cols: 120,
+            rows: 30,
+            empty: true,
+            ended: true,
+            go_on: Some(Vec::new()),
+            unseen: false,
+        };
+        let Response::Workspace { went_on, .. } = call(&home, open).await else {
+            panic!()
+        };
+        assert_eq!(went_on.len(), 1, "round {round}: {went_on:?}");
+        id = went_on[0].new.clone().expect("it runs");
+    }
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    let paths = StatePaths::at(home.path());
+    let conn = weavr_client::connect(&paths).await.unwrap();
+    let mut view = conn.attach(&id, 120, 30).await.unwrap();
+    let ask = "Which word? Reply with only it, a plus sign, and it once more.";
+    view.send_input(ask.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    view.send_input(b"\r").await.unwrap();
+    let ends = Instant::now() + Duration::from_secs(50);
+    loop {
+        let shown = screen(&home, &id).await.replace(' ', "");
+        if shown.contains("çilek-42+çilek-42") {
+            break;
+        }
+        assert!(Instant::now() < ends, "{shown}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    ok(&home, &["daemon", "stop", "--yes"]);
+}

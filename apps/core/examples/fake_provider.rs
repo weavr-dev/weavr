@@ -98,7 +98,7 @@ fn main() {
         let at_rest =
             args.iter().any(|a| a == "--at-rest") || std::env::var_os("FAKE_AT_REST").is_some();
         if !args.iter().any(|a| a.starts_with("--fake-")) {
-            agent::run(name.starts_with("claude"), shell, at_rest);
+            agent::run(&name, shell, at_rest);
         }
         let _child = child;
         loop {
@@ -379,9 +379,55 @@ mod agent {
         /// What is on the screen above the input row.
         shown: String,
         record: Option<std::path::PathBuf>,
+        codex: Option<Codex>,
     }
 
-    pub fn run(claude: bool, shell: bool, at_rest: bool) {
+    /// The record of a Codex that has its folder in `CODEX_HOME`. It tells nobody which
+    /// conversation it has open.
+    struct Codex(std::path::PathBuf);
+
+    impl Codex {
+        fn open() -> Option<(Codex, bool)> {
+            let days = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from)?;
+            let day = days.join("sessions/2027/01/01");
+            let _ = std::fs::create_dir_all(&day);
+            let args: Vec<String> = std::env::args().collect();
+            let at = args.iter().position(|a| a == "resume");
+            let taken_up = at.and_then(|at| args.get(at + 1).cloned());
+            let id = taken_up.clone().unwrap_or_else(|| own_id(0));
+            let codex = Codex(day.join(format!("rollout-2027-01-01T10-00-00-{id}.jsonl")));
+            if taken_up.is_none() {
+                codex.log(&serde_json::json!({"type": "session_meta", "payload": {
+                    "id": id, "source": "cli",
+                    "cwd": std::env::current_dir().unwrap_or_default(),
+                }}));
+            }
+            Some((codex, taken_up.is_some()))
+        }
+
+        fn log(&self, line: &serde_json::Value) {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.0);
+            if let Ok(mut file) = file {
+                let _ = writeln!(file, "{line}");
+            }
+        }
+
+        fn item(&self, kind: &str, text: &str) {
+            let content = serde_json::json!([{"type": "text", "text": text}]);
+            self.log(
+                &serde_json::json!({"type": "event_msg", "payload": {"type": "item_completed",
+                "item": {"type": kind, "id": "i1", "content": content}}}),
+            );
+        }
+    }
+
+    pub fn run(name: &str, shell: bool, at_rest: bool) {
+        let claude = name.starts_with("claude");
+        let is_codex = name.starts_with("codex");
+        let codex = is_codex.then(Codex::open).flatten();
         // Without a terminal it only waits, as before.
         if raw_terminal().is_err() {
             return;
@@ -428,7 +474,14 @@ mod agent {
         let mut agent = Agent {
             claude,
             // `--sign <text>`: the real one has another where its terminal says little.
-            sign: named("--sign").unwrap_or_else(|| if claude { "❯" } else { ">" }.to_owned()),
+            sign: named("--sign").unwrap_or_else(|| {
+                let own = match (claude, &codex) {
+                    (true, _) => "❯",
+                    (_, Some(_)) => "›",
+                    _ => ">",
+                };
+                own.to_owned()
+            }),
             footer: match shell {
                 true => "\n  ⏵⏵ auto mode on · 1 shell · ↓ to manage",
                 false if at_rest => "\n  ⏵⏵ auto mode on",
@@ -438,9 +491,11 @@ mod agent {
             shown: match resumed.as_deref() {
                 Some("") => "Pick a conversation\n\n".to_owned(),
                 Some(id) => format!("Resumed {id}\n\n"),
+                None if codex.as_ref().is_some_and(|(_, up)| *up) => "Taken up\n\n".to_owned(),
                 None => String::new(),
             },
             record,
+            codex: codex.map(|(codex, _)| codex),
         };
         if id.is_some() {
             agent.tell_open();
@@ -636,6 +691,9 @@ mod agent {
             let user = |content: serde_json::Value| serde_json::json!({"type": "user", "message": {"content": content}});
             self.shown = format!("{} {prompt}\n\n", self.sign);
             self.log(&user(prompt.into()));
+            if let Some(codex) = &self.codex {
+                codex.item("UserMessage", prompt);
+            }
             if prompt.contains("[menu]") {
                 draw(&format!(
                     "{}Do you want to proceed?\n❯ 1. Yes\n  2. No\n",
@@ -643,7 +701,7 @@ mod agent {
                 ));
                 let _ = self.keys.recv();
             }
-            let key = if self.claude {
+            let key = if self.claude || self.codex.is_some() {
                 "esc to interrupt"
             } else {
                 "esc to cancel"
@@ -679,6 +737,9 @@ mod agent {
             self.log(&serde_json::json!({"type": "assistant", "message": {
                 "id": "m1", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}],
             }}));
+            if let Some(codex) = &self.codex {
+                codex.item("AgentMessage", &text);
+            }
             self.shown.push_str(&format!("● {text}\n\n"));
         }
     }
