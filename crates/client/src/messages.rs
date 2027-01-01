@@ -1328,6 +1328,9 @@ pub enum Response {
         /// How many copies went by themselves, for time or room.
         #[serde(default)]
         gone: u32,
+        /// The stable name and the one for people of each tool that Weavr can hear it of.
+        #[serde(default)]
+        tools: Vec<(String, String)>,
     },
     ReadNotes {
         on: bool,

@@ -7,6 +7,7 @@ use std::time::Duration;
 use weavr_adapter::{Published, Publishes};
 use weavr_client::{ArtifactSettings, now_ms};
 use weavr_session::{IdSource, RandomIds};
+use weavr_types::Provider;
 
 use super::{DaemonHandler, SessionState, refusal};
 use crate::artifacts::{Artifacts, From};
@@ -36,12 +37,15 @@ impl Publishing {
     }
 
     pub fn list(&self) -> Response {
+        let hears = |p: &Provider| weavr_adapter::publishes(p.id()).is_some();
+        let tools = Provider::ALL.into_iter().filter(hears);
         let mut kept = self.kept();
         kept.look(now_ms());
         Response::Artifacts {
             settings: kept.settings().clone(),
             items: kept.views(),
             gone: kept.gone(),
+            tools: tools.map(|p| (p.id().into(), p.name().into())).collect(),
         }
     }
 
