@@ -150,6 +150,7 @@ mod holder {
 /// Elsewhere a program that the system brings for this is asked, and runs as long as it is needed.
 #[cfg(not(windows))]
 mod holder {
+    use std::process::{Child, Command, Stdio};
 
     #[derive(Debug)]
     pub(super) struct Holder(Child);
