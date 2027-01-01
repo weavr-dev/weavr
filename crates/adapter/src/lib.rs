@@ -1,9 +1,11 @@
 //! Agent adapters (`adapter-1`): which AI tool runs in a session, what its adapter can do, and
 //! read-only questions to it. The adapter never imitates what a provider cannot do (D-1).
 
+mod acp;
 mod ask;
 mod background;
 mod chat;
+mod command_line;
 mod conversation;
 mod features;
 mod in_shell;
@@ -21,13 +23,15 @@ mod work;
 
 pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
 pub use background::Background;
-pub use chat::{Asking, ChatLine, Heard, Speaks, speaks};
+pub use chat::{Asking, ChatLine, Heard, Latest, Open, Seen, Speaks, on_screen, speaks};
 pub use conversation::conversation_from_args;
 pub use features::{Refusal, can_answer, support, support_here};
 pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
 pub use marks::in_marks;
-pub use procs::{ProcInfo, find_agent, find_program, front_program, process_table};
+pub use procs::{
+    ProcInfo, find_agent, find_program, front_program, process_table, program_and_args,
+};
 pub use program::look_on;
 pub use record::{Record, Turn};
 pub use shell::{is_plain_shell, runs_in_shell, waits_for_commands};

@@ -2,7 +2,7 @@
 
 mod chat;
 mod folders;
-mod resume;
+pub(super) mod resume;
 mod status_line;
 mod tasks;
 

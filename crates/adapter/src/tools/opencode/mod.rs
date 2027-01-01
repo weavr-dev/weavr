@@ -3,6 +3,7 @@
 //! owner's settings change. What is relied on here was tried with 2.7.0 (`tests/real_providers.rs`,
 //! `trial`).
 
+mod chat;
 mod trial;
 
 use std::collections::hash_map::RandomState;
@@ -184,6 +185,10 @@ impl Tool for OpenCode {
         let answer = run(&q, own.args());
         own.forget(program, &q);
         answer
+    }
+
+    fn speaks(&self) -> Option<&'static dyn crate::chat::Speaks> {
+        Some(&OpenCode)
     }
 
     fn keeps(&self) -> Option<Keeps> {
@@ -393,6 +398,16 @@ fn answer(events: &[Value]) -> Result<String, Option<String>> {
 }
 
 /// OpenCode keeps its conversations in a database; `None` when it cannot be read now.
+/// Before 2.7 there is no such table, and a message has its parts itself.
+fn parts(db: &Connection, message: &str) -> Option<Value> {
+    let parts = "SELECT data FROM session_part WHERE message_id = ?1 ORDER BY ordinal";
+    let mut parts = db.prepare_cached(parts).ok()?;
+    let parts = parts.query_map([message], |row| row.get(0));
+    let parts = parts.ok()?.map_while(Result::ok);
+    let read = |data: String| serde_json::from_str::<Value>(&data).ok();
+    Some(parts.filter_map(read).collect())
+}
+
 pub(crate) fn events(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event>> {
     let since = since.duration_since(UNIX_EPOCH).ok()?.as_millis();
     let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
@@ -406,16 +421,6 @@ pub(crate) fn events(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .ok()?;
-    // Before 2.7 there is no such table, and a message has its parts itself.
-    let mut parts = db
-        .prepare("SELECT data FROM session_part WHERE message_id = ?1 ORDER BY ordinal")
-        .ok();
-    let mut parts_of = |message: &str| -> Option<Value> {
-        let parts = parts.as_mut()?.query_map([message], |row| row.get(0));
-        let parts = parts.ok()?.map_while(Result::ok);
-        let read = |data: String| serde_json::from_str::<Value>(&data).ok();
-        Some(parts.filter_map(read).collect())
-    };
     let mut rows = db
         .prepare(
             "SELECT type, seq, data, id FROM session_message
@@ -438,7 +443,7 @@ pub(crate) fn events(db: &Path, id: &str, since: SystemTime) -> Option<Vec<Event
                 "assistant" => Some(Event::Reply {
                     id: seq.to_string(),
                     text: match texts(&data["content"]) {
-                        text if text.is_empty() => texts(&parts_of(&id).unwrap_or_default()),
+                        text if text.is_empty() => texts(&parts(&db, &id).unwrap_or_default()),
                         text => text,
                     },
                     // Only `idle` says that nothing follows.

@@ -99,6 +99,21 @@ impl Script {
     }
 }
 
+/// The program and the arguments in the command line of a process. `quoted`: whether the system
+/// keeps the quotes in it, as Windows does. `None` where it is not certain how the program itself
+/// read it.
+pub fn program_and_args(line: &str, quoted: bool) -> Option<(String, Vec<String>)> {
+    let mut all = words(line).map(str::to_owned);
+    let (program, args) = (all.next()?, all.collect::<Vec<_>>());
+    let is_value = |word: &String| !word.starts_with('-');
+    let unsure = match quoted {
+        true => args.iter().any(|word| word.contains('"')),
+        // Two of them may be one with a space in it.
+        false => args.windows(2).any(|pair| pair.iter().all(is_value)),
+    };
+    (!unsure).then_some((program, args))
+}
+
 /// The words of a command line; quotes keep the spaces of a path together.
 pub(crate) fn words(line: &str) -> impl Iterator<Item = &str> {
     let mut rest = line.trim_start();
@@ -207,6 +222,19 @@ mod tests {
             name: name.into(),
             command_line: format!("{name} args"),
         }
+    }
+
+    #[test]
+    fn a_line_is_taken_apart_only_where_it_is_certain() {
+        let line = r#""C:\my tools\claude.exe"  --resume c-1 --name "iki söz""#;
+        let (program, args) = program_and_args(line, true).unwrap();
+        assert_eq!(program, r"C:\my tools\claude.exe");
+        assert_eq!(args, ["--resume", "c-1", "--name", "iki söz"]);
+        for unsure in [r#"claude --settings={"a":1}"#, r#"claude "a \" b""#, ""] {
+            assert_eq!(program_and_args(unsure, true), None, "{unsure}");
+        }
+        assert!(program_and_args("claude --model opus -c", false).is_some());
+        assert_eq!(program_and_args("claude --name iki söz", false), None);
     }
 
     #[test]

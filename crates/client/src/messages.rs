@@ -86,7 +86,9 @@ pub const PROTOCOL: u32 = 1;
 /// 27: [`Request::Usage`], [`Request::UsageTold`].
 ///
 /// 28: [`Request::ChatOpen`] and the five below it; `chat` in a [`SessionView`].
-pub const CONTRACT: u32 = 28;
+///
+/// 29: a chat of every [`Provider`](weavr_types::Provider); `modes` in a [`ChatView`].
+pub const CONTRACT: u32 = 29;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -864,6 +866,9 @@ pub struct ChatView {
     pub name: String,
     pub state: ChatState,
     pub mode: ChatMode,
+    /// What its person may choose from; empty from a service of contract 28, which has all.
+    #[serde(default)]
+    pub modes: Vec<ChatMode>,
     /// The question that waits longest.
     #[serde(default)]
     pub question: Option<ChatQuestion>,
