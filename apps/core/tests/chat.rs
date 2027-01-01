@@ -32,6 +32,11 @@ impl Place {
         command.env("CLAUDE_CONFIG_DIR", home.path().join("claude"));
         command.env("FAKE_PROVIDER_LOG", home.path().join("calls.log"));
         command.env("FAKE_AT_REST", "1");
+        // The service finds only this tool, never a real one.
+        let system = std::env::var("SystemRoot").unwrap();
+        let own = home.path().display();
+        command.env("PATH", format!("{own};{system}\\System32;{system}"));
+        command.env("WEAVR_ONLY_PATH", "1");
         assert!(command.output().unwrap().status.success());
         let tool = tool.display().to_string();
         Place { home, tool, work }
@@ -85,18 +90,7 @@ impl Place {
         tokio::time::sleep(Duration::from_secs(1)).await;
         view.send_input(text.as_bytes()).await.unwrap();
         view.send_input(b"\r").await.unwrap();
-        let (mut seen, wanted) = (String::new(), format!("LIVE ANSWER: {text}"));
-        let look = async {
-            while !seen.contains(&wanted) {
-                if let AttachEvent::Snapshot(b) | AttachEvent::Output(b) =
-                    view.next_event().await.unwrap()
-                {
-                    seen.push_str(&String::from_utf8_lossy(&b));
-                }
-            }
-        };
-        let found = tokio::time::timeout(Duration::from_secs(20), look).await;
-        assert!(found.is_ok(), "never {wanted}");
+        sees(&mut view, &format!("LIVE ANSWER: {text}")).await;
     }
 
     async fn open(&self, id: &str, drops_text: bool) -> Response {
@@ -158,6 +152,21 @@ impl Place {
             .map(|call| call.split('\u{1f}').map(str::to_owned).collect())
             .collect()
     }
+}
+
+async fn sees(view: &mut weavr_client::Attached, wanted: &str) {
+    let mut seen = String::new();
+    let look = async {
+        while !seen.contains(wanted) {
+            if let AttachEvent::Snapshot(b) | AttachEvent::Output(b) =
+                view.next_event().await.unwrap()
+            {
+                seen.push_str(&String::from_utf8_lossy(&b));
+            }
+        }
+    };
+    let found = tokio::time::timeout(Duration::from_secs(20), look).await;
+    assert!(found.is_ok(), "never {wanted}: {seen}");
 }
 
 fn refused(reply: &Response) -> &str {
@@ -267,6 +276,79 @@ async fn a_conversation_goes_to_the_chat_and_back() {
             assert!(program || !marked, "{:?}", file.path());
         }
     }
+}
+
+/// An agent that its person typed in a shell goes to the chat, and back into that shell.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_was_typed_in_a_shell_goes_there_and_back() {
+    let place = Place::new();
+    let request = Request::StartSession {
+        alias: Some("api".into()),
+        program: Some("cmd.exe".into()),
+        args: vec!["/d".into()],
+        cwd: place.work.clone(),
+        cols: 100,
+        rows: 30,
+    };
+    let Response::Session { session } = place.call(request).await else {
+        panic!()
+    };
+    let id = "11111111-2222-4333-8444-555555555555";
+    let typed = format!(
+        "\"{}\" --model opus --session-id {id} --remote-control api",
+        place.tool
+    );
+    let mut view = place
+        .connect()
+        .await
+        .attach(&session.id, 100, 30)
+        .await
+        .unwrap();
+    sees(&mut view, ">").await;
+    view.send_input(typed.as_bytes()).await.unwrap();
+    view.send_input(b"\r").await.unwrap();
+    sees(&mut view, "fix lint errors").await;
+    drop(view);
+    place.says(&session.id, "çilek").await;
+    let (chat, trouble) = place.opened(&session.id).await;
+    assert!(chat.chat && trouble.is_none());
+    let line = place
+        .calls()
+        .into_iter()
+        .find(|c| c.iter().any(|a| a == "--input-format"));
+    let line = line.unwrap_or_else(|| panic!("{:?}", place.calls()));
+    assert!(
+        line.windows(2).any(|w| w == ["--model", "opus"]),
+        "{line:?}"
+    );
+    assert!(!line.iter().any(|a| a == "--remote-control"), "{line:?}");
+    assert_eq!(
+        answers(&place.read(&chat.id).await),
+        ["çilek", "LIVE ANSWER: çilek"]
+    );
+    place.say(&chat.id, "mavi").await;
+    place.reaches(&chat.id, ChatState::Idle).await;
+    let (target, cols, rows) = (chat.id.clone(), 100, 30);
+    let back = place.call(Request::ChatClose { target, cols, rows }).await;
+    let Response::ChatMoved { session, .. } = back else {
+        panic!("{back:?}")
+    };
+    let runs = place.sessions().await;
+    assert_eq!(
+        (runs.len(), runs[0].program.as_deref()),
+        (1, Some("cmd.exe"))
+    );
+    assert_eq!(runs[0].args, ["/d"], "the shell, as it was");
+    place.says(&session.id, "yeşil").await;
+    let again = place.calls().pop().unwrap();
+    assert!(again.windows(2).any(|w| w == ["--resume", id]), "{again:?}");
+    assert!(
+        again.iter().any(|a| a == "--remote-control"),
+        "as before: {again:?}"
+    );
+    // And once more, from the shell that Weavr began.
+    let (again, _) = place.opened(&session.id).await;
+    assert_eq!(answers(&place.read(&again.id).await).len(), 6);
 }
 
 /// AC-6, C-7: the agent waits for the person, and does what they said.

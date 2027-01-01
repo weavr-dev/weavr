@@ -2,6 +2,7 @@
 //!
 //! It is not asked: a read-only run may run no commands (OQ-22), and Codex reads by running them.
 
+mod chat;
 mod history;
 mod tasks;
 mod usage;
@@ -55,6 +56,10 @@ impl Tool for Codex {
             .ok_or(NoAnswer::Unreadable)?;
         let conversation = printed.iter().find_map(|v| text_of(v, "thread_id"));
         Ok(Said { text, conversation })
+    }
+
+    fn speaks(&self) -> Option<&'static dyn crate::chat::Speaks> {
+        Some(&Codex)
     }
 
     fn keeps(&self) -> Option<Keeps> {

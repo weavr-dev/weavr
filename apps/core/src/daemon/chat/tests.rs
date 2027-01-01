@@ -7,7 +7,12 @@ fn chat() -> Chat {
     Chat::new(
         speaks("claude-code").unwrap(),
         ("claude-code", "Claude Code"),
-        "c-1",
+        Open {
+            conversation: "c-1".into(),
+            folder: "/shop".into(),
+            model: None,
+        },
+        None,
         Vec::new(),
     )
 }
@@ -22,6 +27,7 @@ fn asks(id: &str, whole: bool) -> Heard {
         step: "Bash".into(),
         fields: Vec::new(),
         whole,
+        of: None,
         input: json!({"command": "ls"}),
     })
 }
@@ -216,4 +222,71 @@ fn news_wakes_whoever_waits() {
         chat.view(&id(), 0, Duration::from_secs(10)).is_none(),
         "over"
     );
+}
+
+/// `adapter-17`: what a tool repeats of a conversation, and what it says later of a step.
+#[test]
+fn what_is_repeated_at_the_beginning_is_there_once_and_closed() {
+    let chat = chat();
+    for heard in [
+        Heard::Said("one".into()),
+        Heard::More("first".into()),
+        Heard::Said("two".into()),
+        Heard::More("second".into()),
+        Heard::Over(None),
+        Heard::Ready,
+        Heard::Said("two".into()),
+    ] {
+        assert_eq!(chat.hear(heard), Does::Nothing);
+    }
+    let seen = view(&chat, 0);
+    assert_eq!((seen.items.len(), seen.state), (4, ChatState::Idle));
+    let open = |i: &ChatItem| matches!(i.piece, ChatPiece::Answer { whole: false, .. });
+    assert!(!seen.items.iter().any(open), "{seen:?}");
+    let step = |about: &str| Heard::Step {
+        id: "s".into(),
+        name: "shell".into(),
+        about: about.into(),
+    };
+    chat.hear(step("shell"));
+    chat.hear(step("ls"));
+    let last = view(&chat, 0).items.pop().unwrap().piece;
+    let state = StepState::Runs;
+    let (name, about) = ("shell".into(), "ls".into());
+    assert_eq!(last, ChatPiece::Step { name, about, state });
+}
+
+/// `adapter-17`, AC-4: the question only names the change.
+#[test]
+fn a_question_about_a_change_has_the_change_in_it() {
+    let chat = chat();
+    let asks = |id: &str| {
+        Heard::Asks(Asking {
+            id: id.into(),
+            step: "fileChange".into(),
+            fields: Vec::new(),
+            whole: true,
+            of: Some("f".into()),
+            input: json!({}),
+        })
+    };
+    chat.hear(asks("q1"));
+    let question = view(&chat, 0).question.unwrap();
+    assert!(!question.whole, "nobody knows what it changes");
+    chat.hear(Heard::Withdrawn("q1".into()));
+    let fields = vec![weavr_types::ChatField {
+        name: "diff".into(),
+        text: "+x".into(),
+    }];
+    let (id, seen) = (
+        "f".into(),
+        Seen {
+            fields,
+            whole: true,
+        },
+    );
+    chat.hear(Heard::Will { id, seen });
+    chat.hear(asks("q2"));
+    let question = view(&chat, 0).question.unwrap();
+    assert!(question.whole && question.fields[0].text == "+x");
 }

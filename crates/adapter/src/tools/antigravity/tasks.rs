@@ -125,7 +125,7 @@ fn is_the_one(child: &Child, begun: &Begun) -> bool {
     child.kind == begun.kind && name.is_some_and(|n| !n.is_empty() && begun.name.starts_with(n))
 }
 
-fn record_in(folder: &Path) -> PathBuf {
+pub(super) fn record_in(folder: &Path) -> PathBuf {
     let logs = folder.join(".system_generated").join("logs");
     logs.join("transcript_full.jsonl")
 }
@@ -236,7 +236,7 @@ fn subagents(folder: &Path, content: &str, asked: &[(String, String)]) -> Vec<Be
     begun.collect()
 }
 
-fn is_plain(id: &str) -> bool {
+pub(super) fn is_plain(id: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
     !id.is_empty() && id.chars().all(plain)
 }
