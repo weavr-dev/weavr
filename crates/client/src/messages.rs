@@ -90,7 +90,9 @@ pub const PROTOCOL: u32 = 1;
 /// 29: a chat of every [`Provider`](weavr_types::Provider); `modes` in a [`ChatView`].
 ///
 /// 30: [`Request::RemoteRename`]; `app` in a [`RemoteBrowser`].
-pub const CONTRACT: u32 = 30;
+///
+/// 31: [`Request::Awake`], [`Request::AwakeSet`].
+pub const CONTRACT: u32 = 31;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -485,6 +487,13 @@ pub enum Request {
     HistoryBar,
     /// Holds for every session that starts afterwards. A person's.
     HistoryBarSet {
+        on: bool,
+    },
+    /// Whether the computer is kept awake while an agent works (`session-17`); [`Response::Awake`], as
+    /// for the one below.
+    Awake,
+    /// Holds at once. A person's.
+    AwakeSet {
         on: bool,
     },
     /// Whether this computer tells the writer of a message that it was read, and hears it of others
@@ -1279,6 +1288,13 @@ pub enum Response {
         /// and the switch changes nothing.
         #[serde(default)]
         own_variable: bool,
+    },
+    Awake {
+        on: bool,
+        /// It is being kept awake, as far as it is plugged in.
+        now: bool,
+        /// This system has let Weavr do it, or was not asked yet.
+        possible: bool,
     },
     ReadNotes {
         on: bool,

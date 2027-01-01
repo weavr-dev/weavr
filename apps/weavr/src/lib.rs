@@ -4,6 +4,7 @@ mod access;
 mod accounts;
 pub mod agents;
 pub mod attach;
+mod awake;
 mod browsers;
 pub mod commands;
 mod computers;
@@ -194,6 +195,14 @@ pub enum Command {
     Update {
         #[arg(long, conflicts_with_all = ["on", "off"])]
         check: bool,
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        #[arg(long)]
+        off: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    Awake {
         #[arg(long, conflicts_with = "off")]
         on: bool,
         #[arg(long)]

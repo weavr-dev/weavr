@@ -29,6 +29,7 @@ Bu bilgisayar ve hesabın:
   status        Giriş yapıldı mı, sunucuya bağlı mı, göster
   devices       Hesabındaki bilgisayarları listele, birini adlandır ya da çıkar
   remote        Bu bilgisayarın terminallerini kendi tarayıcından kullan
+  awake         Ajan çalışırken bilgisayarın uyanık kalıp kalmadığını gösterir ya da değiştirir
   count         Bu bilgisayar günde bir kez sayılıyor mu ve ne gönderiliyor, göster
   daemon        Terminallerini çalışır tutan yerel servisi durdur
 Weavr'ı güncel tut:
@@ -984,6 +985,20 @@ Argümanlar:
   [TARAYICI]  Telefonun ya da tarayıcının adı ya da kimliği; weavr remote gösterir
 
 Seçenekler:
+  -h, --help  Bu yardımı göster
+
+##### weavr awake
+Ajan çalışırken bilgisayarın uyanık kalıp kalmadığını gösterir ya da değiştirir
+
+Yalnız prize takılıyken ve son ajan bittikten 10 dakika sonrasına kadar.
+Ekran yine kararabilir.
+
+Kullanım: weavr awake [SEÇENEKLER]
+
+Seçenekler:
+      --on    Ajan çalışırken uyanık tut
+      --off   Her zamanki gibi uyusun
+      --json  Sonucu betikler için JSON olarak yaz
   -h, --help  Bu yardımı göster
 
 ##### weavr count

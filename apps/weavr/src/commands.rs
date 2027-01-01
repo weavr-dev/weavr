@@ -553,6 +553,10 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             let ask = crate::update::Ask::of(check, on, off);
             crate::update::run(&mut conn, m, ask, json).await
         }
+        Command::Awake { on, off, json } => {
+            let turn = (on || off).then_some(on);
+            crate::awake::run(&mut conn, m, turn, json).await
+        }
         Command::Count { on, off, json } => {
             let answer = (on || off).then_some(on);
             crate::count::run(&mut conn, m, answer, json).await

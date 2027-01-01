@@ -29,6 +29,7 @@ This computer and your account:
   status        Show whether you are logged in and connected to the server
   devices       List the computers of your account, rename or remove one
   remote        Use this computer's terminals from your own browser
+  awake         Show whether the computer stays awake while an agent works, or change that
   count         Show whether this computer is counted once a day, and what is sent
   daemon        Stop the local service that keeps your terminals running
 Keeping Weavr current:
@@ -984,6 +985,20 @@ Arguments:
   [BROWSER]  The name or id of the phone or browser, as weavr remote shows them
 
 Options:
+  -h, --help  Show this help
+
+##### weavr awake
+Show whether the computer stays awake while an agent works, or change that
+
+Only while it is plugged in, and until 10 minutes after the last one finished.
+The screen may still go dark.
+
+Usage: weavr awake [OPTIONS]
+
+Options:
+      --on    Keep it awake while an agent works
+      --off   Let it sleep as usual
+      --json  Print the result as JSON, for scripts
   -h, --help  Show this help
 
 ##### weavr count

@@ -40,6 +40,7 @@ Listenin ne gösterdiği ve küçükken ne yaptığı [masaüstü uygulaması](d
 | **Bir terminal kapanmadan önce** | **Hep sor** ya da boşta olanı **Hemen kapat**. Süren bir iş varsa Weavr her durumda sorar | Hemen kapat |
 | **Yeniden başlayınca kaldığı yerden sür** | Ajanlar ve kabuklar her çalışma alanında kendiliğinden yeniden başlar. Hiçbir ajan kendiliğinden işe koyulmaz | Açık |
 | **Yapıştırılan metni açık göster** | Claude Code'da yapıştırdığın 50 satıra kadar metin, kendin yazmışsın gibi mesajında durur. Kapalıyken Claude Code onu tek satıra katlar | Açık |
+| **Ajanlar çalışırken bilgisayar uyanık kalsın** | Ajan çalışırken ve bittikten sonraki 10 dakika bilgisayar kendiliğinden uyumaz. Yalnız prize takılıyken; ekran yine kararabilir. Kapağı kapatmak ve uyutmayı seçmek her zamanki gibi işler | Açık |
 | **Oturum açınca Weavr'ın servisi başlasın** | Bilgisayarda oturum açar açmaz yerel servis penceresiz başlar. [Uzaktan erişim](browser.md) açıksa sen Weavr'ı açmadan da çalışır | Kapalı |
 | **Pencere de açılsın** | Uygulama da açılır. **Yeniden başlayınca kaldığı yerden sür** açıksa terminallerin de kendiliğinden sürer | Kapalı |
 

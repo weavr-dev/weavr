@@ -205,6 +205,11 @@ impl Chat {
         chat
     }
 
+    /// Goes up with everything that happens in it.
+    pub(super) fn revision(&self) -> u64 {
+        self.now().revision
+    }
+
     fn now(&self) -> MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
