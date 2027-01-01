@@ -10,6 +10,7 @@ mod conversation;
 mod features;
 mod in_shell;
 mod live;
+mod marks;
 mod procs;
 mod program;
 mod record;
@@ -27,6 +28,7 @@ pub use conversation::conversation_from_args;
 pub use features::{Refusal, can_answer, support, support_here};
 pub use in_shell::in_shell;
 pub use live::{Asked, frame, paste};
+pub use marks::in_marks;
 pub use procs::{
     ProcInfo, find_agent, find_program, front_program, process_table, program_and_args,
 };

@@ -475,7 +475,7 @@ impl Template {
         let margin = written.map(|l| indent(l)).min().unwrap_or(0);
         let lines = lines.iter().map(|l| l.chars().skip(margin).collect());
         let text = lines.collect::<Vec<String>>().join("\n");
-        let text = text.trim();
+        let text = crate::marks::without_end(text.trim());
         (!text.is_empty() && !typed_since).then(|| text.to_owned())
     }
 

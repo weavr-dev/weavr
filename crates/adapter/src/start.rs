@@ -59,6 +59,11 @@ impl NoStart {
 /// The program and the arguments that start `new`.
 pub fn start(new: &NewAgent<'_>) -> Result<(String, Vec<String>), NoStart> {
     check(new.model, new.task)?;
+    let task = new.task.map(crate::in_marks);
+    let new = &NewAgent {
+        task: task.as_deref(),
+        ..*new
+    };
     let (mut program, before) = to_start(new.provider.id(), new.provider.program());
     if new.task.is_some() {
         program = for_a_task(program, |named| {
@@ -77,7 +82,8 @@ pub fn start_from(
     task: Option<&str>,
 ) -> Result<(String, Vec<String>), NoStart> {
     check(model, task)?;
-    let own = template.starting(model, task)?;
+    let task = task.map(crate::in_marks);
+    let own = template.starting(model, task.as_deref())?;
     let name = template.programs.first().map_or("", String::as_str);
     let (mut program, before) = to_start(&template.id, name);
     if task.is_some() {

@@ -472,7 +472,8 @@ fn an_agent_is_started_with_a_model_and_a_task_and_waited_for() {
     assert_eq!(given[..3], ["--model", "opus", "--session-id"], "{given:?}");
     // `adapter-16`: its status line stands before the task.
     assert_eq!(given[4], "--settings");
-    assert_eq!(given[6..], ["--", task]);
+    // Between the marks, as all that Weavr carries to an agent.
+    assert_eq!(given[6..], ["--", &format!("<wr>{task}</wr>")]);
 
     // One that asks its owner something is not done, and one that goes on is not either.
     let out = home.weavr(&[
@@ -694,7 +695,7 @@ fn a_tool_from_an_own_template_is_started_and_waited_for() {
     assert_eq!(waited["state"], "blocked", "{waited}");
     let given = std::fs::read_to_string(&log).unwrap();
     let given: Vec<&str> = given.trim_end_matches('\u{1e}').split('\u{1f}').collect();
-    assert_eq!(given, ["--model=m-1", &format!("--task={task}")]);
+    assert_eq!(given, ["--model=m-1", &format!("--task=<wr>{task}</wr>")]);
 
     // The interface offers it as well, and none that is not on this computer.
     let offered = || {

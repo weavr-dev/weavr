@@ -110,6 +110,7 @@ fn main() {
         false => std::io::read_to_string(std::io::stdin()).unwrap_or_default(),
     };
     let question = prompt.lines().last().unwrap_or_default();
+    let question = question.strip_suffix("</wr>").unwrap_or(question);
     // A question the "model" is still working on, for tests that interrupt it.
     if question.contains("[slow]") {
         std::thread::sleep(std::time::Duration::from_secs(120));
