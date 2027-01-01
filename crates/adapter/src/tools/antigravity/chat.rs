@@ -115,6 +115,15 @@ impl Speaks for super::Antigravity {
             })
             .collect()
     }
+
+    fn has(&self, home: &Path, conversation: &str) -> bool {
+        let mut all = super::conversations(home);
+        is_plain(conversation) && all.any(|f| f.ends_with(conversation) && record_in(&f).is_file())
+    }
+
+    fn afresh(&self, program: Option<&str>, args: &[String]) -> Option<Vec<String>> {
+        OPTIONS.afresh(program, args)
+    }
 }
 
 /// On Windows it holds a lock on the file of a conversation that is open in a terminal, and such a

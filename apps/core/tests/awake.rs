@@ -15,15 +15,6 @@ async fn call(home: &TestHome, request: Request) -> Response {
     conn.call(request).await.unwrap()
 }
 
-/// The processes that were started by the service and are no terminals.
-fn helpers(service: u32) -> Vec<u32> {
-    let all = weavr_adapter::process_table().unwrap();
-    let own = all.iter().filter(|p| p.parent == service);
-    own.filter(|p| p.name.eq_ignore_ascii_case("powershell.exe"))
-        .map(|p| p.pid)
-        .collect()
-}
-
 async fn until(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
     let ends = Instant::now() + Duration::from_secs(50);
     while !is_so().await {
@@ -32,7 +23,7 @@ async fn until(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
     }
 }
 
-/// AC-3, AC-4.
+/// AC-3.
 #[tokio::test(flavor = "multi_thread")]
 async fn it_is_held_awake_while_an_agent_works_and_let_go_afterwards() {
     let home = TestHome::new();
@@ -55,23 +46,18 @@ async fn it_is_held_awake_while_an_agent_works_and_let_go_afterwards() {
     };
     assert!(matches!(call(&home, start).await, Response::Session { .. }));
     until("held", async || state().await.1).await;
-    let service = home.daemon_pid();
-    assert_eq!(helpers(service).len(), 1);
+    let all = weavr_adapter::process_table().unwrap();
+    let own = all.iter().filter(|p| p.parent == home.daemon_pid());
+    let helpers = own.filter(|p| p.name.to_lowercase().contains("powershell"));
+    assert_eq!(helpers.count(), 0, "no helper program");
 
     call(&home, Request::AwakeSet { on: false }).await;
     assert_eq!(state().await, (false, false, true));
-    assert!(helpers(service).is_empty());
 
     call(&home, Request::AwakeSet { on: true }).await;
     until("held again", async || state().await.1).await;
-    let held = helpers(service);
-    // Long enough to be asked, and to be told no.
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    // Long enough to be told no.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(state().await, (true, true, true));
     ok(&home, &["daemon", "stop", "--yes"]);
-    until("gone", async || {
-        let all = weavr_adapter::process_table().unwrap();
-        !all.iter().any(|p| held.contains(&p.pid))
-    })
-    .await;
 }

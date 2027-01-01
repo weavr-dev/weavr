@@ -156,12 +156,12 @@ enum Does {
 
 /// A tool that somebody typed in a shell: what the shell itself was started with says nothing of it.
 #[derive(Debug, Clone)]
-struct Typed {
+pub(super) struct Typed {
     tool: Provider,
     /// The very one that ran there, where its line says where it is.
-    program: String,
-    args: Vec<String>,
-    folder: PathBuf,
+    pub(super) program: String,
+    pub(super) args: Vec<String>,
+    pub(super) folder: PathBuf,
 }
 
 pub(super) struct Chat {
@@ -490,8 +490,6 @@ impl Chat {
     /// What goes on in its session when the service ended, and where.
     pub fn open_tool(&self) -> Option<OpenTool> {
         let provider = Provider::ALL.into_iter().find(|p| p.id() == self.tool)?;
-        // Only such a one can take it up after the service ended.
-        conversations(provider)?;
         Some(OpenTool {
             provider,
             conversation: Some(self.now().conversation.clone()),
@@ -893,7 +891,7 @@ fn back_in_a_terminal(
 }
 
 /// The tool `pid` in the session of `spec`, if its person typed it in a shell there.
-fn typed(
+pub(super) fn typed(
     spec: &CommandSpec,
     tool: Option<Provider>,
     pid: u32,

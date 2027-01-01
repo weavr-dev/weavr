@@ -1,10 +1,9 @@
 //! The computer stays awake while an agent works (`session-17`): when that is, its owner's switch,
-//! and the system's own program that is asked for it.
+//! and who asks the system for it.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -60,24 +59,24 @@ impl Watch {
     }
 }
 
-/// The program that holds the system awake as long as it runs.
+/// Holds the system awake as long as it is there.
 #[derive(Debug, Default)]
 struct Held {
-    child: Option<Child>,
+    holder: Option<holder::Holder>,
     /// When the system refused.
     refused: Option<Instant>,
 }
 
 impl Held {
     fn is_held(&mut self) -> bool {
-        let Some(child) = &mut self.child else {
+        let Some(holder) = &mut self.holder else {
             return false;
         };
-        if matches!(child.try_wait(), Ok(None)) {
+        if holder.holds() {
             return true;
         }
         // It ends by itself only where it could not do it.
-        self.child = None;
+        self.holder = None;
         self.refused = Some(Instant::now());
         tracing::warn!("this system does not let Weavr keep it awake");
         false
@@ -88,8 +87,8 @@ impl Held {
         if self.is_held() || self.refused.is_some_and(|at| at.elapsed() < AGAIN) {
             return;
         }
-        match holder().stdin(Stdio::piped()).spawn() {
-            Ok(child) => (self.child, self.refused) = (Some(child), None),
+        match holder::Holder::new() {
+            Ok(holder) => (self.holder, self.refused) = (Some(holder), None),
             Err(e) => {
                 tracing::warn!(kind = ?e.kind(), "nothing here keeps the computer awake");
                 self.refused = Some(Instant::now());
@@ -98,73 +97,109 @@ impl Held {
     }
 
     fn release(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        self.holder = None;
+    }
+}
+
+/// Windows is asked by a thread of its own (ADR-0032): the wish ends with that.
+#[cfg(windows)]
+mod holder {
+    use std::sync::mpsc::{Sender, channel};
+    use std::thread::JoinHandle;
+
+    use crate::platform::keep_awake;
+
+    #[derive(Debug)]
+    pub(super) struct Holder {
+        /// The thread ends when this is gone.
+        ends: Option<Sender<()>>,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl Holder {
+        pub fn new() -> std::io::Result<Holder> {
+            let (ends, end) = channel::<()>();
+            let waits = move || {
+                if keep_awake(true) {
+                    let _ = end.recv();
+                    keep_awake(false);
+                }
+            };
+            let thread = std::thread::Builder::new().name("awake".to_owned());
+            Ok(Holder {
+                ends: Some(ends),
+                thread: Some(thread.spawn(waits)?),
+            })
+        }
+
+        pub fn holds(&mut self) -> bool {
+            self.thread.as_ref().is_some_and(|t| !t.is_finished())
+        }
+    }
+
+    impl Drop for Holder {
+        fn drop(&mut self) {
+            self.ends = None;
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
         }
     }
 }
 
-impl Drop for Held {
-    fn drop(&mut self) {
-        self.release();
+/// Elsewhere a program that the system brings for this is asked, and runs as long as it is needed.
+#[cfg(not(windows))]
+mod holder {
+
+    #[derive(Debug)]
+    pub(super) struct Holder(Child);
+
+    /// `-s` holds only while the computer is plugged in; `-w` ends it with this service.
+    #[cfg(target_os = "macos")]
+    fn command() -> Command {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command.args(["-s", "-w", &std::process::id().to_string()]);
+        command
+    }
+
+    /// `cat` ends when its input does, which is when this service is gone.
+    #[cfg(not(target_os = "macos"))]
+    fn command() -> Command {
+        let mut command = Command::new("systemd-inhibit");
+        let why = ["--what=idle", "--who=Weavr", "--why=An agent is working"];
+        command.args(why).args(["--mode=block", "cat"]);
+        command
+    }
+
+    impl Holder {
+        pub fn new() -> std::io::Result<Holder> {
+            let mut command = command();
+            command.stdin(Stdio::piped()).stdout(Stdio::null());
+            command.stderr(Stdio::null()).spawn().map(Holder)
+        }
+
+        pub fn holds(&mut self) -> bool {
+            matches!(self.0.try_wait(), Ok(None))
+        }
+    }
+
+    impl Drop for Holder {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
 }
 
-/// Asks Windows not to sleep for want of input, as long as the computer is plugged in, until whoever
-/// started it is gone: then its input ends. `0` is "on battery", and what cannot be read is not.
+/// Whether the computer runs on its battery.
 #[cfg(windows)]
-const HOLDS: &str = "$ErrorActionPreference='Stop'
-$w=Add-Type -PassThru -Namespace Weavr -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint state); [DllImport(\"kernel32.dll\")] public static extern bool GetSystemPowerStatus(byte[] status);'
-$end=[Console]::OpenStandardInput().ReadAsync((New-Object byte[] 1),0,1)
-do {
-  $power=New-Object byte[] 12
-  $read=$w::GetSystemPowerStatus($power)
-  $state=if($read -and $power[0] -eq 0){2147483648}else{2147483649}
-  if($w::SetThreadExecutionState($state) -eq 0){exit 1}
-} until ($end.Wait(30000))";
-
-#[cfg(windows)]
-fn holder() -> Command {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // The system's own, by its whole path: another one of that name may stand in `PATH`.
-    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let shell = PathBuf::from(windows).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let mut command = Command::new(shell);
-    command
-        .args(["-NoProfile", "-NonInteractive", "-Command", HOLDS])
-        .creation_flags(CREATE_NO_WINDOW);
-    quiet(command)
-}
-
-/// `-s` holds only while the computer is plugged in; `-w` ends it with this service.
-#[cfg(target_os = "macos")]
-fn holder() -> Command {
-    let mut command = Command::new("/usr/bin/caffeinate");
-    command.args(["-s", "-w", &std::process::id().to_string()]);
-    quiet(command)
-}
-
-/// `cat` ends when its input does, which is when this service is gone.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn holder() -> Command {
-    let mut command = Command::new("systemd-inhibit");
-    let why = ["--what=idle", "--who=Weavr", "--why=An agent is working"];
-    command.args(why).args(["--mode=block", "cat"]);
-    quiet(command)
-}
-
-fn quiet(mut command: Command) -> Command {
-    command.stdout(Stdio::null()).stderr(Stdio::null());
-    command
-}
-
-/// Whether the computer runs on its battery; only Linux has to be asked here.
 fn on_battery() -> bool {
-    if !cfg!(target_os = "linux") {
-        return false;
-    }
+    crate::platform::on_battery()
+}
+
+/// On a Mac the program itself sees to that.
+#[cfg(not(windows))]
+fn on_battery() -> bool {
     let supplies = std::fs::read_dir("/sys/class/power_supply");
     let online = supplies.into_iter().flatten().flatten().filter_map(|one| {
         let kind = std::fs::read_to_string(one.path().join("type")).ok()?;

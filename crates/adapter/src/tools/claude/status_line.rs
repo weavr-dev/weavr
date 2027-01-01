@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use weavr_types::{UsageLimit, tool_in};
 
-use super::resume::common;
+use super::resume::takes_more;
 use crate::Provider;
 use crate::template::plain_name;
 use crate::usage::percent;
@@ -84,7 +84,7 @@ pub fn with_status_line(program: Option<&str>, args: &[String], file: Option<&st
     };
     let at = end(&line);
     if let Some(file) = file
-        && common(program, &line).is_some()
+        && takes_more(program, &line)
         && !line[before..at].iter().any(speaks)
     {
         line.splice(at..at, [SETTINGS.to_owned(), file.to_owned()]);
@@ -194,6 +194,34 @@ mod tests {
         let told = with_status_line(Some("cmd.exe"), &shell, Some(FILE));
         assert_eq!(told[4..], ["--verbose", "--settings", FILE]);
         assert!(with_status_line(Some("codex"), &[], Some(FILE)).is_empty());
+    }
+
+    /// What Weavr knows of an option is enough; only where a word may be a command or an unknown
+    /// option's value nothing is added.
+    #[test]
+    fn a_line_with_more_options_gets_it_too() {
+        for given in [
+            "--name api --model opus --remote-control api --resume 0f0e0d0c-0b0a-4908-8706-050403020100",
+            "--add-dir ../a ../ışık",
+            "--allowedTools Bash Edit --debug",
+        ] {
+            assert_eq!(
+                line(given, Some("/w/f.json")),
+                format!("{given} --settings /w/f.json")
+            );
+        }
+        for given in [
+            "mcp list",
+            "--new-option x",
+            "-p hello",
+            "--remote-control -- fix",
+        ] {
+            let wanted = match given.split_once(" -- ") {
+                Some((before, task)) => format!("{before} --settings /w/f.json -- {task}"),
+                None => given.to_owned(),
+            };
+            assert_eq!(line(given, Some("/w/f.json")), wanted);
+        }
     }
 
     #[test]

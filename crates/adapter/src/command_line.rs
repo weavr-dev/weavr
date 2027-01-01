@@ -37,17 +37,14 @@ impl Options {
         let (_, before) = tool_in(program, args).filter(|(tool, _)| *tool == self.tool)?;
         let (mut kept, mut model, mut named) = (Vec::new(), None, None);
         let mut words = args.get(before..)?.iter();
-        let first = words.as_slice().first();
-        if self
-            .takes_up
-            .is_some_and(|command| first.is_some_and(|word| word == command))
-        {
-            let id = words.nth(1).filter(|id| !id.starts_with('-'))?;
-            named = Some(id.clone());
-        }
         while let Some(word) = words.next() {
             if word == "--" {
                 break;
+            }
+            if named.is_none() && self.takes_up == Some(word.as_str()) {
+                let id = words.next().filter(|id| !id.starts_with('-'))?;
+                named = Some(id.clone());
+                continue;
             }
             let (name, inline) = match word.split_once('=') {
                 Some((name, value)) if name.starts_with("--") => (name, Some(value)),
@@ -87,6 +84,12 @@ impl Options {
     pub fn split(&self, program: Option<&str>, args: &[String]) -> Option<(Vec<String>, Line)> {
         let line = self.read(program, args)?;
         Some((args[..line.before].to_vec(), line))
+    }
+
+    pub fn afresh(&self, program: Option<&str>, args: &[String]) -> Option<Vec<String>> {
+        let (mut out, line) = self.split(program, args)?;
+        out.extend(line.kept);
+        Some(out)
     }
 }
 

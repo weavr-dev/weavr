@@ -175,6 +175,7 @@ Usage: weavr agents [OPTIONS] [COMMAND]
 Commands:
   start     Start an agent in a terminal of its own
   wait      Wait until an agent is done or asks something
+  versions  List the versions of the installed agents, and how each updates itself
   features  Show what Weavr can do with the agent in a terminal
   explain   Show how Weavr reads the screen of the agent in a terminal
   template  Print the template Weavr reads a tool's screen with
@@ -218,6 +219,15 @@ Options:
       --json               Print the result as JSON, for scripts
       --timeout <SECONDS>  How many seconds to wait at most; 300 if you leave it out
   -h, --help               Show this help
+
+##### weavr agents versions
+List the versions of the installed agents, and how each updates itself
+
+Usage: weavr agents versions [OPTIONS]
+
+Options:
+      --json  Print the result as JSON, for scripts
+  -h, --help  Show this help
 
 ##### weavr agents features
 Show what Weavr can do with the agent in a terminal

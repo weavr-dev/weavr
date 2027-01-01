@@ -41,7 +41,7 @@ No. They run in the local service. They end when you end them, when you restart 
 
 ### What comes back after I restarted the computer?
 
-Workspaces, tabs, panes, shells and agents. Claude Code goes on with its conversation. A command that ran in a shell is not started again.
+Workspaces, tabs, panes, shells and agents. Claude Code, Codex, OpenCode and Antigravity go on with their conversation; another agent begins a new one when you press its button. A command that ran in a shell is not started again.
 
 ### Does Weavr start with the computer?
 

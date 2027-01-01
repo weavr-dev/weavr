@@ -175,6 +175,7 @@ Kullanım: weavr agents [SEÇENEKLER] [KOMUT]
 Komutlar:
   start     Kendi terminalinde yeni bir ajan başlat
   wait      Bir ajan işini bitirene ya da bir şey sorana kadar bekle
+  versions  Kurulu ajanların sürümlerini ve her birinin nasıl güncellendiğini listele
   features  Weavr'ın bir terminaldeki ajanla neler yapabildiğini göster
   explain   Weavr'ın bir terminaldeki ajanın ekranını nasıl okuduğunu göster
   template  Weavr'ın bir aracın ekranını okuduğu şablonu yazdır
@@ -218,6 +219,15 @@ Seçenekler:
       --json              Sonucu betikler için JSON olarak yaz
       --timeout <SANİYE>  En çok kaç saniye bekleneceği; yazmazsan 300
   -h, --help              Bu yardımı göster
+
+##### weavr agents versions
+Kurulu ajanların sürümlerini ve her birinin nasıl güncellendiğini listele
+
+Kullanım: weavr agents versions [SEÇENEKLER]
+
+Seçenekler:
+      --json  Sonucu betikler için JSON olarak yaz
+  -h, --help  Bu yardımı göster
 
 ##### weavr agents features
 Weavr'ın bir terminaldeki ajanla neler yapabildiğini göster

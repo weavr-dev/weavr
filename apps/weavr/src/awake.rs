@@ -9,7 +9,7 @@ use crate::ipc::{Connection, Request, Response};
 use crate::messages::Messages;
 
 /// From this contract on the service knows it.
-const KNOWS: u32 = 31;
+const KNOWS: u32 = 32;
 
 /// `turn`: on or off, if a person says so.
 pub(crate) async fn run(

@@ -44,6 +44,7 @@ A name has no spaces, no `@` and no `/`, and does not look like an id (`ses_…`
 | `weavr agents` | Lists the agents and whether one waits for you | `weavr agents` |
 | `weavr agents start` | Starts an agent, also with a first task | `weavr agents start codex "Review stock.py" --name review` |
 | `weavr agents wait` | Waits until it is done or asks something | `weavr agents wait review --timeout 600` |
+| `weavr agents versions` | Lists the versions of the installed agents, and how each updates itself | `weavr agents versions` |
 | `weavr agents features` | Shows what Weavr can do with the agent in a terminal | `weavr agents features api` |
 | `weavr agents explain` | Shows how Weavr reads its screen | `weavr agents explain api` |
 | `weavr agents template` | Prints the template Weavr reads a tool with | `weavr agents template claude-code` |

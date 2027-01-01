@@ -41,7 +41,7 @@ Hayır. Yerel serviste çalışırlar. Onları sen bitirince, Weavr'ı ya da bil
 
 ### Bilgisayarı yeniden başlatınca ne geri gelir?
 
-Çalışma alanları, sekmeler, paneller, kabuklar ve ajanlar. Claude Code konuşmasına devam eder. Kabukta çalışan bir komut yeniden başlatılmaz.
+Çalışma alanları, sekmeler, paneller, kabuklar ve ajanlar. Claude Code, Codex, OpenCode ve Antigravity konuşmasına devam eder; başka bir ajan, düğmesine bastığında yeni bir konuşmayla başlar. Kabukta çalışan bir komut yeniden başlatılmaz.
 
 ### Weavr bilgisayarla birlikte başlar mı?
 

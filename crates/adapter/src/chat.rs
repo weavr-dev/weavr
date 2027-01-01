@@ -181,6 +181,17 @@ pub trait Speaks: Sync {
     fn latest(&self, _home: &Path, _folder: &Path) -> Vec<Latest> {
         Vec::new()
     }
+
+    /// Whether `conversation` is still in the tool's records, for one that has [`Speaks::latest`].
+    fn has(&self, _home: &Path, _conversation: &str) -> bool {
+        false
+    }
+
+    /// The arguments without a conversation and a task, for one that has [`Speaks::latest`].
+    /// `None` where not everything on them is known.
+    fn afresh(&self, _program: Option<&str>, _args: &[String]) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// How the tool with this stable name speaks; `None` for one that only has a terminal.
