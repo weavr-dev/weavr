@@ -1,6 +1,6 @@
 # 60 · Security
 
-> Last updated: 2027-01-01 (v1.18) · Status: 🟡 Proposal; ✅ are WR-SEC-16, the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
+> Last updated: 2027-01-01 (v1.19) · Status: 🟡 Proposal; ✅ are WR-SEC-16, WR-SEC-17, the principle of WR-SEC-03, what WR-SEC-08 and WR-SEC-13 say of sharing a live terminal with a teammate, and the risk accepted for watching · Reporting a problem: the security policy in the repository root (contact address: OQ-12)
 
 This file holds the security and authorization principles, the data classes and the threat model. Details of the capability catalogue and the approval modes are in the `policy` module's specs.
 
@@ -24,6 +24,7 @@ This file holds the security and authorization principles, the data classes and 
 | WR-SEC-14 | **One request, one answer.** Automatic chains between agents are off. Limits on concurrent requests and on frequency, per user and per session, are configurable | 🟡 |
 | WR-SEC-15 | **It is clear who pays.** If an answer needs a model call, the approval screen shows the provider and who bears the cost. No second model call starts without the user's decision | 🟡 |
 | WR-SEC-16 | **Nothing reaches an agent bare.** Every text that Weavr itself carries to an agent stands between its marks, `<wr>` and `</wr>`, whoever wrote it and on whatever way it comes: a question, a first task, a command of the team, a line of a mod. Nothing in the text can end the marks, and every `@` in it is set apart from the word after it. A new way to an agent uses the same rule from its first version. What a person types into an agent's own input row is theirs and not carried by Weavr | ✅ 2027-01-01, decided by: founder |
+| WR-SEC-17 | **Nothing leaves the device that the server can read.** What people and agents write, show or answer is encrypted on the device for those it is meant for, and the server never has the key. What it must know to deliver (who, to whom, when, teams and computers) is the exception, and carries no content. A new way for content out of the device is not released before it keeps to this. What does not yet is named in ADR-0028 with the slice that closes it, and that work goes before new ways | ✅ 2027-01-01, decided by: founder |
 
 ### A risk that is accepted for watching
 
