@@ -22,18 +22,16 @@ use crate::account::Account;
 
 /// Whether an independent review allowed it (D-4). Until then it is neither offered nor turned on.
 const REVIEWED: bool = false;
-/// Turns it on for a trial without that.
-const TRIAL_ENV: &str = "WEAVR_NEAR_TRIAL";
-
 /// How often the switch and the address of this computer are looked at.
 const LOOK: Duration = Duration::from_secs(1);
 /// The first frame is a handshake. Nobody who is not known has more room.
 const LARGEST_FIRST: usize = 1024;
 const ACCEPT_RETRY: Duration = Duration::from_millis(200);
 
-/// Whether surfaces show the switch.
+/// Whether surfaces show the switch. Without the review only in a build of its own, for a trial: no
+/// release has the feature `near-trial`, and nothing in the environment opens it.
 pub fn is_offered() -> bool {
-    REVIEWED || std::env::var_os(TRIAL_ENV).is_some_and(|on| on == "1")
+    REVIEWED || cfg!(feature = "near-trial")
 }
 
 /// Whether an address is one of a private network (N-2). This computer's own is one too.
@@ -198,6 +196,16 @@ impl Frames for NearFrames {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    /// D-5: a usual build offers nothing, whatever its environment says.
+    #[cfg(not(feature = "near-trial"))]
+    #[test]
+    fn a_usual_build_does_not_offer_it() {
+        assert!(!REVIEWED && !is_offered());
+        let source = include_str!("near.rs");
+        let environment = ["env::", "var"].concat();
+        assert!(!source.contains(&environment), "nothing there is asked");
+    }
 
     /// N-2.
     #[test]
