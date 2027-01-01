@@ -1,6 +1,6 @@
 # 01 · Glossary
 
-> Last updated: 2027-01-01 (v1.26) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
+> Last updated: 2027-01-01 (v1.27) · Status: 🟡 Proposal; ownership becomes final as the first specs are approved · How the owning module is chosen: [`13`](13-modules.md)
 
 Code, file, message-field and command names are in English, and so are the documents (ADR-0015). Look here before you introduce a new name. A concept that is not in these tables is written in its spec as a 🟡 proposal and moves here when the spec is approved.
 
@@ -22,6 +22,9 @@ Code, file, message-field and command names are in English, and so are the docum
 | History bar | `history_bar` | The bar at the right of a terminal, on which what went by, one's own prompts and the pinned lines stand. As a setting: whether Claude Code draws so that the terminal keeps this history (🟡) | `session` (the setting), surface: desktop app (the bar) |
 | Chat view | `chat` | A session whose agent speaks through pipes and has no terminal, with the same conversation. A terminal becomes one and the other way around by a switch, CLI and GUI. Not a `conversation`: that is between a sender and a target (🟡) | `session` (the process), `adapter` (how a tool speaks) |
 | Keeping awake | `awake` | The local service asks the system not to go to sleep by itself while an agent works (🟡) | `session` |
+| Artifact | `artifact` | A page or document that an agent published, and the copy of it that Weavr keeps on this computer (🟡) | `session` |
+| Scheduled work | `job` | What an agent is started with, where, and on which days at what time (🟡) | `session` |
+| Server | `host` | A computer that the person reaches with their own `ssh`, and whose Weavr this window also shows (🟡, not built) | `session` |
 | Agent | `agent` | A supported AI tool running in a session | `adapter` |
 | Background work | `background` | A command, a monitor or a sub-agent that an agent's tool runs inside the agent's own terminal. Not a helper: that is a session of its own (🟡) | `adapter` |
 | Provider | `provider` | The tool that supplies the agent (for example a coding CLI) | `adapter` |
