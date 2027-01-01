@@ -94,7 +94,10 @@ pub const PROTOCOL: u32 = 1;
 /// 31: [`Request::ToolVersions`].
 ///
 /// 32: [`Request::Awake`], [`Request::AwakeSet`].
-pub const CONTRACT: u32 = 32;
+///
+/// 33: [`Request::Artifacts`], [`Request::ArtifactsSet`], [`Request::ArtifactPin`],
+/// [`Request::ArtifactDelete`].
+pub const CONTRACT: u32 = 33;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -497,6 +500,23 @@ pub enum Request {
     /// Holds at once. A person's.
     AwakeSet {
         on: bool,
+    },
+    /// What the agents here published (`session-19`); [`Response::Artifacts`], as for the three below.
+    /// A person's, for it tells of the work of other agents.
+    Artifacts,
+    /// What its person decided about the copies. Holds at once.
+    ArtifactsSet {
+        settings: crate::ArtifactSettings,
+    },
+    /// A copy with a pin is not deleted for time or room.
+    ArtifactPin {
+        id: String,
+        on: bool,
+    },
+    /// Deletes the copy, never what was published; without an id all of them.
+    ArtifactDelete {
+        #[serde(default)]
+        id: Option<String>,
     },
     /// Whether this computer tells the writer of a message that it was read, and hears it of others
     /// (`conversation-12` 4.4); [`Response::ReadNotes`], as for the one below. A service that locks no
@@ -1300,6 +1320,17 @@ pub enum Response {
         now: bool,
         /// This system has let Weavr do it, or was not asked yet.
         possible: bool,
+    },
+    Artifacts {
+        settings: crate::ArtifactSettings,
+        /// The newest first.
+        items: Vec<crate::ArtifactView>,
+        /// How many copies went by themselves, for time or room.
+        #[serde(default)]
+        gone: u32,
+        /// The stable name and the one for people of each tool that Weavr can hear it of.
+        #[serde(default)]
+        tools: Vec<(String, String)>,
     },
     ReadNotes {
         on: bool,

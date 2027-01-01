@@ -48,6 +48,7 @@
 //! ```
 
 mod account;
+mod artifacts;
 mod attach;
 mod computer;
 mod connection;
@@ -64,6 +65,7 @@ pub mod transport;
 mod watched;
 
 pub use account::{Account, Owner, account_file, is_safe_address, load_account};
+pub use artifacts::{ArtifactSettings, ArtifactView};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
 pub use computer::{now_ms, user_home};
 pub use connection::{

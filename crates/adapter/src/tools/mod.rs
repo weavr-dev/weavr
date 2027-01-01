@@ -133,6 +133,11 @@ pub(crate) trait Tool: Sync {
         None
     }
 
+    /// What it publishes, for a tool whose record says that.
+    fn publishes(&self) -> Option<Box<dyn crate::artifacts::Publishes>> {
+        None
+    }
+
     /// Its background work by name, for a tool that writes that down.
     fn tasks(&self) -> Option<Box<dyn Tasks>> {
         None
