@@ -651,6 +651,7 @@ mod tests {
             on: true,
             connected: connected
                 .map(|(i, label)| RemoteConnected {
+                    near: false,
                     browser_id: format!("rbr_{i}112131415161718191a1b1c"),
                     label: (*label).into(),
                     since_ms: now_ms() - 65 * 60_000,

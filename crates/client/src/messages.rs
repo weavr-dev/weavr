@@ -102,7 +102,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 35: `over_ssh` in [`Request::Hello`]; [`Request::Servers`], [`Request::ServerSet`],
 /// [`Request::ServerShow`], [`Request::ServerStart`].
-pub const CONTRACT: u32 = 35;
+///
+/// 36: [`Request::RemoteNear`]; `near` in a [`RemoteStatus`].
+pub const CONTRACT: u32 = 36;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -429,6 +431,11 @@ pub enum Request {
     /// and turning remote access on are a person's (OQ-19), the rest is not.
     RemoteStatus {},
     RemoteSet {
+        on: bool,
+    },
+    /// Lets paired devices also come straight in the same network (`remote-6`). Turning it on is a
+    /// person's.
+    RemoteNear {
         on: bool,
     },
     /// Makes the code that introduces one browser.
@@ -1665,6 +1672,17 @@ pub struct RemoteStatus {
     /// is from before it, and a surface shows none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notices: Option<bool>,
+    /// Whether paired devices may come straight in the same network (`remote-6`). `None`: not
+    /// offered, and a surface shows nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<RemoteNear>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteNear {
+    pub on: bool,
+    /// Where it listens now; `None` also where this computer is in no private network.
+    pub at: Option<String>,
 }
 
 /// One live sharing, and what came of it so far (`remote-2` R-7): a short visit counts as well.
@@ -1720,6 +1738,9 @@ pub struct RemoteConnected {
     pub browser_id: String,
     pub label: String,
     pub since_ms: i64,
+    /// It came straight, in the same network (`remote-6`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub near: bool,
 }
 
 /// A code as it is shown: `7K3M-Q2XV-9TBD-H4NE`. It never gets into a log or an error text.

@@ -110,6 +110,9 @@ struct Kept {
     /// Whose settings these are. A file that outlived a logout is worth nothing to the next.
     owner: Option<Owner>,
     on: bool,
+    /// Paired devices may also come straight to it in the same network (`remote-6`).
+    #[serde(default)]
+    near: bool,
     browsers: Vec<Browser>,
 }
 
@@ -117,6 +120,7 @@ impl Kept {
     /// The switches end with remote access and do not come back with it (`conversation-6` S-4,
     /// `conversation-9` S-3). What somebody turned off stays what they said.
     fn no_switches(&mut self) {
+        self.near = false;
         for browser in &mut self.browsers {
             browser.remote_approval = false;
             browser.remote_messages = browser.remote_messages.filter(|on| !on);
@@ -213,6 +217,19 @@ impl Store {
         if saved.is_err() {
             self.kept.on = false;
             self.kept.no_switches();
+        }
+        saved
+    }
+
+    pub fn is_near(&self) -> bool {
+        self.kept.on && self.kept.near
+    }
+
+    pub fn set_near(&mut self, near: bool) -> io::Result<()> {
+        self.kept.near = near && self.kept.on;
+        let saved = self.save();
+        if saved.is_err() {
+            self.kept.near = false;
         }
         saved
     }

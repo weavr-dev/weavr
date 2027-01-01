@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -64,12 +65,20 @@ fn within(span: Duration, times: &mut VecDeque<Instant>, most: usize, now: Insta
     fits
 }
 
+/// At the same time in the same network, and of those how many that have not shown who they are.
+const MAX_NEAR: usize = 8;
+const MAX_NEAR_UNKNOWN: usize = 2;
+/// Their place in [`Inner::minutes`].
+const NEAR: usize = 2;
+
 /// Which streams to end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which<'a> {
     All,
     /// Those of the owner's own browsers.
     Own,
+    /// Those that came straight, in the same network.
+    Near,
     /// By the browser's id.
     Browser(&'a str),
     /// By the grant's id.
@@ -112,6 +121,8 @@ pub struct RemoteAccess {
     typists: [Arc<()>; 2],
     /// Held while the secure store is read or changed.
     keys: Mutex<()>,
+    /// Where it listens in the network now.
+    near_at: Mutex<Option<SocketAddr>>,
 }
 
 struct Inner {
@@ -128,8 +139,9 @@ struct Inner {
     typed_by_others: BTreeSet<String>,
     streams: HashMap<u64, Open>,
     next: u64,
-    /// For the owner's own browsers, and for teammates: neither uses up what the other needs.
-    minutes: [LastMinute; 2],
+    /// For the owner's own browsers, for teammates, and for whoever finds the port in the network:
+    /// none uses up what another needs.
+    minutes: [LastMinute; 3],
     /// By the browser's id: who was here since remote access was turned on.
     visits: BTreeMap<String, Visit>,
     /// [`RemoteAccess::last_arrival`].
@@ -157,6 +169,8 @@ impl About {
 struct Open {
     about: About,
     cut: watch::Sender<Option<ByeReason>>,
+    /// It came straight, in the same network.
+    near: bool,
     /// Set once the browser proved that it is there.
     browser: Option<There>,
     /// An attempt with the pairing code is going on.
@@ -209,6 +223,7 @@ impl Inner {
             let meant = match which {
                 Which::All => true,
                 Which::Own => stream.about == About::Own,
+                Which::Near => stream.near,
                 Which::Browser(id) => {
                     let browser = stream.browser.as_ref();
                     stream.about == About::Own && browser.is_some_and(|b| b.shown.browser_id == id)
@@ -403,6 +418,7 @@ impl RemoteAccess {
             windows,
             typists: Default::default(),
             keys: Mutex::default(),
+            near_at: Mutex::default(),
             inner: Mutex::new(Inner {
                 account,
                 store,
@@ -829,7 +845,9 @@ impl RemoteAccess {
         let most = self.limits.calls_per_minute;
         let shared = about.is_shared();
         let alike = inner.streams.values();
-        let alike = alike.filter(|s| s.about.is_shared() == shared).count();
+        let alike = alike
+            .filter(|s| !s.near && s.about.is_shared() == shared)
+            .count();
         let calls = &mut inner.minutes[usize::from(shared)].calls;
         if alike >= self.limits.max_streams || !within_a_minute(calls, most, now) {
             return Err(RefuseReason::LimitExceeded);
@@ -840,6 +858,7 @@ impl RemoteAccess {
         let open = Open {
             about: about.clone(),
             cut,
+            near: false,
             browser: None,
             pairing: false,
         };
@@ -850,6 +869,70 @@ impl RemoteAccess {
             about,
             account,
             cut: ended,
+            near: false,
+        })
+    }
+
+    pub fn is_near_on(&self) -> bool {
+        self.inner().store.is_near()
+    }
+
+    /// Turning it off ends what came this way at once (N-1).
+    pub fn set_near(&self, on: bool) -> io::Result<()> {
+        let mut inner = self.inner();
+        if on && !inner.store.is_on() {
+            return Err(io::Error::other("remote access is off"));
+        }
+        if !on {
+            inner.cut(Which::Near, ByeReason::EndedByOwner);
+        }
+        inner.store.set_near(on)
+    }
+
+    pub(super) fn near_at(&self, at: Option<SocketAddr>) {
+        *self.near_at.lock().unwrap_or_else(PoisonError::into_inner) = at;
+    }
+
+    /// Where a paired device finds it in the network now.
+    pub fn near(&self) -> Option<SocketAddr> {
+        let at = *self.near_at.lock().unwrap_or_else(PoisonError::into_inner);
+        at.filter(|_| self.is_near_on())
+    }
+
+    /// Somebody in the same network came to the port (`remote-6` §4). Who it is shows only later.
+    pub fn admit_near(&self) -> Result<Ticket, RefuseReason> {
+        let access = self.me.upgrade().ok_or(RefuseReason::RemoteOff)?;
+        let mut inner = self.inner();
+        let inner = &mut *inner;
+        let account = inner.account.clone().ok_or(RefuseReason::RemoteOff)?;
+        if !inner.store.is_near() {
+            return Err(RefuseReason::RemoteOff);
+        }
+        let near = || inner.streams.values().filter(|s| s.near);
+        let unknown = near().filter(|s| s.browser.is_none()).count();
+        let full = near().count() >= MAX_NEAR || unknown >= MAX_NEAR_UNKNOWN;
+        let calls = &mut inner.minutes[NEAR].calls;
+        let most = self.limits.calls_per_minute;
+        if full || !within_a_minute(calls, most, Instant::now()) {
+            return Err(RefuseReason::LimitExceeded);
+        }
+        let stream = inner.next;
+        inner.next += 1;
+        let (cut, ended) = watch::channel(None);
+        let open = Open {
+            about: About::Own,
+            cut,
+            near: true,
+            browser: None,
+            pairing: false,
+        };
+        inner.streams.insert(stream, open);
+        Ok(Ticket {
+            gate: Gate { access, stream },
+            about: About::Own,
+            account,
+            cut: ended,
+            near: true,
         })
     }
 
@@ -945,11 +1028,16 @@ pub struct Ticket {
     about: About,
     account: Account,
     cut: watch::Receiver<Option<ByeReason>>,
+    near: bool,
 }
 
 impl Ticket {
     pub fn access(&self) -> &Arc<RemoteAccess> {
         &self.gate.access
+    }
+
+    pub fn is_near(&self) -> bool {
+        self.near
     }
 
     pub fn account(&self) -> &Account {
@@ -982,6 +1070,7 @@ impl Ticket {
         match &self.about {
             About::Share { grant_id, .. } => Purpose::Share { grant_id },
             About::Own if pairs => Purpose::Pair,
+            About::Own if self.near => Purpose::ConnectNear,
             About::Own => Purpose::Connect,
         }
     }
@@ -1013,7 +1102,12 @@ impl Ticket {
     pub fn may_shake(&self) -> bool {
         let access = self.access();
         let most = access.limits.handshakes_per_minute;
-        let shakes = &mut access.inner().minutes[usize::from(self.is_shared())].shakes;
+        let whose = if self.near {
+            NEAR
+        } else {
+            usize::from(self.is_shared())
+        };
+        let shakes = &mut access.inner().minutes[whose].shakes;
         within_a_minute(shakes, most, Instant::now())
     }
 
@@ -1118,6 +1212,7 @@ impl Ticket {
                 label: browser.shown(),
                 browser_id: browser.id,
                 since_ms: now,
+                near: self.near,
             },
             key: *key,
             since: Instant::now(),
