@@ -167,3 +167,21 @@ async fn what_claude_code_tells_its_status_line_is_known() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// `adapter-19` AC-3.
+#[tokio::test]
+async fn the_versions_of_the_tools_on_this_computer() {
+    let tools = Tools::new();
+    let mut conn = connected(tools.home.path()).await;
+    let Response::ToolVersions { tools: all } = conn.call(Request::ToolVersions).await.unwrap()
+    else {
+        panic!()
+    };
+    let of = |id: &str| all.iter().find(|t| t.tool == id).unwrap();
+    assert_eq!(of("antigravity").version.as_deref(), Some("1.5.30"));
+    assert_eq!(of("codex").version, None, "it does not say one in time");
+    let [program, word] = &of("codex").update[..] else {
+        panic!("{all:?}")
+    };
+    assert!(program.ends_with("codex.exe") && word == "update");
+}

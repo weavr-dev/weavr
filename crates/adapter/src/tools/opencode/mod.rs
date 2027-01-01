@@ -135,6 +135,10 @@ impl Tool for OpenCode {
         own.cloned().collect()
     }
 
+    fn updates(&self) -> &'static str {
+        "upgrade"
+    }
+
     /// In a new conversation; [`Tool::ask`] looks first whether the open one can be copied.
     fn args(&self, _q: &Question<'_>) -> Vec<String> {
         Own::new().args()

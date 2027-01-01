@@ -57,6 +57,7 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::HistoryBarSet { .. }
         | Request::ReadNotesSet { .. }
         | Request::Usage { .. }
+        | Request::ToolVersions
         | Request::ChatOpen { .. }
         | Request::ChatClose { .. }
         | Request::ChatRead { .. }

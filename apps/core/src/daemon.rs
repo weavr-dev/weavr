@@ -1063,6 +1063,7 @@ impl DaemonHandler {
             #[cfg(feature = "lock-messages")]
             Request::ReadNotesSet { on } => self.talk.set_read_notes(on),
             Request::Usage { look } => self.usage(look),
+            Request::ToolVersions => self.tool_versions(),
             Request::ChatOpen {
                 target,
                 drops_text,

@@ -90,7 +90,9 @@ pub const PROTOCOL: u32 = 1;
 /// 29: a chat of every [`Provider`](weavr_types::Provider); `modes` in a [`ChatView`].
 ///
 /// 30: [`Request::RemoteRename`]; `app` in a [`RemoteBrowser`].
-pub const CONTRACT: u32 = 30;
+///
+/// 31: [`Request::ToolVersions`].
+pub const CONTRACT: u32 = 31;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -731,6 +733,9 @@ pub enum Request {
     },
     /// Which AI tools take questions, and which others are followed; [`Response::AgentTools`].
     AgentTools,
+    /// Which versions of the AI tools are on this computer (`adapter-19`); [`Response::ToolVersions`].
+    /// Takes some seconds. A person's: it starts programs.
+    ToolVersions,
     /// How the screen of the agent in a session is read (`adapter-7`); [`Response::Json`].
     AgentExplain {
         target: String,
@@ -1409,6 +1414,9 @@ pub enum Response {
         detail: String,
         agent: Box<AgentView>,
     },
+    ToolVersions {
+        tools: Vec<ToolVersion>,
+    },
     AgentTools {
         /// The tools that take questions.
         answering: Vec<Provider>,
@@ -1433,6 +1441,20 @@ pub struct OtherTool {
     pub id: String,
     pub name: String,
     pub program: String,
+}
+
+/// An AI tool that is installed here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolVersion {
+    pub tool: String,
+    pub name: String,
+    /// `None`: it did not say one.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The program and arguments with which it updates itself, for a terminal; empty where Weavr does
+    /// not know them.
+    #[serde(default)]
+    pub update: Vec<String>,
 }
 
 /// One account of this computer, as its person sees it (`identity-3`).
