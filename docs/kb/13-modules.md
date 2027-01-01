@@ -1,6 +1,6 @@
 # 13 · Modules
 
-> Last updated: 2027-01-01 (v1.40) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
+> Last updated: 2027-01-01 (v1.41) · Status: 🟡 Proposal; the module list becomes final as the first specs are approved · Concept → owner: [`01`](01-glossary.md)
 
 This file holds three things: which module owns what, in which direction modules may depend on each other, and which spec comes in which step. The inside of a module is described in that module's specs, not here.
 
@@ -133,6 +133,9 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`session-15`](../specs/2026-12-31-session-15.md) | `session` | The history bar beside other agents | — | v1 (asked for by the founder, 2026-12-31; details under delegated approval), implemented |
 | [`session-16`](../specs/2026-12-31-session-16.md) | `session`, `adapter` | An agent as a chat instead of a terminal, behind a switch under Experimental | — | v1 (approved by the founder, 2026-12-31; details 🟡), implemented |
 | [`session-17`](../specs/2027-01-01-session-17.md) | `session` | The computer stays awake while an agent works | — | v1 (🟡, asked for by the founder, 2027-01-01; details under delegated approval), implemented |
+| [`session-19`](../specs/2027-01-01-session-19.md) | `adapter`, `session` | What agents publish is kept and can be looked at | — | v1 (✅ approved by the founder, 2027-01-01; details 🟡), implemented |
+| [`session-20`](../specs/2027-01-01-session-20.md) | `session` | An agent starts at a set time | — | v1 (✅ approved by the founder, 2027-01-01; details 🟡), implemented |
+| [`session-21`](../specs/2027-01-01-session-21.md) | `session` | Terminals on a server over SSH | — | v1 (✅ approved by the founder, 2027-01-01; details 🟡) |
 | [`adapter-1`](../specs/2026-12-21-adapter-1.md) | `adapter` | Adapter contract, feature report, local tools | B2 | v1, implemented |
 | [`adapter-2`](../specs/2026-12-22-adapter-2.md) | `adapter` | Agent stage read from the screen | — | v1, implemented |
 | [`adapter-3`](../specs/2026-12-22-adapter-3.md) | `adapter` | A skill that teaches agents to use Weavr | — | v1, implemented |
@@ -178,6 +181,7 @@ Status: **draft** (written, waiting for the founder's approval), **waiting** (no
 | [`remote-3`](../specs/2026-12-26-remote-3.md) | `remote` (🟡 new), `protocol` | The owner's browser lists helpers and background work, looks into one piece, and shows the icon of an agent's program | B6, own devices only | ✅ v1 (2026-12-26, founder), v1.1 (🟡, the icons; details under delegated approval), implemented |
 | [`remote-4`](../specs/2026-12-26-remote-4.md) | `remote` (🟡 new) | Pairing a browser with a picture (QR code) of the code, and copying the code | B6, own devices only | ✅ v1 (2026-12-26, founder), details under delegated approval |
 | [`remote-5`](../specs/2026-12-28-remote-5.md) | `remote` (🟡 new), `protocol` | The owner's list of computers says where remote access is off, and does not offer to open it | B6, own devices only | v1 (🟡, asked for by the founder 2026-12-28; details under delegated approval), implemented |
+| [`remote-6`](../specs/2027-01-01-remote-6.md) | `remote` (🟡 new) | Straight to your computer in the same network | B6, own devices only | v1 (✅ approved by the founder, 2027-01-01; details 🟡) |
 | [`update-1`](../specs/2026-12-23-update-1.md) | `update` (🟡 new) | Automatic updates | B4 | v1, implemented |
 | [`update-2`](../specs/2026-12-24-update-2.md) | `update` | One button for updates, and version numbers that rise | — | v1, implemented |
 | [`update-3`](../specs/2026-12-26-update-3.md) | `update` | An update needs the same SHA-256 at weavr.dev and at GitHub (ADR-0023) | — | v1 (goal decided by the founder, 2026-12-26; details under delegated approval), implemented |
