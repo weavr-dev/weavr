@@ -4,10 +4,9 @@ use std::io;
 
 use weavr_types::Continues;
 
-use crate::connection::{Connection, read_control, send_control};
+use crate::connection::{Connection, Stream, read_control, send_control};
 use crate::frame;
 use crate::messages::{Request, Response, SessionView};
-use crate::transport::ClientStream;
 
 /// What an attached view receives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,11 +46,11 @@ pub struct Attached {
 }
 
 pub struct AttachReader {
-    inner: tokio::io::ReadHalf<ClientStream>,
+    inner: tokio::io::ReadHalf<Stream>,
 }
 
 pub struct AttachWriter {
-    inner: tokio::io::WriteHalf<ClientStream>,
+    inner: tokio::io::WriteHalf<Stream>,
 }
 
 impl Attached {

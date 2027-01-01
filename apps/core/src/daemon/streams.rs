@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use weavr_client::question_ends;
 use weavr_policy::Capability;
 use weavr_protocol::remote::{
-    AgentStage, AgentState, RemoteError, SWITCH_FEATURE, StateBody, WorkBody,
+    AgentStage, AgentState, RemoteError, SWITCH_FEATURE, ServerSessionState, ServerState,
+    StateBody, WorkBody,
 };
 use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody, RemoteSwitchBody};
 use weavr_session::{
@@ -261,6 +262,31 @@ fn saved(reply: std::io::Result<Response>, failed: &str) -> Response {
     })
 }
 
+/// A server as the owner's phone and browser are told of it.
+fn server(view: weavr_client::ServerView) -> ServerState {
+    let sessions = view.sessions.into_iter().map(|one| {
+        let folder = one.workspace.to_string_lossy();
+        // It may be a path of another system.
+        let workspace = folder.rsplit(['/', '\\']).find(|part| !part.is_empty());
+        ServerSessionState {
+            workspace: workspace.unwrap_or_default().to_owned(),
+            id: one.id,
+            name: one.alias,
+            agent: one.agent.map(|name| AgentState {
+                name,
+                stage: one.stage.map(stage),
+            }),
+            shown_by: one.view,
+        }
+    });
+    ServerState {
+        name: view.name,
+        here: view.here,
+        trouble: view.trouble,
+        sessions: sessions.collect(),
+    }
+}
+
 /// The joined stream, and this computer's key for it.
 async fn join(
     ticket: &Ticket,
@@ -341,6 +367,11 @@ impl Local for DaemonHandler {
         state
     }
 
+    fn state_for_owner(&self) -> StateBody {
+        let servers = self.servers_seen().into_iter().map(server).collect();
+        state::with_servers(self.state(), servers)
+    }
+
     fn process(&self, session_id: &str) -> Result<Arc<PtyProcess>, RemoteError> {
         let info = self.running(session_id)?;
         self.registry.process(&info.id).ok_or(RemoteError::NotFound)
@@ -361,6 +392,19 @@ impl Local for DaemonHandler {
         };
         match self.start_session(None, spec, size) {
             Response::Session { session } => Ok(session.id),
+            _ => Err(RemoteError::StartFailed),
+        }
+    }
+
+    fn show_server(
+        &self,
+        server: &str,
+        session_id: &str,
+        size: TermSize,
+    ) -> Result<String, RemoteError> {
+        match DaemonHandler::show_server(self, server, Some(session_id), None, size) {
+            Response::Session { session } => Ok(session.id),
+            Response::NotFound => Err(RemoteError::NotFound),
             _ => Err(RemoteError::StartFailed),
         }
     }

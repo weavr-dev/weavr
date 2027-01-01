@@ -252,6 +252,7 @@ mod tests {
             protocol: PROTOCOL,
             client_version: "test".into(),
             cookie: daemon.cookie,
+            over_ssh: false,
         };
         send_control(&mut stream, &hello).await.unwrap();
         let welcome: Response = read_control(&mut stream).await.unwrap();
@@ -418,7 +419,11 @@ mod tests {
         let start = Instant::now();
         let caller = loop {
             let caller = Caller::of(Some(program.id()));
-            if caller.0.as_ref().is_some_and(|process| process.runs()) {
+            if caller
+                .process
+                .as_ref()
+                .is_some_and(|process| process.runs())
+            {
                 break caller;
             }
             assert!(start.elapsed() < Duration::from_secs(30), "it never ran");

@@ -65,6 +65,13 @@ impl Held {
         self.capabilities.contains(&capability)
     }
 
+    /// Whether it reaches this session of this device. One that shows a server is reached by a share
+    /// of its own only: nobody who shared a folder meant the server too (`session-21` H-9).
+    pub fn reaches_view(&self, session: &crate::SessionView, workspace_key: &str) -> bool {
+        let meant = || matches!(self.scope(), Some(Scope::Session(_)));
+        self.reaches(&session.id, workspace_key) && (!session.shows_a_server() || meant())
+    }
+
     /// Whether it reaches a session of this device, by the rule the relay uses too.
     pub fn reaches(&self, session: &str, workspace_key: &str) -> bool {
         let Some(scope) = self.scope() else {

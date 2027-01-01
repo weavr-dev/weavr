@@ -18,10 +18,21 @@ use crate::conversation::{Choice, Owner};
 /// The local service as a stream uses it. The calls may block for a moment.
 pub trait Local: Send + Sync + 'static {
     fn state(&self) -> StateBody;
+    /// The same with the servers of its owner, who alone is shown them: to look starts `ssh`.
+    fn state_for_owner(&self) -> StateBody {
+        self.state()
+    }
     /// The running session with this id; never by its name.
     fn process(&self, session_id: &str) -> Result<Arc<PtyProcess>, RemoteError>;
     /// Starts the default shell in a stored workspace and gives the session's id.
     fn start(&self, workspace: &str, size: TermSize) -> Result<String, RemoteError>;
+    /// Shows a terminal of one of its owner's servers in a session here, whose id comes back.
+    fn show_server(
+        &self,
+        server: &str,
+        session_id: &str,
+        size: TermSize,
+    ) -> Result<String, RemoteError>;
     fn rename(&self, session_id: &str, name: &str) -> Result<(), RemoteError>;
     fn terminate(&self, session_id: &str) -> Result<(), RemoteError>;
     /// What a piece of background work of an agent here did so far. Only read.
@@ -142,9 +153,22 @@ fn has(gate: &Gate, switch: Switch) -> Result<(), No> {
 /// A request that takes a while.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
-    Start { workspace: String, size: TermSize },
-    Rename { session_id: String, name: String },
-    Terminate { session_id: String },
+    Start {
+        workspace: String,
+        size: TermSize,
+    },
+    ShowServer {
+        server: String,
+        session_id: String,
+        size: TermSize,
+    },
+    Rename {
+        session_id: String,
+        name: String,
+    },
+    Terminate {
+        session_id: String,
+    },
     Decide(Press),
     Write(Letter),
 }
@@ -154,6 +178,13 @@ impl Op {
     pub fn run(self, local: &dyn Local, gate: &Gate) -> Result<Option<String>, No> {
         match self {
             Op::Start { workspace, size } => return Ok(Some(local.start(&workspace, size)?)),
+            Op::ShowServer {
+                server,
+                session_id,
+                size,
+            } => {
+                return Ok(Some(local.show_server(&server, &session_id, size)?));
+            }
             Op::Rename { session_id, name } => local.rename(&session_id, &name)?,
             Op::Terminate { session_id } => local.terminate(&session_id)?,
             Op::Decide(press) => decide(&press, local, gate)?,

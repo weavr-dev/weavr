@@ -21,6 +21,9 @@ use weavr_client::{HeldBy, Owner, grants_file};
 
 /// Why the caller may not change grants or pass gates.
 pub fn person_check(caller: &Caller, session_pids: &[u32]) -> Result<(), &'static str> {
+    if caller.is_over_ssh() {
+        return Err("refused_over_ssh");
+    }
     let Some(pid) = caller.pid() else {
         return Err("caller_unverified");
     };

@@ -5,7 +5,12 @@ use std::io;
 use crate::frame;
 use crate::messages::{CONTRACT, DaemonFile, PROTOCOL, Request, Response, SessionView};
 use crate::paths::StatePaths;
-use crate::transport::{self, ClientStream};
+use crate::transport;
+
+/// Both directions of a connection, whatever carries it.
+pub trait ReadWrite: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> ReadWrite for T {}
+pub(crate) type Stream = Box<dyn ReadWrite>;
 
 /// This build: the version, and in a release also the commit it was made from.
 /// A surface is built in a repository of its own and finds that repository's commit here, so
@@ -59,7 +64,7 @@ pub enum ConnectError {
 
 /// An authenticated connection to the service.
 pub struct Connection {
-    pub(crate) stream: ClientStream,
+    pub(crate) stream: Stream,
     pub daemon_version: String,
     /// What the service can be asked; see [`Connection::is_older`].
     pub contract: u32,
@@ -69,6 +74,17 @@ pub struct Connection {
 
 /// Connects to the running service; [`ConnectError::NotRunning`] if there is none.
 pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
+    welcomed(greet(paths, false).await?).await
+}
+
+/// The same for what came over `ssh` (`session-21`), with the words of the service as they are.
+pub(crate) async fn greet_over_ssh(paths: &StatePaths) -> Result<(Stream, Response), ConnectError> {
+    let mut stream = greet(paths, true).await?;
+    let welcome = read_control(&mut stream).await?;
+    Ok((stream, welcome))
+}
+
+async fn greet(paths: &StatePaths, over_ssh: bool) -> Result<Stream, ConnectError> {
     if !paths.daemon_file.exists() || !paths.service_alive() {
         return Err(ConnectError::NotRunning);
     }
@@ -81,10 +97,16 @@ pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
         protocol: PROTOCOL,
         client_version: BUILD.to_owned(),
         cookie: daemon.cookie.clone(),
+        over_ssh,
     };
     send_control(&mut stream, &hello)
         .await
         .map_err(|_| ConnectError::NotRunning)?;
+    Ok(Box::new(stream))
+}
+
+/// Waits for the service to say who it is.
+pub(crate) async fn welcomed(mut stream: Stream) -> Result<Connection, ConnectError> {
     match read_control::<_, Response>(&mut stream).await {
         Ok(Response::Welcome {
             daemon_version,
@@ -99,6 +121,12 @@ pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
         Ok(Response::Rejected { daemon_version, .. }) => {
             Err(ConnectError::Incompatible { daemon_version })
         }
+        Ok(Response::Error { code }) if code == "service_too_old" => {
+            Err(ConnectError::Incompatible {
+                daemon_version: String::new(),
+            })
+        }
+        Ok(Response::Error { .. }) => Err(ConnectError::NotRunning),
         Ok(other) => Err(ConnectError::Io(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unexpected {other:?}"),

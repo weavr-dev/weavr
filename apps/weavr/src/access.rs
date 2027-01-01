@@ -839,7 +839,7 @@ async fn say_what_still_reaches(
             Some(Scope::Session(_)) if beside(g.grantee.as_deref(), who) => "revoke.still_terminal",
             _ => continue,
         };
-        if g.holds(&now) && g.reaches(&session.id, &key) {
+        if g.holds(&now) && g.reaches_view(&session, &key) {
             let who = match &g.grantee {
                 Some(login) => format!("@{}", printable(login)),
                 None => m.fmt("grant.everyone", &[("team", &printable(&g.team))]),

@@ -89,6 +89,9 @@ pub enum Command {
         json: bool,
     },
     Mcp,
+    /// Only for `ssh` on another computer (`session-21`).
+    #[command(hide = true)]
+    RelayStdio,
     Login {
         #[arg(long)]
         server: Option<String>,

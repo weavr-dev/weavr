@@ -363,6 +363,11 @@ async fn interface(
 
 async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outcome {
     let paths = StatePaths::resolve().map_err(|e| unexpected(m, e))?;
+    if matches!(command, Some(Command::RelayStdio)) {
+        let (input, output) = (tokio::io::stdin(), tokio::io::stdout());
+        let carried = weavr_client::relay(&paths, program, input, output).await;
+        return carried.map_err(|e| unexpected(m, e));
+    }
     let Some(command) = command else {
         return open_interface(&paths, m, program).await;
     };
@@ -566,6 +571,7 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
             let answer = (on || off).then_some(on);
             crate::count::run(&mut conn, m, answer, json).await
         }
+        Command::RelayStdio => Ok(()),
         Command::Mcp => crate::mcp::serve(conn, &paths, m).await,
         Command::Login { server, name, dev } => log_in(&paths, m, server, name, dev).await,
         Command::Logout { all: false } => logout(&mut conn, &paths, m).await,

@@ -1450,6 +1450,7 @@
   "help.arg.remote.messages.browser": "Telefonun ya da tarayıcının adı ya da kimliği; weavr remote gösterir",
   "help.cmd.daemon": "Terminallerini çalışır tutan yerel servisi durdur",
   "help.cmd.daemon.stop": "Yerel servisi durdur; çalıştırdığı bütün terminaller sonlanır",
+  "help.cmd.relay-stdio": "Başka bilgisayardaki uygulamayı buradaki Weavr'a bağla; uygulama bunu ssh ile çalıştırır",
   "help.cmd.daemon.run": "Yerel servisi burada çalıştır; weavr bunu kendiliğinden yapar",
   "tui.ended.code": "Bitti, çıkış kodu {code}",
   "tui.ended.unknown": "Bitti",
