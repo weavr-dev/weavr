@@ -425,14 +425,16 @@ impl SessionRegistry {
     }
 
     /// Stops the process and waits up to five seconds for it to end. Neither its last screen
-    /// nor what was started is kept: who ends it has seen it and is done with it.
+    /// nor what was started is kept: who ends it has seen it and is done with it. Nor is its
+    /// exit code: how a program ends that somebody closed is no error of its own.
     pub fn terminate(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
-        let ended = self.end(id)?;
+        let ended = self.stop(id)?;
         self.forget(id)?;
         Ok(ended)
     }
 
-    /// The same because the service stops: its owner did not mean this session.
+    /// Ends it and keeps what was started, as when the service stops: its owner did not mean
+    /// this session then.
     pub fn stop(&self, id: &SessionId) -> Result<SessionInfo, SessionError> {
         let mut sessions = lock(&self.inner.sessions);
         if let Some(entry) = sessions.iter_mut().find(|e| &e.info.id == id) {
