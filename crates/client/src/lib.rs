@@ -77,7 +77,7 @@ pub use messages::{
     OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
     RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
     ShareWhat, ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView, ToolUsage,
-    UpdateView, UsageLook, WentOn, WorkspaceView,
+    ToolVersion, UpdateView, UsageLook, WentOn, WorkspaceView,
 };
 pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;

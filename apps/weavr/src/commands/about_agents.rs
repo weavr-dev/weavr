@@ -5,8 +5,8 @@ use std::time::Duration;
 use weavr_types::{AgentState, AnswerSource, Child, Kind};
 
 use super::{
-    EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, Failure, Outcome, call, core_failure,
-    failure, print_json, printable, resolve_target, unexpected,
+    EXIT_REFUSED, EXIT_TIMED_OUT, EXIT_UNEXPECTED, EXIT_UNREACHABLE, Failure, Outcome, call,
+    core_failure, failure, print_json, printable, resolve_target, unexpected,
 };
 use crate::agents::{self, AgentJson, AnswerJson};
 use crate::ipc::{Asker, Connection, FeatureView, Request, Response};
@@ -286,4 +286,54 @@ pub(super) async fn ask_agent(
     };
     eprintln!("{}", m.get(source));
     Ok(())
+}
+
+/// From this contract on the service knows the versions.
+const KNOWS_VERSIONS: u32 = 31;
+
+/// `weavr agents versions` (`adapter-19`).
+pub(super) async fn agents_versions(conn: &mut Connection, m: &Messages, json: bool) -> Outcome {
+    if conn.contract < KNOWS_VERSIONS {
+        return Err(failure(EXIT_UNEXPECTED, m.get("error.older_service")));
+    }
+    let tools = match call(conn, m, Request::ToolVersions).await? {
+        Response::ToolVersions { tools } => tools,
+        Response::Error { code } if code == "refused_from_session" => {
+            return Err(failure(EXIT_REFUSED, m.get("error.refused_from_session")));
+        }
+        other => return Err(unexpected(m, format!("{other:?}"))),
+    };
+    if json {
+        return print_json(&tools, m);
+    }
+    if tools.is_empty() {
+        println!("{}", m.get("agents.versions_none"));
+        return Ok(());
+    }
+    let mut lines = vec![m.get("agents.versions_header")];
+    for tool in &tools {
+        let unknown = || m.get("agents.version_unknown");
+        let version = tool.version.clone().unwrap_or_else(unknown);
+        lines.push(format!(
+            "  {}\t{version}\t{}",
+            printable(&tool.name),
+            update_line(&tool.update)
+        ));
+    }
+    println!("{}", aligned(&lines.join("\n")));
+    Ok(())
+}
+
+/// The command as a person types it: without the folder of the program.
+fn update_line(words: &[String]) -> String {
+    let name = |word: &String| {
+        let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+        name.trim_end_matches(".exe")
+            .trim_end_matches(".js")
+            .to_owned()
+    };
+    match words {
+        [.., program, word] => format!("{} {word}", printable(&name(program))),
+        _ => String::new(),
+    }
 }

@@ -16,7 +16,8 @@ use self::about_account::{
     devices_rename, log_in, logout, logout_all, status, whoami,
 };
 use self::about_agents::{
-    agents_explain, agents_features, agents_list, agents_template, agents_wait, ask_agent,
+    agents_explain, agents_features, agents_list, agents_template, agents_versions, agents_wait,
+    ask_agent,
 };
 use self::about_sessions::{
     daemon_stop, describe, list, rename, said_started, start, terminate, workspace_list,
@@ -472,6 +473,10 @@ async fn execute(command: Option<Command>, m: &Messages, program: &Path) -> Outc
                 }),
             ..
         } => agents_wait(&mut conn, m, &target, json, timeout).await,
+        Command::Agents {
+            action: Some(AgentsAction::Versions { json }),
+            ..
+        } => agents_versions(&mut conn, m, json).await,
         Command::Agents {
             action: Some(AgentsAction::Features { target, json }),
             ..

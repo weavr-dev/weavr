@@ -44,6 +44,7 @@ Adda boşluk, `@` ve `/` olmaz; ad bir kimliğe (`ses_…`) de benzemez. İki te
 | `weavr agents` | Ajanları ve seni bekleyen olup olmadığını listeler | `weavr agents` |
 | `weavr agents start` | Ajan başlatır, istersen ilk göreviyle | `weavr agents start codex "stock.py dosyasını incele" --name review` |
 | `weavr agents wait` | İşi bitene ya da bir şey sorana kadar bekler | `weavr agents wait review --timeout 600` |
+| `weavr agents versions` | Kurulu ajanların sürümlerini ve her birinin nasıl güncellendiğini listeler | `weavr agents versions` |
 | `weavr agents features` | Weavr'ın bir terminaldeki ajanla neler yapabildiğini gösterir | `weavr agents features api` |
 | `weavr agents explain` | Weavr'ın ajanın ekranını nasıl okuduğunu gösterir | `weavr agents explain api` |
 | `weavr agents template` | Weavr'ın bir aracı okuduğu şablonu yazdırır | `weavr agents template claude-code` |

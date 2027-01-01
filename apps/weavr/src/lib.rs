@@ -501,6 +501,10 @@ pub enum AgentsAction {
         #[arg(long, default_value_t = 300)]
         timeout: u64,
     },
+    Versions {
+        #[arg(long)]
+        json: bool,
+    },
     Features {
         target: String,
         #[arg(long)]

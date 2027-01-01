@@ -8,6 +8,9 @@ use super::DaemonHandler;
 use crate::ipc::{AgentAnswer, AgentView, Asker, Caller, FeatureView, Request, Response, refusal};
 use crate::own_agents;
 
+/// So long all tools together may take to say their versions (`adapter-19` V-1).
+const VERSION_LIMIT: Duration = Duration::from_secs(5);
+
 /// What the asked agent is told about who asks; not shown to people.
 fn described(asker: Asker) -> &'static str {
     match asker {
@@ -158,6 +161,21 @@ impl DaemonHandler {
         let file = self.paths.agents_dir().join(format!("{id}.json"));
         let value = serde_json::json!({"tool": id, "text": text, "file": file});
         Ok(Response::Json { value })
+    }
+
+    /// `adapter-19` V-1.
+    pub(super) fn tool_versions(&self) -> Response {
+        let known = Templates::load(Some(&self.paths.agents_dir()));
+        let tools = weavr_adapter::versions(&known, VERSION_LIMIT).into_iter();
+        let tools = tools.map(|tool| weavr_client::ToolVersion {
+            tool: tool.id,
+            name: tool.name,
+            version: tool.version,
+            update: tool.update,
+        });
+        Response::ToolVersions {
+            tools: tools.collect(),
+        }
     }
 
     fn agent_tools(&self) -> Response {
