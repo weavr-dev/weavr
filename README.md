@@ -138,7 +138,7 @@ On Linux it is `sha256sum file.tar.gz`, on macOS `shasum -a 256 file.tar.gz`. Th
 
 ## What Weavr connects to
 
-By itself Weavr looks for one thing: once a day it asks weavr.dev for a newer version. Only if there is one, it also asks github.com, and installs it if both name the same file. The requests say nothing about you, your terminals or your projects, and `weavr update --off` turns them off. Every other connection begins with something you do:
+By itself Weavr looks for one thing: every hour it asks weavr.dev for a newer version. Only if there is one, it also asks github.com, and installs it if both name the same file. The requests say nothing about you, your terminals or your projects, and `weavr update --off` turns them off. Every other connection begins with something you do:
 
 - After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`.
   - **What the server keeps:** your GitHub account, the names of your computers and your teams, the public key of each of your computers, the permissions you gave, and for each question who asked whom, about which terminal and when.

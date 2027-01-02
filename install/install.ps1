@@ -13,7 +13,7 @@
 #   WEAVR_VERSION         a release (default: latest)
 #   WEAVR_INSTALL_DIR     where the two programs go
 #   WEAVR_NO_MODIFY_PATH  1 leaves the user's PATH alone
-#   WEAVR_NO_AUTO_UPDATE  1 turns off the daily look for a new version (weavr update --off)
+#   WEAVR_NO_AUTO_UPDATE  1 turns off the hourly look for a new version (weavr update --off)
 #   WEAVR_RELEASES_URL    where releases come from (tests)
 #   WEAVR_TEST_ENV_KEY    a registry key under HKCU used instead of Environment (tests)
 #
@@ -140,7 +140,7 @@ try {
         Say "the programs go into {0}, and that folder onto your PATH if it is not there." "programlar {0} klas\u00f6r\u00fcne konur; bu klas\u00f6r PATH'inde yoksa eklenir." $dir
     }
     if ($env:WEAVR_NO_AUTO_UPDATE -ne "1") {
-        Say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" "sen kapatmad\u0131k\u00e7a Weavr g\u00fcnde bir kez weavr.dev'de yeni s\u00fcr\u00fcme bakar ve onu kurar. Kapatmak i\u00e7in: weavr update --off"
+        Say "unless you turn it off, Weavr looks on weavr.dev every hour for a new version and installs it. To turn it off: weavr update --off" "sen kapatmad\u0131k\u00e7a Weavr saatte bir weavr.dev'de yeni s\u00fcr\u00fcme bakar ve onu kurar. Kapatmak i\u00e7in: weavr update --off"
     }
     # Whoever changed what weavr.dev offers would have to change the release at GitHub as well.
     # The address is made here and not read from the list. Weavr's own updates ask the same.

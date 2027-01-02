@@ -13,7 +13,7 @@ Hesapsızken terminallerinle arana giren bir sunucu yoktur: bilgisayarında çal
 
 | Ne zaman | Nereye | Orada ne öğrenilir |
 | --- | --- | --- |
-| Günde bir kez, kendiliğinden | weavr.dev, en yeni sürüm için | Bir Weavr'ın sorduğu ve uygulamanın kurulu olup olmadığı. Yeni sürümü alırken hangi sistem için olduğu da |
+| Saatte bir, kendiliğinden | weavr.dev, en yeni sürüm için | Bir Weavr'ın sorduğu ve uygulamanın kurulu olup olmadığı. Yeni sürümü alırken hangi sistem için olduğu da |
 | Yalnızca yeni bir sürüm varsa | GitHub, aynı dosyayı mı gösteriyor diye | Bir Weavr'ın bu sürüme geçmek üzere olduğu. Uygulamada hangi sistem için olduğu da |
 | Uygulamada galeriyi açınca | Liste ve açtığın kaydın README'si için weavr.dev, kurduğun şey için GitHub | weavr.dev'de birinin galeriyi ve hangi kayıtları açtığı. GitHub'da ne kurduğun |
 | Bir [ekip mesajında](team-messages.md) `#` yazınca | GitHub, bilgisayarındaki `gh` programı üzerinden | Çalışma alanlarının hangi depolara ait olduğu, en çok beşi, ve oradaki hesabın |

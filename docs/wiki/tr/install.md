@@ -119,7 +119,7 @@ Kurulumu çalıştırmadan önce şu değişkenlerden birini ayarla:
 | `WEAVR_VERSION` | En yenisini değil, bu sürümü kurar. Uygulama için geçerli değildir, o hep en yeni sürümüyle gelir |
 | `WEAVR_INSTALL_DIR` | Programları bu klasöre koyar |
 | `WEAVR_NO_MODIFY_PATH` | Değeri `1` olunca PATH'ine dokunmaz (Windows) |
-| `WEAVR_NO_AUTO_UPDATE` | Değeri `1` olunca [günde bir kez yeni sürüme bakmayı](update-and-uninstall.md) kapatır, uygulama için de |
+| `WEAVR_NO_AUTO_UPDATE` | Değeri `1` olunca [saatte bir yeni sürüme bakmayı](update-and-uninstall.md) kapatır, uygulama için de |
 
 PowerShell'de, kuran satırdan önce:
 

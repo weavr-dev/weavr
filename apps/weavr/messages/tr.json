@@ -1201,7 +1201,7 @@
   "tui.updates.current": "{build} · güncel",
   "tui.updates.available": "{build}",
   "tui.updates.ready": "{build} hazır",
-  "tui.updates.about_automatic": "Weavr günde bir kez weavr.dev'de yeni sürüme bakar ve GitHub da aynı dosyayı gösteriyorsa onu kurar. Bunun için hiçbir terminal bitmez.",
+  "tui.updates.about_automatic": "Weavr saatte bir weavr.dev'de yeni sürüme bakar ve GitHub da aynı dosyayı gösteriyorsa onu kurar. Bunun için hiçbir terminal bitmez.",
   "tui.updates.about_look": "weavr.dev'e şimdi sorar, henüz bir şey kurmaz.",
   "tui.updates.about_look_install": "weavr.dev'e şimdi sorar ve yeni olanı kurar. Bunun için hiçbir terminal bitmez.",
   "tui.updates.about_build": "Bu, {commit} derlemesi.",
