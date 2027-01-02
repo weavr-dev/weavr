@@ -227,6 +227,7 @@ async fn a_conversation_that_is_open_behind_env_is_not_opened_twice() {
         let request = Request::ChatOpen {
             target: started.id.clone(),
             drops_text: false,
+            begins: None,
             cols: 80,
             rows: 24,
         };
@@ -248,6 +249,7 @@ async fn opened(place: &Place, id: &str) -> (SessionView, Option<String>) {
         let request = Request::ChatOpen {
             target: id.to_owned(),
             drops_text: false,
+            begins: None,
             cols: 80,
             rows: 24,
         };

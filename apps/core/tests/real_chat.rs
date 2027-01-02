@@ -82,6 +82,7 @@ async fn a_real_conversation_goes_to_the_chat_and_back() {
     let open = Request::ChatOpen {
         target,
         drops_text,
+        begins: None,
         cols: 120,
         rows: 30,
     };
@@ -151,6 +152,7 @@ async fn a_real_conversation_goes_to_the_chat_and_back() {
     let open = Request::ChatOpen {
         target,
         drops_text,
+        begins: None,
         cols: 120,
         rows: 30,
     };
@@ -189,6 +191,7 @@ async fn a_project_cannot_let_a_chat_do_things_unasked() {
         let open = Request::ChatOpen {
             target: session.id.clone(),
             drops_text: false,
+            begins: None,
             cols: 120,
             rows: 30,
         };

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use weavr_types::{ChatField, ChatMode, UsageLimit, shown_text};
+use weavr_types::{ChatCommand, ChatField, ChatMode, ChatModel, UsageLimit, shown_text};
 
 /// So much of the end of a record is read to know a conversation by.
 pub(crate) const END_BYTES: u64 = 512 * 1024;
@@ -74,6 +74,46 @@ pub enum Heard {
     /// The turn ended; why, if it did not end well.
     Over(Option<String>),
     Limits(Vec<UsageLimit>),
+    /// The turn that runs, for a tool that has to be told which one to stop.
+    Turn(String),
+    /// What its person can write after a `/`, and the models there are; each is the whole list.
+    Commands(Vec<ChatCommand>),
+    Models(Vec<ChatModel>),
+}
+
+/// So much of what a command is about is kept.
+const MOST_OF_COMMAND: usize = 200;
+const MOST_OFFERED: usize = 500;
+
+/// Commands as a tool tells them: each with its name, what it is about and what stands behind it.
+pub(crate) fn commands<'a>(
+    all: impl IntoIterator<Item = (&'a Value, &'a Value, &'a Value)>,
+) -> Vec<ChatCommand> {
+    let row = |text: &Value| -> String {
+        let text = shown_text(text.as_str().unwrap_or_default());
+        let row = text.lines().next().unwrap_or_default();
+        row.chars().take(MOST_OF_COMMAND).collect()
+    };
+    let named = |name: &str| !name.is_empty() && !name.contains(char::is_whitespace);
+    let all = all.into_iter().map(|(name, about, hint)| ChatCommand {
+        name: row(name).trim_start_matches('/').to_owned(),
+        about: row(about),
+        hint: row(hint),
+    });
+    all.filter(|one| named(&one.name))
+        .take(MOST_OFFERED)
+        .collect()
+}
+
+/// Models as a tool tells them: each with the id that it takes and a name.
+pub(crate) fn models<'a>(all: impl IntoIterator<Item = (&'a Value, &'a Value)>) -> Vec<ChatModel> {
+    let all = all.into_iter().filter_map(|(id, name)| {
+        let id = id.as_str().filter(|id| !id.is_empty())?;
+        let name = shown_text(name.as_str().unwrap_or(id));
+        let id = id.to_owned();
+        Some(ChatModel { id, name })
+    });
+    all.take(MOST_OFFERED).collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +126,8 @@ pub struct Asking {
     pub of: Option<String>,
     /// What it wants to do, as it is told back with a yes.
     pub input: Value,
+    /// It is no permission but something that only its person knows: nobody says yes for them.
+    pub personal: bool,
 }
 
 /// Something as a person sees it, and whether that is all of it.
@@ -162,6 +204,24 @@ pub trait Speaks: Sync {
     fn cannot(&self, id: &str) -> String;
     /// `None` for a tool that is told it with the next message.
     fn mode(&self, open: &Open, mode: ChatMode) -> Option<String>;
+    /// The same for the model; with the next message it is that of `open`.
+    fn model(&self, _open: &Open, _model: &str) -> Option<String> {
+        None
+    }
+    /// It leaves what it is at. `None` where it has to be known first which `turn` runs.
+    fn stops(&self, open: &Open, turn: Option<&str>) -> Option<String>;
+
+    /// What the agent may do in its terminal, as far as its line or its record says so
+    /// (`session-22`, S-2).
+    fn may_there(
+        &self,
+        _home: &Path,
+        _line: (Option<&str>, &[String]),
+        _folder: &Path,
+        _conversation: &str,
+    ) -> Option<ChatMode> {
+        None
+    }
 
     fn hears(&self, open: &Open, line: &Value) -> Vec<Heard>;
 

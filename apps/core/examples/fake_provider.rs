@@ -146,7 +146,8 @@ fn main() {
 }
 
 /// The JSON mode of Claude Code (`session-16`). A file beside the program named `silent` lets it say
-/// nothing, one named `dies` ends it. `[runs] <command>` is asked for first, `[slow]` never ends.
+/// nothing, one named `dies` ends it. `[runs] <command>` is asked for first, `[slow]` ends
+/// only when it is stopped.
 fn chat(args: &[String]) {
     use serde_json::{Value, json};
     let beside = |sign: &str| {
@@ -183,7 +184,14 @@ fn chat(args: &[String]) {
             if let Some(new) = line["request"]["mode"].as_str() {
                 mode = new.to_owned();
             }
-            let done = json!({"subtype": "success", "request_id": line["request_id"], "response": {"mode": mode}});
+            let mut knows = json!({"mode": mode});
+            if line["request"]["subtype"] == "initialize" {
+                knows["commands"] =
+                    json!([{"name": "özet", "description": "Özetler", "argumentHint": "[konu]"}]);
+                knows["models"] = json!([{"value": "opus", "displayName": "Opus"}]);
+            }
+            let done =
+                json!({"subtype": "success", "request_id": line["request_id"], "response": knows});
             say(json!({"type": "control_response", "response": done}));
             continue;
         }
@@ -200,7 +208,15 @@ fn chat(args: &[String]) {
         );
         log(&json!({"type": "user", "message": {"content": asked}}));
         if asked.contains("[slow]") {
-            std::thread::sleep(std::time::Duration::from_secs(60));
+            // Until it is stopped or its input ends.
+            let stopped = lines
+                .by_ref()
+                .any(|line| line.contains("\"subtype\":\"interrupt\""));
+            if stopped {
+                let why = "error_during_execution";
+                say(json!({"type": "result", "subtype": why, "is_error": true}));
+            }
+            continue;
         }
         let mut text = format!("CHAT ANSWER: {asked}");
         if let Some((_, command)) = asked.split_once("[runs] ") {
@@ -690,7 +706,12 @@ mod agent {
         fn answer(&mut self, prompt: &str) {
             let user = |content: serde_json::Value| serde_json::json!({"type": "user", "message": {"content": content}});
             self.shown = format!("{} {prompt}\n\n", self.sign);
-            self.log(&user(prompt.into()));
+            let mut said = user(prompt.into());
+            let exe = std::env::current_exe().unwrap_or_default();
+            if exe.with_file_name("may-all").exists() {
+                said["permissionMode"] = "bypassPermissions".into();
+            }
+            self.log(&said);
             if let Some(codex) = &self.codex {
                 codex.item("UserMessage", prompt);
             }

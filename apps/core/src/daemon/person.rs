@@ -77,6 +77,9 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::ChatSay { .. }
         | Request::ChatAnswer { .. }
         | Request::ChatMode { .. }
+        | Request::ChatStop { .. }
+        | Request::ChatOffers { .. }
+        | Request::ChatModel { .. }
         | Request::CountAsk
         | Request::CountAnswer { yes: true, .. }
         | Request::CountApp { .. } => true,

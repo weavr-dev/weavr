@@ -252,6 +252,9 @@ mod tests {
         fn mode(&self, _: &crate::Open, _: weavr_types::ChatMode) -> Option<String> {
             None
         }
+        fn stops(&self, _: &crate::Open, _: Option<&str>) -> Option<String> {
+            None
+        }
         fn hears(&self, _: &crate::Open, _: &serde_json::Value) -> Vec<crate::Heard> {
             Vec::new()
         }

@@ -1108,9 +1108,10 @@ impl DaemonHandler {
             Request::ChatOpen {
                 target,
                 drops_text,
+                begins,
                 cols,
                 rows,
-            } => self.chat_open(&target, drops_text, TermSize { cols, rows }),
+            } => self.chat_open(&target, drops_text, begins, TermSize { cols, rows }),
             Request::ChatClose { target, cols, rows } => {
                 self.chat_close(&target, TermSize { cols, rows })
             }
@@ -1126,6 +1127,9 @@ impl DaemonHandler {
                 yes,
             } => self.chat_answer(&target, &question, yes),
             Request::ChatMode { target, mode } => self.chat_mode(&target, mode),
+            Request::ChatStop { target } => self.chat_stop(&target),
+            Request::ChatOffers { target } => self.chat_offers(&target),
+            Request::ChatModel { target, model } => self.chat_model(&target, &model),
             Request::CountAsk => self.count.ask(self.updates.off()),
             Request::CountAnswer { question, yes } => self.count.answer(question, yes),
             Request::CountApp { version, mods } => self.count.app_open(&version, &mods),

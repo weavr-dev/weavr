@@ -93,6 +93,18 @@ impl Options {
     }
 }
 
+/// What the last of these options was given, among [`Line::kept`].
+pub(crate) fn value_of<'a>(kept: &'a [String], names: &[&str]) -> Option<&'a str> {
+    let at = kept.iter().rposition(|word| {
+        let name = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
+        names.contains(&name)
+    })?;
+    match kept[at].split_once('=') {
+        Some((_, value)) => Some(value),
+        None => kept.get(at + 1).map(String::as_str),
+    }
+}
+
 /// The program of `tool` that such a line starts, without a shell, what has to come before its own
 /// arguments, and the variables set for it. `None` where it is not started directly.
 #[derive(Debug, PartialEq, Eq)]

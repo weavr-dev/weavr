@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use weavr_types::{ChatField, ChatMode, shown_text};
 
-use crate::chat::{Asking, Heard, Open, Seen};
+use crate::chat::{self, Asking, Heard, Open, Seen};
 
 /// What a tool calls the modes that Weavr knows; the first one asks.
 pub(crate) type Modes = &'static [(ChatMode, &'static str)];
@@ -45,6 +45,17 @@ fn set_mode(id: &str, open: &Open, mode: &str) -> String {
 pub(crate) fn mode(open: &Open, modes: Modes, mode: ChatMode) -> Option<String> {
     let (_, name) = modes.iter().find(|(m, _)| *m == mode)?;
     Some(set_mode(&format!("{MODE}{name}"), open, name))
+}
+
+pub(crate) fn model(open: &Open, model: &str) -> String {
+    let params = json!({"sessionId": open.conversation, "modelId": model});
+    asks(MODEL, "session/set_model", params)
+}
+
+/// The turn ends with the answer to what was said last.
+pub(crate) fn stops(open: &Open) -> String {
+    let params = json!({"sessionId": open.conversation});
+    json!({"jsonrpc": "2.0", "method": "session/cancel", "params": params}).to_string()
 }
 
 /// A yes holds once; there is no other.
@@ -113,9 +124,12 @@ fn answered(open: &Open, modes: Modes, id: &str, line: &Value) -> Vec<Heard> {
         LOAD => {
             // All that was said before has come.
             let mut out = vec![Heard::Over(None)];
-            if let Some(model) = &open.model {
-                let params = json!({"sessionId": open.conversation, "modelId": model});
-                out.push(Heard::Tell(asks(MODEL, "session/set_model", params)));
+            let all = line.pointer("/result/models/availableModels");
+            let all = all.and_then(Value::as_array).into_iter().flatten();
+            let all = all.map(|one| (&one["modelId"], &one["name"]));
+            out.push(Heard::Models(chat::models(all)));
+            if let Some(wanted) = &open.model {
+                out.push(Heard::Tell(model(open, wanted)));
             }
             // Whatever the conversation had.
             let first = modes.first().map(|(_, name)| set_mode(BEGIN, open, name));
@@ -147,6 +161,11 @@ fn updated(modes: Modes, update: &Value) -> Vec<Heard> {
         "user_message_chunk" => vec![Heard::Said(text())],
         "agent_message_chunk" => vec![Heard::More(text())],
         "tool_call" | "tool_call_update" => step(update),
+        "available_commands_update" => {
+            let all = update["availableCommands"].as_array().into_iter().flatten();
+            let all = all.map(|one| (&one["name"], &one["description"], &one["input"]["hint"]));
+            vec![Heard::Commands(chat::commands(all))]
+        }
         "current_mode_update" => {
             let id = update["currentModeId"].as_str().unwrap_or_default();
             let known = modes.iter().find(|(_, name)| *name == id);
@@ -223,6 +242,7 @@ fn asking(line: &Value, id: &Value) -> Asking {
         whole: seen.whole && says && option(line, "allow_once").is_some(),
         of: None,
         input: line.clone(),
+        personal: false,
     }
 }
 
@@ -233,6 +253,8 @@ fn has_text(field: &ChatField) -> bool {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use weavr_types::{ChatCommand, ChatModel};
+
     use super::*;
 
     const MODES: Modes = &[
@@ -275,10 +297,15 @@ mod tests {
             (&load["method"], &load["params"]["sessionId"]),
             (&json!("session/load"), &json!("s1"))
         );
-        let rest = hears(json!({"id": LOAD, "result": {"modes": {"currentModeId": "auto"}}}));
+        let models = json!({"availableModels": [{"modelId": "m", "name": "Küçük"}]});
+        let rest = hears(
+            json!({"id": LOAD, "result": {"modes": {"currentModeId": "auto"}, "models": models}}),
+        );
         assert_eq!(rest[0], Heard::Over(None));
-        assert_eq!(told(&rest[1])["params"]["modelId"], "m");
-        assert_eq!(told(&rest[2])["params"]["modeId"], "default");
+        let (id, name) = ("m".to_owned(), "Küçük".to_owned());
+        assert_eq!(rest[1], Heard::Models(vec![ChatModel { id, name }]));
+        assert_eq!(told(&rest[2])["params"]["modelId"], "m");
+        assert_eq!(told(&rest[3])["params"]["modeId"], "default");
         let begun = hears(json!({"id": BEGIN, "result": {}}));
         assert!(matches!(
             &begun[0],
@@ -318,13 +345,27 @@ mod tests {
             update(json!({"sessionUpdate": "agent_message_chunk", "content": text})),
             [Heard::More("çilek".into())]
         );
-        for other in [
-            "agent_thought_chunk",
-            "usage_update",
-            "available_commands_update",
-        ] {
+        for other in ["agent_thought_chunk", "usage_update"] {
             assert_eq!(update(json!({"sessionUpdate": other, "content": text})), []);
         }
+        let all = json!([{"name": "özet", "description": "Özetler\nuzun", "input": {"hint": "konu"}}, {"name": "a b"}]);
+        assert_eq!(
+            update(json!({"sessionUpdate": "available_commands_update", "availableCommands": all})),
+            [Heard::Commands(vec![ChatCommand {
+                name: "özet".into(),
+                about: "Özetler".into(),
+                hint: "konu".into(),
+            }])]
+        );
+        let stop: Value = serde_json::from_str(&stops(&open())).unwrap();
+        assert_eq!(
+            (
+                &stop["method"],
+                &stop["params"]["sessionId"],
+                stop.get("id")
+            ),
+            (&json!("session/cancel"), &json!("s1"), None)
+        );
         let begun = update(
             json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "run_command",
             "status": "in_progress", "kind": "execute", "title": "ls\nmore"}),
