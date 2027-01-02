@@ -108,7 +108,7 @@ pub const PROTOCOL: u32 = 1;
 /// [`Request::ChatOpen`]; `all_modes` and `stops` in a [`ChatView`].
 ///
 /// 37: [`Request::AgentEntries`], [`Request::AgentEntrySet`], [`Request::AgentEntryRemove`],
-/// [`Request::AgentEntriesAll`], [`Request::StartEntry`].
+/// [`Request::AgentEntriesAll`], [`Request::StartEntry`], [`Request::ShellCommandRead`].
 pub const CONTRACT: u32 = 37;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
@@ -559,6 +559,11 @@ pub enum Request {
     AgentEntriesAll {
         may: Option<ChatMode>,
         first: Option<String>,
+    },
+    /// What a command of the person's shell starts, such as a function of theirs for a second account;
+    /// [`Response::ShellCommand`], or the code `no_such_shell_command`. It does not run.
+    ShellCommandRead {
+        name: String,
     },
     /// Starts an agent as its entry says, full access included: a person pressed it.
     /// [`Response::Session`].
@@ -1458,6 +1463,9 @@ pub enum Response {
     },
     AgentEntries {
         all: Box<crate::AgentEntries>,
+    },
+    ShellCommand {
+        command: Box<crate::ReadCommand>,
     },
     Artifacts {
         settings: crate::ArtifactSettings,

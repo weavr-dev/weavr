@@ -1102,6 +1102,7 @@ impl DaemonHandler {
             } => self.start_on_server(&name, (workspace, tool), cwd, TermSize { cols, rows }),
             Request::AgentEntries => self.entries(),
             Request::AgentEntrySet { entry } => self.set_entry(*entry),
+            Request::ShellCommandRead { name } => self.read_shell_command(&name),
             Request::AgentEntryRemove { id } => self.remove_entry(&id),
             Request::AgentEntriesAll { may, first } => self.set_all_entries(may, first),
             Request::StartEntry {

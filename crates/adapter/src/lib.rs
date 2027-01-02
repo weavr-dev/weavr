@@ -18,6 +18,7 @@ mod procs;
 mod program;
 mod record;
 mod shell;
+mod shell_command;
 mod start;
 mod template;
 mod tools;
@@ -30,7 +31,7 @@ pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
 pub use background::Background;
 pub use chat::{Asking, ChatLine, Heard, Latest, Open, Seen, Speaks, on_screen, speaks};
 pub use conversation::conversation_from_args;
-pub use entries::{Choices, choices, gives_all, looks_like_a_key, options_for, without_all};
+pub use entries::{Choices, choices, gives_all, looks_like_a_key, options_for};
 pub use features::{Refusal, can_answer, support, support_here};
 pub use going_on::{AtRest, afresh, continues, continuing, named_conversation, open_at_rest};
 pub use in_shell::in_shell;
@@ -42,6 +43,7 @@ pub use procs::{
 pub use program::look_on;
 pub use record::{Record, Turn};
 pub use shell::{is_plain_shell, runs_in_shell, waits_for_commands};
+pub use shell_command::{ShellCommand, is_command_name, shell_command};
 pub use start::{NewAgent, NoStart, start, start_from, without_task};
 pub use template::{Broken, Fitting, Input, Reading, Template, Templates, built_in};
 pub use tools::claude::{

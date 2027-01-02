@@ -66,39 +66,23 @@ const ALL_BY_VALUE: [(&str, &str); 4] = [
 /// Settings of a tool as a variable: they can allow everything, too.
 const SETTINGS: [&str; 2] = ["OPENCODE_CONFIG_CONTENT", "OPENCODE_PERMISSION"];
 
-/// Where the words begin and end in `args` that give full access.
-fn giving_all(args: &[String]) -> Option<std::ops::Range<usize>> {
-    args.iter().enumerate().find_map(|(at, word)| {
+/// Whether these let the tool do everything without asking, as far as its words are known: for what
+/// people see of it. What may be given to an agent that nobody started by hand does not rest on this.
+pub fn gives_all(args: &[String], variables: &BTreeMap<String, String>) -> bool {
+    let words = args.iter().enumerate().any(|(at, word)| {
         let (name, value) = match word.split_once('=') {
             Some((name, value)) => (name, Some(value)),
-            None => (word.as_str(), None),
+            None => (word.as_str(), args.get(at + 1).map(String::as_str)),
         };
-        if ALL.contains(&name) {
-            return Some(at..at + 1);
-        }
-        let wide = ALL_BY_VALUE.iter().filter(|(option, _)| *option == name);
-        let next = args.get(at + 1).map(String::as_str);
-        wide.into_iter().find_map(|(_, wide)| match value {
-            Some(value) => (value == *wide).then_some(at..at + 1),
-            None => (next == Some(wide)).then_some(at..at + 2),
-        })
-    })
-}
-
-/// Whether these let the tool do everything without asking.
-pub fn gives_all(args: &[String], variables: &BTreeMap<String, String>) -> bool {
-    giving_all(args).is_some()
+        ALL.contains(&name)
+            || ALL_BY_VALUE
+                .iter()
+                .any(|(n, v)| *n == name && Some(*v) == value)
+    });
+    words
         || variables
             .keys()
             .any(|name| SETTINGS.contains(&name.as_str()))
-}
-
-/// The same without what gives full access: for an agent that no person started by hand (E-12).
-pub fn without_all(args: &mut Vec<String>, variables: &mut BTreeMap<String, String>) {
-    while let Some(place) = giving_all(args) {
-        args.drain(place);
-    }
-    variables.retain(|name, _| !SETTINGS.contains(&name.as_str()));
 }
 
 /// Parts of names under which keys are kept, and beginnings of keys.
@@ -170,9 +154,8 @@ mod tests {
         assert!(codex.is_empty());
     }
 
-    /// AC-2, as far as the line goes.
     #[test]
-    fn what_gives_full_access_is_found_and_taken_out() {
+    fn what_gives_full_access_is_seen() {
         let none = BTreeMap::new();
         for all in [
             "--dangerously-skip-permissions",
@@ -181,21 +164,14 @@ mod tests {
             "-s danger-full-access",
             "--auto",
         ] {
-            let mut args = words(all);
-            assert!(gives_all(&args, &none), "{all}");
-            without_all(&mut args, &mut BTreeMap::new());
-            assert!(!gives_all(&args, &none), "{all}");
+            assert!(gives_all(&words(all), &none), "{all}");
         }
-        let line = "--yolo --model x --sandbox danger-full-access --search --permission-mode plan";
-        let mut args = words(line);
-        let mut variables = BTreeMap::from([
-            ("OPENCODE_PERMISSION".to_owned(), "{}".to_owned()),
-            ("CLAUDE_CONFIG_DIR".to_owned(), "/x".to_owned()),
-        ]);
-        assert!(gives_all(&[], &variables));
-        without_all(&mut args, &mut variables);
-        assert_eq!(args, words("--model x --search --permission-mode plan"));
-        assert_eq!(variables.len(), 1);
+        assert!(!gives_all(
+            &words("--model x --permission-mode plan"),
+            &none
+        ));
+        let variable = BTreeMap::from([("OPENCODE_PERMISSION".to_owned(), "{}".to_owned())]);
+        assert!(gives_all(&[], &variable));
     }
 
     /// AC-6.

@@ -53,7 +53,14 @@ fn check(entry: &AgentEntry) -> Result<(), &'static str> {
         return Err("variable_invalid");
     }
     let mut variables = entry.variables.iter();
-    if variables.any(|(name, value)| weavr_adapter::looks_like_a_key(name, value)) {
+    // Of an option with its value, too; a word alone has no name.
+    let key_in = |word: &String| {
+        let (name, value) = word.split_once('=').unwrap_or(("", word));
+        weavr_adapter::looks_like_a_key(name, value)
+    };
+    if variables.any(|(name, value)| weavr_adapter::looks_like_a_key(name, value))
+        || entry.args.iter().any(key_in)
+    {
         return Err("looks_like_a_key");
     }
     Ok(())
@@ -276,6 +283,10 @@ mod tests {
             all.set(with_key, "x".into(), &tools),
             Err("looks_like_a_key")
         );
+        let mut in_a_word = entry("demo");
+        in_a_word.args = vec!["--auth=MARKED".into()];
+        let refused = all.set(in_a_word, "x".into(), &tools);
+        assert_eq!(refused, Err("looks_like_a_key"));
         let mut strange = entry("demo");
         strange.variables.insert("A B".into(), "x".into());
         assert_eq!(

@@ -38,6 +38,8 @@ pub struct EntryView {
     pub installed: bool,
     /// What a person's start runs, for them to read.
     pub line: String,
+    /// That line lets it do everything without asking, as far as its words are known.
+    pub all: bool,
     /// What can be chosen. Empty where the tool has no such choice.
     pub efforts: Vec<String>,
     pub modes: Vec<ChatMode>,
@@ -55,4 +57,19 @@ pub struct AgentEntries {
     /// The entry that is chosen first for a new terminal.
     pub first: Option<String>,
     pub entries: Vec<EntryView>,
+}
+
+/// What the text of a command of the person's shell says (`adapter-20`, E-15). The command did not
+/// run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadCommand {
+    /// The stable name of the tool that it starts, if it is one.
+    pub tool: Option<String>,
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub variables: BTreeMap<String, String>,
+    /// The names of variables with a key in them. Their values are not told.
+    pub keys: Vec<String>,
+    /// Lines that are no plain values: their number, and their first word.
+    pub unread: Vec<(u32, String)>,
 }

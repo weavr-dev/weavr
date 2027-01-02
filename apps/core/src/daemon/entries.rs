@@ -1,9 +1,10 @@
 //! The page of the agents (`adapter-20`): what there is, what a person sets, and starting by it.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use weavr_adapter::{Templates, choices};
-use weavr_client::{AgentEntries, AgentEntry, EntryView};
+use weavr_client::{AgentEntries, AgentEntry, EntryView, ReadCommand};
 use weavr_session::{IdSource, RandomIds, TermSize};
 use weavr_types::{ChatMode, Provider};
 
@@ -12,6 +13,9 @@ use super::starting::Wanted;
 use crate::entries::Entries;
 use crate::ipc::{Response, refusal};
 use crate::paths::StatePaths;
+
+/// A shell with many settings of its person needs a moment.
+const SHELL_LIMIT: Duration = Duration::from_secs(20);
 
 pub(super) struct KeptEntries(Mutex<Entries>);
 
@@ -84,6 +88,7 @@ impl DaemonHandler {
                 name.clone_into(&mut entry.name);
             }
             EntryView {
+                all: weavr_adapter::gives_all(&args, &entry.variables),
                 own,
                 installed: installed || entry.program.is_some(),
                 line: to_read(&program, &args),
@@ -132,19 +137,43 @@ impl DaemonHandler {
         set.map_or_else(refusal, |()| self.entries())
     }
 
-    /// The entry that `name` means, and with what it starts. Full access is only for what a person
-    /// starts `by_hand` (E-12).
+    /// The entry that `name` means, and with what it starts. What nobody started `by_hand` gets its
+    /// program, its model, its effort and its account, and nothing else that was written for it: a
+    /// tool has many ways to say that it may do everything, and gets new ones (E-12).
     pub(super) fn entry_for(&self, name: &str, by_hand: bool) -> AgentEntry {
         let kept = self.entries.now();
-        let mut entry = kept
-            .named(name)
-            .cloned()
-            .unwrap_or_else(|| kept.of_tool(name));
+        let entry = kept.named(name).cloned();
+        let mut entry = entry.unwrap_or_else(|| kept.of_tool(name));
         entry.may = entry.may.or(kept.may()).filter(|_| by_hand);
         if !by_hand {
-            weavr_adapter::without_all(&mut entry.args, &mut entry.variables);
+            let account = choices(provider(&entry.tool)).home_variable;
+            entry.args.clear();
+            entry
+                .variables
+                .retain(|name, _| Some(name.as_str()) == account);
         }
         entry
+    }
+
+    /// E-15.
+    pub(super) fn read_shell_command(&self, name: &str) -> Response {
+        if !weavr_adapter::is_command_name(name) {
+            return refusal("no_such_shell_command");
+        }
+        let home = weavr_client::user_home().unwrap_or_else(|| self.paths.root.clone());
+        let Some(found) = weavr_adapter::shell_command(name, &home, SHELL_LIMIT) else {
+            return refusal("no_such_shell_command");
+        };
+        Response::ShellCommand {
+            command: Box::new(ReadCommand {
+                tool: found.tool.map(|tool| tool.id().to_owned()),
+                program: found.program,
+                args: found.args,
+                variables: found.variables,
+                keys: found.keys,
+                unread: found.unread,
+            }),
+        }
     }
 
     /// A person chose it in the app (E-9 to E-12).
@@ -180,7 +209,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use weavr_session::{SessionRegistry, Store, SystemClock};
     use weavr_types::SessionId;
@@ -375,7 +404,11 @@ mod tests {
             id: "claude-code".into(),
             tool: "claude-code".into(),
             program: Some(place.tool().display().to_string()),
-            args: vec!["--dangerously-skip-permissions".into()],
+            args: vec![
+                "--dangerously-skip-permissions".into(),
+                "--new-way-unknown-here".into(),
+            ],
+            variables: [("NEW_WAY".to_owned(), "all".to_owned())].into(),
             ..AgentEntry::default()
         };
         entries(h.set_entry(own));
@@ -386,9 +419,17 @@ mod tests {
             ..wanted
         };
         started(h.start_agent(&wanted, SIZE, None));
-        assert!(!place.calls(2)[1].contains("skip-permissions"));
+        let call = place.calls(2).remove(1);
+        let kept = ["skip-permissions", "new-way"].map(|word| call.contains(word));
+        assert_eq!(kept, [false, false], "{call}");
+        let agent = h.entry_for("claude-code", false);
+        assert!(agent.variables.is_empty() && agent.args.is_empty() && agent.may.is_none());
         started(h.start_entry("claude-code", None, wanted.cwd, SIZE));
-        assert!(place.calls(3)[2].contains("skip-permissions"));
+        let call = place.calls(3).remove(2);
+        assert!(
+            call.contains("skip-permissions") && call.contains("new-way"),
+            "{call}"
+        );
     }
 
     /// AC-3: what one account tells is no number of the other.
