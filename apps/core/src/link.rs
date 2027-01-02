@@ -740,6 +740,28 @@ mod tests {
             ) -> Result<String, weavr_protocol::remote::RemoteError> {
                 panic!("asked")
             }
+            fn chat(
+                &self,
+                _: &str,
+                _: crate::remote_access::chat::ChatLook,
+            ) -> Result<(weavr_protocol::remote::ChatBody, u64), weavr_protocol::remote::RemoteError>
+            {
+                panic!("asked")
+            }
+            fn chat_offers(
+                &self,
+                _: &str,
+            ) -> Result<crate::remote_access::chat::Offers, weavr_protocol::remote::RemoteError>
+            {
+                panic!("asked")
+            }
+            fn chat_does(
+                &self,
+                _: &str,
+                _: crate::remote_access::chat::ChatDoes,
+            ) -> Result<Option<String>, crate::remote_access::ops::No> {
+                panic!("asked")
+            }
             fn show_server(
                 &self,
                 _: &str,

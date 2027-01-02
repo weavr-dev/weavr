@@ -14,15 +14,17 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use weavr_policy::Operation;
 use weavr_protocol::remote::{
-    ByeReason, CloseCode, ControlReader, FrameKind, FromBrowser, MAX_CONTROL_UP, MESSAGES_FEATURE,
-    OwnerDecision, QUESTIONS_FEATURE, QuestionsBody, Record, RemoteError, RoomsBody, SizeOwner,
-    StateBody, ToBrowser, control_records, from_browser, prologue,
+    ByeReason, CHAT_FEATURE, ChatBody, ChatWay, CloseCode, ControlReader, FrameKind, FromBrowser,
+    MAX_CONTROL_UP, MESSAGES_FEATURE, OwnerDecision, QUESTIONS_FEATURE, QuestionsBody, Record,
+    RemoteError, RoomsBody, SizeOwner, StateBody, ToBrowser, control_records, from_browser,
+    prologue,
 };
 use weavr_session::{Change, Owner};
 use weavr_types::shown_text;
 
 use super::RemoteLimits;
 use super::access::{Gate, PairError, Standing, Ticket, within_a_minute};
+use super::chat::{self, ChatDoes, ChatLook};
 use super::messages::{self, Look, Messages, Teams};
 use super::noise::{Accepted, Channel, DeviceKey, NoiseError, Responder, Step};
 use super::ops::{self, Letter, Local, No, Op, Press, approves};
@@ -89,6 +91,11 @@ pub enum Event {
     /// The messages of the team, when something about them changed. `None`: they may not be read
     /// here any more.
     Messages(Option<Look>),
+    /// What changed in the chat that is followed; `None`: it is over.
+    Chat {
+        session: String,
+        news: Option<ChatBody>,
+    },
 }
 
 /// What a browser can have read, beside the requests that change something.
@@ -98,6 +105,8 @@ pub enum Reading {
     Icon,
     Question,
     People,
+    ChatPage,
+    ChatOffers,
 }
 
 /// Why a stream ends.
@@ -378,6 +387,8 @@ struct Talk<'a, F> {
     opened: HashMap<String, u64>,
     /// The messages of the team, while the phone wants to hear of them.
     following: Option<Following>,
+    /// The chat that is followed, and who looks at it.
+    chat: Option<(String, JoinSet<()>)>,
     /// When pages and people were asked for last.
     pages: VecDeque<Instant>,
     /// Has another owner for every thread that types for this stream.
@@ -466,6 +477,7 @@ async fn talk<F: Frames>(
         questions: None,
         opened: HashMap::new(),
         following: None,
+        chat: None,
         pages: VecDeque::new(),
         typists: Arc::default(),
     };
@@ -612,7 +624,17 @@ fn needs(message: &FromBrowser) -> Option<Operation> {
         | FromBrowser::TalkPeople { .. }
         | FromBrowser::TalkWrite { .. }
         | FromBrowser::TalkRead { .. }
-        | FromBrowser::TalkClose => Some(Operation::Other),
+        | FromBrowser::TalkClose
+        | FromBrowser::ChatOpen { .. }
+        | FromBrowser::ChatBefore { .. }
+        | FromBrowser::ChatSay { .. }
+        | FromBrowser::ChatAnswer { .. }
+        | FromBrowser::ChatStop { .. }
+        | FromBrowser::ChatMode { .. }
+        | FromBrowser::ChatModel { .. }
+        | FromBrowser::ChatOffers { .. }
+        | FromBrowser::ChatToTerminal { .. }
+        | FromBrowser::ChatClose => Some(Operation::Other),
     }
 }
 
@@ -632,6 +654,8 @@ impl<F: Frames> Talk<'_, F> {
         let messages = self.ticket.gate().standing(Switch::Messages) != Standing::Never;
         let features = asked.iter().map(|_| QUESTIONS_FEATURE.to_owned());
         let features = features.chain(messages.then(|| MESSAGES_FEATURE.to_owned()));
+        let own = self.ticket.shared().is_none();
+        let features = features.chain(own.then(|| CHAT_FEATURE.to_owned()));
         self.wire
             .tell(&ToBrowser::Welcome {
                 id,
@@ -723,7 +747,9 @@ impl<F: Frames> Talk<'_, F> {
                 let result = match what {
                     Reading::Question => approves(&self.ticket.gate()).and(result),
                     Reading::People => ops::messages(&self.ticket.gate()).and(result),
-                    Reading::Work | Reading::Icon => result,
+                    Reading::Work | Reading::Icon | Reading::ChatPage | Reading::ChatOffers => {
+                        result
+                    }
                 };
                 match result {
                     Ok(answer) => {
@@ -742,7 +768,71 @@ impl<F: Frames> Talk<'_, F> {
             Event::State(state) => self.state(state).await,
             Event::Questions(seen) => self.questions(seen).await,
             Event::Messages(seen) => self.messages(seen).await,
+            Event::Chat { session, news } => self.chat_news(session, news).await,
         }
+    }
+
+    // ---- An agent that is a chat (`remote-7`) -----------------------------------------------
+
+    fn is_chat(&self, session: &str) -> bool {
+        let sessions = self.state.iter().flat_map(|state| &state.sessions);
+        sessions.into_iter().any(|s| s.id == session && s.chat)
+    }
+
+    async fn open_chat(&mut self, id: u32, session: String) -> Result<(), End> {
+        if !self.ids.insert(id) {
+            return self
+                .refuse(RemoteError::InvalidRequest, Some(id), None)
+                .await;
+        }
+        self.chat = None;
+        let (local, of) = (Arc::clone(self.local), session.clone());
+        let look = move || local.chat(&of, ChatLook::Newest);
+        let seen = tokio::task::spawn_blocking(look).await;
+        let (body, revision) = match seen.map_err(|_| End::Bye(ByeReason::Internal))? {
+            Ok(seen) => seen,
+            Err(code) => return self.refuse(code, Some(id), None).await,
+        };
+        let ok = ToBrowser::Ok {
+            id,
+            session_id: None,
+        };
+        self.wire.tell(&ok).await?;
+        self.wire.tell(&ToBrowser::Chat(body)).await?;
+        let mut watch = JoinSet::new();
+        watch.spawn(chat::watch(
+            Arc::clone(self.local),
+            session.clone(),
+            revision,
+            self.events.clone(),
+        ));
+        self.chat = Some((session, watch));
+        Ok(())
+    }
+
+    async fn chat_news(&mut self, session: String, news: Option<ChatBody>) -> Result<(), End> {
+        // Of one that is not followed any more nothing is sent.
+        if self.chat.as_ref().is_none_or(|(of, _)| *of != session) {
+            return Ok(());
+        }
+        self.may(Operation::Other)?;
+        match news {
+            Some(body) => self.wire.tell(&ToBrowser::Chat(body)).await,
+            None => {
+                self.chat = None;
+                let session_id = session;
+                self.wire.tell(&ToBrowser::ChatGone { session_id }).await
+            }
+        }
+    }
+
+    async fn chat_does(&mut self, id: u32, session_id: String, does: ChatDoes) -> Result<(), End> {
+        // R-6: a phone is lost more easily than a computer.
+        let op = match does {
+            ChatDoes::Mode(ChatWay::All) => Err(No::refused("only_at_computer")),
+            does => Ok(Op::Chat { session_id, does }),
+        };
+        self.request(id, op).await
     }
 
     // ---- The messages of the team (`conversation-9`) ----------------------------------------
@@ -1161,6 +1251,72 @@ impl<F: Frames> Talk<'_, F> {
                 self.following = None;
                 Ok(())
             }
+            FromBrowser::ChatOpen { id, session_id } => self.open_chat(id, session_id).await,
+            FromBrowser::ChatBefore {
+                id,
+                session_id,
+                number,
+            } => {
+                let read = move |local: &dyn Local| {
+                    let (body, _) = local.chat(&session_id, ChatLook::Before(number))?;
+                    Ok(ToBrowser::ChatPage {
+                        id,
+                        session_id,
+                        items: body.items,
+                        more: body.more,
+                    })
+                };
+                self.read(Reading::ChatPage, id, true, read).await
+            }
+            FromBrowser::ChatOffers { id, session_id } => {
+                let read = move |local: &dyn Local| {
+                    let (commands, models, model) = local.chat_offers(&session_id)?;
+                    Ok(ToBrowser::ChatOffers {
+                        id,
+                        commands,
+                        models,
+                        model,
+                    })
+                };
+                self.read(Reading::ChatOffers, id, true, read).await
+            }
+            FromBrowser::ChatSay {
+                id,
+                session_id,
+                text,
+            } => self.chat_does(id, session_id, ChatDoes::Say(text)).await,
+            FromBrowser::ChatAnswer {
+                id,
+                session_id,
+                question,
+                yes,
+            } => {
+                let does = ChatDoes::Answer { question, yes };
+                self.chat_does(id, session_id, does).await
+            }
+            FromBrowser::ChatStop { id, session_id } => {
+                self.chat_does(id, session_id, ChatDoes::Stop).await
+            }
+            FromBrowser::ChatMode {
+                id,
+                session_id,
+                mode,
+            } => self.chat_does(id, session_id, ChatDoes::Mode(mode)).await,
+            FromBrowser::ChatModel {
+                id,
+                session_id,
+                model,
+            } => {
+                let does = ChatDoes::Model(model);
+                self.chat_does(id, session_id, does).await
+            }
+            FromBrowser::ChatToTerminal { id, session_id } => {
+                self.chat_does(id, session_id, ChatDoes::ToTerminal).await
+            }
+            FromBrowser::ChatClose => {
+                self.chat = None;
+                Ok(())
+            }
         }
     }
 
@@ -1250,14 +1406,10 @@ impl<F: Frames> Talk<'_, F> {
     }
 
     /// Shows a terminal; what it shows waits in the queue until `attached` was said.
-    async fn attach(
-        &mut self,
-        view: u16,
-        session: &str,
-    ) -> Result<(Change, SizeOwner), RemoteError> {
+    async fn attach(&mut self, view: u16, session: &str) -> Result<(Change, SizeOwner), No> {
         let max = self.wire.limits.max_views;
         if self.views.len() >= max {
-            return Err(RemoteError::LimitExceeded);
+            return Err(RemoteError::LimitExceeded.into());
         }
         // Each view has a thread that types. One of a closed view goes at once, unless its
         // terminal takes no input; it counts until then.
@@ -1266,7 +1418,7 @@ impl<F: Frames> Talk<'_, F> {
         let (access, shared) = (self.ticket.access(), self.ticket.is_shared());
         while Arc::strong_count(&self.typists) > max || access.typing(shared) >= everywhere {
             if looks == THREAD_LOOKS {
-                return Err(RemoteError::LimitExceeded);
+                return Err(RemoteError::LimitExceeded.into());
             }
             looks += 1;
             tokio::time::sleep(THREAD_LOOK).await;
@@ -1274,8 +1426,14 @@ impl<F: Frames> Talk<'_, F> {
         let gate = self.ticket.gate();
         // A teammate hears of another terminal what is said of one that does not exist.
         let named = gate.may(Operation::Watch, Some(session));
-        let process = named.map_err(|_| RemoteError::NotFound);
-        let process = process.and_then(|()| self.local.process(session))?;
+        named.map_err(|_| RemoteError::NotFound)?;
+        let process = match self.local.process(session) {
+            // It runs, and has no terminal: an earlier page is not to say that it ended.
+            Err(RemoteError::NotFound) if !shared && self.is_chat(session) => {
+                return Err(No::refused("is_chat"));
+            }
+            process => process?,
+        };
         let target = Arc::clone(&process);
         let write = move |piece: &[u8]| {
             // Asked when it is this piece's turn at the terminal, not when it starts to wait.

@@ -30,6 +30,7 @@ fn wr_code_13_every_remote_message_matches_the_contract() {
         "remote-1/messages",
         "remote-2/messages",
         "remote-3/messages",
+        "remote-7/messages",
         "conversation-6/messages",
         "conversation-9/messages",
     ] {

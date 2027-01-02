@@ -8,14 +8,15 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use weavr_protocol::remote::{
-    ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN, Purpose, RemoteOpenBody, VIEW_WINDOW, WorkBody,
-    control_records, parse_pair_code,
+    ChatItem, ChatModel, ChatPiece, ChatStage, ControlReader, INPUT_CHUNK, MAX_CONTROL_DOWN,
+    Purpose, RemoteOpenBody, VIEW_WINDOW, WorkBody, control_records, parse_pair_code,
 };
 use weavr_session::{CommandSpec, ProcessStatus, PtyProcess, TermSize};
 
 use super::super::RemoteLimits;
 use super::super::access::Connected;
 use super::super::access::tests::{DEVICE, Home, call, home_with};
+use super::super::chat::Offers;
 use super::super::messages::Person;
 use super::super::noise::{DeviceKey, psk_from_code};
 use super::super::questions::Asked;
@@ -81,6 +82,21 @@ struct Service {
     /// The real messages of the team.
     talk: Option<crate::talk::Talk>,
     teams: Mutex<Arc<Teams>>,
+    /// What stands in the chat [`CHAT`], by its revision; empty: there is none.
+    chat: Mutex<Vec<ChatItem>>,
+}
+
+const CHAT: &str = "ses_cccccccccccccccccccccccccccccccc";
+
+fn piece(number: u64, text: &str) -> ChatItem {
+    ChatItem {
+        number,
+        cut: false,
+        piece: ChatPiece::Answer {
+            text: text.into(),
+            whole: true,
+        },
+    }
 }
 
 impl Service {
@@ -118,6 +134,53 @@ impl Local for Service {
             Ok(SESSION.into())
         } else {
             Err(RemoteError::NotFound)
+        }
+    }
+    /// The revision is the number of its pieces.
+    fn chat(&self, session: &str, look: ChatLook) -> Result<(ChatBody, u64), RemoteError> {
+        if let ChatLook::After(after, _) = look {
+            let same = || self.chat.lock().unwrap().len() as u64 == after;
+            for _ in 0..20 {
+                if !same() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let all = self.chat.lock().unwrap().clone();
+        if session != CHAT || all.is_empty() {
+            return Err(RemoteError::NotFound);
+        }
+        let revision = all.len() as u64;
+        let items = match look {
+            ChatLook::Newest => all[all.len() - 1..].to_vec(),
+            ChatLook::Before(n) => all.into_iter().filter(|i| i.number < n).collect(),
+            ChatLook::After(after, _) => all[usize::try_from(after).unwrap()..].to_vec(),
+        };
+        let body = ChatBody {
+            session_id: CHAT.into(),
+            fresh: look == ChatLook::Newest,
+            more: revision > 1,
+            name: "Claude Code".into(),
+            stage: ChatStage::Idle,
+            stops: false,
+            mode: ChatWay::Ask,
+            modes: vec![ChatWay::Ask],
+            question: None,
+            items,
+        };
+        Ok((body, revision))
+    }
+    fn chat_offers(&self, _: &str) -> Result<Offers, RemoteError> {
+        let (id, name) = ("opus".into(), "Opus".into());
+        Ok((Vec::new(), vec![ChatModel { id, name }], None))
+    }
+    fn chat_does(&self, session: &str, does: ChatDoes) -> Result<Option<String>, No> {
+        self.note(format!("chat {session} {does:?}"));
+        match does {
+            ChatDoes::ToTerminal => Ok(Some(SESSION.into())),
+            ChatDoes::Stop => Err(No::refused("agent_rests")),
+            _ => Ok(None),
         }
     }
     fn show_server(&self, server: &str, id: &str, _: TermSize) -> Result<String, RemoteError> {
@@ -1417,4 +1480,45 @@ async fn a_browser_that_goes_silent_is_not_waited_for() {
         let all: Vec<_> = (0..4).map(|_| home.access.admit(&call()).ok()).collect();
         assert!(all.iter().all(Option::is_some), "its place is free again");
     }
+}
+
+/// `remote-7`, AC-1, AC-3.
+#[tokio::test]
+async fn a_chat_is_followed_until_it_is_over() {
+    let (home, service) = (home(), Arc::new(Service::default()));
+    *service.chat.lock().unwrap() = vec![piece(0, "eski"), piece(1, "çilek")];
+    let mut page = join(&home, &service, known()).connect().await;
+    page.say(&json!({"type": "chat_open", "id": 2, "session_id": SESSION}));
+    assert_eq!(page.until("error").await["code"], "not_found");
+    page.say(&json!({"type": "chat_open", "id": 3, "session_id": CHAT}));
+    let first = page.until("chat").await;
+    assert_eq!(
+        (&first["fresh"], &first["more"], &first["items"][0]["text"]),
+        (&json!(true), &json!(true), &json!("çilek"))
+    );
+    page.say(&json!({"type": "chat_before", "id": 4, "session_id": CHAT, "number": 1}));
+    let older = page.until("chat_page").await;
+    assert_eq!(older["items"][0]["text"], "eski");
+    service.chat.lock().unwrap().push(piece(2, "yeni"));
+    let news = page.until("chat").await;
+    assert_eq!(
+        (&news["fresh"], &news["items"][0]["text"]),
+        (&json!(false), &json!("yeni"))
+    );
+
+    page.say(&json!({"type": "chat_say", "id": 5, "session_id": CHAT, "text": "gizli söz"}));
+    assert_eq!(page.until("ok").await["id"], 5);
+    page.say(&json!({"type": "chat_stop", "id": 6, "session_id": CHAT}));
+    assert_eq!(page.until("error").await["reason"], "agent_rests");
+    page.say(&json!({"type": "chat_mode", "id": 7, "session_id": CHAT, "mode": "all"}));
+    assert_eq!(page.until("error").await["reason"], "only_at_computer");
+    page.say(&json!({"type": "chat_offers", "id": 8, "session_id": CHAT}));
+    assert_eq!(page.until("chat_offers").await["models"][0]["id"], "opus");
+    page.say(&json!({"type": "chat_to_terminal", "id": 9, "session_id": CHAT}));
+    assert_eq!(page.until("ok").await["session_id"], SESSION);
+    let calls = service.calls().join("\n");
+    assert!(calls.contains("Say(..)") && !calls.contains("gizli") && !calls.contains("Mode"));
+
+    service.chat.lock().unwrap().clear();
+    assert_eq!(page.until("chat_gone").await["session_id"], CHAT);
 }

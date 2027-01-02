@@ -136,7 +136,7 @@ async fn ac_1_the_switch_opens_and_closes_an_open_phone() {
     for switch in [None, Some(false)] {
         let team = team(switch);
         let mut page = team.page().await;
-        assert!(page.heard.contains(r#""features":["messages.1"]"#) || !page.questions.is_null());
+        assert!(page.heard.contains(r#""messages.1""#) || !page.questions.is_null());
         // Long enough for the state to be looked at anew.
         tokio::time::sleep(LOOK * 2).await;
         page.say(&json!({"type": "talk_open", "id": 2}));

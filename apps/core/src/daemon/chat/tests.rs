@@ -247,6 +247,45 @@ fn a_long_chat_comes_in_parts() {
     assert_eq!(view(&chat, after).first, 30, "the oldest ones went");
 }
 
+/// `remote-7` AC-1: the newest come first, older ones page by page, and nothing is missed or told
+/// twice. Each part fits what a stream takes.
+#[test]
+fn a_phone_gets_a_chat_page_by_page() {
+    let chat = chat();
+    for n in 0..120 {
+        chat.hear(Heard::Said(format!(
+            "{n}{}",
+            "ş\n".repeat(weavr_protocol::remote::MAX_PIECE / 2)
+        )));
+    }
+    let part = |look| {
+        let (part, revision) = chat.part(&id(), look).unwrap();
+        let long = serde_json::to_vec(&part).unwrap().len();
+        assert!(long < weavr_protocol::remote::MAX_CONTROL_DOWN, "{long}");
+        let numbers: Vec<_> = part.items.iter().map(|i| i.number).collect();
+        (numbers, part.more, revision)
+    };
+    let (mut seen, mut more, revision) = part(ChatLook::Newest);
+    assert_eq!(seen.last(), Some(&119));
+    while more {
+        let (mut older, goes_on, _) = part(ChatLook::Before(seen[0]));
+        older.append(&mut seen);
+        (seen, more) = (older, goes_on);
+    }
+    assert_eq!(seen, (0..120).collect::<Vec<u64>>());
+    for n in 0..60 {
+        chat.hear(Heard::Said(n.to_string()));
+    }
+    let (mut after, mut news) = (revision, Vec::new());
+    while news.len() < 60 {
+        let (numbers, _, now) = part(ChatLook::After(after, Duration::ZERO));
+        assert!(now > after && numbers.len() <= MAX_PIECES);
+        news.extend(numbers);
+        after = now;
+    }
+    assert_eq!(news, (120..180).collect::<Vec<u64>>());
+}
+
 #[test]
 fn news_wakes_whoever_waits() {
     let chat = Arc::new(chat());

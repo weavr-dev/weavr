@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use weavr_client::question_ends;
 use weavr_policy::Capability;
 use weavr_protocol::remote::{
-    AgentStage, AgentState, RemoteError, SWITCH_FEATURE, ServerSessionState, ServerState,
+    AgentStage, AgentState, ChatBody, RemoteError, SWITCH_FEATURE, ServerSessionState, ServerState,
     StateBody, WorkBody,
 };
 use weavr_protocol::{Envelope, Kind, RemoteOpenBody, RemoteRefuseBody, RemoteSwitchBody};
@@ -24,6 +24,7 @@ use crate::desk::Desk;
 use crate::ipc::{RemoteBrowser, RemoteCut, RemoteStatus, Response, refusal};
 use crate::link;
 use crate::remote_access::access::{Left, Ticket, is_stream_id};
+use crate::remote_access::chat::{ChatDoes, ChatLook, Offers};
 use crate::remote_access::messages::{Look, Person};
 use crate::remote_access::noise::DeviceKey;
 use crate::remote_access::ops::{Letter, Local, No, Press};
@@ -348,6 +349,7 @@ impl Local for DaemonHandler {
                     agent: Some(agent),
                     background: a.background,
                     icon: icons.remove(&a.session_id),
+                    chat: false,
                 };
                 (a.session_id, inside)
             })
@@ -358,7 +360,8 @@ impl Local for DaemonHandler {
             .into_iter()
             .filter(|s| s.state == SessionState::Running)
             .map(|s| {
-                let inside = agents.remove(s.id.as_str()).unwrap_or_default();
+                let mut inside = agents.remove(s.id.as_str()).unwrap_or_default();
+                inside.chat = self.registry.piped(&s.id).is_some();
                 (s, inside)
             })
             .collect();
@@ -407,6 +410,18 @@ impl Local for DaemonHandler {
             Response::NotFound => Err(RemoteError::NotFound),
             _ => Err(RemoteError::StartFailed),
         }
+    }
+
+    fn chat(&self, session_id: &str, look: ChatLook) -> Result<(ChatBody, u64), RemoteError> {
+        self.chat_part(session_id, look)
+    }
+
+    fn chat_offers(&self, session_id: &str) -> Result<Offers, RemoteError> {
+        self.chat_offers_there(session_id)
+    }
+
+    fn chat_does(&self, session_id: &str, does: ChatDoes) -> Result<Option<String>, No> {
+        self.chat_does_there(session_id, does)
     }
 
     fn rename(&self, session_id: &str, name: &str) -> Result<(), RemoteError> {

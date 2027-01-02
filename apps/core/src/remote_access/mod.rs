@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 pub mod access;
+pub mod chat;
 pub mod icons;
 pub mod messages;
 pub mod noise;

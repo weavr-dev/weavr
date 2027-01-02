@@ -1,0 +1,28 @@
+{
+ "from_browser": [
+  {"type": "chat_open", "id": 2, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"},
+  {"type": "chat_before", "id": 3, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "number": 41},
+  {"type": "chat_say", "id": 4, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "text": "Çilek için de bir test yaz."},
+  {"type": "chat_answer", "id": 5, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "question": "q-7", "yes": false},
+  {"type": "chat_stop", "id": 6, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"},
+  {"type": "chat_mode", "id": 7, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "mode": "plan"},
+  {"type": "chat_model", "id": 8, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "model": "example-large"},
+  {"type": "chat_offers", "id": 9, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"},
+  {"type": "chat_to_terminal", "id": 10, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"},
+  {"type": "chat_close"}
+ ],
+ "to_browser": [
+  {"type": "state", "workspaces": [], "sessions": [{"id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "name": "frontend", "workspace": null, "started_at": "2027-01-02T09:30:00Z", "agent": {"name": "example-agent", "stage": "idle"}, "chat": true}], "truncated": false},
+  {"type": "chat", "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "fresh": true, "more": true, "name": "example-agent", "stage": "asks", "stops": false, "mode": "ask", "modes": ["ask", "edits", "plan"], "question": {"id": "q-7", "step": "Bash", "fields": [{"name": "command", "text": "npm test"}], "whole": true}, "items": [
+   {"number": 41, "kind": "said", "text": "Sepeti düzelt."},
+   {"number": 42, "kind": "step", "name": "Read", "about": "src/cart.ts", "state": "done"},
+   {"number": 43, "kind": "answer", "text": "Şimdi testleri çalıştırıyorum.", "whole": true},
+   {"number": 44, "cut": true, "kind": "trouble", "text": "The tool stopped."}
+  ]},
+  {"type": "chat", "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "fresh": false, "more": false, "name": "example-agent", "stage": "working", "stops": true, "mode": "all", "modes": ["ask"], "question": null, "items": []},
+  {"type": "chat_page", "id": 3, "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d", "items": [{"number": 40, "kind": "step", "name": "Edit", "about": "", "state": "failed"}], "more": false},
+  {"type": "chat_offers", "id": 9, "commands": [{"name": "compact", "about": "Shortens the conversation", "hint": "[what to keep]"}, {"name": "review", "about": ""}], "models": [{"id": "example-large", "name": "Example Large"}], "model": null},
+  {"type": "chat_gone", "session_id": "ses_0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"}
+ ],
+ "envelope_bodies": []
+}

@@ -256,6 +256,8 @@ async fn ac_2_ac_11_a_teammates_phone_watches_with_the_code_and_does_nothing_els
         json!({"type": "resize", "view": 1, "cols": 48, "rows": 30}),
         json!({"type": "start", "id": 9, "workspace": "/is", "cols": 48, "rows": 30}),
         json!({"type": "talk_open", "id": 9}),
+        json!({"type": "chat_open", "id": 9, "session_id": "ses_1"}),
+        json!({"type": "chat_say", "id": 9, "session_id": "ses_1", "text": "merhaba"}),
         json!({"type": "open", "id": 9, "request_id": "req_1"}),
     ];
     for tries in own_of_the_phone {
